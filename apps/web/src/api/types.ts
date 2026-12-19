@@ -865,3 +865,25 @@ export interface VoiceModel {
 export interface ModelsChangedEvent {
   models: VoiceModel[];
 }
+
+/** `GET /api/backup/estimate` */
+export interface BackupEstimate {
+  books: number;
+  base_bytes: number;
+  audio_bytes: number;
+  library_bytes: number;
+  library_files: number;
+}
+
+/** `GET /api/backup/status`: the running or last backup or restore. */
+export interface BackupStatus {
+  kind: "backup" | "restore" | null;
+  /** `ready`: a restore that takes effect at the next start. */
+  state: "idle" | "running" | "done" | "ready" | "failed" | "cancelled";
+  done_bytes: number;
+  total_bytes: number;
+  error: string | null;
+  window_settings: Record<string, string> | null;
+  /** How the restore this start finished went (null: there was none). */
+  last_restore: "ok" | "failed" | null;
+}

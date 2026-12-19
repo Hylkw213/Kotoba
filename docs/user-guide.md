@@ -353,6 +353,44 @@ the document's live playback speed: 1.0x is cheaper to synthesize (no
 already has its own speed control. Exports are written to
 `data/docs/<id>/exports/`.
 
+## Backing up and moving to a new computer
+
+In the desktop app, **Settings > Backup** saves your library in one file and
+brings it back.
+
+**Back up…** asks where to save the file. In it are your books with their
+text and covers, reading positions, finished books, bookmarks, collections,
+listening stats and settings. Two things are optional:
+
+- **Prepared audio** (and finished exports) can be large. Without it, books are
+  prepared again after a restore; those you had prepared in full go back in
+  the queue by themselves.
+- **The files in your library folder.** Kotoba keeps its own copy of every
+  book, so you only need this to bring the folder itself along.
+
+You can keep listening while it works. Not in the backup: downloaded voice
+models, logs, the phone pairing, and the choices for light or dark and for the
+graphics card. The file isn't encrypted, so keep it somewhere safe. A disk
+formatted as FAT32 can't hold files over 4 GB; use exFAT for a large backup.
+
+**Restore…** first shows when the backup was made and what is in it.
+Restoring **replaces** everything in Kotoba; it doesn't add to what is there.
+Your current library stays as it is until the backup has been unpacked and
+checked, and Kotoba has restarted. If something goes wrong, or you cancel, you
+keep the library you had. There has to be enough disk space for both for a
+moment.
+
+To move to a new computer:
+
+1. On the old one, choose **Back up…** and save the file to a USB disk.
+2. Install Kotoba on the new one, the same version or a newer one.
+3. Choose **Settings > Backup > Restore…** and pick the file. Check the library
+   folder it suggests, or choose another inside your home folder. Files that
+   are already there are never replaced.
+4. Restart when Kotoba asks, then pair your phone again.
+
+(In the Docker/source setup: stop Kotoba and copy the `data/` folder.)
+
 ## Phone companion
 
 The Android companion app plays your library on the phone. It pairs with

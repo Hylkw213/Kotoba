@@ -1,0 +1,817 @@
+"""Back up the library to one file, and restore it (ADR 0042, issue #136).
+
+**The archive** is a ZIP (ZIP64):
+
+    manifest.json        format, app and schema version, what's inside
+    app.sqlite           a snapshot made with SQLite's backup API
+    docs/<id>/...        each document's source, text, chunks, cover, images
+    docs/<id>/audio/...  prepared audio, and finished exports (optional)
+    library/<n>.<ext>    the books in the library folder (optional); their
+                         real names are in the manifest
+
+Not in it: the runtime, voice models, logs, caches, and the phone pairing
+(private keys, kept by the desktop app outside the data folder).
+
+**Consistency.** The database and the files are not one transaction. The
+files' times are listed *before* the snapshot and compared when each file is
+copied, so a book whose text was replaced in between is noticed, and the
+backup starts over (its sentence ids must match the saved positions). Books
+still being imported are exempt: they are extracted again after a restore,
+like after any restart.
+
+**Restoring** never touches the live library. `prepare_restore` unpacks into
+`<data>/restore-staging`, checks and migrates the database there, and writes
+a marker last. The swap itself is a few renames in `apply_pending_restore`,
+at the next start, before the database is opened. The old library is kept in
+`<data>/before-restore` until the new one has opened.
+
+**The archive is untrusted**: entry names must match what a backup contains,
+ids in the database that become paths are checked, stored paths are rebuilt
+from the document's id, and the database may hold no triggers or views.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime
+import errno
+import json
+import logging
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import threading
+import uuid
+import zipfile
+import zlib
+from collections.abc import Callable, Iterator
+from contextlib import closing
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
+
+from app.db import SCHEMA_VERSION, open_db
+from app.services import library_scan
+
+_log = logging.getLogger(__name__)
+
+FORMAT = "kotoba-backup"
+FORMAT_VERSION = 1
+
+STAGING = "restore-staging"
+PREVIOUS = "before-restore"
+SNAPSHOT_PREFIX = "backup-snapshot-"
+_READY = "READY"  # everything is unpacked and checked; nothing moved yet
+_INSTALL = "INSTALL"  # the old library is out of the way
+
+_DB = "app.sqlite"
+_DB_FILES = (_DB, "app.sqlite-wal", "app.sqlite-shm")
+_CHUNK = 1024 * 1024
+_MAX_MANIFEST_BYTES = 64 * 1024 * 1024
+# Left free on a disk we write to, so the rest of the system keeps working.
+_HEADROOM_BYTES = 200 * 1024 * 1024
+_MAX_ATTEMPTS = 4
+
+_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_WINDOWS_RESERVED = re.compile(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?")
+
+Progress = Callable[[int, int], None]
+
+
+class BackupError(Exception):
+    """`str()` is the message the user sees."""
+
+
+class Cancelled(Exception):
+    pass
+
+
+class _Changed(Exception):
+    """A book's files changed after the database snapshot."""
+
+
+def _os_message(exc: OSError, doing: str) -> str:
+    if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+        return f"Not enough disk space to {doing}."
+    if exc.errno == errno.EFBIG:
+        return "That disk can't hold a file this large (FAT32 stops at 4 GB). Choose another disk, or leave out the audio."
+    if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return f"Kotoba isn't allowed to {doing} there."
+    return f"Couldn't {doing} ({exc.strerror or exc})."
+
+
+def _check(cancel: threading.Event) -> None:
+    if cancel.is_set():
+        raise Cancelled
+
+
+# -- what goes in ----------------------------------------------------------
+
+
+@dataclass
+class _File:
+    path: Path
+    name: str  # inside the archive
+    size: int
+    mtime_ns: int
+    doc_id: str
+
+
+def _walk(top: Path) -> Iterator[os.DirEntry[str]]:
+    """Every regular file under `top`; symlinks are not followed."""
+    stack = [top]
+    while stack:
+        try:
+            entries = list(os.scandir(stack.pop()))
+        except FileNotFoundError:
+            continue  # deleted meanwhile
+        for e in entries:
+            if e.is_dir(follow_symlinks=False):
+                stack.append(Path(e.path))
+            elif e.is_file(follow_symlinks=False):
+                yield e
+
+
+def _list_files(top: Path, prefix: str, doc_id: str) -> Iterator[_File]:
+    for e in _walk(top):
+        if ".tmp" in e.name or e.name.startswith(".purge-"):
+            continue
+        try:
+            st = os.stat(e.path, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        rel = Path(e.path).relative_to(top).as_posix()
+        yield _File(Path(e.path), f"{prefix}/{rel}", st.st_size, st.st_mtime_ns, doc_id)
+
+
+def _core_files(docs: Path) -> dict[str, list[_File]]:
+    """Per document: everything but its audio and exports."""
+    out: dict[str, list[_File]] = {}
+    if not docs.is_dir():
+        return out
+    for d in os.scandir(docs):
+        if not d.is_dir(follow_symlinks=False) or not _ID_RE.fullmatch(d.name):
+            continue
+        files: list[_File] = []
+        for sub in os.scandir(d.path):
+            if sub.is_dir(follow_symlinks=False):
+                if sub.name not in ("audio", "exports"):
+                    files.extend(_list_files(Path(sub.path), f"docs/{d.name}/{sub.name}", d.name))
+        for f in os.scandir(d.path):
+            if f.is_file(follow_symlinks=False) and ".tmp" not in f.name and not f.name.startswith(".purge-"):
+                st = os.stat(f.path, follow_symlinks=False)
+                files.append(_File(Path(f.path), f"docs/{d.name}/{f.name}", st.st_size, st.st_mtime_ns, d.name))
+        out[d.name] = files
+    return out
+
+
+def _audio_files(docs: Path, doc_id: str, exports: set[str]) -> Iterator[_File]:
+    """Finished parts (an `.opus` with its `.json`) and finished exports."""
+    files = list(_list_files(docs / doc_id / "audio", f"docs/{doc_id}/audio", doc_id))
+    names = {f.name for f in files}
+    for f in files:
+        stem, _, ext = f.name.rpartition(".")
+        if ".pad" in f.name.rsplit("/", 1)[-1] or ext not in ("opus", "json"):
+            continue  # made again on demand
+        if f"{stem}.{'json' if ext == 'opus' else 'opus'}" in names:
+            yield f
+    for f in _list_files(docs / doc_id / "exports", f"docs/{doc_id}/exports", doc_id):
+        if f.name.rsplit("/", 1)[-1].removesuffix(".timeline.json") in exports:
+            yield f
+
+
+def _library_folder(db: sqlite3.Connection, home: str | None) -> Path | None:
+    row = db.execute("SELECT library_folder_path FROM settings WHERE id = 1").fetchone()
+    if not row or not row[0]:
+        return None
+    try:
+        return library_scan.resolve_library_path(row[0], home)
+    except (library_scan.LibraryScanError, OSError):
+        return None
+
+
+def _library_files(folder: Path) -> list[tuple[str, Path, int]]:
+    out = []
+    for book_id in library_scan.scan_library(folder):
+        try:
+            p = library_scan.resolve_book_path(folder, book_id)
+            out.append((book_id, p, p.stat().st_size))
+        except (library_scan.LibraryScanError, OSError):
+            _log.warning("backup: skipping unreadable library book %r", book_id)
+    return out
+
+
+def estimate(data_dir: Path, home: str | None) -> dict[str, Any]:
+    """Sizes for the dialog. Text is compressed, so the real file is smaller."""
+    docs = data_dir / "docs"
+    core = sum(f.size for files in _core_files(docs).values() for f in files)
+    db_path = data_dir / _DB
+    audio = 0
+    for d in os.scandir(docs) if docs.is_dir() else ():
+        if d.is_dir(follow_symlinks=False):
+            for sub in ("audio", "exports"):
+                for e in _walk(Path(d.path) / sub):
+                    try:
+                        audio += e.stat(follow_symlinks=False).st_size
+                    except FileNotFoundError:
+                        pass
+    with closing(sqlite3.connect(db_path, timeout=30)) as db:
+        books = db.execute("SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL").fetchone()[0]
+        folder = _library_folder(db, home)
+    library = _library_files(folder) if folder else []
+    return {
+        "books": books,
+        "base_bytes": core + sum(p.stat().st_size for n in _DB_FILES if (p := data_dir / n).exists()),
+        "audio_bytes": audio,
+        "library_bytes": sum(size for _, _, size in library),
+        "library_files": len(library),
+    }
+
+
+# -- writing ---------------------------------------------------------------
+
+
+def create_backup(
+    *,
+    data_dir: Path,
+    target: Path,
+    home: str | None,
+    app_version: str,
+    include_audio: bool,
+    include_library: bool,
+    window_settings: dict[str, str],
+    cancel: threading.Event,
+    progress: Progress = lambda done, total: None,
+) -> None:
+    """Writes the archive to `target`. Blocking. A failed or cancelled backup
+    leaves nothing behind, and a file that was already there as it was."""
+    if not target.is_absolute() or target.suffix.lower() != ".zip":
+        raise BackupError("Choose a file name that ends in .zip.")
+    if target.resolve().is_relative_to(data_dir.resolve()):
+        raise BackupError("Choose a place outside Kotoba's own data folder.")
+    part = target.with_name(f"{target.name}.{uuid.uuid4().hex[:8]}.part")
+    snapshot = data_dir / f"{SNAPSHOT_PREFIX}{uuid.uuid4().hex[:8]}.sqlite"
+    try:
+        for attempt in range(_MAX_ATTEMPTS):
+            try:
+                _write_archive(
+                    data_dir, part, snapshot, home, app_version, include_audio, include_library,
+                    window_settings, cancel, progress,
+                )
+                break
+            except _Changed as exc:
+                _log.info("backup: %s changed while it was copied; starting over", exc)
+                if attempt == _MAX_ATTEMPTS - 1:
+                    raise BackupError(
+                        "Books kept changing while they were copied. Wait until Kotoba has finished importing, then try again."
+                    ) from exc
+        _check(cancel)
+        os.replace(part, target)
+    except OSError as exc:
+        raise BackupError(_os_message(exc, "write the backup")) from exc
+    finally:
+        for p in (part, snapshot, Path(f"{snapshot}-wal"), Path(f"{snapshot}-shm"), Path(f"{snapshot}-journal")):
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                _log.warning("backup: couldn't remove %s", p)
+
+
+def _snapshot(source: Path, dest: Path) -> None:
+    dest.unlink(missing_ok=True)
+    with closing(sqlite3.connect(source, timeout=30)) as src, closing(sqlite3.connect(dest)) as dst:
+        src.backup(dst)
+        dst.execute("PRAGMA journal_mode=DELETE")
+
+
+def _write_archive(
+    data_dir: Path, part: Path, snapshot: Path, home: str | None, app_version: str,
+    include_audio: bool, include_library: bool, window_settings: dict[str, str],
+    cancel: threading.Event, progress: Progress,
+) -> None:
+    docs = data_dir / "docs"
+    core = _core_files(docs)  # before the snapshot: see the module docstring
+    _check(cancel)
+    _snapshot(data_dir / _DB, snapshot)
+    with closing(sqlite3.connect(snapshot)) as db:
+        rows = db.execute("SELECT id, status, deleted_at FROM documents").fetchall()
+        library_path = db.execute("SELECT library_folder_path FROM settings WHERE id = 1").fetchone()
+        exports = {
+            PureWindowsPath(r[0]).name
+            for r in db.execute("SELECT result_path FROM jobs WHERE kind = 'export' AND status = 'done' AND result_path IS NOT NULL")
+        }
+        folder = _library_folder(db, home) if include_library else None
+
+    must_match: list[_File] = []
+    may_change: list[_File] = []
+    for doc_id, status, _deleted in rows:
+        if status in ("ready", "failed"):
+            if doc_id not in core and (docs / doc_id).is_dir():
+                raise _Changed(doc_id)  # added between the listing and the snapshot
+            must_match.extend(core.get(doc_id, ()))
+        else:
+            may_change.extend(core.get(doc_id, ()))
+            if doc_id not in core:
+                raise _Changed(doc_id)
+        if include_audio:
+            may_change.extend(_audio_files(docs, doc_id, exports))
+        _check(cancel)
+    library = _library_files(folder) if folder else []
+
+    manifest = {
+        "format": FORMAT,
+        "format_version": FORMAT_VERSION,
+        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "app_version": app_version,
+        "schema_version": SCHEMA_VERSION,
+        "books": sum(1 for r in rows if r[2] is None),
+        "audio": include_audio,
+        "library": folder is not None,
+        "library_folder": library_path[0] if library_path else None,
+        "home": home,
+        "library_files": [
+            {"name": book_id, "entry": f"library/{i}{p.suffix.lower()}"} for i, (book_id, p, _) in enumerate(library)
+        ],
+        "window_settings": window_settings,
+    }
+    db_size = snapshot.stat().st_size
+    total = db_size + sum(f.size for f in must_match) + sum(f.size for f in may_change) + sum(s for _, _, s in library)
+    done = 0
+
+    def add(zf: zipfile.ZipFile, path: Path, name: str, expect: _File | None = None) -> None:
+        nonlocal done
+        with open(path, "rb") as src:
+            st = os.fstat(src.fileno())
+            if expect and (st.st_size, st.st_mtime_ns) != (expect.size, expect.mtime_ns):
+                raise _Changed(expect.doc_id)
+            info = zipfile.ZipInfo.from_file(path, name, strict_timestamps=False)
+            info.external_attr = 0o600 << 16
+            # Audio, EPUBs, PDFs and pictures are compressed already.
+            text = path.suffix.lower() in (".json", ".sqlite", ".txt", ".md")
+            info.compress_type = zipfile.ZIP_DEFLATED if text else zipfile.ZIP_STORED
+            with zf.open(info, "w") as dst:
+                while block := src.read(_CHUNK):
+                    _check(cancel)
+                    dst.write(block)
+                    done += len(block)
+                    progress(min(done, total), total)
+            # Files are replaced by a rename, but be sure nothing wrote into
+            # this one while it was read.
+            after = os.fstat(src.fileno())
+            if expect and (after.st_size, after.st_mtime_ns) != (expect.size, expect.mtime_ns):
+                raise _Changed(expect.doc_id)
+
+    progress(0, total)
+    with zipfile.ZipFile(part, "w", allowZip64=True) as zf:
+        zf.writestr("manifest.json", json.dumps(manifest, indent=1), compress_type=zipfile.ZIP_DEFLATED)
+        add(zf, snapshot, _DB)
+        for f in must_match:
+            try:
+                add(zf, f.path, f.name, f)
+            except FileNotFoundError:
+                raise _Changed(f.doc_id) from None
+        for f in may_change:
+            try:
+                add(zf, f.path, f.name)
+            except FileNotFoundError:
+                pass  # audio cleaned up meanwhile: restore drops its row
+        for entry, (_, path, _size) in zip(manifest["library_files"], library):
+            add(zf, path, entry["entry"])
+    with open(part, "rb+") as f:
+        os.fsync(f.fileno())
+
+
+# -- reading ---------------------------------------------------------------
+
+
+@dataclass
+class BackupInfo:
+    created_at: str
+    app_version: str
+    schema_version: int
+    books: int
+    audio: bool
+    library: bool
+    library_folder: str | None
+    home: str | None
+    library_files: list[dict[str, str]] = field(default_factory=list)
+    window_settings: dict[str, str] = field(default_factory=dict)
+
+
+_DAMAGED = "This file is damaged, or it isn't a Kotoba backup."
+
+
+def _safe_name(name: str, *, windows: bool = sys.platform == "win32") -> bool:
+    """Whether the relative POSIX path `name` stays below the folder it is
+    joined to, on this platform."""
+    if not name or "\0" in name or name.startswith("/"):
+        return False
+    parts = name.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return False
+    if windows:
+        return not any(re.search(r'[\\:<>"|?*\x00-\x1f]', p) or p[-1] in ". " or _WINDOWS_RESERVED.fullmatch(p) for p in parts)
+    return True
+
+
+def _read_info(zf: zipfile.ZipFile) -> BackupInfo:
+    try:
+        entry = zf.getinfo("manifest.json")
+        zf.getinfo(_DB)
+        if entry.file_size > _MAX_MANIFEST_BYTES:
+            raise BackupError(_DAMAGED)
+        m = json.loads(zf.read(entry))
+        if m["format"] != FORMAT:
+            raise BackupError(_DAMAGED)
+        if int(m["format_version"]) > FORMAT_VERSION or int(m["schema_version"]) > SCHEMA_VERSION:
+            raise BackupError(
+                f"This backup was made by a newer Kotoba ({str(m.get('app_version'))[:40]}). Update Kotoba, then restore it."
+            )
+        files = [{"name": str(f["name"]), "entry": str(f["entry"])} for f in m["library_files"]]
+        return BackupInfo(
+            created_at=str(m["created_at"]),
+            app_version=str(m["app_version"]),
+            schema_version=int(m["schema_version"]),
+            books=int(m["books"]),
+            audio=bool(m["audio"]),
+            library=bool(m["library"]),
+            library_folder=str(m["library_folder"]) if m.get("library_folder") else None,
+            home=str(m["home"]) if m.get("home") else None,
+            library_files=files,
+            window_settings={str(k): str(v) for k, v in (m.get("window_settings") or {}).items()},
+        )
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise BackupError(_DAMAGED) from exc
+
+
+def _open(path: Path) -> zipfile.ZipFile:
+    try:
+        return zipfile.ZipFile(path)
+    except zipfile.BadZipFile as exc:
+        raise BackupError(_DAMAGED) from exc
+    except OSError as exc:
+        raise BackupError(_os_message(exc, "read the backup")) from exc
+
+
+def inspect(path: Path) -> BackupInfo:
+    with _open(path) as zf:
+        try:
+            return _read_info(zf)
+        except (zipfile.BadZipFile, EOFError, NotImplementedError, RuntimeError) as exc:
+            raise BackupError(_DAMAGED) from exc
+
+
+def suggested_library_folder(info: BackupInfo, home: str | None) -> str | None:
+    """Where the library folder would be here: the same place under this
+    user's home. None when the backup has none, or it was outside home."""
+    if not info.library_folder or not home:
+        return None
+    windows = bool(PureWindowsPath(info.home or "").drive)
+    flavour = PureWindowsPath if windows else PurePosixPath
+    raw = info.library_folder
+    if raw == "~" or raw.startswith(("~/", "~\\")):
+        rel = flavour(raw[2:])
+    else:
+        try:
+            rel = flavour(raw).relative_to(flavour(info.home or home))
+        except ValueError:
+            return None
+    if ".." in rel.parts:
+        return None
+    return str(Path(home, *rel.parts))
+
+
+# -- restoring -------------------------------------------------------------
+
+
+def _resolve_library_target(folder: str, home: str | None, *, create: bool) -> Path:
+    """The library folder to restore to; under home, like the setting."""
+    if not home:
+        raise BackupError("The library folder can't be checked (HOST_HOME is not set).")
+    if library_scan._is_unc_or_device(folder) and sys.platform == "win32":
+        raise BackupError("The library folder must be inside your home folder.")
+    path = Path(folder).resolve()
+    if not path.is_relative_to(Path(home).resolve()):
+        raise BackupError("The library folder must be inside your home folder.")
+    if create:
+        path.mkdir(parents=True, exist_ok=True)
+    try:
+        return library_scan.resolve_library_path(str(path), home)
+    except library_scan.LibraryScanError as exc:
+        raise BackupError(exc.detail) from exc
+
+
+def _free(path: Path, needed: int, what: str) -> None:
+    free = shutil.disk_usage(path).free
+    if needed + _HEADROOM_BYTES > free:
+        gb = (needed + _HEADROOM_BYTES - free) / 1e9
+        raise BackupError(f"Not enough disk space to restore {what}: {max(gb, 0.1):.1f} GB more is needed.")
+
+
+async def prepare_restore(
+    *,
+    source: Path,
+    data_dir: Path,
+    home: str | None,
+    library_folder: str | None,
+    cancel: threading.Event,
+    progress: Progress = lambda done, total: None,
+) -> BackupInfo:
+    """Unpacks and checks `source`, ready for `apply_pending_restore`. The
+    live library is untouched, whatever happens here."""
+    staging = data_dir / STAGING
+    undo: list[Path] = []
+    try:
+        info, library = await asyncio.to_thread(
+            _unpack, source, data_dir, staging, home, library_folder, cancel, progress
+        )
+        _check(cancel)
+        await asyncio.to_thread(_check_database, staging / _DB)
+        # The normal migrations, on the copy.
+        db = await open_db(staging / _DB)
+        await db.close()
+        await asyncio.to_thread(_fix_database, staging, data_dir, info, library)
+        _check(cancel)
+        await asyncio.to_thread(_finish, data_dir, staging, info, library, undo, cancel)
+        return info
+    except BaseException as exc:
+        for p in reversed(undo):
+            try:
+                p.rmdir() if p.is_dir() else p.unlink()
+            except OSError:
+                _log.warning("restore: couldn't remove %s", p)
+        if library_folder:
+            _remove_library_staging(Path(library_folder))
+        discard_pending(data_dir)
+        if isinstance(exc, OSError):
+            raise BackupError(_os_message(exc, "restore the backup")) from exc
+        if isinstance(exc, sqlite3.Error):
+            raise BackupError(_DAMAGED) from exc
+        raise
+
+
+def _unpack(
+    source: Path, data_dir: Path, staging: Path, home: str | None, library_folder: str | None,
+    cancel: threading.Event, progress: Progress,
+) -> tuple[BackupInfo, Path | None]:
+    shutil.rmtree(staging, ignore_errors=True)
+    with _open(source) as zf:
+        try:
+            info = _read_info(zf)
+            by_entry = {f["entry"]: f["name"] for f in info.library_files}
+            if any(not _safe_name(n) for n in by_entry.values()):
+                raise BackupError(_DAMAGED)
+            library = None
+            if library_folder:
+                wanted = Path(library_folder)
+                if by_entry or wanted.is_dir():
+                    library = _resolve_library_target(library_folder, home, create=bool(by_entry))
+
+            plan: list[tuple[zipfile.ZipInfo, Path]] = []
+            seen: set[str] = set()
+            sizes = {"data": 0, "library": 0}
+            for e in zf.infolist():
+                if e.filename == "manifest.json":
+                    continue
+                parts = e.filename.split("/")
+                if e.filename in seen or not _safe_name(e.filename):
+                    raise BackupError(_DAMAGED)
+                seen.add(e.filename)
+                if e.filename == _DB or (parts[0] == "docs" and len(parts) >= 3 and _ID_RE.fullmatch(parts[1])):
+                    plan.append((e, staging.joinpath(*parts)))
+                    sizes["data"] += e.file_size
+                elif e.filename in by_entry and re.fullmatch(r"library/\d+\.\w+", e.filename):
+                    if library is not None:
+                        # `.part`: a library scan meanwhile must not see it.
+                        plan.append((e, library / STAGING_LIBRARY / f"{parts[1]}.part"))
+                        sizes["library"] += e.file_size
+                else:
+                    raise BackupError(_DAMAGED)
+
+            if library is not None and os.stat(library).st_dev == os.stat(data_dir).st_dev:
+                _free(data_dir, sizes["data"] + sizes["library"], "this backup")
+            else:
+                _free(data_dir, sizes["data"], "this backup")
+                if library is not None:
+                    _free(library, sizes["library"], "the library folder")
+
+            total = sizes["data"] + sizes["library"]
+            done = 0
+            progress(0, total)
+            staging.mkdir()
+            (staging / "docs").mkdir()
+            if library is not None:
+                shutil.rmtree(library / STAGING_LIBRARY, ignore_errors=True)
+            for e, dest in plan:
+                dest = library_scan._long_path(dest)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                # Reading stops at the declared size and checks the CRC.
+                with zf.open(e) as src, open(dest, "xb") as dst:
+                    while block := src.read(_CHUNK):
+                        _check(cancel)
+                        dst.write(block)
+                        done += len(block)
+                        progress(done, total)
+            return info, library
+        except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError) as exc:
+            raise BackupError(_DAMAGED) from exc
+
+
+STAGING_LIBRARY = ".kotoba-restore"
+
+
+def _remove_library_staging(folder: Path) -> None:
+    shutil.rmtree(library_scan._long_path(folder / STAGING_LIBRARY), ignore_errors=True)
+
+
+def _inside_doc(stored: str, doc_id: str) -> str | None:
+    """The part of a stored absolute path below `docs/<doc_id>/`, or None."""
+    _, sep, rest = stored.replace("\\", "/").rpartition(f"/docs/{doc_id}/")
+    return rest if sep and _safe_name(rest) else None
+
+
+def _check_database(path: Path) -> None:
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise BackupError(_DAMAGED)
+        # 0 is an empty file, which the migrations would fill with a new,
+        # empty library.
+        if not 0 < db.execute("PRAGMA user_version").fetchone()[0] <= SCHEMA_VERSION:
+            raise BackupError(_DAMAGED)
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger', 'view')").fetchone():
+            raise BackupError(_DAMAGED)
+
+
+def _fix_database(staging: Path, data_dir: Path, info: BackupInfo, library: Path | None) -> None:
+    """Makes the unpacked, migrated database fit this computer."""
+    with closing(sqlite3.connect(staging / _DB)) as db:
+        # These become folder and file names.
+        ids = {r[0] for r in db.execute("SELECT id FROM documents")}
+        if not all(isinstance(i, str) and _ID_RE.fullmatch(i) for i in ids):
+            raise BackupError(_DAMAGED)
+        for table, column in (
+            ("documents", "engine_id"), ("documents", "voice_id"),
+            ("chunk_audio", "chunk_id"), ("chunk_audio", "engine_id"), ("chunk_audio", "voice_id"),
+            ("settings", "default_engine_id"), ("settings", "default_voice_id"),
+        ):
+            for (v,) in db.execute(f"SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL"):
+                if not isinstance(v, str) or (v and ("/" in v or not _safe_name(v))):
+                    raise BackupError(_DAMAGED)
+
+        def moved(stored: str | None, doc_id: str) -> str | None:
+            rest = _inside_doc(stored or "", doc_id) if doc_id in ids else None
+            if rest is None or not staging.joinpath("docs", doc_id, *rest.split("/")).is_file():
+                return None
+            return str(data_dir.joinpath("docs", doc_id, *rest.split("/")))
+
+        # Prepared audio: point the rows at the new folder, and drop those
+        # whose file isn't here (all of them, in a backup without audio).
+        if not info.audio:
+            db.execute("DELETE FROM chunk_audio")
+        for rowid, doc_id, path, status in db.execute(
+            "SELECT rowid, doc_id, path, status FROM chunk_audio"
+        ).fetchall():
+            new = moved(path, doc_id)
+            if new:
+                db.execute("UPDATE chunk_audio SET path = ? WHERE rowid = ?", (new, rowid))
+            elif path or status in ("ready", "degraded", "synthesizing"):
+                db.execute("DELETE FROM chunk_audio WHERE rowid = ?", (rowid,))
+        for job_id, doc_id, path, status in db.execute(
+            "SELECT id, doc_id, result_path, status FROM jobs WHERE kind = 'export'"
+        ).fetchall():
+            new = moved(path, doc_id)
+            if new:
+                db.execute("UPDATE jobs SET result_path = ? WHERE id = ?", (new, job_id))
+            elif path or status not in ("failed", "cancelled"):
+                # Includes one that was running: don't start it by surprise.
+                db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+
+        if not info.audio:
+            # Books that were prepared in full go back in the queue, after
+            # what was queued already ('full' = queued or finished).
+            last = db.execute("SELECT COALESCE(MAX(queue_position), -1) FROM documents").fetchone()[0]
+            again = db.execute(
+                "SELECT id FROM documents WHERE audio_mode = 'full' AND queue_position IS NULL "
+                "AND deleted_at IS NULL ORDER BY prepared_at, created_at"
+            ).fetchall()
+            for n, (doc_id,) in enumerate(again, start=last + 1):
+                db.execute(
+                    "UPDATE documents SET background_synthesis = 1, queue_position = ? WHERE id = ?", (n, doc_id)
+                )
+            db.execute("UPDATE documents SET prepared_at = NULL, audio_last_used_at = NULL")
+        else:
+            # The retention clock starts over: an old backup's audio would
+            # otherwise be cleaned up an hour after restoring it.
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            db.execute("UPDATE documents SET audio_last_used_at = ? WHERE audio_last_used_at IS NOT NULL", (now,))
+
+        db.execute("UPDATE settings SET library_folder_path = ?", (str(library) if library else None,))
+        db.commit()
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        db.execute("PRAGMA journal_mode=DELETE")
+
+
+def _finish(
+    data_dir: Path, staging: Path, info: BackupInfo, library: Path | None, undo: list[Path], cancel: threading.Event
+) -> None:
+    try:
+        if library is not None:
+            root = Path(os.path.realpath(library))
+            for f in info.library_files:
+                _check(cancel)
+                src = library_scan._long_path(library / STAGING_LIBRARY / f"{f['entry'].split('/')[1]}.part")
+                dest = library.joinpath(*f["name"].split("/"))
+                if not src.is_file() or not Path(os.path.realpath(dest)).is_relative_to(root):
+                    raise BackupError(_DAMAGED)
+                if os.path.lexists(library_scan._long_path(dest)):
+                    continue  # never replace a file in the user's own folder
+                missing = [p for p in reversed(dest.relative_to(library).parents) if p.parts]
+                for p in missing:
+                    d = library_scan._long_path(library / p)
+                    if not d.exists():
+                        d.mkdir()
+                        undo.append(d)
+                long_dest = library_scan._long_path(dest)
+                os.rename(src, long_dest)
+                undo.append(long_dest)
+    finally:
+        if library is not None:
+            _remove_library_staging(library)
+    _check(cancel)
+    previous = data_dir / PREVIOUS
+    if previous.exists():
+        shutil.rmtree(previous)
+    with open(staging / _READY, "w") as f:
+        os.fsync(f.fileno())
+
+
+def is_pending(data_dir: Path) -> bool:
+    return (data_dir / STAGING / _READY).exists()
+
+
+def discard_pending(data_dir: Path) -> None:
+    """Forget a prepared restore. The marker goes first."""
+    staging = data_dir / STAGING
+    (staging / _READY).unlink(missing_ok=True)
+    shutil.rmtree(staging, ignore_errors=True)
+
+
+# -- the swap, at startup --------------------------------------------------
+
+
+def apply_pending_restore(data_dir: Path) -> bool | None:
+    """Call before opening the database. True: a restored library is in
+    place; False: it failed and the old one is back; None: nothing to do.
+    Safe to repeat after a crash at any point."""
+    for leftover in data_dir.glob(f"{SNAPSHOT_PREFIX}*"):
+        leftover.unlink(missing_ok=True)
+    staging, previous = data_dir / STAGING, data_dir / PREVIOUS
+    ready, install = staging / _READY, staging / _INSTALL
+    if not staging.exists():
+        return None
+    if not ready.exists() and not install.exists():
+        shutil.rmtree(staging, ignore_errors=True)  # interrupted while unpacking
+        return None
+    try:
+        if ready.exists():
+            previous.mkdir(exist_ok=True)
+            for name in (*_DB_FILES, "docs"):
+                if (data_dir / name).exists():
+                    os.rename(data_dir / name, previous / name)
+            os.rename(ready, install)
+        for name in (_DB, "docs"):
+            if (staging / name).exists():
+                os.rename(staging / name, data_dir / name)
+        shutil.rmtree(staging, ignore_errors=True)
+        _log.info("the restored library is in place")
+        return True
+    except OSError:
+        _log.exception("restoring the backup failed; going back to the previous library")
+        roll_back(data_dir)
+        return False
+
+
+def roll_back(data_dir: Path) -> bool:
+    """Puts the library from before the restore back. False if there is none."""
+    previous = data_dir / PREVIOUS
+    back = [n for n in (*_DB_FILES, "docs") if (previous / n).exists()]
+    if _DB in back:
+        for name in _DB_FILES:
+            (data_dir / name).unlink(missing_ok=True)
+    for name in back:
+        if name == "docs" and (data_dir / name).exists():
+            shutil.rmtree(data_dir / name)
+        os.rename(previous / name, data_dir / name)
+    discard_pending(data_dir)
+    shutil.rmtree(previous, ignore_errors=True)
+    return bool(back)
+
+
+def remove_previous(data_dir: Path) -> None:
+    """The restored library has opened: the old one can go. Blocking."""
+    previous = data_dir / PREVIOUS
+    if previous.exists():
+        shutil.rmtree(previous, ignore_errors=True)

@@ -5,6 +5,13 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Back up and restore**: Settings > Backup in the desktop app saves your
+  library in one file: books, reading positions, bookmarks, collections,
+  listening stats and settings, and if you want the prepared audio and the files
+  in your library folder. Restore it later or on another computer, also under
+  another user name. Your current library is only replaced once the backup has
+  been unpacked and checked. Phones have to be paired again on a new computer.
+  (#136)
 - **Less memory for the voice on computers without a supported GPU**: Kokoro
   now runs on ONNX Runtime there instead of PyTorch. The speech engine uses
   about 0.7 GB instead of 1.9 GB and is a little faster. Voices and word

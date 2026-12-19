@@ -1,0 +1,95 @@
+// Settings -> "Backup": the file dialogs, and the api calls that take the
+// chosen path (apps/api/app/routers/backup.py). The window only says what to
+// include; it never sends a path to a backup (src/scheme.js refuses those
+// routes), and it follows the progress through GET /api/backup/status.
+//
+// No electron import; `dialog` and `request` are injected.
+"use strict";
+
+const path = require("node:path");
+
+const FILTERS = [{ name: "Kotoba backup", extensions: ["zip"] }];
+
+// Inspecting reads a file that may be on a slow disk; the jobs themselves
+// answer at once.
+const TIMEOUT_MS = 120000;
+
+function localDate(d) {
+  const two = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+// Only short strings, and not too many: this ends up in the backup file.
+function cleanSettings(value) {
+  const out = {};
+  if (!value || typeof value !== "object") return out;
+  for (const [k, v] of Object.entries(value).slice(0, 50)) {
+    if (typeof v === "string" && k.length <= 100 && v.length <= 100000) out[k] = v;
+  }
+  return out;
+}
+
+// request(path, json) -> { status, body }
+function createBackup({ dialog, request, documentsDir, now = () => new Date() }) {
+  let chosen = null; // the backup the window was last shown the contents of
+
+  async function post(route, json) {
+    const { status, body } = await request(`/api/backup/${route}`, json, TIMEOUT_MS);
+    if (status < 300) return body;
+    throw new Error((body && typeof body.detail === "string" && body.detail) || `Kotoba answered with an error (${status}).`);
+  }
+
+  return {
+    // -> false if cancelled in the dialog, true once the backup is running.
+    async create(win, options) {
+      const { audio, library, windowSettings } = options && typeof options === "object" ? options : {};
+      const result = await dialog.showSaveDialog(win, {
+        title: "Back up Kotoba",
+        defaultPath: path.join(documentsDir(), `kotoba-backup-${localDate(now())}.zip`),
+        filters: FILTERS,
+        properties: ["createDirectory", "showOverwriteConfirmation"],
+      });
+      if (result.canceled || !result.filePath) return false;
+      const target = result.filePath.toLowerCase().endsWith(".zip") ? result.filePath : `${result.filePath}.zip`;
+      if (target !== result.filePath && (await this.exists(target))) {
+        // The dialog asked about the name without ".zip".
+        throw new Error(`${path.basename(target)} already exists. Choose another name.`);
+      }
+      await post("create", {
+        path: target,
+        include_audio: audio === true,
+        include_library: library === true,
+        window_settings: cleanSettings(windowSettings),
+      });
+      return true;
+    },
+    exists: (file) =>
+      require("node:fs").promises.access(file).then(
+        () => true,
+        () => false,
+      ),
+    // -> null if cancelled, else the file's name and what is in it.
+    async choose(win) {
+      const result = await dialog.showOpenDialog(win, {
+        title: "Choose a Kotoba backup",
+        defaultPath: documentsDir(),
+        filters: FILTERS,
+        properties: ["openFile"],
+      });
+      if (result.canceled || !result.filePaths[0]) return null;
+      const file = result.filePaths[0];
+      chosen = null;
+      const contents = await post("inspect", { path: file });
+      chosen = file;
+      return { name: path.basename(file), ...contents };
+    },
+    // Restores the file choose() returned last.
+    async restore(libraryFolder) {
+      if (!chosen) throw new Error("Choose a backup first.");
+      await post("restore", { path: chosen, library_folder: typeof libraryFolder === "string" && libraryFolder ? libraryFolder : null });
+      return true;
+    },
+  };
+}
+
+module.exports = { createBackup, cleanSettings };

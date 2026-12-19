@@ -1058,6 +1058,31 @@ for (const [name, fn] of Object.entries(COMPUTE_HANDLERS)) {
   });
 }
 
+// Settings -> "Backup" (window.kotobaDesktop.backup in app-preload.js).
+// Answers { error } instead of throwing, like the update check.
+const backups = require("./src/backup").createBackup({
+  dialog,
+  documentsDir: () => app.getPath("documents"),
+  request: (urlPath, json, timeoutMs) =>
+    schemeMod.requestOverSocket(schemeCtx.socketPath, { method: "POST", path: urlPath, token: TOKEN, json, timeoutMs }),
+});
+const BACKUP_HANDLERS = {
+  create: (win, options) => backups.create(win, options),
+  choose: (win) => backups.choose(win),
+  restore: (_win, libraryFolder) => backups.restore(libraryFolder),
+  restart: () => COMPUTE_HANDLERS.restart(),
+};
+for (const [name, fn] of Object.entries(BACKUP_HANDLERS)) {
+  ipcMain.handle(`kotoba:backup:${name}`, async (event, arg) => {
+    if (!fromAppWindow(event)) throw new Error("not allowed");
+    try {
+      return { value: await fn(appWin, arg) };
+    } catch (err) {
+      return { error: err.message };
+    }
+  });
+}
+
 // A second start hands its files over as `additionalData`: resolved against
 // its own working directory, and without the switches Chromium mixes into
 // the argv that `second-instance` gets.
