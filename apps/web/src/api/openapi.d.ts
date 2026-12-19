@@ -756,8 +756,8 @@ export interface paths {
         put?: never;
         /**
          * Read Document Next
-         * @description The user opened this book while its text still has to be read: it goes
-         *     before the other waiting books (see `extraction.read_next`). Does nothing
+         * @description The user opened this book while its text still has to be read: it
+         *     doesn't wait for the other books (see `extraction.read_next`). Does nothing
          *     for a book that isn't waiting.
          */
         post: operations["read_document_next_api_docs__doc_id__read_next_post"];

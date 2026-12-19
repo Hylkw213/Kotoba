@@ -73,8 +73,9 @@ async def test_the_pool_stays_while_anything_runs_or_waits(pool):
 async def test_pool_and_slots_follow_the_worker_count(pool, monkeypatch):
     for workers in (2, 4):
         monkeypatch.setattr(extraction, "_choose_workers", lambda n=workers: n)
-        assert extraction.get_pool()._max_workers == workers
-        assert extraction.get_slots().count == workers
+        monkeypatch.setattr(extraction, "_choose_spare", lambda workers: 1)
+        assert extraction.get_pool()._max_workers == workers + 1
+        assert (extraction.get_slots().count, extraction.get_slots().extra) == (workers, 1)
         extraction._retire_pool(extraction._usage)
 
 
@@ -85,6 +86,24 @@ def test_worker_count(monkeypatch, cores, free_gb, workers):
     monkeypatch.setattr(os, "cpu_count", lambda: cores)
     monkeypatch.setattr(host_load, "available_memory", lambda: free_gb and free_gb * 10**9)
     assert extraction._choose_workers() == workers
+
+
+@pytest.mark.parametrize("free_gb, workers, spare", [(32, 4, 2), (8, 3, 2), (4, 1, 1), (2, 1, 0), (1, 1, 0), (None, 4, 1)])
+def test_spare_workers_need_free_memory(monkeypatch, free_gb, workers, spare):
+    monkeypatch.setattr(host_load, "available_memory", lambda: free_gb and free_gb * 10**9)
+    assert extraction._choose_spare(workers) == spare
+
+
+async def test_one_spare_worker_is_started_ahead(pool, monkeypatch):
+    monkeypatch.setattr(extraction, "_choose_spare", lambda workers: 1)
+    monkeypatch.setattr(extraction, "_load_models", os.getpid)
+    with extraction._in_use():
+        extraction._warm_spare()
+        first = extraction._warming
+        extraction._warm_spare()
+        assert extraction._warming is first
+        await first
+        assert len(extraction.get_pool()._processes) == 1
 
 
 def test_available_memory(tmp_path):

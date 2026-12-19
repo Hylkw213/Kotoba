@@ -220,7 +220,7 @@ export function updateDocumentPosition(
   });
 }
 
-/** Lets a book whose text still has to be read go before the other waiting
+/** Has a book whose text still has to be read start now, before the waiting
  * ones. Does nothing for a book that isn't waiting. */
 export function readDocumentNext(id: string): Promise<void> {
   return request<void>(`/api/docs/${id}/read-next`, { method: "POST" });
