@@ -1,4 +1,6 @@
 import { useState } from "react";
+import type { BlendComponent } from "../api/types";
+import { ListenButton, type Listen } from "./ListenButton";
 import { IconClose } from "./modalIcons";
 
 export const MIN_BLEND = 2;
@@ -10,17 +12,27 @@ export interface BlendPart {
   weight: number;
 }
 
-/** Weight percentages (rounded) for display; empty/zero-sum -> zeros. */
+/** Whole percentages that add up to 100, for display: what rounding down
+ * leaves goes to the largest remainders. Empty/zero-sum -> zeros. */
 export function percentages(weights: number[]): number[] {
   const sum = weights.reduce((a, b) => a + b, 0);
-  return weights.map((w) => (sum > 0 ? Math.round((w / sum) * 100) : 0));
+  if (sum <= 0) return weights.map(() => 0);
+  const exact = weights.map((w) => (w / sum) * 100);
+  const result = exact.map(Math.floor);
+  const order = exact.map((e, i) => [e - result[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  const left = 100 - result.reduce((a, b) => a + b, 0);
+  for (const [, i] of order.slice(0, left)) result[i] += 1;
+  return result;
 }
 
 /** The voice panel's footer while blending: the voices ticked in the list
- * above it, how much of each, and a name. An empty name uses the suggested
- * one ("Heart + Alloy"). */
+ * above it, how much of each, and a name. It can't be saved without a name:
+ * that is what the player bar and the library show. */
 export function BlendForm({
   parts,
+  listen,
+  onTry,
+  loading,
   busy,
   onWeight,
   onRemove,
@@ -28,6 +40,11 @@ export function BlendForm({
   onCreate,
 }: {
   parts: BlendPart[];
+  listen: Listen;
+  /** A sample of the blend as it is now. */
+  onTry: (components: BlendComponent[]) => Promise<string>;
+  /** The voice model's name while it is still loading. */
+  loading: string | null;
   busy: boolean;
   onWeight: (id: string, weight: number) => void;
   onRemove: (id: string) => void;
@@ -35,9 +52,10 @@ export function BlendForm({
   onCreate: (name: string) => void;
 }) {
   const [name, setName] = useState("");
+  const components = parts.map((p) => ({ voice: p.id, weight: p.weight }));
   const pcts = percentages(parts.map((p) => p.weight));
-  const suggested = parts.map((p) => p.name).join(" + ").slice(0, 60);
   const enough = parts.length >= MIN_BLEND;
+  const ready = enough && name.trim() !== "" && !busy;
 
   return (
     <form
@@ -45,7 +63,7 @@ export function BlendForm({
       aria-label="Blend voices"
       onSubmit={(e) => {
         e.preventDefault();
-        if (enough && !busy) onCreate(name.trim() || suggested);
+        if (ready) onCreate(name.trim());
       }}
     >
       <p className="blend-form-hint" role="status">
@@ -54,6 +72,7 @@ export function BlendForm({
             ? "Drag to set how much of each voice you hear."
             : `That's the most voices a blend can have (${MAX_BLEND}).`
           : `Pick ${parts.length === 0 ? "two" : "another"} voice${parts.length === 0 ? "s" : ""} from the list to blend.`}
+        {enough && loading && ` ${loading} is still loading, so the first Listen takes a little longer.`}
       </p>
       {parts.map((p, i) => (
         <div className="blend-form-row" key={p.id}>
@@ -82,18 +101,25 @@ export function BlendForm({
         <input
           type="text"
           className="blend-form-name"
-          placeholder={suggested}
+          placeholder="Name your blend"
           aria-label="Blend name"
+          required
           maxLength={60}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
       )}
       <div className="voice-picker-confirm-actions">
+        <ListenButton
+          listen={listen}
+          recipe={JSON.stringify(components)}
+          make={() => onTry(components)}
+          disabled={!enough || busy}
+        />
         <button type="button" className="voice-picker-manage" onClick={onCancel}>
           Cancel
         </button>
-        <button type="submit" className="settings-save" disabled={!enough || busy}>
+        <button type="submit" className="settings-save" disabled={!ready}>
           {busy ? "Creating…" : "Create and use"}
         </button>
       </div>

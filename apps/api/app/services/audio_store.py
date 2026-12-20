@@ -269,6 +269,41 @@ async def encode_wav_to_opus(wav_bytes: bytes, bitrate: str | None = None) -> by
     )
 
 
+VOICE_CLIP_S = 20
+VOICE_CLIP_RATE = 24000
+
+
+async def voice_clip_wav(path: Path) -> bytes:
+    """The first `VOICE_CLIP_S` seconds of sound in a media file, as a mono
+    16-bit WAV. Reads a file, not a pipe: an m4a's index is often at its end.
+    Raises RuntimeError when ffmpeg finds no sound in it."""
+    pcm = await _run_ffmpeg(
+        [
+            # Local files only: a playlist must not make ffmpeg open others.
+            "-protocol_whitelist", "file,pipe",
+            "-i", str(path),
+            "-map", "0:a:0",
+            "-af", "silenceremove=start_periods=1:start_threshold=-45dB",
+            "-t", str(VOICE_CLIP_S),
+            "-ac", "1",
+            "-ar", str(VOICE_CLIP_RATE),
+            "-f", "s16le",
+            "pipe:1",
+        ],
+        b"",
+    )
+    if not pcm:
+        raise RuntimeError("no sound")
+    # Not ffmpeg's own WAV: written to a pipe, its header has no length.
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(VOICE_CLIP_RATE)
+        w.writeframes(pcm)
+    return out.getvalue()
+
+
 async def pad_opus_to_file(opus_bytes: bytes, out_path: Path, pad_ms: int, container: Literal["webm", "ogg"]) -> None:
     """Re-encodes Ogg/Opus bytes to Opus in `container` at `out_path` with
     `pad_ms` of silence appended (`apad`), at the same bitrate/format

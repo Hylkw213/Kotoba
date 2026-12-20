@@ -304,9 +304,34 @@ def test_blend_lifecycle_and_validation(engine_url: str) -> None:
             assert blend["installed"] is True and blend["removable"] is True
             assert abs(sum(x["weight"] for x in blend["blend"]) - 1.0) < 1e-6
             assert any(v["id"] == blend["id"] for v in c.get("/voices").json())
-            assert c.post(f"/voices/{blend['id']}/install").status_code == 400
+            # 501: an engine whose voices all come with the model installs none.
+            assert c.post(f"/voices/{blend['id']}/install").status_code in (400, 501)
         finally:
             assert c.delete(f"/voices/{blend['id']}").status_code == 204
+
+
+def test_voice_design_lifecycle_and_validation(engine_url: str) -> None:
+    languages = _get_info(engine_url).get("voice_design_languages") or []
+    if not languages:
+        pytest.skip("engine can't make voices from a description")
+    with httpx.Client(base_url=engine_url, timeout=600.0) as c:
+        for body in (
+            {"description": "", "language": languages[0]},
+            {"description": "an old man", "language": "xx"},
+        ):
+            assert c.post("/voices/designs/takes", json=body).status_code == 400, body
+        assert c.post("/voices/designs", json={"take_id": "nope", "name": "x"}).status_code == 404
+        r = c.post("/voices/designs/takes", json={"description": "an old man", "language": languages[0]})
+        assert r.status_code == 200, r.text
+        assert r.json()["duration_s"] > 1 and r.json()["audio_wav_b64"]
+        r = c.post("/voices/designs", json={"take_id": r.json()["take_id"], "name": "Contract voice"})
+        assert r.status_code == 201
+        voice = r.json()
+        try:
+            assert voice["made"] == "design" and voice["removable"] is True
+            assert any(v["id"] == voice["id"] for v in c.get("/voices").json())
+        finally:
+            assert c.delete(f"/voices/{voice['id']}").status_code == 204
 
 
 def test_synthesize_unknown_voice_is_4xx(engine_url: str) -> None:

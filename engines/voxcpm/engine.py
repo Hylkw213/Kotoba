@@ -15,7 +15,13 @@ well.
   model keeps the clip's accent, so British English has clips of its own
   (`*_gb`, read by Kokoro's British voices Emma and George); every other
   language reads with the two designed ones. Ids are `<language>_<clip>`.
-- **Text**: sent as given. voxcpm's optional normalizer is English/Chinese
+- **Voices of the user's own**: made the same way, from a description
+  (`design_voice`), or cloned from a recording. The take the user saves, or
+  the recording, is the clip (`common/own_voices.py`).
+- **Text**: the model takes bracketed text for an instruction about how to
+  speak and doesn't read it, at the start of a text ("(whispering) ...") and
+  often in the middle too, so brackets are turned into pauses
+  (`speakable`). Otherwise sent as given. voxcpm's optional normalizer is English/Chinese
   only (it would read Dutch digits in English), and Kotoba's text
   pipeline has normalized English already.
 - **torchaudio**: `voxcpm` imports it at module load for its first-
@@ -34,6 +40,7 @@ import gc
 import importlib.util
 import logging
 import os
+import re
 import shutil
 import sys
 import types
@@ -41,8 +48,9 @@ from pathlib import Path
 
 import numpy as np
 
-from common.backend import EngineBackend, ProgressCallback, SynthResult, UnknownVoiceError
+from common.backend import EngineBackend, ProgressCallback, SynthResult, UnknownVoiceError, VoiceManagementError
 from common.languages import label
+from common.own_voices import OwnVoiceStore, default_dir
 from common.schemas import InfoResponse, Voice
 
 logger = logging.getLogger("engine.voxcpm")
@@ -100,6 +108,54 @@ def split_voice_id(voice_id: str) -> tuple[str, str]:
     return code, clip
 
 
+_OPEN, _CLOSE = re.escape("([{（［｛【"), re.escape(")]}）］｝】")
+
+
+def speakable(text: str) -> str:
+    """`text` with its brackets turned into pauses: "He laughed (quietly) and
+    left." -> "He laughed, quietly, and left." The model would leave out what
+    is between them."""
+    if not re.search(f"[{_OPEN}{_CLOSE}]", text):
+        return text
+    out = re.sub(rf"(?<=\w)[{_OPEN}](\w+)[{_CLOSE}]", r"\1", text)  # "book(s)"
+    out = re.sub(rf"(?<=\w)\s+[{_OPEN}]\s*(?=\w)", ", ", out)
+    out = re.sub(rf"[{_OPEN}]\s*", "", out)
+    out = re.sub(rf"(?<=\w)\s*[{_CLOSE}](?=\s+\w)", ",", out)
+    out = re.sub(rf"\s*[{_CLOSE}]", "", out)
+    return out if out.strip() else text
+
+
+# What a take of a described voice says: long enough (about 10 s) to be a good
+# reference clip, calm enough to set the tone for a book. British English is
+# left out: the narrators needed clips of British voices to get the accent.
+DESIGN_TEXTS: dict[str, str] = {
+    "en-US": "The morning was quiet, and the house had not yet begun to stir. She opened the window, looked out over the garden, and wondered what the day would bring.",
+    "da": "Morgenen var stille, og huset var endnu ikke vågnet. Hun åbnede vinduet, så ud over haven og spekulerede på, hvad dagen ville bringe.",
+    "de": "Der Morgen war still, und das Haus war noch nicht erwacht. Sie öffnete das Fenster, blickte über den Garten und fragte sich, was der Tag wohl bringen würde.",
+    "es": "La mañana estaba tranquila y la casa aún no había despertado. Ella abrió la ventana, miró hacia el jardín y se preguntó qué traería el día.",
+    "fi": "Aamu oli hiljainen, eikä talo ollut vielä herännyt. Hän avasi ikkunan, katseli puutarhaan ja mietti, mitä päivä toisi tullessaan.",
+    "fr": "Le matin était calme, et la maison ne s'était pas encore réveillée. Elle ouvrit la fenêtre, regarda le jardin et se demanda ce que la journée allait apporter.",
+    "it": "La mattina era tranquilla e la casa non si era ancora svegliata. Lei aprì la finestra, guardò il giardino e si chiese che cosa avrebbe portato la giornata.",
+    "ko": "아침은 고요했고, 집은 아직 깨어나지 않았습니다. 그녀는 창문을 열고 정원을 바라보며 오늘은 어떤 하루가 될지 생각했습니다.",
+    "nl": "De ochtend was stil en het huis was nog niet ontwaakt. Ze opende het raam, keek uit over de tuin en vroeg zich af wat de dag zou brengen.",
+    "no": "Morgenen var stille, og huset hadde ennå ikke våknet. Hun åpnet vinduet, så ut over hagen og lurte på hva dagen ville bringe.",
+    "pl": "Poranek był cichy, a dom jeszcze się nie obudził. Otworzyła okno, spojrzała na ogród i zastanawiała się, co przyniesie dzień.",
+    "pt": "A manhã estava calma e a casa ainda não tinha acordado. Ela abriu a janela, olhou para o jardim e perguntou-se o que o dia traria.",
+    "ru": "Утро было тихим, и дом ещё не проснулся. Она открыла окно, посмотрела на сад и подумала о том, что принесёт этот день.",
+    "sv": "Morgonen var stilla och huset hade ännu inte vaknat. Hon öppnade fönstret, såg ut över trädgården och undrade vad dagen skulle föra med sig.",
+    "tr": "Sabah sessizdi ve ev henüz uyanmamıştı. Pencereyi açtı, bahçeye baktı ve günün ne getireceğini merak etti.",
+}
+
+
+def clean_description(description: str) -> str:
+    """The description as one line without brackets: it is sent to the model
+    between a pair of them."""
+    text = " ".join(re.sub(f"[{_OPEN}{_CLOSE}]", " ", description or "").split())
+    if not 3 <= len(text) <= 300:
+        raise VoiceManagementError(400, "describe the voice in 3 to 300 characters")
+    return text
+
+
 def _torchaudio_stub() -> types.ModuleType:
     mod = types.ModuleType("torchaudio")
     mod.__kotoba_stub__ = True
@@ -142,6 +198,7 @@ class Backend(EngineBackend):
         self._model = None
         self._requested_device = os.environ.get("ENGINE_DEVICE", "cuda")
         self.device = "cpu"
+        self._own = OwnVoiceStore(default_dir(self.engine_id))
 
     def info(self) -> InfoResponse:
         return InfoResponse(
@@ -155,10 +212,42 @@ class Backend(EngineBackend):
             coresident=False,
             sample_rate=SAMPLE_RATE,
             languages=LANGUAGES,
+            voice_design_languages=list(DESIGN_TEXTS),
+            voice_clone_languages=LANGUAGES,
         )
 
     def voices(self) -> list[Voice]:
-        return catalog()
+        return catalog() + self._own.list_voices()
+
+    def delete_voice(self, voice_id: str) -> None:
+        if self._own.delete(voice_id):
+            return
+        if any(v.id == voice_id for v in catalog()):
+            raise VoiceManagementError(409, f"{voice_id!r} comes with VoxCPM2 and cannot be removed")
+        raise UnknownVoiceError(voice_id)
+
+    def design_text(self, description: str, language: str) -> str:
+        clean_description(description)
+        if language not in DESIGN_TEXTS:
+            raise VoiceManagementError(400, f"can't make a voice in {language!r}")
+        return DESIGN_TEXTS[language]
+
+    def design_voice(self, description: str, language: str, seed: int) -> SynthResult:
+        text = self.design_text(description, language)
+        return self._generate(f"({clean_description(description)}){text}", language, seed)
+
+    def keep_take(self, description: str, language: str, audio: np.ndarray, sample_rate: int) -> str:
+        return self._own.keep_take(clean_description(description), language, audio, sample_rate)
+
+    def save_design(self, take_id: str, name: str) -> Voice:
+        return self._own.save_take(take_id, name)
+
+    def clone_voice(
+        self, name: str, language: str, audio: np.ndarray, sample_rate: int, try_out: bool = False
+    ) -> Voice:
+        if language not in LANGUAGES:
+            raise VoiceManagementError(400, f"can't make a voice in {language!r}")
+        return self._own.clone(name, language, audio, sample_rate, try_out)
 
     def load(self, progress_cb: ProgressCallback) -> None:
         import torch
@@ -192,16 +281,24 @@ class Backend(EngineBackend):
             pass
 
     def synth(self, text: str, voice: str, speed: float = 1.0, seed: int | None = None) -> SynthResult:
+        own = self._own.get(voice)
+        if own is not None:
+            code, path = own.language, own.clip
+        else:
+            code, clip = split_voice_id(voice)
+            path = VOICES_DIR / f"{clip}.flac"
+        return self._generate(speakable(text), code, seed, path)
+
+    def _generate(self, text: str, code: str, seed: int | None, reference: Path | None = None) -> SynthResult:
         if self._model is None:
             raise RuntimeError("engine not loaded")
         import torch
 
-        code, clip = split_voice_id(voice)
         if seed is not None:
             torch.manual_seed(seed)
         wav = self._model.generate(
             text=text,
-            reference_wav_path=str(VOICES_DIR / f"{clip}.flac"),
+            reference_wav_path=str(reference) if reference else None,
             cfg_value=2.0,
             inference_timesteps=10,
             normalize=False,

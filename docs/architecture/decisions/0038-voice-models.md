@@ -99,3 +99,26 @@ the time in front of you, before preparing starts.
   could only offer a model's voices once it was downloaded. When a model
   adds or renames a voice, rerun `scripts/make-voice-samples.py` (it needs
   the models downloaded and, for VoxCPM2, a GPU).
+
+## Addition (2026-12-20): voices of the user's own
+
+VoxCPM2 can make a voice from a description, but every take is another
+speaker, also with the same words. So the description is only used to make
+takes (`POST /voices/designs/takes`); the one the user saves
+(`POST /voices/designs`) becomes a reference clip, like the built-in
+narrators, and every chunk is read with that. Clips are in
+`<models>/voxcpm-voices` (`engines/common/own_voices.py`), apart from the
+weights, so removing the model's download keeps them.
+
+What each model can do decides what is offered, per language, in `/info`:
+
+- **Cloning** (`POST /voices/clones`; VoxCPM2, Zonos 3) stores the recording as
+  such a clip. The api cuts it to 20 seconds of mono sound with ffmpeg first.
+- **Pace** (`POST /voices/paces`; Zonos 3) is a voice of its own rather than a
+  setting, because prepared audio is kept per voice. The model takes UTF-8 bytes
+  per second, which isn't comparable across scripts, so Latin script only.
+- **Blends** (Kokoro, Kitten TTS) share `engines/common/blends.py`.
+
+The description feature also means that VoxCPM2 takes bracketed text for an instruction
+and leaves it out, in the middle of a sentence too. Its engine turns brackets
+into pauses before synthesis (`speakable`).

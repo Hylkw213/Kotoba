@@ -20,6 +20,7 @@ import type {
   Engine,
   EngineVoice,
   BlendComponent,
+  DesignTake,
   ExportRequest,
   GenerationState,
   EnginePool,
@@ -27,6 +28,7 @@ import type {
   Job,
   LanguageImpact,
   LibrarySyncResult,
+  Pace,
   PositionUpdate,
   Settings,
   SettingsUpdate,
@@ -392,6 +394,75 @@ export function createBlend(
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ name, components }),
   });
+}
+
+/** Makes one take of a voice that fits `description`. Takes a while: about as
+ * long as the take itself, plus loading the model the first time. */
+export function makeDesignTake(engineId: string, description: string, language: string): Promise<DesignTake> {
+  return request<DesignTake>(`/api/engines/${engineId}/voices/designs/takes`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ description, language }),
+  });
+}
+
+export function saveDesign(engineId: string, takeId: string, name: string): Promise<EngineVoice> {
+  return request<EngineVoice>(`/api/engines/${engineId}/voices/designs`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ take_id: takeId, name }),
+  });
+}
+
+/** A voice that sounds like the person in `file` (audio or video). */
+export function cloneVoice(engineId: string, file: File, name: string, language: string): Promise<EngineVoice> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("name", name);
+  form.append("language", language);
+  return request<EngineVoice>(`/api/engines/${engineId}/voices/clones`, { method: "POST", body: form });
+}
+
+export function paceVoice(engineId: string, name: string, voice: string, pace: Pace): Promise<EngineVoice> {
+  return request<EngineVoice>(`/api/engines/${engineId}/voices/paces`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name, voice, pace }),
+  });
+}
+
+/** Loads a voice model ahead of time, if that doesn't unload another one. */
+export async function preloadEngine(engineId: string): Promise<void> {
+  await request(`/api/engines/${engineId}/load?if_room=true`, { method: "POST" });
+}
+
+/** How a voice would sound, before it is saved: a sample as base64 WAV. */
+async function tryVoice(engineId: string, kind: string, init: RequestInit): Promise<string> {
+  const r = await request<{ audio_wav_b64: string }>(`/api/engines/${engineId}/voices/${kind}/try`, {
+    method: "POST",
+    ...init,
+  });
+  return r.audio_wav_b64;
+}
+
+const json = (body: unknown): RequestInit => ({
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export function tryBlend(engineId: string, components: BlendComponent[]): Promise<string> {
+  return tryVoice(engineId, "blends", json({ components }));
+}
+
+export function tryClone(engineId: string, file: File, language: string): Promise<string> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("language", language);
+  return tryVoice(engineId, "clones", { body: form });
+}
+
+export function tryPace(engineId: string, voice: string, pace: Pace): Promise<string> {
+  return tryVoice(engineId, "paces", json({ voice, pace }));
 }
 
 export function enginePreviewUrl(engineId: string, voiceId: string): string {

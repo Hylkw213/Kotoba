@@ -5,7 +5,7 @@ installed and can't be deleted (a pack is ~0.5 MB; all of them together are
 a fraction of the model). Their packs, `<voices_dir>/<id>.pt`, are fetched in
 the background once the model has loaded (`fetch_missing`), and one that is
 needed before that is downloaded on the spot (`pack`). Blends are named, immutable weighted
-sums of 2-4 preset packs, stored in `<voices_dir>/blends.json`; their packs
+sums of 2-4 preset packs, stored in `<voices_dir>/blends.json` (`common/blends.py`); their packs
 are computed on demand (`sum(w_i * pack_i)`), never written to disk.
 
 This module deliberately imports neither torch nor huggingface_hub: the
@@ -17,7 +17,6 @@ testable with plain Python objects as "tensors" (anything supporting
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import secrets
@@ -27,6 +26,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from common.backend import VoiceManagementError
+from common.blends import BlendStore, is_try
 from common.schemas import BlendComponent, Voice
 
 logger = logging.getLogger("engine.kokoro.voices")
@@ -34,7 +34,6 @@ logger = logging.getLogger("engine.kokoro.voices")
 DEFAULT_VOICE = "af_heart"
 APPROX_PACK_BYTES = 522_000  # each pack is ~0.5 MB
 MIGRATED_MARKER = ".migrated"
-BLENDS_FILE = "blends.json"
 
 # downloader(voice_id) -> local path of the downloaded pack (may be in a cache)
 Downloader = Callable[[str], Path]
@@ -56,12 +55,6 @@ def default_voices_dir() -> Path:
     return base / "kokoro-voices"
 
 
-def _atomic_write_text(path: Path, text: str) -> None:
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-
-
 class VoiceStore:
     def __init__(
         self,
@@ -80,6 +73,7 @@ class VoiceStore:
         self._cache_lookup = cache_lookup
         self.default_voice = default_voice
         self._lock = threading.RLock()
+        self.blends = BlendStore(self.dir, lambda: self._catalog, prefix=lambda voice_id: voice_id[:2])
         self._packs: dict[str, Any] = {}
         # Per-voice in-flight download guard, so two installs of one voice
         # don't both download. Downloads run *outside* `_lock`: holding it
@@ -89,6 +83,7 @@ class VoiceStore:
         self._fetcher: threading.Thread | None = None
         self.dir.mkdir(parents=True, exist_ok=True)
         self._migrate()
+        self.blends.rename_unnamed()
 
     # -- paths / state ---------------------------------------------------
 
@@ -122,22 +117,6 @@ class VoiceStore:
         shutil.copyfile(src, tmp)
         os.replace(tmp, dest)
 
-    # -- blends persistence ------------------------------------------------
-
-    def _read_blends(self) -> list[dict]:
-        path = self.dir / BLENDS_FILE
-        if not path.exists():
-            return []
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return data if isinstance(data, list) else []
-        except (OSError, ValueError):
-            logger.warning("unreadable %s; treating as empty", path)
-            return []
-
-    def _write_blends(self, blends: list[dict]) -> None:
-        _atomic_write_text(self.dir / BLENDS_FILE, json.dumps(blends, indent=2))
-
     # -- listing -----------------------------------------------------------
 
     def _preset_voice(self, voice_id: str) -> Voice:
@@ -149,30 +128,10 @@ class VoiceStore:
             }
         )
 
-    def _blend_voice(self, b: dict) -> Voice:
-        comps = [BlendComponent(**c) for c in b["components"]]
-        top = max(comps, key=lambda c: c.weight)  # max() keeps the first on ties
-        base = self._catalog[top.voice]
-        parts = ", ".join(
-            f"{round(c.weight * 100)}% {self._catalog[c.voice].name}" for c in comps
-        )
-        return Voice(
-            id=b["id"],
-            name=b["name"],
-            gender=base.gender,
-            description=f"Blend: {parts}",
-            language=base.language,
-            language_label=base.language_label,
-            installed=True,
-            removable=True,
-            blend=comps,
-        )
-
     def list_voices(self) -> list[Voice]:
         with self._lock:
             out = [self._preset_voice(v) for v in self._order]
-            out += [self._blend_voice(b) for b in self._read_blends()]
-            return out
+            return out + self.blends.list_voices()
 
     def get(self, voice_id: str) -> Voice | None:
         for v in self.list_voices():
@@ -183,7 +142,7 @@ class VoiceStore:
     # -- install / delete --------------------------------------------------
 
     def _is_blend(self, voice_id: str) -> bool:
-        return any(b["id"] == voice_id for b in self._read_blends())
+        return self.blends.components(voice_id) is not None
 
     def install(self, voice_id: str) -> Voice:
         with self._lock:
@@ -219,11 +178,8 @@ class VoiceStore:
         with self._lock:
             if voice_id in self._catalog:
                 raise VoiceManagementError(409, f"{voice_id!r} comes with Kokoro and cannot be removed")
-            blends = self._read_blends()
-            kept = [b for b in blends if b["id"] != voice_id]
-            if len(kept) == len(blends):
+            if not self.blends.delete(voice_id):
                 raise VoiceManagementError(404, f"unknown voice {voice_id!r}")
-            self._write_blends(kept)
             self._packs.pop(voice_id, None)
 
     def ensure_default(self) -> None:
@@ -250,36 +206,11 @@ class VoiceStore:
 
     # -- blends ------------------------------------------------------------
 
-    def create_blend(self, name: str, components: list[BlendComponent]) -> Voice:
-        name = (name or "").strip()
-        if not 1 <= len(name) <= 60:
-            raise VoiceManagementError(400, "blend name must be 1-60 characters")
-        if not 2 <= len(components) <= 4:
-            raise VoiceManagementError(400, "a blend needs 2 to 4 voices")
-        ids = [c.voice for c in components]
-        if len(set(ids)) != len(ids):
-            raise VoiceManagementError(400, "blend voices must be distinct")
+    def create_blend(self, name: str, components: list[BlendComponent], try_out: bool = False) -> Voice:
+        self.blends.check(name, components, try_out)
         for c in components:
-            if c.voice not in self._catalog:
-                raise VoiceManagementError(400, f"unknown or non-preset blend voice {c.voice!r}")
-            if not c.weight > 0:
-                raise VoiceManagementError(400, "blend weights must be greater than 0")
-        total = sum(c.weight for c in components)
-        norm = [BlendComponent(voice=c.voice, weight=c.weight / total) for c in components]
-        top = max(norm, key=lambda c: c.weight)
-        for c in norm:
             self.install(c.voice)  # auto-install missing components (no lock held)
-        with self._lock:
-            existing = {b["id"] for b in self._read_blends()}
-            while True:
-                bid = f"{top.voice[:2]}_blend_{secrets.token_hex(4)}"
-                if bid not in existing:
-                    break
-            blends = self._read_blends()
-            entry = {"id": bid, "name": name, "components": [c.model_dump() for c in norm]}
-            blends.append(entry)
-            self._write_blends(blends)
-            return self._blend_voice(entry)
+        return self.blends.create(name, components, try_out)
 
     # -- tensors -----------------------------------------------------------
 
@@ -296,12 +227,13 @@ class VoiceStore:
                 self.install(voice_id)  # no-op: it was downloaded above
                 t = self._load_tensor(self._pack_path(voice_id))
             else:
-                blend = next((b for b in self._read_blends() if b["id"] == voice_id), None)
-                if blend is None:
+                components = self.blends.components(voice_id)
+                if components is None:
                     raise VoiceManagementError(404, f"unknown voice {voice_id!r}")
                 t = None
-                for c in blend["components"]:
-                    part = c["weight"] * self.pack(c["voice"])
+                for c in components:
+                    part = c.weight * self.pack(c.voice)
                     t = part if t is None else t + part
-            self._packs[voice_id] = t
+            if not is_try(voice_id):
+                self._packs[voice_id] = t
             return t

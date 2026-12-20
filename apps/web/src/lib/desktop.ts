@@ -138,6 +138,7 @@ export interface ChosenBackup {
   created_at: string;
   app_version: string;
   books: number;
+  voices: number;
   audio: boolean;
   library_files: number;
   had_library_folder: boolean;

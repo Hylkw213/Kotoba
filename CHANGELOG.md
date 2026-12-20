@@ -5,6 +5,30 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Make a voice by describing it** (VoxCPM2): choose **Describe a voice** in the
+  Voice panel and say what it should sound like, such as "an older man, gravelly
+  and slow, slightly amused". Every try is a different voice; save the one you
+  like and it reads the whole book.
+- **Clone a voice** (VoxCPM2 and Zonos 3): choose a recording of 10 to 20 seconds
+  of somebody speaking and Kotoba reads with that voice. The recording stays on
+  your computer. Only use a voice you have permission to copy.
+- **Change the pace** (Zonos 3): have a voice itself speak slower or faster, from
+  very slow to fast, apart from the playback speed. For languages in Latin script.
+- **Listen before you save**: every voice you make can be heard first, with
+  **Listen** next to the save button. The model already loads while you pick
+  voices for a blend.
+- **Kitten TTS voices can be blended** too, also across languages.
+- **My voices**: the voices you made yourself are together in the Voice panel.
+- **Backups include the voices you made**: blends, described and cloned voices,
+  and voices at another pace. Restoring adds them to the ones you already have.
+- **Computers with two graphics chips**: Kotoba could measure the memory of the
+  small built-in one, and then said "waiting for VRAM" and stopped reading.
+- **Closing Kotoba while it reads books in** (after adding many, or restoring a
+  backup) no longer marks the ones it was busy with as damaged.
+- **Deleting a voice you made asks first.**
+- **VoxCPM2 no longer skips text in brackets.** It took "(quietly)" for an
+  instruction and left it out. Audio made before this keeps the gaps until it is
+  made again.
 - **Phone: italics and bold while you read along**, as on the desktop, also
   offline. For EPUB and MOBI books. Books already on the phone get them the next
   time it is connected, without downloading the audio again; for a book added
@@ -24,9 +48,9 @@ version is also its GitHub release notes (`scripts/release.sh`).
   in all), so they also work offline afterwards. The play button that lets you
   hear a voice is easier to spot.
 - **Blend voices where you pick them**: choose **Blend voices** in the Voice
-  panel, tick two to four voices, set how much of each and use the result. The
-  separate "Manage voices" window is gone; delete a blend with the bin icon next
-  to it.
+  panel, tick two to four voices, set how much of each, listen to it and use the
+  result. Give it a name: that is what you see while listening. The separate
+  "Manage voices" window is gone; delete a blend with the bin icon next to it.
 - **A calmer library while books are added**: covers, titles and authors now
   appear first, before the slower reading of the text, so a big library looks
   complete early on. Books that aren't ready look like any other and stay where

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-/** Same extraction SettingsDialog's live-save blocks use (`String(err)`). */
+/** What went wrong, without the class name ("ApiError: ") in front. */
 export function errorMessage(err: unknown): string {
-  return String(err);
+  return err instanceof Error && err.message ? err.message : String(err);
 }
 
 /** Wraps a fire-and-forget async handler: never rejects, tracks `pending`
@@ -12,6 +12,7 @@ export function useAsyncAction(): {
   run: (fn: () => Promise<void>) => Promise<boolean>;
   pending: boolean;
   error: string | null;
+  clear: () => void;
 } {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,5 +38,7 @@ export function useAsyncAction(): {
     }
   }, []);
 
-  return { run, pending, error };
+  const clear = useCallback(() => setError(null), []);
+
+  return { run, pending, error, clear };
 }

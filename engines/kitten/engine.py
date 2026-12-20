@@ -20,6 +20,9 @@ with an English word error rate of 6% (Kokoro: 5%).
   (`engine_kokoro/espeak_cli.py`, ADR 26). Nothing GPL is imported.
 - **Word timings**: none from the model; `timing_source="aligned"` makes
   the server time the words with the recognizer (`common/align.py`).
+- **Blends**: a voice is a pack of style vectors, and one model speaks every
+  language, so a weighted sum of packs is a voice too, also across languages
+  (`common/blends.py`). It reads the language of the voice that weighs most.
 - **ROCm**: the model's LSTMs carry dropout, which makes MIOpen JIT a
   kernel the torch wheel can't build (the same bug Kokoro works around).
   Dropout is a no-op in eval mode, so it is zeroed after loading.
@@ -35,9 +38,11 @@ import sys
 
 import numpy as np
 
-from common.backend import EngineBackend, ProgressCallback, SynthResult, UnknownVoiceError
+from common.backend import EngineBackend, ProgressCallback, SynthResult, UnknownVoiceError, VoiceManagementError
+from common.blends import BlendStore
 from common.languages import label
-from common.schemas import InfoResponse, Voice
+from common.own_voices import default_dir
+from common.schemas import BlendComponent, InfoResponse, Voice
 
 logger = logging.getLogger("engine.kitten")
 
@@ -177,6 +182,9 @@ class Backend(EngineBackend):
         self._config: dict | None = None
         self._requested_device = os.environ.get("ENGINE_DEVICE", "cuda")
         self.device = "cpu"
+        self._blends = BlendStore(
+            default_dir(self.engine_id), self._presets, prefix=lambda voice_id: voice_id.partition("_")[0]
+        )
 
     def info(self) -> InfoResponse:
         return InfoResponse(
@@ -190,6 +198,7 @@ class Backend(EngineBackend):
             coresident=True,
             sample_rate=SAMPLE_RATE,
             languages=sorted(set(LANGUAGES.values())),
+            supports_blends=True,
         )
 
     def _repo_config(self) -> dict:
@@ -209,7 +218,37 @@ class Backend(EngineBackend):
         except Exception:  # noqa: BLE001 -- not downloaded yet: the default only
             logger.info("model not downloaded yet; listing the default voice only")
             return [Voice(id=DEFAULT_VOICE, name="Grace", gender="female", language="en-US", language_label=label("en-US"))]
-        return catalog(config)
+        return catalog(config) + self._blends.list_voices()
+
+    def _presets(self) -> dict[str, Voice]:
+        return {v.id: v for v in catalog(self._repo_config())}
+
+    def create_blend(self, name: str, components: list[BlendComponent], try_out: bool = False) -> Voice:
+        return self._blends.create(name, components, try_out)
+
+    def delete_voice(self, voice_id: str) -> None:
+        if self._blends.delete(voice_id):
+            return
+        if voice_id in self._presets():
+            raise VoiceManagementError(409, f"{voice_id!r} comes with Kitten TTS and cannot be removed")
+        raise UnknownVoiceError(voice_id)
+
+    def _blended(self, voice_id: str) -> str | None:
+        """Makes a blend known to the loaded model, as one more voice of its
+        language. Returns its key there; None when it isn't a blend."""
+        components = self._blends.components(voice_id)
+        if components is None:
+            return None
+        model, (lang, key) = self._model, split_voice_id(voice_id)
+        if not any(v["key"] == key for v in model._voices[lang]):
+            for old, voices in model._voices.items():  # drop earlier tries
+                for k in [v["key"] for v in voices if v["key"].startswith("try_")]:
+                    model._packs[model.config["languages"][old]["voices"]].pop(k, None)
+                voices[:] = [v for v in voices if not v["key"].startswith("try_")]
+            packs = [c.weight * model._pack(*split_voice_id(c.voice)) for c in components]
+            model._packs[model.config["languages"][lang]["voices"]][key] = sum(packs[1:], packs[0])
+            model._voices[lang].append({"key": key, "name": key})
+        return key
 
     def load(self, progress_cb: ProgressCallback) -> None:
         progress_cb("loading", 0)
@@ -293,6 +332,8 @@ class Backend(EngineBackend):
         if self._model is None:
             raise RuntimeError("engine not loaded")
         lang, key = split_voice_id(voice)
+        if key.startswith(("blend_", "try_")) and self._blended(voice) is None:
+            raise UnknownVoiceError(voice)  # deleted
         if seed is not None:
             np.random.seed(seed % 2**32)
             try:

@@ -15,6 +15,9 @@ function formatBytes(n: number): string {
 }
 
 const books = (n: number) => `${n} ${n === 1 ? "book" : "books"}`;
+/** "7 books", and the voices the user made if there are any. */
+const contents = (c: { books: number; voices: number }) =>
+  c.voices ? `${books(c.books)} and ${c.voices} ${c.voices === 1 ? "voice" : "voices"} you made` : books(c.books);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Desktop only: the Backup pane (ADR 0042). The main process owns the file
@@ -199,10 +202,10 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
       <SettingsGroup title="Back up">
         <SettingItem
           label="Back up your library"
-          description="One file with your books, reading positions, bookmarks, collections, listening stats and settings. After a restore, Kotoba reads the books again, which can take a while. Paired phones are not in it."
+          description="One file with your books, reading positions, bookmarks, collections, listening stats, settings and the voices you made. After a restore, Kotoba reads the books again, which can take a while. Paired phones are not in it."
           status={
             size != null && estimate
-              ? { id: "settings-backup-size", text: `${books(estimate.books)}, about ${formatBytes(size)}` }
+              ? { id: "settings-backup-size", text: `${contents(estimate)}, about ${formatBytes(size)}` }
               : undefined
           }
         >
@@ -232,7 +235,7 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
         {!chosen ? (
           <SettingItem
             label="Restore a backup"
-            description="Shows what is in the file first. Restoring replaces everything in Kotoba; it doesn't add to it."
+            description="Shows what is in the file first. Restoring replaces everything in Kotoba; it doesn't add to it. Only the voices you made here stay."
           >
             <button type="button" className="settings-voice-button" disabled={busy} onClick={() => void choose()}>
               Restore…
@@ -242,7 +245,7 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
           <div className="settings-backup">
             <p className="settings-label">{chosen.name}</p>
             <p className="settings-desc">
-              {books(chosen.books)}, made on {new Date(chosen.created_at).toLocaleString()} with Kotoba {chosen.app_version}.{" "}
+              {contents(chosen)}, made on {new Date(chosen.created_at).toLocaleString()} with Kotoba {chosen.app_version}.{" "}
               {chosen.audio ? "With prepared audio." : "Without prepared audio: books you had fully prepared go back in the queue."}
             </p>
             {chosen.had_library_folder && (

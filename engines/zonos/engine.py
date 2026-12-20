@@ -15,6 +15,11 @@ the October benchmark: 6x real time on an RX 7900 XT, 2x on 4 CPU cores
   language; a language without a preset of its own (Dutch, Swedish, ...)
   gets the neutral American and British presets, listed under that
   language (`BORROWED`). Voice ids are `<language>_<preset>`.
+- **Voices of the user's own** (`common/own_voices.py`): cloned from a
+  recording, through the model's speaker encoder, or one of the voices here
+  read slower or faster. The model takes a speaking rate in UTF-8 bytes per
+  second, which says something else in every script, so a pace is only
+  offered for languages in Latin script.
 - **Word timings**: none from the model; `timing_source="aligned"` makes
   the server time the words with the recognizer (`common/align.py`).
   The recognizer also catches the takes where the model stops a sentence
@@ -29,9 +34,11 @@ import os
 
 import numpy as np
 
-from common.backend import EngineBackend, ProgressCallback, SynthResult, UnknownVoiceError
+from common.audio import wav_bytes_to_pcm16
+from common.backend import EngineBackend, ProgressCallback, SynthResult, UnknownVoiceError, VoiceManagementError
 from common.languages import label
-from common.schemas import InfoResponse, Voice
+from common.own_voices import OwnVoiceStore, default_dir
+from common.schemas import InfoResponse, Pace, Voice
 
 logger = logging.getLogger("engine.zonos")
 
@@ -65,6 +72,11 @@ LANGUAGES: dict[str, str] = {
     "tr": "tr",
     "uk": "uk",
 }
+
+# Letters per second asked for each pace. Left to itself a voice speaks at 13
+# to 17. Measured in English: the same 20 words take 12 s at 9 and 5.3 s at 20.
+PACES: dict[Pace, float] = {"very-slow": 9, "slow": 11, "calm": 13, "brisk": 17, "fast": 20}
+PACE_LANGUAGES = [code for code in LANGUAGES if code not in ("hi", "ko", "ru", "uk")]
 
 # The presets (from the repository's voices.json at REVISION), by the
 # language they were recorded in. Gimmick voices (anime, witch, ASMR) are
@@ -133,6 +145,8 @@ class Backend(EngineBackend):
         self._model = None
         self._requested_device = os.environ.get("ENGINE_DEVICE", "cuda")
         self.device = "cpu"
+        self._own = OwnVoiceStore(default_dir(self.engine_id))
+        self._speakers: dict[str, object] = {}  # clip name -> speaker embedding
 
     def info(self) -> InfoResponse:
         return InfoResponse(
@@ -146,10 +160,51 @@ class Backend(EngineBackend):
             coresident=True,
             sample_rate=SAMPLE_RATE,
             languages=list(LANGUAGES),
+            voice_clone_languages=list(LANGUAGES),
+            voice_pace_languages=PACE_LANGUAGES,
         )
 
     def voices(self) -> list[Voice]:
-        return catalog()
+        return catalog() + self._own.list_voices()
+
+    def delete_voice(self, voice_id: str) -> None:
+        if self._own.delete(voice_id):
+            return
+        if any(v.id == voice_id for v in catalog()):
+            raise VoiceManagementError(409, f"{voice_id!r} comes with Zonos and cannot be removed")
+        raise UnknownVoiceError(voice_id)
+
+    def clone_voice(
+        self, name: str, language: str, audio: np.ndarray, sample_rate: int, try_out: bool = False
+    ) -> Voice:
+        if language not in LANGUAGES:
+            raise VoiceManagementError(400, f"can't make a voice in {language!r}")
+        return self._own.clone(name, language, audio, sample_rate, try_out)
+
+    def pace_voice(self, name: str, voice_id: str, pace: Pace, try_out: bool = False) -> Voice:
+        base = next((v for v in self.voices() if v.id == voice_id), None)
+        if base is None:
+            raise UnknownVoiceError(voice_id)
+        if base.language not in PACE_LANGUAGES:
+            raise VoiceManagementError(400, f"can't change the pace in {base.language_label}")
+        return self._own.at_pace(name, base, pace, try_out)
+
+    def _speaker(self, voice_id: str) -> tuple[str, dict]:
+        """(language, what to pass `generate` for it) of a voice."""
+        own = self._own.get(voice_id)
+        if own is None:
+            code, name = split_voice_id(voice_id)
+            return code, {"voice": name}
+        if own.base is not None:
+            code, kwargs = self._speaker(own.base)
+            return code, {**kwargs, "condition_values": {"speaking_rate": PACES[own.pace]}}
+        if own.clip.name not in self._speakers:
+            import torch
+
+            audio, rate = wav_bytes_to_pcm16(own.clip.read_bytes())
+            clip = torch.from_numpy(audio.astype(np.float32) / 32768.0)
+            self._speakers[own.clip.name] = self._model.embed_speaker(clip, rate)
+        return own.language, {"speaker_embedding": self._speakers[own.clip.name]}
 
     def load(self, progress_cb: ProgressCallback) -> None:
         import torch
@@ -189,9 +244,9 @@ class Backend(EngineBackend):
             raise RuntimeError("engine not loaded")
         import torch
 
-        code, name = split_voice_id(voice)
+        code, speaker = self._speaker(voice)
         with torch.inference_mode():
-            out = self._model.generate(text, voice=name, language=LANGUAGES[code], seed=seed)
+            out = self._model.generate(text, language=LANGUAGES[code], seed=seed, **speaker)
         wav = out.waveform.float().cpu().numpy()
         audio_i16 = np.clip(wav * 32767.0, -32768, 32767).astype(np.int16)
         return SynthResult(

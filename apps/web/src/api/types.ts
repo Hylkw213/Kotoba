@@ -537,8 +537,21 @@ export interface EngineVoice {
   size_bytes?: number | null;
   /** Non-null => this voice is a user blend of these presets. */
   blend?: BlendComponent[] | null;
+  /** How the user made this voice; null or absent => it comes with the model. */
+  made?: "blend" | "design" | "clone" | "pace" | null;
   /** False for the protected default voice. */
   removable?: boolean;
+}
+
+/** How fast a voice speaks, slowest first. */
+export type Pace = "very-slow" | "slow" | "calm" | "brisk" | "fast";
+
+/** One try at a voice made from a description. */
+export interface DesignTake {
+  take_id: string;
+  audio_wav_b64: string;
+  sample_rate: number;
+  duration_s: number;
 }
 
 export interface BlendComponent {
@@ -590,6 +603,12 @@ export interface Engine {
   license?: string | null;
   supports_voice_management?: boolean;
   supports_blends?: boolean;
+  /** Languages a voice can be made in from a description; empty or absent =
+   * this engine can't. */
+  voice_design_languages?: string[];
+  /** The same for cloning a recording, and for changing a voice's pace. */
+  voice_clone_languages?: string[];
+  voice_pace_languages?: string[];
   voices: EngineVoice[];
 }
 
@@ -866,6 +885,8 @@ export interface ModelsChangedEvent {
 /** `GET /api/backup/estimate` */
 export interface BackupEstimate {
   books: number;
+  /** Voices the user made; always in the backup. */
+  voices: number;
   base_bytes: number;
   audio_bytes: number;
   library_bytes: number;

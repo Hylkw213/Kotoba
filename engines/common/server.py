@@ -11,6 +11,10 @@ Every `engines/*/run.py` calls `create_app(backend)` with a concrete
     POST /voices/{voice_id}/install   (optional voice management)
     DELETE /voices/{voice_id}
     POST /voices/blends
+    POST /voices/designs/takes        (optional voices from a description)
+    POST /voices/designs
+    POST /voices/clones
+    POST /voices/paces
 
 See the plan's "Architecture -> Engine HTTP contract" table and
 `engines/common/schemas.py` for the exact wire shapes.
@@ -21,23 +25,30 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import random
 import threading
 import time
+from typing import Callable
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 from common import cpu_memory, guard, rocm, vram
-from common.audio import pcm16_to_wav_b64, trim_silence
-from common.backend import EngineBackend, VoiceManagementError
+from common.audio import pcm16_to_wav_b64, trim_silence, wav_b64_to_pcm16
+from common.backend import EngineBackend, SynthResult, VoiceManagementError
 from common.guard import SynthAttempt
 from common.security import LocalGuardMiddleware, warn_if_no_token
 from common.schemas import (
+    CloneVoiceRequest,
     CreateBlendRequest,
+    DesignTake,
+    DesignTakeRequest,
     HealthResponse,
     InfoResponse,
     LoadAccepted,
+    PaceVoiceRequest,
     Progress,
+    SaveDesignRequest,
     SynthesizeMeta,
     SynthesizeRequest,
     SynthesizeResponse,
@@ -253,10 +264,30 @@ class _EngineState:
         still waiting for a lock then raises `SynthesisCancelled` instead of
         making audio nobody will fetch; a forward pass that already started
         can't be interrupted and finishes."""
+        return self._as_request(lambda: self._synthesize(req, cancelled or threading.Event()))
+
+    def design_take(self, req: DesignTakeRequest) -> guard.GuardOutcome:
+        """One take of a voice made from a description."""
+        text = self.backend.design_text(req.description, req.language)
+
+        def make(seed: int | None):
+            # Always a seed of its own: every take is meant to be different.
+            seed = random.randint(0, 2**31 - 1) if seed is None else seed
+            return self.backend.design_voice(req.description, req.language, seed)
+
+        def run() -> guard.GuardOutcome:
+            self._touch()
+            self.ensure_loaded_blocking()
+            return self._guarded(text, make, None, lambda: None)
+
+        return self._as_request(run)
+
+    def _as_request(self, run: Callable[[], guard.GuardOutcome]) -> guard.GuardOutcome:
+        """Runs `run` counted as in flight, then tidies up after it."""
         with self._state_lock:
             self._inflight += 1
         try:
-            return self._synthesize(req, cancelled or threading.Event())
+            return run()
         finally:
             with self._state_lock:
                 self._inflight -= 1
@@ -289,12 +320,26 @@ class _EngineState:
             check()
             prepared = self.backend.prepare(req.text, req.voice, req.speed)
 
+        return self._guarded(
+            req.text, lambda seed: self.backend.synth_prepared(prepared, seed=seed), req.seed, check
+        )
+
+    def _guarded(
+        self,
+        text: str,
+        make: Callable[[int | None], SynthResult],
+        seed: int | None,
+        check: Callable[[], None],
+    ) -> guard.GuardOutcome:
+        """`make(seed)` under the GPU lock, its words timed, retried by the
+        guard when the take is bad. `check` raises if the caller is gone."""
+
         def attempt(seed: int | None):
             self._touch()
             t0 = time.monotonic()
             with self._synth_lock:
                 check()
-                result = self.backend.synth_prepared(prepared, seed=seed)
+                result = make(seed)
                 # Never idle while a book is prepared, so the between-
                 # requests release above doesn't run: trim a grown cache
                 # here, still under the lock (see `BUSY_CACHE_LIMIT_MB`).
@@ -306,7 +351,7 @@ class _EngineState:
                 from common import align
 
                 check()
-                found = align.align(req.text, result.audio, result.sample_rate, result.language)
+                found = align.align(text, result.audio, result.sample_rate, result.language)
                 result.words = found.words
                 return (
                     result,
@@ -332,7 +377,7 @@ class _EngineState:
             )
 
         outcome = guard.synthesize_with_guard(
-            attempt, req.text, self.timing_source, seed=req.seed
+            attempt, text, self.timing_source, seed=seed
         )
         self._touch()
         return outcome
@@ -380,7 +425,44 @@ def create_app(backend: EngineBackend) -> FastAPI:
     # `/voices/blends` path is never captured by a path parameter.
     @app.post("/voices/blends", status_code=201, response_model=Voice)
     def create_blend(req: CreateBlendRequest) -> Voice:
-        return _vm(backend.create_blend, req.name, req.components)
+        return _vm(backend.create_blend, req.name, req.components, req.try_out)
+
+    @app.post("/voices/designs/takes", response_model=DesignTake)
+    def design_take(req: DesignTakeRequest) -> DesignTake:
+        try:
+            result = _vm(state.design_take, req).result
+        except HTTPException:
+            raise
+        except TimeoutError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("making a voice failed")
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        audio, _ = trim_silence(result.audio, result.sample_rate)
+        if not len(audio):
+            raise HTTPException(status_code=500, detail="the engine produced no audible audio; try again")
+        return DesignTake(
+            take_id=_vm(backend.keep_take, req.description, req.language, audio, result.sample_rate),
+            audio_wav_b64=pcm16_to_wav_b64(audio, result.sample_rate),
+            sample_rate=result.sample_rate,
+            duration_s=len(audio) / result.sample_rate,
+        )
+
+    @app.post("/voices/designs", status_code=201, response_model=Voice)
+    def save_design(req: SaveDesignRequest) -> Voice:
+        return _vm(backend.save_design, req.take_id, req.name)
+
+    @app.post("/voices/clones", status_code=201, response_model=Voice)
+    def clone_voice(req: CloneVoiceRequest) -> Voice:
+        try:
+            audio, sample_rate = wav_b64_to_pcm16(req.audio_wav_b64)
+        except Exception as exc:  # noqa: BLE001 -- wave and base64 raise all sorts
+            raise HTTPException(status_code=400, detail="audio_wav_b64 is not a mono 16-bit WAV") from exc
+        return _vm(backend.clone_voice, req.name, req.language, audio, sample_rate, req.try_out)
+
+    @app.post("/voices/paces", status_code=201, response_model=Voice)
+    def pace_voice(req: PaceVoiceRequest) -> Voice:
+        return _vm(backend.pace_voice, req.name, req.voice, req.pace, req.try_out)
 
     @app.post("/voices/{voice_id}/install", response_model=Voice)
     def install_voice(voice_id: str) -> Voice:

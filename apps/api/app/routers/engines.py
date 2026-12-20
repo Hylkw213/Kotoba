@@ -14,18 +14,31 @@ arbitration.
 from __future__ import annotations
 
 import base64
+import logging
 import os
+import tempfile
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import TypeVar
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.config import get_previews_dir
+from app.engine_schemas import Pace, SynthesizeResponse
 from app.services import audio_store
 from app.services.background import track_acquire
-from app.services.engines import EngineManager
+from app.services.engines import (
+    EngineBadResponseError,
+    EngineManager,
+    EngineUnreachableError,
+    EngineVramWaitError,
+)
+
+_log = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -151,10 +164,13 @@ async def put_pool(engine_id: str, body: PoolSockets, request: Request) -> dict:
 
 
 @router.post("/api/engines/{engine_id}/load", status_code=202)
-async def load_engine(engine_id: str, request: Request) -> dict:
+async def load_engine(engine_id: str, request: Request, if_room: bool = False) -> dict:
+    """`if_room`: load it ahead of time, but only if that unloads nothing."""
     mgr: EngineManager = request.app.state.engines
     if engine_id not in mgr.configs:
         raise HTTPException(404, f"unknown engine {engine_id!r}")
+    if if_room and not mgr.has_room_for(engine_id):
+        return {"accepted": False}
     # `acquire` can take a while (cold start / first-run download) — same
     # pattern as `PATCH settings`: accept immediately, report progress via
     # `engine.status` SSE.
@@ -192,8 +208,7 @@ async def voice_preview(engine_id: str, voice_id: str, request: Request) -> File
     preview_path = get_previews_dir() / engine_id / preview_filename
 
     if not preview_path.exists():
-        await mgr.acquire(engine_id)
-        synth = await mgr.synthesize(engine_id, preview_text, voice_id, 1.0)
+        synth = await _on_engine(mgr, engine_id, lambda: mgr.synthesize(engine_id, preview_text, voice_id, 1.0))
         wav_bytes = base64.b64decode(synth.audio_wav_b64)
         opus_bytes = await audio_store.encode_wav_to_opus(wav_bytes)
         preview_path.parent.mkdir(parents=True, exist_ok=True)
@@ -208,7 +223,7 @@ async def voice_preview(engine_id: str, voice_id: str, request: Request) -> File
     )
 
 
-# -- voice management (downloadable voices + blends) -------------------------
+# -- voice management (downloadable voices, blends, the user's own voices) -------------------------
 # Proxies to the engine (replica 0), passes engine errors through, then the
 # manager force-refreshes the engine's cached status (+ SSE). See
 # `EngineManager.manage_voices`.
@@ -242,10 +257,15 @@ def _voice_path(voice_id: str, suffix: str = "") -> str:
 
 
 async def _call_engine(
-    mgr: EngineManager, engine_id: str, method: str, path: str, json: dict | None = None
+    mgr: EngineManager,
+    engine_id: str,
+    method: str,
+    path: str,
+    json: dict | None = None,
+    timeout_s: float = 120.0,
 ) -> httpx.Response:
     try:
-        r = await mgr.manage_voices(engine_id, method, path, json)
+        r = await mgr.manage_voices(engine_id, method, path, json, timeout_s)
     except httpx.InvalidURL as exc:  # not an `httpx.HTTPError`
         raise HTTPException(400, f"invalid engine path: {exc}") from exc
     except httpx.HTTPError as exc:
@@ -259,10 +279,175 @@ async def _call_engine(
     return r
 
 
+_T = TypeVar("_T")
+
+
+async def _on_engine(mgr: EngineManager, engine_id: str, work: Callable[[], Awaitable[_T]]) -> _T:
+    """Loads the engine and has it do `work`, with an answer people can act on
+    when that fails. A book being read with another voice model can take the
+    graphics card back in between: then once more."""
+    name = mgr.configs[engine_id].display_name
+    for attempt in range(2):
+        try:
+            await mgr.acquire(engine_id)
+            return await work()
+        except EngineVramWaitError as exc:
+            raise HTTPException(
+                503,
+                f"There isn't enough free video memory for {name} right now. Close other apps that use the graphics "
+                "card, or lower Video memory to keep free in Settings > Performance.",
+            ) from exc
+        except httpx.HTTPStatusError as exc:  # the engine refused the text or the voice
+            _log.warning("%s refused a sample: %s", engine_id, exc.response.text[:500])
+            raise HTTPException(502, f"{name} couldn't make this sample.") from exc
+        except (EngineUnreachableError, EngineBadResponseError, httpx.HTTPError, HTTPException) as exc:
+            if isinstance(exc, HTTPException) and exc.status_code not in (502, 503):
+                raise
+            _log.warning("%s didn't make a sample (attempt %d): %s", engine_id, attempt + 1, exc)
+            last = exc
+    raise HTTPException(503, f"{name} didn't respond. Try again in a moment.") from last
+
+
 @router.post("/api/engines/{engine_id}/voices/blends", status_code=201)
 async def create_blend(engine_id: str, body: _CreateBlendIn, request: Request) -> dict:
     mgr = _engine_mgr(request, engine_id)
     r = await _call_engine(mgr, engine_id, "POST", "/voices/blends", body.model_dump())
+    return r.json()
+
+
+class _DesignTakeIn(BaseModel):
+    description: str = Field(min_length=3, max_length=300)
+    language: str = Field(min_length=2, max_length=20)
+
+
+class _SaveDesignIn(BaseModel):
+    take_id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=60)
+
+
+# A take is ~10 s of speech, possibly retried twice and waiting behind the
+# chunks of a book being prepared, on a card that may be slower than real time.
+DESIGN_TAKE_TIMEOUT_S = 600.0
+
+
+@router.post("/api/engines/{engine_id}/voices/designs/takes")
+async def make_design_take(engine_id: str, body: _DesignTakeIn, request: Request) -> dict:
+    """One take of a new voice made from a description: `take_id` and the
+    audio to listen to. Loads the engine if needed."""
+    mgr = _engine_mgr(request, engine_id)
+    r = await _on_engine(
+        mgr,
+        engine_id,
+        lambda: _call_engine(
+            mgr, engine_id, "POST", "/voices/designs/takes", body.model_dump(), DESIGN_TAKE_TIMEOUT_S
+        ),
+    )
+    return r.json()
+
+
+@router.post("/api/engines/{engine_id}/voices/designs", status_code=201)
+async def save_design(engine_id: str, body: _SaveDesignIn, request: Request) -> dict:
+    """Keeps a take as a voice books can be read with."""
+    mgr = _engine_mgr(request, engine_id)
+    r = await _call_engine(mgr, engine_id, "POST", "/voices/designs", body.model_dump())
+    return r.json()
+
+
+MAX_CLIP_BYTES = 200 * 1024 * 1024
+MIN_CLIP_S = 3  # as engines/common/own_voices.py
+
+
+async def _clip_b64(file: UploadFile) -> str:
+    """The speech in an uploaded recording, as the engines want it."""
+    with tempfile.NamedTemporaryFile(prefix="kotoba-clip-") as tmp:
+        size = 0
+        while block := await file.read(1024 * 1024):
+            size += len(block)
+            if size > MAX_CLIP_BYTES:
+                raise HTTPException(413, "That file is too large. Cut out 10 to 20 seconds of speech.")
+            tmp.write(block)
+        tmp.flush()
+        try:
+            wav = await audio_store.voice_clip_wav(Path(tmp.name))
+        except RuntimeError as exc:
+            raise HTTPException(400, "No sound could be read from that file. Choose another recording.") from exc
+    # Before the model is loaded for it (the engine checks this too).
+    if len(wav) < MIN_CLIP_S * audio_store.VOICE_CLIP_RATE * 2:
+        raise HTTPException(400, "That recording is too short. Choose one with at least 3 seconds of speech.")
+    return base64.b64encode(wav).decode("ascii")
+
+
+async def _try_out(request: Request, engine_id: str, path: str, body: dict) -> dict:
+    """Has the engine make a voice it doesn't keep, and returns that voice's
+    sample: how a blend, clone or pace sounds before it is saved."""
+    mgr = _engine_mgr(request, engine_id)
+
+    async def make() -> SynthesizeResponse:
+        voice = (await _call_engine(mgr, engine_id, "POST", path, {"name": "", **body, "try_out": True})).json()
+        text = _get_preview_text(voice.get("language", "en-US"))
+        return await mgr.synthesize(engine_id, text, voice["id"], 1.0)
+
+    return {"audio_wav_b64": (await _on_engine(mgr, engine_id, make)).audio_wav_b64}
+
+
+class _TryBlendIn(BaseModel):
+    components: list[_BlendComponentIn]
+
+
+@router.post("/api/engines/{engine_id}/voices/blends/try")
+async def try_blend(engine_id: str, body: _TryBlendIn, request: Request) -> dict:
+    return await _try_out(request, engine_id, "/voices/blends", body.model_dump())
+
+
+@router.post("/api/engines/{engine_id}/voices/clones/try")
+async def try_clone(
+    engine_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    language: str = Form(min_length=2, max_length=20),
+) -> dict:
+    _engine_mgr(request, engine_id)
+    body = {"language": language, "audio_wav_b64": await _clip_b64(file)}
+    return await _try_out(request, engine_id, "/voices/clones", body)
+
+
+class _TryPaceIn(BaseModel):
+    voice: str = Field(min_length=1, max_length=128)
+    pace: Pace
+
+
+@router.post("/api/engines/{engine_id}/voices/paces/try")
+async def try_pace(engine_id: str, body: _TryPaceIn, request: Request) -> dict:
+    return await _try_out(request, engine_id, "/voices/paces", body.model_dump())
+
+
+@router.post("/api/engines/{engine_id}/voices/clones", status_code=201)
+async def clone_voice(
+    engine_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    name: str = Form(min_length=1, max_length=60),
+    language: str = Form(min_length=2, max_length=20),
+) -> dict:
+    """A voice that sounds like the one in a recording (any audio or video
+    file; its first 20 seconds of sound are used)."""
+    mgr = _engine_mgr(request, engine_id)
+    body = {"name": name, "language": language, "audio_wav_b64": await _clip_b64(file)}
+    r = await _call_engine(mgr, engine_id, "POST", "/voices/clones", body)
+    return r.json()
+
+
+class _PaceVoiceIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    voice: str = Field(min_length=1, max_length=128)
+    pace: Pace
+
+
+@router.post("/api/engines/{engine_id}/voices/paces", status_code=201)
+async def pace_voice(engine_id: str, body: _PaceVoiceIn, request: Request) -> dict:
+    """One of the engine's voices, speaking slower or faster."""
+    mgr = _engine_mgr(request, engine_id)
+    r = await _call_engine(mgr, engine_id, "POST", "/voices/paces", body.model_dump())
     return r.json()
 
 
@@ -282,9 +467,9 @@ async def delete_voice(engine_id: str, voice_id: str, request: Request) -> Respo
     )
     row = await cur.fetchone()
     if row is not None and row["default_engine_id"] == engine_id and row["default_voice_id"] == voice_id:
-        raise HTTPException(409, "this voice is the default voice in settings; pick another default first")
+        raise HTTPException(409, "This is the default voice in Settings. Choose another default first.")
     voice = next((v for v in await mgr.voices(engine_id) if v["id"] == voice_id), None)
-    if voice is not None and voice.get("blend"):
+    if voice is not None and (voice.get("blend") or voice.get("made")):
         cur = await db.execute(
             "SELECT COUNT(*) FROM documents WHERE engine_id = ? AND voice_id = ? AND deleted_at IS NULL",
             (engine_id, voice_id),
@@ -292,7 +477,10 @@ async def delete_voice(engine_id: str, voice_id: str, request: Request) -> Respo
         n = (await cur.fetchone())[0]
         if n:
             raise HTTPException(
-                409, f"this blend is used by {n} book{'s' if n != 1 else ''}; change their voice first"
+                409,
+                f"This voice is used by {n} books. Give them another voice first."
+                if n > 1
+                else "This voice is used by a book. Give it another voice first.",
             )
     await _call_engine(mgr, engine_id, "DELETE", _voice_path(voice_id))
     return Response(status_code=204)
