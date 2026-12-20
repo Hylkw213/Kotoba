@@ -4,7 +4,8 @@
 # Windows users don't have to install them with winget (ADR 0037):
 #
 #   <out>/ffmpeg/      ffmpeg.exe, ffprobe.exe + their DLLs (LGPL build)
-#   <out>/espeak-ng/   espeak-ng.exe, libespeak-ng.dll, espeak-ng-data/
+#   <out>/espeak-ng/   espeak-ng.exe, libespeak-ng.dll, espeak-ng-data/ and
+#                      the C++ runtime DLLs it needs
 #   <out>/tesseract/   tesseract.exe + the DLLs it needs, tessdata/
 #   <out>/vcruntime/   Microsoft's C++ runtime DLLs (msvcp140.dll, vcomp140.dll,
 #                      ...) for the Python runtime, from vc_redist: torch needs
@@ -140,6 +141,13 @@ cp "$tmp/tess/doc/LICENSE" "$OUT/tesseract/LICENSE.txt"
 echo "==> Visual C++ runtime"
 redist="$(fetch "$VCREDIST_URL" "$VCREDIST_SHA256")"
 python3 -I "$REPO_ROOT/scripts/extract-vcredist.py" "$redist" "$OUT/vcruntime" >/dev/null
+# espeak-ng is built with MSVC too, and Windows looks for its DLLs next to the
+# .exe: without them it doesn't start on a fresh Windows, and then only English
+# words from the dictionary are spoken.
+cp "$OUT/vcruntime"/*.dll "$OUT/espeak-ng"/*.dll "$OUT/espeak-ng/espeak-ng.exe" "$tmp/espeak/"
+uv run -q --python 3.12 --with pefile==2024.8.26 python -I "$REPO_ROOT/scripts/pe-dll-closure.py" "$tmp/espeak" espeak-ng.exe |
+    while read -r dll; do cp "$tmp/espeak/$dll" "$OUT/espeak-ng/"; done
+[ -f "$OUT/espeak-ng/msvcp140.dll" ] || { echo "FAIL: espeak-ng's C++ runtime DLLs weren't found" >&2; exit 1; }
 
 cat > "$OUT/README.txt" <<EOF
 Programs Kotoba runs as separate processes on Windows. Each is an
@@ -160,8 +168,8 @@ tesseract  5.4.0.20240606, $TESSERACT_URL
 vcruntime  Microsoft Visual C++ 2015-2022 runtime 14.44.35211 (x64), from
            $VCREDIST_URL
            Microsoft's redistributable files (Visual Studio license terms,
-           "Distributable Code"); copied next to Kotoba's Python, not installed
-           system-wide
+           "Distributable Code"); copied next to espeak-ng and Kotoba's Python, not
+           installed system-wide
 EOF
 
 echo "==> windows tools in $OUT ($(du -sh "$OUT" | cut -f1))"
