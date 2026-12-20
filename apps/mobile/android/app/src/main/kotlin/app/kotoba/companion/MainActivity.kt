@@ -7,10 +7,14 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.UiModeManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -155,6 +159,10 @@ class MainActivity : AudioServiceActivity() {
                         }
                         result.success(true)
                     }
+                    "nightMode" -> {
+                        setNightMode(call.argument<String>("mode"))
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -177,7 +185,34 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        matchWindowToTheme()
         if (savedInstanceState == null) handleShare(intent)
+    }
+
+    // Android 12+ remembers the app's own light or dark mode, also for the
+    // window it shows before the app runs. AUTO follows the phone.
+    private fun setNightMode(mode: String?) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        (getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).setApplicationNightMode(
+            when (mode) {
+                "light" -> UiModeManager.MODE_NIGHT_NO
+                "dark" -> UiModeManager.MODE_NIGHT_YES
+                else -> UiModeManager.MODE_NIGHT_AUTO
+            }
+        )
+    }
+
+    // With a theme chosen in the app, the window behind Flutter's first frame
+    // has that theme's background (reading_settings.dart, kotoba_theme.dart).
+    private fun matchWindowToTheme() {
+        val mode = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            .getString("flutter.theme_mode", null)
+        val color = when (mode) {
+            "light" -> "#FFFFFF"
+            "dark" -> "#1E1E1E"
+            else -> return
+        }
+        window.setBackgroundDrawable(ColorDrawable(Color.parseColor(color)))
     }
 
     override fun onNewIntent(intent: Intent) {

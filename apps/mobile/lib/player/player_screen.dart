@@ -20,6 +20,7 @@ import 'voice_sheet.dart';
 import 'player_entry.dart';
 import 'player_host.dart';
 import 'player_parts.dart';
+import 'reading_sheet.dart';
 import 'logic/speed.dart';
 import 'skip_icon.dart';
 import 'read_along_model.dart' show TextStatus;
@@ -205,6 +206,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final cs = Theme.of(context).colorScheme;
     // Also rebuild when the app state changes: the skip intervals live there.
     final app = Deps.maybeOf(context)?.app;
+    final reading = Deps.maybeOf(context)?.reading;
     // The player's own messenger: its snackbars (some float at the top, see
     // [playerSnackBar]) show on this screen only, not also on the home
     // screen underneath, whose bottom bar is taller.
@@ -241,6 +243,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     onPressed: () => Navigator.of(context).maybePop(),
                   ),
                   actions: [
+                    if (_hasText && reading != null)
+                      IconButton(
+                        key: const Key('reading-settings'),
+                        tooltip: 'Reading settings',
+                        icon: Text(
+                          'Aa',
+                          textScaler: TextScaler.noScaling,
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w500,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                        onPressed: () => showReadingSheet(context, reading),
+                      ),
                     const DevicesButton(),
                     PopupMenuButton<Object>(
                       key: const Key('more'),
