@@ -29,6 +29,12 @@ version is also its GitHub release notes (`scripts/release.sh`).
 - **VoxCPM2 no longer skips text in brackets.** It took "(quietly)" for an
   instruction and left it out. Audio made before this keeps the gaps until it is
   made again.
+- **Phone: reading settings**: the new **Aa** button above the text you read
+  along with sets the text size (on top of Android's own), line spacing, a serif
+  font and how the spoken sentence and word are highlighted: on or off, and how
+  strongly. You can also choose a light or dark theme for the whole app there, or
+  in Settings > Appearance. Changes show at once, work offline and stay on this
+  phone. In long paragraphs the text now keeps up with the line being read. (#100)
 - **Phone: choose the voice in the player**: the top of the player shows which
   voice reads the book; tap it for the list. First what works right away, also
   without your computer: the voice you downloaded and the phone's own voices.

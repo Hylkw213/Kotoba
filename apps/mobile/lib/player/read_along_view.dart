@@ -3,11 +3,14 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, RenderSliverMultiBoxAdaptor;
 
 import '../app.dart';
 import '../protocol/book_text.dart' show BookImage;
 import '../protocol/text_models.dart';
+import '../state/reading_settings.dart';
+import '../theme/kotoba_theme.dart' show sentenceHighlight, wordHighlight;
 import 'book_image.dart';
 import 'logic/read_along.dart';
 import 'player_controller.dart';
@@ -58,7 +61,6 @@ class _ReadAlongViewState extends State<ReadAlongView> {
   int _lastEntry = -1;
   int _lastSentence = -1;
   bool _scrollQueued = false;
-  int _builtMin = 1 << 30, _builtMax = -1; // entries built since the last jump
 
   PlayerController get c => widget.controller;
   ReadAlongModel get m => c.readAlong!;
@@ -92,14 +94,50 @@ class _ReadAlongViewState extends State<ReadAlongView> {
     super.dispose();
   }
 
-  /// Small window: the spoken word's line within entry [_lineEntry].
+  /// The layout the text was last built with ([ReadingSettings.layoutKey]).
+  Object? _layout;
+
+  /// The next scroll goes there at once: the text was just laid out anew.
+  bool _jump = false;
+
+  /// The spoken word's line within entry [_lineEntry].
   Rect? _line;
   int _lineEntry = -1;
 
   void _onLine(int entry, int total, Rect line) {
     _line = line;
     _lineEntry = entry;
-    _queueScroll(entry, total);
+    if (widget.small) {
+      _queueScroll(entry, total);
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _follow && !_scrollQueued && _lineHidden(entry)) {
+        _scrollTo(entry, total, 0);
+      }
+    });
+  }
+
+  /// A paragraph too tall to be shown whole (large text, a short screen):
+  /// following it means following the spoken line.
+  bool _byLine(RenderObject ro, int entry) =>
+      _line != null &&
+      _lineEntry == entry &&
+      (widget.small ||
+          (ro as RenderBox).size.height >
+              _scroll.position.viewportDimension * 0.6);
+
+  /// The spoken line of a tall paragraph is out of view or in the fading
+  /// edge of the text.
+  bool _lineHidden(int entry) {
+    final ro = _currentKey.currentContext?.findRenderObject();
+    if (ro == null || !_scroll.hasClients || !_byLine(ro, entry)) return false;
+    final pos = _scroll.position;
+    final view = RenderAbstractViewport.of(ro);
+    final top = view.getOffsetToReveal(ro, 0, rect: _line).offset;
+    final bottom = view.getOffsetToReveal(ro, 1, rect: _line).offset;
+    return pos.pixels > top - 20 && pos.pixels > pos.minScrollExtent ||
+        pos.pixels < bottom + 20 && pos.pixels < pos.maxScrollExtent;
   }
 
   void _queueScroll(int entry, int total) {
@@ -108,10 +146,36 @@ class _ReadAlongViewState extends State<ReadAlongView> {
     WidgetsBinding.instance
       ..addPostFrameCallback((_) {
         _scrollQueued = false;
-        if (mounted && _follow) _scrollTo(entry, total, 0);
+        final jump = _jump;
+        _jump = false;
+        if (mounted && _follow) _scrollTo(entry, total, jump ? 1 : 0);
       })
       // Nothing else may be drawing (the small window): ask for the frame.
       ..scheduleFrame();
+  }
+
+  /// The first and last entry the list has laid out, and where they start.
+  ({int first, double firstAt, int last, double lastAt})? _laidOut() {
+    RenderSliverMultiBoxAdaptor? list;
+    void visit(RenderObject o) {
+      if (o is RenderSliverMultiBoxAdaptor) {
+        list = o;
+      } else if (list == null) {
+        o.visitChildren(visit);
+      }
+    }
+
+    final root = _scroll.position.context.notificationContext
+        ?.findRenderObject();
+    if (root != null) visit(root);
+    final first = list?.firstChild, last = list?.lastChild;
+    if (first == null || last == null) return null;
+    return (
+      first: list!.indexOf(first),
+      firstAt: list!.childScrollOffset(first) ?? 0,
+      last: list!.indexOf(last),
+      lastAt: list!.childScrollOffset(last) ?? 0,
+    );
   }
 
   void _scrollTo(int entry, int total, int attempt) {
@@ -122,7 +186,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
       // player page, taking the controls off screen).
       final still = MediaQuery.disableAnimationsOf(context);
       final line = _line;
-      if (widget.small && line != null && _lineEntry == entry) {
+      if (line != null && _byLine(ro, entry)) {
         final pos = _scroll.position;
         final to = RenderAbstractViewport.of(ro)
             .getOffsetToReveal(ro, 0.35, rect: line)
@@ -151,22 +215,17 @@ class _ReadAlongViewState extends State<ReadAlongView> {
       return;
     }
     // The item is not built (far away). Chunk heights vary, so a proportional
-    // jump only lands near it: jump, look at which entries got built, and
-    // correct by the average entry height until the target is built.
+    // jump only lands near it: jump, look at which entries are laid out, and
+    // correct by the average entry height until the target is among them.
     if (attempt >= 14 || !_scroll.hasClients || total < 2) return;
     final pos = _scroll.position;
-    double target;
-    if (attempt == 0 || _builtMax < 0) {
-      target = pos.maxScrollExtent * entry / (total - 1);
-    } else {
-      final avg = (pos.maxScrollExtent + pos.viewportDimension) / total;
-      final off = entry > _builtMax
-          ? entry - _builtMax
-          : (entry < _builtMin ? entry - _builtMin : 0);
-      target = pos.pixels + off * avg;
-    }
-    _builtMin = 1 << 30;
-    _builtMax = -1;
+    final avg = (pos.maxScrollExtent + pos.viewportDimension) / total;
+    final laidOut = attempt == 0 ? null : _laidOut();
+    final target = laidOut == null
+        ? pos.maxScrollExtent * entry / (total - 1)
+        : entry > laidOut.last
+        ? laidOut.lastAt + (entry - laidOut.last) * avg
+        : laidOut.firstAt - (laidOut.first - entry) * avg;
     _scroll.jumpTo(target.clamp(0.0, pos.maxScrollExtent));
     WidgetsBinding.instance
       ..addPostFrameCallback((_) {
@@ -193,10 +252,11 @@ class _ReadAlongViewState extends State<ReadAlongView> {
   @override
   Widget build(BuildContext context) {
     if (c.readAlong == null) return const SizedBox.shrink();
+    final reading = Deps.maybeOf(context)?.reading;
     return ListenableBuilder(
       // Position ticks (~10 a second) only rebuild the text when the spoken
       // chunk, sentence or word moved.
-      listenable: Listenable.merge([_point, m]),
+      listenable: Listenable.merge([_point, m, reading]),
       builder: (context, _) {
         switch (m.status) {
           case TextStatus.loading:
@@ -207,7 +267,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
               connectedHint: c.isStream,
             );
           case TextStatus.ready:
-            return _list(context);
+            return _list(context, reading?.reading ?? const ReadingSettings());
         }
       },
     );
@@ -235,7 +295,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
     );
   }
 
-  Widget _list(BuildContext context) {
+  Widget _list(BuildContext context, ReadingSettings look) {
     final idx = m.index!;
     final cs = Theme.of(context).colorScheme;
     final cur = idx.locate(c.map, c.positionMs, words: _wordsAt(idx));
@@ -256,6 +316,14 @@ class _ReadAlongViewState extends State<ReadAlongView> {
       _lineEntry = -1;
     }
     final first = widget.small ? math.max(0, _base) : 0;
+    if (_layout != look.layoutKey) {
+      if (_layout != null && _follow && cur != null) {
+        // Every paragraph has another height: go back to the spoken text.
+        _jump = true;
+        _queueScroll(cur.entry - first, idx.entries.length - first);
+      }
+      _layout = look.layoutKey;
+    }
     if (_follow &&
         cur != null &&
         (cur.entry != _lastEntry || cur.sentence != _lastSentence)) {
@@ -265,12 +333,18 @@ class _ReadAlongViewState extends State<ReadAlongView> {
       _lastEntry = cur.entry;
       _lastSentence = cur.sentence;
     }
-    final body =
-        Theme.of(
-          context,
-        ).textTheme.bodyLarge?.copyWith(height: 1.6, color: cs.onSurface) ??
-        const TextStyle(height: 1.6);
-    // Small window: about 30 characters a line, so resizing it resizes the text.
+    final bodyLarge =
+        Theme.of(context).textTheme.bodyLarge ?? const TextStyle();
+    final body = bodyLarge.copyWith(
+      height: look.spacing.height,
+      color: cs.onSurface,
+      fontSize: (bodyLarge.fontSize ?? 16) * look.size / 100,
+      // Android's own serif (Noto Serif), so nothing has to be shipped.
+      fontFamily: look.font == ReadingFont.serif ? 'serif' : null,
+    );
+    final (wordColor, wordLine) = wordHighlight(cs, look.strength);
+    // Small window: about 30 characters a line, so resizing it resizes the
+    // text (the size and spacing set for the player don't apply).
     final base = widget.small
         ? body.copyWith(
             height: 1.45,
@@ -342,8 +416,6 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                       if (i == idx.entries.length) {
                         return _images(context, idx.trailingImages);
                       }
-                      if (item < _builtMin) _builtMin = item;
-                      if (item > _builtMax) _builtMax = item;
                       final e = idx.entries[i];
                       final isCur = cur != null && cur.entry == i;
                       // The current-text key sits on the text alone, so
@@ -369,19 +441,22 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                                 style: e.chunk.isHeading
                                     ? base.copyWith(
                                         fontWeight: FontWeight.w700,
-                                        fontSize: (base.fontSize ?? 16) + 2,
+                                        fontSize:
+                                            (base.fontSize ?? 16) +
+                                            (widget.small
+                                                ? 2
+                                                : 2 * look.size / 100),
                                       )
                                     : base,
-                                sentenceColor: cs.onSurface.withValues(
-                                  alpha:
-                                      Theme.of(context).brightness ==
-                                          Brightness.dark
-                                      ? 0.09
-                                      : 0.11,
-                                ),
-                                wordColor: cs.onSurfaceVariant,
+                                sentenceColor: look.highlightSentence
+                                    ? sentenceHighlight(cs, look.strength)
+                                    : null,
+                                wordColor: look.highlightWord
+                                    ? wordColor
+                                    : null,
+                                wordLine: wordLine,
                                 onTapSentence: (s) => _tap(i, s),
-                                onLine: widget.small && isCur
+                                onLine: isCur
                                     ? (r) => _onLine(
                                         item,
                                         idx.entries.length - first,
@@ -484,6 +559,7 @@ class _ChunkText extends StatefulWidget {
     required this.style,
     required this.sentenceColor,
     required this.wordColor,
+    required this.wordLine,
     required this.onTapSentence,
     this.onLine,
   });
@@ -493,8 +569,8 @@ class _ChunkText extends StatefulWidget {
   final int? currentSentence;
   final ({int start, int end})? currentWord;
   final TextStyle style;
-  final Color sentenceColor;
-  final Color wordColor;
+  final Color? sentenceColor, wordColor;
+  final double wordLine;
   final void Function(int sentence) onTapSentence;
 
   /// Told the line being read (the word's, else the sentence's first) each
@@ -647,6 +723,7 @@ class _ChunkTextState extends State<_ChunkText> {
             word: wordRects,
             sentenceColor: w.sentenceColor,
             wordColor: w.wordColor,
+            wordLine: w.wordLine,
           ),
           child: Text.rich(span),
         );
@@ -680,26 +757,36 @@ class HighlightPainter extends CustomPainter {
     required this.word,
     required this.sentenceColor,
     required this.wordColor,
+    this.wordLine = 1,
   });
   final List<Rect> sentence, word;
-  final Color sentenceColor, wordColor;
+
+  /// Null: not highlighted.
+  final Color? sentenceColor, wordColor;
+
+  /// Thickness of the line under the word.
+  final double wordLine;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final sp = Paint()..color = sentenceColor;
-    for (final r in sentence) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(r.inflate(3), const Radius.circular(3)),
-        sp,
-      );
+    if (sentenceColor case final color?) {
+      final sp = Paint()..color = color;
+      for (final r in sentence) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(r.inflate(3), const Radius.circular(3)),
+          sp,
+        );
+      }
     }
-    // The current word: a 1dp underline (a shape cue, not only colour).
-    final wp = Paint()..color = wordColor;
-    for (final r in word) {
-      canvas.drawRect(
-        Rect.fromLTRB(r.left, r.bottom - 1, r.right, r.bottom),
-        wp,
-      );
+    // The current word: an underline (a shape cue, not only colour).
+    if (wordColor case final color?) {
+      final wp = Paint()..color = color;
+      for (final r in word) {
+        canvas.drawRect(
+          Rect.fromLTRB(r.left, r.bottom - wordLine, r.right, r.bottom),
+          wp,
+        );
+      }
     }
   }
 
@@ -708,7 +795,8 @@ class HighlightPainter extends CustomPainter {
       !listEquals(o.sentence, sentence) ||
       !listEquals(o.word, word) ||
       o.sentenceColor != sentenceColor ||
-      o.wordColor != wordColor;
+      o.wordColor != wordColor ||
+      o.wordLine != wordLine;
 }
 
 /// Forwards a controller's notifications only when [key] changed.
