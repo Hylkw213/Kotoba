@@ -11,6 +11,7 @@ class Download {
     required this.sizeBytes,
     required this.downloadedAt,
     this.timelinePath,
+    this.chapters,
   });
 
   /// The export job id (what `/api/exports/{id}/...` takes).
@@ -31,6 +32,13 @@ class Download {
   final int sizeBytes;
   final DateTime downloadedAt;
 
+  /// Which chapters the file has ("Chapters 3-4"); null: the whole book.
+  final String? chapters;
+
+  /// False for a file with only some of the book's chapters: it never stands
+  /// in for the book itself.
+  bool get isWhole => chapters == null;
+
   Map<String, dynamic> toJson() => {
     'export_id': exportId,
     'doc_id': docId,
@@ -41,6 +49,7 @@ class Download {
     'timeline_path': timelinePath,
     'size_bytes': sizeBytes,
     'downloaded_at': downloadedAt.toIso8601String(),
+    'chapters': ?chapters,
   };
 
   factory Download.fromJson(Map<String, dynamic> j) => Download(
@@ -53,5 +62,6 @@ class Download {
     timelinePath: j['timeline_path'] as String?,
     sizeBytes: (j['size_bytes'] as num).toInt(),
     downloadedAt: DateTime.parse(j['downloaded_at'] as String),
+    chapters: j['chapters'] as String?,
   );
 }

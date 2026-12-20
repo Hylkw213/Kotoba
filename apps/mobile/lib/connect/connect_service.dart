@@ -368,7 +368,9 @@ class ConnectService extends ChangeNotifier {
     required bool autoplay,
   }) async {
     var c = player.current;
-    if (c == null || c.download.docId != docId) c = await player.openDoc(docId);
+    if (c == null || c.download.docId != docId || !c.reaches(sentenceId)) {
+      c = await player.openDoc(docId);
+    }
     if (c == null || c.error != null) return false;
     int? ms;
     if (sentenceId != null) {

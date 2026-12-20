@@ -47,11 +47,11 @@ function createInbox({ phoneDir, fs = nodeFs, now = () => Date.now(), randomId =
 
   // Queues an export for a device; a repeat of a still-pending export is a
   // no-op. Returns the pending count.
-  function add(deviceId, { exportId, docId, title, format, sizeBytes }) {
+  function add(deviceId, { exportId, docId, title, format, sizeBytes, chapters = null }) {
     const d = load();
     const items = (d[deviceId] ||= []);
     if (!items.some((i) => i.export_id === exportId)) {
-      items.push({ id: randomId(), export_id: exportId, doc_id: docId, title, format, size_bytes: sizeBytes, queued_at: new Date(now()).toISOString() });
+      items.push({ id: randomId(), export_id: exportId, doc_id: docId, title, format, size_bytes: sizeBytes, ...(chapters && { chapters }), queued_at: new Date(now()).toISOString() });
       save();
       wake(deviceId);
     }

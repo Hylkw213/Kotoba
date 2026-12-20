@@ -503,18 +503,34 @@ class KotobaApi {
     return b.takeBytes();
   }
 
-  Future<List<ExportItem>> listExports(String docId) async {
-    final j = await _json('GET', '/api/docs/$docId/exports') as List;
+  /// [partial] also lists the files with only some chapters.
+  Future<List<ExportItem>> listExports(
+    String docId, {
+    bool partial = false,
+  }) async {
+    final j =
+        await _json(
+              'GET',
+              '/api/docs/$docId/exports',
+              query: partial ? {'partial': 'true'} : null,
+            )
+            as List;
     return [for (final e in j) ExportItem.fromJson(e as Map<String, dynamic>)];
   }
 
-  /// Starts an export; returns the job id.
-  Future<String> startExport(String docId, String format) async {
+  /// Starts an export; returns the job id. [chapterIds] limits it to those
+  /// chapters (null: the whole book). Computers that don't tell their version
+  /// ignore that and make the whole book: ask [AppState.canPickChapters].
+  Future<String> startExport(
+    String docId,
+    String format, {
+    List<String>? chapterIds,
+  }) async {
     final j =
         await _json(
               'POST',
               '/api/docs/$docId/exports',
-              jsonBody: {'format': format},
+              jsonBody: {'format': format, 'chapter_ids': ?chapterIds},
             )
             as Map<String, dynamic>;
     return j['job_id'] as String;

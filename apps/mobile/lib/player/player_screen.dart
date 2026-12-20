@@ -276,8 +276,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         }
                       },
                       itemBuilder: (context) {
-                        final connected =
-                            Deps.maybeOf(context)?.app.isConnected ?? false;
                         final actions = bookActionsFor(context, c);
                         return [
                           if (c.readAlong != null) ...[
@@ -291,7 +289,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             const PopupMenuDivider(),
                           ],
                           for (final a in actions)
-                            if (connected || !bookActionNeedsComputer(a))
+                            if (bookActionBlocked(context, a) == null)
                               PopupMenuItem<Object>(
                                 key: Key('more-${a.name}'),
                                 value: a,
@@ -308,7 +306,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                   children: [
                                     Text(bookActionLabel(a)),
                                     Text(
-                                      'Needs your computer',
+                                      bookActionBlocked(context, a)!,
                                       style: Theme.of(
                                         context,
                                       ).textTheme.bodySmall,
@@ -539,6 +537,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
           textAlign: center ? TextAlign.center : TextAlign.start,
           style: center ? tt.headlineSmall : tt.titleMedium,
         ),
+        // A file with only some of the book's chapters says which.
+        if (c.download.chapters case final String some)
+          Text(
+            'Only ${some.toLowerCase()}',
+            key: const Key('only-chapters'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: center ? TextAlign.center : TextAlign.start,
+            style: tt.labelMedium?.copyWith(color: cs.primary),
+          ),
         const SizedBox(height: 4),
         if (chapter.isNotEmpty)
           Text(

@@ -113,6 +113,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// known yet, '' = it doesn't say (0.2.0 or older).
   String? get desktopVersion => desktopStore.desktopVersion;
 
+  /// Whether the computer can make a file of only some chapters. Every
+  /// version that tells its number can (#92); older ones would silently make
+  /// the whole book. False while it isn't known yet.
+  bool get canPickChapters => desktopVersion?.isNotEmpty ?? false;
+
   void _noteDesktopVersion(String v) {
     if (v == desktopVersion) return;
     unawaited(desktopStore.saveDesktopVersion(v));

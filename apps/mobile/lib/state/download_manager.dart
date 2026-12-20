@@ -24,11 +24,20 @@ import 'chunk_downloader.dart';
 enum ActiveStatus { running, failed }
 
 class ActiveDownload {
-  ActiveDownload(this.exportId, this.docId, this.docTitle, this.format);
+  ActiveDownload(
+    this.exportId,
+    this.docId,
+    this.docTitle,
+    this.format, {
+    this.chapters,
+  });
   final String exportId;
   final String docId;
   final String docTitle;
   final String format;
+
+  /// "Chapters 3-4"; null: the whole book.
+  final String? chapters;
   int done = 0;
   int? total;
   ActiveStatus status = ActiveStatus.running;
@@ -582,6 +591,14 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     return null;
   }
 
+  /// The newest file of the whole book, if any.
+  Download? bookFile(String docId) =>
+      downloads.where((d) => d.docId == docId && d.isWhole).firstOrNull;
+
+  /// The newest file with some of the book's chapters, if any.
+  Download? chaptersFile(String docId) =>
+      downloads.where((d) => d.docId == docId && !d.isWhole).firstOrNull;
+
   /// Total size of everything saved on this phone: audiobook files plus
   /// chunk-by-chunk books.
   int get totalBytes =>
@@ -637,6 +654,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       doc.id,
       doc.title,
       item.format ?? 'm4b',
+      chapters: item.chapters,
     );
     a._restart = () => start(doc, item);
     active[item.jobId] = a;
@@ -709,6 +727,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           timelinePath: tlPath,
           sizeBytes: await dest.length(),
           downloadedAt: DateTime.now(),
+          chapters: item.chapters,
         ),
       );
       await _save();

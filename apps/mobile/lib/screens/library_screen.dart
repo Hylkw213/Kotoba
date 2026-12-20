@@ -111,6 +111,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
         }
       }
     }
+    if (deps.player != null && dl == null) {
+      // Out of the computer's reach: some chapters are better than nothing.
+      final some = deps.downloads.chaptersFile(d.id);
+      final parts = deps.downloads.books[d.id];
+      if (some != null && !(parts?.hasPlayable ?? false)) {
+        return openPlayer(context, some, autoplay: false);
+      }
+    }
     if (deps.player != null && dl == null && d.isReady) {
       final saved = deps.downloads.books[d.id];
       final hasAudio = saved != null && saved.hasPlayable;
@@ -297,10 +305,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         deps.downloads.texts.has(docId);
   }
 
-  /// Whether [docId] plays without the computer: a downloaded file, or
-  /// parts saved on the phone.
+  /// Whether (some of) [docId] plays without the computer: a downloaded
+  /// file, or parts saved on the phone.
   bool _playsOffline(Deps deps, String docId) =>
       _downloadFor(deps, docId) != null ||
+      deps.downloads.chaptersFile(docId) != null ||
       (deps.downloads.books[docId]?.hasPlayable ?? false);
 
   Set<String> get _queuedIds => {
@@ -685,12 +694,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  Download? _downloadFor(Deps deps, String docId) {
-    for (final d in deps.downloads.downloads) {
-      if (d.docId == docId) return d;
-    }
-    return null;
-  }
+  /// The file of the whole book; one with some chapters doesn't count.
+  Download? _downloadFor(Deps deps, String docId) =>
+      deps.downloads.bookFile(docId);
 
   /// The phone's newest saved listening position per doc: downloaded files
   /// (by export) and books saved part by part (`stream-<doc>`).

@@ -199,7 +199,15 @@ class PlayerController extends ChangeNotifier {
     return b is PhoneVoiceBackend ? b : null;
   }
 
-  TimelineMap _mapOf(Timeline t) => TimelineMap(t)..place = _placeIn;
+  TimelineMap _mapOf(Timeline t) =>
+      TimelineMap(t, partial: !download.isWhole)..place = _placeIn;
+
+  /// Whether the loaded audio has [sentenceId]: always for a whole book
+  /// (or without a sentence), not for a chapter outside a file with only some.
+  bool reaches(String? sentenceId) =>
+      download.isWhole ||
+      sentenceId == null ||
+      map?.msForSentence(sentenceId, 0) != null;
 
   /// See [TimelineMap.place]. Seconds of one voice mean nothing in another,
   /// so a part the phone voice reads starts at the saved sentence. The same

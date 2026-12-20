@@ -95,7 +95,7 @@ roles stay**:
   the code. Codes and expiry unchanged; the rate limit and failure counting are per remote ip (see Abuse limits).
 - **Desktop → phone push (LocalSend-style "Send to phone").** New
   listener-owned endpoints (auth required):
-  `GET /phone/v1/inbox?wait=25` → long-poll, 200 `{"items":[{"id","export_id","doc_id","title","format","size_bytes","queued_at"}]}`
+  `GET /phone/v1/inbox?wait=25` → long-poll, 200 `{"items":[{"id","export_id","doc_id","title","format","size_bytes","queued_at","chapters"?}]}`
   (returns immediately if non-empty, else after ≤ 25 s with `[]`);
   `POST /phone/v1/inbox/ack {"ids":[...]}` → 204. Items are queued per
   device by the bridge `sendToPhone(deviceId, exportId)` (persisted in
@@ -113,10 +113,15 @@ roles stay**:
   Both emit `export-finished {deviceId, jobId, status}`. Revoking a device
   drops its watches. `GET /phone/v1/exports/running` (auth, read-only) ->
   `{"exports":[{"job_id","doc_id","title","format","status","progress",
-  "stage","message"}]}` for that device's still-watched jobs (latest values
+  "stage","message","chapters"?}]}` for that device's still-watched jobs (latest values
   the desktop saw; `progress` as the api reports it; `title`/`format`/`stage`
   may be null until the first poll), so the phone can show everything it
   started even after losing local state.
+- **Only some chapters (#104).** The phone sends `chapter_ids` with the export
+  request. A desktop up to 0.2.0 ignores them and would make the whole book, so
+  the phone only offers it to a desktop that tells its version (`app_version`
+  in `hello`). `chapters` ("Chapters 3-4") in the two lists above is only there
+  for such a file; the phone marks it and never takes it for the whole book.
 - **Every export reaches the phone (discovery).** Exports are no longer
   limited to ones the phone started. While the phone service runs, each
   10 s tick first asks the api `GET /api/exports?status=pending,running`

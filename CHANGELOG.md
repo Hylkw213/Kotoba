@@ -5,6 +5,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Phone: save only some chapters**: in the player's menu, **Save some
+  chapters** makes one M4B or MP3 of the chapters you pick, such as the next few
+  for a train ride. Your computer only has to make those. The file has its own
+  line in Downloads that says which chapters it has, and it never replaces the
+  whole book. Needs this version of Kotoba on your computer too. (#104)
 - **Phone: open a book with Kotoba**: Kotoba is in the "Open with" list of file
   managers, browsers and other apps. The file is kept on the phone and goes to
   your computer when it's in reach, also if that is days later. A file the

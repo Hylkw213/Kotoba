@@ -307,13 +307,30 @@ test("explicit sendToPhone asks ?partial=true; a chapter export queues its chapt
   assert.ok(!s.api.seen.some((r) => r.url === "/api/docs/d2/exports"));
   const partial = s.svc.inbox.list(id).find((i) => i.export_id === "e4");
   assert.equal(partial.title, "Alice - Chapters 3-4");
+  assert.equal(partial.chapters, "Chapters 3-4"); // so the phone can tell it isn't the whole book
   assert.equal(partial.format, "m4b");
   assert.equal(partial.size_bytes, 1234);
   // a whole-book export keeps the plain title (still fetched with ?partial=true)
   const before = s.api.seen.length;
   assert.deepEqual(await s.svc.sendToPhone(id, "e1"), { queued: true });
   assert.ok(s.api.seen.slice(before).some((r) => r.url === "/api/docs/d1/exports?partial=true"));
-  assert.equal(s.svc.inbox.list(id).find((i) => i.export_id === "e1").title, "Moby Dick");
+  const whole = s.svc.inbox.list(id).find((i) => i.export_id === "e1");
+  assert.equal(whole.title, "Moby Dick");
+  assert.ok(!("chapters" in whole));
+});
+
+test("a watched chapter export says which chapters in the running list", async () => {
+  const { createExportWatcher } = require("../src/phone/exportwatch");
+  const apiGet = async (p) => {
+    if (p === "/api/jobs/e5") return { status: 200, json: { status: "running", progress: 5, message: null } };
+    if (p === "/api/docs/d2/exports?partial=true") return { status: 200, json: [{ job_id: "e5", format: "mp3", chapters_label: "Chapter 2" }] };
+    return { status: 200, json: { title: "Alice" } };
+  };
+  const w = createExportWatcher({ phoneDir: fs.mkdtempSync(path.join(os.tmpdir(), "kw-")), apiGet, onDone: async () => {} });
+  w.add("a", "e5", "d2");
+  await w.tick();
+  assert.equal(w.list("a")[0].chapters, "Chapter 2");
+  w.stop();
 });
 
 test("noteDelivered with two paired phones waits for both", () => {

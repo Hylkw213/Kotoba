@@ -517,6 +517,8 @@ class ExportItem {
     this.stage,
     this.deliveredAt,
     this.filePresent = true,
+    this.chapterIds,
+    this.chapters,
   });
   final String jobId;
 
@@ -540,6 +542,11 @@ class ExportItem {
 
   /// False once the desktop removed its copy (older desktops omit it: true).
   final bool filePresent;
+
+  /// The selected chapters and their name ("Chapters 3-4"); null: the whole
+  /// book.
+  final List<String>? chapterIds;
+  final String? chapters;
 
   /// Progress as a 0-1 fraction (the api sends 0-100).
   double get fraction => progressToFraction(progress);
@@ -565,6 +572,8 @@ class ExportItem {
     finishedAt: j['finished_at'] as String?,
     deliveredAt: j['delivered_at'] as String?,
     filePresent: j['file_present'] as bool? ?? true,
+    chapterIds: (j['chapter_ids'] as List?)?.cast<String>(),
+    chapters: j['chapters_label'] as String?,
     stage: (j['progress_snapshot'] is Map)
         ? (j['progress_snapshot'] as Map)['stage'] as String?
         : null,
@@ -614,9 +623,13 @@ class RunningExport {
     required this.progress,
     this.stage,
     this.message,
+    this.chapters,
   });
   final String jobId;
   final String docId;
+
+  /// "Chapters 3-4"; null: the whole book.
+  final String? chapters;
 
   /// Null until the desktop's first poll: fall back to the tracked row.
   final String? title;
@@ -635,6 +648,7 @@ class RunningExport {
     progress: (j['progress'] as num?)?.toDouble() ?? 0,
     stage: j['stage'] as String?,
     message: j['message'] as String?,
+    chapters: j['chapters'] as String?,
   );
 }
 
@@ -777,6 +791,7 @@ class InboxItem {
     required this.title,
     this.format,
     this.sizeBytes,
+    this.chapters,
   });
   final String id;
   final String exportId;
@@ -785,6 +800,9 @@ class InboxItem {
   final String? format;
   final int? sizeBytes;
 
+  /// Which chapters the file has ("Chapters 3-4"); null: the whole book.
+  final String? chapters;
+
   factory InboxItem.fromJson(Map<String, dynamic> j) => InboxItem(
     id: j['id'].toString(),
     exportId: j['export_id'].toString(),
@@ -792,6 +810,7 @@ class InboxItem {
     title: (j['title'] ?? 'Audiobook').toString(),
     format: j['format'] as String?,
     sizeBytes: (j['size_bytes'] as num?)?.toInt(),
+    chapters: j['chapters'] as String?,
   );
 }
 

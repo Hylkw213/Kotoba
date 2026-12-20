@@ -583,16 +583,21 @@ class PlayerHost extends ChangeNotifier
   Future<PlayerController?> openDoc(String docId) async {
     try {
       final cur = current;
-      if (cur != null && cur.download.docId == docId) return cur;
+      if (cur != null && cur.download.docId == docId && cur.download.isWhole) {
+        return cur;
+      }
       final saved = [...?downloadsFor?.call(docId)]
         ..sort((a, b) => b.downloadedAt.compareTo(a.downloadedAt));
-      if (saved.isNotEmpty) return await open(saved.first);
+      final whole = saved.where((d) => d.isWhole).firstOrNull;
+      if (whole != null) return await open(whole);
       final doc =
           await _fetchDoc(docId) ??
-          await chunkStore?.manifest(docId).then((m) => m?.toDoc()) ??
-          texts?.doc(docId);
-      if (doc == null) return null;
-      return await openStream(doc);
+          await chunkStore?.manifest(docId).then((m) => m?.toDoc());
+      if (doc != null) return await openStream(doc);
+      // Nothing of the whole book within reach: a file with some chapters.
+      if (saved.isNotEmpty) return await open(saved.first);
+      final text = texts?.doc(docId);
+      return text == null ? null : await openStream(text);
     } catch (_) {
       return null;
     }

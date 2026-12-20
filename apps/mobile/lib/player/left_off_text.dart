@@ -41,7 +41,7 @@ Future<TimelineMap?> timelineMapFor(Download d) =>
     _recall(_maps, d.exportId) ??
     _remember(_maps, d.exportId, () async {
       final t = await loadTimeline(d.timelinePath);
-      return t == null ? null : TimelineMap(t);
+      return t == null ? null : TimelineMap(t, partial: !d.isWhole);
     }());
 
 /// "Left off at CHAPTER · TIME" / "Not started" for a downloaded book.
@@ -246,12 +246,14 @@ class ListeningState extends StatelessWidget {
 
 /// How far (0-1) [position] is into a book, from the timeline on this phone:
 /// [download]'s file timeline, or (a book saved in parts, [parts] non-null)
-/// its chunk list. Null when the length isn't known.
+/// its chunk list. Null when the length isn't known, and for a file with only
+/// some chapters (how far that one is says little about the book).
 Future<double?> phoneProgress(
   Download download,
   SavedPosition position, {
   BookDownloader? parts,
 }) async {
+  if (!download.isWhole) return null;
   final map = parts != null
       ? await _partsMapFor(
           download.docId,
