@@ -762,12 +762,7 @@ def _fix_database(staging: Path, data_dir: Path, info: BackupInfo, library: Path
                 db.execute(
                     "UPDATE documents SET background_synthesis = 1, queue_position = ? WHERE id = ?", (n, doc_id)
                 )
-            db.execute("UPDATE documents SET prepared_at = NULL, audio_last_used_at = NULL")
-        else:
-            # The retention clock starts over: an old backup's audio would
-            # otherwise be cleaned up an hour after restoring it.
-            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-            db.execute("UPDATE documents SET audio_last_used_at = ? WHERE audio_last_used_at IS NOT NULL", (now,))
+            db.execute("UPDATE documents SET prepared_at = NULL")
 
         db.execute("UPDATE settings SET library_folder_path = ?", (str(library) if library else None,))
         db.commit()

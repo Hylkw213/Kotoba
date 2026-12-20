@@ -127,8 +127,8 @@ roles stay**:
   seen are picked up, so already-finished exports never flood the phone;
   ones that finish later go to every paired device's inbox as above, and
   show in each phone's `/phone/v1/exports/running`.
-- **Multi-phone delivery.** `POST /api/exports/{id}/delivered` can delete
-  the PC copy (keep_synthesized_audio off). The phone proxy therefore
+- **Multi-phone delivery.** `POST /api/exports/{id}/delivered` deletes
+  the PC copy. The phone proxy therefore
   answers 204 without forwarding until every still-paired device the file
   was queued to has confirmed; with one phone that is its first confirm.
   The record of recipients is in memory only: after a desktop restart (no
@@ -280,11 +280,8 @@ always ignored.) Playback uses the streaming backend with a
 local-first `ChunkSource`: saved chunks are read from disk, others stream
 when connected; offline it pauses at the first missing chunk.
 
-Retention: every chunk fetch (`opus`/`webm`/`json`) bumps the document's
-`audio_last_used_at`; `synthesis/all` bumps it too, and a queued document
-is never swept by the cleanup (`audio_retention._busy_reason`). So audio the
-phone has not fetched yet is not deleted while the book is being generated;
-if it was deleted after a long offline period the phone's next
+Retention: audio stays on the computer until the user deletes it there; if
+that happened before the phone fetched it, the phone's next
 `synthesis/all` + priority requests regenerate it. Nothing is "delivered":
 there is no export to delete.
 

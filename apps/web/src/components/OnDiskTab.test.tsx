@@ -29,7 +29,7 @@ vi.mock("../api/sse", () => ({
 function sdoc(id: string, ready: number, total: number, over: Partial<StorageDoc> = {}): StorageDoc {
   return {
     doc_id: id, title: `Book ${id}`, total_bytes: 1_000_000, audio_bytes: 1_000_000, exports_bytes: 0,
-    last_used_at: null, expires_at: null, downloaded: false, exports: [],
+    downloaded: false, exports: [],
     voices: [{ engine_id: "kokoro", voice_id: "af_heart", chunks_ready: ready, chunks_total: total, bytes: 1_000_000 }],
     ...over,
   };
@@ -89,7 +89,7 @@ describe("OnDiskTab", () => {
 
   it("shows the usage, a table sorted by size with a filter, and deletes audio after confirming", async () => {
     api.getStorageAudio.mockResolvedValue({
-      total_bytes: 3_000_000, keep_synthesized_audio: false, audio_retention_days: 7,
+      total_bytes: 3_000_000,
       docs: [
         sdoc("a", 10, 10),
         sdoc("b", 4, 10, { audio_bytes: 3_000_000 }),
@@ -117,7 +117,7 @@ describe("OnDiskTab", () => {
     expect(container.textContent).toContain("These play without waiting");
     act(() => chip("From listening").click());
     expect(ids()).toEqual(["c"]);
-    expect(container.textContent).toContain("removed 7 days after");
+    expect(container.textContent).toContain("stays until you delete it");
     act(() => chip("All").click());
 
     const del = container.querySelector<HTMLButtonElement>('[aria-label="Delete audio for Book a"]')!;
@@ -131,7 +131,7 @@ describe("OnDiskTab", () => {
     expect(api.deleteDocAudio).toHaveBeenCalledWith("a");
     expect(ids()).toEqual(["b", "c"]);
     api.getStorageAudio.mockResolvedValue({
-      total_bytes: 5_000_000, keep_synthesized_audio: false, audio_retention_days: 7,
+      total_bytes: 5_000_000,
       docs: [sdoc("b", 4, 10, { audio_bytes: 3_000_000 }), sdoc("c", 2, 10, { audio_bytes: 2_000_000 })],
     } satisfies StorageAudio);
     await act(async () => finish());
@@ -140,7 +140,7 @@ describe("OnDiskTab", () => {
 
   it("puts a row back with the error when deleting fails", async () => {
     api.getStorageAudio.mockResolvedValue({
-      total_bytes: 1_000_000, keep_synthesized_audio: false, audio_retention_days: 7, docs: [sdoc("a", 10, 10)],
+      total_bytes: 1_000_000, docs: [sdoc("a", 10, 10)],
     } satisfies StorageAudio);
     api.deleteDocAudio.mockRejectedValueOnce(Object.assign(new Error("busy"), { status: 409 }));
     await act(async () => root.render(<OnDiskTab header={() => null} currentDocId={null} onSelect={() => {}} />));
@@ -152,7 +152,7 @@ describe("OnDiskTab", () => {
 
   it("selects all shown books, then prepares or deletes them together", async () => {
     api.getStorageAudio.mockResolvedValue({
-      total_bytes: 3_000_000, keep_synthesized_audio: false, audio_retention_days: 7,
+      total_bytes: 3_000_000,
       docs: [sdoc("a", 10, 10), sdoc("b", 4, 10), sdoc("c", 2, 10)],
     } satisfies StorageAudio);
     await act(async () => root.render(<OnDiskTab header={() => null} currentDocId={null} onSelect={() => {}} />));
@@ -171,7 +171,7 @@ describe("OnDiskTab", () => {
     act(() => button("Delete audio").click());
     expect(container.querySelector(".disk-selbar")!.textContent).toContain("from 2 books?");
     api.getStorageAudio.mockResolvedValue({
-      total_bytes: 1_000_000, keep_synthesized_audio: false, audio_retention_days: 7, docs: [sdoc("b", 4, 10)],
+      total_bytes: 1_000_000, docs: [sdoc("b", 4, 10)],
     } satisfies StorageAudio);
     await act(async () => button("Delete").click());
     expect(api.deleteDocAudio).toHaveBeenCalledWith("a");

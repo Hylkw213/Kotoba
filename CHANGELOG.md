@@ -5,6 +5,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Audio you made by listening stays until you delete it**: it is no longer
+  removed after a number of days, so "Remove unused audio after" and "Keep audio
+  made while listening" are gone from Settings > Storage. See what takes space,
+  and delete it, under **Storage**. Books in Stream mode still keep nothing, and
+  an audiobook the phone has downloaded is always removed from the computer.
 - **All Kokoro voices are there from the start**: no more downloading them one
   by one. They are fetched in the background with the voice model (about 21 MB
   in all), so they also work offline afterwards. The play button that lets you

@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 from app.config import get_docs_dir
 from app.models import is_valid_voice_id
 from app.routers.documents import _fetch_doc_row, _skip_kinds, _with_skipped_sync
-from app.services import audio_retention, audio_store, chunk_pause, chunk_store, generation
+from app.services import audio_store, chunk_pause, chunk_store, generation
 from app.services.background import track_acquire
 from app.services.engines import EngineManager
 from app.services.scheduler import TRANSIENT_ERROR_PREFIX
@@ -449,7 +449,6 @@ async def get_chunk_opus(
     await _fetch_doc_row(request.app.state.db, doc_id)
     chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
-        await audio_retention.touch(request.app.state.db, doc_id)
         pad_ms = (await _tail_pauses(request, doc_id))[chunk_id]
         audio = await audio_store.padded_opus_bytes(doc_id, e, v, s, chunk_id, pad_ms)
         return Response(audio, media_type="audio/ogg", headers=_PADDED_CACHE_HEADERS)
@@ -472,7 +471,6 @@ async def get_chunk_webm(
     await _fetch_doc_row(request.app.state.db, doc_id)
     chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
-        await audio_retention.touch(request.app.state.db, doc_id)
         pad_ms = (await _tail_pauses(request, doc_id))[chunk_id]
         path = await audio_store.ensure_padded(doc_id, e, v, s, chunk_id, "webm", pad_ms)
         return FileResponse(path, media_type="audio/webm", headers=_PADDED_CACHE_HEADERS)
@@ -491,7 +489,6 @@ async def get_chunk_timings(
     await _fetch_doc_row(request.app.state.db, doc_id)
     chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
-        await audio_retention.touch(request.app.state.db, doc_id)
         meta = await asyncio.to_thread(audio_store.load_sidecar, audio_store.json_path(doc_id, e, v, s, chunk_id))
         # Additive: the length of the audio the `.opus`/`.webm` routes serve
         # (audio + trailing pause), for players' seek/clock math. The words
@@ -567,8 +564,6 @@ async def get_chunk_bundle(
     )
     pauses = await _tail_pauses(request, doc_id)
     any_ready = any(st == "ready" for st in statuses.values())
-    if any_ready:
-        await audio_retention.touch(db, doc_id)
     silence = await audio_store.opus_silence() if any_ready else None
 
     async def frames():
@@ -628,9 +623,7 @@ async def synthesize_whole_book(doc_id: str, request: Request) -> dict:
     """Asks for the WHOLE book to be synthesized in the background (the
     phone's "download while it is still busy"): appends the document to the
     generation queue (idempotent -- a book already queued keeps its place)
-    unless every chunk already has audio. A queued document is never swept
-    by the audio-retention cleanup, and this also restarts that clock, so
-    audio the phone has not fetched yet survives until it has.
+    unless every chunk already has audio.
 
     `added` says whether THIS call put the book in the queue (it was not
     there before). The phone remembers that and only undoes it (`DELETE`)
@@ -662,7 +655,6 @@ async def synthesize_whole_book(doc_id: str, request: Request) -> dict:
             # book it is still waiting on, and each publish rebuilds the
             # whole queue's state.
             await generation.refresh_and_publish(request.app)
-    await audio_retention.touch(db, doc_id)
     return {"queued": remaining > 0, "remaining": remaining, "added": added}
 
 

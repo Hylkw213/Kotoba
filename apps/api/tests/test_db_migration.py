@@ -57,32 +57,36 @@ async def test_v17_gets_global_skip_credits_default_on(tmp_path):
         await migrated.close()
 
 
-async def test_v18_gets_audio_retention_columns(tmp_path):
-    """Schema 19: retention settings, documents.audio_last_used_at and
-    jobs.delivered_at are added to an existing DB with the right defaults."""
-    path = tmp_path / "v18.sqlite"
+async def test_v42_drops_the_audio_retention_columns(tmp_path):
+    """Schema 43: audio is kept until deleted; the books and the other
+    settings are untouched."""
+    path = tmp_path / "v42.sqlite"
     conn = await open_db(path)
     try:
-        await conn.execute("ALTER TABLE settings DROP COLUMN keep_synthesized_audio")
-        await conn.execute("ALTER TABLE settings DROP COLUMN audio_retention_days")
-        await conn.execute("ALTER TABLE documents DROP COLUMN audio_last_used_at")
-        await conn.execute("ALTER TABLE jobs DROP COLUMN delivered_at")
-        await conn.execute("PRAGMA user_version = 18")
+        await conn.execute("ALTER TABLE settings ADD COLUMN keep_synthesized_audio INTEGER NOT NULL DEFAULT 0")
+        await conn.execute("ALTER TABLE settings ADD COLUMN audio_retention_days INTEGER NOT NULL DEFAULT 7")
+        await conn.execute("ALTER TABLE documents ADD COLUMN audio_last_used_at TEXT")
+        await conn.execute("UPDATE settings SET default_speed = 1.5")
+        await conn.execute(
+            "INSERT INTO documents (id, title, filename, status, created_at, audio_last_used_at) "
+            "VALUES ('a', 't', 'f.pdf', 'ready', '2026-01-01', '2026-02-02')"
+        )
+        await conn.execute("PRAGMA user_version = 42")
         await conn.commit()
     finally:
         await conn.close()
 
     migrated = await open_db(path)
     try:
-        cur = await migrated.execute(
-            "SELECT keep_synthesized_audio, audio_retention_days FROM settings WHERE id = 1"
-        )
-        row = await cur.fetchone()
-        assert (row["keep_synthesized_audio"], row["audio_retention_days"]) == (0, 7)
-        cur = await migrated.execute("PRAGMA table_info(documents)")
-        assert "audio_last_used_at" in {r[1] for r in await cur.fetchall()}
-        cur = await migrated.execute("PRAGMA table_info(jobs)")
-        assert "delivered_at" in {r[1] for r in await cur.fetchall()}
+        for table in ("settings", "documents"):
+            cur = await migrated.execute(f"PRAGMA table_info({table})")
+            assert not {"keep_synthesized_audio", "audio_retention_days", "audio_last_used_at"} & {
+                r[1] for r in await cur.fetchall()
+            }
+        cur = await migrated.execute("SELECT default_speed FROM settings")
+        assert (await cur.fetchone())["default_speed"] == 1.5
+        cur = await migrated.execute("SELECT id FROM documents")
+        assert [r["id"] for r in await cur.fetchall()] == ["a"]
     finally:
         await migrated.close()
 
@@ -170,6 +174,7 @@ async def test_v29_gets_prepared_at_backfilled_for_prepared_books(tmp_path):
     path = tmp_path / "v29.sqlite"
     conn = await open_db(path)
     try:
+        await conn.execute("ALTER TABLE documents ADD COLUMN audio_last_used_at TEXT")
         for doc_id, mode, qpos in (("a", "full", None), ("b", "full", 0), ("c", "save", None)):
             await conn.execute(
                 "INSERT INTO documents (id, title, filename, status, created_at, audio_mode, queue_position, "

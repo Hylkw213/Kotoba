@@ -1,39 +1,29 @@
-"""Audio retention (docs/audio-retention-plan.md): "last used" tracking, the
-hourly cleanup of unused chunk audio, on-demand audio deletion and the
+"""The synthesized audio on disk: deleting it, and the
 `GET /api/storage/audio` listing.
 
-Safety rules, in order of importance:
+Audio is kept until the user deletes it (`DELETE /api/docs/{id}/audio`).
+Only two things are removed automatically, right away where possible and
+otherwise by the hourly pass (`cleanup_loop`):
 
-- `keep_synthesized_audio` (global switch) wins over everything: the
-  cleanup does nothing when it is on.
-- The cleanup only considers documents with a NON-NULL `audio_last_used_at`
-  older than `audio_retention_days`. A doc with audio on disk but a NULL
-  timestamp is first backfilled to "now" (`backfill_last_used`, run at
-  startup), so nothing can be deleted on the first run after an upgrade.
-- A downloaded book (`audio_mode = 'full'`, ADR 0033: queued for full
-  synthesis, and still 'full' after it finished) never expires: it is
-  excluded in SQL and reported with `expires_at: null`. Only the user
-  removing the download (`DELETE /api/docs/{id}/audio`) deletes its audio.
-- A playing doc, a doc in the generation queue, or a doc with a running
-  export is never touched by the cleanup.
-- Export files are never touched here (see the delivery rule in
-  `routers/exports.py`).
+- the audio of 'stream' books (`audio_mode`, ADR 0033), once another book
+  plays (`purge_stream_docs`);
+- a downloaded book's audio in voices it no longer uses
+  (`prune_other_voices`).
+
+Neither touches a doc with a running export, nor export files (see the
+delivery rule in `routers/exports.py`).
 """
 
 from __future__ import annotations
 
 import asyncio
-import datetime
 import json
 import logging
 import os
 import threading
-import time
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import aiosqlite
 from fastapi import FastAPI
 
 from app.config import get_docs_dir
@@ -42,39 +32,8 @@ from app.services.events import GLOBAL_TOPIC
 
 _log = logging.getLogger(__name__)
 
-# At most one `audio_last_used_at` write per doc per this many seconds.
-BUMP_INTERVAL_S = 60.0
 CLEANUP_INTERVAL_S = 3600
 CLEANUP_STARTUP_DELAY_S = 60
-
-_last_bump: dict[str, float] = {}
-
-
-def _now() -> datetime.datetime:
-    return datetime.datetime.now(datetime.timezone.utc)
-
-
-def reset_throttle() -> None:
-    _last_bump.clear()
-
-
-async def touch(db: aiosqlite.Connection, doc_id: str) -> bool:
-    """Marks `doc_id`'s audio as used now, at most once per `BUMP_INTERVAL_S`.
-    Returns whether a write happened. Never raises (best-effort)."""
-    mono = time.monotonic()
-    last = _last_bump.get(doc_id)
-    if last is not None and mono - last < BUMP_INTERVAL_S:
-        return False
-    _last_bump[doc_id] = mono
-    try:
-        await db.execute(
-            "UPDATE documents SET audio_last_used_at = ? WHERE id = ?", (_now().isoformat(), doc_id)
-        )
-        await db.commit()
-    except Exception:  # noqa: BLE001
-        _log.debug("audio_last_used_at bump failed for %s", doc_id, exc_info=True)
-        return False
-    return True
 
 
 def _has_audio_files(audio_dir: Path) -> bool:
@@ -84,40 +43,12 @@ def _has_audio_files(audio_dir: Path) -> bool:
     return False
 
 
-async def backfill_last_used(db: aiosqlite.Connection) -> int:
-    """Docs that have audio on disk but no `audio_last_used_at` get "now"."""
-    cur = await db.execute("SELECT id FROM documents WHERE audio_last_used_at IS NULL")
-    ids = [r["id"] for r in await cur.fetchall()]
-    if not ids:
-        return 0
-    docs_dir = get_docs_dir()
-    with_audio = await asyncio.to_thread(
-        lambda: [i for i in ids if _has_audio_files(docs_dir / i / "audio")]
-    )
-    now = _now().isoformat()
-    for doc_id in with_audio:
-        await db.execute(
-            "UPDATE documents SET audio_last_used_at = ? WHERE id = ? AND audio_last_used_at IS NULL",
-            (now, doc_id),
-        )
-    await db.commit()
-    return len(with_audio)
-
-
-async def get_retention_settings(db: aiosqlite.Connection) -> tuple[bool, int]:
-    cur = await db.execute("SELECT keep_synthesized_audio, audio_retention_days FROM settings WHERE id = 1")
-    row = await cur.fetchone()
-    if row is None:
-        return False, 7
-    return bool(row["keep_synthesized_audio"]), int(row["audio_retention_days"])
-
-
 async def _busy_reason(
     app: FastAPI, doc_id: str, *, allow_playing: bool = False, allow_queued: bool = False
 ) -> str | None:
     """Why `doc_id`'s audio must not be deleted right now, or None.
     `allow_queued` is for the user explicitly removing a download (the
-    caller dequeues first); the automatic paths never pass it."""
+    caller dequeues first)."""
     scheduler = app.state.scheduler
     if not allow_playing and scheduler.is_playing(doc_id):
         return "playing"
@@ -269,9 +200,6 @@ async def purge_stream_docs(app: FastAPI, *, except_doc_id: str | None = None) -
             if not await asyncio.to_thread(_has_audio_files, get_docs_dir() / doc_id / "audio"):
                 continue
             await delete_doc_audio(app, doc_id)
-            await db.execute("UPDATE documents SET audio_last_used_at = NULL WHERE id = ?", (doc_id,))
-            await db.commit()
-            _last_bump.pop(doc_id, None)
             deleted.append(doc_id)
         except Exception:  # noqa: BLE001
             _log.warning("stream purge failed for %r", doc_id, exc_info=True)
@@ -300,51 +228,6 @@ async def notify_storage_changed(app: FastAPI, reason: str, doc_id: str | None =
     await app.state.bus.publish(GLOBAL_TOPIC, "storage.changed", data)
 
 
-@dataclass
-class CleanupResult:
-    deleted: list[str] = field(default_factory=list)
-    skipped: list[str] = field(default_factory=list)
-    errors: int = 0
-
-
-async def cleanup_expired(app: FastAPI) -> CleanupResult:
-    """One pass of the hourly cleanup (see module docstring)."""
-    result = CleanupResult()
-    db = app.state.db
-    keep, days = await get_retention_settings(db)
-    if keep:
-        return result
-    cutoff = (_now() - datetime.timedelta(days=days)).isoformat()
-    cur = await db.execute(
-        "SELECT id FROM documents WHERE audio_last_used_at IS NOT NULL AND audio_last_used_at < ? "
-        "AND audio_mode != 'full'",
-        (cutoff,),
-    )
-    for row in await cur.fetchall():
-        doc_id = row["id"]
-        try:
-            if await _busy_reason(app, doc_id) is not None:
-                result.skipped.append(doc_id)
-                continue
-            if not await asyncio.to_thread(_has_audio_files, get_docs_dir() / doc_id / "audio"):
-                # Nothing on disk: just stop re-considering it every hour.
-                await db.execute("UPDATE documents SET audio_last_used_at = NULL WHERE id = ?", (doc_id,))
-                await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
-                await db.commit()
-                continue
-            await delete_doc_audio(app, doc_id)
-            await db.execute("UPDATE documents SET audio_last_used_at = NULL WHERE id = ?", (doc_id,))
-            await db.commit()
-            _last_bump.pop(doc_id, None)
-            result.deleted.append(doc_id)
-        except Exception:
-            _log.warning("audio cleanup failed for %r", doc_id, exc_info=True)
-            result.errors += 1
-    if result.deleted:
-        await notify_storage_changed(app, "cleanup")
-    return result
-
-
 async def cleanup_loop(app: FastAPI) -> None:
     """Started from the lifespan: first pass ~1 min after startup, then
     hourly. Failures are logged, never raised."""
@@ -353,12 +236,6 @@ async def cleanup_loop(app: FastAPI) -> None:
         try:
             await purge_stream_docs(app)
             await prune_finished_downloads(app)
-            result = await cleanup_expired(app)
-            if result.deleted or result.errors:
-                _log.info(
-                    "audio cleanup: deleted=%d skipped=%d errors=%d",
-                    len(result.deleted), len(result.skipped), result.errors,
-                )
         except Exception:
             _log.warning("audio cleanup failed", exc_info=True)
         await asyncio.sleep(CLEANUP_INTERVAL_S)
@@ -462,9 +339,8 @@ def _scan_audio_dir(audio_dir: Path) -> dict[tuple[str, str], dict[str, int]]:
 
 async def storage_audio(app: FastAPI) -> dict[str, Any]:
     db = app.state.db
-    keep, days = await get_retention_settings(db)
     cur = await db.execute(
-        "SELECT id, title, audio_last_used_at, audio_mode FROM documents WHERE deleted_at IS NULL"
+        "SELECT id, title, audio_mode FROM documents WHERE deleted_at IS NULL"
     )
     docs = await cur.fetchall()
     cur = await db.execute(
@@ -508,16 +384,6 @@ async def storage_audio(app: FastAPI) -> dict[str, Any]:
                 chunks_total = await asyncio.to_thread(chunk_store.chunk_count_sync, doc_id)
             except Exception:  # noqa: BLE001 - listing must not fail on a bad doc
                 chunks_total = 0
-        last_used = d["audio_last_used_at"]
-        downloaded = d["audio_mode"] == "full"
-        expires_at = None
-        if last_used and not keep and not downloaded:
-            try:
-                expires_at = (
-                    datetime.datetime.fromisoformat(last_used) + datetime.timedelta(days=days)
-                ).isoformat()
-            except ValueError:
-                expires_at = None
         items.append(
             {
                 "doc_id": doc_id,
@@ -525,9 +391,7 @@ async def storage_audio(app: FastAPI) -> dict[str, Any]:
                 "total_bytes": audio_bytes + exports_bytes,
                 "audio_bytes": audio_bytes,
                 "exports_bytes": exports_bytes,
-                "last_used_at": last_used,
-                "expires_at": expires_at,
-                "downloaded": downloaded,
+                "downloaded": d["audio_mode"] == "full",
                 "voices": [
                     {
                         "engine_id": eng,
@@ -544,7 +408,5 @@ async def storage_audio(app: FastAPI) -> dict[str, Any]:
     items.sort(key=lambda i: i["total_bytes"], reverse=True)
     return {
         "total_bytes": sum(i["total_bytes"] for i in items),
-        "keep_synthesized_audio": keep,
-        "audio_retention_days": days,
         "docs": items,
     }

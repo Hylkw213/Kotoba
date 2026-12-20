@@ -149,10 +149,6 @@ export type ChunkDurationsResponse =
  *   Library imports never are.
  * - `skip_credits` (default on): don't read photo-credit lines ("credit"
  *   blocks). Live.
- * - `keep_synthesized_audio` (default off): keep synthesized audio on
- *   this computer forever (nothing is auto-deleted).
- * - `audio_retention_days` (1-365, default 7): days of non-use before
- *   audio is removed; only used while `keep_synthesized_audio` is false.
  * - `start_at_body` (default on): start books at the first chapter (skip
  *   cover/copyright/contents...).
  * - `auto_rewind` (default on): jump back a few seconds when playback
@@ -685,11 +681,8 @@ export interface StorageDoc {
   total_bytes: number;
   audio_bytes: number;
   exports_bytes: number;
-  last_used_at: string | null;
-  /** `null` for downloaded docs: downloaded audio never expires. */
-  expires_at: string | null;
   /** The book was downloaded (whole-book audio kept on purpose), as
-   * opposed to audio made while listening, which expires. */
+   * opposed to audio made while listening. */
   downloaded?: boolean;
   voices: StorageVoice[];
   exports: StorageExport[];
@@ -697,8 +690,6 @@ export interface StorageDoc {
 
 export interface StorageAudio {
   total_bytes: number;
-  keep_synthesized_audio: boolean;
-  audio_retention_days: number;
   docs: StorageDoc[];
 }
 

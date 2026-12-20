@@ -29,7 +29,7 @@ the reader's top bar (stream, then save, then full, then stream).
   one, at api startup, and in the hourly cleanup pass. Never while the book
   is playing or being exported.
 - **save**: the same 15-minute lookahead; the audio is kept under the normal
-  retention rules.
+  retention rules. (Since 2026-12-20: until the user deletes it.)
 - **full**: the book is in the generation queue; speed is governed by the
   global `gpu_mode` exactly as for any queued book. (ADR 35 removed
   `gpu_mode`; a queued book is now limited only by the engine pool and the

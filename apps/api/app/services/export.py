@@ -68,7 +68,7 @@ import aiosqlite
 import httpx
 
 from app.config import get_docs_dir
-from app.services import audio_retention, audio_store, chunk_pause, chunk_store, shutdown, timings
+from app.services import audio_store, chunk_pause, chunk_store, shutdown, timings
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.progress import ProgressTracker
@@ -477,7 +477,6 @@ async def create_export(
     `services.background.track_background`, so the app lifespan can cancel
     it on shutdown). Returns the new job's id immediately — callers poll
     `GET /api/jobs/{id}` or listen for `export.*` on the doc's SSE topic."""
-    await audio_retention.touch(db, doc_id)
     job_id = f"job-{uuid.uuid4().hex[:12]}"
     params: dict[str, Any] = {
         "format": fmt,
