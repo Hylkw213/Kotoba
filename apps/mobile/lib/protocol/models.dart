@@ -70,6 +70,7 @@ class DocSummary {
     this.audioMode,
     this.preparedAt,
     this.textVersion,
+    this.skips = '',
   });
   final String id;
   final String title;
@@ -140,6 +141,11 @@ class DocSummary {
   /// older desktop. Tells a saved copy of the text apart from a newer one.
   final int? textVersion;
 
+  /// What the book is set to skip when read aloud (the names of the
+  /// computer's `skip_*` settings that are on): tells a saved copy of its
+  /// parts apart from one made before a change.
+  final String skips;
+
   /// This book as listened to on this phone: marked [startedOnPhone], and
   /// with [progress] (how far, 0-1, from the phone's own position and
   /// timeline) in place of the desktop's when given.
@@ -172,6 +178,7 @@ class DocSummary {
     audioMode: audioMode,
     preparedAt: preparedAt,
     textVersion: textVersion,
+    skips: skips,
   );
 
   bool get isReady => status == 'ready';
@@ -206,6 +213,12 @@ class DocSummary {
     audioMode: j['audio_mode'] as String?,
     preparedAt: j['prepared_at'] as String?,
     textVersion: (j['text_version'] as num?)?.toInt(),
+    skips:
+        j['skips'] as String? ??
+        ([
+          for (final k in j.keys)
+            if (k.startsWith('skip_') && j[k] == true) k,
+        ]..sort()).join(','),
   );
 
   /// The api's field names, so [DocSummary.fromJson] reads it back (the
@@ -238,6 +251,7 @@ class DocSummary {
     'audio_mode': ?audioMode,
     'prepared_at': ?preparedAt,
     'text_version': ?textVersion,
+    if (skips.isNotEmpty) 'skips': skips,
   };
 }
 

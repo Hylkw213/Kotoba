@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import '../state/phone_voices.dart';
 import '../protocol/friendly_error.dart';
 import '../protocol/models.dart';
 import '../state/app_state.dart';
@@ -111,7 +112,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     if (deps.player != null && dl == null && d.isReady) {
       final saved = deps.downloads.books[d.id];
-      if (saved == null || !saved.hasPlayable) {
+      final hasAudio = saved != null && saved.hasPlayable;
+      final phone = !hasAudio && _phoneCanRead(deps, d.id);
+      if (phone) {
+        final voices = deps.player!.phoneVoices!;
+        await voices.load();
+        final language = d.language ?? deps.downloads.texts.doc(d.id)?.language;
+        final problem = voices.problemFor(language);
+        if (!mounted) return;
+        if (problem != null) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                key: const Key('no-phone-voice'),
+                persist: false,
+                content: Text(problem.message(language)),
+                action: SnackBarAction(
+                  label: 'Voices',
+                  onPressed: () => unawaited(voices.openSettings()),
+                ),
+              ),
+            );
+          return;
+        }
+      }
+      if (!hasAudio && !phone) {
         // Not on this phone and the computer is out of reach: say so rather
         // than opening a player that can only spin.
         ScaffoldMessenger.of(context)
@@ -259,6 +285,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onPressed: () => homeTab.value = kDownloadsTab,
       ),
     );
+  }
+
+  /// Whether the phone voice can read [docId] without the computer (its text
+  /// is here and the phone voice is on).
+  bool _phoneCanRead(Deps deps, String docId) {
+    final voices = deps.player?.phoneVoices;
+    return voices != null &&
+        voices.mode != PhoneVoiceMode.off &&
+        deps.downloads.texts.has(docId);
   }
 
   /// Whether [docId] plays without the computer: a downloaded file, or
@@ -804,6 +839,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       for (final d in all)
         if (_playsOffline(deps, d.id)) d.id,
     };
+    final readable = {
+      if (offline)
+        for (final d in all)
+          if (_phoneCanRead(deps, d.id)) d.id,
+    };
     final phoneKey = Object.hashAllUnordered([
       for (final e in phone.entries) Object.hash(e.key, e.value),
     ]);
@@ -825,6 +865,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       identityHashCode(all),
       offline,
       Object.hashAllUnordered(onPhone),
+      Object.hashAllUnordered(readable),
       phoneKey,
       identityHashCode(_phoneProgress),
     );
@@ -837,7 +878,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         offline
             ? [
                 for (final d in all)
-                  if (onPhone.contains(d.id)) d,
+                  if (onPhone.contains(d.id) || readable.contains(d.id)) d,
               ]
             : all,
         listening,
@@ -977,6 +1018,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         deps.downloads.phoneBooks,
         homeTab,
         ?deps.player,
+        ?deps.player?.phoneVoices,
       ]),
       builder: (context, _) {
         final app = deps.app;
@@ -1109,7 +1151,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final unreachable =
             !app.isConnected &&
             app.status != ConnStatus.connecting &&
-            (docs == null || !docs.any((d) => _playsOffline(deps, d.id)));
+            (docs == null ||
+                !docs.any(
+                  (d) => _playsOffline(deps, d.id) || _phoneCanRead(deps, d.id),
+                ));
         return PopScope(
           // Back leaves selection mode, then closes search, then the app.
           canPop: !_selecting && !_searching,

@@ -9,7 +9,9 @@ Wi-Fi. With it you can:
   picker);
 - listen offline: chapters, skip, speed, sleep timer, bookmarks,
   read-along, lock-screen and Bluetooth controls, and the Library as last
-  seen, with your position and settings synced back to the desktop.
+  seen, with your position and settings synced back to the desktop;
+- listen to any book without the computer: Android's own voice reads it when
+  there is no prepared audio ([Phone voice](../../docs/user-guide.md#phone-voice)).
 
 Android 10 or newer. There is no Play Store listing: you install the APK
 yourself.
@@ -55,6 +57,16 @@ Flutter stable (Dart ^3.12, see `pubspec.yaml`). From the repo root:
 | `just mobile-linux` | Runs the app as a Linux desktop Flutter app, already paired with the Kotoba running on this machine (start it first with `just dev-app`). The quickest dev loop; no phone or emulator needed |
 | `just mobile-offline-e2e` | The offline player end to end: `integration_test/offline_test.dart` on the Linux build, paired with a computer that is never in reach, two books saved (one with a gap). Uses a throwaway data folder; needs ffmpeg |
 | `just mobile-apk` | Release APK at `build/app/outputs/flutter-apk/app-release.apk` (see Signing) |
+
+Two tests need Android, with an offline English voice installed (an emulator
+image with Google APIs has one):
+
+- `flutter test integration_test/phone_voice_engine_test.dart -d <device>`:
+  the real text-to-speech engine, and how fast it is.
+- `flutter test integration_test/phone_voice_offline_test.dart -d <emulator>
+  --dart-define=KOTOBA_THROWAWAY=1`: a book with only its text, read in the
+  whole app. It replaces the app's pairing and library, so use an emulator.
+  Add `--dart-define=KOTOBA_MINUTES=30` to let it read on that long.
 
 `flutter run` on a USB-connected phone works as usual. The UI's design
 rules are in [DESIGN.md](DESIGN.md).

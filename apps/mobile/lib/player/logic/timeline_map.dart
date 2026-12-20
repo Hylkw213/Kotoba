@@ -27,6 +27,12 @@ class TimelineMap {
   final List<TimelineSegment> segments;
   final List<TimelineChapter> chapters;
 
+  /// Where in a segment a saved place is, in ms from its start, when that is
+  /// known better than from the offset alone (the start of a sentence, or a
+  /// voice of another length); null: use the offset.
+  int? Function(TimelineSegment segment, String sentenceId, double offsetS)?
+  place;
+
   bool get hasChapters => chapters.isNotEmpty;
   bool get hasSegments => segments.isNotEmpty;
 
@@ -62,7 +68,8 @@ class TimelineMap {
       // no per-sentence offsets, so [offsetS] (chunk-relative, as the desktop
       // stores it) is applied from the segment start.
       if (s.sentenceId == sentenceId || s.sentenceIds.contains(sentenceId)) {
-        final off = (offsetS * 1000).round();
+        final off =
+            place?.call(s, sentenceId, offsetS) ?? (offsetS * 1000).round();
         final len = s.endMs - s.startMs;
         return s.startMs + off.clamp(0, len < 0 ? 0 : len);
       }

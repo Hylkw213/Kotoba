@@ -10,6 +10,8 @@ import '../protocol/stream_source.dart';
 import 'audio_backend.dart';
 import 'logic/position_guard.dart';
 import 'logic/stream_plan.dart';
+import 'phone_voice_source.dart';
+import '../state/phone_voices.dart';
 
 /// An [AudioBackend] that plays a book while the desktop is still
 /// synthesizing it: one virtual timeline over all chunks (see
@@ -22,6 +24,46 @@ abstract class StreamingAudioBackend implements AudioBackend {
 
   StreamStatus get status;
   Stream<StreamStatus> get statusStream;
+}
+
+/// Whether Android's own voice is reading, and what the player says about it.
+class PhoneVoiceState {
+  const PhoneVoiceState({
+    this.inUse = false,
+    this.preparedAgain = false,
+    this.problem,
+  });
+
+  /// What plays now is the phone voice.
+  final bool inUse;
+
+  /// The phone voice stands in for prepared audio, and there is some again.
+  final bool preparedAgain;
+
+  /// Why the phone voice can't read on.
+  final PhoneVoiceProblem? problem;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PhoneVoiceState &&
+      other.inUse == inUse &&
+      other.preparedAgain == preparedAgain &&
+      other.problem == problem;
+  @override
+  int get hashCode => Object.hash(inUse, preparedAgain, problem);
+}
+
+/// A [StreamingAudioBackend] that can read with the phone voice.
+abstract interface class PhoneVoiceBackend {
+  PhoneVoiceState get phoneVoice;
+  Stream<PhoneVoiceState> get phoneVoiceStream;
+
+  /// Whether the phone voice reads (or will read) this part.
+  bool readsWithPhone(String chunkId);
+
+  /// Changes to the phone voice, or back to prepared audio. Playback holds
+  /// until the [seek] that must follow: the timeline is another one.
+  Future<void> useVoice({required bool phone});
 }
 
 /// How many chunks past the one playing are fetched into the playlist.
@@ -46,7 +88,10 @@ class _Bytes extends StreamAudioSource {
       contentLength: e - s,
       offset: s,
       stream: Stream.value(bytes.sublist(s, e)),
-      contentType: 'audio/ogg',
+      // The phone voice makes WAV, everything else is Ogg/Opus.
+      contentType: bytes.isNotEmpty && bytes[0] == 0x52
+          ? 'audio/wav'
+          : 'audio/ogg',
     );
   }
 }
@@ -60,7 +105,8 @@ class _Bytes extends StreamAudioSource {
 /// the chunks coming up, polls with backoff, and continues the moment the
 /// chunk is there. Chunks the desktop skips (front matter etc.) are
 /// left out of the timeline and never played.
-class JustAudioStreamBackend implements StreamingAudioBackend {
+class JustAudioStreamBackend
+    implements StreamingAudioBackend, PhoneVoiceBackend {
   JustAudioStreamBackend({
     required this.source,
     required this.docId,
@@ -99,6 +145,19 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
   String _lastPrioKey = '';
   DateTime _lastPrioAt = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// The source when it can read with the phone voice.
+  PhoneVoiceSource? get _pv {
+    final Object s = source;
+    return s is PhoneVoiceSource ? s : null;
+  }
+
+  StreamTimeline _timelineOf(List<double?> durationsS) => StreamTimeline(
+    _chunks,
+    durationsS,
+    chapters: _bookChapters,
+    charsPerSecond: _pv?.charsPerSecond,
+  );
+
   @override
   Timeline get timeline => _tl.toTimeline(docId);
   @override
@@ -125,7 +184,7 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
     } catch (_) {}
     final book = await source.open();
     _chunks = book.chunks;
-    _tl = StreamTimeline(_chunks, book.durationsS, chapters: _bookChapters);
+    _tl = _timelineOf(book.durationsS);
     _markKnown();
     _opened = true;
     _subs
@@ -146,7 +205,7 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
       final b = await source.bookText();
       if (b == null || b.chapters.isEmpty || _disposed) return;
       _bookChapters = b.chapters;
-      _tl = StreamTimeline(_chunks, _tl.durationsS, chapters: _bookChapters);
+      _tl = _timelineOf(_tl.durationsS);
       _tlC.add(null);
     } catch (_) {}
   }
@@ -164,12 +223,17 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
       if (_disposed) return;
       // Nothing new: keep the timeline (rebuilding it and the player's map is
       // O(chunks), pointless every 30 s for a finished book).
-      if (_sameDurations(_tl.durationsS, d)) return;
-      _tl = StreamTimeline(_chunks, d, chapters: _bookChapters);
-      _markKnown();
-      _tlC.add(null);
-      _emitPos();
+      _useDurations(d);
     } catch (_) {}
+  }
+
+  void _useDurations(List<double?> d) {
+    if (_sameDurations(_tl.durationsS, d)) return;
+    _tl = _timelineOf(d);
+    _markKnown();
+    _tlC.add(null);
+    _jump.reset(); // the same place can have another time now
+    _emitPos();
   }
 
   static bool _sameDurations(List<double?> a, List<double?> b) {
@@ -221,6 +285,8 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
     }
     // Outside what is loaded: restart the playlist at that chunk.
     _gen++;
+    _switching = false;
+    _pv?.cancel();
     _target = at.index;
     _targetOffsetMs = at.offsetMs;
     _pumpStatus = StreamStatus.ok;
@@ -244,6 +310,8 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
     _disposed = true;
     _durTimer?.cancel();
     _skipNotice?.cancel();
+    _againTimer?.cancel();
+    _pv?.dispose();
     _kick();
     for (final s in _subs) {
       await s.cancel();
@@ -256,6 +324,104 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
     await _state.close();
     await _statusC.close();
     await _tlC.close();
+    await _phoneC.close();
+  }
+
+  // ---- the phone voice ----------------------------------------------------
+
+  final _phoneC = StreamController<PhoneVoiceState>.broadcast();
+  PhoneVoiceState _phone = const PhoneVoiceState();
+  PhoneVoiceProblem? _problem;
+  bool _again = false;
+  Timer? _againTimer;
+
+  /// Between [useVoice] and the seek after it: nothing is fetched.
+  bool _switching = false;
+
+  @override
+  PhoneVoiceState get phoneVoice => _phone;
+  @override
+  Stream<PhoneVoiceState> get phoneVoiceStream => _phoneC.stream;
+  @override
+  bool readsWithPhone(String chunkId) => _pv?.readsWithPhone(chunkId) ?? false;
+
+  void _syncPhone() {
+    final pv = _pv;
+    if (pv == null || _disposed || !_opened || _chunks.isEmpty) return;
+    final at = _currentChunk;
+    final inUse =
+        at >= 0 && at < _chunks.length && pv.readsWithPhone(_chunks[at].id);
+    // "Always" was asked for: no offers to go back.
+    final standsIn = pv.phone && pv.voices.mode == PhoneVoiceMode.auto;
+    if (standsIn && _againTimer == null) {
+      _againTimer = Timer.periodic(preparedCheck, (_) => _checkPrepared());
+    } else if (!standsIn) {
+      _againTimer?.cancel();
+      _againTimer = null;
+      _again = false;
+    }
+    final s = PhoneVoiceState(
+      inUse: inUse,
+      preparedAgain: inUse && _again,
+      problem: _blocked ? _problem : null,
+    );
+    if (s == _phone) return;
+    _phone = s;
+    _phoneC.add(s);
+  }
+
+  /// How often to look whether prepared audio can take over again.
+  static const preparedCheck = Duration(seconds: 10);
+
+  Future<void> _checkPrepared() async {
+    final again = await _pv!.preparedAgain(_currentChunk);
+    if (_disposed) return;
+    _again = again;
+    _syncPhone();
+  }
+
+  @override
+  Future<void> useVoice({required bool phone}) async {
+    final pv = _pv;
+    if (pv == null) return;
+    _gen++;
+    _switching = true;
+    _problem = null;
+    _again = false;
+    _target = _currentChunk;
+    _targetOffsetMs = 0;
+    if (_first >= 0) {
+      _first = _last = -1;
+      try {
+        await _p.stop();
+      } catch (_) {}
+    }
+    await pv.usePhone(phone);
+    if (_disposed) return;
+    _tl = _timelineOf(pv.knownDurations());
+    _ready.clear();
+    _markKnown();
+    _tlC.add(null);
+    _emitState();
+  }
+
+  /// [source] has nothing for what comes next: the phone voice reads on, once
+  /// what is loaded has played out. False when it can't, or not yet.
+  Future<bool> _phoneTakesOver() async {
+    final pv = _pv;
+    if (pv == null || pv.phone || _disposed) return false;
+    final gen = _gen;
+    final need = _first < 0 ? _target : _last + 1;
+    if (need >= _chunks.length) return false;
+    final id = _chunks[need].id;
+    if (_first >= 0 && !_runDry) {
+      unawaited(pv.prefetch(id)); // ready when its turn comes
+      return false;
+    }
+    final ok = await pv.takeOver(id);
+    if (_disposed || gen != _gen) return true;
+    _problem = ok ? null : pv.problem;
+    return ok;
   }
 
   // ---- player events -------------------------------------------------------
@@ -308,7 +474,13 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
     if (!_jump.accept(ms, DateTime.now().millisecondsSinceEpoch)) return;
     _lastPosMs = ms;
     _pos.add(Duration(milliseconds: ms));
+    if (c != _lastChunk) {
+      _lastChunk = c;
+      _syncPhone();
+    }
   }
+
+  int _lastChunk = -1;
 
   /// The playlist has been played to its end but the book goes on.
   bool get _runDry =>
@@ -347,6 +519,7 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
   void _emitState() {
     _syncDurTimer();
     if (_disposed || _state.isClosed) return;
+    _syncPhone();
     final st = _blocked
         ? _pumpStatus
         : _skipNotice != null
@@ -414,20 +587,35 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
         wait = _pumpStatus == StreamStatus.ok
             ? const Duration(milliseconds: 700)
             : pollDelay(attempt++);
+      } on SpeechCancelled {
+        continue; // playback moved: go on there
+      } on PhoneVoiceFailed catch (e) {
+        _problem = e.problem;
+        _pumpStatus = StreamStatus.phoneVoice;
+        _emitState();
+        wait = pollDelay(attempt++);
       } on ChunkFailed {
         _pumpStatus = StreamStatus.failed;
         _emitState();
         wait = const Duration(seconds: 5);
       } on ChunkNotSaved {
-        if (await _skipUnsaved()) {
+        if (await _phoneTakesOver() || await _skipUnsaved()) {
           attempt = 0;
           continue;
         }
-        _pumpStatus = StreamStatus.notSaved;
+        _pumpStatus = _problem != null
+            ? StreamStatus.phoneVoice
+            : StreamStatus.notSaved;
         _emitState();
         wait = pollDelay(attempt++);
       } on StreamOffline {
-        _pumpStatus = StreamStatus.offline;
+        if (await _phoneTakesOver()) {
+          attempt = 0;
+          continue;
+        }
+        _pumpStatus = _problem != null
+            ? StreamStatus.phoneVoice
+            : StreamStatus.offline;
         _emitState();
         wait = pollDelay(attempt++);
       } catch (_) {
@@ -442,7 +630,7 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
   /// One unit of work; true when something changed (so the loop goes again
   /// at once), false when it should wait before looking again.
   Future<bool> _step() async {
-    if (_chunks.isEmpty) return false;
+    if (_chunks.isEmpty || _switching) return false;
     final gen = _gen;
     final cur = _currentChunk;
     final need = _first < 0 ? _target : _last + 1;
@@ -455,8 +643,20 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
     if (need >= _chunks.length) return false;
     if (_first >= 0 && need - cur > _kFetchAhead) return false;
 
-    final bytes = await source.chunkAudio(_chunks[need].id);
+    final pv = _pv, id = _chunks[need].id;
+    // The place to start at was worked out on an estimate when the phone
+    // voice hadn't read this part yet.
+    final estimated = pv != null && !pv.hasSpoken(id);
+    final basisMs = _tl.endMs(need) - _tl.startMs(need);
+    final bytes = await source.chunkAudio(id);
     if (_disposed || gen != _gen) return true;
+    if (bytes != null && pv != null && pv.readsWithPhone(id)) {
+      if (estimated && _first < 0) {
+        _targetOffsetMs = pv.startWithin(id, _targetOffsetMs, basisMs);
+      }
+      _useDurations(pv.knownDurations());
+    }
+    if (bytes != null) _problem = null;
     if (bytes == null) {
       // Not synthesized yet: it was just prioritized; poll again soon.
       _pumpStatus = StreamStatus.waiting;
@@ -550,7 +750,13 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
       for (var i = from; i < from + kPriorityAhead && i < _chunks.length; i++)
         if (i >= 0 && _tl.isKnown(i)) _chunks[i].id,
     };
-    final ids = chunksToPrioritize(_chunks, from, {..._ready, ...ahead});
+    // While the phone voice stands in, what it has read is still to be
+    // prepared (the source leaves out what is).
+    final ids = chunksToPrioritize(
+      _chunks,
+      from,
+      _pv?.phone ?? false ? const {} : {..._ready, ...ahead},
+    );
     if (ids.isEmpty) return;
     final key = ids.join(',');
     final now = DateTime.now();

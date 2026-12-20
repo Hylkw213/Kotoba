@@ -24,9 +24,13 @@ class ChunkPosition {
 /// durations where the desktop reported them, estimated from the text length
 /// elsewhere (the average speaking rate of the known chunks).
 class StreamTimeline {
-  StreamTimeline(this.chunks, this.durationsS, {this.chapters = const []})
-    : _starts = List<int>.filled(chunks.length + 1, 0),
-      _known = List<bool>.filled(chunks.length, false) {
+  StreamTimeline(
+    this.chunks,
+    this.durationsS, {
+    this.chapters = const [],
+    double? charsPerSecond,
+  }) : _starts = List<int>.filled(chunks.length + 1, 0),
+       _known = List<bool>.filled(chunks.length, false) {
     var chars = 0, secs = 0.0;
     for (var i = 0; i < chunks.length; i++) {
       final d = i < durationsS.length ? durationsS[i] : null;
@@ -36,14 +40,14 @@ class StreamTimeline {
         _known[i] = true;
       }
     }
-    charsPerSecond = secs > 0 && chars > 0
-        ? chars / secs
-        : defaultCharsPerSecond;
+    this.charsPerSecond =
+        charsPerSecond ??
+        (secs > 0 && chars > 0 ? chars / secs : defaultCharsPerSecond);
     var t = 0;
     for (var i = 0; i < chunks.length; i++) {
       _starts[i] = t;
       final d = i < durationsS.length ? durationsS[i] : null;
-      final s = _known[i] ? d! : chunks[i].textLength / charsPerSecond;
+      final s = _known[i] ? d! : chunks[i].textLength / this.charsPerSecond;
       t += (s * 1000).round().clamp(500, 1 << 30);
     }
     _starts[chunks.length] = t;
@@ -183,7 +187,17 @@ Duration pollDelay(int attempt) {
 }
 
 /// Why streaming playback is not producing sound right now.
-enum StreamStatus { ok, waiting, offline, failed, notSaved, skippedUnsaved }
+enum StreamStatus {
+  ok,
+  waiting,
+  offline,
+  failed,
+  notSaved,
+  skippedUnsaved,
+
+  /// The phone voice would read on but can't (the controller has the reason).
+  phoneVoice,
+}
 
 /// Shown when playback reaches a part that is not saved on this phone and
 /// the computer is out of reach.
@@ -209,6 +223,8 @@ String? streamStatusMessage(StreamStatus s) {
       return notSavedMessage;
     case StreamStatus.skippedUnsaved:
       return skippedUnsavedMessage;
+    case StreamStatus.phoneVoice:
+      return "The phone's voice can't read this book.";
   }
 }
 

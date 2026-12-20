@@ -292,8 +292,11 @@ void main() {
       await dm.startBook(doc);
       await until(() => dm.books['doc1']!.isComplete);
       await until(() => dm.books['doc1']!.textVersion == 1);
+      // The first listing also saves a copy for the phone voice.
       await dm.noteLibrary([doc]);
-      expect(d.textCalls, 1); // up to date
+      final calls = d.textCalls;
+      await dm.noteLibrary([doc]);
+      expect(d.textCalls, calls); // up to date
 
       d
         ..fetched.clear()
