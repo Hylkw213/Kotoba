@@ -344,6 +344,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       onStale: () {
         if (identical(books[docId], b)) unawaited(pauseBook(docId));
       },
+      onNewVoice: () => onNewVoice?.call(docId),
       now: _now,
       slots: transferSlots,
       // One request at a time per book: [maxDownloading] books then use
@@ -440,6 +441,26 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     }
     await _refreshTexts(docs);
     await texts.sync(docs);
+  }
+
+  /// A book's saved audio was replaced by that of another voice.
+  void Function(String docId)? onNewVoice;
+
+  /// The computer has [doc] in another voice now, at the phone's request.
+  Future<void> noteVoice(DocSummary doc) async {
+    final b = books[doc.id];
+    if (b == null) return;
+    if (_pausedBooks.contains(doc.id)) {
+      // Asking for another voice is asking for the rest of the book.
+      if (!b.isComplete) return resumeBook(doc.id);
+      _pausedBooks.remove(doc.id);
+      await _saveBooks();
+    }
+    b.connectionChanged(); // look now, not at the next poll
+    if (await b.voiceOnComputer(doc.engineId, doc.voiceId)) {
+      notifyListeners();
+      unawaited(_askBackgroundOnce());
+    }
   }
 
   bool _refreshing = false;

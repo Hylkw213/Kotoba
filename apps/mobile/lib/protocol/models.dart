@@ -292,6 +292,14 @@ class VoiceModel {
         if (l is String) l,
     ],
   );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'display_name': displayName,
+    'state': state,
+    'speed_x': ?speedX,
+    'languages': languages,
+  };
 }
 
 /// One voice of a running engine (`GET /api/engines`).
@@ -316,6 +324,14 @@ class EngineVoice {
     language: (j['language'] as String?) ?? 'en-US',
     languageLabel: j['language_label'] as String?,
   );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'description': ?description,
+    'language': language,
+    'language_label': ?languageLabel,
+  };
 }
 
 /// A voice engine as `GET /api/engines` lists it: its voices (empty while

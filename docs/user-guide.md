@@ -277,6 +277,31 @@ needs nothing prepared.
 - Voices that need an internet connection send the text to a server. Kotoba
   doesn't offer those.
 
+## Choosing a voice on the phone
+
+The top of the phone's player shows which voice is reading. Tap it to choose
+another:
+
+- **Ready on this phone** works without your computer: the voice you downloaded,
+  with how much of the book is saved, and the phone's own voices (see
+  [Phone voice](#phone-voice)). A phone voice you choose here stays the voice of
+  this book until you choose another.
+- **Needs your computer** (folded) has Kotoba's other voices. With the computer
+  in reach it starts preparing the book in the one you choose. Out of reach, the
+  phone keeps your request, also when the app is closed, and sends it at the next
+  connection. **Cancel** takes it back before that.
+
+Audio saved on the phone is never given up for a voice that isn't there yet: it
+keeps playing until the new voice is complete on the phone, which takes extra
+space meanwhile. The player then offers **Switch**; otherwise the new voice takes
+over when you close the book. Either way you go on at the same sentence. A book
+without saved audio changes to the computer's new voice right away.
+
+Tap the star to keep a voice at the top of its list. The play button plays a
+sample; one you have played before also plays offline. Favourites stay on the
+phone. Audiobook files (M4B, MP3) have one fixed voice, so there is no list for
+those.
+
 ## Bookmarks and notes
 
 Bookmark a sentence to come back to it, optionally with a note. A bookmark

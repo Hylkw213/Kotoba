@@ -5,6 +5,14 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Phone: choose the voice in the player**: the top of the player shows which
+  voice reads the book; tap it for the list. First what works right away, also
+  without your computer: the voice you downloaded and the phone's own voices.
+  The computer's other voices are below that. Choose one while the computer is
+  away and the phone asks for it as soon as it is back; until then you can
+  cancel. The audio you have keeps playing until the new voice is complete on
+  the phone, and switching goes on at the same sentence. Star the voices you
+  like to keep them on top. Samples you have played also play offline. (#99)
 - **Phone: listen to any book without your computer**: the new **Phone voice**
   reads a book with Android's own voice when there is no prepared audio, so a
   book nobody prepared, or the rest of a half-downloaded one, plays on a train

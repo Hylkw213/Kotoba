@@ -357,7 +357,7 @@ class JustAudioStreamBackend
     final inUse =
         at >= 0 && at < _chunks.length && pv.readsWithPhone(_chunks[at].id);
     // "Always" was asked for: no offers to go back.
-    final standsIn = pv.phone && pv.voices.mode == PhoneVoiceMode.auto;
+    final standsIn = pv.standsIn;
     if (standsIn && _againTimer == null) {
       _againTimer = Timer.periodic(preparedCheck, (_) => _checkPrepared());
     } else if (!standsIn) {

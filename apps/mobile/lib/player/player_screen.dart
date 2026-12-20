@@ -16,6 +16,7 @@ import 'logic/timeline_map.dart';
 import 'book_actions.dart';
 import 'player_action.dart';
 import 'player_controller.dart';
+import 'voice_sheet.dart';
 import 'player_entry.dart';
 import 'player_host.dart';
 import 'player_parts.dart';
@@ -229,6 +230,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   backgroundColor: Colors.transparent,
                   scrolledUnderElevation: 0,
                   centerTitle: true,
+                  title: c.isStream ? VoiceButton(controller: c) : null,
                   leading: IconButton(
                     key: const Key('player-close'),
                     icon: const Icon(
@@ -463,6 +465,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
           child: _ChoiceCard(c),
         ),
+      if (c.isStream && deps != null) _NewVoiceBanner(c),
       if (phone.problem != null && c.error == null)
         PlayerBanner(
           key: const Key('phone-voice-problem'),
@@ -531,26 +534,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
           )
         else if (opening)
           const Skeleton(key: Key('chapter-skeleton'), width: 140, height: 16),
-        if (c.phoneVoice.inUse)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Row(
-              key: const Key('phone-voice-label'),
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.record_voice_over_rounded,
-                  size: 14,
-                  color: cs.onSurfaceVariant,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Phone voice',
-                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ),
         if (!compact && c.leftOffLabel != null)
           Padding(
             padding: const EdgeInsets.only(top: 4),
@@ -1362,5 +1345,38 @@ class _StructureOf extends ChangeNotifier {
   void dispose() {
     _bound?.removeListener(_changed);
     super.dispose();
+  }
+}
+
+/// "Bella is ready on this phone": the book finished downloading in another
+/// voice while the old one is open in the player.
+class _NewVoiceBanner extends StatelessWidget {
+  const _NewVoiceBanner(this.c);
+  final PlayerController c;
+
+  @override
+  Widget build(BuildContext context) {
+    final deps = Deps.of(context), host = deps.player;
+    return ListenableBuilder(
+      listenable: deps.downloads,
+      builder: (context, _) {
+        final b = deps.downloads.books[c.download.docId];
+        final choices = host?.voiceChoices;
+        if (b == null || !b.newVoiceReady || choices == null) {
+          return const SizedBox.shrink();
+        }
+        return PlayerBanner(
+          key: const Key('new-voice-ready'),
+          message: '${choices.nameOf(b.newVoice!)} is ready on this phone.',
+          icon: Icons.record_voice_over_rounded,
+          actionLabel: 'Switch',
+          onAction: () async {
+            final nav = Navigator.of(context), route = ModalRoute.of(context)!;
+            await host!.phoneVoices?.choose(c.download.docId, phone: false);
+            await reopenPlayer(nav, route, host, c);
+          },
+        );
+      },
+    );
   }
 }

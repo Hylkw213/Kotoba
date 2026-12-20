@@ -178,7 +178,7 @@ void main() {
     await t.pumpAndSettle();
     expect(voices.voiceFor('en')!.id, 'en-b');
 
-    await t.tap(find.byKey(const Key('phone-voice-play-en-a')));
+    await t.tap(find.byKey(const Key('phone-voice-en-a-play')));
     await _pass(t, () => sound.playing);
     expect(speaker.said, [sampleSentence('en')]);
     expect(speaker.voiceIds, {'en-a'});
@@ -218,7 +218,7 @@ void main() {
     });
     await t.pumpWidget(MaterialApp(home: PlayerScreen(controller: c)));
     await t.pump();
-    expect(find.byKey(const Key('phone-voice-label')), findsNothing);
+    expect(find.text('Phone voice'), findsNothing);
 
     b.set(const PhoneVoiceState(inUse: true));
     await t.pump();
