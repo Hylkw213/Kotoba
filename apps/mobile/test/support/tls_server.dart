@@ -77,6 +77,9 @@ class FakeDesktop {
   final List<String> paths = [];
   String desktopId = 'desk-1';
 
+  /// The version it tells the phone; null leaves it out (0.2.0 or older).
+  String? appVersion;
+
   /// Makes GET /phone/v1/hello hang (a link that went silent).
   bool helloHang = false;
   String validBearer = 'dev1.sekret';
@@ -244,6 +247,7 @@ class FakeDesktop {
           'device_secret': 'sekret',
           'desktop_id': desktopId,
           'desktop_name': 'Test Desktop',
+          'app_version': ?appVersion,
         });
       }
       return json(401, {'error': 'bad code'});
@@ -258,6 +262,7 @@ class FakeDesktop {
           'desktop_id': desktopId,
           'desktop_name': 'Test Desktop',
           'api_version': 1,
+          'app_version': ?appVersion,
         });
       case ('GET', '/phone/v1/inbox'):
         inboxPolls++;

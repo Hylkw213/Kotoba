@@ -25,6 +25,15 @@ Future<void> keepScreenOn(bool on) async {
   }
 }
 
+/// Opens [url] in the browser; false when that didn't work.
+Future<bool> openInBrowser(String url) async {
+  try {
+    return await _channel.invokeMethod<bool>('openUrl', {'url': url}) ?? false;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Posts a plain "something arrived" notification (Android). A no-op in tests.
 abstract class Notifier {
   Future<void> show(String title, String body);

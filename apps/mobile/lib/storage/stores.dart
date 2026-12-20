@@ -72,7 +72,14 @@ class DesktopStore {
     await _prefs.remove(_key);
     await _prefs.remove(_pendingKey);
     await _prefs.remove(_libraryKey);
+    await _prefs.remove(_versionKey);
   }
+
+  /// The desktop's version of Kotoba when it was last in reach: null = not
+  /// known yet, '' = it doesn't say (0.2.0 or older).
+  static const _versionKey = 'desktop_version';
+  String? get desktopVersion => _prefs.getString(_versionKey);
+  Future<void> saveDesktopVersion(String v) => _prefs.setString(_versionKey, v);
 
   /// Desktop settings changed on the phone while the desktop was out of
   /// reach ('auto_rewind', 'skip_back_s', ...): sent to it on reconnect,

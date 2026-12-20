@@ -28,6 +28,7 @@ import 'state/phone_voices.dart';
 import 'phone_speaker.dart';
 import 'connect/connect_service.dart';
 import 'state/share_receiver.dart';
+import 'state/update_checker.dart';
 import 'state/upload_manager.dart';
 import 'storage/stores.dart';
 
@@ -126,6 +127,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     onBookmarksChanged: () => unawaited(player.bookmarks?.sync()),
   )..start();
   player.onStartedPlaying = connect.phoneStartedPlaying;
+  final updates = UpdateChecker(prefs: prefs);
   final deps = Deps(
     app: app,
     downloads: downloads,
@@ -134,6 +136,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     inbox: inbox,
     player: player,
     connect: connect,
+    updates: updates,
     child: const SizedBox(),
   );
 
@@ -155,6 +158,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
   }
   await app.init();
   ShareReceiver(uploads).start();
+  updates.start();
   unawaited(_devAutoPair(app));
 }
 

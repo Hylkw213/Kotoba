@@ -179,6 +179,7 @@ function makeService({ dataDir, api, phonePort, hosts = ["127.0.0.1"], extraHost
     apiSocket: api.sock,
     apiToken: TOKEN,
     desktopName,
+    appVersion: "1.2.3",
     timeouts,
     dialer: { enumerate: () => hosts, extraHosts, interfaces, options: { ...FAST, ports: [phonePort], ...options } },
   });
@@ -457,6 +458,7 @@ test("pairing via sweep, hello, allowlisted proxy, Range, 404, 401, last_ip", as
   assert.equal(paired.status, 200);
   const { device_id, device_secret, desktop_id, desktop_name } = paired.json;
   assert.equal(desktop_name, "testbox");
+  assert.equal(paired.json.app_version, "1.2.3");
   assert.equal(desktop_id, s.identity.desktopId);
   assert.ok(s.events.some((e) => e.type === "paired" && e.device.name === "Pixel 8"));
   await until(() => s.events.some((e) => e.type === "connected" && e.deviceId === device_id), 3000, "connected event");
@@ -473,7 +475,7 @@ test("pairing via sweep, hello, allowlisted proxy, Range, 404, 401, last_ip", as
 
   const auth = authOf(paired.json);
   const hello = await s.phone.request({ path: "/phone/v1/hello", headers: auth });
-  assert.deepEqual(hello.json, { desktop_id, desktop_name: "testbox", api_version: 1 });
+  assert.deepEqual(hello.json, { desktop_id, desktop_name: "testbox", api_version: 1, app_version: "1.2.3" });
   assert.equal(typeof s.svc.listDevices()[0].lastSeenAt, "number");
 
   const docs = await s.phone.request({ path: "/api/docs?limit=5", headers: auth });

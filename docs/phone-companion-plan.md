@@ -199,12 +199,15 @@ kotoba-pair:?v=1&id=<desktop_id>&name=<desktop_name>&hosts=<ip1>,<ip2>&port=<por
 Listener-owned:
 
 - `POST /phone/v1/pair` (no auth) body `{"code": str, "device_name": str}`
-  → 200 `{"device_id", "device_secret", "desktop_id", "desktop_name"}`;
+  → 200 `{"device_id", "device_secret", "desktop_id", "desktop_name",
+  "app_version"}`;
   401 on a bad/expired/used code. The desktop emits a "paired" status event
   so the panel can show "Pixel 8 connected" and leave pairing mode.
 - `GET /phone/v1/hello` (auth) → 200 `{"desktop_id", "desktop_name",
-  "api_version": 1}`. This is what the reconnect sweep probes. Updates
-  `last_seen_at`.
+  "api_version": 1, "app_version": "0.3.0"}`. This is what the reconnect sweep
+  probes. Updates `last_seen_at`. `app_version` is Kotoba's own version, for
+  the note in the phone's Settings when the two differ; 0.2.0 and older leave
+  it out.
 
 Proxied to the api over its unix socket (auth required; the proxy swaps the
 device auth for the per-launch api token and `Host: kotoba`, reusing

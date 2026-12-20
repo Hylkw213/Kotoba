@@ -36,6 +36,12 @@ server by itself tells that server who uses it and when.
 - The switch, the time of the last check and the version it found are kept
   in the desktop app's own `settings.json`, not in the library's database.
 
+- **The phone app follows the same rules** (#102,
+  `apps/mobile/lib/state/update_checker.dart`): the same request, switch and
+  wording under Settings > Updates, checking only while the app is on screen.
+  It is the one thing the phone asks of any server but the paired computer. A
+  new version shows a link to its release page, where the APK is.
+
 ## Consequences
 
 - Most people will never turn the switch on, so many still won't hear about

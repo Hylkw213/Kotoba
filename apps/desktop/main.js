@@ -960,7 +960,7 @@ function startPhone() {
   const staticDir = schemeCtx.distDir;
   const samplesDirs = [path.join(staticDir, "voice-samples")];
   if (DEV) samplesDirs.push(path.join(path.dirname(staticDir), "public", "voice-samples"));
-  phone = new PhoneService({ userDataDir: phoneParent, apiSocket: () => schemeCtx.socketPath, apiToken: TOKEN, extraHosts, samplesDirs });
+  phone = new PhoneService({ userDataDir: phoneParent, apiSocket: () => schemeCtx.socketPath, apiToken: TOKEN, appVersion: app.getVersion(), extraHosts, samplesDirs });
   if (DEV && !WIN) {
     process.on("SIGUSR2", () => {
       phone

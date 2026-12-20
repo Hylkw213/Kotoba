@@ -93,6 +93,7 @@ void main() {
     test(
       'scan -> listen -> desktop dials -> POST pair -> saved + connected',
       () async {
+        desk.appVersion = '1.2.3';
         final f = startPair(uri());
         await waitFor(() => app.listenPort != null);
         expect(app.status, ConnStatus.connecting);
@@ -100,6 +101,7 @@ void main() {
         await f;
         expect(app.status, ConnStatus.connected);
         expect(app.desktop!.name, 'Test Desktop');
+        expect(app.desktopVersion, '1.2.3');
         expect(app.desktop!.fp, cert.fingerprint);
         expect((await creds.load())!.bearer, 'dev1.sekret');
         expect(app.isListening, isTrue); // normal mode: same pool, still open
@@ -168,6 +170,24 @@ void main() {
       skip: hasSsl ? false : opensslSkip,
     );
 
+    test(
+      "the desktop's version is read on every hello, kept, and forgotten",
+      () async {
+        expect(app.desktopVersion, isNull);
+        await pairedAndConnected();
+        await waitFor(() => app.isConnected);
+        expect(app.desktopVersion, ''); // an older one: it doesn't say
+        desk.appVersion = '1.2.3';
+        app.noteTransportError(const SocketException('gone'));
+        expect(app.desktopVersion, '');
+        await waitFor(() => app.isConnected && app.desktopVersion == '1.2.3');
+        expect(DesktopStore(prefs).desktopVersion, '1.2.3');
+        await app.forget();
+        expect(app.desktopVersion, isNull);
+      },
+      skip: hasSsl ? false : opensslSkip,
+    );
+
     test('a 401 on hello means revoked', () async {
       desk.validBearer = 'someone.else';
       await pairedAndConnected();
@@ -175,26 +195,22 @@ void main() {
       expect(app.isConnected, isFalse);
     }, skip: hasSsl ? false : opensslSkip);
 
-    test(
-      'listens only while foreground or a transfer holds it',
-      () async {
-        await pairedAndConnected();
-        await waitFor(() => app.isConnected);
-        app.setForeground(false);
-        await waitFor(
-          () => !app.isListening && app.status == ConnStatus.searching,
-        );
-        final release = app.holdListening();
-        await waitFor(() => app.isListening);
-        release();
-        await waitFor(() => !app.isListening);
-        app.setForeground(true);
-        await waitFor(() => app.isListening);
-        await desk.keepDialing(app.listenPort!, n: 2);
-        await waitFor(() => app.isConnected);
-      },
-      skip: hasSsl ? false : opensslSkip,
-    );
+    test('listens only while foreground or a transfer holds it', () async {
+      await pairedAndConnected();
+      await waitFor(() => app.isConnected);
+      app.setForeground(false);
+      await waitFor(
+        () => !app.isListening && app.status == ConnStatus.searching,
+      );
+      final release = app.holdListening();
+      await waitFor(() => app.isListening);
+      release();
+      await waitFor(() => !app.isListening);
+      app.setForeground(true);
+      await waitFor(() => app.isListening);
+      await desk.keepDialing(app.listenPort!, n: 2);
+      await waitFor(() => app.isConnected);
+    }, skip: hasSsl ? false : opensslSkip);
   });
 
   group('inbox', () {
@@ -298,40 +314,36 @@ void main() {
       skip: hasSsl ? false : opensslSkip,
     );
 
-    test(
-      '410 Gone on download shows the removed-from-computer text',
-      () async {
-        final tmp = Directory.systemTemp.createTempSync('kotoba-gone');
-        addTearDown(() => tmp.deleteSync(recursive: true));
-        desk.downloadGone = true;
-        final downloads = DownloadManager(prefs: prefs, baseDir: tmp, app: app);
-        addTearDown(downloads.dispose);
-        await pairedAndConnected();
-        await waitFor(() => app.isConnected);
-        const doc = DocSummary(
-          id: 'd1',
-          title: 'Moby Dick',
-          filename: '',
+    test('410 Gone on download shows the removed-from-computer text', () async {
+      final tmp = Directory.systemTemp.createTempSync('kotoba-gone');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      desk.downloadGone = true;
+      final downloads = DownloadManager(prefs: prefs, baseDir: tmp, app: app);
+      addTearDown(downloads.dispose);
+      await pairedAndConnected();
+      await waitFor(() => app.isConnected);
+      const doc = DocSummary(
+        id: 'd1',
+        title: 'Moby Dick',
+        filename: '',
+        format: 'm4b',
+        status: 'ready',
+        hasCover: false,
+      );
+      await downloads.start(
+        doc,
+        const ExportItem(
+          jobId: 'e1',
+          status: 'done',
+          progress: 100,
           format: 'm4b',
-          status: 'ready',
-          hasCover: false,
-        );
-        await downloads.start(
-          doc,
-          const ExportItem(
-            jobId: 'e1',
-            status: 'done',
-            progress: 100,
-            format: 'm4b',
-          ),
-        );
-        expect(
-          downloads.active['e1']!.error,
-          DownloadManager.removedFromComputerText,
-        );
-        expect(desk.paths, isNot(contains('POST /api/exports/e1/delivered')));
-      },
-      skip: hasSsl ? false : opensslSkip,
-    );
+        ),
+      );
+      expect(
+        downloads.active['e1']!.error,
+        DownloadManager.removedFromComputerText,
+      );
+      expect(desk.paths, isNot(contains('POST /api/exports/e1/delivered')));
+    }, skip: hasSsl ? false : opensslSkip);
   });
 }

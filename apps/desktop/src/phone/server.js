@@ -237,7 +237,7 @@ function tokenBucket(rate, now = Date.now) {
 // ECONNRESET" (a 502 for the phone; seen in a stress test).
 const API_AGENT = new http.Agent({ keepAlive: false });
 
-function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = null, desktopName, apiSocket, apiToken, emit = () => {}, httpRequest = http.request, timeouts = {}, samplesDirs = [] }) {
+function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = null, desktopName, appVersion, apiSocket, apiToken, emit = () => {}, httpRequest = http.request, timeouts = {}, samplesDirs = [] }) {
   const preAuthIdleMs = timeouts.preAuthIdleMs ?? PRE_AUTH_IDLE_MS;
   const streamIdleMs = timeouts.streamIdleMs ?? STREAM_IDLE_MS;
   const pairDeadlineMs = timeouts.pairDeadlineMs ?? PAIR_DEADLINE_MS;
@@ -294,7 +294,7 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
     const { id, secret } = devices.pair(deviceName);
     socketDevice.set(req.socket, id);
     req.socket.setTimeout(streamIdleMs);
-    sendJson(res, 200, { device_id: id, device_secret: secret, desktop_id: identity.desktopId, desktop_name: desktopName });
+    sendJson(res, 200, { device_id: id, device_secret: secret, desktop_id: identity.desktopId, desktop_name: desktopName, app_version: appVersion });
     server.emit("kotoba:authed", req.socket, id);
     const rec = devices.list().find((d) => d.id === id);
     const ms = (v) => (v ? Date.parse(v) : null);
@@ -505,7 +505,7 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
 
     if (pathname === "/phone/v1/hello" && req.method === "GET") {
       devices.touch(device.id);
-      return sendJson(res, 200, { desktop_id: identity.desktopId, desktop_name: desktopName, api_version: 1 });
+      return sendJson(res, 200, { desktop_id: identity.desktopId, desktop_name: desktopName, api_version: 1, app_version: appVersion });
     }
     if (pathname === "/phone/v1/inbox" && req.method === "GET") return handleInboxPoll(req, res, device, url);
     if (pathname === "/phone/v1/inbox/ack" && req.method === "POST") return handleInboxAck(req, res, device);

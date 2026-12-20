@@ -11,6 +11,7 @@ import 'connect/connect_service.dart';
 import 'player/player_host.dart';
 import 'player/small_window.dart';
 import 'theme/kotoba_theme.dart';
+import 'state/update_checker.dart';
 import 'state/upload_manager.dart';
 
 /// Dependency holder available to every screen.
@@ -24,6 +25,7 @@ class Deps extends InheritedWidget {
     this.inbox,
     this.player,
     this.connect,
+    this.updates,
     required super.child,
   });
   final AppState app;
@@ -41,6 +43,9 @@ class Deps extends InheritedWidget {
 
   /// Kotoba Connect: the desktop's session and remote control (null in tests).
   final ConnectService? connect;
+
+  /// "Check for updates" (null in tests that do not need it).
+  final UpdateChecker? updates;
 
   static Deps? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<Deps>();
@@ -83,6 +88,7 @@ extension on Deps {
     inbox: inbox,
     player: player,
     connect: connect,
+    updates: updates,
     child: child,
   );
 }
