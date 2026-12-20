@@ -111,7 +111,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     if (deps.player != null && dl == null && d.isReady) {
       final saved = deps.downloads.books[d.id];
-      if (saved == null || saved.progress.saved <= 0) {
+      if (saved == null || !saved.hasPlayable) {
         // Not on this phone and the computer is out of reach: say so rather
         // than opening a player that can only spin.
         ScaffoldMessenger.of(context)
@@ -265,7 +265,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// parts saved on the phone.
   bool _playsOffline(Deps deps, String docId) =>
       _downloadFor(deps, docId) != null ||
-      (deps.downloads.books[docId]?.progress.saved ?? 0) > 0;
+      (deps.downloads.books[docId]?.hasPlayable ?? false);
 
   Set<String> get _queuedIds => {
     for (final i in _queue?.items ?? const <DesktopQueueItem>[]) i.docId,

@@ -111,7 +111,7 @@ class _PartsMap {
   _PartsMap(this.key);
 
   /// What it was built from (see [partsMapFor]).
-  final double key;
+  final Object key;
   late final Future<TimelineMap?> future;
 
   /// Set once [future] is done, so a rebuild shows it right away.
@@ -124,21 +124,23 @@ final _partsMaps = <String, _PartsMap>{};
 /// or else from [read] (from disk). A live map is keyed by what it is built
 /// from (how many durations and their sum: a count alone would miss a
 /// duration refreshed in place); one read from disk (a complete book's,
-/// which no longer changes) by -1.
+/// which changes only with its voice) by [voice].
 @visibleForTesting
 Future<TimelineMap?> partsMapFor(
   String docId,
   BookManifest? live,
-  Future<BookManifest?> Function()? read,
-) => _partsMapFor(docId, live, read).future;
+  Future<BookManifest?> Function()? read, {
+  String? voice,
+}) => _partsMapFor(docId, live, read, voice).future;
 
 _PartsMap _partsMapFor(
   String docId,
   BookManifest? live,
   Future<BookManifest?> Function()? read,
+  String? voice,
 ) {
-  final key = live == null
-      ? -1.0
+  final Object key = live == null
+      ? 'saved:$voice'
       : live.durations.length +
             live.durations.values.fold<double>(0, (a, b) => a + b);
   final c = _recall(_partsMaps, docId);
@@ -181,11 +183,15 @@ class ListeningState extends StatelessWidget {
     this.doc,
     this.manifest,
     this.readManifest,
+    this.voice,
   });
   final Download download;
   final DocSummary? doc;
   final BookManifest? manifest;
   final Future<BookManifest?> Function()? readManifest;
+
+  /// The voice of the saved copy: another one has other lengths.
+  final String? voice;
   final Widget Function(BuildContext context, int? ms, TimelineMap? map)
   builder;
 
@@ -222,7 +228,7 @@ class ListeningState extends StatelessWidget {
                 builder: (_, _) => inner(map),
               );
         if (isStream) {
-          final e = _partsMapFor(download.docId, manifest, readManifest);
+          final e = _partsMapFor(download.docId, manifest, readManifest, voice);
           if (e.map != null) return wrap(e.map);
           return FutureBuilder<TimelineMap?>(
             future: e.future,
@@ -251,6 +257,7 @@ Future<double?> phoneProgress(
           download.docId,
           parts.manifest,
           parts.readManifest,
+          parts.doc?.voiceId,
         ).future
       : await timelineMapFor(download);
   final total = map?.timeline.durationMs ?? 0;

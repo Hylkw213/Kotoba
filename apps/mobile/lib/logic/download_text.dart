@@ -143,6 +143,16 @@ String bookDownloadHint({required bool keepsGoing}) => keepsGoing
     ? 'You can leave this screen; it keeps going. What you have saved plays without a connection.'
     : 'What you have saved plays without a connection.';
 
+/// Under a book that is coming to the phone in another voice.
+const newVoiceHint =
+    'The voice you have keeps playing until the new one is complete. '
+    'Until then the book takes extra space.';
+
+/// The same, when the computer could not make all of the new voice.
+const newVoiceFailedHint =
+    'Your computer could not make some parts of the new voice, so the voice '
+    'you have stays.';
+
 /// Shown while a download cannot write because the phone is full.
 const storageFullHeadline = 'Phone storage is full';
 const storageFullHint =

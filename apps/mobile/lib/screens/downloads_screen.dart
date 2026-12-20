@@ -1014,7 +1014,10 @@ class _PartsRow extends StatelessWidget {
             ? (item != null && q != null
                   ? queueItemMeta(item, q)
                   : 'Waiting for your computer')
-            : status ?? 'Downloading to this phone';
+            : status ??
+                  (b.replacing
+                      ? 'Downloading the new voice'
+                      : 'Downloading to this phone');
         // The bar is the computer's progress while it makes this book; the
         // phone's copy is the ring.
         final bar = preparing && item != null && item.isGenerating
@@ -1029,7 +1032,7 @@ class _PartsRow extends StatelessWidget {
           metaKey: Key('parts-computer-${b.docId}'),
           bar: bar,
           place: inLine ? '#${item.position + 1}' : null,
-          onTap: p.saved > 0 ? () => _play(context) : null,
+          onTap: b.hasPlayable ? () => _play(context) : null,
           lines: [
             // The phone's copy: how much is saved, its size, how far the
             // computer is, the speed.
@@ -1042,6 +1045,11 @@ class _PartsRow extends StatelessWidget {
                 key: Key('parts-text-${b.docId}'),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
+              ),
+            if (b.replacing)
+              Text(
+                b.replacementFailed ? newVoiceFailedHint : newVoiceHint,
+                key: Key('parts-voice-${b.docId}'),
               ),
           ],
           // The ring, then one menu for the rest (so the text keeps its
@@ -1076,7 +1084,7 @@ class _PartsRow extends StatelessWidget {
                   }
                 },
                 itemBuilder: (_) => [
-                  if (p.saved > 0)
+                  if (b.hasPlayable)
                     PopupMenuItem(
                       key: Key('play-parts-${b.docId}'),
                       value: 'play',
@@ -1120,7 +1128,7 @@ Future<void> _confirmDeleteParts(
     builder: (c) => AlertDialog(
       title: const Text('Delete from this phone?'),
       content: Text(
-        '"${b.title}" (${sizeText(b.progress.bytes)}) will be removed from this phone. It stays on your computer.',
+        '"${b.title}" (${sizeText(b.bytesOnPhone)}) will be removed from this phone. It stays on your computer.',
       ),
       actions: [
         TextButton(
@@ -1176,7 +1184,7 @@ class _BookTile extends StatelessWidget {
 
   int get _bytes =>
       files.fold<int>(0, (n, d) => n + d.sizeBytes) +
-      (entry.parts?.progress.bytes ?? 0);
+      (entry.parts?.bytesOnPhone ?? 0);
 
   void _play(BuildContext context) => files.isEmpty
       ? openSavedParts(context, _doc, autoplay: false)
@@ -1191,6 +1199,7 @@ class _BookTile extends StatelessWidget {
       doc: desktopDoc,
       manifest: entry.parts?.manifest,
       readManifest: entry.parts?.readManifest,
+      voice: entry.parts?.doc?.voiceId,
       builder: (context, ms, map) {
         final total = map?.timeline.durationMs ?? 0;
         final d = desktopDoc;
@@ -1281,7 +1290,7 @@ class _BookTile extends StatelessWidget {
                   'Delete download',
                   style: TextStyle(color: Theme.of(ctx).colorScheme.error),
                 ),
-                subtitle: Text(formatBytes(parts.progress.bytes)),
+                subtitle: Text(formatBytes(parts.bytesOnPhone)),
                 onTap: () => Navigator.pop(ctx, parts),
               ),
           ],

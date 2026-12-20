@@ -151,6 +151,14 @@ class SavedIndex {
 ///     <base>/chunks/<doc>/text.json        the book's chapters (BookText)
 ///     <base>/chunks/<doc>/chunks.json      the book's text for read-along
 ///     <base>/chunks/<doc>/images/<name>    the book's pictures (read-along)
+///     <base>/chunks/<doc>--next/           the same book in a new voice,
+///                                          until it is complete
+///     <base>/chunks/<doc>--old/            the old voice, for the moment
+///                                          the two are swapped
+///
+/// Saved audio is never deleted before its replacement is complete: a book
+/// coming in another voice is saved in its own folder ([replacementId], used
+/// as the doc id of every method here), and [promote] puts it in place.
 ///
 /// A chunk counts as saved once its `.opus` exists; files are written under
 /// a temporary name and renamed, the `.opus` last, so a crash never leaves a
@@ -270,11 +278,129 @@ class ChunkStore {
     }
   }
 
-  Future<void> writeManifest(BookManifest m) async {
-    final f = _file(m.docId, 'book.json');
+  /// Writes the chunk list, in the folder of [folder] (a [replacementId])
+  /// when given, else in the book's own.
+  Future<void> writeManifest(BookManifest m, {String? folder}) async {
+    final id = folder ?? m.docId;
+    final f = _file(id, 'book.json');
     await f.parent.create(recursive: true);
     await _atomicWrite(f, utf8.encode(jsonEncode(m.toJson())));
-    _hasBook.add(m.docId);
+    _hasBook.add(id);
+  }
+
+  // ---- replacing a book's audio (a new voice) ---------------------------
+
+  /// What the copy of [docId] in a new voice is saved under until it is
+  /// complete; goes wherever a doc id does in this class.
+  static String replacementId(String docId) => '$docId--next';
+
+  Directory _oldDir(String docId) => bookDir('$docId--old');
+
+  /// Whether a copy in a new voice is (partly) saved beside the book.
+  bool hasReplacement(String docId) => hasBook(replacementId(docId));
+
+  Future<void> deleteReplacement(String docId) =>
+      _deleteFolder(replacementId(docId));
+
+  final _holds = <String, int>{};
+  final _free = <String, Completer<void>>{};
+
+  /// Keeps the saved audio of [docId] as it is while the player has the book
+  /// open: [promote] waits, so a voice never changes under a playing book.
+  /// Call the result to let go.
+  void Function() hold(String docId) {
+    _holds[docId] = (_holds[docId] ?? 0) + 1;
+    var held = true;
+    return () {
+      if (!held) return;
+      held = false;
+      final left = _holds[docId]! - 1;
+      if (left > 0) {
+        _holds[docId] = left;
+        return;
+      }
+      _holds.remove(docId);
+      _free.remove(docId)?.complete();
+    };
+  }
+
+  bool isHeld(String docId) => _holds.containsKey(docId);
+
+  /// Completes once nothing [hold]s the book.
+  Future<void> whenFree(String docId) => isHeld(docId)
+      ? (_free[docId] ??= Completer<void>()).future
+      : Future.value();
+
+  /// Puts the complete replacement in the place of the saved book and deletes
+  /// the old audio. The book's text and pictures are kept. False (nothing
+  /// changed) while the book is held or when there is no replacement.
+  ///
+  /// The renames are done in one go, without other code running in between;
+  /// if the app is killed halfway, [recoverSwap] finishes them.
+  bool promote(String docId) {
+    if (isHeld(docId) || !hasReplacement(docId)) return false;
+    final next = replacementId(docId);
+    final dir = bookDir(docId), old = _oldDir(docId);
+    if (old.existsSync()) old.deleteSync(recursive: true);
+    if (dir.existsSync()) dir.renameSync(old.path);
+    try {
+      bookDir(next).renameSync(dir.path);
+    } catch (_) {
+      if (old.existsSync()) old.renameSync(dir.path); // as it was
+      rethrow;
+    }
+    for (final id in [docId, next]) {
+      _index.remove(id);
+      _indexLoads.remove(id);
+    }
+    _hasBook
+      ..remove(next)
+      ..add(docId);
+    _moveTextBack(docId);
+    unawaited(_deleteDir(old));
+    return true;
+  }
+
+  /// Moves the text and pictures from the old folder to the new one.
+  void _moveTextBack(String docId) {
+    final dir = bookDir(docId), old = _oldDir(docId);
+    for (final n in const ['text.json', 'chunks.json', 'images']) {
+      final from = p.join(old.path, n), to = p.join(dir.path, n);
+      try {
+        final type = FileSystemEntity.typeSync(from);
+        if (type == FileSystemEntityType.notFound ||
+            FileSystemEntity.typeSync(to) != FileSystemEntityType.notFound) {
+          continue;
+        }
+        type == FileSystemEntityType.directory
+            ? Directory(from).renameSync(to)
+            : File(from).renameSync(to);
+      } catch (_) {} // fetched again when missing
+    }
+  }
+
+  /// Finishes a [promote] the app was killed in the middle of, and removes a
+  /// replacement that never got its chunk list. Call before reading a book.
+  Future<void> recoverSwap(String docId) async {
+    try {
+      final dir = bookDir(docId), old = _oldDir(docId);
+      final next = bookDir(replacementId(docId));
+      if (old.existsSync()) {
+        if (!dir.existsSync()) {
+          (hasReplacement(docId) ? next : old).renameSync(dir.path);
+          _hasBook.remove(replacementId(docId));
+        }
+        _moveTextBack(docId);
+        await _deleteDir(old);
+      }
+      if (!hasReplacement(docId)) await _deleteDir(next);
+    } catch (_) {}
+  }
+
+  Future<void> _deleteDir(Directory d) async {
+    try {
+      if (await d.exists()) await d.delete(recursive: true);
+    } catch (_) {}
   }
 
   Future<void> _atomicWrite(File f, List<int> bytes, {bool sync = true}) async {
@@ -493,13 +619,16 @@ class ChunkStore {
   }
 
   Future<void> deleteBook(String docId) async {
-    _index.remove(docId);
-    _indexLoads.remove(docId);
-    _hasBook.remove(docId);
-    try {
-      final d = bookDir(docId);
-      if (await d.exists()) await d.delete(recursive: true);
-    } catch (_) {}
+    await deleteReplacement(docId);
+    await _deleteDir(_oldDir(docId));
+    await _deleteFolder(docId);
+  }
+
+  Future<void> _deleteFolder(String id) async {
+    _index.remove(id);
+    _indexLoads.remove(id);
+    _hasBook.remove(id);
+    await _deleteDir(bookDir(id));
   }
 }
 

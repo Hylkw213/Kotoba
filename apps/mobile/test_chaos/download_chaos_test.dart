@@ -1,5 +1,5 @@
 // Chaos level 4 (phone side): a book download through a link that drops,
-// times out, fills the phone's storage, flips between bundle and per-part
+// times out, fills the phone's storage, changes the voice, flips between bundle and per-part
 // requests, and an app that gets restarted mid-download; then the link
 // recovers and the download must finish with every part saved intact.
 //
@@ -14,7 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/state/chunk_downloader.dart';
 
 import '../test/chunk_download_test.dart'
-    show FakeDesktop, FullableStore, ch, cid;
+    show FakeDesktop, FullableStore, ch, cid, voiceByte;
 
 void main() {
   final base = int.tryParse(Platform.environment['CHAOS_SEED'] ?? '') ?? 1;
@@ -52,7 +52,7 @@ void main() {
       // The storm.
       for (var step = 0; step < 80; step++) {
         await Future<void>.delayed(Duration(milliseconds: rng.nextInt(25)));
-        switch (rng.nextInt(9)) {
+        switch (rng.nextInt(10)) {
           case 0:
             d.down = !d.down;
             log.add('down=${d.down}');
@@ -74,6 +74,9 @@ void main() {
             b.pause();
             await Future<void>.delayed(Duration(milliseconds: rng.nextInt(20)));
             b.resume();
+          case 9:
+            d.voice = const ['af', 'bf', 'cf'][rng.nextInt(3)];
+            log.add('voice=${d.voice}');
           case 7:
             log.add('app restart');
             b.dispose();
@@ -85,6 +88,20 @@ void main() {
         }
       }
 
+      // Whatever happened: every saved part is whole, and in the one voice
+      // its chunk list says.
+      final m = await store.manifest('doc1');
+      if (m != null) {
+        for (final id in await store.savedIds('doc1')) {
+          final i = m.chunks.indexWhere((c) => c.id == id);
+          final bytes = await store.readOpus('doc1', id);
+          if (bytes == null) continue; // swapped just now
+          final now = (await store.manifest('doc1'))!.voiceId;
+          if (now != m.voiceId) break;
+          expect(bytes.first, voiceByte(now, i), reason: 'seed $seed $log');
+        }
+      }
+
       // Calm: the link is back, there's room, everything is synthesized.
       d.down = false;
       d.timeouts = 0;
@@ -92,8 +109,11 @@ void main() {
       d.ready.addAll(List.generate(parts, (i) => i));
       b.connectionChanged();
       final end = DateTime.now().add(const Duration(seconds: 20));
-      while (!b.isComplete && DateTime.now().isBefore(end)) {
+      while (!(b.isComplete && b.doc!.voiceId == d.voice) &&
+          DateTime.now().isBefore(end)) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
+        // What the library list does for a book that was complete already.
+        await b.voiceOnComputer('kokoro', d.voice);
       }
       final why = 'seed $seed, status ${b.status}, events $log';
       expect(b.isComplete, isTrue, reason: why);
@@ -105,7 +125,7 @@ void main() {
         expect(opus, isNotNull, reason: '${cid(i)} $why');
         expect(opus!.length, 1000, reason: '${cid(i)} $why');
         expect(
-          opus.every((x) => x == i),
+          opus.every((x) => x == voiceByte(d.voice, i)),
           isTrue,
           reason: '${cid(i)} has another part\'s bytes, $why',
         );
