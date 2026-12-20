@@ -124,6 +124,14 @@ def _cover_version(cover: Path | None) -> int | None:
         return None
 
 
+def _text_version(doc_id: str) -> int | None:
+    """`text.json`'s mtime in integer milliseconds (None: no text yet)."""
+    try:
+        return int((get_docs_dir() / doc_id / "text.json").stat().st_mtime * 1000)
+    except OSError:
+        return None
+
+
 async def _start_at_body(db: aiosqlite.Connection) -> bool:
     cur = await db.execute("SELECT start_at_body FROM settings WHERE id = 1")
     row = await cur.fetchone()
@@ -177,6 +185,7 @@ def _row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document
         background_synthesis=bool(row["background_synthesis"]),
         has_cover=cover is not None,
         cover_version=_cover_version(cover),
+        text_version=_text_version(row["id"]),
         reading_progress=row["reading_progress"],
         finished=bool(row["finished"]),
         deleted_at=row["deleted_at"],

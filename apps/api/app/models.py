@@ -107,6 +107,10 @@ class Document(BaseModel):
     # append it as `?v=` to `GET /api/docs/{id}/cover` so the URL is
     # immutable and cacheable forever.
     cover_version: int | None = None
+    # `text.json`'s mtime in integer ms (None until there is one): differs
+    # once the text was extracted again, so the phone knows its saved copy
+    # is an older one.
+    text_version: int | None = None
     # 0..1 fraction of the document's text the saved reading position is
     # at (see app/services/reading_progress.py); None until a position has
     # been written for this doc. The library grid's "N% read" bar.

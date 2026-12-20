@@ -5,6 +5,10 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Phone: italics and bold while you read along**, as on the desktop, also
+  offline. For EPUB and MOBI books. Books already on the phone get them the next
+  time it is connected, without downloading the audio again; for a book added
+  before the desktop kept italics, choose **Re-extract text** there first. (#105)
 - **Phone: changing a voice no longer costs you the downloaded book**: when a
   book gets another voice on the computer, the phone used to delete its saved
   audio before the new voice was there. Now the voice you have stays and keeps

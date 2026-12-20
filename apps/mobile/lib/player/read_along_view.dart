@@ -363,6 +363,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                               child: _ChunkText(
                                 text: e.chunk.text,
                                 sentences: e.sentences,
+                                styles: e.styles,
                                 currentSentence: isCur ? cur.sentence : null,
                                 currentWord: isCur ? cur.word : null,
                                 style: e.chunk.isHeading
@@ -477,6 +478,7 @@ class _ChunkText extends StatefulWidget {
   const _ChunkText({
     required this.text,
     required this.sentences,
+    required this.styles,
     required this.currentSentence,
     required this.currentWord,
     required this.style,
@@ -487,6 +489,7 @@ class _ChunkText extends StatefulWidget {
   });
   final String text;
   final List<SentenceSpan> sentences;
+  final List<StyledSpan> styles;
   final int? currentSentence;
   final ({int start, int end})? currentWord;
   final TextStyle style;
@@ -509,6 +512,7 @@ class _ChunkTextState extends State<_ChunkText> {
   TextSpan? _span;
   String? _spanText;
   List<SentenceSpan>? _spanSentences;
+  List<StyledSpan>? _spanStyles;
   TextStyle? _spanStyle;
 
   TextSpan _spanFor(_ChunkText w) {
@@ -516,27 +520,50 @@ class _ChunkTextState extends State<_ChunkText> {
     if (cached != null &&
         identical(_spanText, w.text) &&
         identical(_spanSentences, w.sentences) &&
+        identical(_spanStyles, w.styles) &&
         _spanStyle == w.style) {
       return cached;
     }
     final spans = <InlineSpan>[];
+    // [start, end) as one span, or cut where it turns italic or bold. Each
+    // piece of a sentence has the sentence's tap.
+    void add(int start, int end, [GestureRecognizer? tap]) {
+      void piece(int a, int b, [TextStyle? style]) {
+        if (a >= b) return;
+        spans.add(
+          TextSpan(text: w.text.substring(a, b), style: style, recognizer: tap),
+        );
+      }
+
+      var from = start;
+      for (final s in w.styles) {
+        if (s.end <= from || s.start >= end) continue;
+        final a = math.max(from, s.start), b = math.min(end, s.end);
+        piece(from, a);
+        piece(
+          a,
+          b,
+          TextStyle(
+            fontStyle: s.italic ? FontStyle.italic : null,
+            fontWeight: s.bold ? FontWeight.w700 : null,
+          ),
+        );
+        from = b;
+      }
+      piece(from, end);
+    }
+
     var at = 0;
     for (var i = 0; i < w.sentences.length; i++) {
       final s = w.sentences[i];
-      if (s.start > at) {
-        spans.add(TextSpan(text: w.text.substring(at, s.start)));
-      }
-      spans.add(
-        TextSpan(
-          text: w.text.substring(s.start, s.end),
-          recognizer: _recognizer(i),
-        ),
-      );
+      add(at, s.start);
+      add(s.start, s.end, _recognizer(i));
       at = s.end;
     }
-    if (at < w.text.length) spans.add(TextSpan(text: w.text.substring(at)));
+    add(at, w.text.length);
     _spanText = w.text;
     _spanSentences = w.sentences;
+    _spanStyles = w.styles;
     _spanStyle = w.style;
     return _span = TextSpan(children: spans, style: w.style);
   }
@@ -592,12 +619,12 @@ class _ChunkTextState extends State<_ChunkText> {
             textDirection: Directionality.of(context),
             textScaler: scaler,
           )..layout(maxWidth: box.maxWidth);
-          List<Rect> rects(int start, int end) => [
+          List<Rect> rects(int start, int end) => lineRects([
             for (final b in tp.getBoxesForSelection(
               TextSelection(baseOffset: start, extentOffset: end),
             ))
               b.toRect(),
-          ];
+          ]);
           _rects = (
             rects(sentence.start, sentence.end),
             cw == null
@@ -626,6 +653,25 @@ class _ChunkTextState extends State<_ChunkText> {
       },
     );
   }
+}
+
+/// [boxes] with those on the same line joined into one: text that is partly
+/// italic or bold comes in several, and the highlight is one shape a line.
+List<Rect> lineRects(List<Rect> boxes) {
+  final out = <Rect>[];
+  for (final b in boxes) {
+    final last = out.lastOrNull;
+    if (last != null) {
+      final shared =
+          math.min(last.bottom, b.bottom) - math.max(last.top, b.top);
+      if (shared > math.min(last.height, b.height) / 2) {
+        out.last = last.expandToInclude(b);
+        continue;
+      }
+    }
+    out.add(b);
+  }
+  return out;
 }
 
 class HighlightPainter extends CustomPainter {

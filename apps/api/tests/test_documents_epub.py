@@ -285,7 +285,9 @@ async def test_reextract_works_on_epub_doc(client, fake_extraction):
         "/api/docs", files={"file": ("book.epub", epub_bytes, "application/epub+zip")}
     )
     doc_id = r.json()["id"]
-    await _poll_status(client, doc_id)
+    before = (await _poll_status(client, doc_id))["text_version"]
+    assert isinstance(before, int)
+    assert (await client.get(f"/api/docs/{doc_id}")).json()["text_version"] == before
 
     r = await client.post(f"/api/docs/{doc_id}/reextract")
     assert r.status_code == 202, r.text
@@ -294,6 +296,8 @@ async def test_reextract_works_on_epub_doc(client, fake_extraction):
     doc = await _poll_status(client, doc_id)
     assert doc["status"] == "ready", doc
     assert doc["format"] == "epub"
+    # How the phone knows that its saved copy of the text is an older one.
+    assert doc["text_version"] > before
 
 
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"

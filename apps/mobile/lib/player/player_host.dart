@@ -6,6 +6,7 @@ import 'package:sensors_plus/sensors_plus.dart';
 
 import '../connect/connect_player.dart';
 import '../protocol/book_text_loader.dart';
+import '../protocol/download_api.dart';
 import '../protocol/models.dart';
 import '../state/app_state.dart';
 import '../state/bookmark_repository.dart';
@@ -385,9 +386,10 @@ class PlayerHost extends ChangeNotifier
         docId: d.docId,
         cachePath: textSidecarPath(d.path),
         book: BookTextLoader(
-          api: () => app.isConnected ? app.api : null,
+          api: _textApi,
           docId: d.docId,
           cachePath: bookSidecarPath(d.path),
+          savedChunks: () => readTextSidecar(textSidecarPath(d.path)),
         ),
       ),
       fetchDoc: () async =>
@@ -399,6 +401,11 @@ class PlayerHost extends ChangeNotifier
     _install(c, asPreview: isPreview);
     await c.init();
     return c;
+  }
+
+  DownloadApi? _textApi() {
+    final a = app.api;
+    return a == null || !app.isConnected ? null : KotobaDownloadApi(a);
   }
 
   /// The id streaming playback of [docId] is stored under (position, speed).
@@ -425,9 +432,12 @@ class PlayerHost extends ChangeNotifier
         ? chunkStore
         : null;
     final book = BookTextLoader(
-      api: () => app.isConnected ? app.api : null,
+      api: _textApi,
       docId: doc.id,
       cachePath: saved?.bookTextPath(doc.id),
+      savedChunks: saved == null
+          ? null
+          : () => readTextSidecar(saved.textChunksPath(doc.id)),
     );
     final remote = ApiChunkSource(
       api: () => app.isConnected ? app.api : null,

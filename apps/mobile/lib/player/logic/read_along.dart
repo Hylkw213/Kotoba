@@ -74,12 +74,78 @@ List<SentenceSpan>? exactSpans(TextChunk c, BookText? book) {
   return out;
 }
 
+/// Part of a chunk's text that is italic, bold or both.
+class StyledSpan {
+  const StyledSpan(
+    this.start,
+    this.end, {
+    this.italic = false,
+    this.bold = false,
+  });
+  final int start;
+  final int end;
+  final bool italic, bold;
+  @override
+  String toString() =>
+      'StyledSpan($start, $end${italic ? ', italic' : ''}${bold ? ', bold' : ''})';
+}
+
+/// The parts of [c] that [ranges] mark, in order and without overlap, as
+/// offsets into its text. A range can start or end in another chunk; one
+/// whose text is not what the chunk says there is left out.
+List<StyledSpan> styledSpans(TextChunk c, Iterable<BookEmphasis> ranges) {
+  if (c.charStart < 0 || ranges.isEmpty) return const [];
+  final text = c.text;
+  // The desktop counts code points, Dart strings UTF-16 units: the same
+  // unless the text has characters outside the basic plane (an emoji).
+  List<int>? units;
+  if (text.codeUnits.any((u) => u >= 0xD800 && u < 0xE000)) {
+    units = [0];
+    for (final r in text.runes) {
+      units.add(units.last + (r > 0xFFFF ? 2 : 1));
+    }
+  }
+  final len = units == null ? text.length : units.length - 1;
+  int unit(int i) => units == null ? i : units[i];
+  String plain(String s) => s.replaceAll(_space, ' ');
+  final hits = <(int, int, bool)>[];
+  final cuts = <int>{};
+  for (final r in ranges) {
+    final from = r.start - c.charStart, to = r.end - c.charStart;
+    final a = from < 0 ? 0 : from, b = to > len ? len : to;
+    if (a >= b) continue;
+    final s = unit(a), e = unit(b);
+    final here = String.fromCharCodes(r.text.runes.skip(a - from).take(b - a));
+    if (plain(here) != plain(text.substring(s, e))) continue;
+    hits.add((s, e, r.bold));
+    cuts
+      ..add(s)
+      ..add(e);
+  }
+  final at = cuts.toList()..sort();
+  final out = <StyledSpan>[];
+  for (var i = 0; i + 1 < at.length; i++) {
+    final s = at[i], e = at[i + 1];
+    final on = hits.where((h) => h.$1 <= s && h.$2 >= e);
+    if (on.isEmpty) continue;
+    out.add(
+      StyledSpan(s, e, italic: on.any((h) => !h.$3), bold: on.any((h) => h.$3)),
+    );
+  }
+  return out;
+}
+
+final _space = RegExp(r'\s');
+
 /// One shown block of text: a chunk plus its sentence spans.
 class ReadEntry {
   ReadEntry(this.chunk, {BookText? book})
     : sentences = exactSpans(chunk, book) ?? splitSentences(chunk.text);
   final TextChunk chunk;
   final List<SentenceSpan> sentences;
+
+  /// The italic and bold parts of the text.
+  List<StyledSpan> styles = const [];
 
   /// Pictures shown above this text (they sit between the previous entry and
   /// this one in the book). Display only: they have no time in the audio.
@@ -116,6 +182,31 @@ class ReadAlongIndex {
       _byId[entries[i].id] = i;
     }
     _placeImages(book?.images ?? const []);
+    _placeEmphasis(book?.emphasis ?? const []);
+  }
+
+  void _placeEmphasis(List<BookEmphasis> all) {
+    if (all.isEmpty) return;
+    final ranges = [...all]..sort((a, b) => a.start.compareTo(b.start));
+    final byStart = [
+      for (final e in entries)
+        if (e.chunk.charStart >= 0) e,
+    ]..sort((a, b) => a.chunk.charStart.compareTo(b.chunk.charStart));
+    // Both run in text order; a range stays in [open] until the text is past
+    // it, as it can cover several chunks.
+    var open = <BookEmphasis>[];
+    var next = 0;
+    for (final e in byStart) {
+      final from = e.chunk.charStart, to = from + e.chunk.text.length;
+      while (next < ranges.length && ranges[next].start < to) {
+        open.add(ranges[next++]);
+      }
+      open = [
+        for (final r in open)
+          if (r.end > from) r,
+      ];
+      if (open.isNotEmpty) e.styles = styledSpans(e.chunk, open);
+    }
   }
 
   /// Pictures after the last entry.

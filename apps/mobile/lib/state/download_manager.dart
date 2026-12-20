@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../logic/download_text.dart';
 import '../platform.dart';
+import '../protocol/book_text_loader.dart';
 import '../protocol/download_api.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
@@ -266,6 +267,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           m['title'] as String? ?? '',
           start: m['paused'] != true,
           queuedByPhone: m['queued_by_phone'] == true,
+          textVersion: (m['text_version'] as num?)?.toInt(),
           requestedAt: DateTime.tryParse(m['requested_at'] as String? ?? ''),
           // Saved before these were kept: its chunk list on the phone
           // means the computer got the request.
@@ -288,6 +290,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           if (b.queuedByPhone) 'queued_by_phone': true,
           'requested_at': b.requestedAt.toUtc().toIso8601String(),
           if (b.reached) 'reached': true,
+          'text_version': ?b.textVersion,
         },
     ]),
   );
@@ -309,6 +312,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     bool queuedByPhone = false,
     DateTime? requestedAt,
     bool reached = false,
+    int? textVersion,
   }) {
     late final BookDownloader b;
     b = BookDownloader(
@@ -323,6 +327,8 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       onTransportError: app.noteTransportError,
       queuedByPhone: queuedByPhone,
       onQueuedByPhone: () => unawaited(_saveBooks()),
+      textVersion: textVersion,
+      onTextVersion: () => unawaited(_saveBooks()),
       requestedAt: requestedAt,
       reached: reached,
       onRequest: () => unawaited(_saveBooks()),
@@ -424,6 +430,46 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     if (any) {
       notifyListeners();
       unawaited(_askBackgroundOnce());
+    }
+    await _refreshTexts(docs);
+  }
+
+  bool _refreshing = false;
+
+  /// Fetches the text of saved books again when the computer has a newer
+  /// extraction of it, or the copy is from before the phone kept italics and
+  /// bold. One at a time, and only the text: the audio stays.
+  Future<void> _refreshTexts(List<DocSummary> docs) async {
+    if (_refreshing) return;
+    _refreshing = true;
+    try {
+      for (final d in docs) {
+        final b = books[d.id], now = d.textVersion;
+        if (b == null || now == null || now == b.textVersion) continue;
+        if (!d.isReady || !b.hasText) continue;
+        final api = app.api;
+        if (api == null || !app.isConnected) return;
+        final a = _downloadApi(api);
+        final text = await BookTextLoader(
+          api: () => a,
+          docId: d.id,
+          cachePath: chunkStore.bookTextPath(d.id),
+          savedChunks: () => readTextSidecar(chunkStore.textChunksPath(d.id)),
+          version: now,
+        ).load();
+        if (!identical(books[d.id], b)) {
+          // Deleted meanwhile: don't leave its folder behind.
+          if (books[d.id] == null) await chunkStore.deleteBook(d.id);
+          continue;
+        }
+        if (text?.version != now) continue; // the next listing tries again
+        try {
+          await saveBookImages(a, chunkStore, d.id, text!.images);
+          b.noteTextVersion(now);
+        } catch (_) {}
+      }
+    } finally {
+      _refreshing = false;
     }
   }
 

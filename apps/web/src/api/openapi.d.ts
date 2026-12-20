@@ -2255,6 +2255,8 @@ export interface components {
              * @enum {string}
              */
             status: "uploaded" | "extracting" | "ready" | "failed";
+            /** Text Version */
+            text_version?: number | null;
             /** Title */
             title: string;
             /** Total Words */
