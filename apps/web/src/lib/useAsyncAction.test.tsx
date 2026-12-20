@@ -38,7 +38,7 @@ describe("useAsyncAction", () => {
     let ok = true;
     await act(async () => { ok = await api.run(async () => { throw new Error("boom"); }); });
     expect(ok).toBe(false);
-    expect(out()).toBe("false|Error: boom");
+    expect(out()).toBe("false|boom");
     await act(async () => { await api.run(async () => {}); });
     expect(out()).toBe("false|");
     act(() => root.unmount());

@@ -62,8 +62,11 @@ def pcm16_to_wav_b64(audio: np.ndarray, sample_rate: int) -> str:
 
 
 def wav_b64_to_pcm16(wav_b64: str) -> tuple[np.ndarray, int]:
-    """Decode a base64 WAV back into (int16 mono array, sample_rate). Used by tests."""
-    wav_bytes = base64.b64decode(wav_b64)
+    """Decode a base64 WAV back into (int16 mono array, sample_rate)."""
+    return wav_bytes_to_pcm16(base64.b64decode(wav_b64))
+
+
+def wav_bytes_to_pcm16(wav_bytes: bytes) -> tuple[np.ndarray, int]:
     with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
         sample_rate = wf.getframerate()
         n_frames = wf.getnframes()

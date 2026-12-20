@@ -141,8 +141,9 @@ VRAM figures are measured (`torch.cuda.memory_allocated` via `/health`) on
 a development machine with an RX 7900 XT. The raw readings and RTF
 (realtime factor) numbers were recorded in a private development log during early development.
 
-Kokoro ships preset voices only; there is no voice cloning. Engines that
-did clone voices (Chatterbox, Hume TADA) were removed and are in git
+Kokoro ships preset voices only (and blends of them); Kitten's
+can be blended too. VoxCPM2 and Zonos 3 can clone a recording, VoxCPM2 can make a
+voice from a description. Older engines that cloned voices (Chatterbox, Hume TADA) were removed and are in git
 history.
 
 ## Where data lives
@@ -168,6 +169,7 @@ data/docs/<doc_id>/audio/<engine>/<voice>/<speed>/<chunk_id>.opus + .json
 data/docs/<doc_id>/exports/<export_id>.m4b|.mp3
 
 models/hf/                              # Hugging Face cache (HF_HOME), shared by every engine
+models/<engine>-voices/                 # voices you made (Kokoro's also holds its downloaded voices)
 ```
 
 ## Privacy and network

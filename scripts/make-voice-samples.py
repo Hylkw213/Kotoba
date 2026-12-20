@@ -207,7 +207,7 @@ def main() -> None:
             (OUT / engine).mkdir(parents=True, exist_ok=True)
             entries = []
             for v in voices:
-                if v.get("blend") or v.get("user_uploaded"):
+                if v.get("blend") or v.get("made") or v.get("user_uploaded"):
                     continue  # the user's own mixes and uploads aren't shipped
                 dst = OUT / engine / f"{v['id']}.opus"
                 if args.only_missing and dst.exists():

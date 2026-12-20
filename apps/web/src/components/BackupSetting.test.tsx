@@ -13,7 +13,7 @@ const IDLE: BackupStatus = {
   kind: null, state: "idle", done_bytes: 0, total_bytes: 0, error: null, window_settings: null, last_restore: null,
 };
 const FOUND: ChosenBackup = {
-  name: "kotoba-backup-2026-12-19.zip", created_at: "2026-12-19T12:00:00Z", app_version: "0.3.0", books: 7, audio: false,
+  name: "kotoba-backup-2026-12-19.zip", created_at: "2026-12-19T12:00:00Z", app_version: "0.3.0", books: 7, voices: 0, audio: false,
   library_files: 0, had_library_folder: true, library_folder: "/home/bob/Books", library_folder_exists: true,
 };
 
@@ -35,7 +35,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   window.localStorage.clear();
   vi.mocked(api.getBackupEstimate).mockResolvedValue({
-    books: 3, base_bytes: 20e6, audio_bytes: 2e9, library_bytes: 5e6, library_files: 3,
+    books: 3, voices: 2, base_bytes: 20e6, audio_bytes: 2e9, library_bytes: 5e6, library_files: 3,
   });
   status({});
   bridge = {
@@ -60,9 +60,9 @@ describe("BackupSetting", () => {
     window.localStorage.setItem("player.volume", "0.4");
     window.localStorage.setItem("panels.sidebarWidth", "300");
     await show();
-    expect(container.textContent).toContain("3 books, about 20 MB");
+    expect(container.textContent).toContain("3 books and 2 voices you made, about 20 MB");
     await act(async () => container.querySelector<HTMLInputElement>("#settings-backup-audio")!.click());
-    expect(container.textContent).toContain("3 books, about 2.0 GB");
+    expect(container.textContent).toContain("3 books and 2 voices you made, about 2.0 GB");
 
     status({ kind: "backup", state: "running", done_bytes: 5e8, total_bytes: 2e9 });
     await click("Back up…");
@@ -95,6 +95,13 @@ describe("BackupSetting", () => {
     expect(bridge.restart).toHaveBeenCalledOnce();
     expect(window.localStorage.getItem("player.volume")).toBe("0.2");
     expect(window.localStorage.getItem("somebody.else")).toBeNull();
+  });
+
+  it("counts the voices in a backup that has any", async () => {
+    bridge.choose.mockResolvedValue({ value: { ...FOUND, voices: 1 } });
+    await show();
+    await click("Restore…");
+    expect(container.textContent).toContain("7 books and 1 voice you made, made on");
   });
 
   it("drops a library folder that neither exists nor comes along", async () => {

@@ -122,7 +122,7 @@ from typing import Any
 
 import aiosqlite
 
-from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, early_text, host_load, import_preview, pronunciation, reading_progress
+from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, early_text, host_load, import_preview, pronunciation, reading_progress, shutdown
 from app.services.child_process import exit_with_parent
 from app.services.events import GLOBAL_TOPIC, EventBus
 
@@ -301,10 +301,18 @@ def _choose_spare(workers: int) -> int:
     return max(0, min(MAX_SPARE, free * 3 // 4 // WORKER_MEMORY_BYTES - workers))
 
 
+def _start_worker() -> None:
+    # Many books at once (a restored library) use every core: a voice model
+    # that is loading or reading goes first.
+    if hasattr(os, "nice"):
+        os.nice(10)
+    exit_with_parent()
+
+
 def _new_pool() -> ProcessPoolExecutor:
     # It starts its processes one by one, as they are needed.
     return ProcessPoolExecutor(
-        max_workers=_workers + _spare, mp_context=multiprocessing.get_context("spawn"), initializer=exit_with_parent
+        max_workers=_workers + _spare, mp_context=multiprocessing.get_context("spawn"), initializer=_start_worker
     )
 
 
@@ -437,6 +445,8 @@ async def _run_in_pool(fn: Any, *args: Any) -> Any:
     try:
         return await loop.run_in_executor(pool, fn, *args)
     except BrokenProcessPool:
+        if shutdown.is_shutting_down():
+            raise
         _replace_broken_pool(pool)
     pool = get_pool()
     try:
@@ -971,6 +981,11 @@ async def _run_extraction_admitted(
             # thread notices that by itself.
             pass
         await drain_future
+
+    if error is not None and shutdown.is_shutting_down():
+        # Its worker was stopped along with us. Still `extracting`: the next
+        # start reads the book again (`requeue_interrupted_extractions`).
+        return
 
     elapsed = time.perf_counter() - start
     finished_at = _now_iso()

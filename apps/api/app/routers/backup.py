@@ -26,6 +26,7 @@ _log = logging.getLogger(__name__)
 
 class BackupEstimate(BaseModel):
     books: int
+    voices: int
     base_bytes: int
     audio_bytes: int
     library_bytes: int
@@ -54,6 +55,7 @@ class BackupContents(BaseModel):
     created_at: str
     app_version: str
     books: int
+    voices: int
     audio: bool
     library_files: int
     had_library_folder: bool
@@ -187,6 +189,7 @@ async def inspect_backup(body: BackupFile) -> BackupContents:
         created_at=info.created_at,
         app_version=info.app_version,
         books=info.books,
+        voices=info.voices,
         audio=info.audio,
         library_files=len(info.library_files),
         had_library_folder=info.library_folder is not None,

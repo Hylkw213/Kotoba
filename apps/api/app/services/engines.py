@@ -1025,6 +1025,9 @@ class EngineManager:
                 "supports_speed": None,
                 "supports_voice_management": False,
                 "supports_blends": False,
+                "voice_design_languages": [],
+                "voice_clone_languages": [],
+                "voice_pace_languages": [],
                 "timing_source": None,
                 "sample_rate": None,
                 "license": None,
@@ -1047,6 +1050,9 @@ class EngineManager:
             # so this works whether or not the schema mirror has them yet.
             "supports_voice_management": bool(getattr(info, "supports_voice_management", False)),
             "supports_blends": bool(getattr(info, "supports_blends", False)),
+            "voice_design_languages": info.voice_design_languages,
+            "voice_clone_languages": info.voice_clone_languages,
+            "voice_pace_languages": info.voice_pace_languages,
             "timing_source": info.timing_source,
             "sample_rate": info.sample_rate,
             "license": info.license,
@@ -1146,6 +1152,7 @@ class EngineManager:
                     "device": None, "vram_used_mb": None, "progress": None, "max_chars": None,
                     "supports_speed": None, "timing_source": None,
                     "supports_voice_management": False, "supports_blends": False,
+                    "voice_design_languages": [], "voice_clone_languages": [], "voice_pace_languages": [],
                     "sample_rate": None, "license": None, "languages": [], "voices": [],
                 }
             ]
@@ -1190,9 +1197,9 @@ class EngineManager:
         return status.get("voices") or []
 
     async def manage_voices(
-        self, engine_id: str, method: str, path: str, json: dict[str, Any] | None = None
+        self, engine_id: str, method: str, path: str, json: dict[str, Any] | None = None, timeout_s: float = 120.0
     ) -> httpx.Response:
-        """Voice-management call (`/voices/...install|delete|blends`) against
+        """Voice-management call (`/voices/...install|delete|blends|designs`) against
         the engine's replica 0 (replicas share one voices dir in practice),
         then force-refreshes the whole pool so `GET /api/engines` reflects
         the change immediately and `engine.status` is published if the
@@ -1203,7 +1210,7 @@ class EngineManager:
         primary = self._primary(cfg)
         url = primary.url
         r = await self._http(primary).request(
-            method, f"{url}{path}", json=json, timeout=httpx.Timeout(120.0)
+            method, f"{url}{path}", json=json, timeout=httpx.Timeout(timeout_s)
         )
         await self._refresh(cfg)
         return r
@@ -1228,6 +1235,20 @@ class EngineManager:
         return self._merge_vram_wait(status)
 
     # -- arbitration ---------------------------------------------------
+
+    def has_room_for(self, engine_id: str) -> bool:
+        """Whether loading `engine_id` now would leave every other engine
+        loaded: for loading one ahead of time, which must never push out the
+        one that is reading a book."""
+        cfg = self.configs[engine_id]
+        for other in self.configs.values():
+            if other.id != engine_id and not other.coresident and any(
+                (i.cache or {}).get("loaded") for i in self._pool(other)
+            ):
+                return False
+        instance = self._primary(cfg)
+        usage = None if self.vram_reader is None or self._is_cpu_instance(instance) else self._read_vram()
+        return usage is None or usage.used_mb + self._expected_for(instance.instance_id) <= self._budget_mb()
 
     async def acquire(self, engine_id: str) -> None:
         """Ensures `engine_id`'s REPLICA 0 is loaded and warm, unloading

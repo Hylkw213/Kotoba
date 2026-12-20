@@ -145,8 +145,8 @@ def pick_voice(
     voice for it. `preferred_voice_id` (Settings' voice for this language)
     wins when the engine still has it and it speaks the language; otherwise
     an installed preset beats one still to download (a preset downloads on
-    first use, so either works), in the engine's catalog order. Blends are
-    picked only as the preferred voice, never on their own."""
+    first use, so either works), in the engine's catalog order. Voices
+    the user made are picked only as the preferred voice, never on their own."""
     if primary(language) is None:
         return None
     current = next((v for v in voices if v.get("id") == current_voice_id), None)
@@ -156,7 +156,9 @@ def pick_voice(
     if preferred is not None and same_language(preferred.get("language", "en-US"), language):
         return preferred["id"]
     matching = [
-        v for v in voices if not v.get("blend") and same_language(v.get("language", "en-US"), language)
+        v
+        for v in voices
+        if not v.get("blend") and not v.get("made") and same_language(v.get("language", "en-US"), language)
     ]
     if not matching:
         return None

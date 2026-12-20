@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import io
 import json
 import os
 import shutil
 import sqlite3
 import threading
+import wave
 import zipfile
 from contextlib import closing
 from pathlib import Path
@@ -17,9 +19,22 @@ import httpx
 import pytest
 
 from app.db import SCHEMA_VERSION, open_db
-from app.services import backup
+from app.services import backup, own_voices
 
 NOW = "2026-12-19T12:00:00+00:00"
+
+
+@pytest.fixture(autouse=True)
+def models(tmp_path, monkeypatch):
+    """Where the engines keep voices; never the real folder."""
+    monkeypatch.delenv("KOKORO_VOICES_DIR", raising=False)
+    return use_models(monkeypatch, tmp_path / "models")
+
+
+def use_models(monkeypatch, folder: Path) -> Path:
+    # Not HF_HOME: reading a book needs the real one.
+    monkeypatch.setattr(own_voices, "_base_dir", lambda: folder)
+    return folder
 
 
 async def make_library(data: Path, home: Path, *, docs=("doc-a", "doc-b")) -> Path:
@@ -602,3 +617,318 @@ async def test_a_restored_book_is_read_again_and_keeps_its_place(tmp_path, monke
             await asyncio.sleep(0.1)
         assert (await c.get(f"/api/docs/{doc_id}")).json()["has_cover"]
     assert not (tmp_path / "b" / "docs" / doc_id / bookmarks.ANCHOR_FILE).exists()
+
+
+# -- voices the user made ---------------------------------------------------
+
+
+def wav(seconds: float = 3, *, channels: int = 1, width: int = 2, rate: int = 24000) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(width)
+        w.setframerate(rate)
+        w.writeframes(b"\x01" * int(seconds * rate) * channels * width)
+    return buf.getvalue()
+
+
+def blend(n: int, name: str = "Mine", first: str = "af_heart") -> dict:
+    return {"id": f"af_blend_{n:08x}", "name": name,
+            "components": [{"voice": first, "weight": 0.7}, {"voice": "am_adam", "weight": 0.3}]}
+
+
+def put(top: Path, files: dict[str, bytes | dict | list]) -> None:
+    for name, content in files.items():
+        (top / name).parent.mkdir(parents=True, exist_ok=True)
+        (top / name).write_bytes(content if isinstance(content, bytes) else json.dumps(content).encode())
+
+
+DESIGN = {"description": "An old man", "language": "en-GB", "name": "Old man"}
+CLONE = {"description": "Cloned from a recording", "language": "nl", "name": "Opa"}
+PACE = {"description": "Opa, slow", "language": "nl", "name": "Opa slow", "gender": None,
+        "voice": "nl_clone-00000002", "pace": "slow"}
+PRESET_PACE = {**PACE, "language": "en-US", "voice": "en-US_Savannah"}
+SAVED = {
+    "kokoro-voices/blends.json": [blend(1)],
+    "kitten-voices/blends.json": [{**blend(2), "id": "en-US_blend_00000002"}],
+    "voxcpm-voices/design-00000001.json": DESIGN,
+    "voxcpm-voices/design-00000001.wav": wav(),
+    "zonos-voices/clone-00000002.json": CLONE,
+    "zonos-voices/clone-00000002.wav": wav(),
+    "zonos-voices/pace-00000003.json": PACE,
+    "zonos-voices/pace-00000004.json": PRESET_PACE,
+}
+IN_ARCHIVE = sorted("voices/" + n.replace("-voices/", "/") for n in SAVED)
+
+
+def contents(top: Path) -> dict:
+    """Like `tree`, without minding how the JSON is laid out."""
+    return {n: json.loads(b) if n.endswith(".json") else b for n, b in tree(top).items()}
+
+
+def in_archive(target: Path) -> list[str]:
+    return sorted(n for n in zipfile.ZipFile(target).namelist() if n.startswith("voices/"))
+
+
+def start(data: Path) -> None:
+    """What the api does at startup."""
+    backup.apply_pending_restore(data)
+    backup.install_voices(data)
+    backup.remove_previous(data)
+
+
+@pytest.fixture
+async def voices_zip(old, models, tmp_path):
+    """A backup with a voice of every kind, made on a computer that also has
+    packs, tries and leftovers."""
+    await make_library(*old)
+    put(models, {
+        **SAVED,
+        "kokoro-voices/af_heart.pt": b"pack",
+        "kokoro-voices/.migrated": b"1",
+        "voxcpm-voices/takes/0123456789abcdef.json": DESIGN,
+        "voxcpm-voices/takes/0123456789abcdef.wav": wav(),
+        "voxcpm-voices/.design-00000009.wav.ab.tmp": wav(),
+    })
+    target = tmp_path / "voices.zip"
+    make_backup(old[0], target, old[1], audio=False, library=False)
+    return target
+
+
+async def test_voices_come_back_without_packs_and_tries(voices_zip, old, new, tmp_path, monkeypatch):
+    assert in_archive(voices_zip) == IN_ARCHIVE
+    assert backup.inspect(voices_zip).voices == backup.estimate(old[0], str(old[1]))["voices"] == 6
+    there = use_models(monkeypatch, tmp_path / "other" / "models")
+    await prepare(voices_zip, *new)
+    assert not there.exists()
+    start(new[0])
+    assert contents(there) == SAVED
+    assert sorted(os.listdir(new[0])) == ["app.sqlite", "docs"]
+
+
+async def test_voices_already_here_stay(voices_zip, new, tmp_path, monkeypatch):
+    there = use_models(monkeypatch, tmp_path / "other" / "models")
+    mine = {
+        "kokoro-voices/blends.json": [blend(7, "Here"), blend(1, "Here already")],
+        "kokoro-voices/am_adam.pt": b"pack",
+        "hf/hub/model.bin": b"weights",
+        "voxcpm-voices/clone-00000007.json": CLONE,
+        "voxcpm-voices/clone-00000007.wav": wav(4),
+        "voxcpm-voices/design-00000001.json": {**DESIGN, "name": "Here already"},
+        "voxcpm-voices/design-00000001.wav": wav(5),
+        # Without its recording it is no voice: the backup's one repairs it.
+        "zonos-voices/clone-00000002.json": CLONE,
+    }
+    put(there, mine)
+    await prepare(voices_zip, *new)
+    start(new[0])
+    assert contents(there) == {**SAVED, **mine}
+
+
+async def test_a_backup_without_voices_restores(old, new, models, tmp_path):
+    """As made by a Kotoba from before voices were in it."""
+    await make_library(*old)
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1])
+    assert in_archive(target) == []
+    v2 = tmp_path / "v2.zip"
+    with zipfile.ZipFile(target) as a, zipfile.ZipFile(v2, "w") as b:
+        for name in a.namelist():
+            content = a.read(name)
+            if name == "manifest.json":
+                m = {**json.loads(content), "format_version": 2}
+                del m["voices"]
+                content = json.dumps(m).encode()
+            b.writestr(name, content)
+    put(models, {"kokoro-voices/blends.json": [blend(1)]})
+    assert (await prepare(v2, *new)).voices == 0
+    start(new[0])
+    assert len(rows(new[0], "SELECT id FROM documents")) == 2
+    assert contents(models) == {"kokoro-voices/blends.json": [blend(1)]}
+
+
+async def test_damaged_voices_are_left_out(voices_zip, old, models, tmp_path):
+    put(models, {
+        "kokoro-voices/blends.json": [blend(1), {"id": "x"}, "y"],
+        "kitten-voices/blends.json": b"[{",
+        "voxcpm-voices/design-0000000a.json": DESIGN,  # no recording
+        "voxcpm-voices/design-0000000b.json": DESIGN,
+        "voxcpm-voices/design-0000000b.wav": wav()[:-5000],
+        "zonos-voices/clone-00000002.json": b"",  # and with it, its slower version
+    })
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1], audio=False, library=False)
+    assert in_archive(target) == [
+        "voices/kokoro/blends.json", "voices/voxcpm/design-00000001.json", "voices/voxcpm/design-00000001.wav",
+        "voices/zonos/pace-00000004.json"]
+    assert json.loads(zipfile.ZipFile(target).read("voices/kokoro/blends.json")) == [blend(1)]
+    assert backup.inspect(target).voices == 3
+
+
+async def test_a_voice_deleted_during_the_backup(voices_zip, old, new, models, tmp_path, monkeypatch):
+    real = own_voices._read
+
+    def read(path, limit):
+        if path.name == "design-00000001.wav":
+            path.unlink(missing_ok=True)
+        return real(path, limit)
+
+    monkeypatch.setattr(own_voices, "_read", read)
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1], audio=False, library=False)
+    assert in_archive(target) == [n for n in IN_ARCHIVE if "design" not in n]
+    await prepare(target, *new)
+
+
+CLIP = {"voices/zonos/clone-0000000a.json": CLONE, "voices/zonos/clone-0000000a.wav": wav()}
+
+
+@pytest.mark.parametrize("add", [
+    {"voices/kokoro/af_heart.pt": b"x"},
+    {"voices/kokoro/.migrated": b"x"},
+    {"voices/zonos/takes/0123456789abcdef.json": CLONE},
+    {"voices/zonos/../../../evil": b"x"},
+    {"voices/../evil.json": b"x"},
+    {"voices/other/blends.json": []},
+    {"voices/hf/clone-0000000a.json": CLONE},
+    {"voices/zonos/pace-0000000a.wav": wav()},
+    {"voices/zonos/clone-0000000A.json": CLONE},
+    {"voices/kitten/blends.json": {}},
+    {"voices/kitten/blends.json": b"[" * 100_000},
+    {"voices/kitten/blends.json": b" " * (own_voices.MAX_JSON_BYTES + 1)},
+    {"voices/kitten/blends.json": [blend(1), blend(1)]},
+    {"voices/kitten/blends.json": [blend(n) for n in range(own_voices.MAX_VOICES + 1)]},
+    {"voices/kitten/blends.json": [{**blend(1), "id": "../x"}]},
+    {"voices/kitten/blends.json": [{**blend(1), "name": 3}]},
+    {"voices/kitten/blends.json": [blend(1, first="../x")]},
+    {"voices/kitten/blends.json": [blend(1, first="af_blend_00000001")]},  # made of itself
+    {"voices/kitten/blends.json": [{**blend(1), "components": [{"voice": "a", "weight": float("nan")}] * 2}]},
+    {"voices/zonos/clone-0000000a.json": CLONE},
+    {"voices/zonos/clone-0000000a.wav": wav()},
+    {**CLIP, "voices/zonos/clone-0000000a.json": {**CLONE, "language": "../nl"}},
+    {**CLIP, "voices/zonos/clone-0000000a.json": [CLONE]},
+    {**CLIP, "voices/zonos/clone-0000000a.wav": b"#!/bin/sh"},
+    {**CLIP, "voices/zonos/clone-0000000a.wav": wav(channels=2)},
+    {**CLIP, "voices/zonos/clone-0000000a.wav": wav(width=1)},
+    {**CLIP, "voices/zonos/clone-0000000a.wav": wav(0.1)},
+    {**CLIP, "voices/zonos/clone-0000000a.wav": wav(130, rate=8000)},
+    {**CLIP, "voices/zonos/clone-0000000a.wav": wav()[:-5000]},
+    {"voices/zonos/pace-0000000a.json": PACE},  # of a voice that isn't there
+    {"voices/zonos/pace-0000000a.json": {**PRESET_PACE, "pace": "warp"}},
+    {"voices/zonos/pace-0000000a.json": {**PRESET_PACE, "voice": "en-US_pace-0000000a"}},
+])
+async def test_crafted_voices_are_refused(old, new, models, tmp_path, add):
+    await make_library(*old)
+    await make_library(*new)
+    before = tree(new[1])
+    good = tmp_path / "b.zip"
+    make_backup(old[0], good, old[1])
+    bad = rewrite(good, tmp_path / "bad.zip", add={
+        n: c if isinstance(c, bytes) else json.dumps(c).encode() for n, c in add.items()})
+    with pytest.raises(backup.BackupError, match="damaged"):
+        await prepare(bad, *new)
+    assert tree(new[1]) == before
+    assert not models.exists()
+
+
+async def test_crafted_voices_are_otherwise_fine(old, new, models, tmp_path):
+    """The archives above are refused for what is wrong with them."""
+    await make_library(*old)
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1])
+    good = rewrite(target, tmp_path / "good.zip", add={
+        n: c if isinstance(c, bytes) else json.dumps(c).encode()
+        for n, c in {**CLIP, "voices/kitten/blends.json": [blend(1)], "voices/zonos/pace-0000000a.json": PRESET_PACE}.items()})
+    await prepare(good, *new)
+
+
+async def test_voices_survive_a_crash_at_every_step(voices_zip, tmp_path, monkeypatch):
+    """Every rename of the swap and of putting the voices in place."""
+    real = {"rename": os.rename, "replace": os.replace}
+    for crash_at in range(1, 30):
+        there = use_models(monkeypatch, tmp_path / f"home{crash_at}" / "models")
+        data = there.parent / "data"
+        await make_library(data, data.parent, docs=("doc-old",))
+        put(there, {"kokoro-voices/blends.json": [blend(7)]})
+        await prepare(voices_zip, data, data.parent)
+        calls = []
+
+        def crashing(fn):
+            def move(a, b):
+                calls.append(1)
+                if len(calls) == crash_at:
+                    raise KeyboardInterrupt
+                fn(a, b)
+            return move
+
+        for name, fn in real.items():
+            monkeypatch.setattr(os, name, crashing(fn))
+        crashed = False
+        try:
+            start(data)
+        except KeyboardInterrupt:
+            crashed = True
+        for name, fn in real.items():
+            monkeypatch.setattr(os, name, fn)
+        start(data)
+        assert contents(there) == {**SAVED, "kokoro-voices/blends.json": [blend(7), blend(1)]}
+        assert sorted(os.listdir(data)) == ["app.sqlite", "docs"]
+        if not crashed:
+            break
+    else:
+        pytest.fail("never got through")
+    assert crash_at > 12
+
+
+async def test_voices_that_dont_fit_are_tried_again(voices_zip, new, tmp_path, monkeypatch):
+    there = use_models(monkeypatch, tmp_path / "other" / "models")
+    await prepare(voices_zip, *new)
+
+    def full(path, data):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(own_voices, "_write", full)
+        start(new[0])
+    assert len(rows(new[0], "SELECT id FROM documents")) == 2
+    assert os.listdir(new[0] / backup.PREVIOUS) == ["voices"]
+    start(new[0])
+    assert contents(there) == SAVED
+    assert not (new[0] / backup.PREVIOUS).exists()
+
+
+@pytest.mark.parametrize("opens", [True, False])
+async def test_voices_only_go_in_with_a_library_that_opens(voices_zip, new, tmp_path, monkeypatch, opens):
+    from app import main
+
+    there = use_models(monkeypatch, tmp_path / "other" / "models")
+    data, home = new
+    await make_library(data, home, docs=("doc-old",))
+    await prepare(voices_zip, data, home)
+    if not opens:
+        (data / backup.STAGING / "app.sqlite").write_bytes(b"not a database, " * 100)
+    seen = []
+    real = main.EngineManager.start
+
+    async def engines_start(self):
+        seen.append(contents(there) if there.exists() else None)
+        await real(self)
+
+    monkeypatch.setattr(main.EngineManager, "start", engines_start)
+    monkeypatch.setenv("DATA_DIR", str(data))
+    async with main.app.router.lifespan_context(main.app):
+        pass
+    # In place before anything asks an engine for its voices.
+    assert seen == [SAVED if opens else None]
+    assert there.exists() is opens
+    assert not (data / backup.PREVIOUS / "voices").exists()
+
+
+def test_where_the_engines_keep_voices(tmp_path, monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "models" / "hf"))
+    monkeypatch.delenv("KOKORO_VOICES_DIR", raising=False)
+    assert own_voices.folder("kokoro") == tmp_path / "models" / "kokoro-voices"
+    monkeypatch.setenv("KOKORO_VOICES_DIR", str(tmp_path / "k"))
+    assert own_voices.folder("kokoro") == tmp_path / "k"
+    assert own_voices.folder("zonos") == tmp_path / "models" / "zonos-voices"

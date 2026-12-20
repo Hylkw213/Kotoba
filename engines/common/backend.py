@@ -13,7 +13,7 @@ from typing import Callable
 
 import numpy as np
 
-from common.schemas import BlendComponent, InfoResponse, Voice, WordTiming
+from common.schemas import BlendComponent, InfoResponse, Pace, Voice, WordTiming
 
 ProgressCallback = Callable[[str, float], None]
 """Called by `load()` as `cb(stage, pct)` with stage in
@@ -148,6 +148,8 @@ class EngineBackend(ABC):
 
     # -- optional voice management ----------------------------------------
     # Engines that set `supports_voice_management` in `info()` override these.
+    # `try_out`: a voice only to listen to. It isn't listed, and the engine
+    # forgets it after a few more.
 
     def install_voice(self, voice_id: str) -> Voice:
         raise VoiceManagementError(501, "voice management not supported by this engine")
@@ -155,8 +157,38 @@ class EngineBackend(ABC):
     def delete_voice(self, voice_id: str) -> None:
         raise VoiceManagementError(501, "voice management not supported by this engine")
 
-    def create_blend(self, name: str, components: list[BlendComponent]) -> Voice:
+    def create_blend(self, name: str, components: list[BlendComponent], try_out: bool = False) -> Voice:
         raise VoiceManagementError(501, "voice blends not supported by this engine")
+
+    # Engines that list `voice_design_languages` in `info()` override these.
+    # `server.py` makes a take (`design_text` + `design_voice`, with the same
+    # retries as any synthesis) and hands the result to `keep_take`.
+
+    def design_text(self, description: str, language: str) -> str:
+        """What a take in `language` says. Raises a 400 for a description or
+        language that can't be used."""
+        raise VoiceManagementError(501, "this engine can't make a voice from a description")
+
+    def design_voice(self, description: str, language: str, seed: int) -> SynthResult:
+        """Reads `design_text` in a new voice that fits `description`."""
+        raise VoiceManagementError(501, "this engine can't make a voice from a description")
+
+    def keep_take(self, description: str, language: str, audio: np.ndarray, sample_rate: int) -> str:
+        """Stores a take for a while; returns its id."""
+        raise VoiceManagementError(501, "this engine can't make a voice from a description")
+
+    def save_design(self, take_id: str, name: str) -> Voice:
+        raise VoiceManagementError(501, "this engine can't make a voice from a description")
+
+    def clone_voice(
+        self, name: str, language: str, audio: np.ndarray, sample_rate: int, try_out: bool = False
+    ) -> Voice:
+        """For engines that list `voice_clone_languages`."""
+        raise VoiceManagementError(501, "this engine can't clone a voice")
+
+    def pace_voice(self, name: str, voice_id: str, pace: Pace, try_out: bool = False) -> Voice:
+        """For engines that list `voice_pace_languages`."""
+        raise VoiceManagementError(501, "this engine can't change a voice's pace")
 
     def prefetch(self) -> None:
         """Download model weights into HF_HOME without loading onto the GPU.

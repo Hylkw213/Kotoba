@@ -247,3 +247,23 @@ def test_download_does_not_block_listing(env):
     release.set()
     t.join(timeout=5)
     assert store.has_pack("af_bella")
+
+
+def test_blends_named_after_their_voices_get_a_short_name(env):
+    parts = [BlendComponent(voice="af_heart", weight=1), BlendComponent(voice="af_bella", weight=1)]
+    store = env.store()
+    ids = [store.create_blend(n, parts).id for n in ("Heart + Bella", "Blend 1", "Evening", "Heart + Bella")]
+    again = env.store()  # the next start
+    assert [again.get(i).name for i in ids] == ["Blend 2", "Blend 1", "Evening", "Blend 3"]
+    assert again.get(ids[0]).description == "Blend: 50% Heart, 50% Bella"
+
+
+def test_trying_a_blend_leaves_nothing_behind(env):
+    store = env.store()
+    parts = [BlendComponent(voice="af_heart", weight=1), BlendComponent(voice="af_bella", weight=1)]
+    before = store.list_voices()
+    tries = [store.create_blend("", parts, try_out=True).id for _ in range(5)]
+    assert store.pack(tries[-1]) == 1.5 and tries[-1] not in store._packs
+    assert store.list_voices() == before and not (env.dir / "blends.json").exists()
+    with pytest.raises(VoiceManagementError):  # only the last few are kept
+        store.pack(tries[0])

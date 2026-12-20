@@ -10,6 +10,9 @@ import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useModalFocus } from "../lib/useModalFocus";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { BlendForm, MAX_BLEND, type BlendPart } from "./BlendForm";
+import { CloneForm } from "./CloneForm";
+import { DesignForm } from "./DesignForm";
+import { PaceForm } from "./PaceForm";
 import { IconClose, IconCheck, IconPlay, IconStar, IconStop, IconTrash } from "./modalIcons";
 import { formatSize } from "../lib/prepareEstimate";
 import { useFavouriteVoices } from "../lib/useFavouriteVoices";
@@ -118,27 +121,32 @@ export function matchesQuery(voice: Engine["voices"][number], query: string): bo
   );
 }
 
-const BLENDS = "Blends";
+const MINE = "My voices";
 
-/** One section per language (blends in their own, last), ordered by
+/** A voice the user made (an older engine only marks its blends). */
+function isOwnVoice(voice: Voice): boolean {
+  return !!voice.blend || !!voice.made;
+}
+
+/** One section per language (the user's own voices in theirs, last), ordered by
  * `orderLanguageLabels`. */
 function sectionsOf(
   voices: Engine["voices"],
   currentLabel: string | null,
   bookLabel: string | null,
 ): [string, Engine["voices"]][] {
-  const groups = groupVoicesByLanguage(voices.filter((v) => !v.blend));
-  const blends = voices.filter((v) => v.blend);
+  const groups = groupVoicesByLanguage(voices.filter((v) => !isOwnVoice(v)));
+  const mine = voices.filter(isOwnVoice);
   const out: [string, Engine["voices"]][] = orderLanguageLabels(Array.from(groups.keys()), currentLabel, bookLabel).map(
     (l) => [l, groups.get(l) ?? []],
   );
-  if (blends.length) out.push([BLENDS, blends]);
+  if (mine.length) out.push([MINE, mine]);
   return out;
 }
 
 /** The voice panel, opened from `PlayerBar` (and, in "choose default"
  * mode, from Settings; see `onSelect`/`selected`). One list per engine:
- * a search box, a chip per language (plus Blends), and every voice with
+ * a search box, a chip per language (plus My voices), and every voice with
  * ▶ preview (installed or not, see `previewUrls`) and a favourite star.
  * Favourites, and the voices this book already has audio in, are listed
  * first, across every engine. Click a voice to use it. With more than one
@@ -146,7 +154,10 @@ function sectionsOf(
  *
  * "Blend voices" (engines with `supports_blends`) turns the list into a
  * multiple choice: the ticked voices get a slider each in the footer
- * (`BlendForm`). Blends are deleted from their own row.
+ * (`BlendForm`). "Describe a voice", "Clone a voice"
+ * and "Change the pace" make one there instead (`DesignForm`, `CloneForm`,
+ * `PaceForm`), for engines that list languages for it.
+ * The user's own voices are deleted from their row.
  *
  * By default, selecting a voice calls `player.setEngineVoice` for the open
  * book. If that book is downloaded (`audio_mode = 'full'`), it asks first:
@@ -205,9 +216,13 @@ export function EngineVoicePicker({
   /** The voices being blended; null = not blending. */
   const [blend, setBlend] = useState<BlendPart[] | null>(null);
   const [creating, setCreating] = useState(false);
-  /** Blends made here: each one brings up the Blends list. */
-  const [blendsMade, setBlendsMade] = useState(0);
+  /** Which form to make a voice with is open. */
+  const [making, setMaking] = useState<"design" | "clone" | "pace" | null>(null);
+  /** Voices made here: each one brings up the My voices list. */
+  const [voicesMade, setVoicesMade] = useState(0);
   const [confirm, setConfirm] = useState<{ engineId: string; voiceId: string } | null>(null);
+  /** One of the user's own voices, about to be deleted. */
+  const [deleting, setDeleting] = useState<{ engineId: string; voice: Voice } | null>(null);
 
   const preview = useVoicePreview();
   const { favourites, isFavourite, toggleFavourite } = useFavouriteVoices();
@@ -239,7 +254,7 @@ export function EngineVoicePicker({
   const isCurrent = (engineId: string, voiceId: string) => engineId === currentEngineId && voiceId === currentVoiceId;
   const showPrepared = prepared.some((p) => !isCurrent(p.engine_id, p.voice_id));
 
-  useEscapeToClose(() => (blend ? setBlend(null) : onClose()), { modal: !panel });
+  useEscapeToClose(() => (deleting ? setDeleting(null) : blend ? stopBlending() : making ? stopMaking() : onClose()), { modal: !panel });
   const modalRef = useModalFocus<HTMLDivElement>(".voice-row.selected .voice-row-select", !panel);
 
   // The panel is the next stop for the keyboard, but it doesn't trap it.
@@ -248,7 +263,7 @@ export function EngineVoicePicker({
     if (panel) panelRef.current?.focus({ preventScroll: true });
   }, [panel]);
 
-  const { run, error } = useAsyncAction();
+  const { run, error, clear } = useAsyncAction();
 
   function voiceName(eId: string | null, voiceId: string | null): string {
     if (!eId || !voiceId) return "";
@@ -281,6 +296,9 @@ export function EngineVoicePicker({
   }
 
   function startBlend(): void {
+    // Picking voices takes a moment: the model can load meanwhile. Only a
+    // head start, so it doesn't matter if that fails.
+    if (engine && !engine.loaded) api.preloadEngine(engine.id).catch(() => {});
     // Start from the current voice, unless that is a blend itself.
     const current = engine?.id === currentEngineId ? engine?.voices.find((v) => v.id === currentVoiceId) : undefined;
     setBlend(current && !current.blend ? [{ id: current.id, name: current.name, weight: 50 }] : []);
@@ -305,11 +323,39 @@ export function EngineVoicePicker({
     setCreating(false);
     if (id === null) return;
     setBlend(null);
-    setBlendsMade((n) => n + 1);
+    setVoicesMade((n) => n + 1);
     choose(eId, id);
   }
 
-  async function deleteBlend(eId: string, voiceId: string): Promise<void> {
+  function stopBlending(): void {
+    preview.stop();
+    clear();
+    setBlend(null);
+  }
+
+  function stopMaking(): void {
+    preview.stop();
+    clear();
+    setMaking(null);
+  }
+
+  /** Makes a voice, shows it under My voices and uses it. */
+  async function saveOwnVoice(eId: string, make: () => Promise<{ id: string }>): Promise<boolean> {
+    let id: string | null = null;
+    await run(async () => {
+      id = (await make()).id;
+      await loadEngines();
+    });
+    if (id === null) return false;
+    stopMaking();
+    setVoicesMade((n) => n + 1);
+    choose(eId, id);
+    return true;
+  }
+
+  async function deleteOwnVoice(eId: string, voiceId: string): Promise<void> {
+    setDeleting(null);
+    preview.stop();
     await run(async () => {
       await api.deleteVoice(eId, voiceId);
       await loadEngines();
@@ -334,7 +380,8 @@ export function EngineVoicePicker({
       favourite: isFavourite(eId, voice.id),
       onToggleFavourite: () => toggleFavourite(eId, voice.id),
       onChoose: () => choose(eId, voice.id),
-      onDelete: voice.blend ? () => void deleteBlend(eId, voice.id) : undefined,
+      // Not while a form is open, which may be using the voice.
+      onDelete: isOwnVoice(voice) && !making ? () => setDeleting({ engineId: eId, voice }) : undefined,
     };
   }
 
@@ -358,6 +405,24 @@ export function EngineVoicePicker({
 
   const selectable = engine ? isEngineSelectable(engine) : false;
   const reason = engine ? availabilityReason(engine) : null;
+  const listen = { playing: preview.playing, toggle: (key: string, url: string) => preview.toggle(key, [url]), run };
+  const labelled = (codes: string[] | undefined) =>
+    (codes ?? []).map((code) => ({
+      code,
+      label: engine?.voices.find((v) => v.language === code)?.language_label ?? languageName(code),
+    }));
+  const designLanguages = labelled(engine?.voice_design_languages);
+  const cloneLanguages = labelled(engine?.voice_clone_languages);
+  /** The open book's language if it is one of these, else English. */
+  const startLanguage = (languages: { code: string }[]) =>
+    (languages.find((l) => l.code === doc?.language) ??
+      languages.find((l) => sameLanguage(l.code, doc?.language ?? "en-US")) ??
+      languages[0]).code;
+  const paceVoices = (engine?.voices ?? []).filter(
+    (v) => v.made !== "pace" && engine?.voice_pace_languages?.includes(voiceLanguage(v) ?? ""),
+  );
+  const canMake =
+    !!engine?.supports_blends || designLanguages.length > 0 || cloneLanguages.length > 0 || paceVoices.length > 0;
 
   const content = (
     <>
@@ -366,8 +431,8 @@ export function EngineVoicePicker({
           <button className="modal-close" aria-label="Close" onClick={onClose}><IconClose /></button>
         </div>
 
+        {error && <div className="settings-error voice-picker-error" role="alert">{error}</div>}
         <div className="voice-picker-body">
-          {error && <div className="settings-error" role="alert">{error}</div>}
           {mismatch && (
             <p className="settings-note voice-picker-language-note" role="note">
               This book is in {languageName(mismatch.docLanguage)}, but the current voice speaks{" "}
@@ -397,8 +462,11 @@ export function EngineVoicePicker({
                   aria-selected={e.id === engine?.id}
                   className="voice-picker-engine-tab"
                   onClick={() => {
+                    if (e.id === engine?.id) return;
                     setEngineId(e.id);
-                    setBlend(null);
+                    clear();
+                    if (blend) stopBlending();
+                    if (making) stopMaking();
                   }}
                 >
                   <span className={`status-dot ${e.availability}`} />
@@ -437,13 +505,34 @@ export function EngineVoicePicker({
               rowProps={(voice) => rowProps(engine.id, voice)}
               blend={blend?.map((p) => p.id) ?? null}
               onToggleBlend={toggleBlendVoice}
-              blendsMade={blendsMade}
+              voicesMade={voicesMade}
               scrollToCurrent={!showPrepared && favourites.length === 0}
             />
           )}
         </div>
 
-        {confirm ? (
+        {deleting ? (
+          <div className="voice-picker-confirm" role="alertdialog" aria-label={`Delete ${deleting.voice.name}`}>
+            <p>
+              Delete <strong>{deleting.voice.name}</strong>?{" "}
+              {deleting.voice.made === "clone" || deleting.voice.made === "design"
+                ? "This voice can't be made again exactly."
+                : "This can't be undone."}
+            </p>
+            <div className="voice-picker-confirm-actions">
+              <button type="button" className="voice-picker-manage" autoFocus onClick={() => setDeleting(null)}>
+                Keep
+              </button>
+              <button
+                type="button"
+                className="settings-save"
+                onClick={() => void deleteOwnVoice(deleting.engineId, deleting.voice.id)}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        ) : confirm ? (
           <div className="voice-picker-confirm" role="alertdialog" aria-label="Download again in the new voice">
             <p>
               {doc?.prepared_at ? "This book is downloaded" : "This book is being downloaded"} in{" "}
@@ -465,24 +554,86 @@ export function EngineVoicePicker({
             </div>
           </div>
         ) : (
-          engine?.supports_blends &&
+          engine &&
+          canMake &&
           selectable && (
             <div className="voice-picker-footer">
               {blend ? (
                 <BlendForm
                   parts={blend}
+                  listen={listen}
+                  onTry={(components) => api.tryBlend(engine.id, components)}
+                  loading={engine.availability === "loading" ? engine.display_name : null}
                   busy={creating}
                   onWeight={(id, weight) =>
                     setBlend((parts) => parts && parts.map((p) => (p.id === id ? { ...p, weight } : p)))
                   }
                   onRemove={(id) => setBlend((parts) => parts && parts.filter((p) => p.id !== id))}
-                  onCancel={() => setBlend(null)}
+                  onCancel={stopBlending}
                   onCreate={(name) => void createBlend(engine.id, name)}
                 />
+              ) : making === "design" ? (
+                <DesignForm
+                  key={engine.id}
+                  engineId={engine.id}
+                  languages={designLanguages}
+                  initialLanguage={startLanguage(designLanguages)}
+                  playing={preview.playing}
+                  onTogglePlay={(key, url) => preview.toggle(key, [url])}
+                  onCancel={stopMaking}
+                  onSave={(takeId, name) => saveOwnVoice(engine.id, () => api.saveDesign(engine.id, takeId, name))}
+                />
+              ) : making === "clone" ? (
+                <CloneForm
+                  key={engine.id}
+                  languages={cloneLanguages}
+                  initialLanguage={startLanguage(cloneLanguages)}
+                  listen={listen}
+                  onTry={(file, language) => api.tryClone(engine.id, file, language)}
+                  onCancel={stopMaking}
+                  onSave={(file, name, language) =>
+                    saveOwnVoice(engine.id, () => api.cloneVoice(engine.id, file, name, language))
+                  }
+                />
+              ) : making === "pace" ? (
+                <PaceForm
+                  key={engine.id}
+                  voices={paceVoices}
+                  listen={listen}
+                  onTry={(voice, pace) => api.tryPace(engine.id, voice, pace)}
+                  initialVoice={
+                    (paceVoices.find((v) => isCurrent(engine.id, v.id)) ??
+                      paceVoices.find((v) => sameLanguage(voiceLanguage(v), doc?.language ?? "en-US")) ??
+                      paceVoices[0]).id
+                  }
+                  onCancel={stopMaking}
+                  onSave={(voice, pace, name) =>
+                    saveOwnVoice(engine.id, () => api.paceVoice(engine.id, name, voice, pace))
+                  }
+                />
               ) : (
-                <button type="button" className="voice-picker-manage" onClick={startBlend}>
-                  Blend voices
-                </button>
+                <div className="voice-picker-make">
+                  {engine.supports_blends && (
+                    <button type="button" className="voice-picker-manage" onClick={startBlend}>
+                      Blend voices
+                    </button>
+                  )}
+                  {designLanguages.length > 0 && (
+                    <button type="button" className="voice-picker-manage" onClick={() => setMaking("design")}>
+                      Describe a voice
+                    </button>
+                  )}
+                  {cloneLanguages.length > 0 && (
+                    <button type="button" className="voice-picker-manage" onClick={() => setMaking("clone")}>
+                      Clone a voice
+                    </button>
+                  )}
+                  {paceVoices.length > 0 && (
+                    <button type="button" className="voice-picker-manage" onClick={() => setMaking("pace")}>
+                      Change the pace
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )
@@ -584,7 +735,7 @@ function VoiceRow({
   favourite: boolean;
   onToggleFavourite: () => void;
   onChoose: () => void;
-  /** Only blends can be deleted. */
+  /** Only the user's own voices can be deleted. */
   onDelete?: () => void;
   ticked?: boolean;
   tickDisabled?: boolean;
@@ -624,7 +775,7 @@ function VoiceRow({
             <IconCheck />
           </span>
         )}
-        <span className="voice-row-name">{voice.name}</span>
+        <span className="voice-row-name" title={voice.name}>{voice.name}</span>
         {voice.gender && !voice.blend && !isGenderRedundant(voice) && <span className="voice-row-gender">{voice.gender}</span>}
         {description && (
           <span className="voice-row-description" title={description}>
@@ -644,7 +795,7 @@ function VoiceRow({
           type="button"
           className="voice-row-icon"
           aria-label={`Delete ${voice.name}`}
-          title="Delete this blend"
+          title="Delete this voice"
           onClick={onDelete}
         >
           <IconTrash />
@@ -673,7 +824,7 @@ function VoiceList({
   rowProps,
   blend,
   onToggleBlend,
-  blendsMade,
+  voicesMade,
   scrollToCurrent,
 }: {
   engine: Engine;
@@ -685,7 +836,7 @@ function VoiceList({
   /** The ids ticked for a blend; null = not blending. */
   blend: string[] | null;
   onToggleBlend: (voice: Voice) => void;
-  blendsMade: number;
+  voicesMade: number;
   /** Bring the current voice into view on open (not past the groups above
    * the list). */
   scrollToCurrent: boolean;
@@ -693,12 +844,12 @@ function VoiceList({
   // A blend is made of the engine's own voices, not of other blends.
   const voices = pickableVoices(engine.voices, currentVoiceId).filter((v) => !blend || !v.blend);
   const currentVoice = currentVoiceId != null ? voices.find((v) => v.id === currentVoiceId) : undefined;
-  const currentLabel = currentVoice ? (currentVoice.blend ? BLENDS : languageLabelOf(currentVoice)) : null;
+  const currentLabel = currentVoice ? (isOwnVoice(currentVoice) ? MINE : languageLabelOf(currentVoice)) : null;
   const bookVoice = bookLanguage
-    ? voices.find((v) => !v.blend && sameLanguage(voiceLanguage(v), bookLanguage))
+    ? voices.find((v) => !isOwnVoice(v) && sameLanguage(voiceLanguage(v), bookLanguage))
     : undefined;
   const bookLabel = bookVoice ? languageLabelOf(bookVoice) : null;
-  const sections = sectionsOf(voices, currentLabel === BLENDS ? null : currentLabel, bookLabel);
+  const sections = sectionsOf(voices, currentLabel === MINE ? null : currentLabel, bookLabel);
   const labels = sections.map(([l]) => l);
 
   const [query, setQuery] = useState("");
@@ -707,10 +858,10 @@ function VoiceList({
   const searching = query.trim() !== "";
 
   useEffect(() => {
-    if (blendsMade === 0) return;
+    if (voicesMade === 0) return;
     setQuery("");
-    setChip(BLENDS);
-  }, [blendsMade]);
+    setChip(MINE);
+  }, [voicesMade]);
 
   const selectedRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {

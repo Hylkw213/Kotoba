@@ -76,7 +76,7 @@ def get_host_home_dir() -> str | None:
 # -- VRAM governor (see app/services/vram.py + EngineManager's governor) ---
 
 # Pins the sysfs card `VramReader` reads (e.g. "card1"); unset auto-detects
-# the first `/sys/class/drm/card*` with a `mem_info_vram_total` file.
+# the `/sys/class/drm/card*` with the most memory.
 def get_gpu_sysfs_card() -> str | None:
     return os.environ.get("GPU_SYSFS_CARD") or None
 

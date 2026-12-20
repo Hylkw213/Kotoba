@@ -214,6 +214,16 @@ only to documents uploaded *after* the change, and, like everything in
 Settings, are saved as you change them. A document you're already reading keeps its own settings, changeable as
 always from the player bar.
 
+**Your own voices**: the Voice panel can make new ones, depending on the voice
+model. With Kokoro and Kitten TTS, **Blend voices** mixes two to four of its voices.
+With VoxCPM2 and Zonos 3, **Clone a voice** copies the voice in a recording (10 to
+20 seconds of one person speaking, without music; only use a voice you have
+permission to copy). With Zonos 3, **Change the pace** has a voice speak slower or
+faster by itself, apart from the playback speed. With VoxCPM2, **Describe a voice** makes one from a description ("an older man,
+gravelly and slow, slightly amused"): choose the language it reads, listen to a
+few tries (each is a different voice) and save the one you like. **Listen** plays a
+voice before you save it. They all need a name, and are listed under **My voices**; the bin icon deletes one that no book uses.
+
 **GPU sharing**: there is no GPU mode to pick. Each book's audio mode
 decides how far ahead it is made. Queued books are prepared one at a time,
 with several engines on the same book while there is spare video memory
@@ -415,8 +425,9 @@ brings it back.
 
 **Back up…** asks where to save the file. In it are your original book files,
 reading positions, finished books, bookmarks, collections,
-listening stats and settings. Text, covers and pictures are left out to keep
-the file small: after a restore Kotoba reads them from your books again, which
+listening stats, settings and the voices you made yourself (blends, described
+and cloned voices, and voices at another pace). Text, covers and pictures are
+left out to keep the file small: after a restore Kotoba reads them from your books again, which
 can take a while for a big library. A book you open goes first. Two things are
 optional:
 
@@ -434,6 +445,8 @@ formatted as FAT32 can't hold files over 4 GB; use exFAT for a large backup.
 
 **Restore…** first shows when the backup was made and what is in it.
 Restoring **replaces** everything in Kotoba; it doesn't add to what is there.
+The one exception is the voices you made: those on this computer stay, and the
+ones in the backup are added.
 Your current library stays as it is until the backup has been unpacked and
 checked, and Kotoba has restarted. If something goes wrong, or you cancel, you
 keep the library you had. There has to be enough disk space for both for a
