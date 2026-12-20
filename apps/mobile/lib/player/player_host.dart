@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
+import 'package:just_audio/just_audio.dart' show AudioPlayer;
 import 'package:sensors_plus/sensors_plus.dart';
 
 import '../connect/connect_player.dart';
@@ -24,6 +25,7 @@ import 'player_store.dart';
 import 'phone_voice_source.dart';
 import '../state/phone_voices.dart';
 import '../state/text_library.dart';
+import '../state/voice_choices.dart';
 import 'text_source.dart';
 
 /// Reads a download's timeline sidecar; null when absent or unreadable.
@@ -64,10 +66,13 @@ class PlayerHost extends ChangeNotifier
     required this.store,
     AudioBackend Function()? backendFactory,
     StreamingAudioBackend Function(DocSummary doc)? streamBackendFactory,
+    this._streamPlayer,
     this.session,
     this.chunkStore,
     this.phoneVoices,
     this.texts,
+    this.voiceChoices,
+    this.beforeReopen,
     this.findDownload,
     this.downloadsFor,
     this.bookmarks,
@@ -91,6 +96,7 @@ class PlayerHost extends ChangeNotifier
       await store.clearAllPending();
       await bookmarks?.clear();
       await listening?.clear();
+      await voiceChoices?.clear();
     };
   }
 
@@ -116,6 +122,14 @@ class PlayerHost extends ChangeNotifier
 
   /// The text of the books in the library, for the phone voice.
   final TextLibrary? texts;
+
+  /// The computer's voices and what was asked of it (null in tests that do
+  /// not need them).
+  final VoiceChoices? voiceChoices;
+
+  /// Called by [reopen] between closing a book and opening it again: the
+  /// moment a new voice can take the place of the saved one.
+  final void Function(String docId)? beforeReopen;
 
   final PositionSyncer syncer;
 
@@ -144,6 +158,9 @@ class PlayerHost extends ChangeNotifier
   void Function()? onStartedPlaying;
   final AudioBackend Function() _backendFactory;
   final StreamingAudioBackend Function(DocSummary doc)? _streamFactory;
+
+  /// What plays a streamed book's audio; tests put a fake here.
+  final AudioPlayer Function()? _streamPlayer;
 
   @override
   PlayerController? current;
@@ -435,6 +452,23 @@ class PlayerHost extends ChangeNotifier
     return r;
   }
 
+  /// Opens the streamed book of [c] again, for another prepared voice, at
+  /// the same sentence. It goes on playing if it was.
+  Future<PlayerController> reopen(PlayerController c) async {
+    final doc = c.knownDoc!, playing = c.playing, wasPreview = preview == c;
+    c.leaveVoice();
+    if (wasPreview) {
+      await dropPreview(c);
+    } else {
+      await close();
+    }
+    beforeReopen?.call(doc.id);
+    final n = await openStream(doc, preview: wasPreview);
+    n.continueFrom(c);
+    if (playing && n.error == null) unawaited(n.play());
+    return n;
+  }
+
   Future<PlayerController> _openStream(DocSummary doc, bool asPreview) async {
     final have = _loaded(streamId(doc.id));
     if (have != null) return have;
@@ -499,13 +533,18 @@ class PlayerHost extends ChangeNotifier
         online: () => app.isConnected,
         innerWords: local?.words,
         onSpoken: (id, words) => c.readAlong?.setWords(id, words),
+        choice: voices.choiceFor(doc.id),
       );
     }
     // While the book is open its saved audio isn't swapped for a new voice.
     final release = saved?.hold(doc.id);
     final backend =
         _streamFactory?.call(doc) ??
-        JustAudioStreamBackend(docId: doc.id, source: voice ?? local ?? remote);
+        JustAudioStreamBackend(
+          docId: doc.id,
+          source: voice ?? local ?? remote,
+          player: _streamPlayer?.call(),
+        );
     c = PlayerController(
       download: Download(
         exportId: streamId(doc.id),
@@ -533,6 +572,7 @@ class PlayerHost extends ChangeNotifier
           app.isConnected ? await app.api!.getDoc(doc.id) : null,
       beforeFirstPlay: asPreview ? () => _promote(c, 'stream', doc.id) : null,
       onClosed: release,
+      preparedVoice: () => local?.voice ?? remote.voice,
     );
     _install(c, asPreview: isPreview);
     await c.init();

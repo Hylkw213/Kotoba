@@ -50,7 +50,9 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
     required this.online,
     this.innerWords,
     this.onSpoken,
-  }) : _phone = voices.mode == PhoneVoiceMode.always;
+    bool? choice,
+  }) : _phone = choice ?? voices.mode == PhoneVoiceMode.always,
+       _chosen = choice ?? voices.mode == PhoneVoiceMode.always;
 
   final ChunkSource inner;
   final PhoneVoices voices;
@@ -71,6 +73,13 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
   bool _phone;
   bool _disposed = false;
 
+  /// The user picked the phone voice, here or for every book: it isn't standing
+  /// in for audio that isn't there.
+  bool _chosen;
+
+  /// The phone voice only reads for want of prepared audio.
+  bool get standsIn => _phone && !_chosen;
+
   /// The phone voice reads what comes next.
   bool get phone => _phone;
 
@@ -81,6 +90,7 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
   List<double?> _innerDurations = const [];
 
   final _parts = <String, SpokenPart>{};
+  String? _spokenBy; // the voice of [_parts]
   final _audio = <String, Uint8List>{}; // the last few, for stepping back
   static const _keepAudio = 4;
 
@@ -177,7 +187,7 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
   bool readsWithPhone(String chunkId) {
     final by = _byPhone[chunkId];
     if (by != null || _phone) return by ?? true;
-    if (voices.mode != PhoneVoiceMode.auto || online()) return false;
+    if (!_may || online()) return false;
     if (voices.voiceFor(language) == null) return false;
     final i = _chunks.indexWhere((c) => c.id == chunkId);
     return i >= 0 &&
@@ -187,7 +197,7 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
   /// [inner] has nothing to play for [chunkId]: lets the phone voice take
   /// over from there. False when it may not or can't ([problem]).
   Future<bool> takeOver(String chunkId) async {
-    if (_phone || voices.mode != PhoneVoiceMode.auto) return false;
+    if (_phone || !_may) return false;
     if (!await _canRead(chunkId)) return false;
     _phone = true;
     return true;
@@ -210,8 +220,17 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
   /// Reads with the phone voice from here on, or goes back to [inner].
   Future<void> usePhone(bool on) async {
     _phone = on;
+    _chosen = on;
     _byPhone.clear();
     cancel();
+    if (on) {
+      // Maybe in another of Android's voices than before.
+      await voices.load();
+      if (voices.voiceFor(language)?.id != _spokenBy) {
+        _parts.clear();
+        _audio.clear();
+      }
+    }
     if (!on) await _openInner();
   }
 
@@ -297,7 +316,7 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
 
   /// Speaks [chunkId] ahead of its turn, so a change of voice leaves no gap.
   Future<void> prefetch(String chunkId) async {
-    if (voices.mode != PhoneVoiceMode.auto || _parts.containsKey(chunkId)) {
+    if (!_may || _parts.containsKey(chunkId)) {
       return;
     }
     if (!await _canRead(chunkId)) return;
@@ -395,6 +414,11 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
     final total = at + pause.seconds;
     final wav = joinWav(sound);
     check();
+    if (_spokenBy != voice.id) {
+      _parts.clear(); // changed in Settings meanwhile
+      _audio.clear();
+      _spokenBy = voice.id;
+    }
     _parts[chunkId] = SpokenPart(total, words, starts, text.length);
     _audio[chunkId] = wav;
     if (_audio.length > _keepAudio) _audio.remove(_audio.keys.first);
@@ -455,7 +479,7 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
     if (!_phone) return inner.prioritize(chunkIds);
     // Asked for anyway when the phone voice only stands in, so the computer
     // can take over again; never in the way of reading.
-    if (voices.mode != PhoneVoiceMode.auto || !online()) return;
+    if (!standsIn || !online()) return;
     final ready = {
       for (var i = 0; i < _innerDurations.length; i++)
         if (_innerDurations[i] != null) _chunks[i].id,

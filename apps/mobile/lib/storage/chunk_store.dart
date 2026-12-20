@@ -305,6 +305,24 @@ class ChunkStore {
   final _holds = <String, int>{};
   final _free = <String, Completer<void>>{};
 
+  /// How much of the book is saved, in seconds of audio; null when nothing
+  /// is.
+  Future<({bool whole, double seconds})?> savedAmount(String docId) async {
+    final m = await manifest(docId);
+    if (m == null) return null;
+    final idx = await savedIndex(docId);
+    var whole = true, any = false, s = 0.0;
+    for (final c in m.playable) {
+      if (idx.ids.contains(c.id)) {
+        any = true;
+        s += m.durations[c.id] ?? idx.durations[c.id] ?? 0;
+      } else {
+        whole = false;
+      }
+    }
+    return any ? (whole: whole, seconds: s) : null;
+  }
+
   /// Keeps the saved audio of [docId] as it is while the player has the book
   /// open: [promote] waits, so a voice never changes under a playing book.
   /// Call the result to let go.

@@ -71,6 +71,16 @@ class PlayerStore {
     }),
   );
 
+  /// The audio of a streamed book was replaced by another voice, in which the
+  /// seconds saved mean something else: its place becomes the start of the
+  /// sentence.
+  Future<void> toSentenceStart(String exportId) async {
+    final p = position(exportId);
+    final sid = p?.sentenceId;
+    if (p == null || sid == null || p.offsetS == 0) return;
+    await savePosition(exportId, p.ms, p.updatedAt, sentenceId: sid);
+  }
+
   /// What was last opened for playback: `stream` (id = doc id) or
   /// `download` (id = export id). Null before anything was played.
   ({String kind, String id})? lastPlayed() {

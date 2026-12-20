@@ -133,6 +133,34 @@ class PhoneVoices extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  static const _booksKey = 'phone_voice.books';
+  static const _preparedKey = 'phone_voice.prepared_books';
+
+  /// What the user picked for this book in the player: the phone voice
+  /// (true), over audio that may be there, or prepared audio (false), over
+  /// [PhoneVoiceMode.always]. Null: nothing, [mode] decides.
+  bool? choiceFor(String docId) {
+    bool has(String key) =>
+        (_prefs.getStringList(key) ?? const []).contains(docId);
+    if (mode == PhoneVoiceMode.off) return null;
+    return has(_booksKey)
+        ? true
+        : has(_preparedKey)
+        ? false
+        : null;
+  }
+
+  Future<void> choose(String docId, {required bool phone}) async {
+    Future<void> put(String key, bool on) async {
+      final books = {...?_prefs.getStringList(key)};
+      if (on ? !books.add(docId) : !books.remove(docId)) return;
+      await _prefs.setStringList(key, books.toList());
+    }
+
+    await put(_booksKey, phone);
+    await put(_preparedKey, !phone && mode == PhoneVoiceMode.always);
+  }
+
   /// What keeps the phone from reading [language], once [load] ran.
   PhoneVoiceProblem? problemFor(String? language) => _found == null
       ? null

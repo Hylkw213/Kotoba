@@ -38,6 +38,7 @@ class PlayerController extends ChangeNotifier {
     this.onStartedPlaying,
     this.beforeFirstPlay,
     this.onClosed,
+    this.preparedVoice,
     this.autoRewindEnabled,
     this.skipBackSeconds,
     this.skipForwardSeconds,
@@ -77,6 +78,10 @@ class PlayerController extends ChangeNotifier {
 
   /// Called once the book is closed and its audio is no longer used.
   final void Function()? onClosed;
+
+  /// The voice of the prepared audio it plays (`engine/voice`); null when
+  /// not known.
+  final String? Function()? preparedVoice;
   bool _firstPlayDone = false;
 
   /// Whether to jump back a little when playback resumes (the global
@@ -251,7 +256,9 @@ class PlayerController extends ChangeNotifier {
         : idx!.entries[at.entry].sentenceId(at.sentence);
     return (
       sentenceId: sentence ?? hit.segment.sentenceId,
-      offsetS: _phoneBackend?.readsWithPhone(id) ?? false ? 0 : offsetS,
+      offsetS: _leavingVoice || (_phoneBackend?.readsWithPhone(id) ?? false)
+          ? 0
+          : offsetS,
     );
   }
 
@@ -273,6 +280,27 @@ class PlayerController extends ChangeNotifier {
     await backend.seek(Duration(milliseconds: positionMs));
     _reportNowPlaying();
     notifyListeners();
+  }
+
+  bool _leavingVoice = false;
+
+  /// The book is about to be opened again in another prepared voice, in which
+  /// this one's seconds mean nothing: the place saved is the sentence.
+  void leaveVoice() {
+    _leavingVoice = true;
+    if (positionMs > 0) _userMoved = true;
+  }
+
+  /// Goes on where [old], the same book in another voice, was: no
+  /// auto-rewind, and the same sleep timer.
+  void continueFrom(PlayerController old) {
+    _resume.moved();
+    final s = old.sleep;
+    if (s.mode == SleepMode.duration) {
+      _startSleep(s);
+    } else if (s.active) {
+      setSleepEndOfChapter();
+    }
   }
 
   /// The stream's lengths changed: the same book on a new timeline.

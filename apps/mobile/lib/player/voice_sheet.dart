@@ -1,0 +1,509 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../app.dart';
+import '../phone_speaker.dart';
+import '../screens/phone_voice_screen.dart';
+import '../state/chunk_downloader.dart';
+import '../state/phone_voices.dart';
+import '../state/voice_choices.dart';
+import '../widgets/phone_voice_tile.dart';
+import '../widgets/voice_tile.dart';
+import 'player_controller.dart';
+import 'player_entry.dart';
+import 'player_host.dart';
+import 'voice_sample_player.dart';
+
+/// The book's language, as far as the phone knows.
+String? bookLanguage(Deps deps, PlayerController c) =>
+    c.knownDoc?.language ??
+    deps.downloads.texts.doc(c.download.docId)?.language;
+
+/// "Voice" in the player. Made for a phone without its computer: what plays
+/// right now comes first, what the computer has to make is folded away and
+/// can be asked for ahead of time.
+Future<void> showVoiceSheet(BuildContext context, PlayerController c) {
+  final route = ModalRoute.of(context)!;
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (ctx) => SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
+        ),
+        child: VoiceSheet(
+          controller: c,
+          deps: Deps.of(context),
+          playerRoute: route,
+        ),
+      ),
+    ),
+  );
+}
+
+class VoiceSheet extends StatefulWidget {
+  const VoiceSheet({
+    super.key,
+    required this.controller,
+    required this.deps,
+    required this.playerRoute,
+  });
+  final PlayerController controller;
+  final Deps deps;
+
+  /// The player screen under the sheet, replaced when the book is reopened.
+  final Route<dynamic> playerRoute;
+
+  @override
+  State<VoiceSheet> createState() => _VoiceSheetState();
+}
+
+class _VoiceSheetState extends State<VoiceSheet> {
+  late final _samples = VoiceSamplePlayer(backend: phoneVoiceSampleBackend);
+  PlayerController get c => widget.controller;
+  Deps get deps => widget.deps;
+  PlayerHost get _host => deps.player!;
+  VoiceChoices get _choices => _host.voiceChoices!;
+  PhoneVoices? get _voices => _host.phoneVoices;
+  String get _docId => c.download.docId;
+  BookDownloader? get _book => deps.downloads.books[_docId];
+  late final String? _language = bookLanguage(deps, c);
+
+  ({String key, String amount})? _saved;
+  bool _savedRead = false;
+  bool _showAll = false;
+  bool _busy = false;
+
+  /// A few Android voices at first: some phones have dozens.
+  static const _few = 4;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_readSaved());
+    unawaited(_voices?.load());
+    unawaited(_choices.refresh());
+  }
+
+  @override
+  void dispose() {
+    _samples.dispose();
+    super.dispose();
+  }
+
+  Future<void> _readSaved() async {
+    final store = _host.chunkStore;
+    final m = await store?.manifest(_docId);
+    final amount = await store?.savedAmount(_docId);
+    if (!mounted) return;
+    setState(() {
+      _savedRead = true;
+      _saved = m == null || amount == null
+          ? null
+          : (
+              key: voiceKey(m.engineId, m.voiceId),
+              amount: amount.whole ? 'Whole book' : _hours(amount.seconds),
+            );
+    });
+  }
+
+  static String _hours(double seconds) {
+    final min = (seconds / 60).round();
+    if (min < 1) return 'Less than a minute';
+    final h = min ~/ 60, m = min % 60;
+    return [if (h > 0) '$h h', if (m > 0 || h == 0) '$m min'].join(' ');
+  }
+
+  // ---- choosing ------------------------------------------------------------
+
+  Future<void> _useSaved() async {
+    await _choices.cancel(_docId);
+    if (c.preparedVoice?.call() != _saved!.key) {
+      // It plays the voice that is still coming in: the computer has to go
+      // back to this one, else it would open in that again.
+      final at = _saved!.key.indexOf('/');
+      return _ask(
+        VoiceRequest(
+          docId: _docId,
+          engineId: _saved!.key.substring(0, at),
+          voiceId: _saved!.key.substring(at + 1),
+          name: _choices.nameOf(_saved!.key),
+        ),
+        reopen: true,
+      );
+    }
+    await _usePrepared();
+  }
+
+  Future<void> _usePrepared() async {
+    await _voices?.choose(_docId, phone: false);
+    if (c.phoneVoice.inUse) await c.switchVoice(phone: false);
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _useAndroid(AndroidVoice v) async {
+    final voices = _voices!;
+    final same = c.phoneVoice.inUse && voices.voiceFor(_language)?.id == v.id;
+    await voices.setVoice(_language, v.id);
+    await voices.choose(_docId, phone: true);
+    if (!same) await c.switchVoice(phone: true);
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _useComputer(ComputerVoice v) async {
+    if (v.key == c.preparedVoice?.call() && deps.app.isConnected) {
+      await _choices.cancel(_docId);
+      return _usePrepared();
+    }
+    await _ask(
+      VoiceRequest(
+        docId: _docId,
+        engineId: v.model.id,
+        voiceId: v.voice.id,
+        name: _choices.nameOf(v.key),
+      ),
+      // Audio on the phone plays on until the new voice is complete.
+      // Without any, the computer's is all there is.
+      reopen: _saved == null,
+    );
+  }
+
+  Future<void> _ask(VoiceRequest r, {required bool reopen}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final told = await _choices.request(r);
+    if (told && reopen) {
+      await _voices?.choose(_docId, phone: false);
+      if (!mounted) return;
+      final nav = Navigator.of(context);
+      nav.pop();
+      await reopenPlayer(nav, widget.playerRoute, _host, c);
+      return;
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  // ---- the list --------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([
+      _choices,
+      deps.app,
+      deps.downloads,
+      c,
+      ?_voices,
+    ]),
+    builder: (context, _) => ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.only(bottom: 16),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+          child: Text('Voice', style: Theme.of(context).textTheme.titleLarge),
+        ),
+        ..._news(),
+        _head('Ready on this phone'),
+        if (_savedRead) ..._ready(),
+        const SizedBox(height: 8),
+        _computer(),
+      ],
+    ),
+  );
+
+  Widget _head(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
+    child: Text(
+      text,
+      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+    ),
+  );
+
+  Widget _note(String text, {Key? key}) => Padding(
+    key: key,
+    padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+    child: Text(
+      text,
+      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+    ),
+  );
+
+  /// The voice on its way, when there is one.
+  List<Widget> _news() {
+    final r = _choices.requestFor(_docId);
+    if (r != null) {
+      return [
+        ListTile(
+          key: const Key('voice-request'),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+          leading: const Icon(Icons.schedule_rounded),
+          title: Text(r.name),
+          subtitle: const Text(
+            'Will be prepared when your computer is in reach',
+          ),
+          trailing: TextButton(
+            key: const Key('voice-request-cancel'),
+            onPressed: () => unawaited(_choices.cancel(_docId)),
+            child: const Text('Cancel'),
+          ),
+        ),
+      ];
+    }
+    final refused = _choices.refusedFor(_docId);
+    if (refused != null) {
+      return [
+        _note(
+          "Your computer can't read this book with $refused any more. "
+          'Choose another voice.',
+          key: const Key('voice-refused'),
+        ),
+      ];
+    }
+    final b = _book, next = b?.newVoice;
+    if (b == null || next == null || b.newVoiceReady) return const [];
+    final done = (b.progress.fraction * 100).floor();
+    return [
+      ListTile(
+        key: const Key('voice-coming'),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+        leading: const Icon(Icons.downloading_rounded),
+        title: Text(_choices.nameOf(next)),
+        subtitle: Text(
+          b.replacementFailed
+              ? "Your computer couldn't make some parts. The voice you have "
+                    'stays.'
+              : '$done% on this phone. The voice you have stays until it is '
+                    'complete.',
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _ready() {
+    final saved = _saved, b = _book;
+    final voices = _voices;
+    final playing = c.phoneVoice.inUse ? null : c.preparedVoice?.call();
+    return [
+      if (b != null && b.newVoiceReady)
+        _prepared(
+          b.newVoice!,
+          'Whole book',
+          selected: playing == b.newVoice,
+          onSelect: () async {
+            await _voices?.choose(_docId, phone: false);
+            if (!mounted) return;
+            final nav = Navigator.of(context);
+            nav.pop();
+            await reopenPlayer(nav, widget.playerRoute, _host, c);
+          },
+        ),
+      if (saved != null)
+        _prepared(
+          saved.key,
+          saved.amount,
+          selected: playing == saved.key,
+          onSelect: _useSaved,
+        ),
+      if (voices != null) ..._android(voices),
+    ];
+  }
+
+  Widget _prepared(
+    String key,
+    String amount, {
+    required bool selected,
+    required Future<void> Function() onSelect,
+  }) => VoiceTile(
+    key: Key('voice-saved-$key'),
+    id: 'voice-saved-$key',
+    name: _choices.nameOf(key),
+    subtitle: amount,
+    samples: _samples,
+    sampleKey: key,
+    sample: _choices.canSample(key) ? () => _choices.sample(key) : null,
+    selected: selected,
+    onSelect: _busy ? null : () => unawaited(onSelect()),
+  );
+
+  List<Widget> _android(PhoneVoices voices) {
+    if (voices.mode == PhoneVoiceMode.off) {
+      return [
+        ListTile(
+          key: const Key('voice-android-off'),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+          title: const Text('Phone voice'),
+          subtitle: const Text('Turned off in Settings'),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () => unawaited(
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => PhoneVoiceScreen(
+                  voices: voices,
+                  texts: deps.downloads.texts,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ];
+    }
+    if (voices.found == null) return const [];
+    final problem = voices.problemFor(_language);
+    if (problem != null) {
+      return [
+        _note(problem.message(_language), key: const Key('voice-android-none')),
+        PhoneVoiceSettingsTile(voices: voices),
+      ];
+    }
+    if (c.readAlong?.index == null && !deps.app.isConnected) {
+      return [
+        _note(
+          "The phone's own voice needs the text of this book. It is saved "
+          'the next time your computer is in reach.',
+          key: const Key('voice-no-text'),
+        ),
+      ];
+    }
+    final all = _choices.favouritesFirst(
+      voices.voicesFor(_language),
+      (v) => androidVoiceKey(v.id),
+    );
+    final now = voices.voiceFor(_language);
+    final shown = _showAll || all.length <= _few + 1
+        ? all
+        : [
+            ...all.take(_few),
+            if (now != null && !all.take(_few).contains(now)) now,
+          ];
+    return [
+      for (final v in shown)
+        PhoneVoiceTile(
+          voice: v,
+          voices: voices,
+          samples: _samples,
+          name: _androidName(voices, v),
+          subtitle: v.label,
+          selected: c.phoneVoice.inUse && v.id == now?.id,
+          onSelect: () => unawaited(_useAndroid(v)),
+          favourite: _choices.isFavourite(androidVoiceKey(v.id)),
+          onFavourite: () =>
+              unawaited(_choices.toggleFavourite(androidVoiceKey(v.id))),
+        ),
+      if (shown.length < all.length)
+        ListTile(
+          key: const Key('voice-android-all'),
+          contentPadding: const EdgeInsets.only(left: 76, right: 24),
+          title: Text('Show all ${all.length} phone voices'),
+          onTap: () => setState(() => _showAll = true),
+        ),
+    ];
+  }
+
+  /// "Phone voice 2", numbered in the order Android gives them.
+  String _androidName(PhoneVoices voices, AndroidVoice v) {
+    final all = voices.voicesFor(_language);
+    return all.length < 2 ? 'Phone voice' : 'Phone voice ${all.indexOf(v) + 1}';
+  }
+
+  Widget _computer() {
+    final connected = deps.app.isConnected;
+    final playing = c.phoneVoice.inUse ? null : c.preparedVoice?.call();
+    final coming = _book?.newVoice;
+    final all = _choices.favouritesFirst(
+      _choices
+          .voicesFor(_language)
+          // Listed above, unless the computer has moved on from it.
+          .where(
+            (v) => v.key != coming && (v.key != _saved?.key || coming != null),
+          ),
+      (v) => v.key,
+    );
+    final models = {for (final v in all) v.model.id};
+    return ExpansionTile(
+      key: const Key('voice-computer'),
+      tilePadding: const EdgeInsets.symmetric(horizontal: 24),
+      shape: const Border(),
+      title: const Text('Needs your computer'),
+      subtitle: Text(
+        all.isEmpty
+            ? 'No voices known yet'
+            : connected
+            ? 'Your computer prepares the book in the voice you choose'
+            : 'Choose one now, to be prepared when your computer is in reach',
+      ),
+      children: [
+        if (all.isEmpty)
+          _note(
+            connected
+                ? 'Turn on a voice in Kotoba on your computer.'
+                : 'The voices show up here after connecting to your computer.',
+          ),
+        for (final v in all)
+          VoiceTile(
+            key: Key('voice-${v.key}'),
+            id: 'voice-${v.key}',
+            name: _choices.nameOf(v.key),
+            subtitle: models.length > 1
+                ? v.model.displayName
+                : v.voice.description,
+            samples: _samples,
+            sampleKey: v.key,
+            sample: _choices.canSample(v.key)
+                ? () => _choices.sample(v.key)
+                : null,
+            selected:
+                v.key == _choices.requestFor(_docId)?.key ||
+                _saved == null && v.key == playing,
+            onSelect: _busy ? null : () => unawaited(_useComputer(v)),
+            favourite: _choices.isFavourite(v.key),
+            onFavourite: () => unawaited(_choices.toggleFavourite(v.key)),
+          ),
+      ],
+    );
+  }
+}
+
+/// Who reads the book, at the top of the player; opens the [VoiceSheet].
+class VoiceButton extends StatelessWidget {
+  const VoiceButton({super.key, required this.controller});
+  final PlayerController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final deps = Deps.maybeOf(context);
+    final choices = deps?.player?.voiceChoices;
+    final key = c.preparedVoice?.call();
+    final label = c.phoneVoice.inUse
+        ? 'Phone voice'
+        : key == null
+        ? 'Voice'
+        : choices?.nameOf(key) ?? 'Voice';
+    if (choices == null && !c.phoneVoice.inUse) return const SizedBox.shrink();
+    return TextButton(
+      key: const Key('voice'),
+      onPressed: choices == null
+          ? null
+          : () => unawaited(showVoiceSheet(context, c)),
+      child: Semantics(
+        label: 'Voice: $label',
+        excludeSemantics: true,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.record_voice_over_outlined, size: 18),
+            const SizedBox(width: 8),
+            Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
+          ],
+        ),
+      ),
+    );
+  }
+}

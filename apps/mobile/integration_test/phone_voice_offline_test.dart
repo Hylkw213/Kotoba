@@ -21,6 +21,7 @@ import 'package:kotoba_companion/protocol/book_text.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/text_models.dart';
 import 'package:kotoba_companion/storage/stores.dart';
+import 'package:kotoba_companion/widgets/phone_voice_tile.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -143,7 +144,7 @@ void main() {
       'sound at ${sw.elapsedMilliseconds} ms',
     );
     expect(c.phoneVoice.inUse, isTrue);
-    await until('label', () => key('phone-voice-label').evaluate().isNotEmpty);
+    await until('label', () => find.text('Phone voice').evaluate().isNotEmpty);
     // The skipped part is not read.
     expect(c.map!.segments.first.chunkId, 'chunk-1');
     await until(
@@ -172,6 +173,30 @@ void main() {
     await Future<void>.delayed(const Duration(seconds: 1));
     expect(c.positionMs, paused);
     await c.play();
+
+    // Another of Android's voices, from the player's list.
+    await t.tap(key('voice'));
+    await until(
+      'voice list',
+      () => find.text('Ready on this phone').evaluate().isNotEmpty,
+    );
+    await t.pump(const Duration(seconds: 1));
+    say('SHEET');
+    await Future<void>.delayed(const Duration(seconds: 2));
+    final other = find.byWidgetPredicate(
+      (w) => w is PhoneVoiceTile && !w.selected,
+    );
+    final part = c.map!.locate(c.positionMs)!.segment.chunkId;
+    final oldMap = c.map;
+    await t.tap(other.first);
+    await until('list closed', () => key('voice-computer').evaluate().isEmpty);
+    // The new voice has other lengths, so every position is another one.
+    await until('new timeline', () => !identical(c.map, oldMap));
+    await t.pump(const Duration(seconds: 1));
+    final at = c.positionMs;
+    await until('other voice', () => c.playing && c.positionMs > at + 300);
+    expect(c.map!.locate(c.positionMs)!.segment.chunkId, part);
+    expect(c.phoneVoice.inUse, isTrue);
 
     if (minutes > 0) {
       say('LONG');

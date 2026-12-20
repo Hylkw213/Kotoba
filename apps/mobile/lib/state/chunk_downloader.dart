@@ -65,6 +65,7 @@ class BookDownloader extends ChangeNotifier {
     this.reached = false,
     this.onRequest,
     this.onStale,
+    this.onNewVoice,
     this.staleAfter = const Duration(hours: 24),
     this.poll = const Duration(seconds: 4),
     this.pollMax = const Duration(seconds: 60),
@@ -247,6 +248,27 @@ class BookDownloader extends ChangeNotifier {
   /// stays.
   bool get replacementFailed => replacing && _replacementFailed;
   bool _replacementFailed = false;
+
+  /// The new voice is complete, and waits for the player to let go of the
+  /// old one (see [takeNewVoice]).
+  bool get newVoiceReady => _staged && isComplete;
+
+  /// The voice coming in (or ready) beside the saved one: `engine/voice`.
+  String? get newVoice {
+    final d = _staged ? _manifest?.toDoc() ?? _lastDoc : null;
+    return d == null ? null : '${d.engineId}/${d.voiceId}';
+  }
+
+  /// Puts a new voice that is ready in the place of the old one, once the
+  /// player has closed the book.
+  void takeNewVoice() {
+    if (_stopped || !newVoiceReady) return;
+    _promote();
+    _notify();
+  }
+
+  /// Called when a new voice took the place of the saved one.
+  final void Function()? onNewVoice;
 
   /// Whether some of the book plays without the computer.
   bool get hasPlayable => _kept != null || progress.saved > 0;
@@ -718,6 +740,7 @@ class BookDownloader extends ChangeNotifier {
         _staged = false;
         _ownText = false;
         _kept = null;
+        onNewVoice?.call();
         return;
       }
     } catch (_) {
