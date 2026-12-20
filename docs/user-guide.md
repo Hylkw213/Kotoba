@@ -29,8 +29,12 @@ text of a Project Gutenberg file counts as front matter.
 **Markdown** (`.md`, `.markdown`): headings become chapters and a link is read as
 its text. Code blocks are shown, but not read. Pictures are left out.
 
-The phone app can't send Word, text and Markdown files yet; add those on the
-computer.
+From the phone you can send all of these too: with **Send a book** in its
+Library, by sharing a file to Kotoba, or with **Open with > Kotoba** in a file
+manager or browser. The phone keeps a copy and sends it when your computer is
+in reach; until then it is listed at the top of the phone's Library. Word, text
+and Markdown need a newer Kotoba than 0.2.0 on the computer; with an older one
+they wait until you update it.
 
 ### Library folder
 

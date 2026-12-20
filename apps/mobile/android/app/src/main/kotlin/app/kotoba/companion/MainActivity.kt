@@ -26,13 +26,12 @@ import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.lang.ref.WeakReference
 import kotlin.concurrent.thread
 
 class MainActivity : AudioServiceActivity() {
     private var notifyId = 1000
     private var shareChannel: MethodChannel? = null
-    private var dartReady = false
-    private val pending = mutableListOf<Map<String, String?>>()
     private val main = Handler(Looper.getMainLooper())
     private var networkChannel: MethodChannel? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
@@ -179,6 +178,10 @@ class MainActivity : AudioServiceActivity() {
             }
         // Share target: Dart calls "ready" once its handler is installed and
         // gets everything received so far; later shares arrive as "onShared".
+        if (readyEngine?.get() !== flutterEngine) {
+            readyEngine = WeakReference(flutterEngine)
+            dartReady = false
+        }
         shareChannel = MethodChannel(messenger, "app.kotoba.companion/share").also { ch ->
             ch.setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -197,7 +200,10 @@ class MainActivity : AudioServiceActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         matchWindowToTheme()
-        if (savedInstanceState == null) handleShare(intent)
+        // Not when Android brings the app back from Recents: that repeats the
+        // intent it was first started with.
+        val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromRecents) handleFiles(intent)
     }
 
     // Android 12+ remembers the app's own light or dark mode, also for the
@@ -228,14 +234,15 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleShare(intent)
+        handleFiles(intent)
     }
 
     @Suppress("DEPRECATION")
-    private fun handleShare(intent: Intent?) {
+    private fun handleFiles(intent: Intent?) {
         if (intent == null) return
         val uris = ArrayList<Uri>()
         when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data?.let { uris.add(it) }
             Intent.ACTION_SEND -> intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.add(it) }
             Intent.ACTION_SEND_MULTIPLE ->
                 intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
@@ -243,7 +250,7 @@ class MainActivity : AudioServiceActivity() {
         }
         val mime = intent.type
         setIntent(Intent()) // do not re-handle on recreation
-        if (uris.isEmpty()) return
+        if (uris.isEmpty()) return deliver(listOf(mapOf("error" to "text")))
         // Copy off the main thread (books can be large); content URI grants
         // are only guaranteed while the activity lives.
         thread {
@@ -251,7 +258,10 @@ class MainActivity : AudioServiceActivity() {
             for (u in uris) {
                 try {
                     out.add(copyToCache(u, mime))
+                } catch (_: TooLarge) {
+                    out.add(mapOf("error" to "size", "name" to nameOf(u)))
                 } catch (_: Exception) {
+                    out.add(mapOf("error" to "unreadable", "name" to nameOf(u)))
                 }
             }
             main.post { deliver(out) }
@@ -260,18 +270,27 @@ class MainActivity : AudioServiceActivity() {
 
     private fun deliver(files: List<Map<String, String?>>) {
         if (files.isEmpty()) return
-        if (dartReady) shareChannel?.invokeMethod("onShared", files) else pending.addAll(files)
+        val ch = shareChannel
+        if (dartReady && ch != null) ch.invokeMethod("onShared", files) else pending.addAll(files)
     }
+
+    private fun nameOf(uri: Uri): String? {
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0)?.let { name -> return name }
+            }
+        } catch (_: Exception) {
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')
+    }
+
+    private class TooLarge : java.io.IOException()
 
     private fun copyToCache(uri: Uri, mime: String?): Map<String, String?> {
         // Only content:// URIs: file:// (or anything else) could point at the
         // app's own private files.
         if (uri.scheme != "content") throw SecurityException("unsupported uri scheme")
-        var name: String? = null
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) name = it.getString(0)
-        }
-        val fname = (name ?: uri.lastPathSegment ?: "shared").replace('/', '_')
+        val fname = (nameOf(uri) ?: "shared").replace('/', '_')
         val dir = File(cacheDir, "shared").apply { mkdirs() }
         val dest = File(dir, "${System.nanoTime()}-$fname")
         try {
@@ -283,7 +302,7 @@ class MainActivity : AudioServiceActivity() {
                         val n = ins.read(buf)
                         if (n < 0) break
                         total += n
-                        if (total > MAX_SHARE_BYTES) throw java.io.IOException("shared file too large")
+                        if (total > MAX_SHARE_BYTES) throw TooLarge()
                         out.write(buf, 0, n)
                     }
                 }
@@ -297,6 +316,13 @@ class MainActivity : AudioServiceActivity() {
 
     companion object {
         private const val MAX_SHARE_BYTES = 1L shl 30 // 1 GiB
+
+        // Per process, like the Dart side: the Flutter engine outlives this
+        // activity (audio_service keeps it), and Dart says "ready" only once.
+        // Main thread only.
+        private var dartReady = false
+        private var readyEngine: WeakReference<FlutterEngine>? = null
+        private val pending = mutableListOf<Map<String, String?>>()
     }
 
     // Shows Android's "allow this app to run in the background" dialog; if

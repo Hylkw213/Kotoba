@@ -5,8 +5,8 @@ desktop app once, by QR code, and afterwards reconnects on its own over your
 Wi-Fi. With it you can:
 
 - browse your library, start an M4B/MP3 export and download it to the phone;
-- send PDFs, EPUBs and MOBIs from the phone into the library (share sheet or file
-  picker);
+- send books from the phone into the library: PDF, EPUB, MOBI, Word, text and
+  Markdown files ("Open with", share sheet or file picker);
 - listen offline: chapters, skip, speed, sleep timer, bookmarks,
   read-along, lock-screen and Bluetooth controls, and the Library as last
   seen, with your position and settings synced back to the desktop;

@@ -8,6 +8,7 @@ import '../state/phone_voices.dart';
 import '../protocol/friendly_error.dart';
 import '../protocol/models.dart';
 import '../state/app_state.dart';
+import '../state/share_receiver.dart';
 import '../state/upload_manager.dart';
 import '../storage/stores.dart';
 import '../logic/history.dart';
@@ -667,18 +668,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final res = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: const ['pdf', 'epub', 'mobi'],
+      allowedExtensions: bookExtensions,
     );
-    var n = 0;
+    final added = <String>[], problems = <String>[];
     for (final f in res) {
-      if (f.path != null && await uploads.enqueue(f.path!, name: f.name)) n++;
+      if (f.path == null) continue;
+      final problem = await uploads.enqueue(f.path!, name: f.name);
+      problem == null ? added.add(f.name) : problems.add(problem);
     }
     messenger.showSnackBar(
       SnackBar(
         content: Text(
-          n == 0
-              ? 'No book selected'
-              : 'Sending $n book${n == 1 ? '' : 's'} to your computer',
+          describeAdded(uploads, added, problems) ?? 'No book selected',
         ),
       ),
     );
@@ -1237,8 +1238,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         title: 'No books yet',
                         message:
                             'Books you add to Kotoba on your computer show up '
-                            'here. You can also send a PDF, EPUB or MOBI from this '
-                            'phone.',
+                            'here. You can also send a book or document from '
+                            'this phone.',
                         actionLabel: 'Send a book',
                         onAction: _pick,
                       ),
@@ -1496,6 +1497,10 @@ class _UploadsCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: switch (i.status) {
+                  UploadStatus.queued when uploads.isHeld(i) => const Text(
+                    'Waiting: Kotoba on your computer is too old for this '
+                    'kind of file. Update it there, and it is sent.',
+                  ),
                   UploadStatus.queued => Text(i.error ?? 'Waiting to send'),
                   UploadStatus.uploading => LinearProgressIndicator(
                     value: i.progress,

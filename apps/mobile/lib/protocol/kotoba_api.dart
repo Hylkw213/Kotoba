@@ -1003,9 +1003,13 @@ class KotobaApi {
   }
 
   /// Streams [file] to `POST /api/docs` as multipart/form-data (field `file`).
+  /// [reuse]: if the desktop has this very file already, it answers with that
+  /// book instead of adding a copy (desktops up to 0.2.0 ignore it).
   Future<DocSummary> uploadDocument(
     File file, {
     String? filename,
+    String? mime,
+    bool reuse = false,
     ProgressCallback? onProgress,
     CancelToken? cancel,
     Duration stall = kStallTimeout,
@@ -1014,24 +1018,21 @@ class KotobaApi {
     final name = sanitizeMultipartFilename(
       filename ?? file.uri.pathSegments.last,
     );
-    final lower = name.toLowerCase();
-    final mime = lower.endsWith('.epub')
-        ? 'application/epub+zip'
-        : lower.endsWith('.mobi')
-        ? 'application/x-mobipocket-ebook'
-        : 'application/pdf';
     final boundary =
         '----kotoba${Random.secure().nextInt(1 << 32).toRadixString(16)}'
         '${DateTime.now().microsecondsSinceEpoch}';
     final head = utf8.encode(
       '--$boundary\r\n'
       'Content-Disposition: form-data; name="file"; filename="$name"\r\n'
-      'Content-Type: $mime\r\n\r\n',
+      'Content-Type: ${mime ?? 'application/octet-stream'}\r\n\r\n',
     );
     final tail = utf8.encode('\r\n--$boundary--\r\n');
     final size = await file.length();
 
-    final req = await _http.openUrl('POST', _uri('/api/docs'));
+    final req = await _http.openUrl(
+      'POST',
+      _uri('/api/docs', reuse ? {'reuse': 'true'} : null),
+    );
     final off = cancel?.listen(() => req.abort(TransferCancelled()));
     try {
       if (credentials != null) {

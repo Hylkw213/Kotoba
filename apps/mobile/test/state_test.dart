@@ -19,6 +19,7 @@ class UploadFakeApi extends KotobaApi {
   List<DocSummary> docs;
   Future<void> Function(String name)? onUpload;
   final uploaded = <String>[];
+  final sentAs = <(String?, bool)>[];
   int listCalls = 0;
 
   @override
@@ -31,12 +32,15 @@ class UploadFakeApi extends KotobaApi {
   Future<DocSummary> uploadDocument(
     File file, {
     String? filename,
+    String? mime,
+    bool reuse = false,
     ProgressCallback? onProgress,
     CancelToken? cancel,
     Duration stall = kStallTimeout,
     Duration responseTimeout = const Duration(seconds: 60),
   }) async {
     uploaded.add(filename ?? '');
+    sentAs.add((mime, reuse));
     await onUpload?.call(filename ?? '');
     return const DocSummary(
       id: 'n',
@@ -161,7 +165,11 @@ void main() {
     expect(hasBookMagic(mobi.sublist(0, 64), BookFormat.mobi), isFalse);
     expect(bookFormat('Book.MOBI'), BookFormat.mobi);
     expect(bookFormat('Book', 'application/epub+zip'), BookFormat.epub);
-    expect(bookFormat('notes.txt'), isNull);
+    expect(bookFormat('notes.txt'), BookFormat.txt);
+    expect(bookFormat('README.markdown'), BookFormat.md);
+    expect(bookFormat('README', 'text/x-markdown'), BookFormat.md);
+    expect(bookFormat('old.doc', 'application/msword'), isNull);
+    expect(bookFormat('photo.jpg', 'image/jpeg'), isNull);
   });
 
   group('uploads', () {
@@ -173,8 +181,8 @@ void main() {
           ..writeAsBytesSync('not a pdf'.codeUnits);
         final good = File('${tmp.path}/ok.pdf')
           ..writeAsBytesSync('%PDF-1.4 hi'.codeUnits);
-        expect(await um.enqueue(bad.path), isFalse);
-        expect(await um.enqueue(good.path), isTrue);
+        expect(await um.enqueue(bad.path), contains('damaged'));
+        expect(await um.enqueue(good.path), isNull);
         expect(q.items, hasLength(1));
       },
     );

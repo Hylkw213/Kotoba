@@ -5,6 +5,14 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Phone: open a book with Kotoba**: Kotoba is in the "Open with" list of file
+  managers, browsers and other apps. The file is kept on the phone and goes to
+  your computer when it's in reach, also if that is days later. A file the
+  computer already has isn't added twice, and a message says what happened, or
+  why a file can't be read. (#101)
+- **Phone: send Word, text and Markdown files** too, the same types as the
+  desktop. If Kotoba on your computer is too old for them they wait on the phone
+  until you update it. (#101)
 - **Phone: hear about a new version**: Settings > Updates has a **Check now**
   button and, off by default, **Check once a week**. A new version shows a link
   to its download page; a dot on Settings tells you the weekly check found one.
