@@ -60,9 +60,9 @@ describe("BackupSetting", () => {
     window.localStorage.setItem("player.volume", "0.4");
     window.localStorage.setItem("panels.sidebarWidth", "300");
     await show();
-    expect(container.textContent).toContain("3 books, at most 20 MB");
+    expect(container.textContent).toContain("3 books, about 20 MB");
     await act(async () => container.querySelector<HTMLInputElement>("#settings-backup-audio")!.click());
-    expect(container.textContent).toContain("3 books, at most 2.0 GB");
+    expect(container.textContent).toContain("3 books, about 2.0 GB");
 
     status({ kind: "backup", state: "running", done_bytes: 5e8, total_bytes: 2e9 });
     await click("Back up…");

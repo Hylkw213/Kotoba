@@ -358,11 +358,15 @@ already has its own speed control. Exports are written to
 In the desktop app, **Settings > Backup** saves your library in one file and
 brings it back.
 
-**Back up…** asks where to save the file. In it are your books with their
-text and covers, reading positions, finished books, bookmarks, collections,
-listening stats and settings. Two things are optional:
+**Back up…** asks where to save the file. In it are your original book files,
+reading positions, finished books, bookmarks, collections,
+listening stats and settings. Text, covers and pictures are left out to keep
+the file small: after a restore Kotoba reads them from your books again, which
+can take a while for a big library. A book you open goes first. Two things are
+optional:
 
-- **Prepared audio** (and finished exports) can be large. Without it, books are
+- **Prepared audio** (and finished exports) can be large. Books that have it also
+  bring their text, so they play right after a restore. Without it, books are
   prepared again after a restore; those you had prepared in full go back in
   the queue by themselves.
 - **The files in your library folder.** Kotoba keeps its own copy of every

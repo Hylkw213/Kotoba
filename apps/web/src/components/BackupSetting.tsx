@@ -199,10 +199,10 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
       <SettingsGroup title="Back up">
         <SettingItem
           label="Back up your library"
-          description="One file with your books, reading positions, bookmarks, collections, listening stats and settings. Paired phones are not in it."
+          description="One file with your books, reading positions, bookmarks, collections, listening stats and settings. After a restore, Kotoba reads the books again, which can take a while. Paired phones are not in it."
           status={
             size != null && estimate
-              ? { id: "settings-backup-size", text: `${books(estimate.books)}, at most ${formatBytes(size)}` }
+              ? { id: "settings-backup-size", text: `${books(estimate.books)}, about ${formatBytes(size)}` }
               : undefined
           }
         >

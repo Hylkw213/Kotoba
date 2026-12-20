@@ -17,10 +17,15 @@ is slow with hundreds of thousands of small audio files.
 ## Decision
 
 - **One ZIP file**, written by the api: a manifest, a snapshot of the database
-  made with SQLite's backup API, and every document's files. Prepared audio
-  and the files in the library folder are optional. The text goes along
-  instead of being extracted again, because saved positions refer to its
-  sentence ids.
+  made with SQLite's backup API, and every document's original file. Prepared
+  audio and the files in the library folder are optional.
+- **What Kotoba can make again stays out**: text, chunks, covers, pictures and
+  logs were more than half of a real 1.3 GB library. A restored book without
+  text goes through the normal extraction at the next start. Its sentence ids
+  can differ if the text reader changed, so bookmarks are found by their quote,
+  as after any re-extraction, and the sentence at the reading position goes
+  along in a small `position.json`. Books with prepared audio in the backup do
+  bring their text, because the audio belongs to it.
 - **Files are checked against the snapshot.** Their times are listed before
   the snapshot and compared when they are copied. If a book's text was
   replaced in between, the backup starts over.
@@ -41,6 +46,8 @@ is slow with hundreds of thousands of small audio files.
 ## Consequences
 
 - A restore needs room for both libraries for a moment.
+- After a restore, books have to be read again before they open. That takes
+  seconds to minutes per book; an opened book goes first.
 - A restore replaces everything; it can't merge.
 - Books that were prepared in full, restored from a backup without audio, go
   back in the preparation queue.
