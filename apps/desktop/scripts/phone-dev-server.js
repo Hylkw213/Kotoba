@@ -2,10 +2,12 @@
 // Runs the phone companion service (it dials OUT to the phone; no listener)
 // without Electron, for end-to-end testing of the phone app against a real api:
 //
-//   node scripts/phone-dev-server.js --api-socket <path> [--api-token <t>] --data-dir <dir> [--extra-hosts 127.0.0.1,...]
+//   node scripts/phone-dev-server.js --api-socket <path> [--api-token <t>] --data-dir <dir> [--extra-hosts 127.0.0.1,...] [--app-version 9.9.9]
 //
 // --extra-hosts adds hosts to the dialer's sweep (e.g. 127.0.0.1 for the
 // phone app running as a Linux Flutter app, `scripts/mobile-linux.sh`).
+//
+// --app-version is the version it tells the phone (default: this checkout's).
 //
 // Prints one JSON line on stdout, {"uri": "kotoba-pair:?v=2&..."}, then logs
 // status events to stderr; SIGINT/SIGTERM stops it.
@@ -28,7 +30,7 @@ async function main() {
     console.error("usage: phone-dev-server.js --api-socket <path> [--api-token <t>] --data-dir <dir> [--extra-hosts h1,h2]");
     process.exit(2);
   }
-  const phone = new PhoneService({ userDataDir: args["data-dir"], apiSocket: args["api-socket"], apiToken: args["api-token"], extraHosts: (args["extra-hosts"] || "").split(",").filter(Boolean), samplesDirs: [path.join(__dirname, "..", "..", "web", "public", "voice-samples")] });
+  const phone = new PhoneService({ userDataDir: args["data-dir"], apiSocket: args["api-socket"], apiToken: args["api-token"], extraHosts: (args["extra-hosts"] || "").split(",").filter(Boolean), appVersion: args["app-version"] ?? require("../package.json").version, samplesDirs: [path.join(__dirname, "..", "..", "web", "public", "voice-samples")] });
   phone.on("status", (evt) => console.error(`[phone] ${JSON.stringify(evt)}`));
   const { uri } = await phone.createPairing();
   console.log(JSON.stringify({ uri }));

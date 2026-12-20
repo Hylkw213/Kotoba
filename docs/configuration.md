@@ -193,6 +193,12 @@ or your books; GitHub does see your IP address. Nothing is downloaded or
 installed. See
 [ADR 39](architecture/decisions/0039-opt-in-update-check.md).
 
+The phone app talks to your own computer only, with one exception: the same
+check, under **Settings > Updates** on the phone, with the same rules (the
+button, or **Check once a week**, off by default). The note there about the
+phone and the computer having different versions needs no internet: the
+computer tells the phone its version when they connect.
+
 ## Disk usage
 
 - Desktop app runtime: about 0.6 GB (CPU) or about 8 GB (AMD GPU, after

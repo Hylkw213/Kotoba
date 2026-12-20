@@ -109,6 +109,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool get isPaired => desktop != null && credentials != null;
   bool get isConnected => status == ConnStatus.connected && api != null;
 
+  /// The desktop's version of Kotoba when it was last in reach: null = not
+  /// known yet, '' = it doesn't say (0.2.0 or older).
+  String? get desktopVersion => desktopStore.desktopVersion;
+
+  void _noteDesktopVersion(String v) {
+    if (v == desktopVersion) return;
+    unawaited(desktopStore.saveDesktopVersion(v));
+    notifyListeners();
+  }
+
   // ---- the desktop's global settings, cached on the phone -------------
   //
   // Auto-rewind, the skip intervals and "start at the first chapter" are the
@@ -387,7 +397,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     _livenessInFlight = true;
     try {
-      await a.hello(timeout: livenessTimeout);
+      final h = await a.hello(timeout: livenessTimeout);
+      // The desktop may have been updated and restarted between two checks.
+      if (identical(api, a)) _noteDesktopVersion(h.appVersion);
     } on ApiException catch (e) {
       if (identical(api, a)) noteTransportError(e);
     } catch (e) {
@@ -562,6 +574,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       }
       p.noteHello();
       _lostTimer?.cancel();
+      _noteDesktopVersion(h.appVersion);
       if (status != ConnStatus.connected) {
         listenError = null;
         status = ConnStatus.connected;
@@ -664,6 +677,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       credentials = cred;
       desktop = DesktopRecord(id: r.desktopId, name: r.desktopName, fp: uri.fp);
       await desktopStore.save(desktop!);
+      await desktopStore.saveDesktopVersion(r.appVersion);
       // Adopt the pairing pool: its sockets are already open.
       pool = p;
       // The pairing client kept its socket for keep-alive; let it go, or

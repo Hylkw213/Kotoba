@@ -25,6 +25,15 @@ Future<void> keepScreenOn(bool on) async {
   }
 }
 
+/// Opens [url] in the browser; false when that didn't work.
+Future<bool> openInBrowser(String url) async {
+  try {
+    return await _channel.invokeMethod<bool>('openUrl', {'url': url}) ?? false;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Tells Android the app's own light or dark mode ('system', 'light' or
 /// 'dark'), so the window it shows while the app starts matches too.
 Future<void> setAppNightMode(String mode) async {

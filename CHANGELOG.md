@@ -5,6 +5,12 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Phone: hear about a new version**: Settings > Updates has a **Check now**
+  button and, off by default, **Check once a week**. A new version shows a link
+  to its download page; a dot on Settings tells you the weekly check found one.
+  Only GitHub is asked, and nothing about you or your books is sent. Settings
+  also says so when the phone and the computer have different versions, and
+  which of the two is older; that needs no internet. (#102)
 - **Make a voice by describing it** (VoxCPM2): choose **Describe a voice** in the
   Voice panel and say what it should sound like, such as "an older man, gravelly
   and slow, slightly amused". Every try is a different voice; save the one you

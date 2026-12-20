@@ -472,6 +472,11 @@ revoke them. Traffic goes over HTTPS with a pinned self-signed certificate
 whose fingerprint travels in the QR code; the desktop app connects out to
 the phone, so it opens no listening port itself.
 
+Use the same version of Kotoba on both: the phone's Settings says so when they
+differ, and which of the two is older. **Settings > Updates** on the phone
+checks GitHub for a new version when you press the button, or once a week if
+you turn that on.
+
 Books downloaded to the phone play without the computer: chapters, skip,
 speed, sleep timer, bookmarks, read-along text and the listening settings all
 work offline. Offline the Library shows only the books on the phone (fully

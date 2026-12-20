@@ -10,7 +10,10 @@ import '../state/listening_repository.dart';
 import '../state/reading_settings.dart';
 import '../app_info.dart';
 import '../widgets/connection_banner.dart';
+import '../logic/app_version.dart';
 import '../logic/download_text.dart';
+import '../platform.dart';
+import '../state/update_checker.dart';
 import '../state/app_state.dart';
 import '../state/download_manager.dart';
 import 'pair_screen.dart';
@@ -96,6 +99,16 @@ class SettingsScreen extends StatelessWidget {
                     title: const Text('Paired computer'),
                     subtitle: Text(d?.name ?? 'None'),
                   ),
+                  if (versionNote(
+                        phone: appVersion,
+                        desktop: app.desktopVersion,
+                      )
+                      case final note?)
+                    ListTile(
+                      key: const Key('version-note'),
+                      title: Text(note.title),
+                      subtitle: Text(note.text),
+                    ),
                   ListTile(
                     title: const Text('Status'),
                     subtitle: Text(switch (app.status) {
@@ -191,6 +204,10 @@ class SettingsScreen extends StatelessWidget {
                   ),
                 ],
               ),
+              if (deps.updates != null) ...[
+                const _Section('Updates'),
+                _Group(children: [UpdatesTiles(updates: deps.updates!)]),
+              ],
               const _Section('About'),
               _Group(
                 children: [
@@ -253,6 +270,100 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
     if (ok == true) await app.forget();
+  }
+}
+
+/// "Check for updates" and "Check once a week", worded as on the desktop
+/// (UpdatesSetting.tsx). Only these two use the internet.
+class UpdatesTiles extends StatefulWidget {
+  const UpdatesTiles({super.key, required this.updates, this.open});
+  final UpdateChecker updates;
+
+  /// Test seam; defaults to [openInBrowser].
+  final Future<bool> Function(String url)? open;
+
+  @override
+  State<UpdatesTiles> createState() => _UpdatesTilesState();
+}
+
+class _UpdatesTilesState extends State<UpdatesTiles> {
+  String? _error;
+
+  Future<void> _check() async {
+    setState(() => _error = null);
+    try {
+      await widget.updates.check();
+    } on UpdateCheckFailed catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  Future<void> _open(String url) async {
+    if (await (widget.open ?? openInBrowser)(url) || !mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text("Couldn't open the browser. Go to $url")),
+    );
+  }
+
+  String _status(BuildContext context) {
+    final u = widget.updates;
+    final have = 'You have Kotoba ${u.currentVersion}.';
+    final at = u.checkedAt;
+    if (at == null || u.available != null) return have;
+    final day = MaterialLocalizations.of(context).formatShortDate(at);
+    return '$have No newer version on $day.';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final u = widget.updates;
+    return ListenableBuilder(
+      listenable: u,
+      builder: (context, _) {
+        final available = u.available;
+        return Column(
+          children: [
+            if (available != null)
+              ListTile(
+                key: const Key('update-available'),
+                title: Text('Kotoba $available is available'),
+                subtitle: const Text(
+                  'Download it from GitHub and install it over this one. '
+                  'Update Kotoba on your computer too.',
+                ),
+                trailing: const Icon(Icons.open_in_new_rounded),
+                onTap: () => _open(UpdateChecker.releaseUrl(available)),
+              ),
+            ListTile(
+              title: const Text('Check for updates'),
+              subtitle: Text(
+                '${_error ?? _status(context)}\n'
+                'Asks GitHub, where Kotoba is published, for the latest '
+                'version. Nothing about you, your phone or your books is '
+                'sent; like any website, GitHub sees your IP address.',
+                key: const Key('update-status'),
+              ),
+              trailing: TextButton(
+                key: const Key('update-check'),
+                onPressed: u.checking ? null : _check,
+                child: Text(u.checking ? 'Checking…' : 'Check now'),
+              ),
+            ),
+            SwitchListTile(
+              key: const Key('update-weekly'),
+              title: const Text('Check once a week'),
+              subtitle: const Text(
+                "Kotoba checks by itself while it's open, and puts a dot on "
+                "Settings when there's a new version. Off: it only checks "
+                'when you press the button.',
+              ),
+              value: u.weekly,
+              onChanged: (v) => _saveSetting(context, () => u.setWeekly(v)),
+            ),
+          ],
+        );
+      },
+    );
   }
 }
 

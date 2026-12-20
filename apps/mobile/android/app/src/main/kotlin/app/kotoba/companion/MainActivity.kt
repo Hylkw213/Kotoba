@@ -140,6 +140,17 @@ class MainActivity : AudioServiceActivity() {
                         )
                         result.success(true)
                     }
+                    "openUrl" -> {
+                        val url = Uri.parse(call.argument<String>("url") ?: "")
+                        result.success(
+                            url.scheme == "https" && try {
+                                startActivity(Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                true
+                            } catch (_: Exception) {
+                                false // no browser
+                            }
+                        )
+                    }
                     "notify" -> {
                         notifyReceived(call.argument<String>("title") ?: "Kotoba", call.argument<String>("body") ?: "")
                         result.success(true)

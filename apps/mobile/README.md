@@ -24,7 +24,8 @@ yourself.
 2. Open the downloaded file. Android asks you to allow your browser (or file
    manager) to install unknown apps the first time; allow it, then install.
 3. To update later, install the newer APK over the old one. Your downloads,
-   bookmarks and pairing are kept.
+   bookmarks and pairing are kept. **Settings > Updates** can check for a new
+   version, when you ask or once a week.
 
 Every release APK is signed with the same Kotoba key, which is what lets an
 update install over the previous version. An APK from anywhere else (or one

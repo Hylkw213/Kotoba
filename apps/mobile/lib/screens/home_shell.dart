@@ -45,7 +45,16 @@ class _HomeShellState extends State<HomeShell> {
     super.dispose();
   }
 
-  void _onTab() => setState(() {});
+  void _onTab() {
+    // Seen on opening Settings, and on leaving it (found while it was open).
+    if (_tab == kSettingsTab || _lastTab == kSettingsTab) {
+      Deps.of(context).updates?.markSeen();
+    }
+    _lastTab = _tab;
+    setState(() {});
+  }
+
+  int _lastTab = kLibraryTab;
   int get _tab => homeTab.value;
 
   /// The Downloads tab's icon: a dot while something is being prepared or
@@ -73,6 +82,26 @@ class _HomeShellState extends State<HomeShell> {
           );
         },
       );
+
+  /// The Settings tab's icon: a dot when the weekly check found a new version
+  /// that hasn't been seen there yet.
+  Widget _settingsIcon(Deps deps, {required bool selected}) {
+    final icon = Icon(
+      selected ? Icons.settings_rounded : Icons.settings_outlined,
+    );
+    final updates = deps.updates;
+    if (updates == null) return icon;
+    return ListenableBuilder(
+      listenable: updates,
+      builder: (context, _) => Badge(
+        key: const Key('settings-badge'),
+        isLabelVisible: updates.unseen && !selected,
+        smallSize: 9,
+        backgroundColor: Theme.of(context).colorScheme.primary,
+        child: icon,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -111,9 +140,8 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                       label: 'Downloads',
                     ),
-                    const NavigationDestination(
-                      icon: Icon(Icons.settings_outlined),
-                      selectedIcon: Icon(Icons.settings_rounded),
+                    NavigationDestination(
+                      icon: _settingsIcon(deps, selected: _tab == kSettingsTab),
                       label: 'Settings',
                     ),
                   ],

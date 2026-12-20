@@ -13,30 +13,44 @@ class PairResult {
     required this.deviceSecret,
     required this.desktopId,
     required this.desktopName,
+    this.appVersion = '',
   });
   final String deviceId;
   final String deviceSecret;
   final String desktopId;
   final String desktopName;
 
+  /// The desktop's version of Kotoba; '' when it doesn't say (0.2.0 or older).
+  final String appVersion;
+
   factory PairResult.fromJson(Map<String, dynamic> j) => PairResult(
     deviceId: j['device_id'] as String,
     deviceSecret: j['device_secret'] as String,
     desktopId: j['desktop_id'] as String,
     desktopName: j['desktop_name'] as String,
+    appVersion: j['app_version'] as String? ?? '',
   );
 }
 
 class Hello {
-  const Hello(this.desktopId, this.desktopName, this.apiVersion);
+  const Hello(
+    this.desktopId,
+    this.desktopName,
+    this.apiVersion, [
+    this.appVersion = '',
+  ]);
   final String desktopId;
   final String desktopName;
   final int apiVersion;
+
+  /// As [PairResult.appVersion].
+  final String appVersion;
 
   factory Hello.fromJson(Map<String, dynamic> j) => Hello(
     j['desktop_id'] as String,
     j['desktop_name'] as String? ?? '',
     (j['api_version'] as num?)?.toInt() ?? 1,
+    j['app_version'] as String? ?? '',
   );
 }
 
