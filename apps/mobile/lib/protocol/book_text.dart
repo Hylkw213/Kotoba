@@ -83,17 +83,79 @@ class BookImage {
   }
 }
 
+/// Italic or bold text of the book, as a range in the document's text. The
+/// desktop counts Unicode code points, as for sentences. [text] is what the
+/// range covers: the view marks a place only when it reads the same there,
+/// so a copy that no longer matches the shown text never marks the wrong
+/// words.
+class BookEmphasis {
+  const BookEmphasis(this.start, this.end, this.text, {required this.bold});
+  final int start, end;
+  final String text;
+
+  /// Bold, else italic. Text that is both has two ranges.
+  final bool bold;
+
+  /// The ranges of a text.json block (in block offsets there).
+  static Iterable<BookEmphasis> fromBlock(Map b) sync* {
+    final list = b['emphasis'];
+    final at = b['char_start'], text = b['text'];
+    if (list is! List || list.isEmpty || at is! num || text is! String) return;
+    final runes = text.runes.toList();
+    for (final e in list) {
+      if (e is! Map || e['start'] is! num || e['end'] is! num) continue;
+      final s = (e['start'] as num).toInt(), t = (e['end'] as num).toInt();
+      final style = e['style'];
+      if (s < 0 || t <= s || t > runes.length) continue;
+      if (style != 'italic' && style != 'bold') continue;
+      yield BookEmphasis(
+        at.toInt() + s,
+        at.toInt() + t,
+        String.fromCharCodes(runes, s, t),
+        bold: style == 'bold',
+      );
+    }
+  }
+
+  List<Object> toJson() => [start, end, bold ? 'b' : 'i', text];
+
+  static BookEmphasis? fromJson(Object? j) => switch (j) {
+    [final num s, final num e, final String style, final String text] =>
+      BookEmphasis(s.toInt(), e.toInt(), text, bold: style == 'b'),
+    _ => null,
+  };
+}
+
 class BookText {
   const BookText({
     this.chapters = const [],
     this.sentences = const {},
     this.images = const [],
+    this.emphasis = const [],
     this.hasImageInfo = true,
+    this.version,
   });
   final List<BookChapter> chapters;
 
   /// The book's pictures in block (reading) order.
   final List<BookImage> images;
+
+  /// Italic and bold text (EPUB and MOBI only).
+  final List<BookEmphasis> emphasis;
+
+  /// The [DocSummary.textVersion] this is a copy of; null when unknown (a
+  /// copy from an older app). The loader refetches when the desktop's
+  /// differs.
+  final int? version;
+
+  BookText withVersion(int? version) => BookText(
+    chapters: chapters,
+    sentences: sentences,
+    images: images,
+    emphasis: emphasis,
+    hasImageInfo: hasImageInfo,
+    version: version,
+  );
 
   /// False for a copy saved before images were kept: the loader refetches it
   /// when the desktop is reachable.
@@ -143,7 +205,15 @@ class BookText {
       for (final b in (j['blocks'] as List? ?? const []))
         if (b is Map) ?BookImage.fromBlock(b),
     ];
-    return BookText(chapters: chapters, sentences: sentences, images: images);
+    return BookText(
+      chapters: chapters,
+      sentences: sentences,
+      images: images,
+      emphasis: [
+        for (final b in (j['blocks'] as List? ?? const []))
+          if (b is Map) ...BookEmphasis.fromBlock(b),
+      ],
+    );
   }
 
   /// The slim form kept on disk.
@@ -161,10 +231,17 @@ class BookText {
       for (final e in sentences.entries) e.key: [e.value.start, e.value.end],
     },
     'images': [for (final i in images) i.toJson()],
+    'emphasis': [for (final e in emphasis) e.toJson()],
+    'version': ?version,
   };
 
   factory BookText.fromJson(Map<String, dynamic> j) => BookText(
     hasImageInfo: j['images'] is List,
+    version: (j['version'] as num?)?.toInt(),
+    emphasis: [
+      for (final e in (j['emphasis'] as List? ?? const []))
+        ?BookEmphasis.fromJson(e),
+    ],
     images: [
       for (final i in (j['images'] as List? ?? const []))
         ?BookImage.fromJson(i),

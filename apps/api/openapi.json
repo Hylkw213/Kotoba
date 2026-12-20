@@ -1236,6 +1236,17 @@
             "title": "Status",
             "type": "string"
           },
+          "text_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Version"
+          },
           "title": {
             "title": "Title",
             "type": "string"

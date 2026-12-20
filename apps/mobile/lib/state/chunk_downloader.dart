@@ -59,6 +59,8 @@ class BookDownloader extends ChangeNotifier {
     this.onTransportError,
     this.queuedByPhone = false,
     this.onQueuedByPhone,
+    this.textVersion,
+    this.onTextVersion,
     DateTime? requestedAt,
     this.reached = false,
     this.onRequest,
@@ -97,6 +99,22 @@ class BookDownloader extends ChangeNotifier {
 
   /// Called when [queuedByPhone] becomes true, so it can be saved.
   final void Function()? onQueuedByPhone;
+
+  /// The [DocSummary.textVersion] of the saved book text (null: saved by an
+  /// older app, or from an older desktop).
+  int? textVersion;
+
+  /// Called when [textVersion] changed, so it can be saved.
+  final void Function()? onTextVersion;
+
+  void noteTextVersion(int? v) {
+    if (v == textVersion) return;
+    textVersion = v;
+    onTextVersion?.call();
+  }
+
+  /// Whether the book's text is on the phone (and not being saved now).
+  bool get hasText => _extrasDone && !_extrasRunning;
 
   /// When the phone asked for this download (started, resumed, restarted
   /// for a new voice).
@@ -206,6 +224,20 @@ class BookDownloader extends ChangeNotifier {
   /// what this download saves to; false: it saves to the book's own.
   bool _staged = false;
   String get _folder => _staged ? ChunkStore.replacementId(docId) : docId;
+
+  /// The new voice was made from another text than the saved audio (the book
+  /// was extracted again too), so it has its own copy of that.
+  bool _ownText = false;
+  String get _textFolder => _ownText ? _folder : docId;
+
+  static bool _sameText(BookManifest a, BookManifest b) {
+    if (a.chunks.length != b.chunks.length) return false;
+    for (var i = 0; i < a.chunks.length; i++) {
+      final x = a.chunks[i], y = b.chunks[i];
+      if (x.id != y.id || x.textLength != y.textLength) return false;
+    }
+    return true;
+  }
 
   /// Whether the book is being downloaded in a new voice while the old one
   /// is still on the phone ([progress] is then the new voice's).
@@ -600,10 +632,11 @@ class BookDownloader extends ChangeNotifier {
     if (_restored) return;
     _restored = true;
     await store.recoverSwap(docId);
+    BookManifest? main;
     if (store.hasReplacement(docId)) {
       // A new voice was still coming in: carry on with it; the saved one is
       // what plays meanwhile.
-      final m = await store.manifest(docId);
+      final m = main = await store.manifest(docId);
       _staged = true;
       if (m != null) {
         final cache = await store.sizeCache(docId);
@@ -613,12 +646,13 @@ class BookDownloader extends ChangeNotifier {
         );
       }
     }
-    _manifest = await store.manifest(_folder);
+    final saved = _manifest = await store.manifest(_folder);
+    _ownText = main != null && saved != null && !_sameText(main, saved);
     // The book's text was saved by an earlier run: don't fetch it (several
     // MB for a big book) again at every app start.
     _extrasDone =
-        await File(store.bookTextPath(docId)).exists() &&
-        await File(store.textChunksPath(docId)).exists();
+        await File(store.bookTextPath(_textFolder)).exists() &&
+        await File(store.textChunksPath(_textFolder)).exists();
     if (await _restoreFinished()) return;
     await _write(() => store.deleteStaleTemps(_folder));
     _saved = await store.savedIds(_folder);
@@ -682,6 +716,7 @@ class BookDownloader extends ChangeNotifier {
     try {
       if (store.promote(docId)) {
         _staged = false;
+        _ownText = false;
         _kept = null;
         return;
       }
@@ -802,7 +837,7 @@ class BookDownloader extends ChangeNotifier {
       reached = true;
       onRequest?.call();
     }
-    if (!_extrasDone) _extras = _saveExtras(a);
+    if (!_extrasDone) _extras = _saveExtras(a, doc?.textVersion);
 
     // What the computer has finished.
     final dur = await a.getDurations(docId, book.engineId, book.voiceId);
@@ -977,6 +1012,8 @@ class BookDownloader extends ChangeNotifier {
         final ids = await store.savedIds(docId);
         final bytes = await store.sizeBytes(docId);
         _staged = false;
+        _ownText = false;
+        _extrasDone = await File(store.bookTextPath(docId)).exists();
         _manifest = old = main;
         _saved = ids;
         _bytes = bytes;
@@ -1002,6 +1039,10 @@ class BookDownloader extends ChangeNotifier {
       startChapterId: doc.startChapterId,
     );
     if (old != null && old.chunks.isNotEmpty) {
+      final same = _sameText(old, m);
+      // The text saved with the old chunk list no longer goes with it.
+      if (!same) _extrasDone = false;
+      if (voiceChanged) _ownText = _staged && !same;
       final ids = {for (final c in chunks) c.id};
       final drop = {
         if (!voiceChanged)
@@ -1217,21 +1258,23 @@ class BookDownloader extends ChangeNotifier {
   }
 
   /// The book's text (read-along, chapters, pictures) and cover, saved once.
-  Future<void> _saveExtras(DownloadApi a) async {
+  Future<void> _saveExtras(DownloadApi a, int? version) async {
+    final folder = _textFolder;
     _extrasDone = true;
     _extrasRunning = true;
     try {
       final text = await a.getTextChunks(docId);
-      await _write(() => writeTextSidecar(store.textChunksPath(docId), text));
+      await _write(() => writeTextSidecar(store.textChunksPath(folder), text));
       final b = await a.getBookText(docId);
       if (_stopped) return;
       if (!b.isEmpty) {
-        final f = File(store.bookTextPath(docId));
+        final f = File(store.bookTextPath(folder));
         await _write(() async {
           await f.parent.create(recursive: true);
-          await f.writeAsString(jsonEncode(b.toJson()));
+          await f.writeAsString(jsonEncode(b.withVersion(version).toJson()));
         });
       }
+      noteTextVersion(version);
       await saveBookImages(
         a,
         store,

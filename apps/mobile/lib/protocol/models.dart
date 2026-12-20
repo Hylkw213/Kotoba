@@ -69,6 +69,7 @@ class DocSummary {
     this.language,
     this.audioMode,
     this.preparedAt,
+    this.textVersion,
   });
   final String id;
   final String title;
@@ -135,6 +136,10 @@ class DocSummary {
   /// has, or its audio was removed since.
   final String? preparedAt;
 
+  /// Changes when the computer extracts the book's text again; null on an
+  /// older desktop. Tells a saved copy of the text apart from a newer one.
+  final int? textVersion;
+
   /// This book as listened to on this phone: marked [startedOnPhone], and
   /// with [progress] (how far, 0-1, from the phone's own position and
   /// timeline) in place of the desktop's when given.
@@ -166,6 +171,7 @@ class DocSummary {
     language: language,
     audioMode: audioMode,
     preparedAt: preparedAt,
+    textVersion: textVersion,
   );
 
   bool get isReady => status == 'ready';
@@ -199,6 +205,7 @@ class DocSummary {
     language: j['language'] as String?,
     audioMode: j['audio_mode'] as String?,
     preparedAt: j['prepared_at'] as String?,
+    textVersion: (j['text_version'] as num?)?.toInt(),
   );
 
   /// The api's field names, so [DocSummary.fromJson] reads it back (the
@@ -230,6 +237,7 @@ class DocSummary {
     'language': ?language,
     'audio_mode': ?audioMode,
     'prepared_at': ?preparedAt,
+    'text_version': ?textVersion,
   };
 }
 
