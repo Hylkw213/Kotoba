@@ -168,6 +168,6 @@ async def test_an_interrupted_reextraction_keeps_the_whole_text(client):
     assert await requeue_interrupted_extractions(client.app) == 1
     await _until(client, doc["id"], lambda d: d["status"] == "ready")
     seen = []
-    while not sub.queue.empty():
-        seen.append(str(sub.queue.get_nowait()))
-    assert any("extract.done" in s for s in seen) and not any("extract.readable" in s for s in seen)
+    while not any("extract.done" in s for s in seen):  # sent a moment after the book is ready
+        seen.append(str(await asyncio.wait_for(sub.queue.get(), 30)))
+    assert not any("extract.readable" in s for s in seen)
