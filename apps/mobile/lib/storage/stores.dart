@@ -133,6 +133,7 @@ class UploadItem {
     this.progress = 0,
     DateTime? addedAt,
     this.firstAttemptAt,
+    this.reuse = false,
   }) : addedAt = addedAt ?? DateTime.now();
   final String id;
   final String path;
@@ -147,6 +148,9 @@ class UploadItem {
   /// desktop even though its response was lost.
   DateTime? firstAttemptAt;
 
+  /// If the desktop has this very file already, it isn't added again.
+  final bool reuse;
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'path': path,
@@ -155,6 +159,7 @@ class UploadItem {
     'error': error,
     'added_at': addedAt.toIso8601String(),
     'first_attempt_at': firstAttemptAt?.toIso8601String(),
+    'reuse': reuse,
   };
 
   factory UploadItem.fromJson(Map<String, dynamic> j) {
@@ -172,6 +177,7 @@ class UploadItem {
       error: j['error'] as String?,
       addedAt: DateTime.tryParse(j['added_at'] as String? ?? ''),
       firstAttemptAt: DateTime.tryParse(j['first_attempt_at'] as String? ?? ''),
+      reuse: j['reuse'] == true,
     );
   }
 }
@@ -196,11 +202,12 @@ class UploadQueue {
   Future<void> save() =>
       _prefs.setString(_key, jsonEncode([for (final i in items) i.toJson()]));
 
-  Future<UploadItem> add(String path, String name) async {
+  Future<UploadItem> add(String path, String name, {bool reuse = false}) async {
     final item = UploadItem(
       id: '${DateTime.now().microsecondsSinceEpoch}-${items.length}',
       path: path,
       name: name,
+      reuse: reuse,
     );
     items.add(item);
     await save();

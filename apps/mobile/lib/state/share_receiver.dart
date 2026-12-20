@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import 'upload_manager.dart';
 
-/// Feeds files shared into the app (Android share sheet) to the
+/// Feeds files that come from other apps ("Open with", the share sheet) to the
 /// [UploadManager]. MainActivity.kt copies each shared content URI into the
 /// cache dir and hands us `{path, name, mime}`; we then copy it into the
 /// persistent outbox (UploadManager.enqueue) and upload or queue it.
@@ -17,7 +17,9 @@ class ShareReceiver with WidgetsBindingObserver {
   ShareReceiver(this.uploads);
   final UploadManager uploads;
   static const _channel = MethodChannel('app.kotoba.companion/share');
-  void Function(int accepted, int rejected)? onShared;
+
+  /// Says what happened to the files (a snackbar).
+  void Function(String text)? onMessage;
 
   bool _ready = false;
   bool _observing = false;
@@ -56,21 +58,49 @@ class ShareReceiver with WidgetsBindingObserver {
   }
 
   Future<void> _handle(List files) async {
-    var ok = 0, bad = 0;
+    final added = <String>[];
+    final problems = <String>[];
     for (final f in files) {
       final m = Map<String, dynamic>.from(f as Map);
-      final accepted = await uploads.enqueue(
-        m['path'] as String,
-        name: m['name'] as String?,
+      final path = m['path'] as String?;
+      final name = m['name'] as String?;
+      if (path == null) {
+        // MainActivity couldn't take it; it says why.
+        problems.add(switch (m['error']) {
+          'text' => "That's text or a link, not a file. Share the file itself.",
+          'size' => '“$name” is too big.',
+          _ => "Couldn't open ${name == null ? 'this file' : '“$name”'}.",
+        });
+        continue;
+      }
+      final problem = await uploads.enqueue(
+        path,
+        name: name,
         mime: m['mime'] as String?,
+        opened: true,
       );
-      accepted ? ok++ : bad++;
+      problem == null ? added.add(name ?? path) : problems.add(problem);
       try {
-        await File(
-          m['path'] as String,
-        ).delete(); // cache copy; outbox has its own
+        await File(path).delete(); // cache copy; outbox has its own
       } catch (_) {}
     }
-    onShared?.call(ok, bad);
+    final text = describeAdded(uploads, added, problems);
+    if (text != null) onMessage?.call(text);
   }
+}
+
+/// What to tell the user after choosing, opening or sharing files; null when
+/// there was nothing.
+String? describeAdded(
+  UploadManager uploads,
+  List<String> added,
+  List<String> problems,
+) {
+  final parts = [
+    if (added.isNotEmpty) uploads.addedMessage(added),
+    if (problems.length == 1) problems.single,
+    if (problems.length > 1)
+      "${problems.length} files can't be added. ${problems.first}",
+  ];
+  return parts.isEmpty ? null : parts.join(' ');
 }

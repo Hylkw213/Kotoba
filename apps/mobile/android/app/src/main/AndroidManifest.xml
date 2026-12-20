@@ -46,6 +46,10 @@
                 <data android:mimeType="application/pdf"/>
                 <data android:mimeType="application/epub+zip"/>
                 <data android:mimeType="application/x-mobipocket-ebook"/>
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document"/>
+                <data android:mimeType="text/plain"/>
+                <data android:mimeType="text/markdown"/>
+                <data android:mimeType="text/x-markdown"/>
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND_MULTIPLE"/>
@@ -53,9 +57,13 @@
                 <data android:mimeType="application/pdf"/>
                 <data android:mimeType="application/epub+zip"/>
                 <data android:mimeType="application/x-mobipocket-ebook"/>
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document"/>
+                <data android:mimeType="text/plain"/>
+                <data android:mimeType="text/markdown"/>
+                <data android:mimeType="text/x-markdown"/>
             </intent-filter>
             <!-- Some apps label epubs as octet-stream; the Dart side filters
-                 by extension and ignores anything that is not .pdf/.epub/.mobi. -->
+                 by extension and says so when it can't read a file. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>
                 <category android:name="android.intent.category.DEFAULT"/>
@@ -65,6 +73,44 @@
                 <action android:name="android.intent.action.SEND_MULTIPLE"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="application/octet-stream"/>
+            </intent-filter>
+            <!-- "Open with": the file goes into the same queue as a shared
+                 one. content: only; file: could point at our own files. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
+                <data android:mimeType="application/pdf"/>
+                <data android:mimeType="application/epub+zip"/>
+                <data android:mimeType="application/x-mobipocket-ebook"/>
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document"/>
+                <data android:mimeType="text/plain"/>
+                <data android:mimeType="text/markdown"/>
+                <data android:mimeType="text/x-markdown"/>
+            </intent-filter>
+            <!-- Files an app has no type for, if their address shows a book's
+                 extension (pathSuffix, Android 12 and up, also handles names
+                 with more dots). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
+                <data android:host="*"/>
+                <data android:mimeType="application/octet-stream"/>
+                <data android:pathPattern=".*\\.pdf"/>
+                <data android:pathSuffix=".pdf"/>
+                <data android:pathPattern=".*\\.epub"/>
+                <data android:pathSuffix=".epub"/>
+                <data android:pathPattern=".*\\.mobi"/>
+                <data android:pathSuffix=".mobi"/>
+                <data android:pathPattern=".*\\.docx"/>
+                <data android:pathSuffix=".docx"/>
+                <data android:pathPattern=".*\\.md"/>
+                <data android:pathSuffix=".md"/>
+                <data android:pathPattern=".*\\.markdown"/>
+                <data android:pathSuffix=".markdown"/>
+                <data android:pathPattern=".*\\.txt"/>
+                <data android:pathSuffix=".txt"/>
             </intent-filter>
         </activity>
         <service

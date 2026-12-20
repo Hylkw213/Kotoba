@@ -63,6 +63,17 @@ class Deps extends InheritedWidget {
   bool updateShouldNotify(Deps old) => false;
 }
 
+/// For messages that don't belong to a screen (a file opened with Kotoba).
+final appMessenger = GlobalKey<ScaffoldMessengerState>();
+
+/// Shows [text] on whatever screen is open, after the first frame.
+void showAppMessage(String text) =>
+    (WidgetsBinding.instance..ensureVisualUpdate()).addPostFrameCallback((_) {
+      appMessenger.currentState?.showSnackBar(
+        SnackBar(content: Text(text), duration: const Duration(seconds: 6)),
+      );
+    }, debugLabel: 'showAppMessage');
+
 class KotobaApp extends StatelessWidget {
   const KotobaApp({super.key, required this.deps});
   final Deps deps;
@@ -77,6 +88,7 @@ class KotobaApp extends StatelessWidget {
         listenable: Listenable.merge([reading]),
         builder: (context, _) => MaterialApp(
           title: 'Kotoba',
+          scaffoldMessengerKey: appMessenger,
           theme: light,
           darkTheme: dark,
           themeMode: reading?.theme ?? ThemeMode.system,

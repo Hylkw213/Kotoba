@@ -9,31 +9,53 @@ import '../protocol/models.dart';
 import '../storage/stores.dart';
 import 'app_state.dart';
 
-/// The book formats Kotoba reads, with their mime type and magic bytes
-/// (a MOBI's come after its 60-byte database header).
+/// The book formats Kotoba reads (the desktop's list), with the mime type they
+/// are sent as, and the magic bytes of those that have them (a MOBI's come
+/// after its 60-byte database header). Text has none: see [looksLikeText].
 enum BookFormat {
   pdf('application/pdf', 0, [0x25, 0x50, 0x44, 0x46, 0x2D]), // %PDF-
   epub('application/epub+zip', 0, [0x50, 0x4B, 0x03, 0x04]), // zip
   mobi('application/x-mobipocket-ebook', 60, [
     0x42, 0x4F, 0x4F, 0x4B, 0x4D, 0x4F, 0x42, 0x49, // BOOKMOBI
-  ]);
+  ]),
+  docx(
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    0,
+    [0x50, 0x4B, 0x03, 0x04], // zip
+  ),
+  md('text/markdown', 0, []),
+  txt('text/plain', 0, []);
 
   const BookFormat(this.mime, this.magicOffset, this.magic);
 
   final String mime;
   final int magicOffset;
   final List<int> magic;
+
+  bool get isText => magic.isEmpty;
+
+  /// Read by desktops newer than 0.2.0 only.
+  bool get isDocument => isText || this == docx;
+
+  List<String> get extensions => this == md ? ['md', 'markdown'] : [name];
 }
+
+/// The file extensions the picker offers.
+final bookExtensions = [for (final f in BookFormat.values) ...f.extensions];
 
 /// How many of a file's first bytes [hasBookMagic] needs.
 const int kBookMagicBytes = 68;
+
+/// How many of a file's first bytes [looksLikeText] gets.
+const int kTextSampleBytes = 64 * 1024;
 
 /// The format the name claims, else the one the mime type claims.
 BookFormat? bookFormat(String name, [String? mime]) {
   final n = name.toLowerCase();
   for (final f in BookFormat.values) {
-    if (n.endsWith('.${f.name}')) return f;
+    if (f.extensions.any((e) => n.endsWith('.$e'))) return f;
   }
+  if (mime == 'text/x-markdown') return BookFormat.md;
   for (final f in BookFormat.values) {
     if (mime == f.mime) return f;
   }
@@ -54,6 +76,29 @@ bool hasBookMagic(List<int> head, BookFormat format) {
   return true;
 }
 
+/// Whether [head] (a file's first [kTextSampleBytes]) can be text: the
+/// desktop's test for binary data (textpipe's text_reader.py) in short. The
+/// desktop still looks at the whole file.
+bool looksLikeText(List<int> head) {
+  if (head.isEmpty) return false;
+  bool starts(List<int> bom) =>
+      head.length >= bom.length &&
+      [for (var i = 0; i < bom.length; i++) head[i] == bom[i]].every((x) => x);
+  // UTF-16/32 with a byte order mark is full of zeros.
+  if (starts([0xFF, 0xFE]) ||
+      starts([0xFE, 0xFF]) ||
+      starts([0, 0, 0xFE, 0xFF])) {
+    return true;
+  }
+  var odd = 0;
+  for (final b in head) {
+    if (b == 0) return false;
+    final space = b >= 9 && b <= 13 && b != 11; // tab, LF, FF, CR
+    if ((b < 0x20 && !space && b != 0x1A && b != 0x1B) || b == 0x7F) odd++;
+  }
+  return odd <= head.length * 0.005;
+}
+
 /// Sends books to the desktop; queues them persistently while it's not
 /// reachable and uploads on the next connect.
 class UploadManager extends ChangeNotifier {
@@ -72,46 +117,127 @@ class UploadManager extends ChangeNotifier {
   final KeepAlive _keepAlive;
   bool _busy = false;
   bool _wasConnected = false;
+  String? _version;
 
   List<UploadItem> get items => queue.items;
 
   void _onApp() {
     final c = app.isConnected;
-    if (c && !_wasConnected) flush();
+    final v = app.desktopVersion;
+    // A newer desktop may take the files an older one couldn't read.
+    if (c && (!_wasConnected || v != _version)) flush();
+    if (v != _version) notifyListeners();
     _wasConnected = c;
+    _version = v;
   }
 
   /// Copies [path] into app storage (the source may be a cache file) and
-  /// queues it. Returns false when it isn't a PDF, EPUB or MOBI.
-  Future<bool> enqueue(String path, {String? name, String? mime}) async {
+  /// queues it. Returns null, or why it can't be added, for the user.
+  ///
+  /// [opened]: through "Open with" or Share, where the same file easily comes
+  /// twice. It isn't added again while it still waits here, nor when the
+  /// computer has this very file.
+  Future<String?> enqueue(
+    String path, {
+    String? name,
+    String? mime,
+    bool opened = false,
+  }) async {
     final fname = name ?? p.basename(path);
     final format = bookFormat(fname, mime);
-    if (format == null) return false;
+    if (format == null) {
+      return fname.toLowerCase().endsWith('.doc') ||
+              mime == 'application/msword'
+          ? "Old Word documents (.doc) can't be read. Save it as .docx first."
+          : "Kotoba can't read “$fname”. $supportedBooks";
+    }
     // Cheap content check before queueing: the extension/mime is only a claim.
+    final int size;
     try {
       final raf = await File(path).open();
       try {
-        final head = await raf.read(kBookMagicBytes);
-        if (!hasBookMagic(head, format)) return false;
+        size = await raf.length();
+        final head = await raf.read(
+          format.isText ? kTextSampleBytes : kBookMagicBytes,
+        );
+        if (size == 0) return '“$fname” is empty.';
+        if (!(format.isText
+            ? looksLikeText(head)
+            : hasBookMagic(head, format))) {
+          return '“$fname” ${switch (format) {
+            BookFormat.docx => 'is damaged, has a password, or is no Word document.',
+            BookFormat.txt || BookFormat.md => "isn't a text file.",
+            _ => 'is damaged, or is no ${format.name.toUpperCase()}.',
+          }}';
+        }
       } finally {
         await raf.close();
       }
     } catch (_) {
-      return false;
+      return "Couldn't open “$fname”.";
     }
-    await stagingDir.create(recursive: true);
-    final stamp = DateTime.now().microsecondsSinceEpoch;
     var safe = fname;
     if (!isBookFile(safe)) {
       safe = '$safe.${format.name}';
     }
+    if (opened && await _isWaiting(safe, size)) return null;
+    final stamp = DateTime.now().microsecondsSinceEpoch;
     final dest = File(p.join(stagingDir.path, '$stamp-$safe'));
-    await File(path).copy(dest.path);
-    await queue.add(dest.path, safe);
+    try {
+      await stagingDir.create(recursive: true);
+      await File(path).copy(dest.path);
+    } catch (_) {
+      try {
+        await dest.delete();
+      } catch (_) {}
+      return "Couldn't save “$fname” on this phone. Is there enough space?";
+    }
+    await queue.add(dest.path, safe, reuse: opened);
     notifyListeners();
     flush();
-    return true;
+    return null;
   }
+
+  static const supportedBooks =
+      'It reads PDF, EPUB, MOBI, Word (.docx), text and Markdown files.';
+
+  Future<bool> _isWaiting(String name, int size) async {
+    for (final i in List.of(items)) {
+      if (i.status == UploadStatus.done || i.name != name) continue;
+      try {
+        if (await File(i.path).length() == size) return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  /// What to say after [n] books were added: what happens to them now.
+  /// [names] are the added files'.
+  String addedMessage(List<String> names) {
+    final n = names.length;
+    if (!app.isPaired) {
+      return 'Added. ${n == 1 ? "It's" : "They're"} sent once this phone is '
+          'paired with your computer.';
+    }
+    if (names.any(_tooNew)) {
+      return 'Added, but Kotoba on your computer is too old for this kind of '
+          'file. Update it there first.';
+    }
+    if (app.isConnected) {
+      return 'Sending ${n == 1 ? '1 book' : '$n books'} to your computer';
+    }
+    return 'Added. Your computer will process ${n == 1 ? 'it' : 'them'} when '
+        "it's in reach.";
+  }
+
+  /// The paired desktop is known not to read this kind of file. Desktops that
+  /// tell their version (after 0.2.0) read all of them.
+  bool _tooNew(String name) =>
+      app.desktopVersion == '' && (bookFormat(name)?.isDocument ?? false);
+
+  /// Queued, but not sent: the computer has to be updated first.
+  bool isHeld(UploadItem i) =>
+      i.status == UploadStatus.queued && _tooNew(i.name);
 
   Future<void> retry(UploadItem i) async {
     i.status = UploadStatus.queued;
@@ -150,9 +276,7 @@ class UploadManager extends ChangeNotifier {
               'Sending books to ${app.desktop?.name ?? 'your computer'}',
             );
           }
-          await _upload(
-            queue.items.firstWhere((i) => i.status == UploadStatus.queued),
-          );
+          await _upload(queue.items.firstWhere(_sendable));
         }
         if (any) {
           await _keepAlive.end();
@@ -164,8 +288,8 @@ class UploadManager extends ChangeNotifier {
     }
   }
 
-  bool get _hasQueued =>
-      queue.items.any((i) => i.status == UploadStatus.queued);
+  bool get _hasQueued => queue.items.any(_sendable);
+  bool _sendable(UploadItem i) => i.status == UploadStatus.queued && !isHeld(i);
 
   Future<void> _upload(UploadItem i) async {
     final api = app.api;
@@ -195,6 +319,8 @@ class UploadManager extends ChangeNotifier {
       await api.uploadDocument(
         f,
         filename: i.name,
+        mime: bookFormat(i.name)?.mime,
+        reuse: i.reuse,
         onProgress: (d, t) {
           i.progress = t == null || t == 0 ? 0 : d / t;
           notifyListeners();
@@ -208,9 +334,13 @@ class UploadManager extends ChangeNotifier {
     } on ApiException catch (e) {
       // The desktop looked at it and said no (not a transport problem).
       i.status = UploadStatus.failed;
-      i.error = e.status == 400
-          ? 'Not a supported book'
-          : "Couldn't send. Try again";
+      i.error = switch (e.status) {
+        400 || 415 =>
+          "Your computer can't read this file. It may be damaged or have a "
+              'password.',
+        413 => 'This file is too big for your computer.',
+        _ => "Couldn't send. Try again",
+      };
     } catch (e) {
       // Transport failure: keep it queued for the next connect.
       i.status = UploadStatus.queued;
