@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../player/logic/listening_session.dart';
+import '../player/reading_sheet.dart' show themeNames;
 import '../state/listening_repository.dart';
+import '../state/reading_settings.dart';
 import '../app_info.dart';
 import '../widgets/connection_banner.dart';
 import '../logic/app_version.dart';
@@ -140,6 +142,10 @@ class SettingsScreen extends StatelessWidget {
                     ListeningStatsTile(repository: deps.player!.listening!),
                 ],
               ),
+              if (deps.reading case final reading?) ...[
+                const _Section('Appearance'),
+                _Group(children: [ThemeTile(prefs: reading)]),
+              ],
               const _Section('Storage'),
               _Group(
                 children: [
@@ -526,6 +532,29 @@ class SkipIntervalTile extends StatelessWidget {
       },
     );
   }
+}
+
+/// "Theme": system, light or dark, for the whole app. Phone-only.
+class ThemeTile extends StatelessWidget {
+  const ThemeTile({super.key, required this.prefs});
+  final ReadingPrefs prefs;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: prefs,
+    builder: (context, _) => ListTile(
+      title: const Text('Theme'),
+      trailing: DropdownButton<ThemeMode>(
+        key: const Key('theme-pick'),
+        value: prefs.theme,
+        onChanged: (v) => prefs.theme = v ?? prefs.theme,
+        items: [
+          for (final e in themeNames.entries)
+            DropdownMenuItem(value: e.key, child: Text(e.value)),
+        ],
+      ),
+    ),
+  );
 }
 
 /// Today / this week of listening on this phone, with a button that clears

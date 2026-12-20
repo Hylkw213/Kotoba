@@ -10,6 +10,7 @@ import 'state/inbox_manager.dart';
 import 'connect/connect_service.dart';
 import 'player/player_host.dart';
 import 'player/small_window.dart';
+import 'state/reading_settings.dart';
 import 'theme/kotoba_theme.dart';
 import 'state/update_checker.dart';
 import 'state/upload_manager.dart';
@@ -26,6 +27,7 @@ class Deps extends InheritedWidget {
     this.player,
     this.connect,
     this.updates,
+    this.reading,
     required super.child,
   });
   final AppState app;
@@ -47,6 +49,10 @@ class Deps extends InheritedWidget {
   /// "Check for updates" (null in tests that do not need it).
   final UpdateChecker? updates;
 
+  /// Reading settings and the theme (null in tests that do not need them:
+  /// the defaults).
+  final ReadingPrefs? reading;
+
   static Deps? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<Deps>();
 
@@ -63,17 +69,23 @@ class KotobaApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final light = kotobaTheme(Brightness.light);
+    final dark = kotobaTheme(Brightness.dark);
+    final reading = deps.reading;
     return deps.wrap(
-      MaterialApp(
-        title: 'Kotoba',
-        theme: kotobaTheme(Brightness.light),
-        darkTheme: kotobaTheme(Brightness.dark),
-        themeMode: ThemeMode.system,
-        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-          value: kotobaOverlayStyle(Theme.of(context).brightness),
-          child: SmallWindowHost(child: child ?? const SizedBox.shrink()),
+      ListenableBuilder(
+        listenable: Listenable.merge([reading]),
+        builder: (context, _) => MaterialApp(
+          title: 'Kotoba',
+          theme: light,
+          darkTheme: dark,
+          themeMode: reading?.theme ?? ThemeMode.system,
+          builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+            value: kotobaOverlayStyle(Theme.of(context).brightness),
+            child: SmallWindowHost(child: child ?? const SizedBox.shrink()),
+          ),
+          home: const _Root(),
         ),
-        home: const _Root(),
       ),
     );
   }
@@ -89,6 +101,7 @@ extension on Deps {
     player: player,
     connect: connect,
     updates: updates,
+    reading: reading,
     child: child,
   );
 }

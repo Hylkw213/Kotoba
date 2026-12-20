@@ -34,6 +34,16 @@ Future<bool> openInBrowser(String url) async {
   }
 }
 
+/// Tells Android the app's own light or dark mode ('system', 'light' or
+/// 'dark'), so the window it shows while the app starts matches too.
+Future<void> setAppNightMode(String mode) async {
+  try {
+    await _channel.invokeMethod('nightMode', {'mode': mode});
+  } catch (_) {
+    // Not Android (Linux dev build, tests).
+  }
+}
+
 /// Posts a plain "something arrived" notification (Android). A no-op in tests.
 abstract class Notifier {
   Future<void> show(String title, String body);

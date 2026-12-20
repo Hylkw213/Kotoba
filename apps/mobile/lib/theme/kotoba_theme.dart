@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../state/reading_settings.dart' show HighlightStrength;
+
 /// Transparent, edge-to-edge system bars with icons that contrast with the
 /// theme's surface (dark icons on light, light icons on dark).
 SystemUiOverlayStyle kotobaOverlayStyle(Brightness b) {
@@ -266,6 +268,32 @@ ThemeData kotobaTheme(Brightness b) {
     ),
   );
 }
+
+/// Behind the sentence being read. Strong is at least 3:1 against the page,
+/// with the text on it still over 4.5:1.
+Color sentenceHighlight(ColorScheme cs, HighlightStrength s) {
+  final dark = cs.brightness == Brightness.dark;
+  return switch (s) {
+    HighlightStrength.subtle => cs.onSurface.withValues(
+      alpha: dark ? 0.05 : 0.06,
+    ),
+    HighlightStrength.normal => cs.onSurface.withValues(
+      alpha: dark ? 0.09 : 0.11,
+    ),
+    HighlightStrength.strong => cs.outline,
+  };
+}
+
+/// The line under the word being read: its colour and thickness.
+(Color, double) wordHighlight(ColorScheme cs, HighlightStrength s) =>
+    switch (s) {
+      HighlightStrength.subtle => (
+        cs.onSurfaceVariant.withValues(alpha: 0.6),
+        1,
+      ),
+      HighlightStrength.normal => (cs.onSurfaceVariant, 1),
+      HighlightStrength.strong => (cs.onSurface, 3),
+    };
 
 /// The unfilled part of a slider or progress bar: visible against the
 /// surface (3:1 for a graphical element).

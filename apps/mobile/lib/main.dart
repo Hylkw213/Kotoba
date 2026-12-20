@@ -25,6 +25,7 @@ import 'state/download_manager.dart';
 import 'state/export_tracker.dart';
 import 'state/inbox_manager.dart';
 import 'state/phone_voices.dart';
+import 'state/reading_settings.dart';
 import 'phone_speaker.dart';
 import 'connect/connect_service.dart';
 import 'state/share_receiver.dart';
@@ -137,6 +138,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     player: player,
     connect: connect,
     updates: updates,
+    reading: ReadingPrefs(prefs),
     child: const SizedBox(),
   );
 
