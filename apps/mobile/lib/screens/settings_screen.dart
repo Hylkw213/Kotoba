@@ -12,6 +12,7 @@ import '../logic/download_text.dart';
 import '../state/app_state.dart';
 import '../state/download_manager.dart';
 import 'pair_screen.dart';
+import 'phone_voice_screen.dart';
 
 class _Section extends StatelessWidget {
   const _Section(this.text);
@@ -120,6 +121,8 @@ class SettingsScreen extends StatelessWidget {
                   SkipIntervalTile(app: app, forward: false),
                   SkipIntervalTile(app: app, forward: true),
                   ShakeToExtendTile(app: app),
+                  if (deps.player?.phoneVoices != null)
+                    PhoneVoiceSettingTile(voices: deps.player!.phoneVoices!),
                   if (deps.player?.listening != null)
                     ListeningStatsTile(repository: deps.player!.listening!),
                 ],

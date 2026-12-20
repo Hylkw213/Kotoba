@@ -68,7 +68,12 @@ class ApiTextSource implements TextSource {
     this.words = false,
     this.book,
     this.localWords,
+    this.preferApi = false,
   });
+
+  /// With the desktop in reach, its text counts and the copy at [cachePath]
+  /// only follows it (a book without saved audio that fits the copy).
+  final bool preferApi;
 
   /// Saved word timings (a chunk-by-chunk download); read before asking the
   /// desktop, so read-along works offline.
@@ -97,7 +102,9 @@ class ApiTextSource implements TextSource {
       // A copy from an older version lacks chapter ids and ranges: refresh
       // it when the desktop is there, else it still reads fine.
       final fresh = cached != null && cached.any((c) => c.charEnd >= 0);
-      if (cached != null && cached.isNotEmpty && (fresh || api() == null)) {
+      if (cached != null &&
+          cached.isNotEmpty &&
+          (fresh && !preferApi || api() == null)) {
         return cached;
       }
     }

@@ -23,6 +23,8 @@ import 'player/listening_watcher.dart';
 import 'state/download_manager.dart';
 import 'state/export_tracker.dart';
 import 'state/inbox_manager.dart';
+import 'state/phone_voices.dart';
+import 'phone_speaker.dart';
 import 'connect/connect_service.dart';
 import 'state/share_receiver.dart';
 import 'state/upload_manager.dart';
@@ -81,6 +83,9 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     app: app,
     store: PlayerStore(prefs),
     chunkStore: downloads.chunkStore,
+    texts: downloads.texts,
+    phoneVoices: PhoneVoices(prefs: prefs, speaker: PlatformPhoneSpeaker())
+      ..attachLifecycle(),
     findDownload: downloads.forExport,
     bookmarks: BookmarkRepository(
       store: BookmarkStore(prefs),

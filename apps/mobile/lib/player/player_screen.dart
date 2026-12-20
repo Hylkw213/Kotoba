@@ -451,13 +451,36 @@ class _PlayerScreenState extends State<PlayerScreen> {
   List<Widget> _banners(BuildContext context) {
     final status = c.streamStatus;
     final msg = c.streamMessage;
+    final phone = c.phoneVoice;
+    final deps = Deps.maybeOf(context);
+    final voices = deps?.player?.phoneVoices;
+    final language =
+        c.knownDoc?.language ??
+        deps?.downloads.texts.doc(c.download.docId)?.language;
     return [
       if (c.choice != null)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
           child: _ChoiceCard(c),
         ),
-      if (msg != null && c.error == null)
+      if (phone.problem != null && c.error == null)
+        PlayerBanner(
+          key: const Key('phone-voice-problem'),
+          message: phone.problem!.message(language),
+          icon: Icons.record_voice_over_rounded,
+          isError: true,
+          actionLabel: voices == null ? null : 'Voices',
+          onAction: () => unawaited(voices!.openSettings()),
+        )
+      else if (phone.preparedAgain)
+        PlayerBanner(
+          key: const Key('prepared-again'),
+          message: 'The prepared audio is available again.',
+          icon: Icons.graphic_eq_rounded,
+          actionLabel: 'Switch back',
+          onAction: () => unawaited(c.switchVoice(phone: false)),
+        )
+      else if (msg != null && c.error == null)
         PlayerBanner(
           key: const Key('stream-status'),
           message: msg,
@@ -508,6 +531,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
           )
         else if (opening)
           const Skeleton(key: Key('chapter-skeleton'), width: 140, height: 16),
+        if (c.phoneVoice.inUse)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(
+              key: const Key('phone-voice-label'),
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.record_voice_over_rounded,
+                  size: 14,
+                  color: cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'Phone voice',
+                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
         if (!compact && c.leftOffLabel != null)
           Padding(
             padding: const EdgeInsets.only(top: 4),
@@ -1295,6 +1338,7 @@ class _StructureOf extends ChangeNotifier {
     c.durationMs,
     c.chapterIndex,
     c.streamStatus,
+    c.phoneVoice,
     c.speed,
     c.sleep.active,
     c.sleepRemaining?.inSeconds,

@@ -151,6 +151,22 @@ class ReadEntry {
   /// this one in the book). Display only: they have no time in the audio.
   List<BookImage> imagesBefore = const [];
   String get id => chunk.id;
+
+  /// The id of sentence [i] of [sentences]; null when the two don't line up
+  /// (the text was split here, not by the desktop).
+  String? sentenceId(int i) =>
+      sentences.length == chunk.sentenceIds.length &&
+          i >= 0 &&
+          i < sentences.length
+      ? chunk.sentenceIds[i]
+      : null;
+
+  /// Index into [sentences] of the desktop's sentence [id]; null when unknown.
+  int? indexOfSentence(String id) {
+    if (sentences.length != chunk.sentenceIds.length) return null;
+    final i = chunk.sentenceIds.indexOf(id);
+    return i < 0 ? null : i;
+  }
 }
 
 /// Where playback is in the text.
@@ -265,7 +281,9 @@ class ReadAlongIndex {
         if (words[k].startS * 1000 <= hit.offsetMs) w = k;
       }
       char = words[w].charStart;
-      word = (start: words[w].charStart, end: words[w].charEnd);
+      word = words[w].sentence
+          ? null
+          : (start: words[w].charStart, end: words[w].charEnd);
     } else {
       final f = len <= 0 ? 0.0 : (hit.offsetMs / len).clamp(0.0, 1.0);
       char = (f * e.chunk.text.length).floor();

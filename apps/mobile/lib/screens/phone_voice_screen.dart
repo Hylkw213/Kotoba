@@ -1,0 +1,169 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../app.dart';
+import '../logic/prepare_estimate.dart';
+import '../player/voice_sample_player.dart';
+import '../state/phone_voices.dart';
+import '../state/text_library.dart';
+import '../widgets/phone_voice_tile.dart';
+
+/// Settings > Listening > Phone voice: when Android's own voice reads, and
+/// which one for each language in the library.
+class PhoneVoiceScreen extends StatefulWidget {
+  const PhoneVoiceScreen({super.key, required this.voices, this.texts});
+  final PhoneVoices voices;
+  final TextLibrary? texts;
+
+  @override
+  State<PhoneVoiceScreen> createState() => _PhoneVoiceScreenState();
+}
+
+class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
+  final _samples = VoiceSamplePlayer(backend: () => phoneVoiceSampleBackend());
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.voices.load());
+  }
+
+  @override
+  void dispose() {
+    _samples.dispose();
+    super.dispose();
+  }
+
+  /// The languages of the library's books, each once; the phone's own when
+  /// there are no books yet.
+  List<String> _languages(BuildContext context) {
+    final seen = <String?>{};
+    final books = [
+      for (final l in widget.texts?.languages ?? const <String>[])
+        if (seen.add(primaryLanguage(l))) l,
+    ];
+    return books.isEmpty
+        ? [Localizations.localeOf(context).toLanguageTag()]
+        : books;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = widget.voices;
+    final t = Theme.of(context);
+    Widget note(String text, {Key? key}) => Padding(
+      key: key,
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+      child: Text(
+        text,
+        style: t.textTheme.bodyMedium?.copyWith(
+          color: t.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+    Widget head(String text) => Padding(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 4),
+      child: Semantics(
+        header: true,
+        child: Text(
+          text,
+          style: t.textTheme.labelLarge?.copyWith(color: t.colorScheme.primary),
+        ),
+      ),
+    );
+    return Scaffold(
+      appBar: AppBar(title: const Text('Phone voice')),
+      body: ListenableBuilder(
+        listenable: Listenable.merge([v, ?widget.texts]),
+        builder: (context, _) {
+          final found = v.found;
+          return ListView(
+            padding: const EdgeInsets.only(bottom: 32),
+            children: [
+              note(
+                "Android's own voice reads a book on the phone itself: "
+                'plainer, but it starts at once and needs no computer.',
+              ),
+              RadioGroup<PhoneVoiceMode>(
+                groupValue: v.mode,
+                onChanged: (m) {
+                  if (m != null) unawaited(v.setMode(m));
+                },
+                child: Column(
+                  children: [
+                    for (final m in PhoneVoiceMode.values)
+                      RadioListTile<PhoneVoiceMode>(
+                        key: Key('phone-voice-mode-${m.name}'),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                        ),
+                        value: m,
+                        title: Text(m.label),
+                      ),
+                  ],
+                ),
+              ),
+              if (v.mode != PhoneVoiceMode.off) ...[
+                if (found == null)
+                  const Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (!found.hasEngine)
+                  note(
+                    PhoneVoiceProblem.noEngine.message(null),
+                    key: const Key('phone-voice-no-engine'),
+                  )
+                else
+                  for (final l in _languages(context)) ...[
+                    head('${languageName(l)} books'),
+                    if (v.voicesFor(l).isEmpty)
+                      note(PhoneVoiceProblem.noVoice.message(l)),
+                    for (final a in v.voicesFor(l))
+                      PhoneVoiceTile(
+                        voice: a,
+                        voices: v,
+                        samples: _samples,
+                        selected: v.voiceFor(l)?.id == a.id,
+                        onSelect: () => unawaited(v.setVoice(l, a.id)),
+                      ),
+                  ],
+                PhoneVoiceSettingsTile(voices: v),
+                note(
+                  'Only voices that work without a connection are shown: the '
+                  'others send the text of your book to a server.',
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// The row in Settings > Listening.
+class PhoneVoiceSettingTile extends StatelessWidget {
+  const PhoneVoiceSettingTile({super.key, required this.voices});
+  final PhoneVoices voices;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = Deps.maybeOf(context)?.downloads.texts;
+    return ListenableBuilder(
+      listenable: voices,
+      builder: (context, _) => ListTile(
+        key: const Key('phone-voice-setting'),
+        title: const Text('Phone voice'),
+        subtitle: Text(voices.mode.label),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PhoneVoiceScreen(voices: voices, texts: texts),
+          ),
+        ),
+      ),
+    );
+  }
+}

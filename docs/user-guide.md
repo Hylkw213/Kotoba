@@ -249,6 +249,34 @@ on the desktop, Listening on the phone). They are global settings
 so they work, and can be changed, offline (like auto-rewind). Skipping moves by seconds of real listening time, so
 at 2x a 30 s skip covers a minute of the book.
 
+## Phone voice
+
+Without your computer the phone plays the audio saved on it. For everything
+else there is the **phone voice**: Android's own text-to-speech reads the book,
+on the phone itself. It is plainer than Kotoba's voices, but works offline and
+needs nothing prepared.
+
+- **When it reads**: Settings > Listening > **Phone voice** on the phone.
+  **When the computer's audio isn't available** (the default) uses it for a book
+  with no audio on the phone, and where the saved part of a download ends.
+  **Always** uses it for every book, except for audiobook files (M4B, MP3) you
+  downloaded. **Off** never does.
+- **Which voice**: the same screen lists the voices on your phone for the
+  languages in your library, each with a play button. **Get more voices** opens
+  Android's text-to-speech settings, where you can install others.
+- The player shows **Phone voice** while it reads. When prepared audio is there
+  again, it offers **Switch back**; it never changes voice by itself.
+- **Any book, after connecting once**: while connected, the phone saves the text
+  of every book in your library, also those you never opened. Text is small
+  (about a megabyte for a novel). Books without any audio on the phone then show
+  up in the offline Library too.
+- Words are marked as they are read if Android's engine reports them, else the
+  sentence. Parts the book is set to skip are skipped.
+- Your place syncs by sentence, so you can go on with another voice, on the
+  phone or the computer, from the sentence you stopped at.
+- Voices that need an internet connection send the text to a server. Kotoba
+  doesn't offer those.
+
 ## Bookmarks and notes
 
 Bookmark a sentence to come back to it, optionally with a note. A bookmark

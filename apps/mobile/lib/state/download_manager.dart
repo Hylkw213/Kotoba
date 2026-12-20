@@ -17,6 +17,7 @@ import '../player/text_source.dart';
 import '../storage/chunk_store.dart';
 import '../storage/download.dart';
 import 'app_state.dart';
+import 'text_library.dart';
 import 'transfer_slots.dart';
 import 'chunk_downloader.dart';
 
@@ -128,6 +129,15 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The phone's chunk-by-chunk copies of books (see [startBook]).
   final ChunkStore chunkStore;
+
+  /// The text of every book in the library, for the phone voice.
+  late final texts = TextLibrary(baseDir: baseDir, api: _connectedApi);
+
+  DownloadApi? _connectedApi() {
+    final a = app.api;
+    return a == null || !app.isConnected ? null : _downloadApi(a);
+  }
+
   static const _key = 'download_index';
   static const _booksKey = 'chunk_books';
   static const _pendingKey = 'pending_delivered';
@@ -319,10 +329,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       docId: docId,
       title: title,
       store: chunkStore,
-      api: () {
-        final a = app.api;
-        return a == null || !app.isConnected ? null : _downloadApi(a);
-      },
+      api: _connectedApi,
       saveCover: (bytes) => saveCover(docId, bytes),
       onTransportError: app.noteTransportError,
       queuedByPhone: queuedByPhone,
@@ -432,6 +439,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       unawaited(_askBackgroundOnce());
     }
     await _refreshTexts(docs);
+    await texts.sync(docs);
   }
 
   bool _refreshing = false;
@@ -749,6 +757,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     _notifyTimer?.cancel();
     _phoneBooks.dispose();
     _layout.dispose();
+    texts.dispose();
     app.removeListener(_onApp);
     for (final b in books.values) {
       b.removeListener(_onBook);
