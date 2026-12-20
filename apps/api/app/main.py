@@ -124,6 +124,7 @@ async def lifespan(app: FastAPI):
     # app in the same process (tests start many) must not inherit it, or
     # every real failure is recorded as a shutdown interruption.
     shutdown_state.reset()
+    unwatch_signals = shutdown_state.watch_signals()
     warn_if_no_token(get_api_token())
     # A restore prepared by the previous run takes effect here, while nothing
     # has the library open (services/backup.py).
@@ -136,6 +137,8 @@ async def lifespan(app: FastAPI):
         _log.exception("the restored library couldn't be opened; went back to the previous one")
         restored = False
         app.state.db = await open_db(get_db_path())
+    # Before the engines are asked for their voices, so they list these too.
+    await asyncio.to_thread(backup.install_voices, get_data_dir())
     app.state.backup = backup_router.BackupJobs(restored)
     app.state.bus = EventBus()
     app.state.now_playing = None
@@ -282,6 +285,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         shutdown_state.mark_shutting_down()
+        unwatch_signals()
         await app.state.backup.stop()
         if app.state.library_sync_task is not None:
             app.state.library_sync_task.cancel()

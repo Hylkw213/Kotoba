@@ -11,6 +11,8 @@
                          images too, so it plays without being read again
     library/<n>.<ext>    the books in the library folder (optional); their
                          real names are in the manifest
+    voices/<engine>/...  the voices the user made: blends, and described,
+                         cloned and paced ones (`own_voices.py`)
 
 A book's text, cover and pictures are made from its file, so they are left
 out: a restored book without text is `uploaded`, and the normal startup repair
@@ -18,7 +20,8 @@ reads it again. Sentence ids can come out differently then (another Kotoba
 version), so bookmarks find their place by their quote and the reading
 position by `position.json` (`bookmarks.relocate_by_anchor`).
 
-Not in it: the runtime, voice models, logs, caches, and the phone pairing
+Not in it: the runtime, voice models and the voices that come with them,
+tries of a voice that weren't saved, logs, caches, and the phone pairing
 (private keys, kept by the desktop app outside the data folder).
 
 **Consistency.** The database and the files are not one transaction. The
@@ -26,7 +29,8 @@ files' times are listed *before* the snapshot and compared when each file is
 copied, so a book whose text was replaced in between is noticed, and the
 backup starts over (its sentence ids must match the saved positions, also
 for `position.json`). Books still being imported are exempt: they are
-extracted again after a restore, like after any restart.
+extracted again after a restore, like after any restart. Voices are read after
+the snapshot, so every voice a book uses is there; a damaged one is left out.
 
 **Restoring** never touches the live library. `prepare_restore` unpacks into
 `<data>/restore-staging`, checks and migrates the database there, and writes
@@ -34,9 +38,19 @@ a marker last. The swap itself is a few renames in `apply_pending_restore`,
 at the next start, before the database is opened. The old library is kept in
 `<data>/before-restore` until the new one has opened.
 
+The voices are the exception: they live in the engines' folders and are added
+to what is there (`install_voices`), never replaced or removed, because a
+described or cloned voice can't be made again. Until then they wait in
+`before-restore/voices`. They go in after the restored library has opened, so
+there is nothing to undo when it doesn't, and before the api asks an engine for
+its voices. The engines may be running by then, but only write to these files
+when the api asks them to (and once when they start, to name blends made before
+names were required; the Kotoba that prepared the restore has done that).
+
 **The archive is untrusted**: entry names must match what a backup contains,
 ids in the database that become paths are checked, stored paths are rebuilt
-from the document's id, and the database may hold no triggers or views.
+from the document's id, and the database may hold no triggers or views. Voices
+are unpacked under their exact names only, and their contents are checked.
 """
 
 from __future__ import annotations
@@ -62,12 +76,14 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from app.db import SCHEMA_VERSION, open_db
-from app.services import bookmarks, library_scan
+from app.services import bookmarks, library_scan, own_voices
 
 _log = logging.getLogger(__name__)
 
 FORMAT = "kotoba-backup"
-FORMAT_VERSION = 2  # 2: books without prepared audio come without their text
+# 2: books without prepared audio come without their text
+# 3: the voices the user made (an older Kotoba refuses names it doesn't know)
+FORMAT_VERSION = 3
 
 STAGING = "restore-staging"
 PREVIOUS = "before-restore"
@@ -75,6 +91,7 @@ SNAPSHOT_PREFIX = "backup-snapshot-"
 _READY = "READY"  # everything is unpacked and checked; nothing moved yet
 _INSTALL = "INSTALL"  # the old library is out of the way
 
+_VOICES = "voices"
 _DB = "app.sqlite"
 _DB_FILES = (_DB, "app.sqlite-wal", "app.sqlite-shm")
 _CHUNK = 1024 * 1024
@@ -82,6 +99,7 @@ _MAX_MANIFEST_BYTES = 64 * 1024 * 1024
 # Left free on a disk we write to, so the rest of the system keeps working.
 _HEADROOM_BYTES = 200 * 1024 * 1024
 _MAX_ATTEMPTS = 4
+_MAX_VOICE_FILES = 2 * own_voices.MAX_VOICES * len(own_voices.CLIP_ENGINES) + len(own_voices.BLEND_ENGINES)
 
 _SOURCE_RE = re.compile(r"docs/[^/]+/source\.[a-z0-9]+")
 _LOG = "extract.log"
@@ -267,9 +285,14 @@ def estimate(data_dir: Path, home: str | None) -> dict[str, Any]:
         books = db.execute("SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL").fetchone()[0]
         folder = _library_folder(db, home)
     library = _library_files(folder) if folder else []
+    voices = voice_bytes = 0
+    for files, n in own_voices.collect():
+        voices += n
+        voice_bytes += sum(map(len, files.values()))
     return {
         "books": books,
-        "base_bytes": core + sum(p.stat().st_size for n in _DB_FILES if (p := data_dir / n).exists()),
+        "voices": voices,
+        "base_bytes": core + voice_bytes + sum(p.stat().st_size for n in _DB_FILES if (p := data_dir / n).exists()),
         "audio_bytes": audio,
         "library_bytes": sum(size for _, _, size in library),
         "library_files": len(library),
@@ -379,6 +402,7 @@ def _write_archive(
         "app_version": app_version,
         "schema_version": SCHEMA_VERSION,
         "books": sum(1 for r in rows if r[2] is None),
+        "voices": 0,  # counted below
         "audio": include_audio,
         "library": folder is not None,
         "library_folder": library_path[0] if library_path else None,
@@ -417,6 +441,11 @@ def _write_archive(
 
     progress(0, total)
     with zipfile.ZipFile(part, "w", allowZip64=True) as zf:
+        for files, n in own_voices.collect():
+            _check(cancel)
+            for name, data in files.items():
+                zf.writestr(f"{_VOICES}/{name}", data, compress_type=zipfile.ZIP_DEFLATED)
+            manifest["voices"] += n
         zf.writestr("manifest.json", json.dumps(manifest, indent=1), compress_type=zipfile.ZIP_DEFLATED)
         add(zf, snapshot, _DB)
         for doc_id, anchor in anchors.items():
@@ -450,6 +479,7 @@ class BackupInfo:
     library: bool
     library_folder: str | None
     home: str | None
+    voices: int = 0
     library_files: list[dict[str, str]] = field(default_factory=list)
     window_settings: dict[str, str] = field(default_factory=dict)
 
@@ -493,6 +523,7 @@ def _read_info(zf: zipfile.ZipFile) -> BackupInfo:
             library=bool(m["library"]),
             library_folder=str(m["library_folder"]) if m.get("library_folder") else None,
             home=str(m["home"]) if m.get("home") else None,
+            voices=int(m.get("voices") or 0),  # not in version 2
             library_files=files,
             window_settings={str(k): str(v) for k, v in (m.get("window_settings") or {}).items()},
         )
@@ -582,6 +613,7 @@ async def prepare_restore(
             _unpack, source, data_dir, staging, home, library_folder, cancel, progress
         )
         _check(cancel)
+        await asyncio.to_thread(_check_voices, staging / _VOICES)
         await asyncio.to_thread(_check_database, staging / _DB)
         # The normal migrations, on the copy.
         db = await open_db(staging / _DB)
@@ -625,6 +657,7 @@ def _unpack(
 
             plan: list[tuple[zipfile.ZipInfo, Path]] = []
             seen: set[str] = set()
+            voice_files = 0
             sizes = {"data": 0, "library": 0}
             for e in zf.infolist():
                 if e.filename == "manifest.json":
@@ -634,6 +667,11 @@ def _unpack(
                     raise BackupError(_DAMAGED)
                 seen.add(e.filename)
                 if e.filename == _DB or (parts[0] == "docs" and len(parts) >= 3 and _ID_RE.fullmatch(parts[1])):
+                    plan.append((e, staging.joinpath(*parts)))
+                    sizes["data"] += e.file_size
+                elif parts[0] == _VOICES and len(parts) == 3 and (limit := own_voices.size_limit(parts[1], parts[2])):
+                    if e.file_size > limit or (voice_files := voice_files + 1) > _MAX_VOICE_FILES:
+                        raise BackupError(_DAMAGED)
                     plan.append((e, staging.joinpath(*parts)))
                     sizes["data"] += e.file_size
                 elif e.filename in by_entry and re.fullmatch(r"library/\d+\.\w+", e.filename):
@@ -684,6 +722,13 @@ def _inside_doc(stored: str, doc_id: str) -> str | None:
     """The part of a stored absolute path below `docs/<doc_id>/`, or None."""
     _, sep, rest = stored.replace("\\", "/").rpartition(f"/docs/{doc_id}/")
     return rest if sep and _safe_name(rest) else None
+
+
+def _check_voices(top: Path) -> None:
+    try:
+        own_voices.check_unpacked(top)
+    except (ValueError, FileNotFoundError) as exc:
+        raise BackupError(_DAMAGED) from exc
 
 
 def _check_database(path: Path) -> None:
@@ -841,6 +886,8 @@ def apply_pending_restore(data_dir: Path) -> bool | None:
         for name in (_DB, "docs"):
             if (staging / name).exists():
                 os.rename(staging / name, data_dir / name)
+        if (staging / _VOICES).exists():
+            os.rename(staging / _VOICES, previous / _VOICES)  # see install_voices
         shutil.rmtree(staging, ignore_errors=True)
         _log.info("the restored library is in place")
         return True
@@ -866,8 +913,28 @@ def roll_back(data_dir: Path) -> bool:
     return bool(back)
 
 
+def install_voices(data_dir: Path) -> None:
+    """The restored library has opened: add the voices that came with it. Call
+    before asking an engine for its voices. Does nothing without any. If it
+    fails they stay where they are, for the next start."""
+    voices = data_dir / PREVIOUS / _VOICES
+    if not voices.exists():
+        return
+    try:
+        own_voices.install(voices)
+    except Exception:
+        _log.exception("couldn't put all restored voices in place; trying again at the next start")
+        return
+    shutil.rmtree(voices, ignore_errors=True)
+
+
 def remove_previous(data_dir: Path) -> None:
-    """The restored library has opened: the old one can go. Blocking."""
+    """The restored library has opened: the old one can go. Blocking. Voices
+    that `install_voices` couldn't put in place stay."""
     previous = data_dir / PREVIOUS
-    if previous.exists():
+    if not (previous / _VOICES).exists():
         shutil.rmtree(previous, ignore_errors=True)
+        return
+    for name in _DB_FILES:
+        (previous / name).unlink(missing_ok=True)
+    shutil.rmtree(previous / "docs", ignore_errors=True)

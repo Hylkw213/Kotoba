@@ -62,6 +62,12 @@ class TestVramReader:
         assert reader.card == "card1"
         assert reader.read() == VramUsage(used_mb=500 / (1024 * 1024), total_mb=2000 / (1024 * 1024))
 
+    def test_the_integrated_gpu_is_not_the_one(self, tmp_path):
+        # A Ryzen's own GPU has the same files, and may come first.
+        _write_card(tmp_path, "card0", used=119, total=512)
+        _write_card(tmp_path, "card1", used=3000, total=20464)
+        assert VramReader(drm_root=tmp_path).card == "card1"
+
     def test_explicit_card_overrides_auto_detect(self, tmp_path):
         _write_card(tmp_path, "card0", used=1, total=1000)
         _write_card(tmp_path, "card5", used=2, total=2000)
@@ -497,5 +503,36 @@ async def test_pressure_flip_notifies_listener_once_per_change():
         reader.usage = VramUsage(used_mb=1000, total_mb=20000)
         await mgr._vram_tick()
         assert calls == [True, False]
+    finally:
+        await mgr.stop()
+
+
+@pytest.mark.parametrize(("used_mb", "room"), [(3000, True), (15000, False)])
+async def test_room_for_loading_ahead_never_counts_on_unloading(used_mb, room):
+    """16GB budget: a full card is no room, even with an idle engine that
+    `acquire()` would unload for it."""
+    book = FakeEngine("book", "http://book.test", coresident=True)
+    blend = FakeEngine("blend", "http://blend.test", coresident=True)
+    reader = FakeVramReader(VramUsage(used_mb=1000, total_mb=20000))
+    mgr = EngineManager(
+        EventBus(), _configs(book, blend, expected_vram_mb={"book": 1200, "blend": 1200}),
+        transport=make_transport([book, blend]), vram_reader=reader, vram_reserve_mb=4096,
+    )
+    try:
+        await mgr.acquire("book")
+        reader.usage = VramUsage(used_mb=used_mb, total_mb=20000)
+        assert mgr.has_room_for("blend") is room
+        assert blend.load_calls == 0 and (await mgr.get_status("book"))["loaded"]
+    finally:
+        await mgr.stop()
+
+
+async def test_an_engine_that_would_replace_another_has_no_room():
+    book = FakeEngine("book", "http://book.test", coresident=False)
+    blend = FakeEngine("blend", "http://blend.test", coresident=True)
+    mgr = EngineManager(EventBus(), _configs(book, blend), transport=make_transport([book, blend]))
+    try:
+        await mgr.acquire("book")
+        assert mgr.has_room_for("blend") is False and mgr.has_room_for("book") is True
     finally:
         await mgr.stop()

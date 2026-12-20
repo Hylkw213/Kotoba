@@ -366,8 +366,8 @@ class Backend(EngineBackend):
     def delete_voice(self, voice_id: str) -> None:
         self._voice_store().delete(voice_id)
 
-    def create_blend(self, name: str, components: list[BlendComponent]) -> Voice:
-        return self._voice_store().create_blend(name, components)
+    def create_blend(self, name: str, components: list[BlendComponent], try_out: bool = False) -> Voice:
+        return self._voice_store().create_blend(name, components, try_out)
 
     def load(self, progress_cb: ProgressCallback) -> None:
         if self._runtime == "onnx":

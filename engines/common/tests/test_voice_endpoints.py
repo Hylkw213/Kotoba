@@ -48,7 +48,7 @@ class _Managing(_Plain):
     def delete_voice(self, vid):
         raise VoiceManagementError(409, "protected")
 
-    def create_blend(self, name, components):
+    def create_blend(self, name, components, try_out=False):
         return Voice(id="af_blend_00", name=name, blend=components, removable=True)
 
 

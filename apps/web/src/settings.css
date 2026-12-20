@@ -447,7 +447,9 @@ button.voice-row-preview:hover { background: var(--play-bg); color: var(--play-f
   text-align: left; color: var(--text);
 }
 .voice-row:not(.selected) .voice-row-select:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
-.voice-row-name { font-size: 14px; }
+.voice-row-name { font-size: 14px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-picker-error { flex: none; margin: 0 16px 10px; overflow-wrap: anywhere; }
+.voice-picker-confirm p { overflow-wrap: anywhere; }
 .voice-row.selected .voice-row-name { font-weight: 600; }
 .voice-row-check { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); display: inline-flex; color: var(--text); }
 .voice-row-check svg { width: 16px; height: 16px; }
@@ -546,6 +548,22 @@ body:has(.voice-panel) :is(.main, .library-view) { margin-right: var(--voice-pan
 .blend-form-pct { flex: none; width: 2.4rem; text-align: right; font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .blend-form-row .voice-row-icon { margin-right: 0; }
 .blend-form-row .voice-row-icon svg { width: 12px; height: 12px; }
+.listen-button { margin-right: auto; gap: 6px; }
+.listen-button svg { width: 12px; height: 12px; }
+.voice-picker-make { display: flex; flex-wrap: wrap; gap: 8px; }
+.design-form-description {
+  width: 100%; box-sizing: border-box; padding: 8px 10px; resize: vertical;
+  border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  font: inherit; font-size: 13px; line-height: 1.45;
+}
+.design-form-description:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.design-form-row { display: flex; gap: 8px; }
+.design-form-row select { flex: 1; min-width: 0; }
+.design-form-file { max-width: 100%; font-size: 13px; color: var(--text-muted); }
+.design-form-takes { display: flex; flex-direction: column; gap: 2px; max-height: 9.5rem; overflow-y: auto; }
+.design-form-take { display: flex; align-items: center; gap: 8px; }
+.design-form-take label { display: flex; flex: 1; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; }
+.design-form-take input { accent-color: var(--accent); }
 
 /* Progress (downloads): 4px track, accent fill. */
 .voice-manager-progress { height: 4px; border-radius: 999px; background: var(--track); overflow: hidden; }

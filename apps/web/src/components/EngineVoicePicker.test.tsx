@@ -33,6 +33,12 @@ vi.mock("../store/reader", () => ({
 
 const apiMock = vi.hoisted(() => ({
   createBlend: vi.fn(),
+  makeDesignTake: vi.fn(),
+  saveDesign: vi.fn(),
+  cloneVoice: vi.fn(),
+  tryBlend: vi.fn(),
+  preloadEngine: vi.fn(),
+  paceVoice: vi.fn(),
   deleteVoice: vi.fn(),
   getPreparedVoices: vi.fn(async () => [] as { engine_id: string; voice_id: string; duration_s: number }[]),
 }));
@@ -46,6 +52,12 @@ vi.mock("../lib/voiceSamples", async (orig) => ({
 vi.mock("../api/client", () => ({
   enginePreviewUrl: (e: string, v: string) => `/preview/${e}/${v}`,
   createBlend: apiMock.createBlend,
+  makeDesignTake: apiMock.makeDesignTake,
+  saveDesign: apiMock.saveDesign,
+  cloneVoice: apiMock.cloneVoice,
+  tryBlend: apiMock.tryBlend,
+  preloadEngine: apiMock.preloadEngine,
+  paceVoice: apiMock.paceVoice,
   deleteVoice: apiMock.deleteVoice,
   getPreparedVoices: apiMock.getPreparedVoices,
 }));
@@ -455,9 +467,60 @@ describe("EngineVoicePicker blends, search and downloaded books", () => {
   const voiceButton = (name: string) =>
     Array.from(container.querySelectorAll<HTMLButtonElement>(".voice-row-select")).find((b) => b.textContent?.includes(name));
 
-  it("lists every voice ready to use, blends in their own chip", async () => {
+  const type = (el: Element, value: string) =>
+    act(async () => {
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+  it("clones a recording, and changes the pace of a voice", async () => {
+    state.engines = [
+      {
+        ...managed(),
+        id: "zonos",
+        supports_blends: false,
+        voice_clone_languages: ["en-US", "ko"],
+        voice_pace_languages: ["en-US"],
+        voices: [
+          { id: "en-US_Wyatt", name: "Wyatt", language: "en-US", language_label: "American English" },
+          { id: "ko_Minjun", name: "Minjun", language: "ko", language_label: "Korean" },
+          { id: "en-US_pace-1", name: "Slow Wyatt", language: "en-US", language_label: "American English", made: "pace" },
+        ],
+      },
+    ];
+    state.currentDoc = { engine_id: "zonos", voice_id: "en-US_Wyatt", language: "en", audio_mode: "save" };
+    apiMock.cloneVoice.mockReset().mockRejectedValueOnce(new Error("too short")).mockResolvedValue({ id: "en-US_clone-1" });
+    apiMock.paceVoice.mockReset().mockResolvedValue({ id: "en-US_pace-2" });
     await open();
-    expect(chips(container)).toEqual(["English", "Blends"]);
+    const save = () => byText("Save and use") as HTMLButtonElement;
+
+    await click(byText("Clone a voice"));
+    const file = new File(["x"], "me.m4a");
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(input, "files", { value: [file] });
+    await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(save().disabled).toBe(true);
+    await type(container.querySelector('[aria-label="Voice name"]')!, "Me");
+    await act(async () => save().click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("too short");
+    await act(async () => save().click()); // the form is still filled in
+    expect(apiMock.cloneVoice).toHaveBeenLastCalledWith("zonos", file, "Me", "en-US");
+    expect(playerState.player!.setEngineVoice).toHaveBeenLastCalledWith("zonos", "en-US_clone-1");
+
+    await click(byText("Change the pace"));
+    // Korean has no pace, and a voice at a pace isn't changed again.
+    const options = Array.from(container.querySelectorAll('select[aria-label="Voice"] option')).map((o) => o.textContent);
+    expect(options).toEqual(["Wyatt (American English)"]);
+    await type(container.querySelector('[aria-label="Voice name"]')!, "Bedtime");
+    await act(async () => save().click());
+    expect(apiMock.paceVoice).toHaveBeenCalledWith("zonos", "Bedtime", "en-US_Wyatt", "slow");
+    expect(playerState.player!.setEngineVoice).toHaveBeenLastCalledWith("zonos", "en-US_pace-2");
+  });
+
+  it("lists every voice ready to use, the user's own in their own chip", async () => {
+    await open();
+    expect(chips(container)).toEqual(["English", "My voices"]);
     expect(names(container)).toEqual(["Heart", "Bella", "Sky"]);
     expect(container.textContent).not.toContain("Download");
     await click(Array.from(container.querySelectorAll(".voice-picker-chip"))[1]);
@@ -474,14 +537,60 @@ describe("EngineVoicePicker blends, search and downloaded books", () => {
     await click(voiceButton("Sky"));
     expect(playerState.player!.setEngineVoice).not.toHaveBeenCalled();
     expect(Array.from(container.querySelectorAll('[data-testid="blend-pct"]')).map((n) => n.textContent)).toEqual(["50%", "50%"]);
+    // A blend needs a name: it is shown in the player bar and the library.
+    expect((byText("Create and use") as HTMLButtonElement).disabled).toBe(true);
+    await type(container.querySelector('[aria-label="Blend name"]')!, " Evening ");
     await act(async () => byText("Create and use")!.click());
-    expect(apiMock.createBlend).toHaveBeenCalledWith("kokoro", "Heart + Sky", [
+    expect(apiMock.createBlend).toHaveBeenCalledWith("kokoro", "Evening", [
       { voice: "af_heart", weight: 50 },
       { voice: "af_sky", weight: 50 },
     ]);
     expect(state.loadEngines).toHaveBeenCalled();
     expect(playerState.player!.setEngineVoice).toHaveBeenCalledWith("kokoro", "af_blend_2");
-    expect(pressedChip(container)).toBe("Blends");
+    expect(pressedChip(container)).toBe("My voices");
+  });
+
+  it("loads the model while the voices are being picked, and says so", async () => {
+    apiMock.preloadEngine.mockReset().mockRejectedValue(new Error("offline")); // only a head start
+    state.engines = [{ ...managed(), loaded: false, availability: "loading" }] as never;
+    await open();
+    expect(apiMock.preloadEngine).not.toHaveBeenCalled();
+    await click(byText("Blend voices"));
+    expect(apiMock.preloadEngine).toHaveBeenCalledTimes(1);
+    expect(apiMock.preloadEngine).toHaveBeenCalledWith("kokoro");
+    expect(container.textContent).not.toContain("still loading");
+    await click(voiceButton("Sky"));
+    expect(container.querySelector(".blend-form")?.textContent).toContain("still loading");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("plays a blend before it is created, and makes a new sample only when it changed", async () => {
+    const originalAudio = (globalThis as unknown as { Audio?: unknown }).Audio;
+    (globalThis as unknown as { Audio: unknown }).Audio = FakeAudio;
+    FakeAudio.instances = [];
+    apiMock.tryBlend.mockReset().mockResolvedValueOnce("one").mockResolvedValueOnce("two").mockRejectedValue(new Error("busy"));
+    await open();
+    await click(byText("Blend voices"));
+    expect((byText("Listen") as HTMLButtonElement).disabled).toBe(true); // one voice isn't a blend
+    await click(voiceButton("Sky"));
+    await act(async () => byText("Listen")!.click()); // no name needed
+    expect(apiMock.tryBlend).toHaveBeenCalledWith("kokoro", [
+      { voice: "af_heart", weight: 50 },
+      { voice: "af_sky", weight: 50 },
+    ]);
+    expect(FakeAudio.instances[0].src).toBe("data:audio/wav;base64,one");
+    await act(async () => byText("Stop")!.click());
+    await act(async () => byText("Listen")!.click());
+    expect(apiMock.tryBlend).toHaveBeenCalledTimes(1);
+    const slider = container.querySelector('[aria-label="Amount of Sky"]')!;
+    await type(slider, "80");
+    await act(async () => byText("Listen")!.click());
+    expect(FakeAudio.instances[0].src).toBe("data:audio/wav;base64,two");
+    await type(slider, "20");
+    await act(async () => byText("Listen")!.click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("busy");
+    expect(apiMock.createBlend).not.toHaveBeenCalled();
+    (globalThis as unknown as { Audio: unknown }).Audio = originalAudio;
   });
 
   it("keeps the blend when creating it fails", async () => {
@@ -489,6 +598,7 @@ describe("EngineVoicePicker blends, search and downloaded books", () => {
     await open();
     await click(byText("Blend voices"));
     await click(voiceButton("Sky"));
+    await type(container.querySelector('[aria-label="Blend name"]')!, "Evening");
     await act(async () => byText("Create and use")!.click());
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("no network");
     expect(container.querySelectorAll(".blend-form-row")).toHaveLength(2);
@@ -513,6 +623,11 @@ describe("EngineVoicePicker blends, search and downloaded books", () => {
     expect(container.querySelector('[aria-label^="Delete"]')).toBeNull();
     await click(Array.from(container.querySelectorAll(".voice-picker-chip"))[1]);
     await click(container.querySelector('[aria-label="Delete Mix"]'));
+    expect(apiMock.deleteVoice).not.toHaveBeenCalled(); // asks first
+    await click(byText("Keep"));
+    expect(byText("Keep")).toBeFalsy();
+    await click(container.querySelector('[aria-label="Delete Mix"]'));
+    await click(byText("Delete"));
     expect(apiMock.deleteVoice).toHaveBeenCalledWith("kokoro", "af_blend_1");
   });
 
@@ -520,6 +635,85 @@ describe("EngineVoicePicker blends, search and downloaded books", () => {
     state.engines = [{ ...managed(), supports_blends: false }];
     await open();
     expect(byText("Blend voices")).toBeUndefined();
+  });
+
+  describe("describing a voice", () => {
+    let originalAudio: unknown;
+    const describeIt = async () => {
+      await click(byText("Describe a voice"));
+      await type(container.querySelector("textarea")!, " gravelly old man ");
+      await act(async () => byText("Try it")!.click());
+    };
+
+    beforeEach(() => {
+      originalAudio = (globalThis as unknown as { Audio?: unknown }).Audio;
+      (globalThis as unknown as { Audio: unknown }).Audio = FakeAudio;
+      FakeAudio.instances = [];
+      state.engines = [
+        {
+          ...managed(),
+          id: "voxcpm",
+          supports_blends: false,
+          voice_design_languages: ["en-US", "nl"],
+          voices: [
+            { id: "en-US_a", name: "Clara", language: "en-US", language_label: "American English" },
+            { id: "nl_a", name: "Clara", language: "nl", language_label: "Dutch" },
+          ],
+        },
+      ];
+      state.currentDoc = { engine_id: "voxcpm", voice_id: "nl_a", language: "nl", audio_mode: "save" };
+      let n = 0;
+      apiMock.makeDesignTake.mockReset().mockImplementation(async () => {
+        n += 1;
+        return { take_id: `t${n}`, audio_wav_b64: `wav${n}`, sample_rate: 48000, duration_s: 9 };
+      });
+      apiMock.saveDesign.mockReset().mockResolvedValue({ id: "nl_design-1", name: "Opa" });
+    });
+    afterEach(() => {
+      (globalThis as unknown as { Audio: unknown }).Audio = originalAudio;
+    });
+
+    it("plays each try, then saves and uses the chosen one", async () => {
+      await open();
+      expect(byText("Blend voices")).toBeUndefined();
+      await describeIt();
+      // In the book's language, without being asked.
+      expect(apiMock.makeDesignTake).toHaveBeenCalledWith("voxcpm", "gravelly old man", "nl");
+      expect(FakeAudio.instances[0].src).toBe("data:audio/wav;base64,wav1");
+      await act(async () => byText("Try again")!.click());
+      expect(FakeAudio.instances[0].src).toBe("data:audio/wav;base64,wav2");
+      await click(container.querySelector('.design-form-take input[type="radio"]'));
+      await type(container.querySelector('[aria-label="Voice name"]')!, "Opa");
+      await act(async () => byText("Save and use")!.click());
+      expect(apiMock.saveDesign).toHaveBeenCalledWith("voxcpm", "t1", "Opa");
+      expect(playerState.player!.setEngineVoice).toHaveBeenCalledWith("voxcpm", "nl_design-1");
+      expect(container.querySelector(".design-form")).toBeNull();
+    });
+
+    it("keeps the form and its tries when something fails", async () => {
+      await open();
+      await describeIt();
+      apiMock.makeDesignTake.mockRejectedValue(new Error("waiting for VRAM"));
+      await act(async () => byText("Try again")!.click());
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("waiting for VRAM");
+      apiMock.saveDesign.mockRejectedValue(new Error("gone"));
+      expect((byText("Save and use") as HTMLButtonElement).disabled).toBe(true); // no name yet
+      await type(container.querySelector('[aria-label="Voice name"]')!, "Opa");
+      await act(async () => byText("Save and use")!.click());
+      expect(container.querySelectorAll(".design-form-take")).toHaveLength(1);
+      expect(playerState.player!.setEngineVoice).not.toHaveBeenCalled();
+    });
+
+    it("lists a described voice under My voices, where it can be deleted", async () => {
+      state.engines[0].voices.push({ id: "nl_design-1", name: "Opa", language: "nl", language_label: "Dutch", made: "design" });
+      await open();
+      expect(chips(container)).toEqual(["Dutch", "American English", "My voices"]);
+      await click(Array.from(container.querySelectorAll(".voice-picker-chip"))[2]);
+      await click(container.querySelector('[aria-label="Delete Opa"]'));
+      expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain("can't be made again");
+      await click(byText("Delete"));
+      expect(apiMock.deleteVoice).toHaveBeenCalledWith("voxcpm", "nl_design-1");
+    });
   });
 
   it("searches every language at once", async () => {

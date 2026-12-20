@@ -14,10 +14,10 @@ special volume/device entry for this (see the "VRAM budget" section of
 README.md).
 
 Card selection: an explicit `card` (or the `GPU_SYSFS_CARD` env var, e.g.
-`"card1"`) pins one card; otherwise the first `/sys/class/drm/card*`
-directory whose `device/mem_info_vram_total` file exists and is readable
-wins (a card lacking that file — e.g. an integrated GPU sharing the box
-with a discrete AMD one — is skipped). If nothing readable turns up at
+`"card1"`) pins one card; otherwise the `/sys/class/drm/card*` with the most
+memory wins. An integrated AMD GPU has these files too (512 MB of its own is
+typical) and can be `card0`, in an order that changes between starts of the
+computer; the engines run on the discrete card. If nothing readable turns up at
 all (no such sysfs path — not on Linux, no GPU, or a permissions/bind-mount
 problem), `read()` falls back to NVIDIA (below), and if that fails too it
 returns `None` and `EngineManager` disables the whole governor with a
@@ -122,12 +122,17 @@ class VramReader:
     def _find_card(self) -> str | None:
         if self._resolved_card is not None:
             return self._resolved_card
+        found: list[tuple[int, str]] = []
         for name in self._candidate_cards():
-            total_path = self._drm_root / name / "device" / "mem_info_vram_total"
-            if total_path.exists():
-                self._resolved_card = name
-                return name
-        return None
+            try:
+                total = int((self._drm_root / name / "device" / "mem_info_vram_total").read_text().strip())
+            except (OSError, ValueError):
+                continue
+            found.append((total, name))
+        if found:
+            # Equal ones: the first, as ROCm numbers them too.
+            self._resolved_card = max(found, key=lambda c: c[0])[1]
+        return self._resolved_card
 
     def read(self) -> VramUsage | None:
         """Returns the card's current (used_mb, total_mb), or `None` if
