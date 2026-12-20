@@ -13,6 +13,9 @@ class FakeAudioPlayer implements AudioPlayer {
   final double Function(IndexedAudioSource s) seconds;
 
   final list = <IndexedAudioSource>[];
+
+  /// Every source it was ever given: just_audio holds on to them too.
+  final given = <IndexedAudioSource>[];
   int index = 0;
   bool _playing = false;
   ProcessingState _ps = ProcessingState.idle;
@@ -77,6 +80,7 @@ class FakeAudioPlayer implements AudioPlayer {
     list
       ..clear()
       ..addAll(sources.cast<IndexedAudioSource>());
+    given.addAll(list);
     index = initialIndex ?? 0;
     _at = initialPosition ?? Duration.zero;
     _ps = ProcessingState.ready;
@@ -87,6 +91,7 @@ class FakeAudioPlayer implements AudioPlayer {
   @override
   Future<void> addAudioSource(AudioSource s) async {
     list.add(s as IndexedAudioSource);
+    given.add(s);
   }
 
   @override

@@ -107,6 +107,24 @@ class Prepared implements ChunkSource, SavedChunks {
   Future<void> prioritize(List<String> ids) async => prioritized.addAll(ids);
 }
 
+/// A longer book, nothing of it prepared.
+class _Long extends Prepared {
+  _Long(this.n) : super({});
+  final int n;
+  @override
+  List<StreamChunk> get chunks => [
+    for (var i = 0; i < n; i++)
+      StreamChunk(
+        id: 'c$i',
+        index: i,
+        sentenceIds: part(i).sentenceIds,
+        textLength: part(i).text.length,
+      ),
+  ];
+  @override
+  Future<StreamBook> open() async => StreamBook(chunks, List.filled(n, null));
+}
+
 class _Text implements TextSource {
   _Text(this.chunks, this.source);
   final List<TextChunk> chunks;
@@ -493,6 +511,27 @@ void main() {
       r.c.cancelSleep();
     },
   );
+
+  test('audio that was played is let go of', () async {
+    final r = await Rig.open(
+      _Long(40),
+      FakeSpeaker(),
+      mode: PhoneVoiceMode.always,
+      chunks: [for (var i = 0; i < 40; i++) part(i)],
+    );
+    await r.c.play();
+    await until(() => r.player.list.isNotEmpty, 'sound');
+    await r.playOn(150);
+    expect(r.player.given.length, greaterThan(20));
+    int size(Object s) => ((s as dynamic).bytes as Uint8List).length;
+    expect(r.player.given.where((s) => size(s) > 0).length, lessThan(16));
+    expect(r.player.list.every((s) => size(s) > 0), isTrue);
+    // Going back speaks it again.
+    await r.c.seekTo(0);
+    await until(() => r.tags.first == 'c0', 'the start');
+    expect(r.player.list.every((s) => size(s) > 0), isTrue);
+    expect(r.player.given.where((s) => size(s) > 0).length, lessThan(16));
+  });
 
   test("the engine's word places, in the order Android 15 gives them", () {
     // Measured: "It was a bright cold day in April." written to a file.

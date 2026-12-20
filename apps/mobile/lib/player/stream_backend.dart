@@ -76,7 +76,12 @@ const _kPruneAfter = 8;
 // ignore: experimental_member_use
 class _Bytes extends StreamAudioSource {
   _Bytes(this.bytes, int chunkIndex) : super(tag: chunkIndex);
-  final Uint8List bytes;
+  Uint8List bytes;
+
+  /// Lets go of the audio: just_audio keeps every source it was ever given
+  /// until the player is disposed, and a book read by the phone voice is
+  /// some 170 MB an hour.
+  void release() => bytes = Uint8List(0);
 
   @override
   // ignore: experimental_member_use
@@ -667,9 +672,19 @@ class JustAudioStreamBackend
     final src = _Bytes(bytes, need);
     if (_first < 0) {
       await _mutate(() async {
-        await _p.setAudioSources([
-          src,
-        ], initialPosition: Duration(milliseconds: _targetOffsetMs));
+        final old = [..._loaded];
+        _loaded
+          ..clear()
+          ..add(src);
+        try {
+          await _p.setAudioSources([
+            src,
+          ], initialPosition: Duration(milliseconds: _targetOffsetMs));
+        } finally {
+          for (final s in old) {
+            s.release();
+          }
+        }
         if (gen == _gen) _first = _last = need;
       });
       if (gen != _gen) return true;
@@ -677,6 +692,7 @@ class JustAudioStreamBackend
     } else {
       final wasDry = _runDry;
       await _mutate(() async {
+        _loaded.add(src);
         await _p.addAudioSource(src);
         if (gen != _gen) return;
         _last = need;
@@ -732,6 +748,9 @@ class JustAudioStreamBackend
   static const skipNoticeFor = Duration(seconds: 6);
   Timer? _skipNotice;
 
+  /// The sources in the playlist, in order.
+  final _loaded = <_Bytes>[];
+
   /// Drops long-played chunks from the front of the playlist (memory).
   Future<bool> _prune(int cur) async {
     if (_first < 0 || cur - _first < _kPruneAfter) return false;
@@ -739,6 +758,7 @@ class JustAudioStreamBackend
     await _mutate(() async {
       for (var i = 0; i < drop; i++) {
         await _p.removeAudioSourceAt(0);
+        if (_loaded.isNotEmpty) _loaded.removeAt(0).release();
         _first++;
       }
     });
