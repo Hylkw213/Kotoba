@@ -355,6 +355,7 @@ SmartScreen asks "Run anyway" the first time. What differs from Linux:
   and so is Microsoft's C++ runtime (`tools/vcruntime`): a fresh Windows
   lacks it and ONNX Runtime's DLLs need it. `src/runtime.js` copies it next to the
   runtime's `python.exe`, since extension modules don't search PATH.
+  The build puts the few DLLs `espeak-ng.exe` needs next to it as well.
 - The runtime is always the CPU flavor (`runtime/requirements-cpu-windows.txt`).
 - Closing the app asks the api to exit (`POST /api/shutdown`), then
   `taskkill /T /F` whatever is left.

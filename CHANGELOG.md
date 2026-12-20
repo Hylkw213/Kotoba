@@ -38,6 +38,10 @@ version is also its GitHub release notes (`scripts/release.sh`).
   stay behind and block the new one's setup ("Setup couldn't finish") until
   Windows was restarted. Kotoba now clears them away, and no longer leaves
   any behind. (#119)
+- **Windows: voices in other languages work on every PC.** Without Microsoft's
+  C++ runtime, which many programs install but a new PC lacks, Spanish, French,
+  Hindi, Italian and Portuguese voices failed, and unusual English words such as
+  names were skipped. Kotoba now brings what it needs. (#119)
 - **Starting Kotoba from a terminal** or another program that closes later no
   longer ends in a "JavaScript error" when Kotoba quits or restarts. (#119)
 - **A clearer start-up screen**: when a program Kotoba needs is missing, it says
