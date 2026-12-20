@@ -490,6 +490,16 @@ the computer, the whole library is there again. A book still downloading plays t
 and skips the ones that aren't; past the last saved part it waits for the
 computer. Saving as MP3/M4B and sending books need the computer.
 
+For only a few chapters, open the book, tap ⋮ and choose **Save some
+chapters**. The chapter you are in is selected already; add the ones you want
+and pick M4B or MP3. Your computer makes one file of them, and only has to
+prepare those chapters. In Downloads the file has its own line, such as
+"Chapters 4-5", and the player says it too. It doesn't count as the whole
+book: the Library opens the whole book as long as it can, and the chapter file
+only when the computer is out of reach and nothing else of the book is saved.
+Where you are in it is kept with the book, so you can go on from there later.
+Kotoba on the computer has to be newer than 0.2.0.
+
 When a downloaded book gets another voice on the computer, the phone downloads
 it again in that voice. The voice you have stays and keeps playing until the
 new one is complete, so the book takes extra space for a while. If the book is

@@ -259,7 +259,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
           }
           upNext.sort((a, b) => a.$1.compareTo(b.$1));
 
-          final n = entries.length;
+          final n = entries.map((g) => g.docId).toSet().length;
           final rows = <Widget>[
             if (preparing.isNotEmpty)
               _Card(
@@ -310,7 +310,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                     // These books only: the ones still downloading have
                     // their own size on their rows (Settings has the total).
                     '$n ${n == 1 ? 'book' : 'books'} · '
-                    '${formatBytes(entries.fold<int>(0, (a, g) => a + dm.bytesFor(g.docId)))}',
+                    '${formatBytes(entries.fold<int>(0, (a, g) => a + g.bytes))}',
                     key: const Key('storage-total'),
                   ),
                 ),
@@ -790,7 +790,7 @@ class _ExportRow extends StatelessWidget {
     final tracker = deps.tracker;
     final active = deps.downloads.active[e.jobId];
     double? bar;
-    String? meta = formatLabel(e.format);
+    String? meta = [?e.chapters, formatLabel(e.format)].join(' · ');
     final lines = <Widget>[];
     Widget? trailing;
     if (e.isFailed) {
@@ -899,7 +899,9 @@ class _TransferRow extends StatelessWidget {
       key: Key('transfer-${a.exportId}'),
       docId: a.docId,
       title: a.docTitle,
-      meta: failed ? null : 'Downloading to this phone',
+      meta: failed
+          ? a.chapters
+          : [?a.chapters, 'Downloading to this phone'].join(' · '),
       bar: failed ? null : (f ?? _indeterminate),
       lines: [
         if (failed) ...[
@@ -950,12 +952,18 @@ class _RowActions extends StatelessWidget {
 }
 
 /// One book on this phone: its audiobook files and/or its parts saved chunk
-/// by chunk (once the whole book is there).
+/// by chunk (once the whole book is there). A file with only some of its
+/// chapters ([chapters]) is an entry of its own.
 class _Entry {
-  _Entry(this.docId, this.title);
+  _Entry(this.docId, this.title, {this.chapters});
   final String docId;
   final String title;
+  final String? chapters;
   final List<Download> files = [];
+
+  int get bytes =>
+      files.fold<int>(0, (n, d) => n + d.sizeBytes) +
+      (parts?.bytesOnPhone ?? 0);
   BookDownloader? parts;
 }
 
@@ -964,6 +972,11 @@ class _Entry {
 List<_Entry> _entries(DownloadManager dm) {
   final byDoc = <String, _Entry>{};
   for (final d in dm.downloads) {
+    if (!d.isWhole) {
+      byDoc[d.exportId] = _Entry(d.docId, d.docTitle, chapters: d.chapters)
+        ..files.add(d);
+      continue;
+    }
     byDoc.putIfAbsent(d.docId, () => _Entry(d.docId, d.docTitle)).files.add(d);
   }
   for (final b in dm.books.values) {
@@ -1145,14 +1158,6 @@ Future<void> _confirmDeleteParts(
   if (ok == true) await dm.deleteBook(b.docId);
 }
 
-/// "1 h 05 m" / "45 m" / "under a minute" for a listening time.
-String _hm(int ms) {
-  final m = (ms / 60000).round();
-  if (m < 1) return 'under a minute';
-  final h = m ~/ 60, r = m % 60;
-  return h == 0 ? '$r m' : '$h h ${r.toString().padLeft(2, '0')} m';
-}
-
 /// One downloaded book, like a downloads list in a video app: cover (with
 /// how far you are along its bottom edge), title, author, one line with the
 /// time left and the size. Tap opens it in the player; the check button
@@ -1182,9 +1187,7 @@ class _BookTile extends StatelessWidget {
       ? streamDownloadFor(_doc)
       : files.firstWhere((d) => d.format == 'm4b', orElse: () => files.first);
 
-  int get _bytes =>
-      files.fold<int>(0, (n, d) => n + d.sizeBytes) +
-      (entry.parts?.bytesOnPhone ?? 0);
+  String _id(Download d) => d.isWhole ? d.docId : d.exportId;
 
   void _play(BuildContext context) => files.isEmpty
       ? openSavedParts(context, _doc, autoplay: false)
@@ -1205,26 +1208,26 @@ class _BookTile extends StatelessWidget {
         final d = desktopDoc;
         // Same words as the library: a book the desktop says is finished is
         // Finished here too.
-        final finished = d != null && isFinished(d);
+        final finished = entry.chapters == null && d != null && isFinished(d);
         final started = !finished && ms != null && ms > 0;
         final time = finished
             ? 'Finished'
             : started && total > 0
-            ? '${_hm(total - ms)} left'
+            ? '${hoursMinutes(total - ms)} left'
             : total > 0
-            ? _hm(total)
+            ? hoursMinutes(total)
             : null;
         return _Row(
-          key: Key('book-${main.docId}'),
+          key: Key('book-${_id(main)}'),
           docId: main.docId,
           title: entry.title,
           author: author,
-          meta: [?time, formatBytes(_bytes)].join(' · '),
+          meta: [?entry.chapters, ?time, formatBytes(entry.bytes)].join(' · '),
           metaKey: const Key('left-off-subtitle'),
           onTap: () => _play(context),
           onLongPress: () => _showActions(context),
           trailing: IconButton(
-            key: Key('more-${main.docId}'),
+            key: Key('more-${_id(main)}'),
             tooltip: 'Options for "${entry.title}"',
             icon: const Icon(Icons.more_vert_rounded),
             onPressed: () => _showActions(context),
@@ -1250,7 +1253,7 @@ class _BookTile extends StatelessWidget {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  entry.title,
+                  [entry.title, ?entry.chapters].join(', '),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(ctx).textTheme.titleSmall,
@@ -1317,7 +1320,7 @@ class _BookTile extends StatelessWidget {
       builder: (c) => AlertDialog(
         title: const Text('Delete from this phone?'),
         content: Text(
-          '"${d.docTitle}" (${formatShort(d.format)}, ${formatBytes(d.sizeBytes)}) will be removed from this phone. It stays on your computer.',
+          '"${d.docTitle}" (${[?d.chapters, formatShort(d.format), formatBytes(d.sizeBytes)].join(', ')}) will be removed from this phone. It stays on your computer.',
         ),
         actions: [
           TextButton(

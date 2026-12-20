@@ -56,8 +56,11 @@ class FakeApi extends KotobaApi {
   }
 
   @override
-  Future<String> startExport(String docId, String format) async =>
-      'new${++started}';
+  Future<String> startExport(
+    String docId,
+    String format, {
+    List<String>? chapterIds,
+  }) async => 'new${++started}';
 
   @override
   Future<void> cancelExport(String jobId) async => cancelled.add(jobId);
@@ -96,7 +99,10 @@ class FakeApi extends KotobaApi {
   @override
   Future<List<DocSummary>> listDocs() async => [_doc];
   @override
-  Future<List<ExportItem>> listExports(String docId) async => const [];
+  Future<List<ExportItem>> listExports(
+    String docId, {
+    bool partial = false,
+  }) async => const [];
   @override
   Future<DocSummary> getDoc(String id) async => _doc;
 }

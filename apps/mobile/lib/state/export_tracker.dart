@@ -22,6 +22,8 @@ class TrackedExport {
     this.stage,
     this.message,
     this.doneAt,
+    this.chapterIds,
+    this.chapters,
   });
 
   final String jobId;
@@ -29,6 +31,14 @@ class TrackedExport {
   final String title;
   final String format;
   final DateTime startedAt;
+
+  /// The selected chapters and their name ("Chapters 3-4"); null: the whole
+  /// book.
+  final List<String>? chapterIds;
+  String? chapters;
+
+  /// "Moby Dick", or "Moby Dick, Chapters 3-4".
+  String get name => chapters == null ? title : '$title, $chapters';
 
   /// pending | running | done | failed
   String status;
@@ -57,6 +67,8 @@ class TrackedExport {
     'stage': stage,
     'message': message,
     'done_at': doneAt?.toIso8601String(),
+    'chapter_ids': ?chapterIds,
+    'chapters': ?chapters,
   };
 
   factory TrackedExport.fromJson(Map<String, dynamic> j) => TrackedExport(
@@ -71,6 +83,8 @@ class TrackedExport {
     stage: j['stage'] as String?,
     message: j['message'] as String?,
     doneAt: DateTime.tryParse((j['done_at'] as String?) ?? ''),
+    chapterIds: (j['chapter_ids'] as List?)?.cast<String>(),
+    chapters: j['chapters'] as String?,
   );
 }
 
@@ -251,7 +265,11 @@ class ExportTracker extends ChangeNotifier with WidgetsBindingObserver {
     final api = app.api;
     if (old == null || api == null) return false;
     try {
-      final id = await api.startExport(old.docId, old.format);
+      final id = await api.startExport(
+        old.docId,
+        old.format,
+        chapterIds: old.chapterIds,
+      );
       exports.removeWhere((x) => x.jobId == jobId);
       add(
         TrackedExport(
@@ -260,6 +278,8 @@ class ExportTracker extends ChangeNotifier with WidgetsBindingObserver {
           title: old.title,
           format: old.format,
           startedAt: _now(),
+          chapterIds: old.chapterIds,
+          chapters: old.chapters,
         ),
       );
       return true;
@@ -278,6 +298,8 @@ class ExportTracker extends ChangeNotifier with WidgetsBindingObserver {
     var ok = true;
     try {
       if (_active) ok = await _poll();
+      // The file of a quick export can be here before we hear it is done.
+      _onDownloads();
       await _handoff();
     } finally {
       _ticking = false;
@@ -337,6 +359,7 @@ class ExportTracker extends ChangeNotifier with WidgetsBindingObserver {
     row.progress = it.progress;
     row.stage = it.stage ?? row.stage;
     row.message = it.message;
+    row.chapters = it.chapters ?? row.chapters;
     _changed();
   }
 
@@ -382,7 +405,7 @@ class ExportTracker extends ChangeNotifier with WidgetsBindingObserver {
     for (final e in removed) {
       exports.removeWhere((x) => x.jobId == e.jobId);
       _handing.remove(e.jobId);
-      unawaited(_notifier.show('Kotoba', '${e.title} is ready to play'));
+      unawaited(_notifier.show('Kotoba', '${e.name} is ready to play'));
     }
     _changed();
   }
@@ -417,6 +440,8 @@ class ExportTracker extends ChangeNotifier with WidgetsBindingObserver {
         status: 'done',
         progress: 100,
         format: e.format,
+        chapterIds: e.chapterIds,
+        chapters: e.chapters,
       ),
     );
     // A failed attempt stays in `_handing` (no automatic retry loop); the row

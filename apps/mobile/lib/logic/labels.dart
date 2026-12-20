@@ -13,3 +13,11 @@ String formatShort(String format) => switch (format.toLowerCase()) {
   'mp3' => 'MP3',
   final f => f.toUpperCase(),
 };
+
+/// "under a minute", "24 m", "1 h 05 m".
+String hoursMinutes(int ms) {
+  final m = (ms / 60000).round();
+  if (m < 1) return 'under a minute';
+  final h = m ~/ 60, r = m % 60;
+  return h == 0 ? '$r m' : '$h h ${r.toString().padLeft(2, '0')} m';
+}

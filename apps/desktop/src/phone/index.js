@@ -289,7 +289,8 @@ class PhoneService extends EventEmitter {
     } catch {}
     if (typeof chaptersLabel === "string" && chaptersLabel) title = `${title} - ${chaptersLabel}`; // a partial export names its chapters
     if (!this.devices.list().some((d) => d.id === deviceId)) throw codedError("device_not_found", "Unknown phone"); // revoked meanwhile
-    const pending = this.inbox.add(deviceId, { exportId, docId, title, format, sizeBytes });
+    const chapters = typeof chaptersLabel === "string" && chaptersLabel ? chaptersLabel : null;
+    const pending = this.inbox.add(deviceId, { exportId, docId, title, format, sizeBytes, chapters });
     this._emit({ type: "inbox", deviceId, pending });
     return { queued: true };
   }

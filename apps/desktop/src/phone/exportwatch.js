@@ -79,6 +79,7 @@ function createExportWatcher({ phoneDir, fs = nodeFs, apiGet, onDone, deviceIds 
       const item = Array.isArray(list) ? list.find((x) => x.job_id === w.jobId) : null;
       if (item) {
         if (item.format) w.format = item.format;
+        w.chapters = typeof item.chapters_label === "string" ? item.chapters_label : null;
         const stage = item.progress_snapshot && item.progress_snapshot.stage;
         w.stage = typeof stage === "string" ? stage : null;
       }
@@ -208,7 +209,7 @@ function createExportWatcher({ phoneDir, fs = nodeFs, apiGet, onDone, deviceIds 
       schedule();
     },
     list(deviceId) {
-      return load().filter((w) => w.deviceId === deviceId).map((w) => ({ job_id: w.jobId, doc_id: w.docId, title: w.title, format: w.format, status: w.status, progress: w.progress, stage: w.stage, message: w.message }));
+      return load().filter((w) => w.deviceId === deviceId).map((w) => ({ job_id: w.jobId, doc_id: w.docId, title: w.title, format: w.format, status: w.status, progress: w.progress, stage: w.stage, message: w.message, ...(w.chapters && { chapters: w.chapters }) }));
     },
     // Reloads the persisted list and starts polling if needed.
     start() {

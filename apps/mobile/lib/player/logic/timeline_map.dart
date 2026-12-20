@@ -16,7 +16,7 @@ class SegmentHit {
 /// holes. A time inside a gap belongs to the NEXT segment with offset 0;
 /// chapters are contiguous.
 class TimelineMap {
-  TimelineMap(Timeline t)
+  TimelineMap(Timeline t, {this.partial = false})
     : timeline = t,
       segments = [...t.segments]
         ..sort((a, b) => a.startMs.compareTo(b.startMs)),
@@ -24,6 +24,10 @@ class TimelineMap {
         ..sort((a, b) => a.startMs.compareTo(b.startMs));
 
   final Timeline timeline;
+
+  /// The file has only some of the book's chapters: a place outside them has
+  /// no place here (see [msForSentenceOrNext]).
+  final bool partial;
   final List<TimelineSegment> segments;
   final List<TimelineChapter> chapters;
 
@@ -79,10 +83,11 @@ class TimelineMap {
 
   /// Like [msForSentence], but a sentence that is not in the timeline (e.g.
   /// skipped front matter) falls to the start of the nearest FOLLOWING
-  /// segment in document order. Null only when nothing follows it either.
+  /// segment in document order. Null only when nothing follows it either, or
+  /// when the timeline is [partial].
   int? msForSentenceOrNext(String sentenceId, double offsetS) {
     final exact = msForSentence(sentenceId, offsetS);
-    if (exact != null) return exact;
+    if (exact != null || partial) return exact;
     final target = _sentenceKey(sentenceId);
     if (target == null) return null;
     for (final s in segments) {

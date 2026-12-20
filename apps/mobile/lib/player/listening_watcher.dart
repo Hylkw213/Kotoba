@@ -92,7 +92,8 @@ class ListeningWatcher with WidgetsBindingObserver {
       SessionSample(
         docId: c.download.docId,
         playing: c.playing,
-        ended: c.state == BackendState.completed,
+        // The end of a file with some chapters is not the end of the book.
+        ended: c.state == BackendState.completed && c.download.isWhole,
         sentenceId: c.snapshot?.sentenceId,
         speed: c.speed,
       ),

@@ -41,7 +41,11 @@ class _Api extends FakeApi {
 
   final started = <(String, String)>[];
   @override
-  Future<String> startExport(String docId, String format) async {
+  Future<String> startExport(
+    String docId,
+    String format, {
+    List<String>? chapterIds,
+  }) async {
     started.add((docId, format));
     return 'new1';
   }
@@ -58,7 +62,10 @@ class _Api extends FakeApi {
   @override
   Future<List<DocSummary>> listDocs() async => docs;
   @override
-  Future<List<ExportItem>> listExports(String docId) async => exports;
+  Future<List<ExportItem>> listExports(
+    String docId, {
+    bool partial = false,
+  }) async => exports;
   @override
   Future<DocSummary> getDoc(String id) async =>
       docs.firstWhere((d) => d.id == id);

@@ -4,7 +4,8 @@ The phone app for [Kotoba](../../README.md). It pairs with the Kotoba
 desktop app once, by QR code, and afterwards reconnects on its own over your
 Wi-Fi. With it you can:
 
-- browse your library, start an M4B/MP3 export and download it to the phone;
+- browse your library, start an M4B/MP3 export of a book or of some of its
+  chapters and download it to the phone;
 - send books from the phone into the library: PDF, EPUB, MOBI, Word, text and
   Markdown files ("Open with", share sheet or file picker);
 - listen offline: chapters, skip, speed, sleep timer, bookmarks,

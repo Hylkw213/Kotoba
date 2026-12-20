@@ -22,22 +22,36 @@ List<InboxItem> orderInboxItems(List<InboxItem> items) {
 
 /// Whether an inbox [item] should be downloaded automatically: not when the
 /// phone already has (or is downloading) that book in another format. The
-/// other format stays available on the book screen.
+/// other format stays available on the book screen. A file with some chapters
+/// is neither kept away by the book nor keeps the book away.
 bool shouldAutoDownload(InboxItem item, DownloadManager downloads) {
   if (downloads.forExport(item.exportId) != null) return true; // handled
+  if (item.chapters != null) return true;
   final fmt = (item.format ?? '').toLowerCase();
   bool other(String docId, String format, String exportId) =>
       docId == item.docId &&
       exportId != item.exportId &&
       format.toLowerCase() != fmt;
-  if (downloads.downloads.any((d) => other(d.docId, d.format, d.exportId))) {
+  if (downloads.downloads.any(
+    (d) => d.isWhole && other(d.docId, d.format, d.exportId),
+  )) {
     return false;
   }
   return !downloads.active.values.any(
     (a) =>
         a.status == ActiveStatus.running &&
+        a.chapters == null &&
         other(a.docId, a.format, a.exportId),
   );
+}
+
+/// The book's own title: the computer adds the chapters to it
+/// ("Moby Dick - Chapters 3-4"), which the phone shows apart.
+String bookTitleOf(InboxItem item) {
+  final end = ' - ${item.chapters}';
+  return item.chapters != null && item.title.endsWith(end)
+      ? item.title.substring(0, item.title.length - end.length)
+      : item.title;
 }
 
 /// "Send to phone": while connected, keeps one long-poll on
@@ -144,7 +158,7 @@ class InboxManager extends ChangeNotifier {
     if (have == null) {
       final doc = DocSummary(
         id: item.docId,
-        title: item.title,
+        title: bookTitleOf(item),
         filename: '',
         format: item.format ?? '',
         status: 'ready',
@@ -156,6 +170,7 @@ class InboxManager extends ChangeNotifier {
         progress: 100, // api scale: 0-100 percent
         format: item.format,
         sizeBytes: item.sizeBytes,
+        chapters: item.chapters,
       );
       await downloads.start(doc, export);
       have = downloads.forExport(item.exportId);

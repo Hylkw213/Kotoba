@@ -133,6 +133,10 @@ class _BookmarkTile extends StatelessWidget {
   }
 }
 
+/// Only a file with other chapters is on the phone, and no computer in reach.
+const bookmarkNotInFileText =
+    'That chapter is not on this phone. Connect to your computer to listen';
+
 /// Plays [b]'s book from the bookmark: opens it (a saved copy first, else
 /// streaming), seeks to the sentence and starts, then shows the player.
 Future<void> jumpToBookmark(BuildContext context, PhoneBookmark b) async {
@@ -140,7 +144,15 @@ Future<void> jumpToBookmark(BuildContext context, PhoneBookmark b) async {
   if (host == null) return;
   final messenger = ScaffoldMessenger.of(context);
   var c = host.current;
-  if (c == null || c.download.docId != b.docId) c = await host.openDoc(b.docId);
+  if (c == null || c.download.docId != b.docId || !c.reaches(b.sentenceId)) {
+    c = await host.openDoc(b.docId);
+  }
+  if (c != null && !c.reaches(b.sentenceId)) {
+    messenger.showSnackBar(
+      const SnackBar(content: Text(bookmarkNotInFileText), persist: false),
+    );
+    return;
+  }
   if (c == null || c.error != null) {
     messenger.showSnackBar(
       const SnackBar(content: Text('Could not open this book')),
