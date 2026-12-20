@@ -211,7 +211,7 @@ class ApiChunkSource implements ChunkSource, VoicedSource {
 /// A whole book on the phone plays from the phone also after its voice was
 /// changed on the computer: the saved voice is replaced only once the new one
 /// is complete here ([ChunkStore.promote]).
-class LocalFirstChunkSource implements ChunkSource, SavedChunks {
+class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
   LocalFirstChunkSource({
     required this.store,
     required this.docId,
@@ -243,6 +243,17 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks {
 
   /// Plays the saved copy alone, as the computer has another voice now.
   bool _savedOnly = false;
+
+  /// The voice being played: the saved one, or the computer's when that has
+  /// changed and the saved copy isn't complete.
+  @override
+  String? get voice {
+    final r = remote, m = _m;
+    if (_folder != docId && _remoteOpened && r is VoicedSource) {
+      return (r as VoicedSource).voice;
+    }
+    return m == null ? null : _voiceOf(m);
+  }
 
   Future<BookManifest> _manifest() async {
     final m = _m ?? await store.manifest(_folder ?? docId);

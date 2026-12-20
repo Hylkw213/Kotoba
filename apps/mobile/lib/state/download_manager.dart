@@ -17,6 +17,7 @@ import '../player/text_source.dart';
 import '../storage/chunk_store.dart';
 import '../storage/download.dart';
 import 'app_state.dart';
+import 'text_library.dart';
 import 'transfer_slots.dart';
 import 'chunk_downloader.dart';
 
@@ -128,6 +129,15 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The phone's chunk-by-chunk copies of books (see [startBook]).
   final ChunkStore chunkStore;
+
+  /// The text of every book in the library, for the phone voice.
+  late final texts = TextLibrary(baseDir: baseDir, api: _connectedApi);
+
+  DownloadApi? _connectedApi() {
+    final a = app.api;
+    return a == null || !app.isConnected ? null : _downloadApi(a);
+  }
+
   static const _key = 'download_index';
   static const _booksKey = 'chunk_books';
   static const _pendingKey = 'pending_delivered';
@@ -319,10 +329,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       docId: docId,
       title: title,
       store: chunkStore,
-      api: () {
-        final a = app.api;
-        return a == null || !app.isConnected ? null : _downloadApi(a);
-      },
+      api: _connectedApi,
       saveCover: (bytes) => saveCover(docId, bytes),
       onTransportError: app.noteTransportError,
       queuedByPhone: queuedByPhone,
@@ -337,6 +344,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       onStale: () {
         if (identical(books[docId], b)) unawaited(pauseBook(docId));
       },
+      onNewVoice: () => onNewVoice?.call(docId),
       now: _now,
       slots: transferSlots,
       // One request at a time per book: [maxDownloading] books then use
@@ -432,6 +440,27 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       unawaited(_askBackgroundOnce());
     }
     await _refreshTexts(docs);
+    await texts.sync(docs);
+  }
+
+  /// A book's saved audio was replaced by that of another voice.
+  void Function(String docId)? onNewVoice;
+
+  /// The computer has [doc] in another voice now, at the phone's request.
+  Future<void> noteVoice(DocSummary doc) async {
+    final b = books[doc.id];
+    if (b == null) return;
+    if (_pausedBooks.contains(doc.id)) {
+      // Asking for another voice is asking for the rest of the book.
+      if (!b.isComplete) return resumeBook(doc.id);
+      _pausedBooks.remove(doc.id);
+      await _saveBooks();
+    }
+    b.connectionChanged(); // look now, not at the next poll
+    if (await b.voiceOnComputer(doc.engineId, doc.voiceId)) {
+      notifyListeners();
+      unawaited(_askBackgroundOnce());
+    }
   }
 
   bool _refreshing = false;
@@ -749,6 +778,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     _notifyTimer?.cancel();
     _phoneBooks.dispose();
     _layout.dispose();
+    texts.dispose();
     app.removeListener(_onApp);
     for (final b in books.values) {
       b.removeListener(_onBook);

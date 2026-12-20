@@ -234,7 +234,9 @@ class _PrepareSheetState extends State<PrepareSheet> {
       return;
     }
     // The book that is playing stops while a sample speaks.
-    final current = Deps.maybeOf(context)?.player?.current;
+    final host = Deps.maybeOf(context)?.player;
+    final kept = host?.voiceChoices;
+    final current = host?.current;
     if (current != null && current.playing) unawaited(current.pause());
     setState(() {
       _playing = key;
@@ -242,10 +244,14 @@ class _PrepareSheetState extends State<PrepareSheet> {
     });
     await player.pause();
     try {
-      final dir = await _tempDir();
-      final file = File('${dir.path}/voice-sample-$engineId-$voiceId.opus');
-      // Fetched once per sheet: played again, it starts at once.
-      if (!_fetched.contains(key)) {
+      var file = File(
+        '${(await _tempDir()).path}/voice-sample-$engineId-$voiceId.opus',
+      );
+      if (kept != null) {
+        // Kept, so it also plays in the player's voice list, offline.
+        file = await kept.sample(key);
+      } else if (!_fetched.contains(key)) {
+        // Fetched once per sheet: played again, it starts at once.
         final bytes = await widget.api.voiceSample(engineId, voiceId);
         if (bytes == null) throw StateError('no sample');
         await file.writeAsBytes(bytes, flush: true);

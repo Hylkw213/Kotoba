@@ -38,6 +38,7 @@ class PlayerController extends ChangeNotifier {
     this.onStartedPlaying,
     this.beforeFirstPlay,
     this.onClosed,
+    this.preparedVoice,
     this.autoRewindEnabled,
     this.skipBackSeconds,
     this.skipForwardSeconds,
@@ -49,7 +50,7 @@ class PlayerController extends ChangeNotifier {
     this.pushEvery = const Duration(minutes: 1),
   }) : _now = now ?? DateTime.now {
     final t = timeline;
-    map = t == null ? null : TimelineMap(t);
+    map = t == null ? null : _mapOf(t);
     if (textSource != null) {
       readAlong = ReadAlongModel(
         textSource,
@@ -77,6 +78,10 @@ class PlayerController extends ChangeNotifier {
 
   /// Called once the book is closed and its audio is no longer used.
   final void Function()? onClosed;
+
+  /// The voice of the prepared audio it plays (`engine/voice`); null when
+  /// not known.
+  final String? Function()? preparedVoice;
   bool _firstPlayDone = false;
 
   /// Whether to jump back a little when playback resumes (the global
@@ -185,6 +190,133 @@ class PlayerController extends ChangeNotifier {
   StreamStatus streamStatus = StreamStatus.ok;
   String? get streamMessage => streamStatusMessage(streamStatus);
 
+  /// What the phone voice is doing (a streamed book only).
+  PhoneVoiceState phoneVoice = const PhoneVoiceState();
+
+  /// The stream backend when it can read with the phone voice.
+  PhoneVoiceBackend? get _phoneBackend {
+    final Object b = backend;
+    return b is PhoneVoiceBackend ? b : null;
+  }
+
+  TimelineMap _mapOf(Timeline t) => TimelineMap(t)..place = _placeIn;
+
+  /// See [TimelineMap.place]. Seconds of one voice mean nothing in another,
+  /// so a part the phone voice reads starts at the saved sentence. The same
+  /// goes for a place saved without seconds: the start of its sentence.
+  int? _placeIn(TimelineSegment seg, String sentenceId, double offsetS) {
+    final phone = _phoneBackend?.readsWithPhone(seg.chunkId) ?? false;
+    if (!phone &&
+        (offsetS > 0 ||
+            seg.sentenceIds.isEmpty ||
+            sentenceId == seg.sentenceIds.first)) {
+      return null;
+    }
+    final idx = readAlong?.index, m = map;
+    final entry = idx?.entryOf(seg.chunkId);
+    if (idx == null || m == null || entry == null) return null;
+    final i = idx.entries[entry].indexOfSentence(sentenceId);
+    if (i == null) return null;
+    final ms = idx.seekMs(m, entry, i, words: readAlong!.wordsFor(seg.chunkId));
+    return ms == null ? null : ms - seg.startMs;
+  }
+
+  Future<void>? _textLoaded;
+
+  /// Waits (briefly) for the text when [_placeIn] needs it for a place.
+  Future<void> _textFor(String? sentenceId, double offsetS) async {
+    final m = map;
+    if (sentenceId == null || m == null || readAlong?.index != null) return;
+    for (final s in m.segments) {
+      if (!s.sentenceIds.contains(sentenceId)) continue;
+      if ((_phoneBackend?.readsWithPhone(s.chunkId) ?? false) ||
+          offsetS <= 0 && s.sentenceIds.first != sentenceId) {
+        await _textLoaded?.timeout(
+          const Duration(seconds: 2),
+          onTimeout: () {},
+        );
+      }
+      return;
+    }
+  }
+
+  /// Where [ms] is in the book, the way every device understands it: the
+  /// sentence, and the seconds into its part. The phone voice saves no
+  /// seconds, which means the start of the sentence.
+  ({String sentenceId, double offsetS})? _spotAt(int ms) {
+    final m = map;
+    final hit = m?.locate(ms);
+    if (m == null || hit == null) return null;
+    final id = hit.segment.chunkId;
+    final offsetS = math.max(0, ms - hit.segment.startMs) / 1000;
+    final idx = readAlong?.index;
+    final at = idx?.locate(m, ms, words: readAlong!.wordsFor(id));
+    final sentence = at == null
+        ? null
+        : idx!.entries[at.entry].sentenceId(at.sentence);
+    return (
+      sentenceId: sentence ?? hit.segment.sentenceId,
+      offsetS: _leavingVoice || (_phoneBackend?.readsWithPhone(id) ?? false)
+          ? 0
+          : offsetS,
+    );
+  }
+
+  /// Reads on with the phone voice, or with the prepared audio again, from
+  /// the start of the sentence being read.
+  Future<void> switchVoice({required bool phone}) async {
+    final sb = backend, pb = _phoneBackend;
+    if (pb == null || sb is! StreamingAudioBackend || _closed) return;
+    final spot = _spotAt(_savableMs);
+    await pb.useVoice(phone: phone);
+    if (_closed) return;
+    readAlong?.forgetWords();
+    _useTimeline(sb.timeline);
+    final ms = spot == null
+        ? null
+        : map!.msForSentence(spot.sentenceId, spot.offsetS);
+    positionMs = (ms ?? positionMs).clamp(0, durationMs);
+    _resetSavable();
+    await backend.seek(Duration(milliseconds: positionMs));
+    _reportNowPlaying();
+    notifyListeners();
+  }
+
+  bool _leavingVoice = false;
+
+  /// The book is about to be opened again in another prepared voice, in which
+  /// this one's seconds mean nothing: the place saved is the sentence.
+  void leaveVoice() {
+    _leavingVoice = true;
+    if (positionMs > 0) _userMoved = true;
+  }
+
+  /// Goes on where [old], the same book in another voice, was: no
+  /// auto-rewind, and the same sleep timer.
+  void continueFrom(PlayerController old) {
+    _resume.moved();
+    final s = old.sleep;
+    if (s.mode == SleepMode.duration) {
+      _startSleep(s);
+    } else if (s.active) {
+      setSleepEndOfChapter();
+    }
+  }
+
+  /// The stream's lengths changed: the same book on a new timeline.
+  void _useTimeline(Timeline t) {
+    final end = sleep.chapterEndMs;
+    final chapter = end == null
+        ? -1
+        : chapters.indexWhere((c) => c.endMs == end);
+    map = _mapOf(t);
+    durationMs = t.durationMs;
+    // "End of chapter" stays the end of that chapter.
+    if (chapter >= 0 && chapter < chapters.length) {
+      sleep = SleepTimerState.endOfChapter(chapters[chapter].endMs);
+    }
+  }
+
   bool get hasChapters => map?.hasChapters ?? false;
   bool get canSync => map?.hasSegments ?? false;
   List<TimelineChapter> get chapters => map?.chapters ?? const [];
@@ -199,7 +331,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> init() async {
-    unawaited(readAlong?.load(map));
+    _textLoaded = readAlong?.load(map);
     _subs
       ..add(backend.positionStream.listen(_onPosition))
       ..add(backend.playingStream.listen(_onPlaying))
@@ -229,6 +361,8 @@ class PlayerController extends ChangeNotifier {
     } catch (_) {}
     if (_closed) return;
     if (doc != null) knownDoc = doc;
+    await _textFor(doc?.resumeSentenceId, doc?.resumeOffsetS ?? 0);
+    if (_closed) return;
     final fromDesktop = desktopStartMs(
       map: map,
       doc: doc,
@@ -263,11 +397,20 @@ class PlayerController extends ChangeNotifier {
       ..add(
         sb.timelineStream.listen((_) {
           if (_closed) return;
-          map = TimelineMap(sb.timeline);
-          durationMs = sb.timeline.durationMs;
+          _useTimeline(sb.timeline);
           notifyListeners();
         }),
       );
+    final pb = _phoneBackend;
+    if (pb != null) {
+      _subs.add(
+        pb.phoneVoiceStream.listen((s) {
+          if (_closed) return;
+          phoneVoice = s;
+          notifyListeners();
+        }),
+      );
+    }
     try {
       final d = await backend.load(download.path);
       durationMs = d?.inMilliseconds ?? 0;
@@ -279,7 +422,7 @@ class PlayerController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    final m = map = TimelineMap(sb.timeline);
+    map = _mapOf(sb.timeline);
     speed = store.speed(download.exportId);
     await backend.setSpeed(speed);
     DocSummary? doc;
@@ -288,6 +431,10 @@ class PlayerController extends ChangeNotifier {
     } catch (_) {}
     if (doc != null) knownDoc = doc;
     final saved = store.position(download.exportId);
+    await _textFor(saved?.sentenceId, saved?.offsetS ?? 0);
+    await _textFor(doc?.resumeSentenceId, doc?.resumeOffsetS ?? 0);
+    if (_closed) return;
+    final m = map!;
     final ms = streamStartMs(
       m,
       doc,
@@ -548,31 +695,29 @@ class PlayerController extends ChangeNotifier {
     if (!_userMoved || (_closed && positionMs == 0)) return;
     // A stream's timeline shifts as estimates become real durations: keep
     // the place in the text too (like [_pushPosition]).
-    final hit = isStream ? map?.locate(_savableMs) : null;
+    final spot = isStream ? _spotAt(_savableMs) : null;
     unawaited(
       store.savePosition(
         download.exportId,
         _savableMs,
         _now(),
-        sentenceId: hit?.segment.sentenceId,
-        offsetS: hit == null
-            ? 0
-            : math.max(0, _savableMs - hit.segment.startMs) / 1000,
+        sentenceId: spot?.sentenceId,
+        offsetS: spot?.offsetS ?? 0,
       ),
     );
   }
 
   void _pushPosition() {
-    final m = map, s = syncer;
-    if (m == null || s == null || !_userMoved) return;
-    final hit = m.locate(_savableMs);
-    if (hit == null) return;
+    final s = syncer;
+    if (s == null || !_userMoved) return;
+    final spot = _spotAt(_savableMs);
+    if (spot == null) return;
     unawaited(
       s.push(
         PendingPosition(
           docId: download.docId,
-          sentenceId: hit.segment.sentenceId,
-          offsetS: math.max(0, _savableMs - hit.segment.startMs) / 1000,
+          sentenceId: spot.sentenceId,
+          offsetS: spot.offsetS,
           atMs: _now().millisecondsSinceEpoch,
         ),
       ),
@@ -606,7 +751,7 @@ class PlayerController extends ChangeNotifier {
 
   NowPlaying? _nowPlayingState() {
     if (_closed || error != null) return null;
-    final hit = map?.locate(_savableMs);
+    final spot = _spotAt(_savableMs);
     return NowPlaying(
       docId: download.docId,
       exportId: isStream ? null : download.exportId,
@@ -618,10 +763,8 @@ class PlayerController extends ChangeNotifier {
       positionMs: _savableMs,
       durationMs: durationMs > 0 ? durationMs : null,
       speed: speed,
-      sentenceId: hit?.segment.sentenceId,
-      offsetS: hit == null
-          ? null
-          : math.max(0, _savableMs - hit.segment.startMs) / 1000,
+      sentenceId: spot?.sentenceId,
+      offsetS: spot?.offsetS,
     );
   }
 

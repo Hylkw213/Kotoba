@@ -16,6 +16,7 @@ import 'logic/timeline_map.dart';
 import 'book_actions.dart';
 import 'player_action.dart';
 import 'player_controller.dart';
+import 'voice_sheet.dart';
 import 'player_entry.dart';
 import 'player_host.dart';
 import 'player_parts.dart';
@@ -229,6 +230,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   backgroundColor: Colors.transparent,
                   scrolledUnderElevation: 0,
                   centerTitle: true,
+                  title: c.isStream ? VoiceButton(controller: c) : null,
                   leading: IconButton(
                     key: const Key('player-close'),
                     icon: const Icon(
@@ -451,13 +453,37 @@ class _PlayerScreenState extends State<PlayerScreen> {
   List<Widget> _banners(BuildContext context) {
     final status = c.streamStatus;
     final msg = c.streamMessage;
+    final phone = c.phoneVoice;
+    final deps = Deps.maybeOf(context);
+    final voices = deps?.player?.phoneVoices;
+    final language =
+        c.knownDoc?.language ??
+        deps?.downloads.texts.doc(c.download.docId)?.language;
     return [
       if (c.choice != null)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
           child: _ChoiceCard(c),
         ),
-      if (msg != null && c.error == null)
+      if (c.isStream && deps != null) _NewVoiceBanner(c),
+      if (phone.problem != null && c.error == null)
+        PlayerBanner(
+          key: const Key('phone-voice-problem'),
+          message: phone.problem!.message(language),
+          icon: Icons.record_voice_over_rounded,
+          isError: true,
+          actionLabel: voices == null ? null : 'Voices',
+          onAction: () => unawaited(voices!.openSettings()),
+        )
+      else if (phone.preparedAgain)
+        PlayerBanner(
+          key: const Key('prepared-again'),
+          message: 'The prepared audio is available again.',
+          icon: Icons.graphic_eq_rounded,
+          actionLabel: 'Switch back',
+          onAction: () => unawaited(c.switchVoice(phone: false)),
+        )
+      else if (msg != null && c.error == null)
         PlayerBanner(
           key: const Key('stream-status'),
           message: msg,
@@ -1295,6 +1321,7 @@ class _StructureOf extends ChangeNotifier {
     c.durationMs,
     c.chapterIndex,
     c.streamStatus,
+    c.phoneVoice,
     c.speed,
     c.sleep.active,
     c.sleepRemaining?.inSeconds,
@@ -1318,5 +1345,38 @@ class _StructureOf extends ChangeNotifier {
   void dispose() {
     _bound?.removeListener(_changed);
     super.dispose();
+  }
+}
+
+/// "Bella is ready on this phone": the book finished downloading in another
+/// voice while the old one is open in the player.
+class _NewVoiceBanner extends StatelessWidget {
+  const _NewVoiceBanner(this.c);
+  final PlayerController c;
+
+  @override
+  Widget build(BuildContext context) {
+    final deps = Deps.of(context), host = deps.player;
+    return ListenableBuilder(
+      listenable: deps.downloads,
+      builder: (context, _) {
+        final b = deps.downloads.books[c.download.docId];
+        final choices = host?.voiceChoices;
+        if (b == null || !b.newVoiceReady || choices == null) {
+          return const SizedBox.shrink();
+        }
+        return PlayerBanner(
+          key: const Key('new-voice-ready'),
+          message: '${choices.nameOf(b.newVoice!)} is ready on this phone.',
+          icon: Icons.record_voice_over_rounded,
+          actionLabel: 'Switch',
+          onAction: () async {
+            final nav = Navigator.of(context), route = ModalRoute.of(context)!;
+            await host!.phoneVoices?.choose(c.download.docId, phone: false);
+            await reopenPlayer(nav, route, host, c);
+          },
+        );
+      },
+    );
   }
 }

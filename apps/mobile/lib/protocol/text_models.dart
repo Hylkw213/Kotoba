@@ -63,7 +63,17 @@ class TextChunk {
 /// seconds from the chunk's start at base speed; char offsets are into the
 /// chunk's text.
 class ChunkWord {
-  const ChunkWord(this.startS, this.endS, this.charStart, this.charEnd);
+  const ChunkWord(
+    this.startS,
+    this.endS,
+    this.charStart,
+    this.charEnd, {
+    this.sentence = false,
+  });
+
+  /// Stands for a whole sentence: a phone voice that doesn't say where its
+  /// words are.
+  final bool sentence;
   final double startS;
   final double endS;
   final int charStart;

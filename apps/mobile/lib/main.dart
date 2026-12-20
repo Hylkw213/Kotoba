@@ -14,6 +14,7 @@ import 'player/audio_handler.dart';
 import 'player/cover_art.dart';
 import 'player/player_host.dart';
 import 'player/player_store.dart';
+import 'state/voice_choices.dart';
 import 'state/app_state.dart';
 import 'state/bookmark_repository.dart';
 import 'storage/bookmark_store.dart';
@@ -23,6 +24,8 @@ import 'player/listening_watcher.dart';
 import 'state/download_manager.dart';
 import 'state/export_tracker.dart';
 import 'state/inbox_manager.dart';
+import 'state/phone_voices.dart';
+import 'phone_speaker.dart';
 import 'connect/connect_service.dart';
 import 'state/share_receiver.dart';
 import 'state/upload_manager.dart';
@@ -77,10 +80,21 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     notifier: notifier,
     tracker: tracker,
   );
+  final voiceChoices = VoiceChoices(
+    prefs: prefs,
+    app: app,
+    samplesDir: Directory('${base.path}/voice_samples'),
+    onSent: (doc) => unawaited(downloads.noteVoice(doc)),
+  );
   final player = PlayerHost(
     app: app,
+    voiceChoices: voiceChoices,
+    beforeReopen: (docId) => downloads.books[docId]?.takeNewVoice(),
     store: PlayerStore(prefs),
     chunkStore: downloads.chunkStore,
+    texts: downloads.texts,
+    phoneVoices: PhoneVoices(prefs: prefs, speaker: PlatformPhoneSpeaker())
+      ..attachLifecycle(),
     findDownload: downloads.forExport,
     bookmarks: BookmarkRepository(
       store: BookmarkStore(prefs),
@@ -97,6 +111,9 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
         if (d.docId == docId) d,
     ],
   )..attachLifecycle();
+  // The place in the book was saved in the old voice's seconds.
+  downloads.onNewVoice = (docId) =>
+      unawaited(player.store.toSentenceStart(PlayerHost.streamId(docId)));
   ListeningWatcher(
     host: player,
     repository: player.listening!,

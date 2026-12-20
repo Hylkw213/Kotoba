@@ -122,6 +122,7 @@ class MainActivity : AudioServiceActivity() {
         watchNetwork(messenger)
         smallWindow?.dispose()
         smallWindow = SmallWindow(this, messenger)
+        PhoneVoice.attach(applicationContext, messenger)
         MethodChannel(messenger, "app.kotoba.companion/platform")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

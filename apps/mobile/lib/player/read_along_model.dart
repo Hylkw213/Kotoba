@@ -88,6 +88,22 @@ class ReadAlongModel extends ChangeNotifier {
 
   List<ChunkWord>? wordsFor(String chunkId) => _words[chunkId];
 
+  /// The timings of a part, as soon as a phone voice has read it.
+  void setWords(String chunkId, List<ChunkWord> words) {
+    if (_closed || words.isEmpty) return;
+    _words.remove(chunkId);
+    _words[chunkId] = words;
+    if (_words.length > 24) _words.remove(_words.keys.first);
+    notifyListeners();
+  }
+
+  /// Another voice reads the book from now on.
+  void forgetWords() {
+    _words.clear();
+    _retryAt.clear();
+    if (!_closed) notifyListeners();
+  }
+
   /// Starts fetching timings for [ids] that are neither held nor in flight
   /// (a chunk that was not ready is asked again after a few seconds).
   void prefetchWords(Iterable<String> ids) {

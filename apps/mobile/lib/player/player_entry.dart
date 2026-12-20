@@ -194,6 +194,23 @@ Future<void> retryPlayer(BuildContext context, PlayerController failed) async {
   unawaited(nav.pushReplacement(playerRoute(c)));
 }
 
+/// Opens [c]'s book again in another prepared voice (see
+/// [PlayerHost.reopen]); the new player takes the place of the old one's
+/// screen, without a transition.
+Future<void> reopenPlayer(
+  NavigatorState nav,
+  Route<dynamic> route,
+  PlayerHost host,
+  PlayerController c,
+) async {
+  final n = await host.reopen(c);
+  if (nav.mounted && route.isActive) {
+    nav.replace(oldRoute: route, newRoute: playerRoute(n));
+  } else {
+    await host.dropPreview(n);
+  }
+}
+
 /// The stand-in [Download] a streamed (or chunk-by-chunk saved) book plays
 /// under: its listening position is kept under [PlayerHost.streamId].
 Download streamDownloadFor(DocSummary doc) => Download(
