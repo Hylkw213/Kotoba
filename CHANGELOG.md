@@ -5,6 +5,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Phone: changing a voice no longer costs you the downloaded book**: when a
+  book gets another voice on the computer, the phone used to delete its saved
+  audio before the new voice was there. Now the voice you have stays and keeps
+  playing, also offline, until the new one is complete on the phone. The book
+  takes extra space until then. (#99)
 - **Audio you made by listening stays until you delete it**: it is no longer
   removed after a number of days, so "Remove unused audio after" and "Keep audio
   made while listening" are gone from Settings > Storage. See what takes space,

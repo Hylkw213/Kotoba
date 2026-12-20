@@ -165,7 +165,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     final sig = [
       for (final d in downloads) d.exportId,
       for (final b in books.values)
-        '${b.docId}:${b.progress.saved > 0}:${b.isComplete}:'
+        '${b.docId}:${b.hasPlayable}:${b.isComplete}:'
             '${_pausedBooks.contains(b.docId)}',
     ].join('|');
     if (sig != _phoneSig) {
@@ -511,14 +511,14 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   /// chunk-by-chunk books.
   int get totalBytes =>
       downloads.fold(0, (a, d) => a + d.sizeBytes) +
-      books.values.fold(0, (a, b) => a + b.progress.bytes);
+      books.values.fold(0, (a, b) => a + b.bytesOnPhone);
 
   /// Bytes on the phone for one book: its files plus its saved parts.
   int bytesFor(String docId) =>
       downloads
           .where((d) => d.docId == docId)
           .fold(0, (a, d) => a + d.sizeBytes) +
-      (books[docId]?.progress.bytes ?? 0);
+      (books[docId]?.bytesOnPhone ?? 0);
 
   bool hasDownloadFor(String docId) =>
       downloads.any((d) => d.docId == docId) || books.containsKey(docId);

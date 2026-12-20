@@ -30,6 +30,13 @@ StreamChunk ch(int i, {bool skipped = false}) => StreamChunk(
   skipped: skipped,
 );
 
+/// What part [i] sounds like in [voice] (so a test can tell voices apart).
+int voiceByte(String voice, int i) => switch (voice) {
+  'af' => i,
+  'bf' => 100 + i,
+  _ => 200 + i,
+};
+
 /// A desktop that synthesizes [ready] chunks and can be made to "finish" more.
 class FakeDesktop implements DownloadApi {
   /// While set, fetching the chunk list waits for it.
@@ -149,7 +156,7 @@ class FakeDesktop implements DownloadApi {
     if (h != null) await h.future;
     if (v != voice) return null;
     fetched.add(id);
-    return Uint8List.fromList(List.filled(1000, i));
+    return Uint8List.fromList(List.filled(1000, voiceByte(v, i)));
   }
 
   @override
@@ -310,9 +317,9 @@ class _CountingStore extends ChunkStore {
   }
 
   @override
-  Future<void> writeManifest(BookManifest m) {
+  Future<void> writeManifest(BookManifest m, {String? folder}) {
     manifestWrites++;
-    return super.writeManifest(m);
+    return super.writeManifest(m, folder: folder);
   }
 }
 
@@ -633,25 +640,22 @@ void main() {
       c.dispose();
     });
 
-    test(
-      'a new voice on the computer drops the saved parts and starts over',
-      () async {
-        final chunks = [for (var i = 0; i < 3; i++) ch(i)];
-        final d = FakeDesktop(chunks, ready: {0});
-        final b = downloader(d)..start();
-        await until(() => b.progress.saved == 1);
-        expect(b.doc!.voiceId, 'af');
+    test('a new voice on the computer is downloaded in full', () async {
+      final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {0});
+      final b = downloader(d)..start();
+      await until(() => b.progress.saved == 1);
+      expect(b.doc!.voiceId, 'af');
 
-        d.voice = 'bf';
-        d.fetched.clear();
-        d.ready.addAll({1, 2});
-        await until(() => b.isComplete);
-        expect(b.doc!.voiceId, 'bf');
-        expect(d.fetched.toSet(), {cid(0), cid(1), cid(2)}); // 0 fetched again
-        expect((await store.manifest('doc1'))!.voiceId, 'bf');
-        b.dispose();
-      },
-    );
+      d.voice = 'bf';
+      d.fetched.clear();
+      d.ready.addAll({1, 2});
+      await until(() => b.isComplete);
+      expect(b.doc!.voiceId, 'bf');
+      expect(d.fetched.toSet(), {cid(0), cid(1), cid(2)}); // 0 fetched again
+      expect((await store.manifest('doc1'))!.voiceId, 'bf');
+      b.dispose();
+    });
 
     test(
       'a complete book whose voice changed on the computer comes again',
@@ -1613,6 +1617,286 @@ void main() {
       expect(b.progress.saved, 4);
       await until(() => counting.manifestWrites > before);
       b.dispose();
+    });
+  });
+
+  group('a new voice never costs the saved audio', () {
+    final chunks = [for (var i = 0; i < 4; i++) ch(i)];
+    const all = {0, 1, 2, 3};
+
+    /// The whole book plays from the phone, offline, in [voice] only.
+    Future<void> playsOffline(String voice, [ChunkStore? from]) async {
+      final src = LocalFirstChunkSource(store: from ?? store, docId: 'doc1');
+      final book = await src.open();
+      expect(book.chunks.length, chunks.length);
+      expect(book.durationsS, everyElement(isNotNull));
+      for (var i = 0; i < chunks.length; i++) {
+        final audio = await src.chunkAudio(cid(i));
+        expect(audio!.first, voiceByte(voice, i), reason: 'part $i');
+        expect(await src.words(cid(i)), isNotNull);
+      }
+    }
+
+    /// A complete book in voice af, whose voice then becomes bf on the
+    /// computer, which has [ready] parts of it so far.
+    Future<(FakeDesktop, BookDownloader)> changed(
+      Set<int> ready, {
+      ChunkStore? on,
+      Set<int> gaveUp = const {},
+    }) async {
+      final d = FakeDesktop(chunks, ready: {...all})
+        ..bundles = gaveUp.isNotEmpty;
+      final b = on == null
+          ? downloader(d)
+          : BookDownloader(
+              docId: 'doc1',
+              title: 'Book',
+              store: on,
+              api: () => d.down ? null : d,
+              poll: const Duration(milliseconds: 20),
+              retry: const Duration(milliseconds: 20),
+              storageRetry: const Duration(milliseconds: 20),
+            );
+      addTearDown(b.stop);
+      b.start();
+      await until(() => b.isComplete);
+      d
+        ..voice = 'bf'
+        ..ready.clear()
+        ..ready.addAll(ready)
+        ..gaveUp.addAll(gaveUp);
+      expect(await b.voiceOnComputer('kokoro', 'bf'), isTrue);
+      return (d, b);
+    }
+
+    test('the old voice plays until the new one is complete', () async {
+      final (d, b) = await changed({0, 1});
+      final one = b.bytesOnPhone;
+      expect(b.hasPlayable, isTrue);
+      await until(() => b.status == BookDownloadStatus.waiting);
+      expect(b.replacing, isTrue);
+      expect(b.progress.saved, 2);
+      expect(b.doc!.voiceId, 'af');
+      expect((await b.readManifest())!.voiceId, 'af');
+      expect(b.bytesOnPhone, greaterThan(one)); // both, for now
+      await playsOffline('af');
+
+      d.ready.addAll(all);
+      await until(() => b.isComplete);
+      expect(b.replacing, isFalse);
+      expect(b.doc!.voiceId, 'bf');
+      await playsOffline('bf');
+      expect(File(store.textChunksPath('doc1')).existsSync(), isTrue);
+      // The old voice's space is free again.
+      await until(() => Directory('${tmp.path}/chunks').listSync().length == 1);
+      expect(b.bytesOnPhone, b.progress.bytes);
+    });
+
+    test('connection lost halfway, then an app restart', () async {
+      final (d, b) = await changed({0, 1});
+      await until(() => b.progress.saved == 2 && b.replacing);
+      d.down = true;
+      b.connectionChanged();
+      await until(() => b.status == BookDownloadStatus.offline);
+      await playsOffline('af');
+      await b.stop();
+
+      final after = ChunkStore(tmp);
+      final again = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: after,
+        api: () => d.down ? null : d,
+        poll: const Duration(milliseconds: 20),
+        retry: const Duration(milliseconds: 20),
+      );
+      addTearDown(again.stop);
+      again.start();
+      await until(() => again.status == BookDownloadStatus.offline);
+      expect(again.replacing, isTrue);
+      expect(again.hasPlayable, isTrue);
+      expect(again.doc!.voiceId, 'af');
+      await playsOffline('af', after);
+
+      d.fetched.clear();
+      d
+        ..down = false
+        ..ready.addAll(all);
+      await until(() => again.isComplete);
+      expect(d.fetched.toSet(), {cid(2), cid(3)}); // carried on
+      await playsOffline('bf', after);
+    });
+
+    test('phone full halfway: the old voice stays', () async {
+      final fs = FullableStore(tmp);
+      final (d, b) = await changed({0}, on: fs);
+      await until(() => b.progress.saved == 1 && b.replacing);
+      fs.full = true;
+      d.ready.addAll(all);
+      await until(() => b.status == BookDownloadStatus.storageFull);
+      await playsOffline('af', fs);
+      fs.full = false;
+      await until(() => b.isComplete);
+      await playsOffline('bf', fs);
+    });
+
+    test('voice changed twice: only a complete one takes over', () async {
+      final (d, b) = await changed({0, 1});
+      await until(() => b.progress.saved == 2 && b.replacing);
+      d
+        ..voice = 'cf'
+        ..ready.remove(1);
+      await until(() => b.progress.saved == 1);
+      await playsOffline('af');
+      d.ready.addAll(all);
+      await until(() => b.isComplete);
+      await playsOffline('cf');
+    });
+
+    test('voice changed and changed back: nothing is fetched again', () async {
+      final (d, b) = await changed({0, 1});
+      await until(() => b.progress.saved == 2 && b.replacing);
+      d.fetched.clear();
+      d
+        ..voice = 'af'
+        ..ready.addAll(all);
+      await until(() => b.isComplete);
+      expect(d.fetched, isEmpty);
+      expect(b.replacing, isFalse);
+      expect(store.hasReplacement('doc1'), isFalse);
+      await playsOffline('af');
+    });
+
+    test('a partly saved book keeps what it has', () async {
+      final d = FakeDesktop(chunks, ready: {0, 1});
+      final b = downloader(d)..start();
+      addTearDown(b.stop);
+      await until(() => b.progress.saved == 2);
+      d
+        ..voice = 'bf'
+        ..ready.clear();
+      await until(() => b.replacing);
+      final src = LocalFirstChunkSource(store: store, docId: 'doc1');
+      await src.open();
+      expect((await src.chunkAudio(cid(1)))!.first, voiceByte('af', 1));
+      d.ready.addAll(all);
+      await until(() => b.isComplete);
+      await playsOffline('bf');
+    });
+
+    test('a voice with failed parts does not take over', () async {
+      final (d, b) = await changed(all, gaveUp: {2});
+      await until(() => b.replacementFailed);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(b.isComplete, isFalse);
+      await playsOffline('af');
+      d.gaveUp.clear();
+      await until(() => b.isComplete);
+      await playsOffline('bf');
+    });
+
+    test('while the player has the book open the swap waits', () async {
+      final (d, b) = await changed({0});
+      final release = store.hold('doc1');
+      d.ready.addAll(all);
+      await until(() => b.isComplete);
+      expect(b.doc!.voiceId, 'af');
+      await playsOffline('af');
+      release();
+      await until(() => b.doc!.voiceId == 'bf');
+      await playsOffline('bf');
+    });
+
+    test('closed by an app restart instead: swapped at the start', () async {
+      final (d, b) = await changed({0});
+      store.hold('doc1');
+      d.ready.addAll(all);
+      await until(() => b.isComplete);
+      await b.stop();
+      final after = ChunkStore(tmp);
+      final again = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: after,
+        api: () => null,
+      );
+      addTearDown(again.stop);
+      await again.restorePaused();
+      expect(again.isComplete, isTrue);
+      expect(again.doc!.voiceId, 'bf');
+      await playsOffline('bf', after);
+    });
+
+    test(
+      'killed in the middle of the swap: finished at the next start',
+      () async {
+        final (d, b) = await changed({0});
+        store.hold('doc1');
+        d.ready.addAll(all);
+        await until(() => b.isComplete);
+        await b.stop();
+        final root = '${tmp.path}/chunks/doc1';
+        for (final bothMoved in [false, true]) {
+          Directory(root).renameSync('$root--old');
+          if (bothMoved) Directory('$root--next').renameSync(root);
+          final after = ChunkStore(tmp);
+          await after.recoverSwap('doc1');
+          expect(after.hasReplacement('doc1'), isFalse);
+          expect(Directory('$root--old').existsSync(), isFalse);
+          expect(File(after.textChunksPath('doc1')).existsSync(), isTrue);
+          await playsOffline('bf', after);
+          if (!bothMoved) {
+            // Set it up again for the other moment.
+            Directory('$root--next').createSync();
+            for (final f in Directory(root).listSync().whereType<File>()) {
+              f.copySync('$root--next/${f.uri.pathSegments.last}');
+            }
+            File('$root--next/chunks.json').deleteSync();
+          }
+        }
+      },
+    );
+
+    test('deleting the book deletes both voices', () async {
+      final (_, b) = await changed({0});
+      await until(() => b.progress.saved == 1 && b.replacing);
+      await b.stop(discard: true);
+      await store.deleteBook('doc1');
+      expect(Directory('${tmp.path}/chunks').listSync(), isEmpty);
+    });
+
+    test('online, a whole saved book still plays from the phone', () async {
+      final (_, b) = await changed({0});
+      await until(() => b.progress.saved == 1 && b.replacing);
+      final remote = _FakeRemote(chunks, {0: 7}, voice: 'kokoro/bf');
+      final src = LocalFirstChunkSource(
+        store: store,
+        docId: 'doc1',
+        remote: remote,
+      );
+      final book = await src.open();
+      expect(book.durationsS, everyElement(isNotNull));
+      expect((await src.chunkAudio(cid(0)))!.first, voiceByte('af', 0));
+      expect(await src.durations(), book.durationsS);
+      expect(remote.asked, isEmpty);
+    });
+
+    test('a partly saved one plays the parts of the new voice', () async {
+      final d = FakeDesktop(chunks, ready: {0, 1});
+      final b = downloader(d)..start();
+      addTearDown(b.stop);
+      await until(() => b.progress.saved == 2);
+      d.voice = 'bf';
+      await until(() => b.replacing && b.progress.saved == 2);
+      final remote = _FakeRemote(chunks, {2: 7}, voice: 'kokoro/bf');
+      final src = LocalFirstChunkSource(
+        store: store,
+        docId: 'doc1',
+        remote: remote,
+      );
+      await src.open();
+      expect((await src.chunkAudio(cid(0)))!.first, voiceByte('bf', 0));
+      expect((await src.chunkAudio(cid(2)))!.first, 7);
     });
   });
 

@@ -198,20 +198,45 @@ class BookDownloader extends ChangeNotifier {
   DateTime _persistedAt = DateTime.fromMillisecondsSinceEpoch(0);
   Future<void> _persisting = Future<void>.value();
 
-  /// The book's chunks while it is being fetched; null until they were
-  /// fetched once, and while the book is complete, waiting on the computer
-  /// or paused (see [_letGoOfChunks]).
-  BookManifest? get manifest => _manifest;
+  /// The audio already on the phone while the book comes in another voice:
+  /// it stays, and plays, until the new voice is complete.
+  _KeptAudio? _kept;
+
+  /// The new voice has its own folder ([ChunkStore.replacementId]), which is
+  /// what this download saves to; false: it saves to the book's own.
+  bool _staged = false;
+  String get _folder => _staged ? ChunkStore.replacementId(docId) : docId;
+
+  /// Whether the book is being downloaded in a new voice while the old one
+  /// is still on the phone ([progress] is then the new voice's).
+  bool get replacing => _kept != null && !isComplete;
+
+  /// The computer could not make some parts of the new voice, so the old one
+  /// stays.
+  bool get replacementFailed => replacing && _replacementFailed;
+  bool _replacementFailed = false;
+
+  /// Whether some of the book plays without the computer.
+  bool get hasPlayable => _kept != null || progress.saved > 0;
+
+  /// Everything the book takes on the phone, both voices included.
+  int get bytesOnPhone => progress.bytes + (_staged ? (_kept?.bytes ?? 0) : 0);
+
+  /// The chunks of the book as it plays from the phone, while it is being
+  /// fetched; null until they were fetched once, and while the book is
+  /// complete, waiting on the computer or paused (see [_letGoOfChunks]), or
+  /// coming in a new voice ([readManifest] has the saved one's).
+  BookManifest? get manifest => _staged ? null : _manifest;
 
   /// The book as the player opens it, once its chunks were fetched (kept
   /// while the chunk list itself is let go of).
-  DocSummary? get doc => _manifest?.toDoc() ?? _lastDoc;
+  DocSummary? get doc => _kept?.doc ?? _manifest?.toDoc() ?? _lastDoc;
   DocSummary? _lastDoc;
 
   /// The book's chunk list: the one in memory while it is being fetched,
   /// else read from disk.
   Future<BookManifest?> readManifest() async =>
-      _manifest ?? await store.manifest(docId);
+      manifest ?? await store.manifest(docId);
 
   /// Lets go of the chunk list while the loop doesn't need it: for good once
   /// the book is complete ([complete], which also drops the saved-part ids),
@@ -233,7 +258,7 @@ class BookDownloader extends ChangeNotifier {
   Future<BookManifest?> _chunkList() async {
     if (_manifest == null && _lastDoc != null) {
       await _persisting;
-      _manifest ??= await store.manifest(docId);
+      _manifest ??= await store.manifest(_folder);
     }
     return _manifest;
   }
@@ -326,10 +351,10 @@ class BookDownloader extends ChangeNotifier {
 
   /// The computer's voice for this book, from the library list. A complete
   /// book saved in another voice is downloaded again in this one (the
-  /// desktop re-queues a downloaded book when its voice changes): once the
-  /// new chunk list is in, the old voice's parts are dropped, as for a book
-  /// whose voice changed mid-download. Until then it still plays offline
-  /// in the old voice. A complete book's loop has ended and an app start
+  /// desktop re-queues a downloaded book when its voice changes). The old
+  /// voice stays on the phone and plays until the new one is complete, as
+  /// for a book whose voice changed mid-download ([_newManifest]).
+  /// A complete book's loop has ended and an app start
   /// restores it from its size cache without asking the computer, so
   /// nothing else would notice. True when it started again.
   Future<bool> voiceOnComputer(String? engineId, String? voiceId) async {
@@ -337,13 +362,14 @@ class BookDownloader extends ChangeNotifier {
     if (_stopped || _running || !isComplete || d == null) return false;
     if (engineId == null || voiceId == null) return false;
     if (d.engineId == engineId && d.voiceId == voiceId) return false;
-    // A complete book let go of its saved-part ids: the voice change drops
-    // exactly these.
-    final saved = await store.savedIds(docId);
-    if (_stopped || _running || !isComplete) return false;
+    // A complete book let go of its saved-part ids.
+    final folder = _folder;
+    final saved = await store.savedIds(folder);
+    final bytes = await store.sizeBytes(folder);
+    if (_stopped || _running || !isComplete || folder != _folder) return false;
     _saved = saved;
-    _bytes = await store.sizeBytes(docId);
-    if (_stopped || _running || !isComplete) return false;
+    _bytes = bytes;
+    if (!_staged) _kept = _KeptAudio(d, bytes);
     _kicked = false;
     _quietLooks = 0;
     _request();
@@ -554,12 +580,13 @@ class BookDownloader extends ChangeNotifier {
     _persistedAt = now;
     _dirty = false;
     final bytes = _bytes, parts = _saved?.length ?? 0;
+    final folder = _folder;
     _persistBusy++;
     return _persisting = _persisting.then((_) async {
       try {
         if (_discard) return;
-        await store.writeManifest(m);
-        await store.writeSizeCache(docId, bytes, parts);
+        await store.writeManifest(m, folder: folder);
+        await store.writeSizeCache(folder, bytes, parts);
       } catch (_) {
         _dirty = true;
       } finally {
@@ -572,23 +599,37 @@ class BookDownloader extends ChangeNotifier {
   Future<void> _restore() async {
     if (_restored) return;
     _restored = true;
-    _manifest = await store.manifest(docId);
+    await store.recoverSwap(docId);
+    if (store.hasReplacement(docId)) {
+      // A new voice was still coming in: carry on with it; the saved one is
+      // what plays meanwhile.
+      final m = await store.manifest(docId);
+      _staged = true;
+      if (m != null) {
+        final cache = await store.sizeCache(docId);
+        _kept = _KeptAudio(
+          m.toDoc(),
+          cache?.bytes ?? await store.sizeBytes(docId),
+        );
+      }
+    }
+    _manifest = await store.manifest(_folder);
     // The book's text was saved by an earlier run: don't fetch it (several
     // MB for a big book) again at every app start.
     _extrasDone =
         await File(store.bookTextPath(docId)).exists() &&
         await File(store.textChunksPath(docId)).exists();
     if (await _restoreFinished()) return;
-    await _write(() => store.deleteStaleTemps(docId));
-    _saved = await store.savedIds(docId);
+    await _write(() => store.deleteStaleTemps(_folder));
+    _saved = await store.savedIds(_folder);
     final m = _manifest;
-    var bytes = await store.cachedSize(docId, _saved!.length);
+    var bytes = await store.cachedSize(_folder, _saved!.length);
     if (bytes == null) {
-      bytes = await store.sizeBytes(docId);
+      bytes = await store.sizeBytes(_folder);
       if (m != null) {
         final b = bytes;
         try {
-          await _write(() => store.writeSizeCache(docId, b, _saved!.length));
+          await _write(() => store.writeSizeCache(_folder, b, _saved!.length));
         } catch (_) {}
       }
     }
@@ -597,8 +638,7 @@ class BookDownloader extends ChangeNotifier {
       _recount(m, const {});
       final done = progress.total > 0 && progress.saved >= progress.total;
       if (done) {
-        _setStatus(BookDownloadStatus.complete);
-        _letGoOfChunks(complete: true);
+        _setComplete();
       } else if (_paused) {
         _letGoOfChunks();
       }
@@ -613,10 +653,10 @@ class BookDownloader extends ChangeNotifier {
     final m = _manifest;
     if (m == null) return false;
     final total = m.playable.length;
-    final cache = await store.sizeCache(docId);
+    final cache = await store.sizeCache(_folder);
     if (cache == null || total == 0 || cache.parts < total) return false;
     // Only book.json / size.json are rewritten once a book is complete.
-    await store.deleteTemps(docId, const ['book.json', 'size.json']);
+    await store.deleteTemps(_folder, const ['book.json', 'size.json']);
     _bytes = cache.bytes;
     progress = ChunkProgress(
       saved: total,
@@ -625,10 +665,38 @@ class BookDownloader extends ChangeNotifier {
       preparing: 0,
       avgChunkBytes: (cache.bytes / total).round(),
     );
-    _setStatus(BookDownloadStatus.complete);
-    _letGoOfChunks(complete: true);
+    _setComplete();
     _notify();
     return true;
+  }
+
+  /// The book is complete. A new voice takes the place of the old one now,
+  /// or, while the player has the book open, once it is closed.
+  void _setComplete() {
+    if (_staged) _promote();
+    _setStatus(BookDownloadStatus.complete);
+    _letGoOfChunks(complete: true);
+  }
+
+  void _promote() {
+    try {
+      if (store.promote(docId)) {
+        _staged = false;
+        _kept = null;
+        return;
+      }
+    } catch (_) {
+      return; // both voices are still there; tried again at the next start
+    }
+    unawaited(
+      store.whenFree(docId).then((_) {
+        // Meanwhile the voice may have changed again (then a later
+        // [_setComplete] does this).
+        if (_stopped || _running || !_staged || !isComplete) return;
+        _promote();
+        _notify();
+      }),
+    );
   }
 
   /// First chunk to fetch: the one holding the desktop's reading position.
@@ -703,6 +771,7 @@ class BookDownloader extends ChangeNotifier {
         doc.engineId != null &&
         doc.voiceId != null &&
         (doc.engineId != m.engineId || doc.voiceId != m.voiceId);
+    if (!voiceChanged && !_staged) _kept = null; // changed back meanwhile
     if (m == null || m.chunks.isEmpty || voiceChanged || _chunksChanged) {
       m = await _newManifest(a, doc, m, voiceChanged: voiceChanged);
       if (m == null) return false; // stopped meanwhile
@@ -775,7 +844,7 @@ class BookDownloader extends ChangeNotifier {
       // pictures are in, so books setting up don't pile onto the link).
       if (_extrasRunning) await _extras;
       slots?.release(this);
-      if (progress.preparing == 0) return _finish();
+      if (progress.preparing == 0) return await _finish();
       // Only parts the computer failed on are left?
       try {
         final s = await a.synthesisProgress(docId, book.engineId, book.voiceId);
@@ -787,9 +856,11 @@ class BookDownloader extends ChangeNotifier {
               }
             }
             _recount(book, ready);
-            if (progress.saved >= progress.total) return _finish();
+            if (progress.saved >= progress.total) return await _finish();
           }
         }
+      } on FileSystemException {
+        rethrow; // from _finish: the phone is full
       } catch (_) {}
       _setStatus(BookDownloadStatus.waiting);
       unawaited(_persist(force: true));
@@ -880,7 +951,9 @@ class BookDownloader extends ChangeNotifier {
   bool _chunksChanged = false;
 
   /// (Re)builds the book's chunk list from the computer. When the voice
-  /// changed, every saved part is dropped (they are in the old voice); when
+  /// changed, the parts saved so far stay as they are and the new voice gets
+  /// its own folder, which takes their place once complete; a new voice that
+  /// was itself still coming in is dropped, as it never got to play. When
   /// only the chunk list changed, parts whose id is gone are dropped. Null
   /// when the download was stopped meanwhile.
   Future<BookManifest?> _newManifest(
@@ -895,6 +968,30 @@ class BookDownloader extends ChangeNotifier {
     }
     final chunks = await a.getChunks(docId);
     if (_stopped) return null;
+    if (voiceChanged && old != null) {
+      await _persist(force: true); // what was saved so far, as it is now
+      if (_staged) {
+        await _write(() => store.deleteReplacement(docId));
+        if (_stopped) return null;
+        final main = await store.manifest(docId);
+        final ids = await store.savedIds(docId);
+        final bytes = await store.sizeBytes(docId);
+        _staged = false;
+        _manifest = old = main;
+        _saved = ids;
+        _bytes = bytes;
+        // Back to the voice that is on the phone: carry on with that one.
+        voiceChanged = main == null || main.engineId != e || main.voiceId != v;
+        if (!voiceChanged) _kept = null;
+      }
+      if (voiceChanged && old != null && (_saved?.isNotEmpty ?? false)) {
+        _kept = _KeptAudio(old.toDoc(), _bytes);
+        _staged = true;
+        _saved = {};
+        _bytes = 0;
+      }
+      if (_stopped) return null;
+    }
     final m = BookManifest(
       docId: docId,
       title: doc.title,
@@ -906,12 +1003,11 @@ class BookDownloader extends ChangeNotifier {
     );
     if (old != null && old.chunks.isNotEmpty) {
       final ids = {for (final c in chunks) c.id};
-      final drop = voiceChanged
-          ? {...?_saved}
-          : {
-              for (final id in _saved ?? const <String>{})
-                if (!ids.contains(id)) id,
-            };
+      final drop = {
+        if (!voiceChanged)
+          for (final id in _saved ?? const <String>{})
+            if (!ids.contains(id)) id,
+      };
       if (!voiceChanged) {
         // Durations of the parts that stay are still right.
         for (final c in chunks) {
@@ -920,9 +1016,9 @@ class BookDownloader extends ChangeNotifier {
         }
       }
       if (drop.isNotEmpty) {
-        await store.deleteParts(docId, drop);
+        await store.deleteParts(_folder, drop);
         _saved?.removeAll(drop);
-        _bytes = await store.sizeBytes(docId);
+        _bytes = await store.sizeBytes(_folder);
       }
       _failedIds.clear();
       _kicked = false;
@@ -931,8 +1027,12 @@ class BookDownloader extends ChangeNotifier {
       if (_stopped) return null;
     }
     _chunksChanged = false;
+    _replacementFailed = false;
     _manifest = m;
-    await _write(() => store.writeManifest(m));
+    _recount(m, const {});
+    await _write(
+      () => store.writeManifest(m, folder: _staged ? _folder : null),
+    );
     return m;
   }
 
@@ -976,14 +1076,37 @@ class BookDownloader extends ChangeNotifier {
   String _lastPrioKey = '';
   DateTime _lastPrioAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  bool _finish() {
-    if (progress.saved >= progress.total || progress.preparing == 0) {
+  Future<bool> _finish() async {
+    if (progress.saved < progress.total && progress.preparing > 0) return false;
+    if (!_staged) {
       unawaited(_persist(force: true)); // takes the book and count first
-      _setStatus(BookDownloadStatus.complete);
-      _letGoOfChunks(complete: true);
+      _setComplete();
       return true;
     }
-    return false;
+    if (_failedIds.isNotEmpty ||
+        progress.total == 0 ||
+        progress.saved < progress.total) {
+      // A voice with holes never replaces audio that plays: the old one
+      // stays, and the missing parts are asked for again at the next looks.
+      _failedIds.clear();
+      _replacementFailed = true;
+      _setStatus(BookDownloadStatus.waiting);
+      await _persist(force: true);
+      _letGoOfChunks();
+      _notify();
+      return false;
+    }
+    // Everything of the new voice has to be on disk before the old one goes.
+    final m = _manifest!;
+    await _persisting;
+    await _write(() async {
+      await store.writeManifest(m, folder: _folder);
+      await store.writeSizeCache(_folder, _bytes, _saved!.length);
+    });
+    if (_stopped) return false;
+    _dirty = false;
+    _setComplete();
+    return true;
   }
 
   /// Whether the desktop serves many parts per request (null: not known
@@ -1063,7 +1186,7 @@ class BookDownloader extends ChangeNotifier {
     if (_stopped || !identical(m, _manifest)) return;
     final n = await _write(
       () => store.saveChunk(
-        docId,
+        _folder,
         c.id,
         opus: audio,
         durationS: m.durations[c.id],
@@ -1126,6 +1249,13 @@ class BookDownloader extends ChangeNotifier {
       _extrasRunning = false;
     }
   }
+}
+
+/// The audio that stays on the phone while a new voice comes in.
+class _KeptAudio {
+  const _KeptAudio(this.doc, this.bytes);
+  final DocSummary doc;
+  final int bytes;
 }
 
 /// Saves the [images] of a book that are not on the phone yet (the

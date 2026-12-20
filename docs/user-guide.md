@@ -413,6 +413,12 @@ the computer, the whole library is there again. A book still downloading plays t
 and skips the ones that aren't; past the last saved part it waits for the
 computer. Saving as MP3/M4B and sending books need the computer.
 
+When a downloaded book gets another voice on the computer, the phone downloads
+it again in that voice. The voice you have stays and keeps playing until the
+new one is complete, so the book takes extra space for a while. If the book is
+open in the player by then, the new voice starts once you open another book or
+restart the app.
+
 While the player shows the read-along text and the book is playing, the
 phone's screen stays on, so it doesn't go dark while you read: for up to
 15 minutes since you last touched or scrolled the player (each touch starts

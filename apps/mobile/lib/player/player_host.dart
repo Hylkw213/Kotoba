@@ -435,19 +435,19 @@ class PlayerHost extends ChangeNotifier
       onTransportError: app.noteTransportError,
       book: book,
     );
+    final local = saved == null
+        ? null
+        : LocalFirstChunkSource(
+            store: saved,
+            docId: doc.id,
+            remote: remote,
+            book: book,
+          );
+    // While the book is open its saved audio isn't swapped for a new voice.
+    final release = saved?.hold(doc.id);
     final backend =
         _streamFactory?.call(doc) ??
-        JustAudioStreamBackend(
-          docId: doc.id,
-          source: saved == null
-              ? remote
-              : LocalFirstChunkSource(
-                  store: saved,
-                  docId: doc.id,
-                  remote: remote,
-                  book: book,
-                ),
-        );
+        JustAudioStreamBackend(docId: doc.id, source: local ?? remote);
     late final PlayerController c;
     c = PlayerController(
       download: Download(
@@ -477,14 +477,13 @@ class PlayerHost extends ChangeNotifier
         words: true,
         book: book,
         cachePath: saved?.textChunksPath(doc.id),
-        localWords: saved == null
-            ? null
-            : (chunkId) => saved.readWords(doc.id, chunkId),
+        localWords: local?.words,
       ),
       knownDoc: doc,
       fetchDoc: () async =>
           app.isConnected ? await app.api!.getDoc(doc.id) : null,
       beforeFirstPlay: asPreview ? () => _promote(c, 'stream', doc.id) : null,
+      onClosed: release,
     );
     _install(c, asPreview: isPreview);
     await c.init();

@@ -37,6 +37,7 @@ class PlayerController extends ChangeNotifier {
     this.nowPlaying,
     this.onStartedPlaying,
     this.beforeFirstPlay,
+    this.onClosed,
     this.autoRewindEnabled,
     this.skipBackSeconds,
     this.skipForwardSeconds,
@@ -73,6 +74,9 @@ class PlayerController extends ChangeNotifier {
   /// from the Library becomes the loaded one (mini player, headset button,
   /// "last played") then, not when it was opened.
   final Future<void> Function()? beforeFirstPlay;
+
+  /// Called once the book is closed and its audio is no longer used.
+  final void Function()? onClosed;
   bool _firstPlayDone = false;
 
   /// Whether to jump back a little when playback resumes (the global
@@ -750,6 +754,7 @@ class PlayerController extends ChangeNotifier {
       await backend.pause();
       await backend.dispose();
     } catch (_) {}
+    onClosed?.call();
     readAlong?.dispose();
     dispose();
   }
