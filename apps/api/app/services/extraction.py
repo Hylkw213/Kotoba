@@ -1161,7 +1161,7 @@ async def _run_extraction_admitted(
         # position can be mapped (the sync that imported this file
         # couldn't -- see services/koreader_sidecar.py). Best-effort, like
         # the cover below. Imported lazily: library_sync imports
-        # routers/documents.py, which imports this module.
+        # services/documents.py, which imports this module.
         if doc_row is not None and doc_row["library_book_id"]:
             try:
                 from app.services import koreader_sidecar

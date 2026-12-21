@@ -22,7 +22,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app.routers import documents as documents_router
+from app.services import documents as documents_service
 from app.services import library_scan, library_sync
 from tests.dbwrite import write
 
@@ -279,7 +279,7 @@ async def _fake_run_extraction(*, db, bus, doc_id, doc_dir, source_file_path, op
 
 @pytest.fixture
 def fake_extraction(monkeypatch):
-    monkeypatch.setattr(documents_router, "run_extraction", _fake_run_extraction)
+    monkeypatch.setattr(documents_service, "run_extraction", _fake_run_extraction)
 
 
 async def _configure_library(client, monkeypatch, library_root, tmp_path) -> None:
@@ -446,7 +446,7 @@ async def test_startup_sync_imports_when_configured(data_dir, monkeypatch, libra
     fixture (which already drives the lifespan before the test body runs);
     it seeds the DB directly first, then drives the lifespan itself."""
     monkeypatch.setenv("HOST_HOME", str(tmp_path))
-    monkeypatch.setattr(documents_router, "run_extraction", _fake_run_extraction)
+    monkeypatch.setattr(documents_service, "run_extraction", _fake_run_extraction)
 
     from app.config import get_db_path
     from app.db import open_db

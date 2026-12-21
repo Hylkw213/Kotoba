@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.db import Database, Reads
 from app.models import Collection, CollectionCreate, CollectionUpdate, IdList
-from app.routers.documents import _fetch_doc_row
+from app.services.documents import fetch_doc_row
 from app.services.events import GLOBAL_TOPIC
 
 router = APIRouter(prefix="/api/collections", tags=["collections"])
@@ -137,7 +137,7 @@ async def add_item(collection_id: str, doc_id: str, request: Request) -> Collect
     db: Database = request.app.state.db
     async with db.transaction() as tx:
         await _require(tx, collection_id)
-        await _fetch_doc_row(tx, doc_id)
+        await fetch_doc_row(tx, doc_id)
         cur = await tx.execute(
             "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM collection_items WHERE collection_id = ?",
             (collection_id,),

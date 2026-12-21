@@ -48,7 +48,7 @@ class Document(BaseModel):
     id: str
     title: str
     filename: str
-    # Derived from `filename`'s extension (see `routers/documents.py::
+    # Derived from `filename`'s extension (see `services/documents.py::
     # _format_from_filename`) rather than a DB column -- cheap to derive,
     # and it's exactly what decided which `source.<ext>` was written at
     # upload time. `page_count` is pages for pdf, spine-document count
@@ -98,8 +98,8 @@ class Document(BaseModel):
     # actually playing. See scheduler/queue_selection.py::QueueSelector.docs_for_engine.
     background_synthesis: bool = False
     # Whether `GET /api/docs/{id}/cover` has an image to serve. Derived at
-    # read time from `doc_dir.glob("cover.*")` (see `routers/documents.py::
-    # _row_to_document`), the same way `format` is derived from `filename`
+    # read time from `doc_dir.glob("cover.*")` (see `services/documents.py::
+    # row_to_document`), the same way `format` is derived from `filename`
     # -- no DB column/migration needed, since this is purely a filesystem
     # fact (see `app/services/extraction.py`'s cover-generation code).
     has_cover: bool = False
