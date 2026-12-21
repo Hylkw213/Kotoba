@@ -255,6 +255,7 @@ function createRuntime({
   // onProgress({ fraction, text, detail, resumed }) is throttled; fraction
   // goes 0..1 over the whole install. `signal` aborts the downloads (uv and
   // python children are stopped by run.js's killAll).
+  /** @param {{ onProgress?: (p: { fraction: number, text: string, detail: string, resumed: boolean }) => void, signal?: AbortSignal }} [options] */
   async function install({ onProgress = () => {}, signal } = {}) {
     const progress = createProgressReporter(onProgress, {
       resumed: hasPartialInstall(),
@@ -390,6 +391,7 @@ function createModelPackages({ baseDir, lockDir, uv, run, python, fetchImpl = gl
     }
   }
 
+  /** @param {{ onProgress?: (p: { fraction: number, text: string, detail: string, resumed: boolean }) => void, signal?: AbortSignal }} [options] */
   async function install({ onProgress = () => {}, signal } = {}) {
     const downloadsDir = path.join(workDir, "downloads");
     const progress = createProgressReporter(onProgress, {

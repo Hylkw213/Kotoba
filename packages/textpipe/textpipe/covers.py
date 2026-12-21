@@ -21,7 +21,7 @@ import logging
 from pathlib import Path
 
 from . import images as _images
-from .ebook import open_book
+from .ebook import AnyBook, open_book
 from .epub import (
     IMAGE_EXT_BY_MEDIA_TYPE,
     _get_href,
@@ -29,7 +29,7 @@ from .epub import (
     _resolve_manifest_item,
     spine_content_items,
 )
-from .epub_reader import EpubBook, ManifestItem, parse_html_document, resolve_href
+from .epub_reader import ManifestItem, parse_html_document, resolve_href
 
 _log = logging.getLogger(__name__)
 
@@ -74,7 +74,7 @@ def _render_pdf_page0(path: Path) -> bytes | None:
     try:
         if len(pdf) < 1:
             return None
-        pil = pdf[0].render(scale=110 / 72.0).to_pil()
+        pil = pdf[0].render(scale=110 / 72.0).to_pil()  # pyright: ignore[reportArgumentType] -- takes a float; the type is guessed from its default
     finally:
         pdf.close()
     buf = io.BytesIO()
@@ -82,7 +82,7 @@ def _render_pdf_page0(path: Path) -> bytes | None:
     return buf.getvalue()
 
 
-def _cover_item_from_opf_meta(book: EpubBook) -> ManifestItem | None:
+def _cover_item_from_opf_meta(book: AnyBook) -> ManifestItem | None:
     """EPUB2-style cover declaration: `<meta name="cover"
     content="<item-id>"/>` in the OPF `<metadata>` block (matched by
     local name, whatever namespace prefix -- or default namespace -- the
@@ -95,7 +95,7 @@ def _cover_item_from_opf_meta(book: EpubBook) -> ManifestItem | None:
     return None
 
 
-def _cover_item_from_manifest_property(book: EpubBook) -> ManifestItem | None:
+def _cover_item_from_manifest_property(book: AnyBook) -> ManifestItem | None:
     """EPUB3-style cover declaration: a manifest item with
     `properties="cover-image"`."""
     for item in book.items:
@@ -104,7 +104,7 @@ def _cover_item_from_manifest_property(book: EpubBook) -> ManifestItem | None:
     return None
 
 
-def _first_image_in_document(book: EpubBook, item: ManifestItem) -> ManifestItem | None:
+def _first_image_in_document(book: AnyBook, item: ManifestItem) -> ManifestItem | None:
     """Parses the content document `item` and returns the manifest item
     for the first raster image it references (`<img src>` or an inline
     SVG's `<image xlink:href>`), or `None` if it references none (or its
@@ -127,7 +127,7 @@ def _first_image_in_document(book: EpubBook, item: ManifestItem) -> ManifestItem
     return None
 
 
-def _cover_item_from_guide(book: EpubBook) -> ManifestItem | None:
+def _cover_item_from_guide(book: AnyBook) -> ManifestItem | None:
     """EPUB2-style cover declaration via the OPF `<guide><reference
     type="cover" href="..."/></guide>` -- an explicit authored statement
     of which page is the cover, so it outranks the first-spine-image guess
@@ -156,7 +156,7 @@ def _cover_item_from_guide(book: EpubBook) -> ManifestItem | None:
     return _first_image_in_document(book, page_item)
 
 
-def _cover_item_from_first_spine_image(book: EpubBook) -> ManifestItem | None:
+def _cover_item_from_first_spine_image(book: AnyBook) -> ManifestItem | None:
     """Last-resort fallback: the first raster image referenced by the
     EPUB's first spine CONTENT document -- covers EPUBs with no `<meta
     name="cover">`, no `cover-image` manifest property, and no `<guide>`

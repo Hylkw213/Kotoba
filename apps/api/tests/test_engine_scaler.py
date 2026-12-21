@@ -706,7 +706,6 @@ async def test_tick_stops_growing_where_another_engine_no_longer_makes_more_audi
     load). The pool measures each size, grows only from a measured one,
     steps back to 3 and stays there (reason `saturated`) until
     CEILING_RETRY_S, then tries again."""
-    from app.services import engine_scaler as es
 
     db, mgr, scaler, clock = await _scaler(tmp_path, queued=6, usage=VramUsage(used_mb=2000, total_mb=24000), sockets=6)
     sched = MeasuredSched({1: 10.0, 2: 18.0, 3: 24.0, 4: 25.0, 5: 25.5}, queued=6)

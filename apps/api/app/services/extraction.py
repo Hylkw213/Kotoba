@@ -123,6 +123,7 @@ from typing import Any
 
 from app.db import Database, Transaction
 from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, early_text, host_load, import_preview, pronunciation, reading_progress, shutdown
+from app.services.background import start_task
 from app.services.child_process import exit_with_parent
 from app.services.events import GLOBAL_TOPIC, EventBus
 
@@ -550,7 +551,8 @@ def _moved_position(
     if moved is None:
         return ", position_sentence_id = NULL, position_offset_s = 0.0, reading_progress = 0.0", []
     new_position, same_sentence = moved
-    sql, params = ", position_sentence_id = ?", [new_position]
+    sql = ", position_sentence_id = ?"
+    params: list[Any] = [new_position]
     if not same_sentence:  # the offset is seconds into the old sentence
         sql += ", position_offset_s = 0.0"
     fraction = reading_progress.fraction_for_sentence(doc_dir, new_position)
@@ -1016,7 +1018,7 @@ async def _run_extraction_admitted(
         if not (stage_changed or pct_moved or time_elapsed):
             return
         last_stage, last_pct, last_published_at = stage, pct, now_mono
-        asyncio.ensure_future(_publish_extract_progress(db, bus, doc_id, job_id, stage, pct))
+        start_task(_publish_extract_progress(db, bus, doc_id, job_id, stage, pct))
 
     # What the saved position's id means now; the worker replaces this file.
     # All of it, not just that sentence: the position can still move while

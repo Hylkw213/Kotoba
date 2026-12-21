@@ -87,7 +87,7 @@ async def create_collection(body: CollectionCreate, request: Request) -> Collect
     name = _clean(body.name)
     async with db.transaction() as tx:
         cur = await tx.execute("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM collections")
-        order = (await cur.fetchone())[0]
+        order = (await cur.one())[0]
         cid = uuid.uuid4().hex
         await tx.execute(
             "INSERT INTO collections (id, name, sort_order, created_at) VALUES (?, ?, ?, ?)",
@@ -142,7 +142,7 @@ async def add_item(collection_id: str, doc_id: str, request: Request) -> Collect
             "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM collection_items WHERE collection_id = ?",
             (collection_id,),
         )
-        order = (await cur.fetchone())[0]
+        order = (await cur.one())[0]
         await tx.execute(
             "INSERT OR IGNORE INTO collection_items (collection_id, document_id, sort_order, added_at) "
             "VALUES (?, ?, ?, ?)",

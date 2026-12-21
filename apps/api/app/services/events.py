@@ -78,13 +78,13 @@ class EventBus:
         """Slow consumer, full queue: make room without losing a terminal
         event. Evict the oldest non-terminal event; if there is none, drop
         the new payload when it is non-terminal, else the oldest event."""
-        items = list(queue._queue)  # type: ignore[attr-defined]
+        items = list(queue._queue)  # pyright: ignore[reportAttributeAccessIssue] -- asyncio.Queue can't drop an item from the middle
         victim = next((i for i, (ev, _) in enumerate(items) if ev not in TERMINAL_EVENTS), None)
         if victim is None:
             if payload[0] not in TERMINAL_EVENTS:
                 return
             victim = 0
-        del queue._queue[victim]  # type: ignore[attr-defined]
+        del queue._queue[victim]  # pyright: ignore[reportAttributeAccessIssue] -- asyncio.Queue can't drop an item from the middle
         queue.put_nowait(payload)
 
 

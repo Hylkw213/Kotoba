@@ -10,8 +10,9 @@ from __future__ import annotations
 import re
 from html import escape
 from pathlib import Path
+from typing import cast
 
-from lxml import etree
+from lxml import etree  # pyright: ignore[reportAttributeAccessIssue] -- compiled, ships no types
 from lxml import html as lxml_html
 from markdown_it import MarkdownIt
 
@@ -71,7 +72,7 @@ class MarkdownBook(GeneratedBook):
             self.add(f"<p>{escape(body.text)}</p>")
         for el in body:
             tail, el.tail = el.tail, None
-            html = lxml_html.tostring(el, encoding="unicode")
+            html = cast(str, lxml_html.tostring(el, encoding="unicode"))
             if el.tag in ("h1", "h2"):
                 self.add_heading(int(el.tag[1]), html[len("<h1>") : -len("</h1>")])
             else:

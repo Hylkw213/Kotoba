@@ -138,6 +138,8 @@ from app.config import (
 from app.engine_schemas import HealthResponse, InfoResponse, SynthesizeResponse, Voice
 from app.services.events import GLOBAL_TOPIC, EventBus
 from app.services import synth_split
+from app.services.background import start_task
+from app.services.engine_speed import EngineSpeed
 from app.services.vram import VramReader, VramUsage
 
 logger = logging.getLogger(__name__)
@@ -327,7 +329,7 @@ class EngineManager:
         self._engine_token = engine_token
         # How fast each engine makes audio here (services/engine_speed.py);
         # set by the app's lifespan, None in tests that don't care.
-        self.speed = None
+        self.speed: EngineSpeed | None = None
         self._lock = asyncio.Lock()  # arbitration lock (acquire/unload serialized)
         # Best-known "VRAM this REPLICA will use once loaded" -- seeded (by
         # `_pool()`, called just below) from its engine's `EngineConfig.
@@ -390,7 +392,7 @@ class EngineManager:
         # Awaited whenever `vram_pressure` flips, so the Queue banner
         # ("waiting for another app...") updates at once. Wired in main.py to
         # `generation.refresh_and_publish`; None in tests that don't care.
-        self.on_pressure_change: Callable[[], Awaitable[None]] | None = None
+        self.on_pressure_change: Callable[[], Awaitable[object]] | None = None
         # Per-INSTANCE "why acquire() last refused to load this replica" --
         # cleared the moment admission next succeeds for it; merged onto
         # the owning engine's status by `catalog()`/`get_status()` (see
@@ -568,7 +570,7 @@ class EngineManager:
                 logger.exception("engine recovery listener failed for %r", engine_id)
                 continue
             if asyncio.iscoroutine(result):
-                asyncio.ensure_future(result)
+                start_task(result)
 
     # -- lifecycle ---------------------------------------------------------
 

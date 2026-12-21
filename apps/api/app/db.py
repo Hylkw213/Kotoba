@@ -121,6 +121,14 @@ class Rows:
     async def fetchone(self) -> aiosqlite.Row | None:
         return next(self._rows, None)
 
+    async def one(self) -> aiosqlite.Row:
+        """For a query that always returns a row (a COUNT, a row this very
+        transaction has seen). `fetchone` when there may be none."""
+        row = next(self._rows, None)
+        if row is None:
+            raise LookupError("a query that always returns a row returned none")
+        return row
+
     async def fetchall(self) -> list[aiosqlite.Row]:
         return list(self._rows)
 

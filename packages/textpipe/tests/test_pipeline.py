@@ -13,7 +13,6 @@ CLAUDE.md's "Documents get the title 'source'" bug writeup).
 
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 
 from textpipe import pipeline

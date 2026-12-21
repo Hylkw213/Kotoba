@@ -22,7 +22,7 @@ const TERMINAL_BAD = new Set(["failed", "cancelled"]);
 
 // apiGet(pathname) -> Promise<{status, json}>; onDone(deviceId, jobId) ->
 // Promise (rejects with .code like sendToPhone does); emit(evt).
-function createExportWatcher({ phoneDir, fs = nodeFs, apiGet, onDone, deviceIds = null, emit = () => {}, intervalMs = 10000, setTimer = setInterval, clearTimer = clearInterval }) {
+function createExportWatcher({ phoneDir, fs = nodeFs, apiGet, onDone, deviceIds = null, emit = /** @type {(event: Record<string, any>) => void} */ (() => {}), intervalMs = 10000, setTimer = setInterval, clearTimer = clearInterval }) {
   const file = path.join(phoneDir, "watched-exports.json");
   let items = null; // [{deviceId, jobId, docId, title, format, status, progress, stage, message}]
   let timer = null;

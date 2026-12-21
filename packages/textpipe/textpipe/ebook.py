@@ -27,7 +27,11 @@ def is_ebook(path: str | Path) -> bool:
     return Path(path).suffix.lower() in EBOOK_SUFFIXES
 
 
-def open_book(path: str | Path) -> EpubBook | MobiBook | GeneratedBook:
+# What `open_book` gives: three classes with one interface.
+AnyBook = EpubBook | MobiBook | GeneratedBook
+
+
+def open_book(path: str | Path) -> AnyBook:
     """Opens the book at ``path`` by its suffix. Raises ``ValueError``
     (``EpubError``/``MobiError``/``BookFileError``) if it isn't readable."""
     return _READERS.get(Path(path).suffix.lower(), open_epub)(path)

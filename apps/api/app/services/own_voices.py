@@ -27,7 +27,7 @@ import secrets
 import wave
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 _log = logging.getLogger(__name__)
 
@@ -88,7 +88,7 @@ def _json(data: bytes) -> Any:
         raise ValueError("nested too deep") from exc
 
 
-def _text(value: Any, longest: int) -> bool:
+def _text(value: Any, longest: int) -> TypeGuard[str]:
     return isinstance(value, str) and len(value) <= longest
 
 

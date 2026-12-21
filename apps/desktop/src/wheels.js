@@ -131,7 +131,7 @@ function partSize(part) {
 // one, and checks the sha256 before renaming it into place (so `dest`
 // existing means "complete and verified"). onBytes(done) reports progress.
 // Network errors retry from where they stopped; `signal` aborts.
-async function download({ url, dest, sha256, onBytes = () => {}, fetchImpl = fetch, signal, retries = 4, retryDelayMs = 2000 }) {
+async function download({ url, dest, sha256, onBytes = /** @type {(done: number) => void} */ (() => {}), fetchImpl = fetch, signal, retries = 4, retryDelayMs = 2000 }) {
   if (fs.existsSync(dest)) return dest;
   const part = `${dest}.part`;
   fs.mkdirSync(path.dirname(dest), { recursive: true });

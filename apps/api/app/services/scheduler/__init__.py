@@ -162,11 +162,11 @@ GUARD_MIN_S_PER_CHAR = 1 / 60
 # be imported after the names are defined.
 from app.services.scheduler.core import Scheduler  # noqa: E402
 from app.services.scheduler.job_runner import (  # noqa: E402
-    _duration_guard_degraded,
+    _duration_guard_degraded as _duration_guard_degraded,
     reclassify_stale_degraded_chunks,
     reconcile_stale_synthesizing,
 )
-from app.services.scheduler.queue_selection import _ReadyCache  # noqa: E402
+from app.services.scheduler.queue_selection import _ReadyCache as _ReadyCache  # noqa: E402
 
 __all__ = [
     "Scheduler",

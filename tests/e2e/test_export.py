@@ -159,7 +159,7 @@ def _run_test(page, base_url: str, console_errors: list[str], doc_id: str) -> No
         with urllib.request.urlopen(f"{base_url}{href}", timeout=10) as resp:
             assert resp.status == 200, f"download returned {resp.status}, expected 200"
     except urllib.error.URLError as exc:
-        raise AssertionError(f"download link not reachable: {exc}")
+        raise AssertionError(f"download link not reachable: {exc}") from exc
 
     # Delete the finished export via the list's "x" button.
     delete_btn = done_row.query_selector(".exports-item-delete")

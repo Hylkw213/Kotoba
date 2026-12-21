@@ -67,7 +67,7 @@ def _load_wtpsplit():
     options.intra_op_num_threads = 1  # the threads are in `_pool`
     options.inter_op_num_threads = 1
     model = SaT("sat-3l-sm", ort_kwargs={"sess_options": options})
-    model.model = _WindowByWindow(model.model)
+    model.model = _WindowByWindow(model.model)  # pyright: ignore[reportAttributeAccessIssue] -- stands in for its wrapper
     _sat_model = model
     return _sat_model
 

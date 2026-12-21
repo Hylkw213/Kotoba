@@ -35,6 +35,7 @@ const EXPORT_START_RE = new RegExp(`^/api/docs/(${ID})/exports$`);
 const DELIVERED_RE = new RegExp(`^/api/exports/(${ID})/delivered$`);
 const DOC_SETTINGS_RE = new RegExp(`^/api/docs/(${ID})/settings$`);
 const SAMPLE_RE = new RegExp(`^/phone/v1/voice-samples/(${ID})/(${ID})\\.opus$`);
+/** @type {[string, RegExp][]} */
 const ALLOWLIST = [
   ["GET", /^\/api\/health$/],
   ["GET", /^\/api\/docs$/],
@@ -187,9 +188,7 @@ function byteLimit(limit) {
     transform(chunk, _enc, cb) {
       seen += chunk.length;
       if (seen > limit) {
-        const err = new Error("upload too large");
-        err.code = "TOO_BIG";
-        return cb(err);
+        return cb(Object.assign(new Error("upload too large"), { code: "TOO_BIG" }));
       }
       cb(null, chunk);
     },
@@ -237,7 +236,7 @@ function tokenBucket(rate, now = Date.now) {
 // ECONNRESET" (a 502 for the phone; seen in a stress test).
 const API_AGENT = new http.Agent({ keepAlive: false });
 
-function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = null, desktopName, appVersion, apiSocket, apiToken, emit = () => {}, httpRequest = http.request, timeouts = {}, samplesDirs = [] }) {
+function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = null, desktopName, appVersion, apiSocket, apiToken, emit = /** @type {(event: Record<string, any>) => void} */ (() => {}), httpRequest = http.request, timeouts = /** @type {Record<string, number>} */ ({}), samplesDirs = [] }) {
   const preAuthIdleMs = timeouts.preAuthIdleMs ?? PRE_AUTH_IDLE_MS;
   const streamIdleMs = timeouts.streamIdleMs ?? STREAM_IDLE_MS;
   const pairDeadlineMs = timeouts.pairDeadlineMs ?? PAIR_DEADLINE_MS;

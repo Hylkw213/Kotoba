@@ -463,7 +463,7 @@ def run(
     report("ocr", 1, 1)
 
     layout.classify(raw)
-    _finalize_images(raw, assets_dir)
+    _finalize_images(raw, Path(assets_dir) if assets_dir is not None else None)
 
     if extract_log_path is not None:
         _write_extract_log(raw, extract_log_path, scanned_pages)
@@ -516,7 +516,7 @@ def run(
         block = Block(
             id=block_id,
             chapter_id=chapter_id,
-            kind=db.kind,  # type: ignore[arg-type]
+            kind=db.kind,  # pyright: ignore[reportArgumentType] -- pydantic checks it
             page=db.page,
             skippable=db.skippable,
             text=text,
@@ -527,7 +527,7 @@ def run(
             alt=db.alt,
             width=db.img_width,
             height=db.img_height,
-            emphasis=[Emphasis(start=s, end=e, style=style) for s, e, style in db.emphasis],  # type: ignore[arg-type]
+            emphasis=[Emphasis(start=s, end=e, style=style) for s, e, style in db.emphasis],  # pyright: ignore[reportArgumentType] -- pydantic checks it
         )
         blocks.append(block)
         doc_text_parts.append(text)
@@ -563,11 +563,11 @@ def run(
             ]
             report("blocks", i + 1, n_drafts)
 
-    n_early = 0
+    n_early, body_start = 0, None
     if early_cb is not None:
         body_start = find_body_start(document_text, Path(source_path))
         n_early = _early_block_count(blocks, body_start.block_id if body_start else None)
-    if n_early:
+    if early_cb is not None and n_early:
         find_sentences(0, n_early)
         early = _early_text(document_text, n_early)
         early_chunks = _build_chunks(early.blocks, document_text, document_text_str, opts)

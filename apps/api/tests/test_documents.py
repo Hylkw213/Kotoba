@@ -9,7 +9,6 @@ import asyncio
 import time
 
 import httpx
-import pytest
 
 from tests.conftest import OUTLINE_PDF, PAPER_PDF
 from tests.dbwrite import write

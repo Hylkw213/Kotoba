@@ -176,7 +176,6 @@ async def test_export_m4b_has_3_chapters_and_correct_total_duration(data_dir, tm
 
         # monotonic, non-overlapping (touching is fine; never going backwards
         # or into the next chapter's range).
-        starts = [int(c["start_time_ms"]) if "start_time_ms" in c else int(float(c["start_time"]) * 1000) for c in chapters]
         bounds = []
         for c in chapters:
             start_ms = round(float(c["start_time"]) * 1000)

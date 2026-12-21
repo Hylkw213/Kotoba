@@ -46,7 +46,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from .ebook import is_ebook, open_book
+from .ebook import AnyBook, is_ebook, open_book
 from .types import Block, Chapter, DocumentText
 
 _log = logging.getLogger(__name__)
@@ -325,18 +325,18 @@ class _EpubInfo:
         self.landmarks: list[tuple[str, int]] = []  # (label, spine index)
         self.creators: list[str] = []
         self._types: dict[int, set[str]] = {}
-        self._book = None
+        self._book: AnyBook | None = None
         try:
             from .epub import spine_content_items
             from .epub_reader import parse_html_document, resolve_href
 
             self._parse = parse_html_document
-            self._book = open_book(path)
-            self._items = spine_content_items(self._book)
+            book = self._book = open_book(path)
+            self._items = spine_content_items(book)
             self.spine_paths = [it.path for it in self._items]
             index = {p: i for i, p in enumerate(self.spine_paths)}
-            self.creators = [c.strip() for c in self._book.metadata_values("creator") if c and c.strip()]
-            self._load_landmarks(index, resolve_href, parse_html_document)
+            self.creators = [c.strip() for c in book.metadata_values("creator") if c and c.strip()]
+            self._load_landmarks(book, index, resolve_href, parse_html_document)
             self.ok = True
         except Exception as exc:  # unreadable EPUB / PDF source: fewer signals, not an error
             _log.debug("body_start: no epub signals from %s (%s)", path, exc)
@@ -350,8 +350,7 @@ class _EpubInfo:
                 pass
             self._book = None
 
-    def _load_landmarks(self, index, resolve_href, parse_html_document) -> None:
-        book = self._book
+    def _load_landmarks(self, book: AnyBook, index, resolve_href, parse_html_document) -> None:
         # EPUB3 nav landmarks
         nav = next((it for it in book.items if it.is_nav), None)
         if nav is not None:
@@ -381,7 +380,7 @@ class _EpubInfo:
                     self.landmarks.append((f"guide {gt}", index[r[0]]))
 
     def types_for(self, spine_index: int) -> set[str]:
-        if not self.ok or not (0 <= spine_index < len(self._items)):
+        if self._book is None or not self.ok or not (0 <= spine_index < len(self._items)):
             return set()
         if spine_index not in self._types:
             try:
@@ -721,7 +720,9 @@ def _find(text: DocumentText, chaps: list[_Chap], total_words: int, epub: _EpubI
     if target >= len(chaps):
         return None
 
-    skipped_words = sum(chaps[i].words for i in skipped) + (stop_verdict.inner_skipped_words if inner is not None else 0)
+    skipped_words = sum(chaps[i].words for i in skipped) + (
+        stop_verdict.inner_skipped_words if stop_verdict is not None and inner is not None else 0
+    )
     if skipped_words > MAX_SKIP_FRACTION * total_words:
         return None
 

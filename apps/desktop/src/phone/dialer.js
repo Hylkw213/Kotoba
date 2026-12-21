@@ -60,20 +60,20 @@ function createDialer({
   httpServer, // the never-listening http.Server (for its "request" events)
   feed, // (tlsSocket) => void, hands a secured socket to the http server
   isPairing = () => false,
-  emit = () => {},
+  emit = /** @type {(event: Record<string, any>) => void} */ (() => {}),
   interfaces = () => nodeOs.networkInterfaces(),
   enumerate = (allowedNets) => hostsMod.subnetHosts(interfaces(), allowedNets),
   extraHosts = [], // dev hosts (e.g. 127.0.0.1) that count as "on a known network"
   net = nodeNet,
   tls = nodeTls,
-  timers = {},
+  timers = /** @type {Record<string, Function>} */ ({}), // setTimeout, clearTimeout, setInterval, clearInterval
   options = {},
 }) {
   const o = { ...DEFAULTS, ...options };
   const T = {
-    setTimeout: (...a) => unref(timers.setTimeout ? timers.setTimeout(...a) : setTimeout(...a)),
+    setTimeout: (/** @type {[() => void, number]} */ ...a) => unref(timers.setTimeout ? timers.setTimeout(...a) : setTimeout(...a)),
     clearTimeout: (h) => (timers.clearTimeout || clearTimeout)(h),
-    setInterval: (...a) => unref(timers.setInterval ? timers.setInterval(...a) : setInterval(...a)),
+    setInterval: (/** @type {[() => void, number]} */ ...a) => unref(timers.setInterval ? timers.setInterval(...a) : setInterval(...a)),
     clearInterval: (h) => (timers.clearInterval || clearInterval)(h),
   };
   function unref(h) {

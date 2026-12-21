@@ -32,6 +32,14 @@ dev: build-base
     docker compose up -d --build engine-kokoro
     docker compose -f docker-compose.yml -f compose.dev.yml up --build api
 
+# Static checks, as in CI: pyright (api, engines/common, textpipe), ruff for
+# all Python, and TypeScript's checker on the desktop's JavaScript.
+types:
+    cd apps/api && uv run pyright
+    cd packages/textpipe && uv run pyright
+    cd apps/api && uv run ruff check ../..
+    cd apps/desktop && npm run types
+
 # Runs whichever of these test suites currently exist (packages/textpipe
 # lands in M1; apps/api tests grow milestone by milestone).
 # The whole thing is slow (10+ min on the laptop); while iterating, run

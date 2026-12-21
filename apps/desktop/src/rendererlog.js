@@ -21,6 +21,7 @@ function isLoggable(level) {
   return l === "warning" || l === "error";
 }
 
+/** @param {{ now?: Date, level: any, message: any, sourceId?: string, lineNumber?: number }} entry */
 function formatLine({ now = new Date(), level, message, sourceId, lineNumber }) {
   const src = sourceId ? ` (${sourceId}${lineNumber ? `:${lineNumber}` : ""})` : "";
   const text = String(message ?? "").replace(/\r?\n/g, "\n    ");
