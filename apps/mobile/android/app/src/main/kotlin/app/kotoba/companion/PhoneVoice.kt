@@ -12,6 +12,8 @@ import android.speech.tts.Voice
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.Locale
+import java.util.MissingResourceException
 
 /**
  * Android's own text-to-speech for the phone voice: lists the installed
@@ -101,6 +103,24 @@ object PhoneVoice {
         }
     }
 
+    /**
+     * Samsung's engine names its locales with three letters ("eng", "GBR").
+     * Books have "en-GB", and toLanguageTag() drops a three-letter country.
+     */
+    private fun twoLetter(l: Locale): Locale {
+        fun iso3(get: () -> String) = try { get() } catch (_: MissingResourceException) { null }
+        val language = if (l.language.length != 3) l.language else
+            Locale.getISOLanguages().firstOrNull { c ->
+                c.length == 2 && iso3 { Locale(c).isO3Language } == l.language.lowercase(Locale.ROOT)
+            }
+        val country = if (l.country.length != 3) l.country else
+            Locale.getISOCountries().firstOrNull { c ->
+                iso3 { Locale("", c).isO3Country } == l.country.uppercase(Locale.ROOT)
+            }
+        if (language == l.language && country == l.country) return l
+        return Locale(language ?: l.language, country ?: "")
+    }
+
     private fun describe(t: TextToSpeech?): Map<String, Any?> {
         if (t == null) return mapOf("engine" to null, "voices" to emptyList<Any>())
         val voices = try {
@@ -112,10 +132,11 @@ object PhoneVoice {
             "engine" to t.defaultEngine,
             "default" to try { t.defaultVoice?.name } catch (_: Exception) { null },
             "voices" to voices.filterNotNull().map { v ->
+                val locale = twoLetter(v.locale)
                 mapOf(
                     "id" to v.name,
-                    "language" to v.locale.toLanguageTag(),
-                    "label" to v.locale.displayName,
+                    "language" to locale.toLanguageTag(),
+                    "label" to locale.displayName,
                     "quality" to v.quality,
                     "network" to v.isNetworkConnectionRequired,
                     "installed" to
