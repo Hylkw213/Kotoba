@@ -15,6 +15,7 @@ import 'package:kotoba_companion/player/player_screen.dart';
 import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/protocol/book_text.dart';
 import 'package:kotoba_companion/protocol/listening_session.dart';
+import 'package:kotoba_companion/state/add_books.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/state/bookmark_repository.dart';
 import 'package:kotoba_companion/state/listening_repository.dart';
@@ -312,6 +313,143 @@ void main() {
       await t.tap(find.text('The Mill and the River').last);
       await t.pump();
       expect(find.text('2 selected'), findsOneWidget);
+    });
+  });
+
+  group('without a computer', () {
+    Future<(Deps, FakeSpeaker)> alone() async {
+      final (d, speaker, _) = await _deps(ConnStatus.unpaired);
+      d.app
+        ..desktop = null
+        ..credentials = null;
+      return (d, speaker);
+    }
+
+    void upright(WidgetTester t) {
+      t.view.physicalSize = const Size(1080, 2400);
+      t.view.devicePixelRatio = 2.8125;
+      addTearDown(t.view.reset);
+    }
+
+    testWidgets('the first screen offers both; a book opens the app', (
+      t,
+    ) async {
+      final (d, speaker) = await alone();
+      upright(t);
+      await t.pumpWidget(KotobaApp(deps: d));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('start-add')), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      await t.tap(find.byKey(const Key('start-pair')));
+      await t.pumpAndSettle();
+      expect(find.text('Pair with Kotoba on your computer'), findsOneWidget);
+      await t.pageBack();
+      await t.pumpAndSettle();
+
+      final said = await t.runAsync(
+        () => addBooks(d.uploads, d.downloads.local, [
+          (path: _file(d, smallBook()), name: 'mill.epub', mime: null),
+        ]),
+      );
+      expect(said, 'Added “The Mill and the River”.');
+      expect(d.uploads.items, isEmpty);
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('start-add')), findsNothing);
+      expect(find.text('Only on this phone'), findsOneWidget);
+      expect(find.byKey(const Key('offline-strip')), findsNothing);
+      expect(find.byTooltip('Add a book'), findsOneWidget);
+
+      await t.tap(find.text('The Mill and the River').last);
+      await _pass(t, () => find.byType(PlayerScreen).evaluate().isNotEmpty);
+      await _pass(t, () => d.player!.current?.map != null);
+      unawaited(d.player!.current!.play());
+      await _pass(t, () => speaker.said.contains('It was late.'));
+      await t.runAsync(() => d.player!.close());
+    });
+
+    testWidgets('Settings and Downloads make sense', (t) async {
+      final (d, _) = await alone();
+      await t.runAsync(
+        () =>
+            d.downloads.local.add(_file(d, smallBook()), filename: 'mill.epub'),
+      );
+      await openLibrary(t, d);
+      await t.tap(find.text('Downloads').last);
+      await t.pumpAndSettle();
+      expect(find.text('No downloads'), findsOneWidget);
+      await t.tap(find.text('Settings').last);
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('pair-computer')), findsOneWidget);
+      expect(find.byKey(const Key('reconnect')), findsNothing);
+      await t.scrollUntilVisible(find.byKey(const Key('storage-used')), 200);
+      expect(find.textContaining('1 book ·'), findsOneWidget);
+      await t.scrollUntilVisible(find.byKey(const Key('app-version')), 200);
+      expect(find.text('Forget this computer'), findsNothing);
+      expect(find.text('Re-pair'), findsNothing);
+    });
+
+    testWidgets('removing the last book brings the first screen back', (
+      t,
+    ) async {
+      final (d, _) = await alone();
+      final doc = (await t.runAsync(
+        () =>
+            d.downloads.local.add(_file(d, smallBook()), filename: 'mill.epub'),
+      ))!;
+      await openLibrary(t, d);
+      await t.longPress(find.text(doc.title).last);
+      await t.pumpAndSettle();
+      expect(find.text('Send to computer'), findsNothing);
+      await t.tap(find.text('Remove from this phone'));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('confirm-remove')));
+      await _pass(
+        t,
+        () => find.byKey(const Key('start-add')).evaluate().isNotEmpty,
+      );
+    });
+
+    test(
+      'a PDF waits for a computer, an EPUB does not, bad files say why',
+      () async {
+        final (d, _) = await alone();
+        final pdf = _file(d, '%PDF-1.4 hi'.codeUnits, 'a.pdf');
+        final said = await addBooks(d.uploads, d.downloads.local, [
+          (path: _file(d, smallBook()), name: 'mill.epub', mime: null),
+          (path: pdf, name: 'a.pdf', mime: null),
+          (path: pdf, name: 'fake.epub', mime: null),
+        ]);
+        expect(said, contains('Added “The Mill and the River”.'));
+        expect(said, contains('once this phone is paired'));
+        expect(said, contains(EpubProblem.notEpub.message));
+        expect([for (final i in d.uploads.items) i.name], ['a.pdf']);
+        expect(d.downloads.local.importing.value, isNull);
+      },
+    );
+
+    testWidgets('forgetting the computer keeps the books and their place', (
+      t,
+    ) async {
+      final (d, _, _) = await _deps(ConnStatus.connected);
+      final doc = (await t.runAsync(
+        () =>
+            d.downloads.local.add(_file(d, smallBook()), filename: 'mill.epub'),
+      ))!;
+      final id = PlayerHost.streamId(doc.id);
+      await d.player!.store.savePosition(
+        id,
+        3000,
+        DateTime(2026),
+        sentenceId: 'b0:s3',
+      );
+      await openLibrary(t, d);
+      expect(find.text('Moby Dick'), findsWidgets);
+      await t.runAsync(() => d.app.forget());
+      await t.pumpAndSettle();
+      // The app goes on with what is on the phone, not the old library.
+      expect(find.text('Moby Dick'), findsNothing);
+      expect(find.text(doc.title), findsWidgets);
+      expect(d.player!.store.position(id)?.sentenceId, 'b0:s3');
     });
   });
 }

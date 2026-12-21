@@ -10,6 +10,9 @@ import '../epub/epub_import.dart';
 import '../epub/zip_file.dart' show EpubProblem;
 import '../protocol/models.dart';
 
+/// A book being added: its file's name, and how far it is (0 to 1).
+typedef Importing = ({String name, double progress});
+
 /// Books this phone read by itself, without a computer:
 ///
 ///     <base>/local_books/<id>/book.json   what it is
@@ -24,7 +27,12 @@ class LocalBooks extends ChangeNotifier {
     _load();
   }
   final Directory _dir;
-  final _books = <String, ({DocSummary doc, int sentences})>{};
+  final _books = <String, ({DocSummary doc, int sentences, int bytes})>{};
+
+  /// The book being added now.
+  final importing = ValueNotifier<Importing?>(null);
+
+  int get totalBytes => _books.values.fold(0, (n, b) => n + b.bytes);
 
   static const _prefix = 'phone-';
 
@@ -55,7 +63,11 @@ class LocalBooks extends ChangeNotifier {
               jsonDecode(about.readAsStringSync()) as Map<String, dynamic>;
           final doc = DocSummary.fromJson(j['doc'] as Map<String, dynamic>);
           if (doc.id != id || !owns(id)) throw const FormatException();
-          _books[id] = (doc: doc, sentences: (j['sentences'] as num).toInt());
+          _books[id] = (
+            doc: doc,
+            sentences: (j['sentences'] as num).toInt(),
+            bytes: (j['bytes'] as num? ?? 0).toInt(),
+          );
         } catch (_) {
           // Can't be read now: not shown, but not thrown away either.
         }
@@ -108,6 +120,7 @@ class LocalBooks extends ChangeNotifier {
     void Function(double)? onProgress,
   ) async {
     Directory? into;
+    importing.value = (name: filename, progress: 0);
     try {
       final hash = await sha256.bind(File(path).openRead()).first;
       final id = '$_prefix${hash.toString().substring(0, 32)}';
@@ -118,7 +131,18 @@ class LocalBooks extends ChangeNotifier {
       await into.create(recursive: true);
       // From our own copy: the file at [path] may be sent and deleted meanwhile.
       final epub = await File(path).copy(epubFile(id).path);
-      final b = await importEpub(epub.path, into.path, onProgress: onProgress);
+      final b = await importEpub(
+        epub.path,
+        into.path,
+        onProgress: (v) {
+          importing.value = (name: filename, progress: v);
+          onProgress?.call(v);
+        },
+      );
+      var bytes = 0;
+      await for (final f in into.list(recursive: true)) {
+        if (f is File) bytes += await f.length();
+      }
       final doc = DocSummary(
         id: id,
         title: b.title.isEmpty ? p.basenameWithoutExtension(filename) : b.title,
@@ -134,11 +158,15 @@ class LocalBooks extends ChangeNotifier {
       // Last: without it the folder counts as unfinished.
       final about = File(_path(id, 'book.json.part'));
       await about.writeAsString(
-        jsonEncode({'doc': doc.toJson(), 'sentences': b.sentences}),
+        jsonEncode({
+          'doc': doc.toJson(),
+          'sentences': b.sentences,
+          'bytes': bytes,
+        }),
         flush: true,
       );
       await about.rename(_path(id, 'book.json'));
-      _books[id] = (doc: doc, sentences: b.sentences);
+      _books[id] = (doc: doc, sentences: b.sentences, bytes: bytes);
       _docs = null;
       notifyListeners();
       return doc;
@@ -150,6 +178,8 @@ class LocalBooks extends ChangeNotifier {
       throw const EpubProblem(
         "Couldn't save this book on the phone. Is there enough space?",
       );
+    } finally {
+      importing.value = null;
     }
   }
 

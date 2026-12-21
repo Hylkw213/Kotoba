@@ -62,6 +62,7 @@ class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
   @override
   Widget build(BuildContext context) {
     final v = widget.voices;
+    final paired = Deps.maybeOf(context)?.app.isPaired ?? true;
     final t = Theme.of(context);
     Widget note(String text, {Key? key}) => Padding(
       key: key,
@@ -96,26 +97,30 @@ class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
                 "Android's own voice reads a book on the phone itself: "
                 'plainer, but it starts at once and needs no computer.',
               ),
-              RadioGroup<PhoneVoiceMode>(
-                groupValue: v.mode,
-                onChanged: (m) {
-                  if (m != null) unawaited(v.setMode(m));
-                },
-                child: Column(
-                  children: [
-                    for (final m in PhoneVoiceMode.values)
-                      RadioListTile<PhoneVoiceMode>(
-                        key: Key('phone-voice-mode-${m.name}'),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
+              // Without a computer there is nothing else to read with.
+              if (paired)
+                RadioGroup<PhoneVoiceMode>(
+                  groupValue: v.mode,
+                  onChanged: (m) {
+                    if (m != null) unawaited(v.setMode(m));
+                  },
+                  child: Column(
+                    children: [
+                      for (final m in PhoneVoiceMode.values)
+                        RadioListTile<PhoneVoiceMode>(
+                          key: Key('phone-voice-mode-${m.name}'),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                          ),
+                          value: m,
+                          title: Text(m.label),
                         ),
-                        value: m,
-                        title: Text(m.label),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              if (v.mode != PhoneVoiceMode.off) ...[
+              if (!paired ||
+                  v.mode != PhoneVoiceMode.off ||
+                  (widget.local?.docs.isNotEmpty ?? false)) ...[
                 if (found == null)
                   const Padding(
                     padding: EdgeInsets.all(32),
@@ -167,7 +172,11 @@ class PhoneVoiceSettingTile extends StatelessWidget {
       builder: (context, _) => ListTile(
         key: const Key('phone-voice-setting'),
         title: const Text('Phone voice'),
-        subtitle: Text(voices.mode.label),
+        subtitle: Text(
+          Deps.maybeOf(context)?.app.isPaired ?? true
+              ? voices.mode.label
+              : 'Voices for your books',
+        ),
         trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(

@@ -160,7 +160,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     player.attachSession(handler);
   }
   await app.init();
-  ShareReceiver(uploads)
+  ShareReceiver(uploads, local: downloads.local)
     ..onMessage = showAppMessage
     ..start();
   updates.start();
