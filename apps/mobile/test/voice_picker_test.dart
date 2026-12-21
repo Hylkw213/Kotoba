@@ -628,6 +628,36 @@ void main() {
     ]);
     await t.runAsync(r.host.close);
   });
+
+  testWidgets('REPRO 210', (t) async {
+    final r = await t.runAsync(_rig) as _Rig;
+    await t.runAsync(() => r.save('af_heart'));
+    await _open(t, r);
+    await t.runAsync(r.c.play);
+    await _until(t, 'sound', () => r.players.last.list.isNotEmpty);
+    for (var i = 0; i < 4; i++) {
+      r.players.last.advance(const Duration(milliseconds: 500));
+      await _settle(t);
+    }
+    await _sheet(t);
+    await t.tap(find.byKey(const Key('phone-voice-en-a')));
+    await _until(t, 'phone voice', () => r.c.phoneVoice.inUse);
+    for (var i = 0; i < 4; i++) {
+      r.players.last.advance(const Duration(milliseconds: 500));
+      await _settle(t);
+    }
+    await _sheet(t);
+    await t.tap(find.byKey(const Key('voice-saved-kokoro/af_heart')));
+    await _until(t, 'saved voice', () => !r.c.phoneVoice.inUse);
+    for (var i = 0; i < 20; i++) {
+      r.players.last.advance(const Duration(milliseconds: 500));
+      await _settle(t);
+      // ignore: avoid_print
+      print('step $i inUse=${r.c.phoneVoice.inUse} pos=${r.c.positionMs} playing=${r.playing} status=${r.c.streamStatus}');
+    }
+    expect(r.c.phoneVoice.inUse, isFalse);
+    await t.runAsync(r.host.close);
+  });
 }
 
 Future<void> writeJson(String path, Object j) =>
