@@ -5,6 +5,8 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **The voice picker says "GPU" or "CPU"**: an engine on an AMD graphics card
+  was shown as running on "cuda". (#218)
 - **Backups keep which parts of a book are in which voice**: after a restore,
   a book whose earlier parts kept their old voice is shown and played as it
   was, instead of as one voice. (#198)

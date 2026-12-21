@@ -51,6 +51,16 @@ function cardStatusText(engine: Engine): string {
   }
 }
 
+/** The engine's device as a listener reads it. PyTorch's ROCm build calls an
+ * AMD card `cuda` too, so showing `engine.device` as it is reads as NVIDIA on
+ * an AMD card (#218): say "GPU" or "CPU" instead. */
+export function deviceLabel(device: string): string {
+  const kind = device.toLowerCase().split(":")[0];
+  if (kind === "cpu") return "CPU";
+  if (kind === "cuda" || kind === "rocm" || kind === "hip" || kind === "mps" || kind === "xpu") return "GPU";
+  return device;
+}
+
 /** Whether `voice.gender` is already stated in `voice.description` (e.g.
  * Kokoro's "American English, female") — showing the gender badge on top
  * of that is pure repetition. */
@@ -477,7 +487,7 @@ export function EngineVoicePicker({
               <span className="engine-card-meta">
                 {engine.license && <span>{engine.license}</span>}
                 <span>{gpuHint(engine)}</span>
-                {engine.loaded && engine.device && <span>{engine.device}</span>}
+                {engine.loaded && engine.device && <span>{deviceLabel(engine.device)}</span>}
                 {engine.loaded && typeof engine.vram_used_mb === "number" && (
                   <span>{Math.round(engine.vram_used_mb)} MB</span>
                 )}

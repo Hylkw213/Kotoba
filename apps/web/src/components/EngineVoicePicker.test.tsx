@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine } from "../api/types";
 import { useAudioStore } from "../store/audio";
 import { useModelsStore } from "../store/models";
-import { EngineVoicePicker, groupVoicesByLanguage, matchesQuery, orderLanguageLabels, pickableVoices } from "./EngineVoicePicker";
+import { deviceLabel, EngineVoicePicker, groupVoicesByLanguage, matchesQuery, orderLanguageLabels, pickableVoices } from "./EngineVoicePicker";
 
 // `vi.hoisted` so `state` is initialized before the (hoisted) `vi.mock`
 // factory below runs, and mutable so individual tests/describe blocks can
@@ -206,6 +206,19 @@ describe("EngineVoicePicker Escape handling", () => {
       root.unmount();
     });
     expect(document.body.hasAttribute("data-modal-open")).toBe(false);
+  });
+});
+
+describe("deviceLabel", () => {
+  it("says GPU for torch's cuda device, which is also what an AMD card is called under ROCm", () => {
+    expect(deviceLabel("cuda")).toBe("GPU");
+    expect(deviceLabel("cuda:0")).toBe("GPU");
+    expect(deviceLabel("mps")).toBe("GPU");
+  });
+
+  it("says CPU for the cpu device, and keeps anything else as it is", () => {
+    expect(deviceLabel("cpu")).toBe("CPU");
+    expect(deviceLabel("npu")).toBe("npu");
   });
 });
 
