@@ -1,18 +1,22 @@
-# Kotoba: listen to your books and papers, offline
+# Kotoba: an offline audiobook reader for your books and papers
 
 [![CI](https://github.com/Hylkw213/Kotoba/actions/workflows/ci.yml/badge.svg)](https://github.com/Hylkw213/Kotoba/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/Hylkw213/Kotoba)](https://github.com/Hylkw213/Kotoba/releases)
 
-Kotoba is a free, open-source desktop app that reads your EPUBs and PDFs
-aloud, for Linux (and, CPU only, Windows). Open a novel, a report or a
-scientific paper and press play: a text-to-speech (TTS) model running on your
-own computer reads it to you, with the spoken text highlighted as it plays.
-You can also turn a whole book into an audiobook: M4B with chapters, or MP3.
+Kotoba is an audiobook reader for your EPUBs and PDFs. Open a novel, a
+report or a scientific paper and press play: a natural-sounding
+text-to-speech (TTS) voice reads it to you, with the spoken text highlighted
+as it plays. Or turn a whole book into an audiobook: M4B with chapters, or
+MP3.
 
-It's a local alternative to cloud readers like Speechify: no account, no
-subscription, and your books never leave your own devices. It runs on the
-CPU, or on an AMD GPU when you have a supported one.
+It runs 100% offline, powered by [Kokoro](https://github.com/hexgrad/kokoro)
+TTS on your own computer. It's a local alternative to cloud readers like
+Speechify: no account, no subscription, and your books never leave your own
+devices. The desktop app runs on Linux (CPU, or an AMD GPU when you have a
+supported one) and Windows (CPU only), and the
+[Android companion](apps/mobile/README.md) takes your books and audiobooks
+with you.
 
 **[Download for Linux or Windows](https://github.com/Hylkw213/Kotoba/releases/latest)**
 · [Install steps](#install) · [User guide](docs/user-guide.md)
