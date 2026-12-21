@@ -5,6 +5,13 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **A book with the wrong file extension is read anyway**: an EPUB named
+  `.pdf` (or any of PDF, EPUB, MOBI and Word under another one) is read as
+  what it is, from an upload or the library folder. A PDF that still can't be
+  read says so in words instead of "PDFium: Data format error". (#204)
+- **Books are read in a little faster**, which shows most after a restore,
+  when every book is read again: about a tenth less time per book. Restoring
+  now also says that this takes a while. (#207)
 - **A voice that part of a book uses can't be deleted**: a blend or other voice
   of your own given to a stretch of a book (“Give these parts another
   voice”) could be deleted, and the book then showed a raw error. Deleting

@@ -79,6 +79,7 @@ describe("BackupSetting", () => {
     await click("Restore…");
     expect(container.textContent).toContain("7 books");
     expect(container.textContent).toContain("This replaces the 3 books");
+    expect(container.textContent).toContain("reads every book again"); // #207
     expect(bridge.restore).not.toHaveBeenCalled();
     await click("Cancel");
     expect(bridge.restore).not.toHaveBeenCalled();
