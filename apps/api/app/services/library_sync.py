@@ -41,7 +41,7 @@ from app.config import get_docs_dir
 from app.db import Database, Reads
 from app.services import doc_files, koreader_sidecar, library_scan
 from app.services.documents import create_document_from_source
-from app.services.extraction import delete_doc_dir, source_extension
+from app.services.extraction import delete_doc_dir, sniff_format, source_extension
 
 _log = logging.getLogger(__name__)
 
@@ -90,7 +90,12 @@ async def resolve_configured_library(db: Reads) -> Path:
 
 async def _import_one(app: FastAPI, library_path: Path, rel_id: str) -> None:
     source_file_path = library_scan.resolve_book_path(library_path, rel_id)
-    ext = source_extension(source_file_path.name) or "epub"
+    # By its content: an EPUB called `.pdf` is read as an EPUB (#204).
+    named = source_extension(source_file_path.name) or "epub"
+    ext = await asyncio.to_thread(sniff_format, source_file_path) or named
+    filename = source_file_path.name
+    if ext != named:
+        filename = f"{source_file_path.stem}.{ext}"
     doc_id = f"doc-{uuid.uuid4().hex[:12]}"
     doc_dir = get_docs_dir() / doc_id
     doc_dir.mkdir(parents=True, exist_ok=True)
@@ -113,7 +118,7 @@ async def _import_one(app: FastAPI, library_path: Path, rel_id: str) -> None:
         doc_id=doc_id,
         doc_dir=doc_dir,
         stored_source_path=stored_source_path,
-        filename=source_file_path.name,
+        filename=filename,
         library_book_id=rel_id,
     )
 
