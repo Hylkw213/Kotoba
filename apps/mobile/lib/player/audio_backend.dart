@@ -24,13 +24,27 @@ abstract class AudioBackend {
 
 /// [AudioBackend] on `just_audio` (ExoPlayer).
 class JustAudioBackend implements AudioBackend {
-  JustAudioBackend() : _p = AudioPlayer();
+  JustAudioBackend({AudioPlayer? player}) : _p = player ?? AudioPlayer() {
+    // At the end just_audio stays "playing" (#214): that would keep the play
+    // button on pause and Android's media session on playing. Paused there,
+    // a seek doesn't start playback by itself either.
+    _end = _p.playerStateStream.listen((s) {
+      if (s.playing && s.processingState == ProcessingState.completed) {
+        unawaited(_p.pause().catchError((Object _) {}));
+      }
+    });
+  }
   final AudioPlayer _p;
+  late final StreamSubscription<PlayerState> _end;
 
   @override
   Stream<Duration> get positionStream => _p.positionStream;
+
+  /// Not playing once the end is reached, also before the pause lands.
   @override
-  Stream<bool> get playingStream => _p.playingStream;
+  Stream<bool> get playingStream => _p.playerStateStream
+      .map((s) => s.playing && s.processingState != ProcessingState.completed)
+      .distinct();
   @override
   Stream<BackendState> get stateStream => _p.playerStateStream.map((s) {
     switch (s.processingState) {
@@ -68,5 +82,8 @@ class JustAudioBackend implements AudioBackend {
   @override
   Future<void> setVolume(double volume) => _p.setVolume(volume);
   @override
-  Future<void> dispose() => _p.dispose();
+  Future<void> dispose() async {
+    await _end.cancel();
+    await _p.dispose();
+  }
 }

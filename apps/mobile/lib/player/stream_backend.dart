@@ -508,9 +508,19 @@ class JustAudioStreamBackend
 
   void _onPlayerState(PlayerState s) {
     if (_disposed) return;
-    // A system pause (call, headphones unplugged) clears the intent; the
-    // wait/rebuild states never pause the player themselves.
-    if (!s.playing && _want && !_blocked && _first >= 0) {
+    // The end of the book: just_audio stays "playing" there (#214), which
+    // would keep the pause button and Android's media session on playing.
+    if (_first >= 0 &&
+        s.processingState == ProcessingState.completed &&
+        !_runDry) {
+      if (_want) {
+        _want = false;
+        _playing.add(false);
+      }
+      if (s.playing) unawaited(_p.pause().catchError((Object _) {}));
+    } else if (!s.playing && _want && !_blocked && _first >= 0) {
+      // A system pause (call, headphones unplugged) clears the intent; the
+      // wait/rebuild states never pause the player themselves.
       _want = false;
       _playing.add(false);
     } else if (s.playing && !_want && _first >= 0) {
