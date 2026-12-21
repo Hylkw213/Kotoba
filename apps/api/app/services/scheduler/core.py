@@ -314,6 +314,20 @@ class Scheduler:
         self._ensure_engine_task(row["engine_id"])
         self._wake_engine(row["engine_id"])
 
+    def text_changed(self, doc_id: str) -> None:
+        """The book's chunks were rewritten in place: its language changed,
+        so some parts are spoken differently (#226). Forgets what was read
+        from the old chunks, cancels the book's parts being made (they go
+        back to `pending` without counting an attempt, as after a voice
+        switch) and dispatches again from the new ones. A job that slips
+        through is caught by `JobRunner._text_changed`."""
+        self.invalidate_doc(doc_id)
+        for key, task in list(self._job_tasks.items()):
+            if key[0] == doc_id and not task.done():
+                self._outdated_jobs.add(key)
+                task.cancel()
+        self.retarget(doc_id)
+
     def cancel_outdated_jobs(self, doc_id: str, engine_id: str, voice_id: str) -> int:
         """Cancels `doc_id`'s in-flight jobs for any other engine/voice: the
         listener switched, and their audio would only hold up the new

@@ -9,6 +9,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
   has**: Settings refuses it, and says so beside the field if an earlier one
   is. When that setting is what leaves too little room, the "Synthesis
   paused" notice now names it instead of blaming other apps. (#232)
+- **Changing a playing book's language no longer stops all audio**: the parts
+  spoken differently in the new language (numbers, abbreviations) were made
+  again and again from the old text, so playback stopped at the first of them
+  and no other book got audio until Kotoba was restarted. They are now made
+  once, from the new text. (#226)
 - **Phone: at the end of a book or file the player shows play**: it kept
   showing pause, and Android kept the media notification on "playing", so it
   couldn't be swiped away. (#214)
@@ -30,6 +35,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
   books. A backup made with an older Kotoba still restores; its books are read
   again, and the restore dialog says so. Books are also read in about a tenth
   faster. (#207)
+- **Phone: a finished file no longer overrides the computer's place**: a
+  player left at the end of a file kept saving and sending its place, so a
+  place moved on the computer after that was undone within a minute, and the
+  phone opened the book at its own place without asking. The phone now saves
+  and sends a place only when it has changed. (#215)
 - **A voice that part of a book uses can't be deleted**: a blend or other voice
   of your own given to a stretch of a book (“Give these parts another
   voice”) could be deleted, and the book then showed a raw error. Deleting

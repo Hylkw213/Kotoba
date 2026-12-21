@@ -266,3 +266,107 @@ async def test_a_part_dropped_by_a_trashed_book_is_not_left_synthesizing(data_di
     finally:
         await mgr.stop()
         await db.close()
+
+
+async def _language_book(tmp_path):
+    """A book with one part whose spoken text changes with the language
+    ("1999"), and a scheduler that has already read its chunks."""
+    from app.services import pronunciation
+    from textpipe.normalize import normalize
+
+    engine = FakeEngine("kokoro", "http://kokoro.test", coresident=True, initially_loaded=True)
+    cfg = EngineConfig(id="kokoro", display_name="kokoro", url=engine.base_url, coresident=True)
+    db = await open_db(tmp_path / "test.sqlite")
+    bus = EventBus()
+    mgr = EngineManager(bus, [cfg], transport=httpx.MockTransport(engine.handle))
+    sched = Scheduler(db, bus, mgr)
+    sched.retarget = lambda doc_id: None  # these tests drive the scheduler by hand
+    text = "In the year 1999 they met."
+    spoken = normalize(text, "en").text
+    chunk = {**make_chunk(0, text=text, normalized_text=spoken), "language": "en",
+             "text_hash": pronunciation.chunk_hash(spoken)}
+    write_doc_files("doc-1", [chunk])
+    await insert_doc(db, "doc-1", "kokoro", "v1")
+    job = await sched._next_job("kokoro", set())  # reads (and caches) the chunks
+    assert job is not None and job["chunk"]["text_hash"] == chunk["text_hash"]
+    return db, mgr, sched, job
+
+
+async def _change_language(app_state_scheduler, db, language):
+    """What `PATCH /api/docs/{id}/details {"language": ...}` does."""
+    from app.config import get_docs_dir
+    from app.services import doc_language
+
+    changed = await doc_language.set_override(db, get_docs_dir() / "doc-1", "doc-1", language)
+    assert changed
+    app_state_scheduler.text_changed("doc-1")
+    return changed
+
+
+def _current_chunk():
+    from app.services import chunk_store
+
+    return chunk_store.load_chunks_sync("doc-1")[0]
+
+
+async def test_a_language_change_while_playing_makes_the_new_text_once(data_dir, tmp_path):
+    """#226: the scheduler kept the chunks from before the change. It made
+    the part from the old text, the player's check against the new
+    chunks deleted that audio as stale, and the scheduler made it again,
+    forever, without counting an attempt; no other book got a turn."""
+    db, mgr, sched, _ = await _language_book(tmp_path)
+    try:
+        await _change_language(sched, db, "fr")
+        new = _current_chunk()
+        job = await sched._next_job("kokoro", set())
+        assert job is not None
+        assert job["chunk"]["text_hash"] == new["text_hash"]
+        await sched._run_job("kokoro", job, {job["key"]})
+        assert audio_store.status(new, "doc-1", "kokoro", "v1", 1.0) == "ready"
+        assert await sched._next_job("kokoro", set()) is None  # nothing left to make
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_a_part_made_from_text_that_changed_meanwhile_is_not_ready(data_dir, tmp_path):
+    """#226: a part already being made when the language changes. Its audio
+    says the old text: it must not be saved as `ready` (the player was told
+    it was, found no file, and looped), and the part is made again from the
+    new text. Each such round counts as an attempt, so a part whose text
+    never settles fails instead of keeping the engine busy for good."""
+    db, mgr, sched, job = await _language_book(tmp_path)
+    try:
+        events = []
+        real_publish = sched.bus.publish
+
+        async def publish(topic, kind, payload):
+            events.append(kind)
+            await real_publish(topic, kind, payload)
+
+        sched.bus.publish = publish
+        await _change_language(sched, db, "fr")
+        await sched._run_job("kokoro", job, {job["key"]})  # the job from before the change
+        new = _current_chunk()
+        row = await audio_store.get_chunk_audio(db, "doc-1", new["id"], "kokoro", "v1", 1.0)
+        assert row["status"] == "pending" and row["attempts"] == 1, dict(row)
+        assert "chunk.ready" not in events
+        assert audio_store.status(new, "doc-1", "kokoro", "v1", 1.0) == "pending"
+
+        again = await sched._next_job("kokoro", set())
+        assert again is not None and again["chunk"]["text_hash"] == new["text_hash"]
+        await sched._run_job("kokoro", again, {again["key"]})
+        assert audio_store.status(new, "doc-1", "kokoro", "v1", 1.0) == "ready"
+
+        # Text that keeps changing under its job fails after MAX_ATTEMPTS.
+        stale = {**again, "chunk": {**again["chunk"], "text_hash": "gone"}}
+        audio_store.opus_path("doc-1", "kokoro", "v1", 1.0, new["id"]).unlink()
+        for _ in range(MAX_ATTEMPTS):
+            await sched._run_job("kokoro", stale, {stale["key"]})
+        row = await audio_store.get_chunk_audio(db, "doc-1", new["id"], "kokoro", "v1", 1.0)
+        assert row["status"] == "failed", dict(row)
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
