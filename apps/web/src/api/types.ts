@@ -166,7 +166,9 @@ export type ChunkDurationsResponse =
  * - `preferred_voices`: preferred voice per book language
  *   (`{engine_id: {"es": "ef_dora"}}`, keyed by primary language) -- a
  *   new book in that language gets this voice without asking; unlisted
- *   languages are automatic. */
+ *   languages are automatic.
+ * - `keep_earlier_voices` (default on): when a book gets another voice, the
+ *   parts already heard keep theirs; counts from the next change on. */
 export type Settings = components["schemas"]["Settings"];
 
 /** `PUT /api/settings` body.
@@ -178,7 +180,7 @@ export type Settings = components["schemas"]["Settings"];
 export type SettingsUpdate = components["schemas"]["SettingsUpdate"];
 
 /** `POST /api/docs/{id}/export` body (see `api/exports.ts`). */
-export type ExportRequest = components["schemas"]["ExportRequest"];
+export type ExportRequest = Omit<components["schemas"]["ExportRequest"], "one_voice"> & { one_voice?: boolean };
 
 /** One background job row (`GET /api/jobs/{id}` -- extract or export). */
 export type Job = components["schemas"]["Job"];
@@ -703,6 +705,11 @@ export interface StorageDoc {
   /** The book was downloaded (whole-book audio kept on purpose), as
    * opposed to audio made while listening. */
   downloaded?: boolean;
+  /** Audio the book doesn't play: made in voices it no longer has. */
+  unused_bytes?: number;
+  chunks_total?: number;
+  /** The parts it does play that have audio, per voice, most first. */
+  plays?: { engine_id: string; voice_id: string; parts: number }[];
   voices: StorageVoice[];
   exports: StorageExport[];
 }

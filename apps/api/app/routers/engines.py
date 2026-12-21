@@ -13,6 +13,7 @@ arbitration.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import os
@@ -24,12 +25,11 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.config import get_previews_dir
 from app.engine_schemas import Pace, SynthesizeResponse
-from app.services import audio_store
+from app.services import audio_store, voice_levels
 from app.services.background import track_acquire
 from app.services.engines import (
     EngineBadResponseError,
@@ -188,7 +188,7 @@ async def unload_engine(engine_id: str, request: Request) -> dict:
 
 
 @router.get("/api/engines/{engine_id}/voices/{voice_id}/preview.opus")
-async def voice_preview(engine_id: str, voice_id: str, request: Request) -> FileResponse:
+async def voice_preview(engine_id: str, voice_id: str, request: Request) -> Response:
     mgr: EngineManager = request.app.state.engines
     if engine_id not in mgr.configs:
         raise HTTPException(404, f"unknown engine {engine_id!r}")
@@ -216,11 +216,11 @@ async def voice_preview(engine_id: str, voice_id: str, request: Request) -> File
         tmp.write_bytes(opus_bytes)
         tmp.replace(preview_path)
 
-    return FileResponse(
-        preview_path,
-        media_type="audio/ogg",
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    # As loud as the voice is in a book (services/voice_levels.py).
+    audio = await asyncio.to_thread(
+        lambda: voice_levels.level_clip(preview_path.read_bytes(), engine_id, voice_id)
     )
+    return Response(audio, media_type="audio/ogg", headers={"Cache-Control": "no-cache"})
 
 
 # -- voice management (downloadable voices, blends, the user's own voices) -------------------------
@@ -484,4 +484,5 @@ async def delete_voice(engine_id: str, voice_id: str, request: Request) -> Respo
                 else "This voice is used by a book. Give it another voice first.",
             )
     await _call_engine(mgr, engine_id, "DELETE", _voice_path(voice_id))
+    await asyncio.to_thread(voice_levels.forget, engine_id, voice_id)
     return Response(status_code=204)

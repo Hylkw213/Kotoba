@@ -23,6 +23,7 @@ them take the newest finished export for the whole book.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -35,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from app.models import Job, VoiceId
 from app.routers.documents import _fetch_doc_row
-from app.services import audio_retention, export
+from app.services import audio_retention, chunk_store, export, mixed_voices
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,9 @@ class ExportRequest(BaseModel):
     include_skippable: bool = False
     #: Only these chapters (ids from `text.json`). None = the whole book.
     chapter_ids: Annotated[list[str], Field(min_length=1)] | None = None
+    #: The whole book in the one voice, also the parts that keep another
+    #: (`services/mixed_voices.py`). Off: the book as it plays.
+    one_voice: bool = False
 
 
 class ExportListItem(BaseModel):
@@ -112,6 +116,9 @@ class ExportListItem(BaseModel):
     #: The selected chapters and their name ("Chapters 3-4"); None = whole book.
     chapter_ids: list[str] | None = None
     chapters_label: str | None = None
+    #: Which part played in which voice when it was exported
+    #: (`MixedVoicesResponse.mix_id`); None = all in one voice.
+    mix_id: str | None = None
     size_bytes: int | None = None
     filename: str | None = None
     created_at: str
@@ -163,6 +170,8 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> di
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
 
+    mix_id = None if body.one_voice else await _mix_id(doc_id, engine_id, voice_id)
+
     # Idempotent while an identical export is still pending/running: return
     # that job instead of starting a duplicate (a second tap, a second
     # client, a resumed-after-restart job...).
@@ -182,6 +191,7 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> di
             and ep.get("voice_id") == voice_id
             and bool(ep.get("include_skippable", False)) == body.include_skippable
             and ep.get("chapter_ids") == chapter_ids
+            and ep.get("mix_id") == mix_id
         ):
             return {"job_id": existing["id"], "resumed_from": None, "already_running": True}
 
@@ -198,6 +208,7 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> di
             *await export.read_start(db, doc_id),
             skip_references=await export.read_skip_references(db, doc_id),
             chapter_ids=chapter_ids,
+            one_voice=body.one_voice,
         )
         resumed_from = {"done": len(included) - len(pending), "total": len(included)}
     except Exception:  # noqa: BLE001 - purely a response hint, never fatal here
@@ -216,8 +227,20 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> di
         include_skippable=body.include_skippable,
         chapter_ids=chapter_ids,
         chapters_label=chapters_label,
+        one_voice=body.one_voice,
+        mix_id=mix_id,
     )
     return {"job_id": job_id, "resumed_from": resumed_from}
+
+
+async def _mix_id(doc_id: str, engine_id: str, voice_id: str) -> str | None:
+    def read() -> str | None:
+        try:
+            return mixed_voices.current_mix(doc_id, (engine_id, voice_id), chunk_store.load_chunks_sync(doc_id))[0]
+        except (OSError, ValueError):
+            return None  # the export itself says what is wrong
+
+    return await asyncio.to_thread(read)
 
 
 @router.post("/api/exports/{job_id}/cancel", status_code=202)
@@ -280,6 +303,7 @@ def _row_to_list_item(row: Any) -> ExportListItem:
         include_skippable=bool(params.get("include_skippable", False)),
         chapter_ids=params.get("chapter_ids"),
         chapters_label=params.get("chapters_label"),
+        mix_id=params.get("mix_id"),
         size_bytes=size_bytes,
         filename=filename,
         created_at=row["created_at"],

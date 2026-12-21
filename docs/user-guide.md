@@ -218,6 +218,18 @@ only to documents uploaded *after* the change, and, like everything in
 Settings, are saved as you change them. A document you're already reading keeps its own settings, changeable as
 always from the player bar.
 
+**Changing voice halfway**: pick another voice of the same voice model and the
+parts you've already heard keep the voice you heard them in; the rest is read in the new
+one. The Voice panel then shows the book as a line of voices. Open it to give a
+stretch another voice, or choose **Use ... for the whole book** to go back to one
+voice; it first says how much has to be made again. A voice of another model
+always reads the whole book. **Settings > Voices > Keep earlier parts when
+changing voice** turns this off, from the next change on. On the phone, a book you
+already downloaded keeps the audio it has until you download it again.
+
+**Unused audio**: on the Storage page, **Delete unused** removes audio in voices a
+book doesn't play now. If you go back to such a voice later, it is made again.
+
 **Your own voices**: the Voice panel can make new ones, depending on the voice
 model. With Kokoro and Kitten TTS, **Blend voices** mixes two to four of its voices.
 With VoxCPM2 and Zonos 3, **Clone a voice** copies the voice in a recording (10 to
@@ -446,7 +458,8 @@ The Download button opens a dialog to export the whole document as an M4B
 (with chapters) or MP3. Exports are always produced at 1.0x, regardless of
 the document's live playback speed: 1.0x is cheaper to synthesize (no
 `ffmpeg atempo` derivation pass) and lossless, and every audiobook app
-already has its own speed control. Exports are written to
+already has its own speed control. A book in several voices asks whether you
+want it as you hear it or in one voice. Exports are written to
 `data/docs/<id>/exports/`.
 
 ## Backing up and moving to a new computer

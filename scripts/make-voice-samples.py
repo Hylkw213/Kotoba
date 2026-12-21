@@ -186,12 +186,29 @@ def record(python: str, engine: str, voice: dict, dst: Path) -> str:
     return f"{best['duration_s']:.1f}s{flag}"
 
 
+def level(python: str) -> None:
+    """Gives every sample the volume voices have in a book (a gain in the
+    file's header, so doing it again changes nothing)."""
+    code = (
+        "import sys; from pathlib import Path; from app.services import voice_levels as v, ogg_opus\n"
+        "for p in sorted(Path(sys.argv[1]).glob('*/*.opus')):\n"
+        "    old = p.read_bytes(); level = v.measure(old)\n"
+        "    new = ogg_opus.with_gain(old, v._gain(level)) if level else old\n"
+        "    if new != old: p.write_bytes(new)\n"
+    )
+    subprocess.run([python, "-c", code, str(OUT)], env={**os.environ, "PYTHONPATH": str(ROOT / "apps/api")}, check=True)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--python", required=True, help="python of the desktop runtime (has the engines' packages)")
     ap.add_argument("--engines", default="kokoro,kitten,zonos,voxcpm")
     ap.add_argument("--only-missing", action="store_true")
+    ap.add_argument("--level-only", action="store_true", help="only even out the volume of the samples there are")
     args = ap.parse_args()
+    if args.level_only:
+        level(args.python)
+        return
 
     index_path = OUT / "index.json"
     index = json.loads(index_path.read_text()) if index_path.exists() else {}
@@ -226,6 +243,7 @@ def main() -> None:
         finally:
             proc.terminate()
             proc.wait(timeout=60)
+    level(args.python)
     if problems:
         print("\nNeeds a listen:\n  " + "\n  ".join(problems))
         sys.exit(1)

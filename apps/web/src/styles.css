@@ -4164,6 +4164,9 @@ body.is-resizing * {
   background: linear-gradient(to right, transparent, var(--bg-selected) 24px);
 }
 .disk-confirm button { height: 28px; padding: 0 12px; border-radius: 14px; font: inherit; font-size: 13px; cursor: pointer; }
+.disk-voice.mixed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+.disk-unused { align-self: flex-start; padding: 2px 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.disk-unused:hover { color: var(--text); }
 .disk-confirm-delete { border: 0; background: var(--danger); color: var(--bg); font-weight: 600; }
 .disk-confirm-cancel { border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); background: transparent; color: var(--text); }
 @media (max-width: 760px) {
