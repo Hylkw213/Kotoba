@@ -9,13 +9,17 @@
 #   scripts/release.sh 0.2.0 --dry-run  everything except commit/tag/push
 #   scripts/release.sh --check-versions exit 1 if the app versions disagree
 #   scripts/release.sh --notes 0.2.0    print CHANGELOG.md's 0.2.0 section
+#   scripts/release.sh --notes Unreleased  what the next release's notes
+#                                       would be (changelog.d/ + Unreleased)
 #
 # A release:
 #   1. sets the version in apps/desktop/package.json (+ package-lock.json),
 #      apps/mobile/pubspec.yaml (build number x*10000+y*100+z),
 #      apps/mobile/lib/app_info.dart and the bug report template;
-#   2. renames CHANGELOG.md's "## Unreleased" to "## <version> (<date>)"
-#      and starts a new empty Unreleased section above it;
+#   2. renames CHANGELOG.md's "## Unreleased" to "## <version> (<date>)",
+#      starts a new empty Unreleased section above it, puts the entries in
+#      changelog.d/ at the top of the new section (the last merged first)
+#      and deletes them;
 #   3. checks the desktop runtime lock files (scripts/lock-desktop-runtime.sh
 #      --check) and the versions;
 #   4. commits "Release <version>" on a release/v<version> branch and opens
@@ -37,11 +41,38 @@ die() { echo "FAIL: $*" >&2; exit 1; }
 
 desktop_version() { node -p 'require("./apps/desktop/package.json").version'; }
 
-notes() {  # print the body of CHANGELOG.md's "## <version>" section
+trim() { sed -e '/./,$!d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'; }  # drop blank lines at both ends
+
+# The changelog fragments (changelog.d/*.md but its README), one path a line,
+# the last merged first: by the time of the commit that added each one, and
+# a fragment not committed yet counts as newest. See changelog.d/README.md.
+fragments() {
+    local f t
+    for f in changelog.d/*.md; do
+        [ -f "$f" ] && [ "$(basename "$f")" != README.md ] || continue
+        t=$(git log -1 --diff-filter=A --format=%ct -- "$f" 2>/dev/null || true)
+        printf '%s\t%s\n' "${t:-9999999999}" "$f"
+    done | sort -t$'\t' -k1,1nr -k2,2 | cut -f2
+}
+
+fragment_text() {  # the fragments' entries, as they go in CHANGELOG.md
+    local f
+    fragments | while IFS= read -r f; do trim <"$f"; done
+}
+
+section() {  # the body of CHANGELOG.md's "## <version>" section
     awk -v v="$1" '
         /^## / { if (found) exit; split($0, a, " "); if (a[2] == v) { found = 1; next } }
         found { print }
-    ' CHANGELOG.md | sed -e '/./,$!d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
+    ' CHANGELOG.md | trim
+}
+
+notes() {  # print a release's notes; for "Unreleased", the fragments too
+    if [ "$1" = Unreleased ]; then
+        { fragment_text; section Unreleased; } | trim
+    else
+        section "$1"
+    fi
 }
 
 check_versions() {
@@ -80,7 +111,37 @@ changelog() {  # Unreleased -> "<version> (<date>)", new empty Unreleased on top
         return
     fi
     grep -qx '## Unreleased' CHANGELOG.md || die "CHANGELOG.md has no '## Unreleased' section to release"
+    local list entries
+    list=$(fragments)
+    entries=$(mktemp)
+    fragment_text >"$entries"
     sed -i "0,/^## Unreleased\$/s//## Unreleased\n\n## $v ($(date +%Y-%m-%d))/" CHANGELOG.md
+    if [ -n "$list" ]; then
+        # Below the new heading: the fragments, then what was under
+        # Unreleased (older, so after them), then a blank line before the
+        # next heading.
+        awk -v head="## $v (" -v file="$entries" '
+            !done && index($0, head) == 1 {
+                print; print ""
+                while ((getline line < file) > 0) print line
+                done = 1; skip = 1; next
+            }
+            skip && /^$/ { next }
+            skip && /^## / { print ""; skip = 0 }
+            skip { skip = 0 }
+            { print }
+        ' CHANGELOG.md >CHANGELOG.md.new
+        mv CHANGELOG.md.new CHANGELOG.md
+        if [ "${DRY:-0}" -eq 1 ]; then
+            # A dry run may have fragments not committed yet, which
+            # `git checkout -- .` couldn't bring back: they stay.
+            echo "==> copied $(echo "$list" | wc -l) changelog.d/ files into CHANGELOG.md (dry run: the files stay)"
+        else
+            echo "$list" | xargs rm -f --
+            echo "==> moved $(echo "$list" | wc -l) changelog.d/ files into CHANGELOG.md"
+        fi
+    fi
+    rm -f "$entries"
 }
 
 tag_release() {  # tag the merged "Release <version>" commit on origin/main and push the tag
@@ -99,7 +160,7 @@ tag_release() {  # tag the merged "Release <version>" commit on origin/main and 
 }
 
 case "${1:-}" in
-    -h|--help|"") sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help|"") sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check-versions) check_versions; exit 0 ;;
     --notes) [ -n "${2:-}" ] || die "--notes needs a version"; notes "$2"; exit 0 ;;
     --tag) [ -n "${2:-}" ] || die "--tag needs a version"; tag_release "$2"; exit 0 ;;
@@ -132,7 +193,7 @@ echo "==> setting version $VERSION"
 set_version "$VERSION"
 changelog "$VERSION"
 check_versions
-[ -n "$(notes "$VERSION")" ] || die "CHANGELOG.md's $VERSION section is empty: write the release notes under '## Unreleased' first"
+[ -n "$(notes "$VERSION")" ] || die "CHANGELOG.md's $VERSION section is empty: add entries in changelog.d/ (see its README.md) or under '## Unreleased' first"
 
 echo "==> checking the desktop runtime lock files"
 scripts/lock-desktop-runtime.sh --check
@@ -152,7 +213,7 @@ read -rp "Commit, push release/v$VERSION and open a PR for it? [y/N] " ok
 BRANCH="release/v$VERSION"
 git switch -q -c "$BRANCH"
 git add -A apps/desktop/package.json apps/desktop/package-lock.json apps/mobile/pubspec.yaml \
-    apps/mobile/lib/app_info.dart .github/ISSUE_TEMPLATE/bug_report.yml CHANGELOG.md
+    apps/mobile/lib/app_info.dart .github/ISSUE_TEMPLATE/bug_report.yml CHANGELOG.md changelog.d
 git commit -q -m "Release $VERSION"
 git push -q -u origin "$BRANCH"
 gh pr create --base main --head "$BRANCH" --title "Release $VERSION" \

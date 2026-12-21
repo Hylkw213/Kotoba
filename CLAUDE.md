@@ -217,7 +217,8 @@ and cancelling the app task once enough events have been seen — use it
 
 When asked to cut a release, choose the bump yourself; don't ask which
 number to use. The rules are in `CONTRIBUTING.md` ("Versions and
-releases"). Look at `## Unreleased` in `CHANGELOG.md` and at
+releases"). Look at `scripts/release.sh --notes Unreleased` (the entries
+in `changelog.d/` and under `## Unreleased` in `CHANGELOG.md`) and at
 `git log $(git describe --tags --abbrev=0 --match 'v*')..origin/main`:
 
 - anything breaking (old library/settings/exports unreadable, a feature
@@ -227,8 +228,8 @@ releases"). Look at `## Unreleased` in `CHANGELOG.md` and at
 - otherwise any new feature or visible behavior change: `minor`.
 - otherwise (fixes, docs, dependency updates): `patch`.
 
-If `## Unreleased` is empty or doesn't cover what's on `main`, write the
-user-facing notes there first (in a PR). Then run
+If those notes are empty or don't cover what's on `main`, add the missing
+entries as files in `changelog.d/` first (in a PR; see its README). Then run
 `scripts/release.sh <major|minor|patch>` on a clean `main` that matches
 `origin/main`, and say which bump you chose and why. Stop at the draft
 release: the maintainer tries the packages and publishes it.

@@ -3,6 +3,9 @@
 Notable changes, kept by hand. Newest entry first. The section for a
 version is also its GitHub release notes (`scripts/release.sh`).
 
+To add an entry, don't edit this file: add a file to `changelog.d/` (see
+`changelog.d/README.md`). A release moves those entries in here.
+
 ## Unreleased
 
 - **Desktop: "Video memory to keep free" can't be more than the graphics card
