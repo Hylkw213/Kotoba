@@ -185,6 +185,14 @@ class PlayerController extends ChangeNotifier {
   /// desktop (opening a book must never overwrite the real position).
   bool _userMoved = false;
 
+  /// The place this controller saved / pushed last. The same place again is
+  /// not news: saving it with a fresh time would make the phone look newer
+  /// than the computer, and pushing it again would undo a place set on the
+  /// computer since (a player still "playing" at the end of a file kept
+  /// doing both on its timers, #215).
+  ({int ms, String? sentenceId, double offsetS})? _lastSaved;
+  ({String sentenceId, double offsetS})? _lastPushed;
+
   /// Plays chunk audio streamed from the desktop (no export involved).
   bool get isStream => backend is StreamingAudioBackend;
   StreamStatus streamStatus = StreamStatus.ok;
@@ -711,6 +719,13 @@ class PlayerController extends ChangeNotifier {
     // A stream's timeline shifts as estimates become real durations: keep
     // the place in the text too (like [_pushPosition]).
     final spot = isStream ? _spotAt(_savableMs) : null;
+    final place = (
+      ms: _savableMs,
+      sentenceId: spot?.sentenceId,
+      offsetS: spot?.offsetS ?? 0.0,
+    );
+    if (place == _lastSaved) return;
+    _lastSaved = place;
     unawaited(
       store.savePosition(
         download.exportId,
@@ -726,7 +741,8 @@ class PlayerController extends ChangeNotifier {
     final s = syncer;
     if (s == null || !_userMoved) return;
     final spot = _spotAt(_savableMs);
-    if (spot == null) return;
+    if (spot == null || spot == _lastPushed) return;
+    _lastPushed = spot;
     unawaited(
       s.push(
         PendingPosition(
