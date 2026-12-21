@@ -30,6 +30,7 @@ span (in order) reconstructs ``text`` exactly, and concatenating
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any, cast
 
 import inflect
@@ -113,6 +114,7 @@ def _digits_one_by_one(numstr: str) -> str:
     return " ".join(_DIGIT_WORDS[int(c)] for c in numstr if c.isdigit())
 
 
+@lru_cache(maxsize=4096)  # inflect is slow, and a book repeats its numbers
 def _number_to_words(numstr: str) -> str:
     numstr = _strip_commas(numstr)
     digit_count = sum(1 for c in numstr if c.isdigit())
