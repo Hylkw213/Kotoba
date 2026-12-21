@@ -5,6 +5,9 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Phone: at the end of a book or file the player shows play**: it kept
+  showing pause, and Android kept the media notification on "playing", so it
+  couldn't be swiped away. (#214)
 - **Drop or choose many books at once**: every file dropped on Uploads, or
   chosen in its file picker, is read in, one after another, with a summary
   ("Added 48 books. 2 files couldn't be read: …"). Only the first was read

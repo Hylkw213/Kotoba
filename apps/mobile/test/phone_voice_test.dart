@@ -275,7 +275,7 @@ void main() {
     expect(r.c.phoneVoice.inUse, isTrue);
     expect(r.c.chapterTitle, 'One');
     await r.playOn(20);
-    expect(r.c.playing, isTrue);
+    expect(r.c.playing, isFalse); // at the end (#214)
     expect(r.c.state.name, 'completed');
   });
 
