@@ -472,3 +472,24 @@ test("handleRequest: the window can't call the backup routes that take a path", 
     assert.equal(r.status, 403, p);
   }
 });
+
+test("proxyToSocket: a reset while a body-less answer is drained isn't an unhandled error (#206)", async () => {
+  const { EventEmitter } = require("node:events");
+  const { PassThrough } = require("node:stream");
+  let upstream;
+  const httpRequest = () => {
+    const req = new EventEmitter();
+    req.destroy = () => {};
+    req.end = () =>
+      setImmediate(() => {
+        upstream = Object.assign(new PassThrough(), { statusCode: 204, statusMessage: "No Content", headers: {} });
+        req.emit("response", upstream);
+      });
+    return req;
+  };
+  const res = await scheme.handleRequest(new Request("kotoba://app/api/docs/x", { method: "DELETE" }), { socketPath: "/s", token: "t", distDir: "/d", httpRequest });
+  assert.equal(res.status, 204);
+  // What node:http does when the socket closes before the answer is complete.
+  upstream.destroy(Object.assign(new Error("aborted"), { code: "ECONNRESET" }));
+  await new Promise((r) => setImmediate(r));
+});

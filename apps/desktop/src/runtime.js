@@ -176,6 +176,20 @@ async function downloadBig(big, { lockText, reqFile, key, downloadsDir, progress
 // the developer's own Windows is expected to have it). `gpuTargets`: the
 // AMD chips found (rocmprune.detectTargets()); with the rocm flavor the
 // venv keeps only their GPU kernels. [] keeps everything.
+// The venv another flavor would use with the lock files here now, if it
+// was fully installed: its name and when it was finished, else null.
+function readyVenvOf(flavor, { baseDir, lockDir, platform }) {
+  try {
+    const files = [lockFileName(flavor, platform), ...(flavor === "cpu" ? [] : ["requirements-nodeps.txt"])];
+    const key = runtimeKey(flavor, files.map((f) => fs.readFileSync(path.join(lockDir, f), "utf8")));
+    const marker = path.join(baseDir, `venv-${key}`, READY_MARKER);
+    if (fs.readFileSync(marker, "utf8").trim() !== key) return null;
+    return { flavor, name: `venv-${key}`, finished: fs.statSync(marker).mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
 function createRuntime({
   baseDir,
   flavor,
@@ -335,13 +349,18 @@ function createRuntime({
     progress.done("finish");
   }
 
-  // Removes venvs for other flavors / older lock files, the voice models'
+  // Removes venvs for older lock files and other flavors (but see below), the voice models'
   // packages of another flavor or lock file, the finished big
   // wheels (downloads/), and uv's download cache (several GB for rocm, and nothing reads it once the venv exists).
   // Best effort, run on every start: on Windows a file uv has just written
   // can stay locked for a moment (Defender scans it), and rmSync then
   // throws EPERM. That must never fail startup -- retry briefly, give up
   // quietly, and the next start tries again. Returns what it couldn't remove.
+  //
+  // One other runtime stays (#201): the newest fully installed venv of
+  // another flavor, if it still matches its lock files, so switching
+  // "Speech engine runs on" back doesn't download it again. When that is
+  // the cpu one, its voice models' packages stay with it.
   function gc({ rm = fs.rmSync } = {}) {
     let entries = [];
     try {
@@ -349,10 +368,24 @@ function createRuntime({
     } catch {
       return [];
     }
+    const other = Object.keys(TORCH_BACKEND)
+      .filter((f) => f !== flavor)
+      .map((f) => readyVenvOf(f, { baseDir, lockDir, platform }))
+      .filter((v) => v !== null)
+      .sort((a, b) => b.finished - a.finished)[0];
+    const keepVenvs = new Set([`venv-${key}`, ...(other ? [other.name] : [])]);
+    let keepModels = modelsName;
+    if (!keepModels && other && other.flavor === "cpu") {
+      try {
+        keepModels = modelPackagesName(lockDir);
+      } catch {
+        keepModels = null;
+      }
+    }
     const failed = [];
     for (const name of entries) {
-      const oldModels = name.startsWith("models-") && !(modelsName && name.startsWith(modelsName));
-      if ((name.startsWith("venv-") && name !== `venv-${key}`) || oldModels || name === "cache" || name === "downloads") {
+      const oldModels = name.startsWith("models-") && !(keepModels && name.startsWith(keepModels));
+      if ((name.startsWith("venv-") && !keepVenvs.has(name)) || oldModels || name === "cache" || name === "downloads") {
         try {
           rm(path.join(baseDir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
         } catch (e) {

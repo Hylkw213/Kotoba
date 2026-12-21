@@ -21,6 +21,9 @@ version is also its GitHub release notes (`scripts/release.sh`).
 - **Api: bad settings get a clear answer**: a number that isn't finite (NaN,
   Infinity) gets a 422 and a NUL character in the library folder path a 400
   with a message. Both used to give a 500. (#202, #203)
+- **Desktop: switching "Speech engine runs on" back downloads nothing**: the
+  runtime of the device you switched away from (several GB for a GPU) is kept,
+  so switching back to it starts at once. Only the last one is kept. (#201)
 - **Phone: the play and pause keys of a headset, car or watch** now only play
   and only pause. Both used to switch between playing and pausing, so a car
   that sends "pause" as it disconnects could start the book. The play/pause
