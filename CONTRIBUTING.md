@@ -39,7 +39,7 @@ To run the desktop app from a checkout with live reload, use `just dev-app`
 
 ## Running tests in short segments
 
-The full `just test` takes 10+ minutes. While iterating, run only what you
+The full `just test` takes under a minute on a laptop. While iterating, run only what you
 touched:
 
 ```sh

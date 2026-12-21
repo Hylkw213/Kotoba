@@ -54,15 +54,16 @@ with the reason stated there.
 | View | What it answers |
 |---|---|
 | `SystemContext` | Who uses it, and what it depends on outside itself |
-| `Containers` | **Start here.** The browser tier, the orchestrator, four engines, four stores |
+| `Containers` | **Start here.** The desktop app, the reader, the api, four engines, four stores |
 | `ApiComponents` | Everything inside the API (dense — the two below are easier) |
 | `ApiSynthesisPath` | What decides a chunk needs audio, and who runs it |
 | `ApiIngestionPath` | Upload or folder import through to a readable document |
 | `ReaderComponents` | The player: four framework-free classes and one React file |
-| `EngineComponents` | Inside an engine container; all but the backend is shared |
+| `EngineComponents` | Inside an engine process; all but the backend is shared |
 | `Ingestion`, `Playback`, `BackgroundGeneration` | The three flows worth tracing end to end |
 | `SynthesisLoop` | One turn of the scheduler's loop, at component level |
-| `DevelopmentDeployment` | The one deployment environment modelled: the laptop edits, arch-server builds and tests |
+| `DesktopDeployment` | What users run, on Linux and Windows |
+| `DevelopmentDeployment` | The laptop edits and runs; arch-server is optional, for the GPU and for releases |
 
 The decision records are the part with the longest shelf life. Diagrams go
 stale; "we tried `forkserver` and it still hung" does not.
