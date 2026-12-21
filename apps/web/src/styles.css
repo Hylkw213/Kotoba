@@ -1524,6 +1524,10 @@ body.is-resizing * {
   color: var(--danger);
 }
 
+.upload-summary {
+  margin-top: 8px;
+}
+
 /* ---- book grid ---- */
 
 /* Beside the reader: small tiles that fill the narrow column. */

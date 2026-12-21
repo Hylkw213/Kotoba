@@ -212,7 +212,7 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
       <SettingsGroup title="Back up">
         <SettingItem
           label="Back up your library"
-          description="One file with your books, reading positions, bookmarks, collections, listening stats, settings and the voices you made. After a restore, Kotoba reads the books again, which can take a while. Paired phones are not in it."
+          description="One file with your books, reading positions, bookmarks, collections, listening stats, settings and the voices you made. Paired phones are not in it."
           status={
             size != null && estimate
               ? { id: "settings-backup-size", text: `${contents(estimate)}, about ${formatBytes(size)}` }
@@ -271,6 +271,12 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
               <strong>This replaces {estimate?.books ? `the ${books(estimate.books)} and all settings` : "everything"} Kotoba has now.</strong>{" "}
               On a new computer, pair your phone again afterwards. Kotoba restarts to finish.
             </p>
+            {!chosen.with_text && (
+              <p className="settings-desc">
+                This backup was made by an older Kotoba, without the books' text: afterwards Kotoba reads every book
+                again, which keeps the computer busy for a while, roughly half a minute per book.
+              </p>
+            )}
             <div className="settings-backup-actions">
               <button type="button" className="settings-voice-button" disabled={busy} onClick={() => void restore()}>
                 Replace my library

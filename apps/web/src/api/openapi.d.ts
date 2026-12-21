@@ -2083,6 +2083,8 @@ export interface components {
             library_folder_exists: boolean;
             /** Voices */
             voices: number;
+            /** With Text */
+            with_text: boolean;
         };
         /** BackupEstimate */
         BackupEstimate: {
@@ -2855,6 +2857,11 @@ export interface components {
             errors: number;
             /** Imported */
             imported: number;
+            /**
+             * Moved
+             * @default 0
+             */
+            moved: number;
             /**
              * Positions Updated
              * @default 0

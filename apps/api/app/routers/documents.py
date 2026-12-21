@@ -43,17 +43,24 @@ from app.services.documents import (
     with_skipped,
 )
 from app.services.events import GLOBAL_TOPIC
-from app.services.extraction import delete_doc_dir, filename_name, read_next, source_extension, source_path
+from app.services.extraction import (
+    SNIFF_BYTES,
+    delete_doc_dir,
+    filename_name,
+    read_next,
+    sniff_format,
+    sniff_head,
+    source_extension,
+    source_path,
+)
 
 router = APIRouter(prefix="/api/docs", tags=["documents"])
 
 UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 
-# Per format: where its magic bytes are, and what they say. A PDF starts with
-# "%PDF-", an EPUB (a zip) with "PK\x03\x04"; a MOBI is a Palm database whose
-# type and creator follow a 60-byte header.
-_UPLOAD_MAGIC = {"pdf": (0, b"%PDF-"), "epub": (0, b"PK\x03\x04"), "mobi": (60, b"BOOKMOBI")}
+# Formats a file must start with the magic bytes of (`extraction.sniff_head`).
+_UPLOAD_MAGIC = {"pdf", "epub", "mobi"}
 # Formats without magic bytes worth checking: `textpipe.ebook.check_file`
 # looks at the whole file instead.
 _UPLOAD_CHECKED = {"txt", "md", "docx"}
@@ -66,6 +73,14 @@ _UPLOAD_CONTENT_TYPES = {
     "text/markdown": "md",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
 }
+
+
+def _check_head(ext: str, head: bytes) -> None:
+    """Refuses a file named as a format with magic bytes whose start is no
+    supported format at all. One that starts as another format is fine: it
+    is stored as that (`upload_document`)."""
+    if ext in _UPLOAD_MAGIC and sniff_head(head) is None:
+        raise HTTPException(415, f"not a valid {ext.upper()}")
 
 
 def _file_problem(path: Path) -> str | None:
@@ -146,9 +161,10 @@ async def upload_document(
 
     size = 0
     max_bytes = get_max_upload_bytes()
-    # Sniff the magic bytes before writing anything. The first chunk can be
-    # too short to hold them, so hold bytes back until there are enough.
-    magic_at, magic = _UPLOAD_MAGIC.get(ext, (0, b""))
+    # The content decides the format, not the name (#204): an EPUB called
+    # `.pdf` is read as an EPUB. The first bytes are looked at before
+    # anything is written; the first chunk can be too short to hold them, so
+    # bytes are held back until there are enough.
     head = b""
     sniffed = False
     try:
@@ -162,18 +178,23 @@ async def upload_document(
                     raise HTTPException(413, f"file too large (max {max_bytes // (1024 * 1024)} MB)")
                 if not sniffed:
                     head += chunk
-                    found = head[magic_at : magic_at + len(magic)]
-                    if len(found) < len(magic) and magic.startswith(found):
-                        continue  # still a possible prefix; keep accumulating
-                    if found != magic:
-                        raise HTTPException(415, f"not a valid {ext.upper()}")
+                    if len(head) < SNIFF_BYTES:
+                        continue
+                    _check_head(ext, head)
                     sniffed = True
                     chunk, head = head, b""
                 await asyncio.to_thread(out.write, chunk)
+            if not sniffed and head:  # a file shorter than `SNIFF_BYTES`
+                _check_head(ext, head)
+                await asyncio.to_thread(out.write, head)
         if size == 0:
             raise HTTPException(400, "empty file")
-        if not sniffed:
-            raise HTTPException(415, f"not a valid {ext.upper()}")
+        actual = await asyncio.to_thread(sniff_format, stored_source_path)
+        if actual is not None and actual != ext:
+            renamed = doc_dir / f"source.{actual}"
+            stored_source_path.rename(renamed)
+            stored_source_path, ext = renamed, actual
+            filename = f"{filename_name(filename).stem or 'upload'}.{ext}"
         if ext == "epub" and not await asyncio.to_thread(_is_valid_epub, stored_source_path):
             raise HTTPException(400, "not a valid EPUB")
         if ext in _UPLOAD_CHECKED and (problem := await asyncio.to_thread(_file_problem, stored_source_path)):

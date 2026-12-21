@@ -5,12 +5,14 @@
     manifest.json        format, app and schema version, what's inside
     app.sqlite           a snapshot made with SQLite's backup API
     docs/<id>/source.*   each document's original file
-    docs/<id>/position.json  the sentence its reading position is at
+    docs/<id>/text.json, chunks.json, cover.*, images/...
+                         what a finished book was read into, so it comes back
+                         ready instead of being read again (#207)
+    docs/<id>/position.json  the sentence its reading position is at, for a
+                         book that goes in without its text
     docs/<id>/audio/...  prepared audio, `mix.json` (which parts keep an older
                          voice, `mixed_voices.py`) and finished exports
-                         (optional); a book that has any brings its text,
-                         chunks, cover and images too, so it plays without
-                         being read again
+                         (optional)
     library/<n>.<ext>    the books in the library folder (optional); their
                          real names are in the manifest. A book that is the
                          same as the `source.*` of the document imported from
@@ -19,11 +21,17 @@
     voices/<engine>/...  the voices the user made: blends, and described,
                          cloned and paced ones (`own_voices.py`)
 
-A book's text, cover and pictures are made from its file, so they are left
-out: a restored book without text is `uploaded`, and the normal startup repair
-reads it again. Sentence ids can come out differently then (another Kotoba
-version), so bookmarks find their place by their quote and the reading
-position by `position.json` (`bookmarks.relocate_by_anchor`).
+A finished (`ready`) book brings its text, chunks, cover and pictures, so a
+restore gives it back as it was, with the exact sentence ids its bookmarks and
+reading position use. Reading 60 books in again took half an hour of every
+core (#207). A book still being imported, or one that failed, brings only its
+file. A restored book without text (one of those, or any book from a backup
+made before this: they left the text out unless the book had audio) is
+`uploaded`, and the normal startup repair reads it again. Sentence ids can
+come out differently then (another Kotoba version), so bookmarks find their
+place by their quote and the reading position by `position.json`
+(`bookmarks.relocate_by_anchor`). The archive's format didn't change for this:
+an older Kotoba already kept the text of books that had audio.
 
 A library book that can't be read is left out, named in the manifest
 (`library_unreadable`) and in the result, and logged; the backup goes on.
@@ -36,7 +44,8 @@ tries of a voice that weren't saved, logs, caches, and the phone pairing
 files' times are listed *before* the snapshot and compared when each file is
 copied, so a book whose text was replaced in between is noticed, and the
 backup starts over (its sentence ids must match the saved positions, also
-for `position.json`). Books still being imported are exempt: they are
+for `position.json`). That covers the text of every finished book. Books
+still being imported are exempt: they are
 extracted again after a restore, like after any restart. Voices are read after
 the snapshot, so every voice a book uses is there; a damaged one is left out.
 
@@ -218,6 +227,12 @@ def _core_files(docs: Path) -> dict[str, list[_File]]:
     return out
 
 
+def _with_text(status: str | None) -> bool:
+    """Whether a document's text goes in: when it is finished. One still being
+    imported is read again after a restore, like after any restart."""
+    return status == "ready"
+
+
 def _needed(files: list[_File], with_text: bool) -> list[_File]:
     """The files of one document that go in: its source, and what is made
     from that only `with_text` (or when there is no source to make it from)."""
@@ -318,12 +333,15 @@ def _twins(
 
 def estimate(data_dir: Path, home: str | None) -> dict[str, Any]:
     """Sizes for the dialog. `audio_bytes` includes the text and pictures that
-    come along with it (compressed in the real file, so that is smaller)."""
+    come along with it for a book that isn't finished (compressed in the real
+    file, so that is smaller)."""
     docs = data_dir / "docs"
     db_path = data_dir / _DB
+    with closing(sqlite3.connect(db_path, timeout=30)) as db:
+        statuses = dict(db.execute("SELECT id, status FROM documents").fetchall())
     core = audio = 0
     for doc_id, files in _core_files(docs).items():
-        size = sum(f.size for f in _needed(files, False))
+        size = sum(f.size for f in _needed(files, _with_text(statuses.get(doc_id))))
         core += size
         sounds = 0
         for sub in ("audio", "exports"):
@@ -443,7 +461,8 @@ def _write_archive(
     for doc_id, status, _deleted, position in rows:
         audio = list(_audio_files(docs, doc_id, exports)) if include_audio else []
         all_files = core.get(doc_id, [])
-        files = _needed(all_files, bool(audio))
+        with_text = _with_text(status) or bool(audio)
+        files = _needed(all_files, with_text)
         if status in ("ready", "failed"):
             if doc_id not in core and (docs / doc_id).is_dir():
                 raise _Changed(doc_id)  # added between the listing and the snapshot
@@ -453,7 +472,7 @@ def _write_archive(
             if doc_id not in core:
                 raise _Changed(doc_id)
         may_change.extend(audio)
-        if len(files) < len(all_files) and not audio:
+        if not with_text and len(files) < len(all_files):
             if anchor := _position_anchor(docs / doc_id, all_files, position):
                 anchors[doc_id] = anchor
         _check(cancel)
@@ -469,6 +488,7 @@ def _write_archive(
         "books": sum(1 for r in rows if r[2] is None),
         "voices": 0,  # counted below
         "audio": include_audio,
+        "text": True,  # finished books bring their text (#207)
         "library": folder is not None,
         "library_folder": library_path[0] if library_path else None,
         "home": home,
@@ -609,6 +629,9 @@ class BackupInfo:
     library_folder: str | None
     home: str | None
     voices: int = 0
+    # Its finished books bring their text, so they aren't read again. Not in
+    # a backup made before #207.
+    with_text: bool = False
     library_files: list[dict[str, str]] = field(default_factory=list)
     window_settings: dict[str, str] = field(default_factory=dict)
 
@@ -653,6 +676,7 @@ def _read_info(zf: zipfile.ZipFile) -> BackupInfo:
             library_folder=str(m["library_folder"]) if m.get("library_folder") else None,
             home=str(m["home"]) if m.get("home") else None,
             voices=int(m.get("voices") or 0),  # not in version 2
+            with_text=bool(m.get("text")),
             library_files=files,
             window_settings={str(k): str(v) for k, v in (m.get("window_settings") or {}).items()},
         )

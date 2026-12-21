@@ -344,3 +344,42 @@ async def test_upload_unreadable_text_and_word_rejected(client, filename, data, 
     assert r.status_code in (400, 415)
     assert message in r.json()["detail"].lower()
     assert not any(get_docs_dir().glob("doc-*"))
+
+
+@pytest.mark.parametrize(
+    "filename, fmt", [("book.pdf", "epub"), ("book.txt", "epub"), ("report.epub", "docx"), ("book.mobi", "epub")]
+)
+async def test_upload_with_the_wrong_extension_is_read_by_content(client, fake_extraction, filename, fmt):
+    """#204: the first bytes decide, not the name."""
+    data = _docx() if fmt == "docx" else _build_epub_bytes()
+    r = await client.post("/api/docs", files={"file": (filename, data, "application/octet-stream")})
+    assert r.status_code == 201, r.text
+    doc = r.json()
+    assert doc["format"] == fmt
+    assert doc["filename"] == f"{filename.rsplit('.', 1)[0]}.{fmt}"
+    assert [p.name for p in (get_docs_dir() / doc["id"]).glob("source.*")] == [f"source.{fmt}"]
+    assert (await _poll_status(client, doc["id"]))["status"] == "ready"
+
+
+async def test_pdf_named_epub_is_read_as_pdf(client):
+    from tests.conftest import OUTLINE_PDF
+
+    r = await client.post(
+        "/api/docs", files={"file": ("outline.epub", OUTLINE_PDF.read_bytes(), "application/epub+zip")}
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["format"] == "pdf"
+
+
+async def test_short_file_named_pdf_is_still_refused(client):
+    r = await client.post("/api/docs", files={"file": ("tiny.pdf", b"hello", "application/pdf")})
+    assert r.status_code == 415, r.text
+    assert "not a valid pdf" in r.json()["detail"].lower()
+    assert not any(get_docs_dir().glob("doc-*"))
+
+
+def test_friendly_error_for_a_file_pdfium_cannot_read():
+    from app.services.extraction import _friendly_error
+
+    message = _friendly_error("Failed to load document (PDFium: Data format error).")
+    assert "can't be read as a pdf" in message.lower()

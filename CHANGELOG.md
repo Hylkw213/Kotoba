@@ -5,6 +5,27 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Phone: at the end of a book or file the player shows play**: it kept
+  showing pause, and Android kept the media notification on "playing", so it
+  couldn't be swiped away. (#214)
+- **Drop or choose many books at once**: every file dropped on Uploads, or
+  chosen in its file picker, is read in, one after another, with a summary
+  ("Added 48 books. 2 files couldn't be read: …"). Only the first was read
+  before. Books dropped anywhere else in the window are read in too; that did
+  nothing before. (#219)
+- **Renaming or moving a book in your library folder keeps it as it was**: its
+  place, bookmarks, stats and prepared audio stay, and it isn't added a second
+  time. A rescan finds it again by its content. (#222)
+- **A book with the wrong file extension is read anyway**: an EPUB named
+  `.pdf` (or any of PDF, EPUB, MOBI and Word under another one) is read as
+  what it is, from an upload or the library folder. A PDF that still can't be
+  read says so in words instead of "PDFium: Data format error". (#204)
+- **A restored library is ready at once**: backups now keep the text of every
+  finished book, so after a restore the books open where you left them instead
+  of being read again, which took about half an hour of a busy computer for 60
+  books. A backup made with an older Kotoba still restores; its books are read
+  again, and the restore dialog says so. Books are also read in about a tenth
+  faster. (#207)
 - **Phone: a finished file no longer overrides the computer's place**: a
   player left at the end of a file kept saving and sending its place, so a
   place moved on the computer after that was undone within a minute, and the

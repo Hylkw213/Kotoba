@@ -1,0 +1,41 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useWindowDrop } from "./useWindowDrop";
+
+function Probe({ onFiles }: { onFiles: (files: File[]) => void }) {
+  useWindowDrop(onFiles);
+  return <div id="area" onDrop={(e) => e.preventDefault()} />;
+}
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+});
+
+function fire(target: EventTarget, type: string, files: File[]): Event {
+  const e = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(e, "dataTransfer", { value: { types: ["Files"], files, dropEffect: "none" } });
+  target.dispatchEvent(e);
+  return e;
+}
+
+it("takes files dropped anywhere, and lets a drop area of its own keep its drop", async () => {
+  const onFiles = vi.fn();
+  await act(async () => root.render(<Probe onFiles={onFiles} />));
+  const books = [new File(["a"], "a.epub"), new File(["b"], "b.epub")];
+  expect(fire(document.body, "dragover", books).defaultPrevented).toBe(true);
+  const e = fire(document.body, "drop", books);
+  expect(e.defaultPrevented).toBe(true);
+  expect(onFiles).toHaveBeenCalledWith(books);
+  onFiles.mockClear();
+  fire(host.querySelector("#area")!, "drop", books);
+  expect(onFiles).not.toHaveBeenCalled();
+});

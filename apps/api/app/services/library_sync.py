@@ -27,6 +27,7 @@ abort the whole sync.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import shutil
 import uuid
@@ -41,7 +42,7 @@ from app.config import get_docs_dir
 from app.db import Database, Reads
 from app.services import doc_files, koreader_sidecar, library_scan
 from app.services.documents import create_document_from_source
-from app.services.extraction import delete_doc_dir, source_extension
+from app.services.extraction import delete_doc_dir, sniff_format, source_extension, source_path
 
 _log = logging.getLogger(__name__)
 
@@ -57,6 +58,9 @@ class LibrarySyncResult(BaseModel):
     # Reading positions moved by a new/changed KOReader `.sdr` sidecar next
     # to an already-imported book (see `services/koreader_sidecar.py`).
     positions_updated: int = 0
+    # Books renamed or moved inside the folder, matched to their new file
+    # by content and kept as they were (see `_move_renamed_books`).
+    moved: int = 0
 
 
 def _sync_lock(app: FastAPI) -> asyncio.Lock:
@@ -90,7 +94,12 @@ async def resolve_configured_library(db: Reads) -> Path:
 
 async def _import_one(app: FastAPI, library_path: Path, rel_id: str) -> None:
     source_file_path = library_scan.resolve_book_path(library_path, rel_id)
-    ext = source_extension(source_file_path.name) or "epub"
+    # By its content: an EPUB called `.pdf` is read as an EPUB (#204).
+    named = source_extension(source_file_path.name) or "epub"
+    ext = await asyncio.to_thread(sniff_format, source_file_path) or named
+    filename = source_file_path.name
+    if ext != named:
+        filename = f"{source_file_path.stem}.{ext}"
     doc_id = f"doc-{uuid.uuid4().hex[:12]}"
     doc_dir = get_docs_dir() / doc_id
     doc_dir.mkdir(parents=True, exist_ok=True)
@@ -113,9 +122,83 @@ async def _import_one(app: FastAPI, library_path: Path, rel_id: str) -> None:
         doc_id=doc_id,
         doc_dir=doc_dir,
         stored_source_path=stored_source_path,
-        filename=source_file_path.name,
+        filename=filename,
         library_book_id=rel_id,
     )
+
+
+def _digest(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _match_moved(library_path: Path, gone: list[str], new: list[str]) -> list[tuple[str, str, str]]:
+    """`(doc id, new library_book_id, filename)` for every document in
+    `gone` (whose file left the folder) that has the same content as one of
+    the `new` files: the same size, then the same SHA-256 as the copy stored
+    when it was imported. Each document and each file is matched at most
+    once. A file is only read when a gone book has its size, so a sync with
+    nothing renamed reads nothing more."""
+    by_size: dict[int, list[tuple[str, Path]]] = {}
+    for doc_id in gone:
+        try:
+            stored = source_path(get_docs_dir() / doc_id)
+            by_size.setdefault(stored.stat().st_size, []).append((doc_id, stored))
+        except OSError:
+            continue
+    if not by_size:
+        return []
+    digests: dict[Path, str] = {}
+    moved: list[tuple[str, str, str]] = []
+    for rel_id in new:
+        try:
+            path = library_scan.resolve_book_path(library_path, rel_id)
+            candidates = by_size.get(path.stat().st_size)
+            if not candidates:
+                continue
+            digest = _digest(path)
+            for i, (doc_id, stored) in enumerate(candidates):
+                if stored not in digests:
+                    digests[stored] = _digest(stored)
+                if digests[stored] == digest:
+                    del candidates[i]
+                    # Named as `_import_one` names it: by the stored format.
+                    ext = stored.suffix.lstrip(".")
+                    filename = path.name if source_extension(path.name) == ext else f"{path.stem}.{ext}"
+                    moved.append((doc_id, rel_id, filename))
+                    break
+        except (OSError, library_scan.LibraryScanError):
+            continue
+    return moved
+
+
+async def _move_renamed_books(
+    db: Database, library_path: Path, book_ids: list[str], existing_ids: set[str]
+) -> set[str]:
+    """A book renamed or moved inside the library folder keeps its document
+    (#222): its reading position, bookmarks, stats and audio. Its id is its
+    path, so it used to be imported again as a new book, and the old one
+    pointed at a file that was gone. Books in the trash are left alone: the
+    trash deletes a book's file in the folder when it is emptied. Returns the
+    new ids that were taken over."""
+    present = set(book_ids)
+    cur = await db.execute(
+        "SELECT id, library_book_id FROM documents WHERE library_book_id IS NOT NULL AND deleted_at IS NULL"
+    )
+    gone = [row["id"] for row in await cur.fetchall() if row["library_book_id"] not in present]
+    new = [rel_id for rel_id in book_ids if rel_id not in existing_ids]
+    if not gone or not new:
+        return set()
+    moved = await asyncio.to_thread(_match_moved, library_path, gone, new)
+    if not moved:
+        return set()
+    async with db.transaction() as tx:
+        for doc_id, rel_id, filename in moved:
+            _log.info("library book %s was renamed or moved to %r", doc_id, rel_id)
+            await tx.execute(
+                "UPDATE documents SET library_book_id = ?, filename = ? WHERE id = ?", (rel_id, filename, doc_id)
+            )
+    return {rel_id for _doc_id, rel_id, _filename in moved}
 
 
 async def _remove_duplicate_imports(app: FastAPI, db: Database) -> int:
@@ -158,7 +241,8 @@ async def _remove_duplicate_imports(app: FastAPI, db: Database) -> int:
 
 async def sync_library(app: FastAPI) -> LibrarySyncResult:
     """Scans the configured library folder and imports every file whose
-    relative id isn't already a `documents.library_book_id` -- never
+    relative id isn't already a `documents.library_book_id` -- unless it is
+    a book that was renamed or moved (`_move_renamed_books`) -- and never
     deletes/removes anything for a file that's since vanished from the
     folder (a doc keeps its cached audio/reading position regardless).
     Raises `LibraryScanError` if the folder itself isn't configured/
@@ -192,10 +276,14 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
     ignored_cur = await db.execute("SELECT library_book_id FROM library_ignored")
     existing_ids |= {row["library_book_id"] for row in await ignored_cur.fetchall()}
 
+    moved = await _move_renamed_books(db, library_path, book_ids, existing_ids)
+
     imported = 0
     skipped = 0
     errors = 0
     for rel_id in book_ids:
+        if rel_id in moved:
+            continue
         if rel_id in existing_ids:
             skipped += 1
             continue
@@ -220,4 +308,5 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
         errors=errors,
         deduplicated=deduplicated,
         positions_updated=positions_updated,
+        moved=len(moved),
     )
