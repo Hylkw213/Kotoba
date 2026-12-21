@@ -312,6 +312,13 @@
             ],
             "title": "Last Restore"
           },
+          "library_unreadable": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Library Unreadable",
+            "type": "array"
+          },
           "state": {
             "default": "idle",
             "enum": [

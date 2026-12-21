@@ -187,6 +187,16 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
     <>
       {failure && <div className="settings-error" role="alert">{failure}</div>}
       {status.state === "done" && !failure && <p className="settings-status" role="status">The backup is done.</p>}
+      {status.state === "done" && !failure && status.kind === "backup" && status.library_unreadable.length > 0 && (
+        <div className="settings-error" role="alert">
+          {status.library_unreadable.length === 1
+            ? "One book in your library folder couldn't be read, so it isn't in the backup:"
+            : `${status.library_unreadable.length} books in your library folder couldn't be read, so they aren't in the backup:`}
+          <ul>
+            {status.library_unreadable.map((name) => <li key={name}>{name}</li>)}
+          </ul>
+        </div>
+      )}
       {status.state === "cancelled" && !failure && (
         <p className="settings-status" role="status">
           {status.kind === "restore" ? "Nothing was restored. Your library is as it was." : "The backup was cancelled."}

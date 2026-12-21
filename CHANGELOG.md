@@ -5,6 +5,16 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Backups keep which parts of a book are in which voice**: after a restore,
+  a book whose earlier parts kept their old voice is shown and played as it
+  was, instead of as one voice. (#198)
+- **A book in your library folder that Kotoba can't read no longer stops a
+  backup**: it is left out, and the backup names it when it is done. A file
+  Kotoba can't read is no longer reported as "isn't allowed to write the
+  backup there". (#199)
+- **Backups with your library folder are about half the size**: each book was
+  stored twice. Backups made before this still restore; an older Kotoba asks
+  to be updated to restore a new one. (#200)
 - **Settings changed elsewhere show up at once**: a setting saved in another
   window, from the phone or by an api client, such as the library folder, now
   shows in an open window without reloading it. (#205)

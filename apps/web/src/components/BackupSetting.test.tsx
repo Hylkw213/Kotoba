@@ -11,6 +11,7 @@ vi.mock("../api/client");
 
 const IDLE: BackupStatus = {
   kind: null, state: "idle", done_bytes: 0, total_bytes: 0, error: null, window_settings: null, last_restore: null,
+  library_unreadable: [],
 };
 const FOUND: ChosenBackup = {
   name: "kotoba-backup-2026-12-19.zip", created_at: "2026-12-19T12:00:00Z", app_version: "0.3.0", books: 7, voices: 0, audio: false,
@@ -119,6 +120,14 @@ describe("BackupSetting", () => {
     await click("Restore…");
     expect(container.textContent).toContain(FOUND.name);
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("names the library books a backup left out", async () => {
+    status({ kind: "backup", state: "done", library_unreadable: ["Asimov/Foundation.epub"] });
+    await show();
+    expect(container.textContent).toContain("The backup is done.");
+    expect(container.textContent).toContain("One book in your library folder couldn't be read");
+    expect(container.textContent).toContain("Asimov/Foundation.epub");
   });
 
   it("shows errors from the file, the job and the last start", async () => {
