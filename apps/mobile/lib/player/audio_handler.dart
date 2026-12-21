@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 
+import '../platform.dart';
 import 'audio_backend.dart';
 import 'player_controller.dart';
 import 'player_host.dart';
@@ -61,17 +62,24 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
 
   static Future<KotobaAudioHandler> init({
     Future<Uri?> Function(String docId)? coverArt,
-  }) => AudioService.init(
-    builder: () => KotobaAudioHandler(coverArt: coverArt),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'app.kotoba.companion.playback',
-      androidNotificationChannelName: 'Kotoba playback',
-      androidNotificationIcon: 'drawable/ic_stat_kotoba',
-    ),
-  );
+  }) async {
+    final h = await AudioService.init(
+      builder: () => KotobaAudioHandler(coverArt: coverArt),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'app.kotoba.companion.playback',
+        androidNotificationChannelName: 'Kotoba playback',
+        androidNotificationIcon: 'drawable/ic_stat_kotoba',
+      ),
+    );
+    await separateMediaKeys();
+    return h;
+  }
 
   @override
   void attach(PlayerController? controller) {
+    // Again here: a media button may have started the app before it had a
+    // window to ask from.
+    if (controller != null) unawaited(separateMediaKeys());
     _c?.removeListener(_sync);
     _c = controller;
     _art = _artDoc = null;

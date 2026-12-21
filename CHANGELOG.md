@@ -5,6 +5,10 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Phone: the play and pause keys of a headset, car or watch** now only play
+  and only pause. Both used to switch between playing and pausing, so a car
+  that sends "pause" as it disconnects could start the book. The play/pause
+  key and a headset's single button still switch. (#192)
 - **Change voice without redoing the book**: the parts you've already heard keep
   the voice you heard them in, and only the rest is made in the new one. The
   Voice panel shows which voice reads which stretch, where you can also give a
