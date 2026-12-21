@@ -26,3 +26,9 @@ to be filed.
 - **One queued book is prepared at a time.** Books later in the queue wait
   for it, also when they use another voice model (ADR 36).
 - **Windows has no GPU support and only Kokoro** (ADR 37).
+- **Two programs share the engine pool's state.** The api decides how many
+  engines should run, and the desktop app starts and stops them and reports
+  back (`engine_scaler.py`, `scaler.js`, `voicemodels.js`). Letting the api
+  own the processes would end the syncing, but it would then have to handle
+  crash cleanup, Windows and package installs. Not worth it yet: at the next
+  large change to engine handling, write an ADR first (#165, part 6).
