@@ -130,6 +130,10 @@ class MainActivity : AudioServiceActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "deviceName" -> result.success(deviceName())
+                    // Media keys PLAY and PAUSE do what they say (#192).
+                    "separateMediaKeys" -> result.success(
+                        com.ryanheise.audioservice.KotobaMediaKeys.install()
+                    )
                     "openAppSettings" -> {
                         startActivity(
                             Intent(

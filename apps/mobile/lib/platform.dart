@@ -15,6 +15,17 @@ Future<String> deviceName() async {
   return 'Android phone';
 }
 
+/// Has the media keys PLAY and PAUSE only play and only pause, instead of
+/// toggling (#192). Once the media session is up; false where that isn't
+/// possible (not Android, or no Activity yet).
+Future<bool> separateMediaKeys() async {
+  try {
+    return await _channel.invokeMethod<bool>('separateMediaKeys') ?? false;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Keeps the screen from turning off while [on] (Android; nothing elsewhere).
 /// Only for this app's window: leaving the app lets it sleep as usual.
 Future<void> keepScreenOn(bool on) async {

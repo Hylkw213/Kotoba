@@ -87,3 +87,9 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // MediaSessionCompat for KotobaMediaKeys.java: the same version
+    // audio_service uses (its own dependency isn't visible here).
+    compileOnly("androidx.media:media:1.7.0")
+}
