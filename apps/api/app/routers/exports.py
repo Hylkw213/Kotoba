@@ -33,7 +33,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from app.models import Job, VoiceId
+from app.models import ExportStarted, ExportTimeline, Job, VoiceId
 from app.routers.documents import _fetch_doc_row
 from app.services import audio_retention, export
 
@@ -125,8 +125,10 @@ class ExportListItem(BaseModel):
     progress_snapshot: dict[str, Any] | None = None
 
 
-@router.post("/api/docs/{doc_id}/exports", status_code=202)
-async def start_export(doc_id: str, body: ExportRequest, request: Request) -> dict:
+@router.post(
+    "/api/docs/{doc_id}/exports", status_code=202, response_model=ExportStarted, response_model_exclude_unset=True
+)
+async def start_export(doc_id: str, body: ExportRequest, request: Request) -> ExportStarted:
     db = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)
     if row["status"] != "ready":
@@ -183,7 +185,7 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> di
             and bool(ep.get("include_skippable", False)) == body.include_skippable
             and ep.get("chapter_ids") == chapter_ids
         ):
-            return {"job_id": existing["id"], "resumed_from": None, "already_running": True}
+            return ExportStarted(job_id=existing["id"], resumed_from=None, already_running=True)
 
     # Best-effort: how much of this export is already cached from a prior
     # run at the same (engine, voice, speed) -- e.g. resubmitting the same
@@ -217,7 +219,7 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> di
         chapter_ids=chapter_ids,
         chapters_label=chapters_label,
     )
-    return {"job_id": job_id, "resumed_from": resumed_from}
+    return ExportStarted(job_id=job_id, resumed_from=resumed_from)
 
 
 @router.post("/api/exports/{job_id}/cancel", status_code=202)
@@ -462,7 +464,7 @@ router.add_api_route(
 )
 
 
-@router.get("/api/exports/{job_id}/timeline")
+@router.get("/api/exports/{job_id}/timeline", response_model=ExportTimeline)
 async def export_timeline(job_id: str, request: Request) -> Response:
     """The `<export>.timeline.json` sidecar, as-is. 404 for unknown/unfinished
     jobs and for exports made before the sidecar existed."""

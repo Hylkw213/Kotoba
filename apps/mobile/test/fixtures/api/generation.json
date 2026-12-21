@@ -1,0 +1,40 @@
+{
+  "paused": true,
+  "vram_pressure": true,
+  "downloads_paused": true,
+  "active_doc_id": "active_doc_id-389",
+  "playing_doc_id": "playing_doc_id-843",
+  "items": [
+    {
+      "doc_id": "doc_id-438",
+      "title": "title-769",
+      "position": 807,
+      "state": "failed",
+      "engine_id": "engine_id-532",
+      "voice_id": "voice_id-392",
+      "total": 900,
+      "ready": 397,
+      "failed": 209,
+      "fraction": 780.25,
+      "remaining": 275,
+      "eta_s": 195.25
+    }
+  ],
+  "playing_item": {
+    "doc_id": "doc_id-438",
+    "title": "title-769",
+    "position": 807,
+    "state": "failed",
+    "engine_id": "engine_id-532",
+    "voice_id": "voice_id-392",
+    "total": 900,
+    "ready": 397,
+    "failed": 209,
+    "fraction": 780.25,
+    "remaining": 275,
+    "eta_s": 195.25
+  },
+  "rate_chunks_per_s": 529.25,
+  "remaining_total": 889,
+  "eta_s": 195.25
+}

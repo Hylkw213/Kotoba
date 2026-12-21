@@ -169,6 +169,11 @@ diagrams-check:
 generate-api-types:
     ./scripts/generate-api-types.sh
 
+# Rewrite the examples of the api's answers that the phone's tests parse
+# (apps/mobile/test/fixtures/api). An api test fails when they are out of date.
+generate-phone-fixtures:
+    cd apps/api && UPDATE_PHONE_FIXTURES=1 uv run pytest -q tests/test_phone_fixtures.py
+
 # The counterpart of `diagrams-check` for the web's API types: fails when
 # the committed generated files no longer match what the schema currently
 # produces (the same check CI's api-types job runs).
