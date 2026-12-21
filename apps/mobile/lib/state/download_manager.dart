@@ -17,6 +17,7 @@ import '../player/text_source.dart';
 import '../storage/chunk_store.dart';
 import '../storage/download.dart';
 import 'app_state.dart';
+import 'local_books.dart';
 import 'text_library.dart';
 import 'transfer_slots.dart';
 import 'chunk_downloader.dart';
@@ -141,6 +142,9 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The text of every book in the library, for the phone voice.
   late final texts = TextLibrary(baseDir: baseDir, api: _connectedApi);
+
+  /// The books this phone read by itself.
+  late final local = LocalBooks(baseDir: baseDir);
 
   DownloadApi? _connectedApi() {
     final a = app.api;
@@ -616,8 +620,9 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       downloads.any((d) => d.docId == docId) || books.containsKey(docId);
 
   /// The cover is stored next to the audio so it shows offline.
-  File coverFile(String docId) =>
-      File(p.join(baseDir.path, 'covers', '${safeName(docId)}.img'));
+  File coverFile(String docId) => LocalBooks.owns(docId)
+      ? local.coverFile(docId)
+      : File(p.join(baseDir.path, 'covers', '${safeName(docId)}.img'));
 
   Future<Uint8List?> savedCover(String docId) async {
     try {
@@ -798,6 +803,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     _phoneBooks.dispose();
     _layout.dispose();
     texts.dispose();
+    local.dispose();
     app.removeListener(_onApp);
     for (final b in books.values) {
       b.removeListener(_onBook);

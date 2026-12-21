@@ -71,6 +71,9 @@ class PlayerStore {
     }),
   );
 
+  Future<void> removePosition(String exportId) =>
+      _prefs.remove('player.pos.$exportId');
+
   /// The audio of a streamed book was replaced by another voice, in which the
   /// seconds saved mean something else: its place becomes the start of the
   /// sentence.

@@ -6,15 +6,23 @@ import '../app.dart';
 import '../logic/prepare_estimate.dart';
 import '../player/voice_sample_player.dart';
 import '../state/phone_voices.dart';
+import '../protocol/models.dart';
+import '../state/local_books.dart';
 import '../state/text_library.dart';
 import '../widgets/phone_voice_tile.dart';
 
 /// Settings > Listening > Phone voice: when Android's own voice reads, and
 /// which one for each language in the library.
 class PhoneVoiceScreen extends StatefulWidget {
-  const PhoneVoiceScreen({super.key, required this.voices, this.texts});
+  const PhoneVoiceScreen({
+    super.key,
+    required this.voices,
+    this.texts,
+    this.local,
+  });
   final PhoneVoices voices;
   final TextLibrary? texts;
+  final LocalBooks? local;
 
   @override
   State<PhoneVoiceScreen> createState() => _PhoneVoiceScreenState();
@@ -40,7 +48,10 @@ class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
   List<String> _languages(BuildContext context) {
     final seen = <String?>{};
     final books = [
-      for (final l in widget.texts?.languages ?? const <String>[])
+      for (final l in [
+        ...?widget.texts?.languages,
+        for (final d in widget.local?.docs ?? const <DocSummary>[]) ?d.language,
+      ])
         if (seen.add(primaryLanguage(l))) l,
     ];
     return books.isEmpty
@@ -75,7 +86,7 @@ class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Phone voice')),
       body: ListenableBuilder(
-        listenable: Listenable.merge([v, ?widget.texts]),
+        listenable: Listenable.merge([v, ?widget.texts, ?widget.local]),
         builder: (context, _) {
           final found = v.found;
           return ListView(
@@ -150,7 +161,7 @@ class PhoneVoiceSettingTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final texts = Deps.maybeOf(context)?.downloads.texts;
+    final downloads = Deps.maybeOf(context)?.downloads;
     return ListenableBuilder(
       listenable: voices,
       builder: (context, _) => ListTile(
@@ -160,7 +171,11 @@ class PhoneVoiceSettingTile extends StatelessWidget {
         trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
-            builder: (_) => PhoneVoiceScreen(voices: voices, texts: texts),
+            builder: (_) => PhoneVoiceScreen(
+              voices: voices,
+              texts: downloads?.texts,
+              local: downloads?.local,
+            ),
           ),
         ),
       ),

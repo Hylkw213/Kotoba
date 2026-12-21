@@ -291,6 +291,27 @@ needs nothing prepared.
 - Voices that need an internet connection send the text to a server. Kotoba
   doesn't offer those.
 
+## Reading an EPUB without the computer
+
+Open or pick an EPUB on the phone while your computer is out of reach, and the
+Library shows it under the files waiting to be sent, with **Read on this
+phone**. The phone takes out the text itself and the
+[phone voice](#phone-voice) reads it, also when that is set to **Off** for your
+other books. Chapters, read-along, pictures, bookmarks and your place in the
+book all work.
+
+- Such a book is marked **Only on this phone**. Hold it, or tap ⋮, for **Send to
+  computer** and **Remove from this phone**. Removing it also removes your place
+  and bookmarks in it.
+- The file still goes to your computer when it's in reach. That gives a second,
+  separate book in your library, with Kotoba's own voices. Your place and
+  bookmarks aren't carried over to it.
+- Notes, front matter and printed contents pages are skipped. The computer reads
+  difficult books better: it also knows a book's own styles and lets you correct
+  the text.
+- EPUBs with copy protection (DRM) can't be read. PDF, Word and other files need
+  the computer.
+
 ## Choosing a voice on the phone
 
 The top of the phone's player shows which voice is reading. Tap it to choose
@@ -488,7 +509,9 @@ or partly downloaded), under *Offline · showing books on this phone*; its
 shelves, search and Continue row look at those books only. Back in reach of
 the computer, the whole library is there again. A book still downloading plays the parts already on the phone
 and skips the ones that aren't; past the last saved part it waits for the
-computer. Saving as MP3/M4B and sending books need the computer.
+computer. Saving as MP3/M4B and sending books need the computer. An EPUB can be
+read without it: see [Reading an EPUB without the
+computer](#reading-an-epub-without-the-computer).
 
 For only a few chapters, open the book, tap ⋮ and choose **Save some
 chapters**. The chapter you are in is selected already; add the ones you want

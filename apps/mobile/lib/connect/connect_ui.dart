@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../state/local_books.dart';
 import '../app.dart';
 import '../player/logic/timeline_map.dart' show formatHms;
 import '../widgets/cover.dart';
@@ -480,6 +481,8 @@ Future<void> showDevicesSheet(BuildContext context) {
         builder: (context, _) {
           final d = connect.desktop;
           final phone = deps.player?.current;
+          final onlyHere =
+              phone != null && LocalBooks.owns(phone.download.docId);
           final desktopActive = connect.desktopActive;
           final cs = Theme.of(context).colorScheme;
           return Column(
@@ -518,6 +521,8 @@ Future<void> showDevicesSheet(BuildContext context) {
                 subtitle: Text(
                   !connect.streamUp
                       ? 'Not connected'
+                      : onlyHere
+                      ? 'This book is only on this phone'
                       : desktopActive
                       ? (d!.playing ? 'Playing' : 'Paused')
                       : 'Connected · tap to switch',
@@ -525,7 +530,7 @@ Future<void> showDevicesSheet(BuildContext context) {
                 trailing: desktopActive ? _check : null,
                 selected: desktopActive,
                 selectedColor: cs.onSurface,
-                enabled: connect.streamUp,
+                enabled: connect.streamUp && !onlyHere,
                 onTap: () async {
                   Navigator.of(sheet).pop();
                   if (!desktopActive && phone != null) {

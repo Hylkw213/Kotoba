@@ -10,6 +10,7 @@ import '../protocol/models.dart';
 import '../screens/bookmarks_section.dart';
 import '../screens/home_shell.dart' show homeTab, kDownloadsTab;
 import '../state/export_tracker.dart';
+import '../state/local_books.dart';
 import '../widgets/chapters_sheet.dart';
 import 'player_controller.dart';
 
@@ -41,6 +42,10 @@ List<BookAction> bookActionsFor(BuildContext context, PlayerController c) {
   final deps = Deps.maybeOf(context);
   if (deps == null) return const [];
   final id = c.download.docId;
+  // The rest is the computer's, and it doesn't know the phone's own books.
+  if (LocalBooks.owns(id)) {
+    return [if (deps.player?.bookmarks != null) BookAction.bookmarks];
+  }
   final dm = deps.downloads;
   final files = {
     for (final d in dm.downloads)

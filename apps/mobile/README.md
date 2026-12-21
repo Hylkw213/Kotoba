@@ -12,7 +12,8 @@ Wi-Fi. With it you can:
   read-along, lock-screen and Bluetooth controls, and the Library as last
   seen, with your position and settings synced back to the desktop;
 - listen to any book without the computer: Android's own voice reads it when
-  there is no prepared audio ([Phone voice](../../docs/user-guide.md#phone-voice)).
+  there is no prepared audio ([Phone voice](../../docs/user-guide.md#phone-voice)). An EPUB
+  opened while the computer is out of reach can be read right away.
 
 Android 10 or newer. There is no Play Store listing: you install the APK
 yourself.

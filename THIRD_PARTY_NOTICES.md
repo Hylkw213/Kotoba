@@ -99,6 +99,13 @@ Hugging Face, at a pinned revision, only when you turn it on.
 | [einops](https://github.com/arogozhnikov/einops), [platformdirs](https://github.com/tox-dev/platformdirs), [narwhals](https://github.com/narwhals-dev/narwhals) | MIT | |
 | [regex](https://github.com/mrabarnett/mrab-regex), [safetensors](https://github.com/huggingface/safetensors), [msgpack](https://github.com/msgpack/msgpack-python) | Apache-2.0 AND CNRI-Python, Apache-2.0, Apache-2.0 | |
 
+## Phone app
+
+The Flutter and Dart packages in the Android app are listed
+in `apps/mobile/pubspec.lock`, each under its own `LICENSE`. For reading
+EPUBs it uses `html` (MIT) and its `csslib` (BSD-3-Clause), and `xml` with
+`petitparser` (MIT).
+
 ## Programs from your distribution
 
 Installed by your package manager (the `.deb`, `.pacman` and AUR packages
