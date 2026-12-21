@@ -349,6 +349,8 @@ class MixedVoicesResponse(BaseModel):
     kept: list[KeptVoice]
     total_parts: int
     segments: list[VoiceSegment]
+    # Indexes of the parts still being made in another voice.
+    waiting: list[int]
     error: str | None = None
 
 

@@ -359,6 +359,8 @@ export interface MixedVoices {
   kept: { engine_id: string; voice_id: string; parts: number }[];
   total_parts: number;
   segments: VoiceSegment[];
+  /** Indexes of the parts still being made in another voice. */
+  waiting: number[];
   error?: string | null;
 }
 

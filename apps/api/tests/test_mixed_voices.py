@@ -354,3 +354,15 @@ async def test_audio_left_in_a_voices_folder_by_a_killed_app_is_not_played(book)
         mixed_voices._change_voice_sync, DOC, ("kokoro", HEART), ("kokoro", ALLOY), CHUNKS[4]["id"], None)
     await _switch(book, ALLOY, 1)
     assert _heard(ALLOY) == [f"{HEART}-0"] + [None] * (len(CHUNKS) - 1)
+
+
+async def test_parts_are_made_from_where_the_listener_is(book, made, monkeypatch):
+    await book.app.state.db.execute(
+        "UPDATE documents SET position_sentence_id=? WHERE id=?", (CHUNKS[2]["sentence_ids"][0], DOC))
+    waiting = {CHUNKS[i]["id"]: ["kokoro", NOVA] for i in (0, 1, 2, 4)}
+    assert await mixed_voices._next_to_make(book.app, DOC, waiting) == CHUNKS[2]["id"]
+    del waiting[CHUNKS[2]["id"]]
+    assert await mixed_voices._next_to_make(book.app, DOC, waiting) == CHUNKS[4]["id"]
+    del waiting[CHUNKS[4]["id"]]
+    assert await mixed_voices._next_to_make(book.app, DOC, waiting) == CHUNKS[0]["id"]
+    assert await mixed_voices._next_to_make(book.app, DOC, {"gone": ["kokoro", NOVA]}) == "gone"

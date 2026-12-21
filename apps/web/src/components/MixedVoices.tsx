@@ -5,7 +5,7 @@
 import { Fragment, useEffect, useState } from "react";
 import * as api from "../api/client";
 import type { Engine } from "../api/types";
-import { computeClock } from "../player/clock";
+import { unknownChunkEstimateS } from "../player/clock";
 import { usePlayerOptional } from "../player/PlayerContext";
 import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
@@ -14,27 +14,71 @@ import { formatClock } from "./SeekBar";
 
 const POLL_MS = 1500;
 const COLOURS = 5; // .mixed-voice-0 … -4 in settings.css
+const ROWS = 50; // shown at once: a book can have hundreds of stretches
+const THIN_BAR = 40; // more stretches than this: no gaps between them in the bar
+/** The part being heard and what the player may have fetched after it. */
+const NEAR_PARTS = 6;
 
 /** Books being watched until their parts are made (also with the panel
  * closed): then the player drops the old audio it still holds. */
-const watching = new Set<string>();
+const watching = new Map<string, Set<number>>(); // book -> the parts waited for
 
-async function watch(docId: string, onChange: (m: api.MixedVoices) => void, done: () => void): Promise<void> {
-  if (watching.has(docId)) return;
-  watching.add(docId);
+const shown = new Set<(docId: string, m: api.MixedVoices) => void>();
+
+/** `reload` drops what the player holds, which interrupts it for a moment: so
+ * only when parts it may hold were made and none of those is waiting any
+ * more, and once at the end. */
+async function watch(docId: string, first: api.MixedVoices, reload: () => void): Promise<void> {
+  const already = watching.get(docId);
+  if (already) {
+    first.waiting.forEach((i) => already.add(i)); // they can be made before the next look
+    return;
+  }
+  const waiting = new Set(first.waiting);
+  watching.set(docId, waiting);
+  const isOpen = () => useReaderStore.getState().currentDoc?.id === docId;
+  let made = false; // since the last reload
+  let madeNear = false;
   try {
-    for (;;) {
+    while (waiting.size > 0) {
       await new Promise((r) => setTimeout(r, POLL_MS));
       const mix = await api.getMixedVoices(docId);
-      onChange(mix);
-      if (!mix.segments.some((s) => s.to_make > 0)) break;
+      shown.forEach((show) => show(docId, mix));
+      const now = new Set(mix.waiting);
+      const at = playingIndex();
+      const near = (i: number) => at >= 0 && i >= at && i < at + NEAR_PARTS;
+      for (const i of waiting) {
+        if (now.has(i)) continue;
+        made = true;
+        madeNear ||= near(i);
+      }
+      waiting.clear();
+      now.forEach((i) => waiting.add(i));
+      if (madeNear && ![...now].some(near) && isOpen()) {
+        made = madeNear = false;
+        reload();
+      }
     }
   } catch {
     // The server is gone: whatever was made shows up next time.
   } finally {
     watching.delete(docId);
   }
-  if (useReaderStore.getState().currentDoc?.id === docId) done();
+  if (made && isOpen()) reload();
+}
+
+function playingIndex(): number {
+  const id = useAudioStore.getState().currentChunkId;
+  return id === null ? -1 : useReaderStore.getState().chunks.findIndex((c) => c.id === id);
+}
+
+/** Where each part starts, in seconds of listening, and last the total: what
+ * the player bar's clock says (`computeClock`), worked out once for all. */
+export function partStarts(totalWords: number, speed: number, parts: number, durations?: (number | null)[]): number[] {
+  const unknown = unknownChunkEstimateS(totalWords, parts, durations);
+  const starts = [0];
+  for (let i = 0; i < parts; i++) starts.push(starts[i] + (durations?.[i] ?? unknown) / (speed > 0 ? speed : 1));
+  return starts;
 }
 
 export function MixedVoices({
@@ -55,27 +99,25 @@ export function MixedVoices({
   const [mix, setMix] = useState<api.MixedVoices | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [rows, setRows] = useState(ROWS);
 
   useEffect(() => {
     let live = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // Again and again while parts are being made.
-    function load(): void {
-      api
-        .getMixedVoices(docId)
-        .then((m) => {
-          if (!live) return;
-          setMix(m);
-          if (!m.segments.some((s) => s.to_make > 0)) return;
-          timer = setTimeout(load, POLL_MS);
-          void watch(docId, () => {}, () => player?.reloadAudio());
-        })
-        .catch(() => {});
-    }
-    load();
+    const show = (id: string, m: api.MixedVoices) => {
+      if (id === docId) setMix(m);
+    };
+    shown.add(show);
+    api
+      .getMixedVoices(docId)
+      .then((m) => {
+        if (!live) return;
+        setMix(m);
+        void watch(docId, m, () => player?.reloadAudio());
+      })
+      .catch(() => {});
     return () => {
       live = false;
-      clearTimeout(timer);
+      shown.delete(show);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docId, voiceKey]);
@@ -89,7 +131,7 @@ export function MixedVoices({
       const next = await action();
       if (!next) return; // the book's own voice changed: loaded again above
       setMix(next);
-      if (next.segments.some((s) => s.to_make > 0)) void watch(docId, setMix, () => player?.reloadAudio());
+      if (next.waiting.length > 0) void watch(docId, next, () => player?.reloadAudio());
       else player?.reloadAudio();
     } catch {
       setFailed(true);
@@ -100,13 +142,11 @@ export function MixedVoices({
 
   const { segments } = mix;
   const isBookVoice = (s: api.VoiceSegment) => `${s.engine_id}|${s.voice_id}` === voiceKey;
-  const startOf = (index: number) =>
-    computeClock(doc?.total_words ?? 0, doc?.speed ?? 1, index, mix.total_parts, 0, durations ?? undefined);
-  const total = startOf(0).totalEstimateS;
+  const starts = partStarts(doc?.total_words ?? 0, doc?.speed ?? 1, mix.total_parts, durations ?? undefined);
   /** Up to the next stretch, so skipped parts leave no holes. */
   const span = (i: number): [number, number] => [
-    i === 0 ? 0 : startOf(segments[i].first_index).elapsedEstimateS,
-    i + 1 < segments.length ? startOf(segments[i + 1].first_index).elapsedEstimateS : total,
+    i === 0 ? 0 : starts[segments[i].first_index],
+    i + 1 < segments.length ? starts[segments[i + 1].first_index] : starts[mix.total_parts],
   ];
   const keys = [...new Set(segments.map((s) => `${s.engine_id}|${s.voice_id}`))];
   const colour = (s: api.VoiceSegment) => `mixed-voice-${keys.indexOf(`${s.engine_id}|${s.voice_id}`) % COLOURS}`;
@@ -141,14 +181,14 @@ export function MixedVoices({
             Voices in this book
             <span className="voice-timeline-count">{segments.length}</span>
           </summary>
-          <div className="voice-timeline-bar" aria-hidden="true">
+          <div className={`voice-timeline-bar${segments.length > THIN_BAR ? " is-thin" : ""}`} aria-hidden="true">
             {segments.map((s, i) => {
               const [from, to] = span(i);
               return <span key={s.first_chunk_id} className={colour(s)} style={{ flexGrow: Math.max(to - from, 0.001) }} />;
             })}
           </div>
           <ul>
-            {segments.map((s, i) => {
+            {segments.slice(0, rows).map((s, i) => {
               const [from, to] = span(i);
               // Its audio stays; only the voice itself is gone.
               const found = voiceName(s.engine_id, s.voice_id);
@@ -188,6 +228,11 @@ export function MixedVoices({
               );
             })}
           </ul>
+          {segments.length > rows && (
+            <button type="button" className="voice-picker-manage" onClick={() => setRows(rows + ROWS)}>
+              Show more ({segments.length - rows} left)
+            </button>
+          )}
         </details>
       )}
       {(failed || mix.error) && (

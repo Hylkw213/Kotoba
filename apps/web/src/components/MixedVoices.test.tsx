@@ -7,13 +7,16 @@ vi.mock("../api/client", () => apiMock);
 const player = vi.hoisted(() => ({ reloadAudio: vi.fn(), setEngineVoice: vi.fn(async () => {}) }));
 vi.mock("../player/PlayerContext", () => ({ usePlayerOptional: () => player }));
 
-import { MixedVoices } from "./MixedVoices";
+import { computeClock } from "../player/clock";
+import { useAudioStore } from "../store/audio";
+import { useReaderStore } from "../store/reader";
+import { MixedVoices, partStarts } from "./MixedVoices";
 
 const seg = (voice_id: string, first_index: number, end_index: number, to_make = 0) => ({
   engine_id: "kokoro", voice_id, first_index, end_index, to_make, parts: end_index - first_index,
   first_chunk_id: `c${first_index}`, last_chunk_id: `c${end_index - 1}`,
 });
-const mix = (...segments: ReturnType<typeof seg>[]) => ({ enabled: true, kept: [], total_parts: 10, segments });
+const mix = (...segments: ReturnType<typeof seg>[]) => ({ enabled: true, kept: [], total_parts: 10, segments, waiting: [] as number[] });
 const engines = [{
   id: "kokoro", display_name: "Kokoro", availability: "ready",
   voices: [{ id: "a", name: "Heart" }, { id: "b", name: "Nova" }],
@@ -79,5 +82,44 @@ it("offers only voices of the book's own engine", async () => {
   await render(mix(seg("b", 0, 4), seg("a", 4, 10)));
   for (const select of host.querySelectorAll("select")) {
     expect([...select.options].map((o) => o.text)).toEqual(["Heart", "Nova"]);
+  }
+});
+
+it("shows the same times as the player bar", () => {
+  const known = [3, null, 5, ...Array.from({ length: 25 }, (_, i) => 2 + i / 10), null];
+  for (const durations of [known, known.slice(0, 5), undefined]) {
+    const n = durations?.length ?? 12;
+    const starts = partStarts(900, 1.25, n, durations);
+    for (let i = 0; i < n; i++) expect(starts[i]).toBeCloseTo(computeClock(900, 1.25, i, n, 0, durations).elapsedEstimateS, 6);
+    expect(starts[n]).toBeCloseTo(computeClock(900, 1.25, 0, n, 0, durations).totalEstimateS, 6);
+  }
+});
+
+it("lists hundreds of stretches a bit at a time", async () => {
+  await render({ ...mix(...Array.from({ length: 120 }, (_, i) => seg(i % 2 ? "b" : "a", i, i + 1))), total_parts: 120 });
+  expect(host.querySelectorAll("select")).toHaveLength(50);
+  await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent!.startsWith("Show more"))!.click());
+  expect(host.querySelectorAll("select")).toHaveLength(100);
+  expect(host.querySelector(".voice-timeline-bar")!.children).toHaveLength(120);
+});
+
+it("plays new audio once the parts coming up are made, not only after the whole book", async () => {
+  vi.useFakeTimers();
+  useReaderStore.setState({ currentDoc: { id: "d", total_words: 0, speed: 1 } as never, chunks: Array.from({ length: 10 }, (_, i) => ({ id: `c${i}` })) as never });
+  useAudioStore.setState({ currentChunkId: "c2" });
+  const step = async (waiting: number[]) => {
+    apiMock.getMixedVoices.mockResolvedValue({ ...mix(seg("b", 0, 10, waiting.length)), waiting });
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    return player.reloadAudio.mock.calls.length;
+  };
+  try {
+    await render({ ...mix(seg("b", 0, 10, 4)), waiting: [3, 4, 8, 9] });
+    expect(await step([4, 8, 9])).toBe(0);
+    expect(await step([8, 9])).toBe(1);
+    expect(await step([9])).toBe(1); // too far ahead to have been fetched
+    expect(await step([])).toBe(2);
+  } finally {
+    vi.useRealTimers();
+    useReaderStore.setState({ currentDoc: null, chunks: [] });
   }
 });

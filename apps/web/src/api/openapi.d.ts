@@ -2848,6 +2848,8 @@ export interface components {
             segments: components["schemas"]["VoiceSegment"][];
             /** Total Parts */
             total_parts: number;
+            /** Waiting */
+            waiting: number[];
         };
         /** MixedVoicesUpdate */
         MixedVoicesUpdate: {

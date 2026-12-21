@@ -2435,13 +2435,21 @@
           "total_parts": {
             "title": "Total Parts",
             "type": "integer"
+          },
+          "waiting": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Waiting",
+            "type": "array"
           }
         },
         "required": [
           "enabled",
           "kept",
           "total_parts",
-          "segments"
+          "segments",
+          "waiting"
         ],
         "title": "MixedVoicesResponse",
         "type": "object"

@@ -27,12 +27,14 @@ linked in as they land: until then the old audio plays."""
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import logging
+import os
 import shutil
 import uuid
 from collections import Counter, deque
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any
 
@@ -81,7 +83,7 @@ def _state_path(doc_id: str) -> Path:
 
 
 def load_state(doc_id: str) -> dict[str, Any]:
-    """`parts` and `pending` (to be made, in that order): `{chunk id:
+    """`parts` and `pending` (still to be made): `{chunk id:
     [engine, voice]}`. `loose`: `[text hash, engine, voice]` of kept parts
     that a half-read book doesn't have yet (`remap`)."""
     return _load(_state_path(doc_id))
@@ -174,9 +176,20 @@ def _made_by(sidecar: dict[str, Any], folder_voice: Voice) -> Voice:
     return (sidecar.get("engine_id") or folder_voice[0], sidecar.get("voice_id") or folder_voice[1])
 
 
-def _put_pair(src: Path, dst: Path, chunk_id: str) -> None:
+def _derived(folder: Path) -> dict[str, list[str]]:
+    """The padded files in `folder`, per part. Listed once for a whole change
+    (nothing adds to them while `AUDIO_DELETE_LOCK` is held): once per part
+    took seconds for a long book."""
+    try:
+        return audio_store._index_derived(e.name for e in os.scandir(folder))
+    except OSError:
+        return {}
+
+
+def _put_pair(src: Path, dst: Path, chunk_id: str, derived: dict[str, list[str]]) -> None:
+    """`derived`: those of `dst`."""
     dst.mkdir(parents=True, exist_ok=True)
-    audio_store._unlink_derived(dst / f"{chunk_id}.opus")
+    audio_store._unlink_derived(dst / f"{chunk_id}.opus", derived.get(chunk_id, ()))
     for ext in ("opus", "json"):
         audio_store.link_or_copy(src / f"{chunk_id}.{ext}", dst / f"{chunk_id}.{ext}")
 
@@ -186,6 +199,7 @@ def _keep(doc_id: str, current: Voice, hashes: dict[str, Any], parts: dict[str, 
     voice whose folder has them all now; None = each in its own voice's.
     A part whose text changed since, or whose audio is gone, is left out."""
     folder, own = _folder(doc_id, current), _folder(doc_id, current, OWN_SPEED)
+    derived, derived_own = _derived(folder), _derived(own)
     out: Changes = {}
     for chunk_id, made_by in parts.items():
         voice: Voice = (made_by[0], made_by[1])
@@ -199,8 +213,8 @@ def _keep(doc_id: str, current: Voice, hashes: dict[str, Any], parts: dict[str, 
         if sidecar is None or sidecar.get("text_hash") != hashes.get(chunk_id):
             continue
         if here is not None and _made_by(here, current) == current:
-            _put_pair(folder, own, chunk_id)
-        _put_pair(src, folder, chunk_id)
+            _put_pair(folder, own, chunk_id, derived_own)
+        _put_pair(src, folder, chunk_id, derived)
         out[chunk_id] = sidecar
     return out
 
@@ -209,6 +223,7 @@ def _release(doc_id: str, voice: Voice, only: set[str] | None = None) -> Changes
     """Takes the kept parts (of `only`) out of `voice`'s folder and puts back
     its own."""
     folder, own = _folder(doc_id, voice), _folder(doc_id, voice, OWN_SPEED)
+    derived = _derived(folder)
     out: Changes = {}
     for jpath in list(folder.glob("*.json")):
         chunk_id = jpath.name[: -len(".json")]
@@ -219,9 +234,9 @@ def _release(doc_id: str, voice: Voice, only: set[str] | None = None) -> Changes
             continue
         mine = _sidecar(own, chunk_id)
         if mine is not None:
-            _put_pair(own, folder, chunk_id)
+            _put_pair(own, folder, chunk_id, derived)
         else:
-            audio_store._remove_pair_locked(folder / f"{chunk_id}.opus", jpath)
+            audio_store._remove_pair_locked(folder / f"{chunk_id}.opus", jpath, derived.get(chunk_id, ()))
         out[chunk_id] = mine
     if only is None:
         shutil.rmtree(own, ignore_errors=True)
@@ -282,8 +297,8 @@ def _set_enabled_sync(doc_id: str, current: Voice | None, enabled: bool) -> list
 async def _sync(app: FastAPI, doc_id: str, results: list[tuple[Voice, Changes]]) -> None:
     """Brings the `chunk_audio` rows and the scheduler in step."""
     for voice, changes in results:
+        await settle_rows(app.state.db, doc_id, changes, voice)
         for chunk_id in changes:
-            await settle_row(app.state.db, doc_id, chunk_id, voice)
             app.state.scheduler.forget_chunk(doc_id, chunk_id)
 
 
@@ -291,42 +306,66 @@ _row_locks: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Lock]] = {}
 
 
 async def settle_row(db: Any, doc_id: str, chunk_id: str, voice: Voice, *, unmark: bool = False) -> bool:
-    """Makes the part's row say what is on disk, whatever raced: call it
-    after changing the files, or the row. The disk is read and the row
-    written under one lock, so the last of two callers sees everything.
-    `unmark`: nobody is making it any more, so without audio a part marked
-    `synthesizing` is waiting again. Returns whether there is audio."""
+    """`settle_rows` for one part. Returns whether there is audio."""
+    return chunk_id in await settle_rows(db, doc_id, [chunk_id], voice, unmark=unmark)
+
+
+async def settle_rows(
+    db: Any, doc_id: str, chunk_ids: Collection[str], voice: Voice, *, unmark: bool = False
+) -> set[str]:
+    """Makes the parts' rows say what is on disk, whatever raced: call it
+    after changing the files, or the rows. The disk is read and the rows
+    written under one lock, so the last of two callers sees everything. One
+    commit for all: a book with hundreds of short stretches changes as many
+    parts at once. `unmark`: nobody is making them any more, so without audio
+    a part marked `synthesizing` is waiting again. Returns those with audio."""
+    if not chunk_ids:
+        return set()
     loop = asyncio.get_running_loop()
     held = _row_locks.get(doc_id)
     if held is None or held[0] is not loop:
         held = _row_locks[doc_id] = (loop, asyncio.Lock())
-    key = (doc_id, chunk_id, *voice, audio_store.BASE_SPEED)
-    async with held[1]:
-        sidecar = _sidecar(_folder(doc_id, voice), chunk_id)
+
+    def on_disk() -> dict[str, dict[str, Any]]:
         try:  # looked up now: the book can have been read again since the caller did
-            chunk = await chunk_store.chunk_by_id(doc_id, chunk_id)
+            hashes = {c["id"]: c.get("text_hash") for c in chunk_store.load_chunks_sync(doc_id)}
         except (OSError, ValueError):
-            chunk = None
-        if sidecar is None or chunk is None or sidecar.get("text_hash") != chunk.get("text_hash"):  # none, or of older text
-            await db.execute(
-                "DELETE FROM chunk_audio WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=? "
-                "AND status IN ('ready','degraded')",
-                key,
-            )
+            return {}
+        folder, out = _folder(doc_id, voice), {}
+        for chunk_id in chunk_ids:
+            sidecar = _sidecar(folder, chunk_id) if chunk_id in hashes else None
+            if sidecar is not None and sidecar.get("text_hash") == hashes[chunk_id]:  # not of older text
+                out[chunk_id] = sidecar
+        return out
+
+    async with held[1]:
+        found = await asyncio.to_thread(on_disk)
+        gone = [(doc_id, c, *voice, audio_store.BASE_SPEED) for c in chunk_ids if c not in found]
+        where = "WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=? "
+        if gone:
+            await db.executemany(f"DELETE FROM chunk_audio {where} AND status IN ('ready','degraded')", gone)
             if unmark:
-                await db.execute(
-                    "UPDATE chunk_audio SET status='pending' WHERE doc_id=? AND chunk_id=? AND engine_id=? "
-                    "AND voice_id=? AND speed=? AND status='synthesizing'",
-                    key,
-                )
-            await db.commit()
-            return False
-        await audio_store.set_status(
-            db, *key, "degraded" if sidecar.get("degraded") else "ready",
-            duration_s=sidecar.get("duration_s"), timing_source=sidecar.get("timing_source"),
-            path=str(audio_store.opus_path(*key[:1], *voice, audio_store.BASE_SPEED, chunk_id)),
-        )
-        return True
+                await db.executemany(f"UPDATE chunk_audio SET status='pending' {where} AND status='synthesizing'", gone)
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        if found:
+            await db.executemany(
+                "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, duration_s, "
+                "timing_source, attempts, error, path, updated_at) VALUES (?,?,?,?,?,?,?,?,0,NULL,?,?) "
+                "ON CONFLICT(doc_id, chunk_id, engine_id, voice_id, speed) DO UPDATE SET status = excluded.status, "
+                "error = NULL, updated_at = excluded.updated_at, path = excluded.path, "
+                "duration_s = COALESCE(excluded.duration_s, duration_s), "
+                "timing_source = COALESCE(excluded.timing_source, timing_source)",
+                [
+                    (
+                        doc_id, c, *voice, audio_store.BASE_SPEED, "degraded" if x.get("degraded") else "ready",
+                        x.get("duration_s"), x.get("timing_source"),
+                        str(audio_store.opus_path(doc_id, *voice, audio_store.BASE_SPEED, c)), now,
+                    )
+                    for c, x in found.items()
+                ],
+            )
+        await db.commit()
+        return set(found)
 
 
 async def settle_doc(db: Any, doc_id: str) -> None:
@@ -355,8 +394,11 @@ async def settle_doc(db: Any, doc_id: str) -> None:
         "AND status IN ('ready','degraded')",
         (doc_id, audio_store.BASE_SPEED),
     )
+    differ: dict[Voice, list[str]] = {}
     for chunk_id, engine_id, voice_id in files ^ {(r["chunk_id"], r["engine_id"], r["voice_id"]) for r in rows}:
-        await settle_row(db, doc_id, chunk_id, (engine_id, voice_id))
+        differ.setdefault((engine_id, voice_id), []).append(chunk_id)
+    for voice, chunk_ids in differ.items():
+        await settle_rows(db, doc_id, chunk_ids, voice)
 
 
 def has_mix(doc_id: str) -> bool:
@@ -476,6 +518,19 @@ async def _book_voice(app: FastAPI, doc_id: str) -> Voice | None:
     return (row["engine_id"], row["voice_id"]) if row and row["engine_id"] and row["voice_id"] else None
 
 
+async def _next_to_make(app: FastAPI, doc_id: str, pending: dict[str, Any]) -> str:
+    """The first waiting part from where the listener is (the saved position),
+    then those before it: a whole book can be waiting."""
+    async with app.state.db.execute("SELECT position_sentence_id FROM documents WHERE id=?", (doc_id,)) as cur:
+        row = await cur.fetchone()
+    chunks = await _chunks(doc_id)
+    at = _index_of(chunks, None, row["position_sentence_id"]) if row and row["position_sentence_id"] else 0
+    waiting = [c for c in chunks if c["id"] in pending]
+    if not waiting:
+        return next(iter(pending))  # parts the book doesn't have any more
+    return next((c for c in waiting if c["index"] >= at), waiting[0])["id"]
+
+
 async def _make(app: FastAPI, doc_id: str, chunk: dict[str, Any], voice: Voice) -> None:
     from app.services.export import _synthesize_at_native_speed
 
@@ -496,8 +551,8 @@ async def _make(app: FastAPI, doc_id: str, chunk: dict[str, Any], voice: Voice) 
 
 
 async def make_pending(app: FastAPI, doc_id: str) -> None:
-    """Makes the parts waiting for a voice, one at a time so that the part
-    being listened to never waits long. A part that can't be made keeps the
+    """Makes the parts waiting for a voice, from the listener's position on,
+    one at a time so that the part being listened to never waits long. A part that can't be made keeps the
     voice it had; after `GIVE_UP_AFTER` in a row the rest of that voice is
     left too. Stops for a book in the trash (`start_making` goes on when it
     is back)."""
@@ -509,8 +564,8 @@ async def make_pending(app: FastAPI, doc_id: str) -> None:
             return
         while app.state.engines.vram_pressure:
             await asyncio.sleep(5)
-        chunk_id, (engine_id, voice_id) = next(iter(pending.items()))
-        voice: Voice = (engine_id, voice_id)
+        chunk_id = await _next_to_make(app, doc_id, pending)
+        voice: Voice = (pending[chunk_id][0], pending[chunk_id][1])
         try:
             chunk = next((c for c in await _chunks(doc_id) if c["id"] == chunk_id), None)
             if chunk is None:
@@ -643,5 +698,6 @@ async def describe(
         last["to_make"] += c["id"] in pending
     return {
         "enabled": state["enabled"], "kept": kept, "total_parts": len(chunks),
-        "segments": segments, "error": _errors(app).get(doc_id),
+        "segments": segments, "waiting": [i for i, c in enumerate(chunks) if c["id"] in pending] if current else [],
+        "error": _errors(app).get(doc_id),
     }
