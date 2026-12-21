@@ -190,6 +190,35 @@ async def test_delete_blend_used_by_book_409_but_trashed_ignored(client):
     assert ("DELETE", "/voices/af_blend_1") in eng.calls
 
 
+@pytest.mark.parametrize("where", ["parts", "pending", "loose"])
+async def test_delete_blend_used_by_a_stretch_409_but_trashed_ignored(client, where):
+    """#216: a stretch of a book in a blend (mixed voices), made or still to
+    make, counts as a use of it too."""
+    from app.config import get_docs_dir
+
+    eng = _swap(client)
+    await _set_default(client, "af_heart")
+    state = {"parts": {}, "pending": {}, "loose": []}
+    if where == "loose":
+        state["loose"] = [["hash", ENGINE_ID, "af_blend_1"]]
+    else:
+        state[where] = {"c1": [ENGINE_ID, "af_blend_1"]}
+    for doc_id in ("d1", "d2"):
+        await _add_doc(client, doc_id, "af_heart")
+        mix = get_docs_dir() / doc_id / "audio" / "mix.json"
+        mix.parent.mkdir(parents=True, exist_ok=True)
+        mix.write_text(json.dumps(state))
+    r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/af_blend_1")
+    assert r.status_code == 409 and r.json()["detail"].startswith("This voice is used by parts of 2 books.")
+    await write(client.app.state.db, "UPDATE documents SET deleted_at = '2026-01-02' WHERE id = 'd2'")
+    r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/af_blend_1")
+    assert r.status_code == 409 and r.json()["detail"].startswith("This voice is used by part of a book.")
+    assert not eng.calls
+    await write(client.app.state.db, "UPDATE documents SET deleted_at = '2026-01-02' WHERE id = 'd1'")
+    r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/af_blend_1")
+    assert r.status_code == 204
+
+
 async def test_delete_preset_used_by_book_allowed(client):
     eng = _swap(client)
     await _set_default(client, "af_heart")

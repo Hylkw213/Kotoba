@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 
+import httpx
 import pytest
 
 from app.config import get_docs_dir
@@ -313,8 +314,29 @@ async def test_when_making_fails_the_old_audio_stays_and_it_says_so(book, made, 
     monkeypatch.setattr("app.services.export._synthesize_at_native_speed", broken)
     await mixed_voices.make_pending(book.app, DOC)
     m = (await book.get(f"/api/docs/{DOC}/mixed-voices")).json()
-    assert m["error"] == "engine down" and _heard(NOVA) == before
+    assert m["error"] == "The speech engine couldn't make them." and _heard(NOVA) == before
     assert _timeline(m)[0] == (HEART, 0, 2, 0)
+
+
+@pytest.mark.parametrize("how", ["404", "gone from the list"])
+async def test_a_deleted_voice_is_named_as_the_reason(book, made, monkeypatch, how):
+    """#216: the raw httpx text was shown ("Client error '404 Not Found' for
+    url ...")."""
+    await _three_voices(book)
+    await _range(book, 0, 1, "af_bella")
+
+    async def broken(**_):
+        req = httpx.Request("POST", "http://kotoba/synthesize")
+        raise httpx.HTTPStatusError("404", request=req, response=httpx.Response(404 if how == "404" else 500, request=req))
+
+    async def voices(_engine_id):
+        return [{"id": NOVA}, {"id": HEART}]
+
+    monkeypatch.setattr("app.services.export._synthesize_at_native_speed", broken)
+    monkeypatch.setattr(book.app.state.engines, "voices", voices)
+    await mixed_voices.make_pending(book.app, DOC)
+    m = (await book.get(f"/api/docs/{DOC}/mixed-voices")).json()
+    assert m["error"] == "The voice for these parts was deleted."
 
 
 async def test_a_part_that_changes_while_it_is_fetched_is_not_an_error(book, monkeypatch):

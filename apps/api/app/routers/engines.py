@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 
 from app.config import get_previews_dir
 from app.engine_schemas import Pace, SynthesizeResponse
-from app.services import audio_store, voice_levels
+from app.services import audio_store, mixed_voices, voice_levels
 from app.services.background import track_acquire
 from app.services.engines import (
     EngineBadResponseError,
@@ -485,6 +485,22 @@ async def delete_voice(engine_id: str, voice_id: str, request: Request) -> Respo
                 if n > 1
                 else "This voice is used by a book. Give it another voice first.",
             )
+        # A stretch of a book in this voice (#161), made or still to make:
+        # deleted, its parts fail with a 404 from the engine (#216).
+        in_mix = await asyncio.to_thread(mixed_voices.books_using, (engine_id, voice_id))
+        if in_mix:
+            marks = ",".join("?" * len(in_mix))
+            cur = await db.execute(
+                f"SELECT COUNT(*) FROM documents WHERE id IN ({marks}) AND deleted_at IS NULL", tuple(in_mix)
+            )
+            n = (await cur.fetchone())[0]
+            if n:
+                raise HTTPException(
+                    409,
+                    f"This voice is used by parts of {n} books. Give those parts another voice first."
+                    if n > 1
+                    else "This voice is used by part of a book. Give those parts another voice first.",
+                )
     await _call_engine(mgr, engine_id, "DELETE", _voice_path(voice_id))
     await asyncio.to_thread(voice_levels.forget, engine_id, voice_id)
     return Response(status_code=204)

@@ -258,7 +258,7 @@ export function MixedVoices({
         ))}
       {(failed || mix.error) && (
         <p role="alert">
-          {failed ? "That didn't work. Try again." : `Some parts couldn't be made and keep their old voice: ${mix.error}`}
+          {failed ? "That didn't work. Try again." : `Some parts couldn't be made and keep their old voice. ${mix.error}`}
         </p>
       )}
     </div>

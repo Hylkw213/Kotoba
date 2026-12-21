@@ -84,6 +84,13 @@ it("says so when a change fails", async () => {
   expect(host.querySelector('[role="alert"]')!.textContent).toContain("didn't work");
 });
 
+it("says why parts couldn't be made, as its own sentence", async () => {
+  await render({ ...mix(seg("b", 0, 4), seg("a", 4, 10)), error: "The voice for these parts was deleted." });
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(
+    "Some parts couldn't be made and keep their old voice. The voice for these parts was deleted.",
+  );
+});
+
 it("offers only voices of the book's own engine", async () => {
   await render(mix(seg("b", 0, 4), seg("a", 4, 10)));
   for (const select of host.querySelectorAll("select")) {
