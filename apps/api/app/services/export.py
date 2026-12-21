@@ -68,6 +68,7 @@ import aiosqlite
 import httpx
 
 from app.config import get_docs_dir
+from app.models import ExportTimeline, TimelineChapter, TimelineSegment
 from app.db import Database
 from app.services import audio_store, chunk_pause, chunk_store, shutdown, timings
 from app.services.engines import EngineManager
@@ -1240,7 +1241,7 @@ async def _assemble(
             # audio in the file. Spans the chunk's audio plus its trailing
             # pause, so segments are contiguous, exactly as live playback lays
             # the (padded) chunks out.
-            timeline_segments: list[dict[str, Any]] = []
+            timeline_segments: list[TimelineSegment] = []
 
             for chunk in chunks:
                 chap_id = chunk["chapter_id"]
@@ -1275,19 +1276,13 @@ async def _assemble(
                 cumulative_ms += pad_ms + duration_s * 1000.0
                 sentence_ids = chunk.get("sentence_ids") or []
                 if sentence_ids:
-                    timeline_segments.append({
-                        "chunk_id": chunk["id"],
-                        # Same id space as PUT /api/docs/{id}/position
-                        # (`position_sentence_id`, see reading_progress).
-                        "sentence_id": sentence_ids[0],
-                        # Every sentence id of the chunk, in order, so a
-                        # desktop position on ANY sentence maps to this
-                        # segment (per-sentence start offsets aren't in the
-                        # chunk sidecar, so none are emitted).
-                        "sentence_ids": list(sentence_ids),
-                        "start_ms": round(audio_start_ms),
-                        "end_ms": round(cumulative_ms),
-                    })
+                    timeline_segments.append(TimelineSegment(
+                        chunk_id=chunk["id"],
+                        sentence_id=sentence_ids[0],
+                        sentence_ids=sentence_ids,
+                        start_ms=round(audio_start_ms),
+                        end_ms=round(cumulative_ms),
+                    ))
 
                 if tracker is not None:
                     chunk_duration_s = (pad_ms / 1000.0) + duration_s
@@ -1368,17 +1363,17 @@ async def _assemble(
                 "export %s: assembled duration %.2fs vs ffprobe-reported %.2fs (diff %.2fs) for %s",
                 job_id, expected_s, probed, abs(probed - expected_s), out_path,
             )
-        timeline = {
-            "export_id": export_id,
-            "doc_id": doc_id,
-            "duration_ms": round(cumulative_ms),
-            "chapters": [
-                {"title": b["title"], "start_ms": round(b["start"]), "end_ms": round(b["end"])}
+        timeline = ExportTimeline(
+            export_id=export_id,
+            doc_id=doc_id,
+            duration_ms=round(cumulative_ms),
+            chapters=[
+                TimelineChapter(title=b["title"], start_ms=round(b["start"]), end_ms=round(b["end"]))
                 for b in chapter_bounds.values()
             ],
-            "segments": timeline_segments,
-        }
-        timeline_path_for(out_path).write_text(json.dumps(timeline), encoding="utf-8")
+            segments=timeline_segments,
+        )
+        timeline_path_for(out_path).write_text(timeline.model_dump_json(), encoding="utf-8")
     except BaseException:
         timeline_path_for(out_path).unlink(missing_ok=True)
         # `out_path` is a fresh per-run uuid name, so this never touches a

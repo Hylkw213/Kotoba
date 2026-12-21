@@ -204,6 +204,9 @@ and cancelling the app task once enough events have been seen — use it
 - `just types` — pyright, ruff and the desktop's TypeScript check; CI runs
   them in the `api`, `textpipe` and `desktop` jobs. An exception names its
   rule and says why: `# pyright: ignore[rule] -- reason`.
+- `just generate-phone-fixtures` — after a change to an api answer the phone
+  reads: rewrites `apps/mobile/test/fixtures/api/`, which the phone's
+  `api_contract_test.dart` parses. An api test fails when they are stale.
 - `just smoke` — end-to-end compose-up + health + synth check.
 
 ## Releases: picking the version
