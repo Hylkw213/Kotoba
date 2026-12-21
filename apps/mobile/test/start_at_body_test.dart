@@ -41,6 +41,8 @@ class FakeApp extends AppState {
   bool online = true;
   @override
   bool get isConnected => online;
+  @override
+  bool get isPaired => true;
   void ping() => notifyListeners();
 }
 

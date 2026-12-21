@@ -5,6 +5,15 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Phone: start without a computer**: the app no longer has to be paired first.
+  Its first screen also offers **Add a book**: choose an EPUB and Android's own
+  voice reads it. Pair whenever you like, also later, from Settings; the books
+  on the phone and your place in them stay. (#106)
+- **Phone: read an EPUB without your computer**: when the computer is out of
+  reach, an EPUB you open or pick on the phone has a **Read on this phone**
+  button in the Library. The phone takes out the text itself and reads it with
+  the phone voice, with chapters, pictures and bookmarks. The file still goes to
+  your computer later. Books with copy protection can't be read. (#106)
 - **Phone: save only some chapters**: in the player's menu, **Save some
   chapters** makes one M4B or MP3 of the chapters you pick, such as the next few
   for a train ride. Your computer only has to make those. The file has its own

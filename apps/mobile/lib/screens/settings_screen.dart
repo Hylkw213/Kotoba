@@ -18,6 +18,7 @@ import '../state/app_state.dart';
 import '../state/download_manager.dart';
 import 'pair_screen.dart';
 import 'phone_voice_screen.dart';
+import 'start_screen.dart';
 
 class _Section extends StatelessWidget {
   const _Section(this.text);
@@ -80,7 +81,11 @@ class SettingsScreen extends StatelessWidget {
         actions: const [ConnectionDot()],
       ),
       body: ListenableBuilder(
-        listenable: Listenable.merge([app, deps.downloads]),
+        listenable: Listenable.merge([
+          app,
+          deps.downloads,
+          deps.downloads.local,
+        ]),
         builder: (context, _) {
           final d = app.desktop;
           final fp = d?.fp ?? '';
@@ -95,37 +100,50 @@ class SettingsScreen extends StatelessWidget {
               const _Section('Connection'),
               _Group(
                 children: [
-                  ListTile(
-                    title: const Text('Paired computer'),
-                    subtitle: Text(d?.name ?? 'None'),
-                  ),
-                  if (versionNote(
-                        phone: appVersion,
-                        desktop: app.desktopVersion,
-                      )
-                      case final note?)
+                  if (!app.isPaired)
                     ListTile(
-                      key: const Key('version-note'),
-                      title: Text(note.title),
-                      subtitle: Text(note.text),
+                      key: const Key('pair-computer'),
+                      leading: const Icon(Icons.computer_rounded),
+                      title: const Text('Pair with your computer'),
+                      subtitle: const Text(
+                        "For Kotoba's own voices, and for PDF, Word and other "
+                        'files. The books on this phone stay.',
+                      ),
+                      onTap: () => openPairScreen(context),
+                    )
+                  else ...[
+                    ListTile(
+                      title: const Text('Paired computer'),
+                      subtitle: Text(d?.name ?? 'None'),
                     ),
-                  ListTile(
-                    title: const Text('Status'),
-                    subtitle: Text(switch (app.status) {
-                      ConnStatus.connected => 'Connected',
-                      ConnStatus.connecting => 'Connecting…',
-                      ConnStatus.searching => 'Looking for your computer…',
-                      ConnStatus.revoked => 'Removed on your computer',
-                      ConnStatus.unpaired => 'Not paired',
-                    }),
-                    trailing: app.status == ConnStatus.connected
-                        ? null
-                        : TextButton(
-                            key: const Key('reconnect'),
-                            onPressed: app.reconnect,
-                            child: const Text('Reconnect'),
-                          ),
-                  ),
+                    if (versionNote(
+                          phone: appVersion,
+                          desktop: app.desktopVersion,
+                        )
+                        case final note?)
+                      ListTile(
+                        key: const Key('version-note'),
+                        title: Text(note.title),
+                        subtitle: Text(note.text),
+                      ),
+                    ListTile(
+                      title: const Text('Status'),
+                      subtitle: Text(switch (app.status) {
+                        ConnStatus.connected => 'Connected',
+                        ConnStatus.connecting => 'Connecting…',
+                        ConnStatus.searching => 'Looking for your computer…',
+                        ConnStatus.revoked => 'Removed on your computer',
+                        ConnStatus.unpaired => 'Not paired',
+                      }),
+                      trailing: app.status == ConnStatus.connected
+                          ? null
+                          : TextButton(
+                              key: const Key('reconnect'),
+                              onPressed: app.reconnect,
+                              child: const Text('Reconnect'),
+                            ),
+                    ),
+                  ],
                 ],
               ),
               const _Section('Listening'),
@@ -154,56 +172,60 @@ class SettingsScreen extends StatelessWidget {
                     title: const Text('Saved on this phone'),
                     subtitle: Text(
                       deps.downloads.downloads.isEmpty &&
-                              deps.downloads.books.isEmpty
+                              deps.downloads.books.isEmpty &&
+                              deps.downloads.local.docs.isEmpty
                           ? 'Nothing yet'
                           : storageSummary(deps.downloads),
                     ),
                   ),
-                  ListTile(
-                    key: const Key('background-allowance'),
-                    title: const Text('Keep downloading with the screen off'),
-                    subtitle: Text(
-                      deps.downloads.backgroundAllowed
-                          ? 'Allowed'
-                          : 'Android may pause downloads when the screen is off. '
-                                'Tap to allow.',
+                  if (app.isPaired)
+                    ListTile(
+                      key: const Key('background-allowance'),
+                      title: const Text('Keep downloading with the screen off'),
+                      subtitle: Text(
+                        deps.downloads.backgroundAllowed
+                            ? 'Allowed'
+                            : 'Android may pause downloads when the screen is off. '
+                                  'Tap to allow.',
+                      ),
+                      onTap: deps.downloads.backgroundAllowed
+                          ? null
+                          : deps.downloads.requestBackgroundAllowance,
                     ),
-                    onTap: deps.downloads.backgroundAllowed
-                        ? null
-                        : deps.downloads.requestBackgroundAllowance,
-                  ),
                 ],
               ),
-              const _Section('Pairing'),
-              _Group(
-                children: [
-                  ListTile(
-                    leading: const Icon(Icons.qr_code_scanner_rounded),
-                    title: const Text('Re-pair'),
-                    subtitle: const Text(
-                      'Scan a new code, e.g. if Kotoba was reset on your computer',
-                    ),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const PairScreen(),
+              if (app.isPaired) ...[
+                const _Section('Pairing'),
+                _Group(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.qr_code_scanner_rounded),
+                      title: const Text('Re-pair'),
+                      subtitle: const Text(
+                        'Scan a new code, e.g. if Kotoba was reset on your computer',
+                      ),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const PairScreen(),
+                        ),
                       ),
                     ),
-                  ),
-                  ListTile(
-                    leading: Icon(
-                      Icons.link_off_rounded,
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                    title: Text(
-                      'Forget this computer',
-                      style: TextStyle(
+                    ListTile(
+                      leading: Icon(
+                        Icons.link_off_rounded,
                         color: Theme.of(context).colorScheme.error,
                       ),
+                      title: Text(
+                        'Forget this computer',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                      onTap: () => _forget(context, app),
                     ),
-                    onTap: () => _forget(context, app),
-                  ),
-                ],
-              ),
+                  ],
+                ),
+              ],
               if (deps.updates != null) ...[
                 const _Section('Updates'),
                 _Group(children: [UpdatesTiles(updates: deps.updates!)]),
@@ -211,28 +233,29 @@ class SettingsScreen extends StatelessWidget {
               const _Section('About'),
               _Group(
                 children: [
-                  ExpansionTile(
-                    key: const Key('advanced'),
-                    title: const Text('Advanced'),
-                    shape: const Border(),
-                    collapsedShape: const Border(),
-                    children: [
-                      ListTile(
-                        title: const Text('Computer certificate fingerprint'),
-                        subtitle: SelectableText(
-                          fp.isEmpty
-                              ? 'Not paired'
-                              : fp
-                                    .replaceAllMapped(
-                                      RegExp(r'.{2}'),
-                                      (m) => '${m[0]}:',
-                                    )
-                                    .replaceFirst(RegExp(r':$'), ''),
-                          key: const Key('fingerprint'),
+                  if (app.isPaired)
+                    ExpansionTile(
+                      key: const Key('advanced'),
+                      title: const Text('Advanced'),
+                      shape: const Border(),
+                      collapsedShape: const Border(),
+                      children: [
+                        ListTile(
+                          title: const Text('Computer certificate fingerprint'),
+                          subtitle: SelectableText(
+                            fp.isEmpty
+                                ? 'Not paired'
+                                : fp
+                                      .replaceAllMapped(
+                                        RegExp(r'.{2}'),
+                                        (m) => '${m[0]}:',
+                                      )
+                                      .replaceFirst(RegExp(r':$'), ''),
+                            key: const Key('fingerprint'),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
                   ListTile(
                     key: const Key('app-version'),
                     title: const Text('Kotoba for Android'),
@@ -370,6 +393,7 @@ class _UpdatesTilesState extends State<UpdatesTiles> {
 /// The end of a desktop setting's subtitle: whether a change made here is
 /// on the desktop yet. Changes work offline ([AppState.setAutoRewind] etc.).
 String? desktopSettingNote(AppState app, String key) {
+  if (!app.isPaired) return null;
   if (app.pendingSettings.contains(key)) {
     return 'Changed on this phone; your computer gets it when it is in reach.';
   }
@@ -565,13 +589,14 @@ class ListeningStatsTile extends StatelessWidget {
   final ListeningRepository repository;
 
   Future<void> _clear(BuildContext context) async {
+    final paired = Deps.maybeOf(context)?.app.isPaired ?? true;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Clear listening history?'),
-        content: const Text(
-          'This forgets the listening time kept on this phone. '
-          'Your computer keeps its own history.',
+        content: Text(
+          'This forgets the listening time kept on this phone.'
+          '${paired ? ' Your computer keeps its own history.' : ''}',
         ),
         actions: [
           TextButton(
@@ -625,6 +650,7 @@ String storageSummary(DownloadManager dm) {
     for (final d in dm.downloads) d.docId,
     for (final b in dm.books.values)
       if (b.isComplete) b.docId,
+    for (final d in dm.local.docs) d.id,
   };
   final going = {
     for (final id in dm.books.keys)
@@ -635,5 +661,5 @@ String storageSummary(DownloadManager dm) {
     if (done.isNotEmpty || going.isEmpty) books(done.length),
     if (going.isNotEmpty) '${going.length} downloading',
   ].join(', ');
-  return '$what · ${formatBytes(dm.totalBytes)}';
+  return '$what · ${formatBytes(dm.totalBytes + dm.local.totalBytes)}';
 }

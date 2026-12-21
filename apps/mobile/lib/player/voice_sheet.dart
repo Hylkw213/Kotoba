@@ -6,6 +6,7 @@ import '../app.dart';
 import '../phone_speaker.dart';
 import '../screens/phone_voice_screen.dart';
 import '../state/chunk_downloader.dart';
+import '../state/local_books.dart';
 import '../state/phone_voices.dart';
 import '../state/voice_choices.dart';
 import '../widgets/phone_voice_tile.dart';
@@ -69,6 +70,9 @@ class _VoiceSheetState extends State<VoiceSheet> {
   VoiceChoices get _choices => _host.voiceChoices!;
   PhoneVoices? get _voices => _host.phoneVoices;
   String get _docId => c.download.docId;
+
+  /// The phone's own book: the computer has no voices for it.
+  bool get _own => LocalBooks.owns(_docId);
   BookDownloader? get _book => deps.downloads.books[_docId];
   late final String? _language = bookLanguage(deps, c);
 
@@ -208,8 +212,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
         ..._news(),
         _head('Ready on this phone'),
         if (_savedRead) ..._ready(),
-        const SizedBox(height: 8),
-        _computer(),
+        if (!_own) ...[const SizedBox(height: 8), _computer()],
       ],
     ),
   );
@@ -333,7 +336,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
   );
 
   List<Widget> _android(PhoneVoices voices) {
-    if (voices.mode == PhoneVoiceMode.off) {
+    if (voices.mode == PhoneVoiceMode.off && !_own) {
       return [
         ListTile(
           key: const Key('voice-android-off'),

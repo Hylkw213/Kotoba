@@ -91,6 +91,25 @@ abstract interface class VoicedSource {
   String? get voice;
 }
 
+/// A book without any prepared audio, on the phone or elsewhere: only its
+/// text is there, for the phone's voice.
+class TextOnlySource implements ChunkSource {
+  const TextOnlySource(this.book);
+  final BookTextLoader book;
+
+  @override
+  Future<StreamBook> open() async => throw StreamOffline('no audio');
+  @override
+  Future<List<double?>> durations() async => throw StreamOffline('no audio');
+  @override
+  Future<BookText?> bookText() => book.load();
+  @override
+  Future<Uint8List?> chunkAudio(String chunkId) async =>
+      throw ChunkNotSaved(chunkId);
+  @override
+  Future<void> prioritize(List<String> chunkIds) async {}
+}
+
 /// [ChunkSource] over the (pooled, bearer-authenticated) [KotobaApi]. The api
 /// is looked up per call so a reconnect (new api object) is picked up.
 class ApiChunkSource implements ChunkSource, VoicedSource {

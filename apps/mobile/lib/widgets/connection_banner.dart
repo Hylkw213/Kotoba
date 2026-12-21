@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import '../screens/pair_screen.dart';
 import '../state/app_state.dart';
 
 /// Only shown when this phone was removed on the desktop (revoked): the one
@@ -32,7 +33,15 @@ class ConnectionBanner extends StatelessWidget {
                   ),
                 ),
                 TextButton(
-                  onPressed: app.forget, // back to the pairing screen
+                  onPressed: () async {
+                    final nav = Navigator.of(context);
+                    await app.forget();
+                    await nav.push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const PairScreen(),
+                      ),
+                    );
+                  },
                   child: Text('Pair', style: TextStyle(color: fg)),
                 ),
               ],

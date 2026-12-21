@@ -95,6 +95,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     store: PlayerStore(prefs),
     chunkStore: downloads.chunkStore,
     texts: downloads.texts,
+    local: downloads.local,
     phoneVoices: PhoneVoices(prefs: prefs, speaker: PlatformPhoneSpeaker())
       ..attachLifecycle(),
     findDownload: downloads.forExport,
@@ -159,7 +160,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     player.attachSession(handler);
   }
   await app.init();
-  ShareReceiver(uploads)
+  ShareReceiver(uploads, local: downloads.local)
     ..onMessage = showAppMessage
     ..start();
   updates.start();

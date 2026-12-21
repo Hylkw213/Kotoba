@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../protocol/models.dart';
+import '../state/local_books.dart';
 
 /// Cover bytes by doc id, least recently used first; at most
 /// [_coverCacheMax] bytes are kept (a big library would otherwise keep
@@ -57,7 +58,7 @@ Future<Uint8List?> loadCover(Deps deps, String docId) {
         return saved;
       }
       final api = deps.app.api;
-      if (api == null) return null;
+      if (api == null || LocalBooks.owns(docId)) return null;
       final b = await api.cover(docId);
       ok = true;
       if (b != null && deps.downloads.hasDownloadFor(docId)) {

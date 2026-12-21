@@ -7,6 +7,7 @@ import '../protocol/kotoba_api.dart';
 import '../protocol/listening_session.dart';
 import '../protocol/models.dart' show ApiException;
 import '../storage/listening_store.dart';
+import 'local_books.dart';
 
 /// The phone's listening sessions: always recorded, even offline, and sent to
 /// the desktop whenever it is connected. Shaped like `BookmarkRepository`:
@@ -39,6 +40,8 @@ class ListeningRepository extends ChangeNotifier {
 
   /// Records (or replaces: same id) a session and tries to send it.
   void record(PhoneSession s) {
+    // Counts here, but the computer doesn't know the phone's own books.
+    if (LocalBooks.owns(s.docId)) s = s.copyWith(dirty: false);
     final i = _all.indexWhere((x) => x.id == s.id);
     _all = [..._all];
     if (i < 0) {
@@ -115,7 +118,17 @@ class ListeningRepository extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// "Clear listening history" (and a reset pairing): forgets every session.
+  /// The pairing is gone: forgets the listening to the computer's books.
+  Future<void> clearComputer() async {
+    _all = [
+      for (final s in _all)
+        if (LocalBooks.owns(s.docId)) s,
+    ];
+    await store.save(_all);
+    notifyListeners();
+  }
+
+  /// "Clear listening history": forgets every session.
   Future<void> clear() async {
     _all = [];
     await store.clear();

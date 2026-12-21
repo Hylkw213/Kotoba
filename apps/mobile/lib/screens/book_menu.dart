@@ -120,6 +120,114 @@ String bookMenuState(
 /// The book menu: a sheet with the book's cover and title, then its
 /// actions. Everything here changes the book on the computer, so offline the
 /// entries are shown but can't be chosen. Returns the chosen entry.
+enum LocalBookAction { send, remove }
+
+/// The menu of a book that is only on this phone.
+Future<LocalBookAction?> showLocalBookMenu(
+  BuildContext context,
+  DocSummary doc, {
+  required bool canSend,
+}) => showModalBottomSheet<LocalBookAction>(
+  context: context,
+  showDragHandle: true,
+  isScrollControlled: true,
+  builder: (ctx) {
+    final theme = Theme.of(ctx);
+    final muted = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    ListTile entry(LocalBookAction a, IconData icon, String text) => ListTile(
+      key: Key('local-${a.name}'),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+      leading: Icon(icon),
+      title: Text(text),
+      onTap: () => Navigator.pop(ctx, a),
+    );
+    return SafeArea(
+      child: SingleChildScrollView(
+        key: const Key('local-book-menu'),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    doc.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  if (doc.author case final a?)
+                    Text(
+                      a,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: muted,
+                    ),
+                  const SizedBox(height: 4),
+                  Text(
+                    "Only on this phone, read by the phone's own voice",
+                    style: muted,
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            if (canSend)
+              entry(
+                LocalBookAction.send,
+                Icons.upload_file_rounded,
+                'Send to computer',
+              ),
+            entry(
+              LocalBookAction.remove,
+              Icons.delete_outline_rounded,
+              'Remove from this phone',
+            ),
+          ],
+        ),
+      ),
+    );
+  },
+);
+
+Future<bool> confirmRemoveLocalBook(
+  BuildContext context,
+  DocSummary doc,
+) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      key: const Key('confirm-remove-local'),
+      title: Text('Remove “${doc.title}”?'),
+      content: const Text(
+        'The book, your place in it and its bookmarks are removed from this '
+        "phone. This can't be undone.",
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('confirm-remove'),
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(c).colorScheme.error,
+            foregroundColor: Theme.of(c).colorScheme.onError,
+          ),
+          onPressed: () => Navigator.pop(c, true),
+          child: const Text('Remove'),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
 Future<BookMenuAction?> showBookMenu(
   BuildContext context,
   DocSummary doc, {

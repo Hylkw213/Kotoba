@@ -6,15 +6,23 @@ import '../app.dart';
 import '../logic/prepare_estimate.dart';
 import '../player/voice_sample_player.dart';
 import '../state/phone_voices.dart';
+import '../protocol/models.dart';
+import '../state/local_books.dart';
 import '../state/text_library.dart';
 import '../widgets/phone_voice_tile.dart';
 
 /// Settings > Listening > Phone voice: when Android's own voice reads, and
 /// which one for each language in the library.
 class PhoneVoiceScreen extends StatefulWidget {
-  const PhoneVoiceScreen({super.key, required this.voices, this.texts});
+  const PhoneVoiceScreen({
+    super.key,
+    required this.voices,
+    this.texts,
+    this.local,
+  });
   final PhoneVoices voices;
   final TextLibrary? texts;
+  final LocalBooks? local;
 
   @override
   State<PhoneVoiceScreen> createState() => _PhoneVoiceScreenState();
@@ -40,7 +48,10 @@ class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
   List<String> _languages(BuildContext context) {
     final seen = <String?>{};
     final books = [
-      for (final l in widget.texts?.languages ?? const <String>[])
+      for (final l in [
+        ...?widget.texts?.languages,
+        for (final d in widget.local?.docs ?? const <DocSummary>[]) ?d.language,
+      ])
         if (seen.add(primaryLanguage(l))) l,
     ];
     return books.isEmpty
@@ -51,6 +62,7 @@ class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
   @override
   Widget build(BuildContext context) {
     final v = widget.voices;
+    final paired = Deps.maybeOf(context)?.app.isPaired ?? true;
     final t = Theme.of(context);
     Widget note(String text, {Key? key}) => Padding(
       key: key,
@@ -75,7 +87,7 @@ class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Phone voice')),
       body: ListenableBuilder(
-        listenable: Listenable.merge([v, ?widget.texts]),
+        listenable: Listenable.merge([v, ?widget.texts, ?widget.local]),
         builder: (context, _) {
           final found = v.found;
           return ListView(
@@ -85,26 +97,30 @@ class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
                 "Android's own voice reads a book on the phone itself: "
                 'plainer, but it starts at once and needs no computer.',
               ),
-              RadioGroup<PhoneVoiceMode>(
-                groupValue: v.mode,
-                onChanged: (m) {
-                  if (m != null) unawaited(v.setMode(m));
-                },
-                child: Column(
-                  children: [
-                    for (final m in PhoneVoiceMode.values)
-                      RadioListTile<PhoneVoiceMode>(
-                        key: Key('phone-voice-mode-${m.name}'),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
+              // Without a computer there is nothing else to read with.
+              if (paired)
+                RadioGroup<PhoneVoiceMode>(
+                  groupValue: v.mode,
+                  onChanged: (m) {
+                    if (m != null) unawaited(v.setMode(m));
+                  },
+                  child: Column(
+                    children: [
+                      for (final m in PhoneVoiceMode.values)
+                        RadioListTile<PhoneVoiceMode>(
+                          key: Key('phone-voice-mode-${m.name}'),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                          ),
+                          value: m,
+                          title: Text(m.label),
                         ),
-                        value: m,
-                        title: Text(m.label),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              if (v.mode != PhoneVoiceMode.off) ...[
+              if (!paired ||
+                  v.mode != PhoneVoiceMode.off ||
+                  (widget.local?.docs.isNotEmpty ?? false)) ...[
                 if (found == null)
                   const Padding(
                     padding: EdgeInsets.all(32),
@@ -150,17 +166,25 @@ class PhoneVoiceSettingTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final texts = Deps.maybeOf(context)?.downloads.texts;
+    final downloads = Deps.maybeOf(context)?.downloads;
     return ListenableBuilder(
       listenable: voices,
       builder: (context, _) => ListTile(
         key: const Key('phone-voice-setting'),
         title: const Text('Phone voice'),
-        subtitle: Text(voices.mode.label),
+        subtitle: Text(
+          Deps.maybeOf(context)?.app.isPaired ?? true
+              ? voices.mode.label
+              : 'Voices for your books',
+        ),
         trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
-            builder: (_) => PhoneVoiceScreen(voices: voices, texts: texts),
+            builder: (_) => PhoneVoiceScreen(
+              voices: voices,
+              texts: downloads?.texts,
+              local: downloads?.local,
+            ),
           ),
         ),
       ),

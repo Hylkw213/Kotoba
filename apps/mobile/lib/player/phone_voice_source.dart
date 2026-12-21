@@ -51,6 +51,7 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
     this.innerWords,
     this.onSpoken,
     bool? choice,
+    this.only = false,
   }) : _phone = choice ?? voices.mode == PhoneVoiceMode.always,
        _chosen = choice ?? voices.mode == PhoneVoiceMode.always;
 
@@ -60,6 +61,9 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
 
   /// The book's parts, from the phone or the computer.
   final Future<List<TextChunk>> Function() texts;
+
+  /// There is no other voice for this book, whatever the settings say.
+  final bool only;
 
   /// Whether the computer is in reach.
   final bool Function() online;
@@ -97,7 +101,7 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
   /// Who read each part that was handed out: the phone voice, or not.
   final _byPhone = <String, bool>{};
 
-  bool get _may => voices.mode != PhoneVoiceMode.off;
+  bool get _may => only || voices.mode != PhoneVoiceMode.off;
 
   // ---- the book ----------------------------------------------------------
 

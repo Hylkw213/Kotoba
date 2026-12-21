@@ -8,10 +8,12 @@ import 'package:sensors_plus/sensors_plus.dart';
 import '../connect/connect_player.dart';
 import '../protocol/book_text_loader.dart';
 import '../protocol/download_api.dart';
+import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
 import '../state/app_state.dart';
 import '../state/bookmark_repository.dart';
 import '../state/listening_repository.dart';
+import '../state/local_books.dart';
 import '../storage/chunk_store.dart';
 import '../storage/download.dart';
 import '../storage/json_file.dart';
@@ -71,6 +73,7 @@ class PlayerHost extends ChangeNotifier
     this.chunkStore,
     this.phoneVoices,
     this.texts,
+    this.local,
     this.voiceChoices,
     this.beforeReopen,
     this.findDownload,
@@ -95,7 +98,7 @@ class PlayerHost extends ChangeNotifier
     app.onPairingReset = () async {
       await store.clearAllPending();
       await bookmarks?.clear();
-      await listening?.clear();
+      await listening?.clearComputer();
       await voiceChoices?.clear();
     };
   }
@@ -122,6 +125,9 @@ class PlayerHost extends ChangeNotifier
 
   /// The text of the books in the library, for the phone voice.
   final TextLibrary? texts;
+
+  /// The books this phone read by itself.
+  final LocalBooks? local;
 
   /// The computer's voices and what was asked of it (null in tests that do
   /// not need them).
@@ -278,6 +284,7 @@ class PlayerHost extends ChangeNotifier
         c = await open(d);
       } else {
         final doc =
+            local?.doc(last.id) ??
             await chunkStore?.manifest(last.id).then((m) => m?.toDoc()) ??
             await _fetchDoc(last.id) ??
             texts?.doc(last.id);
@@ -303,7 +310,8 @@ class PlayerHost extends ChangeNotifier
         return (id: last.id, docId: d.docId, title: d.docTitle);
       }
       final m = await chunkStore?.manifest(last.id);
-      final title = m?.title ?? texts?.doc(last.id)?.title;
+      final title =
+          m?.title ?? texts?.doc(last.id)?.title ?? local?.doc(last.id)?.title;
       if (title == null) return null;
       return (id: last.id, docId: last.id, title: title);
     } catch (_) {
@@ -312,7 +320,7 @@ class PlayerHost extends ChangeNotifier
   }
 
   Future<DocSummary?> _fetchDoc(String docId) async {
-    if (!app.isConnected) return null;
+    if (!app.isConnected || LocalBooks.owns(docId)) return null;
     try {
       return await app.api!.getDoc(docId);
     } catch (_) {
@@ -474,6 +482,9 @@ class PlayerHost extends ChangeNotifier
     if (have != null) return have;
     final isPreview = await _makeRoom(asPreview);
     if (!asPreview) unawaited(store.saveLastPlayed('stream', doc.id));
+    // The computer doesn't know this book: nothing is asked of it or told.
+    final own = LocalBooks.owns(doc.id) ? local : null;
+    KotobaApi? api() => own == null && app.isConnected ? app.api : null;
     // One fetch of the book's text.json serves both the chapters and the
     // read-along view's exact sentences.
     final saved = chunkStore != null && chunkStore!.hasBook(doc.id)
@@ -483,9 +494,10 @@ class PlayerHost extends ChangeNotifier
     final texts = this.texts;
     final useTexts = saved == null && texts != null && texts.has(doc.id);
     final book = BookTextLoader(
-      api: _textApi,
+      api: () => own == null ? _textApi() : null,
       docId: doc.id,
       cachePath:
+          own?.bookTextPath(doc.id) ??
           saved?.bookTextPath(doc.id) ??
           (useTexts ? texts.bookTextPath(doc.id) : null),
       savedChunks: saved == null
@@ -495,12 +507,12 @@ class PlayerHost extends ChangeNotifier
     late final PlayerController c;
     PhoneVoiceSource? voice;
     final remote = ApiChunkSource(
-      api: () => app.isConnected ? app.api : null,
+      api: api,
       doc: doc,
       onTransportError: app.noteTransportError,
       book: book,
     );
-    final local = saved == null
+    final parts = saved == null
         ? null
         : LocalFirstChunkSource(
             store: saved,
@@ -509,31 +521,33 @@ class PlayerHost extends ChangeNotifier
             book: book,
           );
     final text = ApiTextSource(
-      api: () => app.isConnected ? app.api : null,
+      api: api,
       docId: doc.id,
       doc: doc,
       words: true,
       book: book,
       cachePath:
+          own?.chunksPath(doc.id) ??
           saved?.textChunksPath(doc.id) ??
           (useTexts ? texts.chunksPath(doc.id) : null),
       preferApi: useTexts,
       localWords: (id) async {
         final v = voice;
-        return v == null ? local?.words(id) : v.words(id);
+        return v == null ? parts?.words(id) : v.words(id);
       },
     );
     final voices = phoneVoices;
     if (voices != null) {
       voice = PhoneVoiceSource(
-        inner: local ?? remote,
+        inner: own != null ? TextOnlySource(book) : parts ?? remote,
         voices: voices,
         language: doc.language ?? texts?.doc(doc.id)?.language,
         texts: text.loadChunks,
-        online: () => app.isConnected,
-        innerWords: local?.words,
+        online: () => own == null && app.isConnected,
+        innerWords: parts?.words,
         onSpoken: (id, words) => c.readAlong?.setWords(id, words),
-        choice: voices.choiceFor(doc.id),
+        choice: own != null ? true : voices.choiceFor(doc.id),
+        only: own != null,
       );
     }
     // While the book is open its saved audio isn't swapped for a new voice.
@@ -542,7 +556,7 @@ class PlayerHost extends ChangeNotifier
         _streamFactory?.call(doc) ??
         JustAudioStreamBackend(
           docId: doc.id,
-          source: voice ?? local ?? remote,
+          source: voice ?? parts ?? remote,
           player: _streamPlayer?.call(),
         );
     c = PlayerController(
@@ -558,8 +572,8 @@ class PlayerHost extends ChangeNotifier
       ),
       backend: backend,
       store: store,
-      syncer: syncer,
-      nowPlaying: nowPlaying,
+      syncer: own == null ? syncer : null,
+      nowPlaying: own == null ? nowPlaying : null,
       onStartedPlaying: () => onStartedPlaying?.call(),
       autoRewindEnabled: () => app.autoRewind,
       skipBackSeconds: () => app.skipBackS,
@@ -568,11 +582,10 @@ class PlayerHost extends ChangeNotifier
       accelerometer: _accelerometer,
       textSource: text,
       knownDoc: doc,
-      fetchDoc: () async =>
-          app.isConnected ? await app.api!.getDoc(doc.id) : null,
+      fetchDoc: () async => await api()?.getDoc(doc.id),
       beforeFirstPlay: asPreview ? () => _promote(c, 'stream', doc.id) : null,
       onClosed: release,
-      preparedVoice: () => local?.voice ?? remote.voice,
+      preparedVoice: () => parts?.voice ?? remote.voice,
     );
     _install(c, asPreview: isPreview);
     await c.init();
@@ -582,6 +595,8 @@ class PlayerHost extends ChangeNotifier
   @override
   Future<PlayerController?> openDoc(String docId) async {
     try {
+      final own = local?.doc(docId);
+      if (own != null) return await openStream(own);
       final cur = current;
       if (cur != null && cur.download.docId == docId && cur.download.isWhole) {
         return cur;

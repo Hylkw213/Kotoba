@@ -12,7 +12,9 @@ Wi-Fi. With it you can:
   read-along, lock-screen and Bluetooth controls, and the Library as last
   seen, with your position and settings synced back to the desktop;
 - listen to any book without the computer: Android's own voice reads it when
-  there is no prepared audio ([Phone voice](../../docs/user-guide.md#phone-voice)).
+  there is no prepared audio ([Phone voice](../../docs/user-guide.md#phone-voice)). An EPUB
+  opened while the computer is out of reach, or with no computer paired at
+  all, can be read right away.
 
 Android 10 or newer. There is no Play Store listing: you install the APK
 yourself.
@@ -34,6 +36,9 @@ you built yourself without the key) won't install over it: uninstall first,
 which deletes the app's downloads.
 
 ## Pair with the desktop
+
+Not needed to read EPUBs with Android's own voice: choose **Add a book** on the
+first screen, and pair later if you want.
 
 1. Open Kotoba on your computer.
 2. Go to the **Phone** panel and choose **Pair a new phone**.
