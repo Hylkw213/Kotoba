@@ -293,7 +293,13 @@ needs nothing prepared.
 
 ## Reading an EPUB without the computer
 
-Open or pick an EPUB on the phone while your computer is out of reach, and the
+**With no computer at all**, choose **Add a book** on the app's first screen, or
+open an EPUB with Kotoba. It goes straight into the Library. You can pair later
+under **Settings > Pair with your computer**: the books on the phone stay, with
+your place and bookmarks. Other files, such as PDFs, are kept and sent once you
+pair.
+
+**With a paired computer**, open or pick an EPUB while it is out of reach, and the
 Library shows it under the files waiting to be sent, with **Read on this
 phone**. The phone takes out the text itself and the
 [phone voice](#phone-voice) reads it, also when that is set to **Off** for your
@@ -490,7 +496,8 @@ To move to a new computer:
 
 ## Phone companion
 
-The Android companion app plays your library on the phone. It pairs with
+The Android companion app plays your library on the phone. It can also be used
+[on its own](#reading-an-epub-without-the-computer), for EPUBs. It pairs with
 the desktop app once by scanning a QR code and afterwards reconnects on its
 own over your local network. The desktop app lists paired phones and can
 revoke them. Traffic goes over HTTPS with a pinned self-signed certificate

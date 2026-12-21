@@ -40,6 +40,11 @@ more than its text.
   start with `phone-` (`LocalBooks.owns`) and everything that talks to the
   computer checks that: positions, bookmarks, listening time, now-playing,
   Connect.
+- **Usable without pairing.** With nothing on the phone the first screen offers
+  pairing and adding a book. With a book on it the normal app opens; there is
+  no separate mode or setting to keep. Unpaired, an added EPUB goes straight
+  into the Library instead of the queue, and can be sent from its menu after
+  pairing. Forgetting a computer drops its library, not the phone's books.
 - **Reading here doesn't replace sending.** The file stays queued, and the
   computer makes its own book of it. The two aren't linked: their sentences
   differ, so a position in one can't be trusted in the other.

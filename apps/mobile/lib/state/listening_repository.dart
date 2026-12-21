@@ -118,7 +118,17 @@ class ListeningRepository extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// "Clear listening history" (and a reset pairing): forgets every session.
+  /// The pairing is gone: forgets the listening to the computer's books.
+  Future<void> clearComputer() async {
+    _all = [
+      for (final s in _all)
+        if (LocalBooks.owns(s.docId)) s,
+    ];
+    await store.save(_all);
+    notifyListeners();
+  }
+
+  /// "Clear listening history": forgets every session.
   Future<void> clear() async {
     _all = [];
     await store.clear();

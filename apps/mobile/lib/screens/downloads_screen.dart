@@ -207,16 +207,22 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'Nothing on this phone yet',
+                      deps.app.isPaired
+                          ? 'Nothing on this phone yet'
+                          : 'No downloads',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'To listen without your computer, open a book in the '
-                      'Library, tap ⋮ and choose Download to this phone. To '
-                      'download several, press and hold a book in the '
-                      'Library.',
+                      deps.app.isPaired
+                          ? 'To listen without your computer, open a book in '
+                                'the Library, tap ⋮ and choose Download to '
+                                'this phone. To download several, press and '
+                                'hold a book in the Library.'
+                          : 'This is for audio that Kotoba makes on a paired '
+                                'computer. The books you add on this phone '
+                                'are in the Library.',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: cs.onSurfaceVariant,

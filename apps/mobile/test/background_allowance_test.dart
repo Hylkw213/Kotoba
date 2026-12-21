@@ -35,6 +35,9 @@ Future<(DownloadManager, Deps)> make(FakeAllowance fake) async {
     desktopStore: DesktopStore(prefs),
     credentialStore: MemoryCredentialStore(),
   );
+  app
+    ..desktop = const DesktopRecord(id: 'd', name: 'Study PC', fp: 'ab')
+    ..credentials = const Credentials('a', 'b');
   final dm = DownloadManager(
     prefs: prefs,
     baseDir: tmp,

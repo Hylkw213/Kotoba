@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../app.dart';
@@ -10,7 +9,8 @@ import '../protocol/friendly_error.dart';
 import '../protocol/models.dart';
 import '../state/app_state.dart';
 import '../state/local_books.dart';
-import '../state/share_receiver.dart';
+import '../state/add_books.dart';
+import 'start_screen.dart';
 import '../state/upload_manager.dart';
 import '../storage/stores.dart';
 import '../logic/history.dart';
@@ -783,25 +783,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _pick() async {
-    final uploads = Deps.of(context).uploads;
-    final messenger = ScaffoldMessenger.of(context);
-    final res = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: bookExtensions,
-    );
-    final added = <String>[], problems = <String>[];
-    for (final f in res) {
-      if (f.path == null) continue;
-      final problem = await uploads.enqueue(f.path!, name: f.name);
-      problem == null ? added.add(f.name) : problems.add(problem);
-    }
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          describeAdded(uploads, added, problems) ?? 'No book selected',
-        ),
-      ),
-    );
+    final deps = Deps.of(context);
+    final said = await pickBooks(deps.uploads, deps.downloads.local);
+    if (said != null) showAppMessage(said);
   }
 
   /// The file of the whole book; one with some chapters doesn't count.
@@ -1053,7 +1037,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ];
     }
     return [
-      if (offline) const SliverToBoxAdapter(child: OfflineStrip()),
+      if (offline && deps.app.isPaired)
+        const SliverToBoxAdapter(child: OfflineStrip()),
       SliverToBoxAdapter(
         child: _ShelfChips(
           docs: docs,
@@ -1187,8 +1172,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           if (!_searching)
             IconButton(
               key: const Key('send-book'),
-              tooltip: 'Send a book',
-              icon: const Icon(Icons.upload_file_rounded),
+              tooltip: app.isPaired ? 'Send a book' : 'Add a book',
+              icon: Icon(
+                app.isPaired ? Icons.upload_file_rounded : Icons.add_rounded,
+              ),
               onPressed: _pick,
             ),
           IconButton(
@@ -1338,7 +1325,41 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         ),
                       ),
                     ),
-                  if (unreachable)
+                  if (!app.isPaired)
+                    SliverToBoxAdapter(
+                      child: ValueListenableBuilder(
+                        valueListenable: deps.downloads.local.importing,
+                        builder: (context, now, _) =>
+                            now == null || _reading.isNotEmpty
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  0,
+                                  16,
+                                  16,
+                                ),
+                                child: ImportingBook(now),
+                              ),
+                      ),
+                    ),
+                  if (unreachable && !app.isPaired)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: ErrorState(
+                        key: const Key('library-no-books'),
+                        icon: Icons.menu_book_outlined,
+                        title: 'No books yet',
+                        message:
+                            "Add an EPUB and Android's own voice reads it. "
+                            'Other files need Kotoba on a computer.',
+                        actionLabel: 'Add a book',
+                        onAction: _pick,
+                        secondaryLabel: 'Pair with your computer',
+                        onSecondary: () => openPairScreen(context),
+                      ),
+                    )
+                  else if (unreachable)
                     SliverFillRemaining(
                       hasScrollBody: false,
                       child: ErrorState(
@@ -1625,7 +1646,9 @@ class _UploadsCard extends StatelessWidget {
                   child: Semantics(
                     header: true,
                     child: Text(
-                      'Sending to your computer',
+                      uploads.app.isPaired
+                          ? 'Sending to your computer'
+                          : 'Waiting for a computer',
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                   ),
@@ -1650,6 +1673,9 @@ class _UploadsCard extends StatelessWidget {
                   UploadStatus.queued when uploads.isHeld(i) => const Text(
                     'Waiting: Kotoba on your computer is too old for this '
                     'kind of file. Update it there, and it is sent.',
+                  ),
+                  UploadStatus.queued when !uploads.app.isPaired => const Text(
+                    'Sent once you pair with your computer',
                   ),
                   UploadStatus.queued => Text(i.error ?? 'Waiting to send'),
                   UploadStatus.uploading => LinearProgressIndicator(

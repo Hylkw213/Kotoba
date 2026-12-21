@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
 import 'screens/home_shell.dart';
-import 'screens/pair_screen.dart';
+import 'screens/start_screen.dart';
 import 'state/app_state.dart';
 import 'state/download_manager.dart';
 import 'state/export_tracker.dart';
@@ -122,11 +122,28 @@ class _Root extends StatelessWidget {
   const _Root();
   @override
   Widget build(BuildContext context) {
-    final app = Deps.of(context).app;
+    final deps = Deps.of(context);
+    final app = deps.app, downloads = deps.downloads;
     return ListenableBuilder(
-      listenable: app,
-      builder: (context, _) =>
-          app.isPaired ? const HomeShell() : const PairScreen(),
+      listenable: Listenable.merge([
+        app,
+        deps.uploads,
+        downloads.phoneBooks,
+        downloads.local,
+      ]),
+      builder: (context, _) {
+        // Without a computer the app is there for what is on the phone.
+        final start =
+            !app.isPaired &&
+            downloads.local.docs.isEmpty &&
+            deps.uploads.items.isEmpty &&
+            downloads.downloads.isEmpty &&
+            downloads.books.isEmpty;
+        return start
+            ? const StartScreen()
+            // Another computer (or none): nothing of the last one's library.
+            : HomeShell(key: ValueKey(app.desktop?.id));
+      },
     );
   }
 }

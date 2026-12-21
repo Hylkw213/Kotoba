@@ -98,7 +98,7 @@ class PlayerHost extends ChangeNotifier
     app.onPairingReset = () async {
       await store.clearAllPending();
       await bookmarks?.clear();
-      await listening?.clear();
+      await listening?.clearComputer();
       await voiceChoices?.clear();
     };
   }
