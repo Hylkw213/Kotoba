@@ -5,6 +5,7 @@ import { useAudioStore } from "./store/audio";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "./api/sse";
 import type {
   ModelsChangedEvent,
+  SettingsChangedEvent,
   CoverReadyEvent,
   DocPreviewEvent,
   Document,
@@ -249,6 +250,7 @@ export default function App() {
   }
 
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
+  const loadSettings = useReaderStore((s) => s.loadSettings);
   const ensureOpen = useReaderStore((s) => s.ensureOpen);
   const onExtractProgress = useReaderStore((s) => s.onExtractProgress);
   const onExtractDone = useReaderStore((s) => s.onExtractDone);
@@ -323,6 +325,13 @@ export default function App() {
       "engine.status": (evt: EngineStatusEvent) => applyEngineStatus(evt),
       // Voice models (ADR 0038): the payload is the whole list.
       "models.changed": (evt: ModelsChangedEvent) => useModelsStore.getState().apply(evt.models),
+      // Settings written anywhere (another window, the phone, an api client),
+      // so e.g. a library folder set elsewhere shows without a reload. Any
+      // other reason moved every document's start: refetch those too.
+      "settings.changed": (evt: SettingsChangedEvent) => {
+        void loadSettings();
+        if (evt.reason !== "settings") void loadLibrary();
+      },
       // The payload IS the full `GenerationState` (see `routers/
       // generation.py`), so this is a plain replace, same as
       // `applyEngineStatus` above -- no follow-up GET. Keeps the library cards'
@@ -362,6 +371,8 @@ export default function App() {
     onCoverReady,
     onDocPreview,
     onDocPosition,
+    loadSettings,
+    loadLibrary,
   ]);
 
   // Per-doc SSE: extraction progress for whichever document is open.

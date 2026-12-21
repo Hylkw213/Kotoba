@@ -512,3 +512,37 @@ async def test_favourite_voices_are_kept_without_checking_them(client):
     assert (await client.put("/api/settings", json={"favourite_voices": []})).json()["favourite_voices"] == []
     bad = await client.put("/api/settings", json={"favourite_voices": [{"engine_id": "kokoro", "voice_id": "../x"}]})
     assert bad.status_code == 422
+
+
+# ---- non-JSON input, NUL in a path, the change event (#202, #203, #205) ----
+
+
+@pytest.mark.parametrize("raw", ["NaN", "Infinity", "-Infinity"])
+@pytest.mark.parametrize("field", ["default_speed", "vram_reserve_mb"])
+async def test_put_settings_non_finite_number_422(client, field, raw):
+    # Python's JSON parser accepts these; the 422 used to fail encoding
+    # them back as the error's `input` and the client got a 500 (#202).
+    r = await client.put(
+        "/api/settings", content=f'{{"{field}": {raw}}}', headers={"Content-Type": "application/json"}
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["loc"] == ["body", field]
+
+
+async def test_put_settings_library_folder_path_nul_400(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+    r = await client.put("/api/settings", json={"library_folder_path": str(tmp_path) + "/\0"})
+    assert r.status_code == 400
+    assert "NUL" in r.json()["detail"]
+
+
+async def test_put_settings_publishes_changed_event(client, monkeypatch, tmp_path):
+    # Any write, not only `start_at_body`: a window shows a library folder
+    # set elsewhere without a reload (#205).
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+    sub = await client.app.state.bus.subscribe("*")
+    await client.put("/api/settings", json={"library_folder_path": str(tmp_path)})
+    seen = []
+    while not sub.queue.empty():
+        seen.append(sub.queue.get_nowait())
+    assert ("settings.changed", {"reason": "settings"}) in seen

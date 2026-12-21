@@ -5,6 +5,12 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Settings changed elsewhere show up at once**: a setting saved in another
+  window, from the phone or by an api client, such as the library folder, now
+  shows in an open window without reloading it. (#205)
+- **Api: bad settings get a clear answer**: a number that isn't finite (NaN,
+  Infinity) gets a 422 and a NUL character in the library folder path a 400
+  with a message. Both used to give a 500. (#202, #203)
 - **Phone: the play and pause keys of a headset, car or watch** now only play
   and only pause. Both used to switch between playing and pausing, so a car
   that sends "pause" as it disconnects could start the book. The play/pause
