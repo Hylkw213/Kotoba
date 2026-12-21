@@ -5,12 +5,12 @@
 # ./decisions -- both are pulled into the published workspace below.
 #
 # Keeping this in sync: this file describes structure that is enforced or
-# documented elsewhere (docker-compose.yml, apps/api/app/engines.yaml,
+# documented elsewhere (docker-compose.yml, apps/api/app/engines.yaml, apps/desktop,
 # CLAUDE.md, each module's own docstring). When one of those changes shape
 # -- a new container, a new engine, a service that starts talking to
 # something new -- update the model here in the same change.
 
-workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiobook with word-level highlighting out, on your own GPU." {
+workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiobook with word-level highlighting out, on your own computer." {
 
     !identifiers hierarchical
 
@@ -28,21 +28,23 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
     }
 
     model {
-        reader = person "Reader" "Single user, at a computer. The app assumes exactly one of them -- no auth, all ports bound to 127.0.0.1."
+        reader = person "Reader" "Single user, at a computer. The app assumes exactly one of them -- no accounts."
 
         koreader = softwareSystem "KOReader (Kindle)" "Third-party e-reader. Shares the same library folder and leaves a .sdr/metadata.<ext>.lua position sidecar beside each book it opens." {
             tags "External"
         }
 
-        huggingface = softwareSystem "Hugging Face Hub" "Source of every model weight (TTS checkpoints). Contacted at image-build and `just models` time only -- HF_HUB_OFFLINE=1 afterwards means inference makes no network call." {
+        huggingface = softwareSystem "Hugging Face Hub" "Source of every model weight (TTS checkpoints). Contacted once per voice model, to download it. Inference makes no network call." {
             tags "External"
         }
 
-        kotoba = softwareSystem "Kotoba" "Turns a PDF or EPUB into a streamed, word-highlighted audiobook using TTS models running on the local GPU." {
+        kotoba = softwareSystem "Kotoba" "Turns a PDF or EPUB into a streamed, word-highlighted audiobook using TTS models running on the local GPU or CPU." {
 
             # -- Browser tier -------------------------------------------
 
-            spa = container "Desktop Reader" "The full reader: library grid, text view with word-level highlighting, player bar, generation queue, settings. Served as static files by the API container." "React 18 + TypeScript + Vite" {
+            desktop = container "Desktop App" "Electron's main process. Starts the api and the engines as native processes when the window opens and stops them when it closes; serves kotoba://app to the window and passes /api on with the launch token (ADR 28, 30). Not used with `just up`." "Electron / Node.js (apps/desktop)"
+
+            spa = container "Desktop Reader" "The full reader: library grid, text view with word-level highlighting, player bar, generation queue, settings. Its files are served by the desktop app, or by the API with `just up`." "React 18 + TypeScript + Vite" {
                 tags "Browser"
 
                 apiClient = component "API Client" "Typed fetch wrapper over the REST surface; raises ApiError on non-2xx so callers share one failure shape." "TypeScript"
@@ -75,6 +77,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
                 group "Orchestration" {
                     scheduler = component "Synthesis Scheduler" "One asyncio task per engine-pool INSTANCE, pulling from a queue DERIVED every tick from documents + chunk_audio + the on-disk cache -- never persisted, so nothing is lost or corrupted on restart. Tiers: priority requests, forward-fill from the reading position, exports, then queued books by queue_position." "Python / asyncio"
                     engineManager = component "Engine Manager" "The API's client to the engine contract, plus GPU arbitration under one lock: polls health/info/voices every 10s, unloads other non-coresident engines before a load, retries transient synthesis failures, unloads idle engines, and runs the VRAM governor (admission control + LRU pressure shedding)." "Python / httpx"
+                    engineScaler = component "Engine Scaler" "Decides how many processes the engine of the book being prepared should have, from free VRAM, what held before and other programs on the card, or the number the user set (ADR 36). Only decides: the desktop app starts and stops them." "Python / asyncio"
                     vramReader = component "VRAM Reader" "Reads whole-card VRAM from host sysfs (/sys/class/drm/card*/device/mem_info_vram_*) -- so the governor sees the compositor and any game on the card, not just this app's engines. Returns None and disables the governor where that sysfs isn't readable." "Python"
                     generationQueue = component "Generation Queue" "The one owner of documents.queue_position, maintaining the invariant background_synthesis=1 <=> queue_position IS NOT NULL. Replaced an implicit, racy most-recently-touched order." "Python"
                     eventBus = component "Event Bus" "In-process pub/sub fanned out to per-subscriber asyncio queues on a doc:<id> or global topic; the only path from a background task to a connected browser." "Python / asyncio"
@@ -106,7 +109,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
                 }
             }
 
-            kokoroPool = container "Kokoro Engine Pool" "Independent Kokoro-82M containers -- POOL-capable because one process's own prepare/synth locks cap real concurrency at ~2 in-flight chunks no matter how many requests are fired at it (ADR 11), though the current deployment runs exactly one. Small (<1GB VRAM), coresident, native word timings -- the default engine." "Python 3.12 / FastAPI / PyTorch (ROCm)" {
+            kokoroPool = container "Kokoro Engine Pool" "Kokoro-82M, the default engine, always on. One process, or on a GPU as many as the scaler asks for, all on the same book (ADR 36): one process alone leaves most of the GPU idle. Native word timings." "Python 3.12 / FastAPI / PyTorch (ROCm) or ONNX Runtime (CPU)" {
                 tags "Engine"
 
                 contractServer = component "Contract Server" "The ONE implementation of /health /info /voices /load /unload /synthesize, shared by every engine. Owns load/unload lifecycle, the idle-unload watchdog, and concurrency: two locks, deliberately -- one for the CPU phase (G2P), one for the GPU phase -- so request B phonemizes while A holds the accelerator." "Python / FastAPI (engines/common/server.py)"
@@ -114,7 +117,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
                 guard = component "Hallucination Guard" "Rejects a synthesis attempt whose duration falls outside 1/60..1/6 s per character, or whose aligned words cover under 85% of the text, and retries with a fresh seed; returns the best attempt marked degraded rather than blocking the pipeline." "Python"
             }
 
-            voiceModels = container "Optional Voice Model Engines" "Kitten TTS 2 (engines/kitten), Zonos 3 (engines/zonos) and VoxCPM2 (engines/voxcpm, GPU only): off until the user turns them on (ADR 38). Same contract server and guard as Kokoro; no native timings, so the shared word aligner (engines/common/align.py, faster-whisper base on the CPU) times each take and flags takes cut short." "Python 3.12 / FastAPI / PyTorch or ONNX Runtime" {
+            voiceModels = container "Optional Voice Model Engines" "Kitten TTS 2 (engines/kitten), Zonos 3 (engines/zonos) and VoxCPM2 (engines/voxcpm, GPU only): off until the user turns them on (ADR 38). Each is its own process, or a pool like Kokoro's while its book is prepared. Same contract server and guard as Kokoro; no native timings, so the shared word aligner (engines/common/align.py, faster-whisper base on the CPU) times each take and flags takes cut short." "Python 3.12 / FastAPI / PyTorch or ONNX Runtime" {
                 tags "Engine"
             }
 
@@ -122,11 +125,11 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
                 tags "Database"
             }
 
-            docstore = container "Document & Audio Store" "Per document: the source file, text.json, chunks.json, extracted images, the cover, the audio cache keyed by (engine, voice, speed) with a word-timing sidecar per chunk, and finished exports." "Filesystem (bind mount)" {
+            docstore = container "Document & Audio Store" "Per document: the source file, text.json, chunks.json, extracted images, the cover, the audio cache keyed by (engine, voice, speed) with a word-timing sidecar per chunk, and finished exports." "Filesystem" {
                 tags "Filesystem"
             }
 
-            models = container "Model Cache" "The shared Hugging Face cache every engine mounts." "Filesystem (bind mount)" {
+            models = container "Model Cache" "The Hugging Face cache every engine reads its weights from." "Filesystem" {
                 tags "Filesystem"
             }
 
@@ -137,21 +140,27 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
             # and abandoned -- has a longer shelf life than the diagrams.
             !adrs decisions
 
-            library = container "Library Folder" "A plain folder of PDFs and EPUBs on the host, anywhere under the user's home. Auto-imported on a recursive walk -- the books stay the user's files, in their own layout." "Filesystem (bind mount)" {
+            library = container "Library Folder" "A plain folder of PDFs and EPUBs on the host, anywhere under the user's home. Auto-imported on a recursive walk -- the books stay the user's files, in their own layout." "Filesystem" {
                 tags "Filesystem"
             }
         }
 
         # -- Relationships: people and external systems -----------------
 
-        reader -> kotoba.spa "Uploads books, reads and listens" "HTTPS (localhost / tailnet)"
+        reader -> kotoba.desktop "Opens and closes the app"
+        reader -> kotoba.spa "Uploads books, reads and listens"
         reader -> koreader "Reads the same books on a Kindle"
         koreader -> kotoba.library "Leaves .sdr position sidecars beside each book" "Filesystem"
-        kotoba.kokoroPool -> huggingface "Downloads weights at build / prefetch time only" "HTTPS"
+        kotoba.kokoroPool -> huggingface "Downloads its pinned weights once" "HTTPS"
 
         # -- Relationships: container level ------------------------------
 
-        kotoba.spa -> kotoba.api "Reads documents, streams chunk audio, subscribes to progress" "REST + SSE over HTTPS"
+        kotoba.spa -> kotoba.api "Reads documents, streams chunk audio, subscribes to progress" "REST + SSE"
+
+        kotoba.desktop -> kotoba.spa "Serves the window's files" "kotoba:// scheme"
+        kotoba.desktop -> kotoba.api "Starts and stops it; passes the window's /api requests on" "HTTP over a unix socket (Windows: loopback port)"
+        kotoba.desktop -> kotoba.kokoroPool "Starts and stops as many processes as the api asks for" "Child processes"
+        kotoba.desktop -> kotoba.voiceModels "Starts the models that are on; stops them" "Child processes"
 
         kotoba.api -> kotoba.db "Reads and writes document, chunk-audio, job and settings rows" "SQL (aiosqlite)"
         kotoba.api -> kotoba.docstore "Writes extraction output, cached audio and exports" "Filesystem"
@@ -207,7 +216,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
         kotoba.api.audioRouter -> kotoba.api.timings "Returns source-text-relative word timings"
 
         kotoba.api.enginesRouter -> kotoba.api.engineManager "Reads merged status; loads and unloads"
-        kotoba.api.settingsRouter -> kotoba.api.engineManager "Applies gpu_mode and the VRAM reserve immediately"
+        kotoba.api.settingsRouter -> kotoba.api.engineManager "Applies the VRAM reserve immediately"
         kotoba.api.settingsRouter -> kotoba.api.dbLayer "Persists app-level defaults"
         kotoba.api.generationRouter -> kotoba.api.generationQueue "Reads and mutates the queue"
         kotoba.api.libraryRouter -> kotoba.api.librarySync "Runs a sync; toggles Generate-all"
@@ -224,6 +233,13 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
         kotoba.api.engineManager -> kotoba.api.config "Resolves each engine to a replica pool"
         kotoba.api.engineManager -> kotoba.api.eventBus "Publishes engine.status when the merged view changes"
         kotoba.api.engineManager -> kotoba.kokoroPool "GET /health /info /voices, POST /load /unload /synthesize" "HTTP/JSON"
+        kotoba.api.engineManager -> kotoba.voiceModels "The same contract" "HTTP/JSON"
+
+        kotoba.api.engineScaler -> kotoba.api.vramReader "Reads free VRAM before growing or shrinking"
+        kotoba.api.engineScaler -> kotoba.api.scheduler "Asks which book is being prepared, and how fast"
+        kotoba.api.engineScaler -> kotoba.api.dbLayer "Reads the engines-per-book setting"
+        kotoba.api.engineScaler -> kotoba.api.eventBus "Publishes the wanted pool size"
+        kotoba.api.enginesRouter -> kotoba.api.engineScaler "Tells the desktop app how many processes to run"
 
         kotoba.api.extraction -> kotoba.api.textpipe "Runs the pipeline in a worker process"
         kotoba.api.extraction -> kotoba.docstore "Writes text.json, chunks.json, images, cover, extract.log" "Filesystem"
@@ -270,18 +286,39 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
         kotoba.api.eventsRouter -> kotoba.spa "Streams chunk.ready, job progress and engine.status" "SSE"
         kotoba.api.textpipe -> kotoba.docstore "Reads an uploaded source file" "Filesystem"
 
-        # -- Deployment: development -------------------------------------
+        # -- Deployment: the desktop app ---------------------------------
         #
-        # The only deployment environment modelled here. Kotoba itself runs
-        # on one machine now -- the Electron desktop app or `just up` on a
-        # dev box -- so there is no separate "production" environment to
-        # model; arch-server appears only as the build/test machine.
+        # What users run (ADR 28, 37). Linux and Windows differ in how the
+        # processes reach each other and in what they run on; the prose
+        # (docs/07-deployment.md) has the table.
+
+        desktopEnv = deploymentEnvironment "Desktop" {
+            deploymentNode "The user's computer" "Linux (GPU or CPU) or Windows (CPU). No Docker." "Linux / Windows" {
+                deploymentNode "Kotoba window" "Everything below starts and stops with it." "Electron" {
+                    containerInstance kotoba.desktop
+                    containerInstance kotoba.spa
+                }
+                deploymentNode "Python runtime" "Built by the bundled uv on first run, from pinned lock files." "Python 3.12, native processes" {
+                    containerInstance kotoba.api
+                    containerInstance kotoba.kokoroPool
+                    containerInstance kotoba.voiceModels
+                }
+                deploymentNode "User's folders" "~/.local/share/kotoba, or %LOCALAPPDATA%\\Kotoba; and the library folder the user chose." "Filesystem" {
+                    containerInstance kotoba.db
+                    containerInstance kotoba.docstore
+                    containerInstance kotoba.models
+                    containerInstance kotoba.library
+                }
+            }
+        }
+
+        # -- Deployment: development -------------------------------------
 
         development = deploymentEnvironment "Development" {
             devLaptop = deploymentNode "Laptop" "Edits and runs everything: tests (one file at a time while iterating), the stack via `just up`, and the desktop app. No GPU, so engines run on CPU." "Linux, no GPU" {
                 tree = infrastructureNode "Working tree" "~/aldea/Kotoba -- edited and run here." "git"
             }
-            devServer = deploymentNode "arch-server" "Optional: a full test run on the GPU via `just remote <recipe>`, and where releases are built and published: the desktop app packages and the AUR package kotoba-audiobooks-bin (ADR 27). No images since ADR 28." "Arch Linux / ROCm" {
+            devServer = deploymentNode "arch-server" "Optional: a test run on the GPU via `just remote <recipe>`, and where releases are built and published: the desktop app packages and the AUR package kotoba-audiobooks-bin (ADR 27). No images since ADR 28." "Arch Linux / ROCm" {
                 devCheckout = deploymentNode "Dev checkout" "~/aldea/Kotoba-dev -- the working tree, uncommitted edits included, mirrored here by `just remote <recipe>`." "rsync + just" {
                     devApi = deploymentNode "api (dev)" "The dev checkout's api container." "Container" {
                         containerInstance kotoba.api
@@ -301,7 +338,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
             autolayout lr
         }
 
-        container kotoba "Containers" "The browser tier, the orchestrator, four engine containers, and the four filesystem/database stores." {
+        container kotoba "Containers" "The browser tier, the orchestrator, the engines, and the four filesystem/database stores." {
             include *
             autolayout lr
         }
@@ -312,7 +349,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
         }
 
         component kotoba.api "ApiSynthesisPath" "The API narrowed to the synthesis path: what decides that a chunk needs audio, which replica gets the work, and who is told when it lands." {
-            include kotoba.api.audioRouter kotoba.api.eventsRouter kotoba.api.scheduler kotoba.api.engineManager kotoba.api.vramReader kotoba.api.generationQueue kotoba.api.eventBus kotoba.api.audioStore kotoba.api.timings kotoba.api.dbLayer kotoba.api.config kotoba.spa kotoba.kokoroPool kotoba.db kotoba.docstore
+            include kotoba.api.audioRouter kotoba.api.eventsRouter kotoba.api.scheduler kotoba.api.engineManager kotoba.api.engineScaler kotoba.api.vramReader kotoba.api.generationQueue kotoba.api.eventBus kotoba.api.audioStore kotoba.api.timings kotoba.api.dbLayer kotoba.api.config kotoba.spa kotoba.kokoroPool kotoba.voiceModels kotoba.db kotoba.docstore
             autolayout lr
         }
 
@@ -326,7 +363,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
             autolayout lr
         }
 
-        component kotoba.kokoroPool "EngineComponents" "Inside an engine container. Everything except the backend is shared by every engine." {
+        component kotoba.kokoroPool "EngineComponents" "Inside an engine process. Everything except the backend is shared by every engine." {
             include *
             autolayout lr
         }
@@ -343,7 +380,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
         dynamic kotoba "Playback" "Press play: audio is synthesized just ahead of the playhead and streamed as it lands. Nothing is synthesized merely because a book exists." {
             reader -> kotoba.spa "Presses play"
             kotoba.spa -> kotoba.api "Marks the document playing; requests priority synthesis at the playhead"
-            kotoba.api -> kotoba.kokoroPool "Acquires the reserved replica, then POST /synthesize"
+            kotoba.api -> kotoba.kokoroPool "POST /synthesize to the engine's first process, which playback comes first on"
             kotoba.kokoroPool -> kotoba.models "Loads weights (cold start only)"
             kotoba.api -> kotoba.docstore "Writes the .opus and its word-timing sidecar"
             kotoba.api -> kotoba.spa "chunk.ready"
@@ -351,11 +388,11 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
             autolayout lr
         }
 
-        dynamic kotoba "BackgroundGeneration" "Generating whole books without anyone reading -- the other half of the pool, and the only other way the GPU is ever used." {
+        dynamic kotoba "BackgroundGeneration" "Generating whole books without anyone reading -- the only other way the engines are ever used. One book at a time, every process on it." {
             reader -> kotoba.spa "Queues books with Generate / Generate all"
             kotoba.spa -> kotoba.api "POST /api/generation/queue"
             kotoba.api -> kotoba.db "Assigns each book a queue_position"
-            kotoba.api -> kotoba.kokoroPool "Each background replica claims ONE queued book and drains only that book to 100%"
+            kotoba.api -> kotoba.kokoroPool "Every process of the pool works on the first queued book, each on other chunks"
             kotoba.api -> kotoba.docstore "Caches every chunk, including the skipped ones"
             kotoba.api -> kotoba.spa "Live per-book coverage"
             autolayout lr
@@ -373,6 +410,11 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
             kotoba.api.scheduler -> kotoba.api.eventBus "Publishes chunk.ready"
             kotoba.api.eventBus -> kotoba.api.eventsRouter "Fans out to every matching subscriber queue"
             kotoba.api.eventsRouter -> kotoba.spa "chunk.ready"
+            autolayout lr
+        }
+
+        deployment kotoba "Desktop" "DesktopDeployment" "What users run: one window that starts and stops everything else." {
+            include *
             autolayout lr
         }
 

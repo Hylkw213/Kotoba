@@ -7,8 +7,8 @@
 Extraction runs `textpipe` in a spawned worker process, so a slow PDF never
 blocks the event loop; progress crosses back to the loop over an explicit
 queue-and-drain-thread bridge (ADR 13). The pipeline itself is pure,
-CPU-only Python with golden tests, which is why it is the one part of the
-system that can be developed on the laptop.
+CPU-only Python with golden tests, so it can be worked on without running
+anything else.
 
 ### Playback
 
@@ -31,10 +31,11 @@ all need no recovery path.
 
 ![](embed:BackgroundGeneration)
 
-The other consumer of the engine pool (ADR 11), which shares an instance
-with playback rather than getting a dedicated replica in the current
-single-Kokoro-container deployment: a queued book claims the instance
-between priority and forward-fill work and drains to completion, in the
-order the user set (ADR 18). The pool-aware code still supports a replica
-per queued book if the deployment ever runs more than one Kokoro
-container again.
+The other use of the engine pool. Queued books are prepared **one at a
+time**, in the order the user set (ADR 18), and every engine process works on
+that book: they take different chunks of it, never the same one (ADR 36).
+That holds across voice models too: only the engine of the book being
+prepared is offered queued books.
+
+The book that is playing is separate. The first process of its engine makes
+its audio, ahead of any queued work, and the others leave it alone.

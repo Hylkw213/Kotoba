@@ -1,28 +1,43 @@
 ## Deployment and operations
 
-Kotoba ships as an Electron desktop app (ADR 25, amended by ADR 28): one
-machine, no Docker. `apps/desktop` builds a Python runtime with the
-bundled `uv` on first run (CPU or ROCm flavor depending on whether
-`/dev/kfd` is present) and starts the api and the Kokoro engine as native
-processes when the window opens, stopping them when it closes — no
-background process, no tray icon, nothing started at login. Data lives per
-user, outside any repo checkout, at `~/.local/share/kotoba/data` and
-`~/.local/share/kotoba/models`. The repo route (`just up`, the Docker
-Compose stack, building images locally) still works for development and
-for engines beyond Kokoro.
+Kotoba ships as an Electron desktop app for Linux and Windows (ADR 25, 28
+and 37): one machine, no Docker.
+
+![](embed:DesktopDeployment)
+
+On first run the app builds a Python runtime with the bundled `uv`. It starts
+the api and the engines as native processes when the window opens and stops
+them when it closes: no background process, no tray icon, nothing started at
+login.
+
+| | Linux | Windows |
+|---|---|---|
+| Runs on | GPU (ROCm) if `/dev/kfd` is there, otherwise CPU | CPU |
+| Voice models | all four (VoxCPM2 needs the GPU) | Kokoro |
+| Api and engines listen on | unix sockets | loopback ports, with the launch token |
+| ffmpeg, espeak-ng, tesseract | from the distro | in the installer |
+| Data | `~/.local/share/kotoba` | `%LOCALAPPDATA%\Kotoba` |
+| Packages | AppImage, deb, pacman, tar.gz, AUR (ADR 27) | per-user installer, not signed yet |
+
+The repo route (`just up`, Docker Compose, images built locally) is for
+development. It starts Kokoro; the other engines are in the `voice-models`
+profile.
+
+### Development
 
 ![](embed:DevelopmentDeployment)
 
-Everything runs on the laptop, in short segments (the full api suite
-takes 10+ minutes on CPU). `arch-server` (GPU) is used on purpose, via
-`just remote <recipe>`, for the full suite and for building the desktop
-app packages (ADR 21 is superseded).
-Package builds use `scripts/release-app.sh`. Since ADR 28 there are no release images: the
-app builds its Python runtime natively on first run.
+Everything runs on the laptop, in short segments while iterating. The full
+`just test` takes under a minute there. `arch-server` (GPU) is used on
+purpose: `just remote <recipe>` for a run on the GPU, and to build the Linux
+packages (`scripts/release-app.sh`). The Windows installer is built on Linux
+too (`scripts/build-windows-app.sh`). There are no release images (ADR 28).
 
 ### Tests
 
-- `just test` — textpipe, API and web suites (slow on the laptop; run segments).
+- `just test` — textpipe, API and web suites.
+- `just types` — type checks and lint for the Python code and the desktop app.
+- `just chaos` — the same parts under faults, races and broken files.
 - `just contract [url]` — the engine HTTP contract, against any engine.
 - `just smoke` — compose up, upload, extract, synthesize, `ffprobe` the
   result, clean up.

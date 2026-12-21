@@ -40,10 +40,9 @@ types:
     cd apps/api && uv run ruff check ../..
     cd apps/desktop && npm run types
 
-# Runs whichever of these test suites currently exist (packages/textpipe
-# lands in M1; apps/api tests grow milestone by milestone).
-# The whole thing is slow (10+ min on the laptop); while iterating, run
-# just the file or test you touched instead (see CLAUDE.md "Running things").
+# The textpipe, api and web suites: under a minute on the laptop. While
+# iterating, run just the file or test you touched instead (see CLAUDE.md
+# "Running things").
 test:
     #!/usr/bin/env bash
     set -euo pipefail
