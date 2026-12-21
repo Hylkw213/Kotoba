@@ -5,6 +5,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **A voice that part of a book uses can't be deleted**: a blend or other voice
+  of your own given to a stretch of a book (“Give these parts another
+  voice”) could be deleted, and the book then showed a raw error. Deleting
+  it is now refused until those parts get another voice, and a part that
+  can't be made says why in plain words. (#216)
 - **The voice picker says "GPU" or "CPU"**: an engine on an AMD graphics card
   was shown as running on "cuda". (#218)
 - **Api: blend weights that aren't sane numbers are refused**: weights so large

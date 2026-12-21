@@ -43,10 +43,12 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import FastAPI
 
 from app.config import get_docs_dir
 from app.services import audio_store, chunk_store
+from app.services.engines import EngineUnreachableError
 
 _log = logging.getLogger(__name__)
 
@@ -411,6 +413,23 @@ def has_mix(doc_id: str) -> bool:
     return _state_path(doc_id).exists()
 
 
+def books_using(voice: Voice) -> set[str]:
+    """The books whose `mix.json` names `voice`: for kept parts, parts still
+    to be made, or kept parts the book doesn't have yet. Deleting that voice
+    would leave them with parts nothing can make again (#216)."""
+    wanted = list(voice)
+    found = set()
+    for path in get_docs_dir().glob("*/audio/mix.json"):
+        state = _load(path)
+        if (
+            wanted in state["parts"].values()
+            or wanted in state["pending"].values()
+            or any(list(entry[1:3]) == wanted for entry in state["loose"])
+        ):
+            found.add(path.parent.parent.name)
+    return found
+
+
 async def _chunks(doc_id: str) -> list[dict[str, Any]]:
     try:
         return await chunk_store.load_chunks(doc_id)
@@ -551,6 +570,23 @@ async def _make(app: FastAPI, doc_id: str, chunk: dict[str, Any], voice: Voice) 
         )
 
 
+async def _why(app: FastAPI, exc: Exception, voice: Voice) -> str:
+    """Why parts couldn't be made, as a sentence a listener can act on: the
+    exception's own text is an httpx or engine message (#216). The log has
+    the exception."""
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
+        return "The voice for these parts was deleted."
+    try:
+        known = {v.get("id") for v in await app.state.engines.voices(voice[0])}
+    except Exception:  # noqa: BLE001 -- an engine that is down says nothing here
+        known = set()
+    if known and voice[1] not in known:
+        return "The voice for these parts was deleted."
+    if isinstance(exc, (EngineUnreachableError, httpx.TransportError)):
+        return "The speech engine isn't running."
+    return "The speech engine couldn't make them."
+
+
 async def make_pending(app: FastAPI, doc_id: str) -> None:
     """Makes the parts waiting for a voice, from the listener's position on,
     one at a time so that the part being listened to never waits long. A part
@@ -598,7 +634,7 @@ async def make_pending(app: FastAPI, doc_id: str) -> None:
                 await asyncio.sleep(TRY_AGAIN_AFTER_S[n])
                 continue
             failed_in_a_row += 1
-            _errors(app)[doc_id] = str(exc) or type(exc).__name__
+            _errors(app)[doc_id] = await _why(app, exc, voice)
             everything = failed_in_a_row >= GIVE_UP_AFTER
             await asyncio.to_thread(_give_up_sync, doc_id, voice, None if everything else chunk_id)
             if everything:
