@@ -1,0 +1,77 @@
+{
+  "title": "title-769",
+  "page_count": 942,
+  "chapters": [
+    {
+      "id": "id-926",
+      "index": 207,
+      "title": "title-769",
+      "level": 361,
+      "start_page": 932,
+      "block_ids": [
+        "block_ids-596"
+      ],
+      "language": "language-915"
+    }
+  ],
+  "blocks": [
+    {
+      "id": "id-926",
+      "chapter_id": "chapter_id-446",
+      "kind": "image",
+      "page": 474,
+      "skippable": true,
+      "text": "abcdef",
+      "char_start": 912,
+      "char_end": 202,
+      "sentences": [
+        {
+          "id": "id-926",
+          "block_id": "block_id-682",
+          "char_start": 912,
+          "char_end": 202
+        }
+      ],
+      "emphasis": [
+        {
+          "start": 1,
+          "end": 3,
+          "style": "italic"
+        },
+        {
+          "start": 4,
+          "end": 6,
+          "style": "bold"
+        }
+      ],
+      "image_path": "images/ab12.png",
+      "alt": "alt-653",
+      "width": 917,
+      "height": 101
+    },
+    {
+      "id": "footnote",
+      "chapter_id": "chapter_id-446",
+      "kind": "footnote",
+      "page": 474,
+      "skippable": true,
+      "text": "text-129",
+      "char_start": 912,
+      "char_end": 202,
+      "sentences": [
+        {
+          "id": "id-926",
+          "block_id": "block_id-682",
+          "char_start": 912,
+          "char_end": 202
+        }
+      ],
+      "emphasis": [],
+      "image_path": "image_path-11",
+      "alt": "alt-653",
+      "width": 917,
+      "height": 101
+    }
+  ],
+  "language": "language-915"
+}

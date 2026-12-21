@@ -1,0 +1,14 @@
+{
+  "chunk_id": "c1",
+  "duration_s": 2.5,
+  "words": [
+    {
+      "char_start": 912,
+      "char_end": 202,
+      "s": 729.25,
+      "e": 724.25,
+      "w": "w-396"
+    }
+  ],
+  "playback_duration_s": 2.75
+}

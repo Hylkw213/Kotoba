@@ -367,7 +367,7 @@ class EngineInfo {
       for (final v in (j['voices'] as List?) ?? const [])
         // A voice the user mixed but hasn't installed can't read a book.
         if (v is Map<String, dynamic> &&
-            !(v['blend'] == true && v['installed'] == false))
+            !(v['blend'] != null && v['installed'] == false))
           EngineVoice.fromJson(v),
     ],
   );
