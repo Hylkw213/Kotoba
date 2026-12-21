@@ -798,6 +798,23 @@ export function Library({
                   </span>
                   Edit details
                 </button>
+                {doc.source_url && (
+                  <button
+                    type="button"
+                    className="library-item-menu-item"
+                    data-action="open-original"
+                    title={doc.source_url}
+                    onClick={() => {
+                      setOpenMenuDocId(null);
+                      window.open(doc.source_url!, "_blank", "noreferrer");
+                    }}
+                  >
+                    <span className="library-item-menu-item-icon" aria-hidden="true">
+                      <IconMoveUp />
+                    </span>
+                    Open original page
+                  </button>
+                )}
                 <button
                   type="button"
                   className="library-item-menu-item"

@@ -321,6 +321,7 @@ describe("App library page nav (All books / Uploads / Queue)", () => {
     expect(Array.from(nav().querySelectorAll("button")).map((b) => b.textContent)).toEqual([
       "All books",
       "Uploads",
+      "Feeds",
       "Queue",
       "Storage",
       "Settings",
@@ -581,7 +582,7 @@ describe("App reader-mode sidebar (compact nav, no emoji glyphs)", () => {
       root.render(<App />);
     });
     const items = Array.from(nav().querySelectorAll<HTMLButtonElement>(".nav-item"));
-    expect(items.map((b) => b.textContent)).toEqual(["All books", "Uploads", "Queue", "Storage", "Settings", "Trash"]);
+    expect(items.map((b) => b.textContent)).toEqual(["All books", "Uploads", "Feeds", "Queue", "Storage", "Settings", "Trash"]);
     expect(items.every((b) => b.querySelector("svg"))).toBe(true);
     expect(items.some((b) => b.hasAttribute("aria-current"))).toBe(false);
   });

@@ -92,6 +92,8 @@ class Document(BaseModel):
     # plain upload. The frontend uses this to split the sidebar's
     # "Documents" (NULL) and "Library" (non-NULL) tabs (see App.tsx).
     library_book_id: str | None = None
+    # The web page a document was made from (`POST /api/articles`).
+    source_url: str | None = None
     # True = the scheduler synthesizes the whole document in the background
     # (a library card's "Generate" / the Library tab's "Generate all").
     # False (default) = audio is only synthesized while the document is
@@ -588,3 +590,28 @@ class Stats(BaseModel):
     finished: list[StatsFinished]  # finished within the range
     finished_this_year: int  # calendar year of `to_date`
     streak_days: int  # consecutive days up to today with listening
+
+
+class ArticleCreate(BaseModel):
+    url: str
+
+
+class Feed(BaseModel):
+    id: str
+    url: str
+    title: str
+    site_url: str | None = None
+    added_at: str
+    refreshed_at: str | None = None
+    item_count: int = 0
+
+
+class FeedItem(BaseModel):
+    id: str
+    url: str | None = None
+    title: str
+    author: str | None = None
+    published_at: str | None = None
+    summary: str = ""
+    # The document made from this item, if there is one outside the Trash.
+    document_id: str | None = None

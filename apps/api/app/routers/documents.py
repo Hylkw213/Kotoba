@@ -143,7 +143,8 @@ _DOC_COLS = (
     "d.*, (SELECT COUNT(*) FROM bookmarks b WHERE b.document_id = d.id "
     "AND b.deleted_at IS NULL) AS bookmark_count, "
     "(SELECT group_concat(ci.collection_id) FROM collection_items ci WHERE ci.document_id = d.id) "
-    "AS collection_ids_csv"
+    "AS collection_ids_csv, "
+    "(SELECT w.url FROM web_articles w WHERE w.document_id = d.id) AS source_url"
 )
 
 
@@ -194,6 +195,7 @@ def _row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document
         prepared_at=row["prepared_at"],
         bookmark_count=row["bookmark_count"] if "bookmark_count" in row.keys() else 0,
         collection_ids=_split_ids(row["collection_ids_csv"] if "collection_ids_csv" in row.keys() else None),
+        source_url=row["source_url"] if "source_url" in row.keys() else None,
         extract_stage=row["extract_stage"],
         extract_pct=row["extract_pct"],
         **details,

@@ -308,6 +308,15 @@ export function IconNavUploads({ className }: IconProps): React.ReactElement {
   );
 }
 
+/** A dot with two waves (Feeds). */
+export function IconNavFeeds({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M3 8a5 5 0 0 1 5 5M3 3.5A9.5 9.5 0 0 1 12.5 13M3.6 12.4h.01" />
+    </Svg16>
+  );
+}
+
 /** Three lines with a play mark at the top (Queue). */
 export function IconNavQueue({ className }: IconProps): React.ReactElement {
   return (

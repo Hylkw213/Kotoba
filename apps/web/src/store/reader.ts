@@ -154,6 +154,8 @@ export interface ReaderState {
   /** Fetches the Trash tab's list (see `Trash.tsx`). */
   loadTrash: () => Promise<void>;
   uploadAndTrack: (file: File) => Promise<Document>;
+  /** Puts a document the api just made (or already had) in the library. */
+  trackDocument: (doc: Document) => void;
   openDocument: (id: string) => Promise<void>;
   /** Open `id` unless it's already loaded or loading. Re-runs the open when
    * the previous attempt errored or has been loading longer than the timeout. */
@@ -376,6 +378,9 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     set((s) => ({ documents: [doc, ...s.documents] }));
     return doc;
   },
+
+  trackDocument: (doc: Document) =>
+    set((s) => ({ documents: [doc, ...s.documents.filter((d) => d.id !== doc.id)] })),
 
   openDocument: async (id: string) => {
     discardIfEphemeral(id);

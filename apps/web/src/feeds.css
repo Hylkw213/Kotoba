@@ -1,0 +1,130 @@
+.add-link {
+  margin: 0 0 28px;
+}
+
+.add-link-row {
+  display: flex;
+  gap: 8px;
+}
+
+.add-link-row input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.add-link-row button,
+.feeds-toolbar button,
+.feeds-toolbar select,
+.feeds-item-actions button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.add-link-row button:hover:not(:disabled),
+.feeds-toolbar button:hover:not(:disabled),
+.feeds-item-actions button:hover:not(:disabled) {
+  background: var(--bg-raised);
+}
+
+.add-link-row button:disabled,
+.feeds-toolbar button:disabled,
+.feeds-item-actions button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.add-link-error {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--danger);
+}
+
+.feeds-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.feeds-toolbar select {
+  max-width: 320px;
+  text-overflow: ellipsis;
+}
+
+.feeds-toolbar .feeds-danger {
+  color: var(--danger);
+}
+
+.feeds-note {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.feeds-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feeds-item {
+  display: flex;
+  gap: 24px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.feeds-item-text {
+  min-width: 0;
+  max-width: 68ch;
+  overflow-wrap: anywhere;
+}
+
+.feeds-item h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.feeds-item-meta,
+.feeds-item-summary {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.feeds-item-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.feeds-item-actions a {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+@media (max-width: 800px) {
+  .feeds-item {
+    flex-direction: column;
+    gap: 12px;
+  }
+}

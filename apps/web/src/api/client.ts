@@ -18,6 +18,8 @@ import type {
   DocumentText,
   ChunksResponse,
   Engine,
+  Feed,
+  FeedItem,
   EngineVoice,
   BlendComponent,
   DesignTake,
@@ -105,6 +107,35 @@ export async function uploadDocument(file: File): Promise<Document> {
   const form = new FormData();
   form.append("file", file);
   return request<Document>("/api/docs", { method: "POST", body: form });
+}
+
+/** A document made from a web page; the existing one if it was added before. */
+export function createArticle(url: string): Promise<Document> {
+  return request<Document>("/api/articles", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ url }) });
+}
+
+export function listFeeds(): Promise<Feed[]> {
+  return request<Feed[]>("/api/feeds");
+}
+
+export function addFeed(url: string): Promise<Feed> {
+  return request<Feed>("/api/feeds", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ url }) });
+}
+
+export function refreshFeed(id: string): Promise<Feed> {
+  return request<Feed>(`/api/feeds/${id}/refresh`, { method: "POST" });
+}
+
+export async function deleteFeed(id: string): Promise<void> {
+  await request<void>(`/api/feeds/${id}`, { method: "DELETE" });
+}
+
+export function listFeedItems(id: string): Promise<FeedItem[]> {
+  return request<FeedItem[]>(`/api/feeds/${id}/items`);
+}
+
+export function createDocumentFromFeedItem(feedId: string, itemId: string): Promise<Document> {
+  return request<Document>(`/api/feeds/${feedId}/items/${itemId}/document`, { method: "POST" });
 }
 
 export function listDocuments(): Promise<Document[]> {

@@ -81,6 +81,44 @@ CREATE INDEX IF NOT EXISTS idx_collection_items_doc ON collection_items (documen
 """
 
 
+# Web articles and feeds (#140, proof of concept). Not in schema.sql and no
+# SCHEMA_VERSION bump, on purpose: the version stays what `main` has, so a
+# library opened with this branch still opens in every other build, which
+# ignores these tables. A real version of the feature gets a normal migration.
+_WEB_DDL = """
+CREATE TABLE IF NOT EXISTS web_articles (
+    document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    url TEXT NOT NULL,
+    url_key TEXT NOT NULL,
+    requested_key TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_web_articles_key ON web_articles (url_key);
+CREATE INDEX IF NOT EXISTS idx_web_articles_requested ON web_articles (requested_key);
+CREATE TABLE IF NOT EXISTS feeds (
+    id TEXT PRIMARY KEY,
+    url TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    site_url TEXT,
+    added_at TEXT NOT NULL,
+    refreshed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS feed_items (
+    feed_id TEXT NOT NULL REFERENCES feeds(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    url TEXT,
+    url_key TEXT,
+    title TEXT NOT NULL,
+    author TEXT,
+    published_at TEXT,
+    summary TEXT NOT NULL DEFAULT '',
+    content_html TEXT,
+    first_seen_at TEXT NOT NULL,
+    PRIMARY KEY (feed_id, id)
+);
+"""
+
+
 async def open_db(db_path: Path) -> aiosqlite.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = await aiosqlite.connect(db_path)
@@ -89,6 +127,8 @@ async def open_db(db_path: Path) -> aiosqlite.Connection:
         await conn.execute("PRAGMA journal_mode=WAL")
         await conn.execute("PRAGMA foreign_keys=ON")
         await _migrate(conn)
+        await conn.executescript(_WEB_DDL)
+        await conn.commit()
     except BaseException:
         # Its worker thread would otherwise keep the process (and the file) open.
         await conn.close()

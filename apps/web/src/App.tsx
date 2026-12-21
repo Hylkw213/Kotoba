@@ -19,6 +19,9 @@ import type {
 import { BannerContext, BannerSlot } from "./components/bannerSlot";
 import { StatusBanner } from "./components/StatusBanner";
 import { Upload } from "./components/Upload";
+import { AddLinkForm } from "./components/AddLinkForm";
+import { FeedsTab } from "./components/FeedsTab";
+import { createArticle } from "./api/client";
 import { Library } from "./components/Library";
 import { LibraryTab } from "./components/LibraryTab";
 import { QueueTab } from "./components/QueueTab";
@@ -33,6 +36,7 @@ import {
   IconNavTrash,
   IconNavDisk,
   IconNavUploads,
+  IconNavFeeds,
   IconSidebar,
 } from "./components/icons";
 import { SearchField } from "./components/SearchField";
@@ -57,6 +61,7 @@ import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/si
 import "./settings.css";
 import "./bookmarks.css";
 import "./generation.css";
+import "./feeds.css";
 
 const PARTIAL_TEXT_POLL_MS = 10_000;
 
@@ -416,12 +421,30 @@ export default function App() {
             </PageHeader>
             <div className="library-panel">
               <Upload onUploaded={(docId) => navigateToDoc(docId)} />
+              <AddLinkForm
+                label="Link to an article"
+                placeholder="Or paste the link of a web article"
+                button="Add article"
+                busyText="Getting it…"
+                onAdd={async (url) => {
+                  const doc = await createArticle(url);
+                  useReaderStore.getState().trackDocument(doc);
+                  navigateToDoc(doc.id);
+                }}
+              />
               <Library
                 currentDocId={hashDocId}
                 onSelect={(docId) => navigateToDoc(docId)}
                 filter={uploadsFilter}
               />
             </div>
+          </>
+        );
+      case "feeds":
+        return (
+          <>
+            <PageHeader title="Feeds" />
+            <FeedsTab onSelect={(docId) => navigateToDoc(docId)} />
           </>
         );
       case "library":
@@ -469,6 +492,7 @@ export default function App() {
   const tabs: { tab: SidebarTab; label: string; icon: ReactNode }[] = [
     { tab: "library", label: "All books", icon: <IconNavBooks /> },
     { tab: "documents", label: "Uploads", icon: <IconNavUploads /> },
+    { tab: "feeds", label: "Feeds", icon: <IconNavFeeds /> },
     { tab: "queue", label: "Queue", icon: <IconNavQueue /> },
     { tab: "disk", label: "Storage", icon: <IconNavDisk /> },
   ];
@@ -483,7 +507,7 @@ export default function App() {
   const goToTabRef = useRef(goToTab);
   goToTabRef.current = goToTab;
   useEffect(() => {
-    const known: SidebarTab[] = ["documents", "library", "queue", "disk", "trash"];
+    const known: SidebarTab[] = ["documents", "library", "feeds", "queue", "disk", "trash"];
     const onGoto = (e: Event) => {
       const detail = (e as CustomEvent).detail as string;
       // "downloads" is the old name of the queue tab.
