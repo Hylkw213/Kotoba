@@ -78,8 +78,11 @@ in `tests/e2e` against a running stack.
   `scripts/lock-desktop-runtime.sh` and commit the result in
   `apps/desktop/runtime/`. `scripts/lock-desktop-runtime.sh --check` fails if
   they are stale (it needs network).
-- **CHANGELOG.md is kept by hand.** Add a short entry under the "Unreleased"
-  section for any user-visible change, newest first.
+- **CHANGELOG.md is kept by hand, through `changelog.d/`.** For any
+  user-visible change, add a file `changelog.d/<issue>-<a few words>.md` with
+  the entry as it should read in `CHANGELOG.md` (see `changelog.d/README.md`).
+  Don't edit `CHANGELOG.md` itself: every PR adding to the top of the same
+  section conflicted with every other one. A release moves the files in.
 - **ADRs.** Architectural changes get a numbered decision record in
   `docs/architecture/decisions/`, following the existing format (Status,
   Context, Decision, Consequences). Read ADRs 29, 30 and 32 before touching
@@ -125,8 +128,9 @@ Merging to `main` is not a release. Every build of `main` goes to the
 [Latest build](https://github.com/Hylkw213/Kotoba/releases/tag/latest-build)
 pre-release; a version is cut when there's something worth shipping:
 
-1. Write the user-facing changes under `## Unreleased` in `CHANGELOG.md`
-   (that section becomes the release notes).
+1. Check the release notes with `scripts/release.sh --notes Unreleased`: the
+   entries in `changelog.d/` plus any under `## Unreleased` in `CHANGELOG.md`.
+   They become the new version's section and its GitHub release notes.
 2. Run `scripts/release.sh patch|minor|major` (or an exact `X.Y.Z`) on an
    up-to-date, clean `main`. It sets the version everywhere, opens a
    "Release X.Y.Z" pull request, merges it once CI passes and tags it.
