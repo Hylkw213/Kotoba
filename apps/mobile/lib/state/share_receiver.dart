@@ -67,6 +67,7 @@ class ShareReceiver with WidgetsBindingObserver {
   Future<void> _handle(List files) async {
     final added = <BookFile>[];
     final problems = <String>[];
+    final metas = <String>[]; // MainActivity's note of a file's type
     for (final f in files) {
       final m = Map<String, dynamic>.from(f as Map);
       final path = m['path'] as String?;
@@ -81,6 +82,7 @@ class ShareReceiver with WidgetsBindingObserver {
         continue;
       }
       added.add((path: path, name: name, mime: m['mime'] as String?));
+      if (m['meta'] case final String meta) metas.add(meta);
     }
     final text = await addBooks(
       uploads,
@@ -89,9 +91,10 @@ class ShareReceiver with WidgetsBindingObserver {
       opened: true,
       problems: problems,
     );
-    for (final f in added) {
+    // The received copies (the app has its own now), and their types.
+    for (final path in [...added.map((f) => f.path), ...metas]) {
       try {
-        await File(f.path).delete(); // received copy; the app has its own now
+        await File(path).delete();
       } catch (_) {}
     }
     if (text != null) onMessage?.call(text);
