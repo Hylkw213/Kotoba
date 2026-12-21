@@ -83,3 +83,12 @@ async def test_the_engine_is_not_asked_for_voices_inside_a_transaction(client, m
         r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
     assert (await _poll_status(client, r.json()["id"]))["status"] == "ready"
     assert asked and not any(asked)
+
+
+async def test_two_reextracts_at_once_start_one(client):
+    doc_id, _ = await _upload_and_configure(client)
+    answers = await asyncio.gather(*(client.post(f"/api/docs/{doc_id}/reextract") for _ in range(3)))
+    assert sorted(r.status_code for r in answers) == [202, 409, 409]
+    started = next(r for r in answers if r.status_code == 202)
+    assert started.json()["status"] == "extracting"
+    assert (await _poll_status(client, doc_id, timeout=60.0))["status"] == "ready"

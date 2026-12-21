@@ -412,6 +412,8 @@ async def create_document_from_source(
                 defaults["ephemeral"],
             ),
         )
+        # Read here: once the task has started it may be further along.
+        row = await _fetch_doc_row(tx, doc_id)
 
     track_background_task(
         app,
@@ -427,7 +429,6 @@ async def create_document_from_source(
         ),
     )
 
-    row = await _fetch_doc_row(db, doc_id)
     return _row_to_document(row, await _start_at_body(db))
 
 
@@ -566,7 +567,11 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
     # immediately after this one reliably sees 409, and this response's own
     # body already reflects the new status.
     async with db.transaction() as tx:
+        if (await _fetch_doc_row(tx, doc_id))["status"] == "extracting":
+            raise HTTPException(409, f"document {doc_id!r} is already extracting")
         await tx.execute("UPDATE documents SET status = 'extracting' WHERE id = ?", (doc_id,))
+        # Read here: after the task has started it may be `ready` again.
+        extracting = await _fetch_doc_row(tx, doc_id)
 
     track_background(
         request,
@@ -581,8 +586,7 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
         ),
     )
 
-    row = await _fetch_doc_row(db, doc_id)
-    return _row_to_document(row, await _start_at_body(db))
+    return _row_to_document(extracting, await _start_at_body(db))
 
 
 @router.get("", response_model=list[Document])
