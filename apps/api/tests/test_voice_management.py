@@ -150,6 +150,17 @@ async def test_create_blend(client):
     assert "af_blend_2" in ids
 
 
+@pytest.mark.parametrize("weight", ["NaN", "Infinity", "-Infinity"])
+@pytest.mark.parametrize("path", ["/voices/blends", "/voices/blends/try"])
+async def test_blend_weight_not_finite_422(client, path, weight):
+    eng = _swap(client)
+    # json= can't send NaN (httpx writes strict JSON), so send the text as is.
+    body = '{"name": "Mix", "components": [{"voice": "af_heart", "weight": %s}, {"voice": "af_bella", "weight": 1}]}' % weight
+    r = await client.post(f"/api/engines/{ENGINE_ID}{path}", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == 422
+    assert not any(c[1].startswith("/voices/blends") for c in eng.calls)
+
+
 async def test_create_blend_empty_name_rejected(client):
     _swap(client)
     r = await client.post(f"/api/engines/{ENGINE_ID}/voices/blends", json={"name": "", "components": []})
