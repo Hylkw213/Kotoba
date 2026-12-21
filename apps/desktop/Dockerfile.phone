@@ -1,0 +1,16 @@
+# Proof of concept (issue #166): the phone service of an always-on server.
+# Only apps/desktop/src/phone and what it needs; no Electron. Build context
+# is the repo root (compose.server.yml).
+# Pinned like CI's desktop job: Node 26.15 resets the phone's sockets
+# (test/phone-server.test.js fails on it).
+FROM node:26.14.0-slim
+
+WORKDIR /app/apps/desktop
+COPY apps/desktop/package.json apps/desktop/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+COPY apps/desktop/src ./src
+COPY apps/desktop/scripts/phone-server.js ./scripts/
+COPY apps/web/public/voice-samples /app/apps/web/public/voice-samples
+
+ENTRYPOINT ["node", "scripts/phone-server.js"]
+CMD ["serve"]

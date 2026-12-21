@@ -37,6 +37,9 @@ WORKDIR /app
 #    with apps/api/pyproject.toml's [project.dependencies] -- plain pip,
 #    not uv, to keep the install straightforward and cacheable).
 #
+#    tokenizers is held at uv.lock's version: wtpsplit-lite 0.2.0 doesn't
+#    work with newer ones (no Tokenizer.token_to_id).
+#
 #    lxml is built from source against Debian's shared libxml2/libxslt
 #    (MIT) instead of installed as a binary wheel: the manylinux wheel
 #    statically links GNU libiconv (LGPL-2.1), which would need relinking
@@ -55,6 +58,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && pip install --no-cache-dir --no-binary lxml -r /tmp/textpipe-requirements.txt \
         "fastapi>=0.115" "uvicorn[standard]>=0.30" "aiosqlite>=0.20" \
         "pydantic>=2.9" "httpx>=0.27" "pyyaml>=6.0" "python-multipart>=0.0.9" \
+        "tokenizers==0.23.2" \
     && ! nm -D --defined-only "$(python -c 'import lxml.etree as e; print(e.__file__)')" | grep -qi libiconv \
     && apt-get purge -y --auto-remove gcc libc6-dev pkg-config libxml2-dev libxslt1-dev zlib1g-dev binutils \
     && rm -rf /var/lib/apt/lists/* /tmp/textpipe /tmp/textpipe-requirements.txt \

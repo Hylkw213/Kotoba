@@ -1,0 +1,56 @@
+# Proof of concept (issue #166): an always-on Kotoba server for the phone.
+# Use it through scripts/server.sh, which adds it on top of
+# docker-compose.yml (and compose.gpu.yml when there is an AMD GPU).
+#
+# Everything restarts by itself, also after a reboot (as long as Docker
+# starts at boot: `sudo systemctl enable docker`). The library is a new, empty one in
+# ./server-data; it never touches ./data or the desktop app's library.
+name: kotoba-server
+
+services:
+  api:
+    restart: unless-stopped
+    environment:
+      # The phone service calls the api as `Host: kotoba` (src/scheme.js).
+      KOTOBA_ALLOWED_HOSTS: kotoba
+    # Replaces the base file's list, which mounts all of $HOME: books come in
+    # from the phone (or the web interface's upload) here.
+    volumes: !override
+      - ${KOTOBA_SERVER_DATA:-./server-data}/library:/data
+      - ./models:/models
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8000/api/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+    logging: &logging
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+  engine-kokoro:
+    restart: unless-stopped
+    logging: *logging
+
+  phone:
+    build:
+      context: .
+      dockerfile: apps/desktop/Dockerfile.phone
+    image: kotoba-phone-server
+    restart: unless-stopped
+    init: true
+    # It dials out to the phone, so it has to see the home network, not
+    # Docker's. It opens no port itself.
+    network_mode: host
+    environment:
+      KOTOBA_API_PORT: "8000"
+      KOTOBA_SERVER_DATA: /data
+      KOTOBA_SERVER_NAME: ${KOTOBA_SERVER_NAME:-}
+      KOTOBA_PHONE_EXTRA_HOSTS: ${KOTOBA_PHONE_EXTRA_HOSTS:-}
+    volumes:
+      - ${KOTOBA_SERVER_DATA:-./server-data}/phone-service:/data
+    healthcheck:
+      test: ["CMD", "node", "scripts/phone-server.js", "health"]
+      interval: 60s
+      timeout: 15s
+      start_period: 20s
+    logging: *logging

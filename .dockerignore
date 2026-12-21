@@ -6,6 +6,11 @@
 !engines/
 !apps/api/app/
 !apps/web/
+# The phone service of the server proof of concept (compose.server.yml).
+!apps/desktop/package.json
+!apps/desktop/package-lock.json
+!apps/desktop/src/
+!apps/desktop/scripts/phone-server.js
 !packages/textpipe/
 # Copied into every published image at /licenses/ (see THIRD_PARTY_NOTICES.md).
 !LICENSE
