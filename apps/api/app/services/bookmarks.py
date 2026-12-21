@@ -21,7 +21,6 @@ comparison phone sync relies on is a plain string comparison.
 
 from __future__ import annotations
 
-import asyncio
 import difflib
 import hashlib
 import json
@@ -32,7 +31,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-import aiosqlite
+
+from app.db import Transaction
 
 _log = logging.getLogger(__name__)
 
@@ -271,19 +271,16 @@ def relocate_by_anchor(doc_dir: Path, new: list[Sent], sentence_id: str) -> tupl
     return (new[hit[0]].id, new[hit[0]].text == quote) if hit else None
 
 
-async def reanchor(db: aiosqlite.Connection, doc_id: str, doc_dir: Path) -> int:
-    """Re-resolve every live bookmark of `doc_id` against the doc's
-    (freshly written) `text.json`. Returns how many rows changed. Does not
-    commit (the caller's transaction does)."""
-    cur = await db.execute(
+async def reanchor(tx: Transaction, doc_id: str, sentences: list[Sent] | None) -> int:
+    """Re-resolve every live bookmark of `doc_id` against `sentences`,
+    the new text's (`load_sentences`; None = no readable text, leave them).
+    Returns how many rows changed."""
+    if sentences is None:
+        return 0
+    cur = await tx.execute(
         "SELECT * FROM bookmarks WHERE document_id = ? AND deleted_at IS NULL", (doc_id,)
     )
     rows = await cur.fetchall()
-    if not rows:
-        return 0
-    sentences = await asyncio.to_thread(load_sentences, doc_dir)
-    if sentences is None:
-        return 0
     changed = 0
     now = now_iso()
     for row in rows:
@@ -296,7 +293,7 @@ async def reanchor(db: aiosqlite.Connection, doc_id: str, doc_dir: Path) -> int:
         )
         if hit is None:
             if not row["lost"]:
-                await db.execute(
+                await tx.execute(
                     "UPDATE bookmarks SET lost = 1, updated_at = ?, synced_at = ? WHERE id = ?",
                     (now, now, row["id"]),
                 )
@@ -319,7 +316,7 @@ async def reanchor(db: aiosqlite.Connection, doc_id: str, doc_dir: Path) -> int:
         # A fuzzy match is a reworded sentence: the old offset (seconds into
         # the old sentence) may point past the new one, so restart it.
         offset_s = row["offset_s"] if quote == row["quote"] else 0.0
-        await db.execute(
+        await tx.execute(
             "UPDATE bookmarks SET sentence_id = ?, end_sentence_id = ?, quote = ?, context_hash = ?, "
             "chapter_title = ?, offset_s = ?, lost = 0, updated_at = ?, synced_at = ? WHERE id = ?",
             (new_id, new_end, quote, new_hash, sentences[i].chapter_title, offset_s, now, now, row["id"]),

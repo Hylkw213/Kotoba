@@ -17,6 +17,7 @@ from app.services.engines import EngineUnreachableError, EngineVramWaitError
 from app.config import EngineConfig
 from tests.fake_engine import FakeEngine
 from tests.test_engines_router import _stop_background_poller
+from tests.dbwrite import write
 
 requires_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 
@@ -75,20 +76,20 @@ def _swap(client) -> VoiceEngine:
 
 
 async def _set_default(client, voice_id):
-    await client.app.state.db.execute(
+    await write(
+        client.app.state.db,
         "UPDATE settings SET default_engine_id = ?, default_voice_id = ? WHERE id = 1", (ENGINE_ID, voice_id)
     )
-    await client.app.state.db.commit()
 
 
 async def _add_doc(client, doc_id, voice_id, deleted_at=None):
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, created_at, engine_id, voice_id, deleted_at)"
         " VALUES (?, 't', 'f.pdf', '2026-01-01T00:00:00', ?, ?, ?)",
         (doc_id, ENGINE_ID, voice_id, deleted_at),
     )
-    await db.commit()
 
 
 async def test_install_proxies_and_refreshes_cache(client):
@@ -172,8 +173,7 @@ async def test_delete_blend_used_by_book_409_but_trashed_ignored(client):
     r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/af_blend_1")
     assert r.status_code == 409 and "2 books" in r.json()["detail"]
     assert not eng.calls
-    await client.app.state.db.execute("UPDATE documents SET deleted_at = '2026-01-02' WHERE id IN ('d1','d2')")
-    await client.app.state.db.commit()
+    await write(client.app.state.db, "UPDATE documents SET deleted_at = '2026-01-02' WHERE id IN ('d1','d2')")
     r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/af_blend_1")
     assert r.status_code == 204
     assert ("DELETE", "/voices/af_blend_1") in eng.calls

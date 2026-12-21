@@ -18,8 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import aiosqlite
 
+from app.db import Database
 from app.services.events import GLOBAL_TOPIC
 
 BODY_START_VERSION = 2
@@ -79,16 +79,16 @@ async def compute(doc_dir: Path) -> StoredBodyStart:
         return StoredBodyStart(None, None, None)
 
 
-async def store(db: aiosqlite.Connection, doc_id: str, result: StoredBodyStart) -> None:
-    await db.execute(
-        "UPDATE documents SET body_start_chapter_id = ?, body_start_sentence_id = ?, "
-        "body_start_reason = ?, body_start_version = ? WHERE id = ?",
-        (result.chapter_id, result.sentence_id, result.reason, BODY_START_VERSION, doc_id),
-    )
-    await db.commit()
+async def store(db: Database, doc_id: str, result: StoredBodyStart) -> None:
+    async with db.transaction() as tx:
+        await tx.execute(
+            "UPDATE documents SET body_start_chapter_id = ?, body_start_sentence_id = ?, "
+            "body_start_reason = ?, body_start_version = ? WHERE id = ?",
+            (result.chapter_id, result.sentence_id, result.reason, BODY_START_VERSION, doc_id),
+        )
 
 
-async def backfill(db: aiosqlite.Connection, docs_dir: Path) -> int:
+async def backfill(db: Database, docs_dir: Path) -> int:
     """Computes the body start for every ready document whose version is
     NULL/older, one at a time. Returns the number processed."""
     cur = await db.execute(

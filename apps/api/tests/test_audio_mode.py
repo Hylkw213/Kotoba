@@ -14,13 +14,13 @@ from app.db import SCHEMA_PATH, SCHEMA_VERSION, open_db
 from app.services import audio_store
 from tests.test_audio_retention import _make_audio
 from tests.test_export import CHUNKS, _insert_doc, _write_doc_files
+from tests.dbwrite import write
 
 
 async def _doc(client, doc_id: str, mode: str = "save") -> None:
     _write_doc_files(doc_id)
     await _insert_doc(client.app.state.db, doc_id, title=doc_id)
-    await client.app.state.db.execute("UPDATE documents SET audio_mode = ? WHERE id = ?", (mode, doc_id))
-    await client.app.state.db.commit()
+    await write(client.app.state.db, "UPDATE documents SET audio_mode = ? WHERE id = ?", (mode, doc_id))
 
 
 async def _mode(client, doc_id: str) -> str:
@@ -60,7 +60,7 @@ async def test_v19_gets_audio_mode_queued_docs_become_full(tmp_path):
         cur = await migrated.execute("PRAGMA user_version")
         assert (await cur.fetchone())[0] == SCHEMA_VERSION
         with pytest.raises(aiosqlite.IntegrityError):
-            await migrated.execute("UPDATE documents SET audio_mode = 'bogus'")
+            await write(migrated, "UPDATE documents SET audio_mode = 'bogus'")
     finally:
         await migrated.close()
     # Re-running on an already-migrated DB (version rewound) is harmless.
@@ -166,8 +166,7 @@ async def test_stream_audio_purged_at_startup(data_dir):
     _write_doc_files("s-start")
     async with app.router.lifespan_context(app):
         await _insert_doc(app.state.db, "s-start", title="x")
-        await app.state.db.execute("UPDATE documents SET audio_mode='stream' WHERE id='s-start'")
-        await app.state.db.commit()
+        await write(app.state.db, "UPDATE documents SET audio_mode='stream' WHERE id='s-start'")
         _make_audio("s-start")
     assert _has_audio("s-start")
     async with app.router.lifespan_context(app):
@@ -182,7 +181,8 @@ async def _downloaded(client, doc_id: str, voice: str = "af_heart") -> None:
     `prepared_at` set, every chunk ready on disk and in `chunk_audio`."""
     await _doc(client, doc_id, "full")
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "UPDATE documents SET engine_id = 'kokoro', voice_id = ?, prepared_at = 'then' WHERE id = ?",
         (voice, doc_id),
     )
@@ -193,12 +193,12 @@ async def _downloaded(client, doc_id: str, voice: str = "af_heart") -> None:
 async def _ready_rows(client, doc_id: str, voice: str) -> None:
     db = client.app.state.db
     for c in CHUNKS:
-        await db.execute(
+        await write(
+            db,
             "INSERT OR REPLACE INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status)"
             " VALUES (?, ?, 'kokoro', ?, 1.0, 'ready')",
             (doc_id, c["id"], voice),
         )
-    await db.commit()
 
 
 def _make_all_audio(doc_id: str, voice: str) -> None:
@@ -262,7 +262,8 @@ async def test_downloading_a_book_already_fully_made_finishes_at_once(client):
     mode switch itself must, or the book sits in the queue, never shown as
     downloaded."""
     await _doc(client, "d1", "save")
-    await client.app.state.db.execute(
+    await write(
+        client.app.state.db,
         "UPDATE documents SET engine_id = 'kokoro', voice_id = 'af_heart' WHERE id = 'd1'"
     )
     await _ready_rows(client, "d1", "af_heart")
@@ -276,10 +277,10 @@ async def test_downloading_a_book_already_fully_made_finishes_at_once(client):
 
 async def test_new_voice_on_a_save_book_queues_nothing(client):
     await _doc(client, "d1", "save")
-    await client.app.state.db.execute(
+    await write(
+        client.app.state.db,
         "UPDATE documents SET engine_id = 'kokoro', voice_id = 'af_heart' WHERE id = 'd1'"
     )
-    await client.app.state.db.commit()
     _make_audio("d1")
     r = await client.patch("/api/docs/d1/settings", json={"voice_id": "af_bella"})
     assert r.json()["background_synthesis"] is False and r.json()["audio_mode"] == "save"
@@ -298,14 +299,13 @@ async def test_prune_waits_for_a_running_export_then_hourly_pass_catches_up(clie
     await _downloaded(client, "d1", voice="af_bella")
     _make_audio("d1", voice="af_heart")  # left over from before the switch
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO jobs (id, kind, doc_id, status, created_at) VALUES ('j1', 'export', 'd1', 'running', 'now')"
     )
-    await db.commit()
     assert await audio_retention.prune_finished_downloads(client.app) == 0
     assert _voices_on_disk("d1") == {"af_bella", "af_heart"}
 
-    await db.execute("UPDATE jobs SET status = 'done' WHERE id = 'j1'")
-    await db.commit()
+    await write(db, "UPDATE jobs SET status = 'done' WHERE id = 'j1'")
     assert await audio_retention.prune_finished_downloads(client.app) == 1
     assert _voices_on_disk("d1") == {"af_bella"}

@@ -28,6 +28,7 @@ from typing import Any, Callable
 import aiosqlite
 
 from app.config import get_docs_dir
+from app.db import Database
 from app.services import audio_store, chunk_store
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.engines import EngineManager
@@ -70,7 +71,7 @@ class _ReadyCache:
 class QueueSelector:
     def __init__(
         self,
-        db: aiosqlite.Connection,
+        db: Database,
         engines: EngineManager,
         *,
         is_playing: Callable[[str], bool],

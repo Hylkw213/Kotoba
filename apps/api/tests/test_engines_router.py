@@ -17,6 +17,7 @@ import json
 
 from app.config import EngineConfig
 from tests.fake_engine import FakeEngine, make_transport
+from tests.dbwrite import write
 
 REF_ENGINE_ID = "fake-ref-engine"
 
@@ -83,11 +84,11 @@ async def test_audio_route_404s_transient_failed_chunk_once_engine_is_reachable(
     doc_id = "doc-transient-audio-test"
     chunk_id = "chunk-00000"
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) VALUES (?,?,?,?,?)",
         (doc_id, "t", "f.pdf", "ready", "now"),
     )
-    await db.commit()
     doc_dir = get_docs_dir() / doc_id
     doc_dir.mkdir(parents=True, exist_ok=True)
     (doc_dir / "chunks.json").write_text(json.dumps([{"id": chunk_id, "text": "hi", "text_hash": "h"}]))

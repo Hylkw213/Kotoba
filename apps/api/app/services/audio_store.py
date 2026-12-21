@@ -73,6 +73,7 @@ from typing import Any, Literal
 import aiosqlite
 
 from app.config import get_docs_dir, get_opus_bitrate
+from app.db import Database, Reads, Transaction
 from app.services import chunk_store, ogg_opus, shutdown
 from app.engine_schemas import SynthesizeResponse
 
@@ -700,7 +701,7 @@ async def file_status_map(
 
 
 async def reset_missing_audio(
-    db: aiosqlite.Connection,
+    db: Database,
     chunks: list[dict[str, Any]],
     doc_id: str,
     engine_id: str,
@@ -719,12 +720,12 @@ async def reset_missing_audio(
     )
     stale = [r["chunk_id"] for r in rows if files.get(r["chunk_id"]) == "pending"]
     if stale:
-        await db.executemany(
-            "UPDATE chunk_audio SET status='pending', attempts=0, error=NULL "
-            "WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=?",
-            [(doc_id, cid, engine_id, voice_id, BASE_SPEED) for cid in stale],
-        )
-        await db.commit()
+        async with db.transaction() as tx:
+            await tx.executemany(
+                "UPDATE chunk_audio SET status='pending', attempts=0, error=NULL "
+                "WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=?",
+                [(doc_id, cid, engine_id, voice_id, BASE_SPEED) for cid in stale],
+            )
     return stale
 
 
@@ -1034,7 +1035,7 @@ def padded_opus_bytes_sync(
 
 
 async def get_chunk_audio(
-    db: aiosqlite.Connection, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float
+    db: Reads, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float
 ) -> aiosqlite.Row | None:
     cur = await db.execute(
         "SELECT * FROM chunk_audio WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=?",
@@ -1044,7 +1045,29 @@ async def get_chunk_audio(
 
 
 async def set_status(
-    db: aiosqlite.Connection,
+    db: Database,
+    doc_id: str,
+    chunk_id: str,
+    engine_id: str,
+    voice_id: str,
+    speed: float,
+    new_status: ChunkAudioStatus,
+    *,
+    duration_s: float | None = None,
+    timing_source: str | None = None,
+    error: str | None = None,
+    path: str | None = None,
+    attempts: int | None = None,
+) -> None:
+    async with db.transaction() as tx:
+        await set_status_tx(
+            tx, doc_id, chunk_id, engine_id, voice_id, speed, new_status,
+            duration_s=duration_s, timing_source=timing_source, error=error, path=path, attempts=attempts,
+        )
+
+
+async def set_status_tx(
+    tx: Transaction,
     doc_id: str,
     chunk_id: str,
     engine_id: str,
@@ -1073,7 +1096,7 @@ async def set_status(
         updates.append("path = excluded.path")
     if attempts is not None:
         updates.append("attempts = excluded.attempts")
-    await db.execute(
+    await tx.execute(
         "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, "
         "duration_s, timing_source, attempts, error, path, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
         "ON CONFLICT(doc_id, chunk_id, engine_id, voice_id, speed) DO UPDATE SET " + ", ".join(updates),
@@ -1082,23 +1105,23 @@ async def set_status(
             duration_s, timing_source, attempts or 0, error, path, now,
         ),
     )
-    await db.commit()
 
 
 async def increment_attempts(
-    db: aiosqlite.Connection, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float
+    db: Database, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float
 ) -> int:
-    row = await get_chunk_audio(db, doc_id, chunk_id, engine_id, voice_id, speed)
-    attempts = (row["attempts"] if row else 0) + 1
-    await set_status(
-        db, doc_id, chunk_id, engine_id, voice_id, speed,
-        row["status"] if row else "pending", attempts=attempts,
-    )
+    async with db.transaction() as tx:
+        row = await get_chunk_audio(tx, doc_id, chunk_id, engine_id, voice_id, speed)
+        attempts = (row["attempts"] if row else 0) + 1
+        await set_status_tx(
+            tx, doc_id, chunk_id, engine_id, voice_id, speed,
+            row["status"] if row else "pending", attempts=attempts,
+        )
     return attempts
 
 
 async def readiness_map(
-    db: aiosqlite.Connection,
+    db: Database,
     doc_id: str,
     chunks: list[dict[str, Any]],
     engine_id: str | None,
@@ -1143,7 +1166,7 @@ async def readiness_map(
 
 
 async def synthesis_summary(
-    db: aiosqlite.Connection,
+    db: Database,
     doc_id: str,
     engine_id: str | None,
     voice_id: str | None,
@@ -1189,10 +1212,6 @@ async def synthesis_summary(
         # `_SUMMARY_CACHE`): the book's chunk list, its audio folder, and
         # how many of its rows are in each state (one grouped query on the
         # covering index).
-        # `execute_fetchall`, not `execute` + `fetchall`: `execute` already
-        # steps to the first row, and the scheduler's writes to chunk_audio
-        # on this same connection can land before `fetchall` -- a GROUP BY
-        # read across them returned garbage (a NULL status group).
         rows = await db.execute_fetchall(
             "SELECT status, COUNT(*) AS n FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? "
             "GROUP BY status",

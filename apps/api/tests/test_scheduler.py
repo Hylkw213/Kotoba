@@ -26,6 +26,7 @@ from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.scheduler import MAX_ATTEMPTS, Scheduler, reclassify_stale_degraded_chunks
 from tests.fake_engine import FakeEngine, make_transport
+from tests.dbwrite import write
 
 
 def make_chunk(
@@ -87,7 +88,8 @@ async def insert_doc(
     # lookahead.
     audio_mode="full",
 ):
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at, engine_id, voice_id, speed, "
         "skip_footnotes, skip_front_matter, position_sentence_id, background_synthesis, queue_position, "
         "audio_mode) "
@@ -109,7 +111,6 @@ async def insert_doc(
             audio_mode,
         ),
     )
-    await db.commit()
 
 
 async def make_scheduler(tmp_path, engines: list[FakeEngine]):
@@ -1456,8 +1457,7 @@ async def test_save_lookahead_buffer_is_listening_time_at_the_doc_speed(data_dir
 
         _mark_ready(sched, "doc-1", range(8))  # 120s of listening at 2x: full
         assert await _drain_ids(sched) == []
-        await db.execute("UPDATE documents SET position_sentence_id = 'b0:s5' WHERE id = 'doc-1'")
-        await db.commit()
+        await write(db, "UPDATE documents SET position_sentence_id = 'b0:s5' WHERE id = 'doc-1'")
         # 3 chunks left = 45s at 2x: below the 60s threshold -- refill.
         assert await _drain_ids(sched) == [f"chunk-{i:05d}" for i in range(8, 13)]
     finally:
@@ -1477,8 +1477,7 @@ async def test_save_lookahead_refills_only_below_the_threshold(data_dir, tmp_pat
     db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
 
     async def set_position(index: int) -> None:
-        await db.execute("UPDATE documents SET position_sentence_id = ? WHERE id = 'doc-1'", (f"b0:s{index}",))
-        await db.commit()
+        await write(db, "UPDATE documents SET position_sentence_id = ? WHERE id = 'doc-1'", (f"b0:s{index}",))
 
     try:
         await insert_doc(db, "doc-1", "kokoro", "v1", position_sentence_id="b0:s0", background_synthesis=False, audio_mode="save")
@@ -1517,11 +1516,11 @@ async def test_save_lookahead_failed_chunk_does_not_pin_the_buffer_empty(data_di
     try:
         await insert_doc(db, "doc-1", "kokoro", "v1", position_sentence_id="b0:s0", background_synthesis=False, audio_mode="save")
         sched._playing["doc-1"] = time.monotonic()
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, attempts) "
             "VALUES ('doc-1', 'chunk-00000', 'kokoro', 'v1', 1.0, 'failed', 3)"
         )
-        await db.commit()
         _mark_ready(sched, "doc-1", range(1, 5))  # 120s after the failed chunk
 
         assert await _drain_ids(sched) == []
@@ -2139,8 +2138,7 @@ async def test_gating_soft_deleted_doc_gets_no_jobs(data_dir, tmp_path, monkeypa
         monkeypatch.setattr(sched, "retarget", lambda doc_id: None)
         sched.resume("doc-1")
 
-        await db.execute("UPDATE documents SET deleted_at = ? WHERE id = ?", ("2020-01-01T00:00:00+00:00", "doc-1"))
-        await db.commit()
+        await write(db, "UPDATE documents SET deleted_at = ? WHERE id = ?", ("2020-01-01T00:00:00+00:00", "doc-1"))
 
         assert await sched._next_job("kokoro", set()) is None
     finally:
@@ -2245,8 +2243,7 @@ async def test_only_the_first_books_engine_prepares_queued_books(data_dir, tmp_p
         assert job is not None and job["doc"]["id"] == "doc-z"
 
         # The Zonos book leaves the queue: Kokoro's book is next.
-        await db.execute("UPDATE documents SET background_synthesis = 0, queue_position = NULL WHERE id = 'doc-z'")
-        await db.commit()
+        await write(db, "UPDATE documents SET background_synthesis = 0, queue_position = NULL WHERE id = 'doc-z'")
         job = await sched._next_job("kokoro", set())
         assert job is not None and job["doc"]["id"] == "doc-k"
     finally:
@@ -2437,15 +2434,14 @@ async def test_next_job_for_claimed_doc_releases_when_dequeued_or_deleted(data_d
     try:
         await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
 
-        await db.execute("UPDATE documents SET background_synthesis = 0 WHERE id = ?", ("doc-1",))
-        await db.commit()
+        await write(db, "UPDATE documents SET background_synthesis = 0 WHERE id = ?", ("doc-1",))
         assert await sched._next_job("kokoro#1", set(), assigned_doc_id="doc-1") is None
 
-        await db.execute(
+        await write(
+            db,
             "UPDATE documents SET background_synthesis = 1, deleted_at = ? WHERE id = ?",
             ("2020-01-01T00:00:00+00:00", "doc-1"),
         )
-        await db.commit()
         assert await sched._next_job("kokoro#1", set(), assigned_doc_id="doc-1") is None
     finally:
         await sched.stop()
@@ -2588,10 +2584,10 @@ async def test_reserved_instance_claim_cycle_reproduces_whole_queue_drain_order(
             job = await sched._next_job("kokoro", reserved, assigned_doc_id=assigned_doc_id)
             if job is None:
                 sched._release_claim(assigned_doc_id, "kokoro")
-                await db.execute(
+                await write(
+                    db,
                     "UPDATE documents SET background_synthesis = 0 WHERE id = ?", (assigned_doc_id,)
                 )
-                await db.commit()
                 assigned_doc_id = await sched._claim_next_document("kokoro", "kokoro")
                 continue
             claim_order.append((job["doc"]["id"], job["chunk"]["id"]))
@@ -2629,8 +2625,7 @@ async def test_every_instance_prepares_the_same_book_before_the_next(data_dir, t
         await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
 
         async def dequeue(doc_id: str) -> None:
-            await db.execute("UPDATE documents SET background_synthesis = 0 WHERE id = ?", (doc_id,))
-            await db.commit()
+            await write(db, "UPDATE documents SET background_synthesis = 0 WHERE id = ?", (doc_id,))
 
         sched.add_completion_listener(dequeue)
 
@@ -2703,8 +2698,7 @@ async def test_third_queued_book_waits_then_claims_the_freed_instance(data_dir, 
         # releases it, starving doc-c completely. Register the same
         # dequeue this test's production counterpart performs.
         async def dequeue(doc_id: str) -> None:
-            await db.execute("UPDATE documents SET background_synthesis = 0 WHERE id = ?", (doc_id,))
-            await db.commit()
+            await write(db, "UPDATE documents SET background_synthesis = 0 WHERE id = ?", (doc_id,))
 
         sched.add_completion_listener(dequeue)
 
@@ -3077,8 +3071,7 @@ async def test_save_lookahead_dispatches_after_engine_idle_unload(data_dir, tmp_
         assert ready_count() == 4
 
         # Playhead reaches the end of the buffer; the engine idle-unloads.
-        await db.execute("UPDATE documents SET position_sentence_id = 'b0:s3' WHERE id = 'doc-1'")
-        await db.commit()
+        await write(db, "UPDATE documents SET position_sentence_id = 'b0:s3' WHERE id = 'doc-1'")
         await mgr.unload("kokoro")
         mgr._last_activity.pop("kokoro", None)
         assert kokoro.loaded is False
@@ -3467,8 +3460,7 @@ async def test_scheduler_start_restores_persisted_downloads_paused(data_dir, tmp
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
     db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
     try:
-        await db.execute("UPDATE settings SET downloads_paused = 1 WHERE id = 1")
-        await db.commit()
+        await write(db, "UPDATE settings SET downloads_paused = 1 WHERE id = 1")
         assert sched.downloads_paused is False
         await sched.start()
         assert sched.downloads_paused is True
@@ -3603,8 +3595,7 @@ async def test_voice_switch_waits_for_at_most_one_old_part(data_dir, tmp_path):
         sched.resume("doc-1")
         assert await _wait_until(lambda: len(eng.started) == 1 and eng.waiting == 2)
 
-        await db.execute("UPDATE documents SET voice_id = 'v2' WHERE id = 'doc-1'")
-        await db.commit()
+        await write(db, "UPDATE documents SET voice_id = 'v2' WHERE id = 'doc-1'")
         sched.retarget("doc-1")
         # The new voice is requested before any old part has finished.
         assert await _wait_until(lambda: {k[3] for k in sched._reserved["kokoro"]} == {"v2"})

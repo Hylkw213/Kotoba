@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable
 
 import aiosqlite
 
+from app.db import Database
 from app.services import audio_store, early_text
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.engines import EngineManager
@@ -28,7 +29,7 @@ HEAL_INTERVAL_S = 30.0
 
 
 class Scheduler:
-    def __init__(self, db: aiosqlite.Connection, bus: EventBus, engines: EngineManager) -> None:
+    def __init__(self, db: Database, bus: EventBus, engines: EngineManager) -> None:
         self.db = db
         self.bus = bus
         self.engines = engines

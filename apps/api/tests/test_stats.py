@@ -6,14 +6,15 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from app import db as dbmod
+from tests.dbwrite import write
 
 
 async def add_doc(client, doc_id="d1", title="Book One"):
-    await client.app.state.db.execute(
+    await write(
+        client.app.state.db,
         "INSERT INTO documents (id, title, filename, status, created_at) VALUES (?,?,?,?,?)",
         (doc_id, title, "f.pdf", "ready", "now"),
     )
-    await client.app.state.db.commit()
 
 
 def iso(days_ago=0, hour=12):
@@ -121,8 +122,7 @@ async def test_clear(client):
 async def test_book_delete_cascades(client):
     await add_doc(client)
     await client.post("/api/stats/sessions", json=sess("casc0001"))
-    await client.app.state.db.execute("DELETE FROM documents WHERE id = 'd1'")
-    await client.app.state.db.commit()
+    await write(client.app.state.db, "DELETE FROM documents WHERE id = 'd1'")
     cur = await client.app.state.db.execute("SELECT COUNT(*) FROM listening_sessions")
     assert (await cur.fetchone())[0] == 0
 

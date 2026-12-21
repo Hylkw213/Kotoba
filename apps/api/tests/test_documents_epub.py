@@ -20,6 +20,7 @@ import pytest
 
 from app.config import get_docs_dir
 from app.routers import documents as documents_router
+from tests.dbwrite import write
 
 
 def _build_epub_bytes(*, include_mimetype: bool = True) -> bytes:
@@ -126,11 +127,11 @@ async def _fake_run_extraction(
     ]
     (doc_dir / "text.json").write_text(json.dumps(text_doc), encoding="utf-8")
     (doc_dir / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
-    await db.execute(
+    await write(
+        db,
         "UPDATE documents SET status = 'ready', title = ?, page_count = ?, total_words = ? WHERE id = ?",
         (title, 3, 2, doc_id),
     )
-    await db.commit()
     await bus.publish(
         f"doc:{doc_id}",
         "extract.done",
