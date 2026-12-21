@@ -52,7 +52,11 @@ export interface PlayerApi {
    * seeks or changes playback. */
   recenter: () => void;
   setSpeed: (speed: number) => Promise<void>;
-  setEngineVoice: (engineId: string, voiceId: string) => Promise<void>;
+  /** `fromChunkId`: where the new voice starts (default: here). */
+  setEngineVoice: (engineId: string, voiceId: string, fromChunkId?: string) => Promise<void>;
+  /** The same voice, but its audio changed on the server (#161): fetches it
+   * again and continues at the same sentence. */
+  reloadAudio: () => void;
   /** Clears every chunk the Prefetcher has given up on (410) and
    * re-requests audio for everything around the playhead — a 410 is not
    * permanent (the API re-queues transient failures once the engine is

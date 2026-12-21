@@ -68,7 +68,7 @@ import aiosqlite
 import httpx
 
 from app.config import get_docs_dir
-from app.services import audio_store, chunk_pause, chunk_store, shutdown, timings
+from app.services import audio_store, chunk_pause, chunk_store, shutdown, timings, voice_levels
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.progress import ProgressTracker
@@ -624,6 +624,7 @@ async def _run_export(
     chapters_label: str | None = None,
 ) -> None:
     tracker: ProgressTracker | None = None
+    parts_dir = get_docs_dir() / doc_id / "exports" / f".parts-{job_id}"
     try:
         doc_cur = await db.execute("SELECT title FROM documents WHERE id = ?", (doc_id,))
         doc_row = await doc_cur.fetchone()
@@ -639,6 +640,14 @@ async def _run_export(
             skip_references=await read_skip_references(db, doc_id),
             chapter_ids=chapter_ids,
         )
+        # The export reads its own links to the parts, taken now: the book's
+        # audio can change under it (another voice for a stretch, #161).
+        await asyncio.to_thread(audio_store.remove_tree, parts_dir, True)
+        todo = {c["id"] for c in pending}
+        taken = await asyncio.to_thread(
+            _take_parts, parts_dir, doc_id, engine_id, voice_id, speed, [c for c in included if c["id"] not in todo]
+        )
+        pending = [c for c in included if c["id"] not in taken]
         pending_ids = {c["id"] for c in pending}
 
         # Size the tracker's weighted total from ACTUAL cached durations
@@ -653,7 +662,7 @@ async def _run_export(
             if c["id"] in pending_ids:
                 total_weight += _estimate_chunk_duration_s(c)
             else:
-                sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, c["id"]) or {}
+                sidecar = _part_sidecar(parts_dir, c["id"])
                 dur = float(sidecar.get("duration_s") or _estimate_chunk_duration_s(c))
                 total_weight += dur
                 done_weight += dur
@@ -693,15 +702,22 @@ async def _run_export(
 
             for chunk in pending:
                 try:
-                    await _synthesize_at_native_speed(
-                        db=db,
-                        engines=engines,
-                        doc_id=doc_id,
-                        chunk=chunk,
-                        engine_id=engine_id,
-                        voice_id=voice_id,
-                        speed=speed,
-                    )
+                    for _ in range(3):  # taken away again before it was linked: once more
+                        await _synthesize_at_native_speed(
+                            db=db,
+                            engines=engines,
+                            doc_id=doc_id,
+                            chunk=chunk,
+                            engine_id=engine_id,
+                            voice_id=voice_id,
+                            speed=speed,
+                        )
+                        if await asyncio.to_thread(
+                            _take_parts, parts_dir, doc_id, engine_id, voice_id, speed, [chunk]
+                        ):
+                            break
+                    else:
+                        raise ValueError(f"the audio of part {chunk['index'] + 1} keeps disappearing")
                 except httpx.HTTPStatusError as exc:
                     permanent = exc.response is not None and exc.response.status_code < 500
                     if not permanent:
@@ -716,7 +732,7 @@ async def _run_export(
                     tracker.set_stage("synthesizing", f"synthesizing {int(tracker.done)}/{int(tracker.total)} chunks")
                     await publish(force=True)
                     continue
-                sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk["id"]) or {}
+                sidecar = _part_sidecar(parts_dir, chunk["id"])
                 actual_duration_s = float(sidecar.get("duration_s") or _estimate_chunk_duration_s(chunk))
                 tracker.advance(1, weight=actual_duration_s)
                 await bus.publish(
@@ -748,6 +764,7 @@ async def _run_export(
             publish=publish,
             job_id=job_id,
             skip_audio_ids=skipped_ids,
+            parts_dir=parts_dir,
         )
 
         tracker.set_stage("done", "done")
@@ -828,6 +845,39 @@ async def _run_export(
             progress_json=json.dumps(snapshot) if snapshot is not None else None,
         )
         await bus.publish(f"doc:{doc_id}", "export.failed", {"job_id": job_id, "error": str(exc)})
+    finally:
+        await asyncio.shield(asyncio.to_thread(audio_store.remove_tree, parts_dir, True))
+
+
+def _take_parts(
+    parts_dir: Path, doc_id: str, engine_id: str, voice_id: str, speed: float, chunks: list[dict[str, Any]]
+) -> set[str]:
+    """Links the current audio of `chunks` into `parts_dir`; returns the ids
+    of those that had any."""
+    taken = set()
+    for chunk in chunks:
+        with audio_store.AUDIO_DELETE_LOCK:
+            if not (get_docs_dir() / doc_id).is_dir():
+                raise ValueError(f"document {doc_id!r} was deleted during the export")
+            parts_dir.mkdir(parents=True, exist_ok=True)
+            opus = audio_store.opus_path(doc_id, engine_id, voice_id, speed, chunk["id"])
+            sidecar = audio_store.json_path(doc_id, engine_id, voice_id, speed, chunk["id"])
+            try:
+                if audio_store.load_sidecar(sidecar).get("text_hash") != chunk.get("text_hash"):
+                    continue
+                audio_store.link_or_copy(opus, parts_dir / opus.name)
+                audio_store.link_or_copy(sidecar, parts_dir / sidecar.name)
+            except (FileNotFoundError, ValueError):
+                continue
+        taken.add(chunk["id"])
+    return taken
+
+
+def _part_sidecar(parts_dir: Path, chunk_id: str) -> dict[str, Any]:
+    try:
+        return audio_store.load_sidecar(parts_dir / f"{chunk_id}.json")
+    except (OSError, ValueError):
+        return {}
 
 
 # -- synthesis (direct EngineManager path — see module docstring) -----------
@@ -1078,10 +1128,14 @@ async def _ffprobe_duration(path: Path) -> float | None:
         return None
 
 
-async def _decode_opus_to_wav(src: Path, dst: Path, pad_ms: int = 0) -> None:
-    """Decodes `src` to WAV, with `pad_ms` of trailing silence appended."""
-    pad = ["-af", f"apad=pad_dur={pad_ms / 1000:.3f}"] if pad_ms > 0 else []
-    await _run_ffmpeg(["-i", str(src), *pad, "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(dst)])
+async def _decode_opus_to_wav(src: Path, dst: Path, pad_ms: int = 0, gain_db: float = 0.0) -> None:
+    """Decodes `src` to WAV, `gain_db` louder and with `pad_ms` of trailing
+    silence appended."""
+    filters = [f"volume={gain_db}dB"] if gain_db else []
+    if pad_ms > 0:
+        filters.append(f"apad=pad_dur={pad_ms / 1000:.3f}")
+    chain = ["-af", ",".join(filters)] if filters else []
+    await _run_ffmpeg(["-i", str(src), *chain, "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(dst)])
 
 
 async def _make_silence(dst: Path, duration_s: float) -> None:
@@ -1142,6 +1196,7 @@ async def _assemble(
     tracker: ProgressTracker | None = None,
     publish: Callable[..., Awaitable[None]] | None = None,
     skip_audio_ids: frozenset[str] | set[str] = frozenset(),
+    parts_dir: Path | None = None,
 ) -> tuple[Path, float]:
     """Decodes each included chunk's cached `.opus` to WAV with the same
     trailing silence live playback serves (`chunk_pause`: `CHUNK_PAUSE_MS`
@@ -1259,13 +1314,16 @@ async def _assemble(
                     continue
                 pad_ms = pauses[chunk["id"]]
                 audio_start_ms = cumulative_ms
-                opus_path = audio_store.opus_path(doc_id, engine_id, voice_id, speed, chunk["id"])
+                opus_path = (
+                    parts_dir or audio_store.chunk_audio_dir(doc_id, engine_id, voice_id, speed)
+                ) / f"{chunk['id']}.opus"
                 wav_path = tmp_path / f"seg-{seq:05d}.wav"
-                await _decode_opus_to_wav(opus_path, wav_path, pad_ms)
+                gain_db = await asyncio.to_thread(voice_levels.gain_db, opus_path)
+                await _decode_opus_to_wav(opus_path, wav_path, pad_ms, gain_db)
                 list_lines.append(_concat_line(wav_path))
                 seq += 1
 
-                sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk["id"]) or {}
+                sidecar = _part_sidecar(opus_path.parent, chunk["id"])
                 duration_s = float(sidecar.get("duration_s") or 0.0)
                 cumulative_ms += pad_ms + duration_s * 1000.0
                 sentence_ids = chunk.get("sentence_ids") or []

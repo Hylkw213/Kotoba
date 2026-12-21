@@ -165,6 +165,10 @@ class AudioModeUpdate(BaseModel):
 class DocumentSettingsUpdate(BaseModel):
     engine_id: str | None = None
     voice_id: VoiceId | None = None
+    # With a new voice: the part being listened to. Parts before it keep the
+    # voice they were made in (services/mixed_voices.py). Left out = the
+    # saved position.
+    from_chunk_id: str | None = None
     background_synthesis: bool | None = None
     # Range 0.5-3.5 (same as the web/phone UIs); anything outside it is a
     # 422 rather than silently clamped. Quantized to 0.05 by the routers

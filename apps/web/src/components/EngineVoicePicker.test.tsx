@@ -40,7 +40,6 @@ const apiMock = vi.hoisted(() => ({
   preloadEngine: vi.fn(),
   paceVoice: vi.fn(),
   deleteVoice: vi.fn(),
-  getPreparedVoices: vi.fn(async () => [] as { engine_id: string; voice_id: string; duration_s: number }[]),
 }));
 vi.mock("../lib/voiceSamples", async (orig) => ({
   ...(await orig<typeof import("../lib/voiceSamples")>()),
@@ -59,7 +58,7 @@ vi.mock("../api/client", () => ({
   preloadEngine: apiMock.preloadEngine,
   paceVoice: apiMock.paceVoice,
   deleteVoice: apiMock.deleteVoice,
-  getPreparedVoices: apiMock.getPreparedVoices,
+  getMixedVoices: () => Promise.resolve({ enabled: true, kept: [], total_parts: 0, segments: [] }),
 }));
 // Mutable (like `state` above) so the "no PlayerProvider ancestor" test
 // below can swap in `null` -- mirrors what `usePlayerOptional()` actually
@@ -830,7 +829,6 @@ describe("EngineVoicePicker as the docked panel", () => {
     state.currentDoc = { id: "d1", engine_id: "kokoro", voice_id: "af_heart", audio_mode: "save" };
     state.settings = { favourite_voices: [] };
     state.toggleFavouriteVoice.mockReset();
-    apiMock.getPreparedVoices.mockReset().mockResolvedValue([]);
     playerState.player = { setEngineVoice: vi.fn().mockResolvedValue(undefined), play: vi.fn(), pause: vi.fn() };
     useModelsStore.setState({ models: [] });
     useAudioStore.setState({ playbackState: "idle" });
@@ -893,24 +891,6 @@ describe("EngineVoicePicker as the docked panel", () => {
     expect(FakeAudio.instances[0].pause).toHaveBeenCalled();
     expect(byLabel("Preview Heart")).not.toBeNull();
     expect(playerState.player!.play).not.toHaveBeenCalled();
-  });
-
-  it("lists prepared voices only when another voice has audio", async () => {
-    apiMock.getPreparedVoices.mockResolvedValue([{ engine_id: "kokoro", voice_id: "af_heart", duration_s: 300 }]);
-    await render();
-    expect(group("Already prepared for this book")).toBeNull();
-    await act(async () => root.unmount());
-
-    root = createRoot(container);
-    apiMock.getPreparedVoices.mockResolvedValue([
-      { engine_id: "kokoro", voice_id: "af_heart", duration_s: 3900 },
-      { engine_id: "kokoro", voice_id: "am_adam", duration_s: 20 },
-    ]);
-    await render();
-    const rows = [...group("Already prepared for this book")!.querySelectorAll(".voice-row-select")];
-    expect(rows.map((r) => r.textContent)).toEqual(["Heart1 h 5 min", "Adam<1 min"]);
-    await click(rows[1]);
-    expect(playerState.player!.setEngineVoice).toHaveBeenCalledWith("kokoro", "am_adam");
   });
 
   it("groups favourites across models, each with its usual action", async () => {

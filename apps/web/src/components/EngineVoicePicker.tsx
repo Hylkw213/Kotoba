@@ -1,3 +1,4 @@
+import { MixedVoices } from "./MixedVoices";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useReaderStore } from "../store/reader";
@@ -236,23 +237,9 @@ export function EngineVoicePicker({
     };
   }, []);
 
-  // Read once, when the picker opens; not for the Settings default.
+  // Not for the Settings default.
   const docId = selected ? null : doc?.id ?? null;
-  const [prepared, setPrepared] = useState<api.PreparedVoice[]>([]);
-  useEffect(() => {
-    setPrepared([]);
-    if (!docId) return;
-    let live = true;
-    api
-      .getPreparedVoices(docId)
-      .then((voices) => live && setPrepared(voices))
-      .catch(() => {}); // only a hint: the picker works without it
-    return () => {
-      live = false;
-    };
-  }, [docId]);
   const isCurrent = (engineId: string, voiceId: string) => engineId === currentEngineId && voiceId === currentVoiceId;
-  const showPrepared = prepared.some((p) => !isCurrent(p.engine_id, p.voice_id));
 
   useEscapeToClose(() => (deleting ? setDeleting(null) : blend ? stopBlending() : making ? stopMaking() : onClose()), { modal: !panel });
   const modalRef = useModalFocus<HTMLDivElement>(".voice-row.selected .voice-row-select", !panel);
@@ -387,15 +374,15 @@ export function EngineVoicePicker({
 
   /** A row in a list across voice models: what it offers depends on its
    * model too. */
-  function refRow(ref: VoiceRef, note?: string) {
+  function refRow(ref: VoiceRef) {
     const r = resolveVoiceRef(ref, allEngines, models, index);
-    const about = [note, allEngines.length > 1 || r.state === "model-off" ? r.modelName : null].filter(Boolean).join(" \u00b7 ");
+    const about = allEngines.length > 1 || r.state === "model-off" ? r.modelName : undefined;
     return (
       <VoiceRow
         key={`${ref.engine_id}:${ref.voice_id}`}
         {...rowProps(ref.engine_id, r.voice)}
         selected={isCurrent(ref.engine_id, ref.voice_id)}
-        about={about || undefined}
+        about={about}
         state={r.state}
         modelAction={r.state === "model-off" ? modelActionLabel(r) : undefined}
         onModelAction={() => void turnModelOn(ref.engine_id)}
@@ -443,10 +430,13 @@ export function EngineVoicePicker({
                   ` No ${languageName(mismatch.docLanguage)} voice is installed yet.`}
             </p>
           )}
-          {showPrepared && !blend && (
-            <VoiceGroup title="Already prepared for this book">
-              {prepared.map((p) => refRow(p, formatMinutes(p.duration_s)))}
-            </VoiceGroup>
+          {docId && !blend && (
+            <MixedVoices
+              docId={docId}
+              voiceKey={`${currentEngineId}|${currentVoiceId}`}
+              voiceName={voiceName}
+              engines={engines}
+            />
           )}
           {favourites.length > 0 && !blend && (
             <VoiceGroup title="Favourites">{favourites.map((f) => refRow(f))}</VoiceGroup>
@@ -496,6 +486,12 @@ export function EngineVoicePicker({
               )}
             </div>
           )}
+          {docId && engine && currentEngineId && engine.id !== currentEngineId && (
+            <p className="settings-note voice-picker-language-note" role="note">
+              One book can't mix engines. Pick a voice here and the parts you've already heard are read in the new voice
+              too, once you go back to them.
+            </p>
+          )}
           {engine && selectable && (
             <VoiceList
               key={engine.id}
@@ -506,7 +502,7 @@ export function EngineVoicePicker({
               blend={blend?.map((p) => p.id) ?? null}
               onToggleBlend={toggleBlendVoice}
               voicesMade={voicesMade}
-              scrollToCurrent={!showPrepared && favourites.length === 0}
+              scrollToCurrent={favourites.length === 0}
             />
           )}
         </div>
@@ -679,14 +675,6 @@ export function EngineVoicePicker({
 
 /** The docked panel's element id, for the player bar button's `aria-controls`. */
 export const VOICE_PANEL_ID = "voice-panel";
-
-/** "12 min", "<1 min", "2 h 5 min". */
-export function formatMinutes(seconds: number): string {
-  const min = Math.floor(seconds / 60);
-  if (min < 1) return "<1 min";
-  if (min < 60) return `${min} min`;
-  return min % 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min / 60} h`;
-}
 
 function modelActionLabel({ model, modelName }: ResolvedVoice): string {
   if (model?.downloaded) return `Turn on ${modelName}`;

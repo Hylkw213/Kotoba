@@ -1,0 +1,356 @@
+"""Proof of concept (#161): earlier parts keep their voice when a book's
+voice changes (services/mixed_voices.py). Audio is written as plain files:
+nothing is synthesized."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+
+from app.config import get_docs_dir
+from app.services import audio_rematch, audio_retention, audio_store, mixed_voices
+from tests.test_export import CHUNKS, _insert_doc, _write_doc_files
+
+DOC = "d-mix"
+HEART, ALLOY, NOVA = "af_heart", "af_alloy", "af_nova"
+
+
+async def _audio(client, voice: str, ids: range, duration: float) -> None:
+    folder = audio_store.chunk_audio_dir(DOC, "kokoro", voice, 1.0)
+    folder.mkdir(parents=True, exist_ok=True)
+    for i in ids:
+        c = CHUNKS[i]
+        (folder / f"{c['id']}.opus").write_bytes(f"{voice}-{i}".encode())
+        (folder / f"{c['id']}.json").write_text(audio_store.pack_sidecar({
+            "chunk_id": c["id"], "engine_id": "kokoro", "voice_id": voice, "duration_s": duration,
+            "timing_source": "native", "text_hash": c["text_hash"], "words": [], "degraded": False,
+        }))
+        await audio_store.set_status(
+            client.app.state.db, DOC, c["id"], "kokoro", voice, 1.0, "ready", duration_s=duration
+        )
+
+
+@pytest.fixture
+async def book(client, monkeypatch):
+    _write_doc_files(DOC)
+    db = client.app.state.db
+    await _insert_doc(db, DOC)
+    await db.execute("UPDATE documents SET engine_id='kokoro', voice_id=? WHERE id=?", (HEART, DOC))
+    await db.commit()
+
+    async def voices(_engine_id):
+        return []  # nothing to validate against
+
+    monkeypatch.setattr(client.app.state.engines, "voices", voices)
+    # Nothing may be synthesized or loaded behind the test's back.
+    monkeypatch.setattr("app.routers.documents.track_acquire", lambda *a: None)
+    monkeypatch.setattr(client.app.state.scheduler, "retarget", lambda _d: None)
+    return client
+
+
+async def _switch(client, voice: str, at: int | None) -> None:
+    body = {"voice_id": voice}
+    if at is not None:
+        body["from_chunk_id"] = CHUNKS[at]["id"]
+    assert (await client.patch(f"/api/docs/{DOC}/settings", json=body)).status_code == 200
+
+
+def _heard(voice: str) -> list[str | None]:
+    """What each part plays as, for a book in `voice`: the file's content."""
+    folder = audio_store.chunk_audio_dir(DOC, "kokoro", voice, 1.0)
+    out = []
+    for c in CHUNKS:
+        ready = audio_store.status(c, DOC, "kokoro", voice, 1.0) == "ready"
+        out.append((folder / f"{c['id']}.opus").read_text() if ready else None)
+    return out
+
+
+async def _three_voices(client) -> None:
+    await _audio(client, HEART, range(0, 3), 10.0)
+    await _switch(client, ALLOY, 2)
+    await _audio(client, ALLOY, range(2, 5), 20.0)
+    await _switch(client, NOVA, 4)
+    await _audio(client, NOVA, range(4, 6), 30.0)
+
+
+async def test_three_voices_play_through_without_making_anything_again(book):
+    await _three_voices(book)
+    assert _heard(NOVA) == ["af_heart-0", "af_heart-1", "af_alloy-2", "af_alloy-3", "af_nova-4", "af_nova-5"]
+    r = (await book.get(f"/api/docs/{DOC}/audio/durations", params={"e": "kokoro", "v": NOVA})).json()
+    assert [int(d // 10) for d in r["durations"]] == [1, 1, 2, 2, 3, 3]
+    s = (await book.get(f"/api/docs/{DOC}/synthesis")).json()
+    assert (s["ready"], s["pending"]) == (6, 0)
+    m = (await book.get(f"/api/docs/{DOC}/mixed-voices")).json()
+    assert m["total_parts"] == 6 and m["enabled"]
+    assert {(k["voice_id"], k["parts"]) for k in m["kept"]} == {(HEART, 2), (ALLOY, 2)}
+    # The voices the book left hold only their own audio again.
+    assert _heard(ALLOY) == [None, None, "af_alloy-2", "af_alloy-3", "af_alloy-4", None]
+    assert _heard(HEART)[:3] == ["af_heart-0", "af_heart-1", "af_heart-2"]
+
+
+async def test_from_the_position_on_the_new_voice_even_if_the_old_has_audio(book):
+    await _audio(book, HEART, range(6), 1.0)
+    await _switch(book, ALLOY, 3)
+    assert _heard(ALLOY) == ["af_heart-0", "af_heart-1", "af_heart-2", None, None, None]
+
+
+async def test_without_a_part_the_saved_position_is_used(book):
+    await _audio(book, HEART, range(6), 1.0)
+    db = book.app.state.db
+    await db.execute("UPDATE documents SET position_sentence_id=? WHERE id=?", (CHUNKS[2]["sentence_ids"][0], DOC))
+    await db.commit()
+    start = mixed_voices._index_of(CHUNKS, None, CHUNKS[2]["sentence_ids"][0])
+    await _switch(book, ALLOY, None)
+    assert _heard(ALLOY) == [f"af_heart-{i}" if i < start else None for i in range(6)]
+
+
+async def test_the_new_voices_own_audio_is_set_aside_not_lost(book):
+    await _audio(book, HEART, range(6), 1.0)
+    await _audio(book, ALLOY, range(6), 2.0)
+    await _switch(book, ALLOY, 2)
+    mixed = ["af_heart-0", "af_heart-1", "af_alloy-2", "af_alloy-3", "af_alloy-4", "af_alloy-5"]
+    assert _heard(ALLOY) == mixed
+    await book.put(f"/api/docs/{DOC}/mixed-voices", json={"enabled": False})
+    assert _heard(ALLOY) == [f"af_alloy-{i}" for i in range(6)]
+    await book.put(f"/api/docs/{DOC}/mixed-voices", json={"enabled": True})
+    assert _heard(ALLOY) == mixed
+
+
+async def test_off_means_one_voice(book):
+    await book.put(f"/api/docs/{DOC}/mixed-voices", json={"enabled": False})
+    await _audio(book, HEART, range(4), 1.0)
+    await _switch(book, ALLOY, 3)
+    assert _heard(ALLOY) == [None] * 6
+
+
+async def test_quick_changes_back_and_forth(book):
+    await _audio(book, HEART, range(4), 1.0)
+    for voice in (ALLOY, NOVA, ALLOY, HEART):
+        await _switch(book, voice, 3)
+    assert _heard(HEART) == ["af_heart-0", "af_heart-1", "af_heart-2", "af_heart-3", None, None]
+    assert _heard(ALLOY) == _heard(NOVA) == [None] * 6
+
+
+async def test_pruning_a_prepared_book_leaves_the_voices_still_heard(book):
+    await _three_voices(book)
+    db = book.app.state.db
+    await db.execute("UPDATE documents SET audio_mode='full' WHERE id=?", (DOC,))
+    await db.commit()
+    before = _heard(NOVA)
+    assert await audio_retention.prune_other_voices(book.app, DOC) == []
+    assert _heard(NOVA) == before
+    # And the next voice change still finds them.
+    await _switch(book, HEART, 5)
+    assert _heard(HEART)[:5] == before[:5]
+
+
+async def test_reextracted_text_never_plays_the_wrong_audio(book):
+    await _three_voices(book)
+    # A new part up front: every part moves one place, the first text is gone.
+    ids = [c["id"] for c in CHUNKS]
+    new = [{**c, "id": ids[i], "text_hash": h} for i, (c, h) in enumerate(
+        zip(CHUNKS, ["new-text"] + [c["text_hash"] for c in CHUNKS[1:4]] + ["other", CHUNKS[4]["text_hash"]])
+    )]
+    doc_dir = get_docs_dir() / DOC
+    (doc_dir / f"chunks.json{audio_rematch.NEW_SUFFIX}").write_text(json.dumps(new))
+    done = audio_rematch.install(doc_dir)
+    db = book.app.state.db
+    await audio_rematch.sync_rows(db, DOC, done)
+    await db.commit()
+
+    def heard():
+        folder = audio_store.chunk_audio_dir(DOC, "kokoro", NOVA, 1.0)
+        return [
+            (folder / f"{c['id']}.opus").read_text() if audio_store.status(c, DOC, "kokoro", NOVA, 1.0) == "ready" else None
+            for c in new
+        ]
+
+    assert heard() == [None, "af_heart-1", "af_alloy-2", "af_alloy-3", None, "af_nova-4"]
+    # Flipping the switch works from part ids of the old text: a part may
+    # then need making again, but never gets another part's audio.
+    for on in (False, True):
+        await book.put(f"/api/docs/{DOC}/mixed-voices", json={"enabled": on})
+        by_text = {c["text_hash"]: i for i, c in enumerate(CHUNKS)}
+        for c, h in zip(new, heard()):
+            assert h is None or int(h[-1]) == by_text[c["text_hash"]]
+
+
+def _timeline(m: dict) -> list[tuple]:
+    return [(s["voice_id"], s["first_index"], s["end_index"], s["to_make"]) for s in m["segments"]]
+
+
+async def _range(client, first: int, last: int, voice: str | None) -> dict:
+    body = {"first_chunk_id": CHUNKS[first]["id"], "last_chunk_id": CHUNKS[last]["id"]}
+    if voice:
+        body |= {"engine_id": "kokoro", "voice_id": voice}
+    r = await client.put(f"/api/docs/{DOC}/mixed-voices/range", json=body)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+@pytest.fixture
+def made(book, monkeypatch):
+    """A part made in the background is a plain file too."""
+    made: list[tuple[str, str]] = []
+
+    async def synth(*, chunk, voice_id, **_):
+        if audio_store.status(chunk, DOC, "kokoro", voice_id, 1.0) != "ready":
+            made.append((voice_id, chunk["id"]))
+            await _audio(book, voice_id, range(chunk["index"], chunk["index"] + 1), 5.0)
+
+    async def acquire(_engine_id):
+        pass
+
+    monkeypatch.setattr("app.services.export._synthesize_at_native_speed", synth)
+    monkeypatch.setattr(book.app.state.engines, "acquire", acquire)
+    monkeypatch.setattr(mixed_voices, "TRY_AGAIN_AFTER_S", (0.0, 0.0))
+    monkeypatch.setattr(mixed_voices, "start_making", lambda *_: None)  # the tests say when
+    return made
+
+
+async def test_the_timeline_names_each_stretch(book):
+    await _three_voices(book)
+    m = (await book.get(f"/api/docs/{DOC}/mixed-voices")).json()
+    assert _timeline(m) == [(HEART, 0, 2, 0), (ALLOY, 2, 4, 0), (NOVA, 4, 6, 0)]
+
+
+async def test_a_stretch_gets_another_voice_and_the_old_one_plays_until_then(book, made):
+    await _three_voices(book)
+    before = _heard(NOVA)
+    m = await _range(book, 0, 1, "af_bella")
+    assert _timeline(m)[0] == ("af_bella", 0, 2, 2)
+    assert _heard(NOVA) == before
+    await mixed_voices.make_pending(book.app, DOC)
+    assert _heard(NOVA) == ["af_bella-0", "af_bella-1", *before[2:]]
+    m = (await book.get(f"/api/docs/{DOC}/mixed-voices")).json()
+    assert _timeline(m) == [("af_bella", 0, 2, 0), (ALLOY, 2, 4, 0), (NOVA, 4, 6, 0)]
+    # Back to a voice that has the audio still: nothing is made.
+    made.clear()
+    await _range(book, 0, 1, HEART)
+    await mixed_voices.make_pending(book.app, DOC)
+    assert _heard(NOVA) == before and made == []
+
+
+async def test_removing_a_stretch_gives_it_the_books_own_voice(book, made):
+    await _audio(book, NOVA, range(0, 1), 30.0)  # had one of its own already
+    await _three_voices(book)
+    m = await _range(book, 0, 1, None)
+    assert _timeline(m) == [(NOVA, 0, 2, 0), (ALLOY, 2, 4, 0), (NOVA, 4, 6, 0)]
+    assert _heard(NOVA) == ["af_nova-0", None, "af_alloy-2", "af_alloy-3", "af_nova-4", "af_nova-5"]
+    assert _heard(HEART)[:2] == ["af_heart-0", "af_heart-1"]  # still there to go back to
+
+
+async def test_removing_while_it_is_being_made_stops_that(book, made):
+    await _three_voices(book)
+    await _range(book, 0, 3, "af_bella")
+    await _range(book, 1, 3, None)
+    await mixed_voices.make_pending(book.app, DOC)
+    assert made == [("af_bella", CHUNKS[0]["id"])]
+
+
+async def test_a_voice_change_of_the_book_keeps_what_was_chosen_earlier(book, made):
+    await _three_voices(book)
+    await _range(book, 0, 3, "af_bella")
+    await _switch(book, "af_sky", 3)
+    await mixed_voices.make_pending(book.app, DOC)
+    assert _heard("af_sky") == ["af_bella-0", "af_bella-1", "af_bella-2", None, None, None]
+
+
+async def test_when_making_fails_the_old_audio_stays_and_it_says_so(book, made, monkeypatch):
+    await _three_voices(book)
+    before = _heard(NOVA)
+    await _range(book, 0, 1, "af_bella")
+
+    async def broken(**_):
+        raise RuntimeError("engine down")
+
+    monkeypatch.setattr("app.services.export._synthesize_at_native_speed", broken)
+    await mixed_voices.make_pending(book.app, DOC)
+    m = (await book.get(f"/api/docs/{DOC}/mixed-voices")).json()
+    assert m["error"] == "engine down" and _heard(NOVA) == before
+    assert _timeline(m)[0] == (HEART, 0, 2, 0)
+
+
+async def test_a_part_that_changes_while_it_is_fetched_is_not_an_error(book, monkeypatch):
+    await _audio(book, HEART, range(6), 1.0)
+    url = f"/api/docs/{DOC}/audio/{CHUNKS[0]['id']}"
+
+    async def gone(*_a, **_k):
+        raise FileNotFoundError("just replaced")
+
+    monkeypatch.setattr(audio_store, "ensure_padded", gone)
+    monkeypatch.setattr(audio_store, "padded_opus_bytes", gone)
+    monkeypatch.setattr(audio_store, "load_sidecar", lambda _p: (_ for _ in ()).throw(FileNotFoundError()))
+    for ext in ("webm", "opus", "json"):
+        r = await book.get(f"{url}.{ext}", params={"e": "kokoro", "v": HEART, "s": 1.0})
+        assert r.status_code == 404 and r.json()["status"] == "pending", ext
+
+
+async def test_starting_again_repairs_a_part_whose_row_was_never_written(book):
+    await _audio(book, HEART, range(6), 1.0)
+    mixed_voices._save_state(DOC, {"enabled": True, "parts": {}, "pending": {}, "loose": []})
+    db = book.app.state.db
+    await db.execute("DELETE FROM chunk_audio WHERE doc_id=? AND chunk_id=?", (DOC, CHUNKS[2]["id"]))
+    await db.commit()
+    await mixed_voices.resume(book.app)
+    await asyncio.wait([book.app.state.mixed_voices_tasks[DOC][0]])
+    rows = await db.execute_fetchall("SELECT 1 FROM chunk_audio WHERE doc_id=? AND status='ready'", (DOC,))
+    assert len(rows) == 6
+
+
+async def test_work_cancelled_before_it_began_can_start_again(book):
+    mixed_voices.start_making(book.app, DOC)
+    task = book.app.state.mixed_voices_tasks[DOC][0]
+    task.cancel()
+    await asyncio.wait([task])
+    assert DOC not in book.app.state.mixed_voices_tasks
+
+
+async def test_a_book_keeps_to_one_engine(book):
+    await _three_voices(book)
+    r = await book.put(f"/api/docs/{DOC}/mixed-voices/range", json={
+        "first_chunk_id": CHUNKS[0]["id"], "last_chunk_id": CHUNKS[1]["id"], "engine_id": "kitten", "voice_id": "x",
+    })
+    assert r.status_code == 400, r.text
+    # Another engine for the whole book: nothing is kept, and Kokoro's own
+    # audio is Kokoro's again.
+    r = await book.patch(f"/api/docs/{DOC}/settings", json={
+        "engine_id": "kitten", "voice_id": "x", "from_chunk_id": CHUNKS[4]["id"]})
+    assert r.status_code == 200, r.text
+    state = mixed_voices.load_state(DOC)
+    assert not state["parts"] and not state["pending"]
+    assert not (get_docs_dir() / DOC / "audio" / "kitten").exists()
+    assert all(x is None or x.startswith(NOVA) for x in _heard(NOVA))
+
+
+async def test_a_cancelled_change_is_finished_before_the_next_one_starts():
+    import threading
+
+    began, go_on, done = threading.Event(), threading.Event(), []
+
+    def move():
+        began.set()
+        go_on.wait(5)
+        done.append(True)
+
+    task = asyncio.create_task(mixed_voices._to_the_end(move))
+    await asyncio.to_thread(began.wait, 5)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    assert not task.done()
+    go_on.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert done
+
+
+async def test_audio_left_in_a_voices_folder_by_a_killed_app_is_not_played(book):
+    """Killed while the book went to Alloy: Heart's parts are in Alloy's
+    folder, the book is still in Heart."""
+    await _audio(book, HEART, range(5), 1.0)
+    await asyncio.to_thread(
+        mixed_voices._change_voice_sync, DOC, ("kokoro", HEART), ("kokoro", ALLOY), CHUNKS[4]["id"], None)
+    await _switch(book, ALLOY, 1)
+    assert _heard(ALLOY) == [f"{HEART}-0"] + [None] * (len(CHUNKS) - 1)

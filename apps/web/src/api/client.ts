@@ -328,17 +328,6 @@ export function getChunkDurations(
   );
 }
 
-export interface PreparedVoice {
-  engine_id: string;
-  voice_id: string;
-  duration_s: number;
-}
-
-/** The voices a book already has audio in, most audio first. */
-export async function getPreparedVoices(docId: string): Promise<PreparedVoice[]> {
-  return (await request<{ voices: PreparedVoice[] }>(`/api/docs/${docId}/audio/voices`)).voices;
-}
-
 // ---- M3: synthesis control ----
 
 export function postSynthesisPriority(
@@ -349,6 +338,54 @@ export function postSynthesisPriority(
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ chunk_ids: chunkIds }),
+  });
+}
+
+/** A stretch of the book in one voice; `end_index` is the part after it. */
+export interface VoiceSegment {
+  engine_id: string;
+  voice_id: string;
+  first_chunk_id: string;
+  last_chunk_id: string;
+  first_index: number;
+  end_index: number;
+  parts: number;
+  /** Still being made in this voice; the old audio plays until then. */
+  to_make: number;
+}
+
+export interface MixedVoices {
+  enabled: boolean;
+  kept: { engine_id: string; voice_id: string; parts: number }[];
+  total_parts: number;
+  segments: VoiceSegment[];
+  error?: string | null;
+}
+
+/** Proof of concept (#161): which earlier parts keep an older voice. */
+export function getMixedVoices(docId: string): Promise<MixedVoices> {
+  return request<MixedVoices>(`/api/docs/${docId}/mixed-voices`);
+}
+
+export function setMixedVoices(docId: string, enabled: boolean): Promise<MixedVoices> {
+  return request<MixedVoices>(`/api/docs/${docId}/mixed-voices`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+/** Gives a stretch another voice, made in the background; null = the book's
+ * own voice again. */
+export function setVoiceRange(
+  docId: string,
+  range: { first_chunk_id: string; last_chunk_id: string },
+  voice: { engine_id: string; voice_id: string } | null,
+): Promise<MixedVoices> {
+  return request<MixedVoices>(`/api/docs/${docId}/mixed-voices/range`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ first_chunk_id: range.first_chunk_id, last_chunk_id: range.last_chunk_id, ...voice }),
   });
 }
 

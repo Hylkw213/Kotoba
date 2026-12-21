@@ -49,7 +49,7 @@ from typing import Any
 import aiosqlite
 
 from app.models import LanguageImpact
-from app.services import audio_store, chunk_store, pronunciation
+from app.services import audio_store, chunk_store, mixed_voices, pronunciation
 
 _log = logging.getLogger(__name__)
 
@@ -226,8 +226,9 @@ async def set_override(db: aiosqlite.Connection, doc_dir: Path, doc_id: str, ove
             return set()
         tmp = doc_dir / "chunks.json.lang-tmp"
         tmp.write_text(json.dumps(chunks, indent=2), encoding="utf-8")
-        os.replace(tmp, doc_dir / "chunks.json")
-        chunk_store.invalidate_dir(doc_dir)
+        with audio_store.AUDIO_DELETE_LOCK:  # not halfway through giving a part another voice
+            os.replace(tmp, doc_dir / "chunks.json")
+            chunk_store.invalidate_dir(doc_dir)
         return changed
 
     changed = await asyncio.to_thread(write)
@@ -236,6 +237,7 @@ async def set_override(db: aiosqlite.Connection, doc_dir: Path, doc_id: str, ove
         "DELETE FROM chunk_audio WHERE doc_id = ? AND chunk_id = ?", [(doc_id, c) for c in sorted(changed)]
     )
     await db.commit()
+    await mixed_voices.settle_doc(db, doc_id)
     return bool(changed)
 
 

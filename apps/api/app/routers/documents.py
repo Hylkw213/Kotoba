@@ -32,7 +32,7 @@ from app.models import (
     SentencePositions,
 )
 from app.services import book_details
-from app.services import audio_store, chunk_store, doc_language, early_text, generation, reading_progress
+from app.services import audio_store, chunk_store, doc_language, early_text, generation, mixed_voices, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.events import GLOBAL_TOPIC
 from app.services.extraction import delete_doc_dir, filename_name, read_next, run_extraction, source_extension, source_path, title_from_filename
@@ -704,6 +704,7 @@ async def restore_document(doc_id: str, request: Request) -> Document:
     # delete_document marked it stopped in the scheduler; undo that or every
     # job for it would be discarded.
     request.app.state.scheduler.resume_document(doc_id)
+    mixed_voices.start_making(request.app, doc_id)
     return _row_to_document(await _fetch_doc_row(db, doc_id), await _start_at_body(db))
 
 
@@ -904,21 +905,31 @@ async def update_document_settings(
         # every write path must agree on the same rounding.
         fields["speed"] = round(update.speed * 20) / 20
 
-    if fields:
-        set_clause = ", ".join(f"{k} = ?" for k in fields)
-        await db.execute(
-            f"UPDATE documents SET {set_clause} WHERE id = ?", (*fields.values(), doc_id)
-        )
-        if update.finished is not None:
-            # Listening stats: remember *when* it flipped on (keeping an
-            # earlier date), or forget it when it flips off.
-            await db.execute(
-                "UPDATE documents SET finished_at = "
-                + ("COALESCE(finished_at, ?)" if update.finished else "NULL")
-                + " WHERE id = ?",
-                ((_now_iso(), doc_id) if update.finished else (doc_id,)),
+    async with mixed_voices.lock(request.app):
+        # Read again: another voice change may just have finished.
+        row = await _fetch_doc_row(db, doc_id)
+        old_voice = (row["engine_id"], row["voice_id"])
+        new_voice = (fields.get("engine_id", old_voice[0]), fields.get("voice_id", old_voice[1]))
+        if new_voice != old_voice and all(old_voice) and all(new_voice):
+            await mixed_voices.change_voice(
+                request.app, doc_id, old_voice, new_voice,
+                chunk_id=update.from_chunk_id, sentence_id=row["position_sentence_id"],
             )
-        await db.commit()
+        if fields:
+            set_clause = ", ".join(f"{k} = ?" for k in fields)
+            await db.execute(
+                f"UPDATE documents SET {set_clause} WHERE id = ?", (*fields.values(), doc_id)
+            )
+            if update.finished is not None:
+                # Listening stats: remember *when* it flipped on (keeping an
+                # earlier date), or forget it when it flips off.
+                await db.execute(
+                    "UPDATE documents SET finished_at = "
+                    + ("COALESCE(finished_at, ?)" if update.finished else "NULL")
+                    + " WHERE id = ?",
+                    ((_now_iso(), doc_id) if update.finished else (doc_id,)),
+                )
+            await db.commit()
 
     # `background_synthesis` is NOT a bare column write like the fields
     # above -- it must also keep `queue_position` in step (the invariant

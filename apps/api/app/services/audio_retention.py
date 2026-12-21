@@ -27,7 +27,7 @@ from typing import Any
 from fastapi import FastAPI
 
 from app.config import get_docs_dir
-from app.services import audio_store, chunk_store
+from app.services import audio_store, chunk_store, mixed_voices
 from app.services.events import GLOBAL_TOPIC
 
 _log = logging.getLogger(__name__)
@@ -139,6 +139,9 @@ async def prune_other_voices(app: FastAPI, doc_id: str) -> list[tuple[str, str]]
         if await _busy_reason(app, doc_id, allow_playing=True, allow_queued=True) is not None:
             return []
         engine_id, voice_id = row["engine_id"], row["voice_id"]
+        # POC (#161): earlier parts still play in the other voices.
+        if mixed_voices.load_state(doc_id)["parts"]:
+            return []
         audio_dir = get_docs_dir() / doc_id / "audio"
         pairs = await asyncio.to_thread(_other_voice_dirs, audio_dir, engine_id, voice_id)
         await db.execute(

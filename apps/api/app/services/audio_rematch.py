@@ -36,7 +36,7 @@ from typing import Any
 
 import aiosqlite
 
-from app.services import audio_store, chunk_store
+from app.services import audio_store, chunk_store, mixed_voices
 
 _log = logging.getLogger(__name__)
 
@@ -58,6 +58,7 @@ class _Pair:
     duration_s: Any
     timing_source: Any
     degraded: bool
+    made_by: tuple[Any, Any] = (None, None)  # engine, voice
 
 
 @dataclass
@@ -84,6 +85,14 @@ def _sig(st: os.stat_result) -> _Sig:
     return (st.st_mtime_ns, st.st_size, st.st_ino)
 
 
+def _read(path: Path) -> tuple[_Sig, Any]:
+    """The file's signature and its JSON, both of the same file: the part can
+    get other audio in between, and the old one back (a hard link, so the
+    very same file: `mixed_voices`)."""
+    with path.open(encoding="utf-8") as f:
+        return _sig(os.fstat(f.fileno())), json.loads(f.read())
+
+
 def _hashes(path: Path) -> dict[str, Any]:
     """`chunk id -> text_hash` in reading order; empty when unreadable."""
     try:
@@ -103,16 +112,16 @@ def _pairs_in(folder: Path) -> list[_Pair]:
         if not name.endswith(".json") or f"{stem}.opus" not in names:
             continue
         try:
-            st = (folder / name).stat()
-            data = json.loads((folder / name).read_text(encoding="utf-8"))
+            sig, data = _read(folder / name)
         except (OSError, ValueError):
             continue
         if not isinstance(data, dict) or not data.get("text_hash"):
             continue
         meta = data.get("meta")
         out.append(_Pair(
-            folder, stem, _sig(st), data["text_hash"], data.get("duration_s"), data.get("timing_source"),
+            folder, stem, sig, data["text_hash"], data.get("duration_s"), data.get("timing_source"),
             bool(data.get("degraded") or (isinstance(meta, dict) and meta.get("degraded"))),
+            (data.get("engine_id"), data.get("voice_id")),
         ))
     return out
 
@@ -143,7 +152,13 @@ def _plan(folder: Path, new_hashes: dict[str, Any]) -> _Plan:
     try:
         staging.mkdir()
         for pair, new_id in moves:
-            data = json.loads((pair.folder / f"{pair.chunk_id}.json").read_text(encoding="utf-8"))
+            try:
+                sig, data = _read(pair.folder / f"{pair.chunk_id}.json")
+            except FileNotFoundError:
+                continue  # `_apply` finds it gone too
+            if sig != pair.sig:
+                pair.sig = (0, 0, 0)  # replaced meanwhile: `_apply` leaves it
+                continue
             data["chunk_id"] = new_id
             (staging / f"{new_id}.json").write_text(
                 json.dumps(data, separators=(",", ":"), ensure_ascii=False), encoding="utf-8"
@@ -205,6 +220,20 @@ def _apply(plan: _Plan) -> dict[str, _Pair]:
     return out
 
 
+def _plays(doc_dir: Path, hashes: dict[str, Any]) -> dict[str, Any]:
+    """Part -> the kept voice it has now. Read again with the lock held: a
+    part can have changed voice since the plans were made."""
+    if not (doc_dir / "audio" / "mix.json").exists():
+        return {}
+    return {
+        pair.chunk_id: list(pair.made_by)
+        for folder in (doc_dir / "audio").glob(f"*/*/{audio_store.speed_key(audio_store.BASE_SPEED)}")
+        for pair in _pairs_in(folder)
+        if all(pair.made_by) and pair.made_by != (folder.parent.parent.name, folder.parent.name)
+        and hashes.get(pair.chunk_id) == pair.text_hash
+    }
+
+
 def install(doc_dir: Path, suffix: str = NEW_SUFFIX) -> Installed:
     """Renames the worker's `text.json.tmp`/`chunks.json.tmp` (and a PDF's
     `positions.json.tmp`, which only a complete text has) into place
@@ -247,6 +276,14 @@ def install(doc_dir: Path, suffix: str = NEW_SUFFIX) -> Installed:
                 done.audio[(engine, voice, speed)] = _apply(plan)
             except OSError:
                 _log.warning("moving the cached audio in %s failed", plan.folder, exc_info=True)
+        if done.new_hashes:
+            try:
+                mixed_voices.remap(
+                    doc_dir, done.old_hashes, done.new_hashes, _plays(doc_dir, done.new_hashes),
+                    complete=suffix == NEW_SUFFIX,
+                )
+            except OSError:
+                _log.warning("the voices of %s's parts got lost", doc_dir, exc_info=True)
     return done
 
 

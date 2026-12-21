@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 import aiosqlite
 import httpx
 
-from app.services import audio_store, chunk_store, timings
+from app.services import audio_store, chunk_store, mixed_voices, timings
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.engines import EngineBadResponseError, EngineUnreachableError
 
@@ -442,8 +442,19 @@ class JobRunner:
             logger.exception("synthesis failed for %s/%s", doc_id, chunk_id)
             await self.record_transient_failure(doc_id, chunk_id, instance_id, voice_id, speed, exc)
         finally:
-            reserved.discard(job["key"])
-            s._wake_instance(instance_id)
+            try:
+                # Parts of this book may change voice while they are made:
+                # the row says what is there in the end (#161). Also after a
+                # job that didn't land, in any book: a cancel that arrives
+                # while a failure is recorded left it `synthesizing`.
+                if speed == audio_store.BASE_SPEED and (landed is None or mixed_voices.has_mix(doc_id)):
+                    if not await asyncio.shield(
+                        mixed_voices.settle_row(s.db, doc_id, chunk_id, (engine_id, voice_id), unmark=True)
+                    ):
+                        s.forget_chunk(doc_id, chunk_id)
+            finally:
+                reserved.discard(job["key"])
+                s._wake_instance(instance_id)
 
     async def _requeue_cancelled(
         self, doc_id: str, chunk: dict[str, Any], engine_id: str, voice_id: str, speed: float
