@@ -18,6 +18,9 @@ version is also its GitHub release notes (`scripts/release.sh`).
   ("Added 48 books. 2 files couldn't be read: …"). Only the first was read
   before. Books dropped anywhere else in the window are read in too; that did
   nothing before. (#219)
+- **Renaming or moving a book in your library folder keeps it as it was**: its
+  place, bookmarks, stats and prepared audio stay, and it isn't added a second
+  time. A rescan finds it again by its content. (#222)
 - **A book with the wrong file extension is read anyway**: an EPUB named
   `.pdf` (or any of PDF, EPUB, MOBI and Word under another one) is read as
   what it is, from an upload or the library folder. A PDF that still can't be
@@ -28,6 +31,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
   books. A backup made with an older Kotoba still restores; its books are read
   again, and the restore dialog says so. Books are also read in about a tenth
   faster. (#207)
+- **Phone: a finished file no longer overrides the computer's place**: a
+  player left at the end of a file kept saving and sending its place, so a
+  place moved on the computer after that was undone within a minute, and the
+  phone opened the book at its own place without asking. The phone now saves
+  and sends a place only when it has changed. (#215)
 - **A voice that part of a book uses can't be deleted**: a blend or other voice
   of your own given to a stretch of a book (“Give these parts another
   voice”) could be deleted, and the book then showed a raw error. Deleting

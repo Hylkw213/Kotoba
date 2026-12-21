@@ -2858,6 +2858,11 @@ export interface components {
             /** Imported */
             imported: number;
             /**
+             * Moved
+             * @default 0
+             */
+            moved: number;
+            /**
              * Positions Updated
              * @default 0
              */

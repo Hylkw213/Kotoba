@@ -334,7 +334,7 @@ async def test_sync_library_imports_every_book_including_nested(
 
     r = await client.post("/api/library/sync")
     assert r.status_code == 200, r.text
-    assert r.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0}
+    assert r.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0, "moved": 0}
 
     docs = await _wait_until_all_ready(client)
     assert len(docs) == 3
@@ -362,11 +362,11 @@ async def test_sync_library_idempotent(client, monkeypatch, library_root, tmp_pa
     await _configure_library(client, monkeypatch, library_root, tmp_path)
 
     r1 = await client.post("/api/library/sync")
-    assert r1.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0}
+    assert r1.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0, "moved": 0}
     await _wait_until_all_ready(client)
 
     r2 = await client.post("/api/library/sync")
-    assert r2.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0}
+    assert r2.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0, "moved": 0}
 
     r = await client.get("/api/docs")
     assert len(r.json()) == 3  # no duplicates
@@ -414,12 +414,64 @@ async def test_sync_library_removes_duplicate_imports(
     assert len((await client.get("/api/docs")).json()) == 5
 
     r = await client.post("/api/library/sync")
-    assert r.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0, "deduplicated": 2, "positions_updated": 0}
+    assert r.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0, "deduplicated": 2, "positions_updated": 0, "moved": 0}
     docs = (await client.get("/api/docs")).json()
     assert len(docs) == 3
     assert {d["id"] for d in docs} >= {keep["id"]}
     assert not (get_docs_dir() / "doc-dup-extracting").exists()
     assert not (get_docs_dir() / "doc-dup-ready").exists()
+
+
+async def test_sync_library_keeps_a_renamed_or_moved_book(
+    client, monkeypatch, library_root, tmp_path, fake_extraction
+):
+    """#222: a book renamed, or moved into another folder, is matched to its
+    new file by content and keeps its document (position, bookmarks, audio),
+    instead of being imported again beside a book whose file is gone."""
+    await _configure_library(client, monkeypatch, library_root, tmp_path)
+    await client.post("/api/library/sync")
+    docs = await _wait_until_all_ready(client)
+    ids = {d["library_book_id"]: d["id"] for d in docs}
+
+    (library_root / "Authors" / "Someone").mkdir(parents=True)
+    (library_root / "Nonfiction" / "Report.PDF").rename(library_root / "Authors" / "Someone" / "The Report.pdf")
+    (library_root / "Fiction" / "Foundation.epub").rename(library_root / "Fiction" / "Foundation (1951).epub")
+    r = await client.post("/api/library/sync")
+    assert r.json() == {
+        "imported": 0, "skipped": 1, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0, "moved": 2,
+    }
+    docs = (await client.get("/api/docs")).json()
+    assert len(docs) == 3
+    by_id = {d["id"]: d for d in docs}
+    assert by_id[ids["Nonfiction/Report.PDF"]]["library_book_id"] == "Authors/Someone/The Report.pdf"
+    assert by_id[ids["Nonfiction/Report.PDF"]]["filename"] == "The Report.pdf"
+    assert by_id[ids["Fiction/Foundation.epub"]]["library_book_id"] == "Fiction/Foundation (1951).epub"
+
+    # The next sync finds nothing new.
+    r = await client.post("/api/library/sync")
+    assert r.json()["imported"] == 0 and r.json()["moved"] == 0 and r.json()["skipped"] == 3
+
+
+async def test_sync_library_imports_a_changed_file_and_leaves_a_trashed_book(
+    client, monkeypatch, library_root, tmp_path, fake_extraction
+):
+    """Only the same content counts as the same book, and a book in the
+    trash isn't moved: emptying the trash deletes its file in the folder."""
+    await _configure_library(client, monkeypatch, library_root, tmp_path)
+    await client.post("/api/library/sync")
+    docs = await _wait_until_all_ready(client)
+    ids = {d["library_book_id"]: d["id"] for d in docs}
+
+    report = library_root / "Nonfiction" / "Report.PDF"
+    (library_root / "Nonfiction" / "Report v2.PDF").write_bytes(report.read_bytes() + b"\n%% edited\n")
+    report.unlink()
+    assert (await client.delete(f"/api/docs/{ids['Fiction/Foundation.epub']}")).status_code in (200, 204)
+    (library_root / "Fiction" / "Foundation.epub").rename(library_root / "Fiction" / "Renamed.epub")
+    r = await client.post("/api/library/sync")
+    assert r.json()["moved"] == 0 and r.json()["imported"] == 2
+    docs = (await client.get("/api/docs")).json()
+    old = next(d for d in docs if d["id"] == ids["Nonfiction/Report.PDF"])
+    assert old["library_book_id"] == "Nonfiction/Report.PDF"
 
 
 async def test_sync_library_skips_unreadable_entry_without_failing(
@@ -439,7 +491,7 @@ async def test_sync_library_skips_unreadable_entry_without_failing(
     r = await client.post("/api/library/sync")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body == {"imported": 2, "skipped": 0, "total": 3, "errors": 1, "deduplicated": 0, "positions_updated": 0}
+    assert body == {"imported": 2, "skipped": 0, "total": 3, "errors": 1, "deduplicated": 0, "positions_updated": 0, "moved": 0}
 
     docs = await _wait_until_all_ready(client)
     assert len(docs) == 2

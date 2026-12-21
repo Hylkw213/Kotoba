@@ -2400,6 +2400,11 @@
             "title": "Imported",
             "type": "integer"
           },
+          "moved": {
+            "default": 0,
+            "title": "Moved",
+            "type": "integer"
+          },
           "positions_updated": {
             "default": 0,
             "title": "Positions Updated",
