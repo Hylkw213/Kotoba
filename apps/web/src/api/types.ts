@@ -889,6 +889,13 @@ export interface ModelsChangedEvent {
   models: VoiceModel[];
 }
 
+/** Global `settings.changed`: the settings were written (`"settings"`), or
+ * every document's start moved (`"start_at_body"`, `"body_start"`,
+ * `"language"`), so documents need refetching too. */
+export interface SettingsChangedEvent {
+  reason: string;
+}
+
 /** `GET /api/backup/estimate` */
 export interface BackupEstimate {
   books: number;

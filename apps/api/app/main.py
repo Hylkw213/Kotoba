@@ -13,12 +13,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
@@ -380,6 +384,27 @@ app.include_router(generation_router.router)
 app.include_router(backup_router.router)
 app.include_router(lifecycle.router)
 openapi_errors.install(app)
+
+
+def _json_safe(value: Any) -> Any:
+    """`value` with every NaN/Infinity turned into its string spelling, which
+    strict JSON (what `JSONResponse` writes) can't carry as a number."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_json_safe(v) for v in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """FastAPI's own 422, except that a body holding NaN or Infinity (Python's
+    `json.loads` accepts both) no longer makes it fail: its errors echo the
+    input back, and encoding that raised a ValueError, so the client got a
+    500 and a reset connection instead of the 422 (#202)."""
+    return JSONResponse(status_code=422, content={"detail": _json_safe(jsonable_encoder(exc.errors()))})
 
 
 if STATIC_DIR.exists():

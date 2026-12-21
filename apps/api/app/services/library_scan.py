@@ -89,6 +89,10 @@ def resolve_library_path(configured_path: str, host_home: str | None, *, windows
     # can be under home anyway.
     if windows and _is_unc_or_device(configured_path):
         raise LibraryScanError(not_mounted_msg)
+    # No file system takes a NUL in a path; `.resolve()` would raise a
+    # ValueError for it, a 500 instead of a message (#203).
+    if "\0" in configured_path:
+        raise LibraryScanError("Library folder path can't contain a NUL character")
     home = Path(host_home).resolve()
     # A leading `~` means the *host's* home (the one that's mounted), not
     # the container's -- so expand it against HOST_HOME by hand rather

@@ -35,6 +35,8 @@ const mockRefreshGeneration = vi.fn();
 const mockApplyGenerationState = vi.fn();
 const mockLoadSettings = vi.fn();
 const mockSyncLibrary = vi.fn();
+// Handlers App passed to `subscribeToEvents`, by URL: the latest wins.
+const mockSseHandlers = new Map<string, Record<string, (data: unknown) => void>>();
 // Stable references (module-level, not re-created per selector call) --
 // same contract a real zustand store has (action identities don't change
 // across renders). Getting this wrong matters here specifically: App.tsx's
@@ -116,7 +118,10 @@ vi.mock("./store/reader", () => ({
 }));
 
 vi.mock("./api/sse", () => ({
-  subscribeToEvents: () => ({ close: () => {} }),
+  subscribeToEvents: (url: string, handlers: Record<string, (data: unknown) => void>) => {
+    mockSseHandlers.set(url, handlers);
+    return { close: () => {} };
+  },
   docEventsUrl: (id: string) => `/api/docs/${id}/events`,
   globalEventsUrl: () => "/api/events",
 }));
@@ -973,5 +978,47 @@ describe("App player bar / loaded-vs-visible book", () => {
     });
     expect(mockRecenter).toHaveBeenCalledTimes(1);
     expect(window.location.hash).toBe("#/doc/doc-1");
+  });
+});
+
+describe("App settings.changed (#205)", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    window.location.hash = "";
+    mockCurrentDocId = null;
+    mockSettings = baseSettings();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  async function receive(reason: string): Promise<void> {
+    await act(async () => {
+      root.render(<App />);
+    });
+    mockLoadSettings.mockReset();
+    mockLoadLibrary.mockReset();
+    await act(async () => {
+      mockSseHandlers.get("/api/events")!["settings.changed"]({ reason });
+    });
+  }
+
+  it("reloads the settings when they were written elsewhere", async () => {
+    await receive("settings");
+    expect(mockLoadSettings).toHaveBeenCalledTimes(1);
+    expect(mockLoadLibrary).not.toHaveBeenCalled();
+  });
+
+  it("also reloads the documents when their start moved", async () => {
+    await receive("start_at_body");
+    expect(mockLoadSettings).toHaveBeenCalledTimes(1);
+    expect(mockLoadLibrary).toHaveBeenCalledTimes(1);
   });
 });

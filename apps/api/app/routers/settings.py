@@ -237,10 +237,9 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         engines_mgr.set_vram_reserve_mb(update.vram_reserve_mb)
 
     # Every Document's effective start changes: the scheduler re-ranks from
-    # the new start and clients refetch their documents.
+    # the new start and clients refetch their documents (the event below).
     if update.start_at_body is not None:
         request.app.state.scheduler.set_start_at_body(update.start_at_body)
-        await request.app.state.bus.publish(GLOBAL_TOPIC, "settings.changed", {"reason": "start_at_body"})
 
     # `downloads_paused` is a live switch: the scheduler's
     # cached copy flips and every loop wakes now; the queue panel hears it
@@ -265,6 +264,13 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         scaler = getattr(request.app.state, "scaler", None)
         if scaler is not None:
             scaler.set_learning(update.learn_pool_size)
+
+    # Every write is announced, so another window (or tab) shows it without
+    # a reload (#205). `start_at_body` also moves every document's start,
+    # so that reason tells clients to refetch their documents too.
+    if fields:
+        reason = "start_at_body" if update.start_at_body is not None else "settings"
+        await request.app.state.bus.publish(GLOBAL_TOPIC, "settings.changed", {"reason": reason})
 
     row = await _fetch_row(db)
     return _row_to_settings(row)
