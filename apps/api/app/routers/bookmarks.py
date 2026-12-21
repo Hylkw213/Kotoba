@@ -23,7 +23,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from app.config import get_docs_dir
 from app.db import Database, Reads, Transaction
 from app.models import Bookmark, BookmarkCreate, BookmarkUpdate
-from app.routers.documents import _fetch_doc_row
+from app.services.documents import fetch_doc_row
 from app.services import bookmarks as svc
 from app.routers.phone import REMOTE_TOPIC
 from app.services.events import GLOBAL_TOPIC
@@ -112,7 +112,7 @@ async def list_all_bookmarks(request: Request, updated_since: str | None = None)
 @router.get("/api/docs/{doc_id}/bookmarks", response_model=list[Bookmark])
 async def list_bookmarks(doc_id: str, request: Request, updated_since: str | None = None) -> list[Bookmark]:
     db: Database = request.app.state.db
-    await _fetch_doc_row(db, doc_id)
+    await fetch_doc_row(db, doc_id)
     return await _list(db, doc_id, updated_since)
 
 
@@ -129,7 +129,7 @@ async def _get(db: Reads, bookmark_id: str) -> aiosqlite.Row | None:
 @router.post("/api/docs/{doc_id}/bookmarks", response_model=Bookmark, status_code=201)
 async def create_bookmark(doc_id: str, body: BookmarkCreate, request: Request, response: Response) -> Bookmark:
     db: Database = request.app.state.db
-    await _fetch_doc_row(db, doc_id)
+    await fetch_doc_row(db, doc_id)
     sentences = svc.load_sentences(get_docs_dir() / doc_id)
     desc = svc.describe(sentences, body.sentence_id, body.end_sentence_id) if sentences else None
     now = svc.now_iso()

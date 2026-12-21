@@ -39,6 +39,7 @@ from app.services import backup
 from app.services import shutdown as shutdown_state
 from app.services import voice_models
 from app.services import export as export_service
+from app.services.documents import requeue_interrupted_extractions
 from app.services.engine_scaler import EngineScaler
 from app.services.host_load import HostLoad
 from app.services.engine_speed import EngineSpeed
@@ -233,7 +234,7 @@ async def lifespan(app: FastAPI):
     # Docs left mid-extraction by the previous process (see
     # requeue_interrupted_extractions) go back through the normal
     # extraction path before the library sync below adds more.
-    requeued = await documents.requeue_interrupted_extractions(app)
+    requeued = await requeue_interrupted_extractions(app)
     if requeued:
         _log.info("re-queued %d interrupted extraction(s) from the previous run", requeued)
 

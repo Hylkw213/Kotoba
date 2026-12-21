@@ -1,30 +1,25 @@
 """`/api/docs` — upload, list, fetch, delete, settings/position, text/chunks.
 
-Extraction itself lives in `app/services/extraction.py`; this router just
-validates the upload, writes `source.<format>` (see
-`extraction.source_path` for how call sites find it again), inserts the
-`documents` row, and kicks off extraction as a background task.
+This router validates an upload and writes `source.<format>` (see
+`extraction.source_path` for how call sites find it again). Making the
+`documents` row and starting the extraction is `app/services/documents.py`;
+the extraction itself is `app/services/extraction.py`.
 """
 
 from __future__ import annotations
 
 import asyncio
-import datetime
 import filecmp
-import json
 import uuid
 import zipfile
 from pathlib import Path
-from typing import cast
 
-import aiosqlite
-from fastapi import APIRouter, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from app.config import get_docs_dir, get_max_upload_bytes
-from app.db import Database, Reads
+from app.db import Database
 from app.models import (
-    DocumentFormat,
     AudioModeUpdate,
     ChunksResponse,
     Document,
@@ -34,19 +29,25 @@ from app.models import (
     PositionUpdate,
     SentencePositions,
 )
-from app.services import book_details
-from app.services import audio_store, chunk_store, doc_language, early_text, generation, mixed_voices, reading_progress
-from app.services.background import track_acquire, track_background, track_background_task
+from app.services import audio_store, book_details, chunk_store, doc_language, generation, mixed_voices, reading_progress, trash
+from app.services.background import track_acquire, track_background
+from app.services.documents import (
+    DOC_COLS,
+    create_document_from_source,
+    fetch_doc_row,
+    find_cover_path,
+    now_iso,
+    reextract_and_resume,
+    row_to_document,
+    starts_at_body,
+    with_skipped,
+)
 from app.services.events import GLOBAL_TOPIC
-from app.services.extraction import delete_doc_dir, filename_name, read_next, run_extraction, source_extension, source_path, title_from_filename
+from app.services.extraction import delete_doc_dir, filename_name, read_next, source_extension, source_path
 
 router = APIRouter(prefix="/api/docs", tags=["documents"])
 
 UPLOAD_CHUNK_BYTES = 1024 * 1024
-
-
-def _now_iso() -> str:
-    return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
 # Per format: where its magic bytes are, and what they say. A PDF starts with
@@ -65,14 +66,6 @@ _UPLOAD_CONTENT_TYPES = {
     "text/markdown": "md",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
 }
-
-
-def _format_from_filename(filename: str) -> DocumentFormat:
-    """Derived from the stored filename's extension rather than a DB column
-    -- cheap, and the extension is exactly what decided which `source.<ext>`
-    was written at upload time (see `upload_document`)."""
-    ext = source_extension(filename)
-    return cast(DocumentFormat, ext) if ext in _UPLOAD_FORMATS else "pdf"
 
 
 def _file_problem(path: Path) -> str | None:
@@ -104,118 +97,6 @@ def _is_valid_epub(path: Path) -> bool:
             return "META-INF/container.xml" in names
     except zipfile.BadZipFile:
         return False
-
-
-def _find_cover_path(doc_id: str) -> Path | None:
-    """The doc's `cover.<ext>` file, if `app/services/extraction.py`'s
-    cover generation (or its `backfill_covers` migration) has produced one
-    -- purely a filesystem fact, no DB column (see `Document.has_cover`'s
-    docstring in app/models.py). At most one `cover.*` ever exists per doc
-    (`_generate_cover` removes any stale one before writing a new one), so
-    the first glob match is authoritative."""
-    return next(iter((get_docs_dir() / doc_id).glob("cover.*")), None)
-
-
-def _cover_version(cover: Path | None) -> int | None:
-    """The cover file's mtime in integer milliseconds (None: no cover).
-    Clients put it in `?v=` so a cover URL is immutable."""
-    if cover is None:
-        return None
-    try:
-        return int(cover.stat().st_mtime * 1000)
-    except OSError:
-        return None
-
-
-def _text_version(doc_id: str) -> int | None:
-    """`text.json`'s mtime in integer milliseconds (None: no text yet)."""
-    try:
-        return int((get_docs_dir() / doc_id / "text.json").stat().st_mtime * 1000)
-    except OSError:
-        return None
-
-
-async def _start_at_body(db: Reads) -> bool:
-    cur = await db.execute("SELECT start_at_body FROM settings WHERE id = 1")
-    row = await cur.fetchone()
-    return True if row is None else bool(row["start_at_body"])
-
-
-# `SELECT *` plus the live bookmark count (`Document.bookmark_count`).
-_DOC_COLS = (
-    "d.*, (SELECT COUNT(*) FROM bookmarks b WHERE b.document_id = d.id "
-    "AND b.deleted_at IS NULL) AS bookmark_count, "
-    "(SELECT group_concat(ci.collection_id) FROM collection_items ci WHERE ci.document_id = d.id) "
-    "AS collection_ids_csv"
-)
-
-
-def _split_ids(csv: str | None) -> list[str]:
-    return csv.split(",") if csv else []
-
-
-def _row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document:
-    cover = _find_cover_path(row["id"])
-    details = book_details.effective(row)
-    return Document(
-        id=row["id"],
-        title=row["title"],
-        filename=row["filename"],
-        format=_format_from_filename(row["filename"]),
-        page_count=row["page_count"],
-        status=row["status"],
-        readable=row["status"] == "ready" or early_text.is_open(row["id"]),
-        error=row["error"],
-        created_at=row["created_at"],
-        engine_id=row["engine_id"],
-        voice_id=row["voice_id"],
-        speed=row["speed"],
-        skip_captions=bool(row["skip_captions"]),
-        skip_footnotes=bool(row["skip_footnotes"]),
-        skip_tables=bool(row["skip_tables"]),
-        skip_front_matter=bool(row["skip_front_matter"]),
-        skip_references=bool(row["skip_references"]),
-        position_sentence_id=row["position_sentence_id"],
-        position_offset_s=row["position_offset_s"],
-        start_sentence_id=row["body_start_sentence_id"] if start_at_body else None,
-        start_chapter_id=row["body_start_chapter_id"] if start_at_body else None,
-        last_active_at=row["last_active_at"],
-        total_words=row["total_words"],
-        language=doc_language.effective(row),
-        detected_language=row["language"],
-        language_override=row["language_override"],
-        library_book_id=row["library_book_id"],
-        background_synthesis=bool(row["background_synthesis"]),
-        has_cover=cover is not None,
-        cover_version=_cover_version(cover),
-        text_version=_text_version(row["id"]),
-        reading_progress=row["reading_progress"],
-        finished=bool(row["finished"]),
-        deleted_at=row["deleted_at"],
-        ephemeral=bool(row["ephemeral"]),
-        audio_mode=row["audio_mode"],
-        prepared_at=row["prepared_at"],
-        bookmark_count=row["bookmark_count"] if "bookmark_count" in row.keys() else 0,
-        collection_ids=_split_ids(row["collection_ids_csv"] if "collection_ids_csv" in row.keys() else None),
-        extract_stage=row["extract_stage"],
-        extract_pct=row["extract_pct"],
-        **details,
-    )
-
-
-async def _fetch_doc_row(
-    db: Reads, doc_id: str, *, include_deleted: bool = False
-) -> aiosqlite.Row:
-    """404s for a doc that doesn't exist -- and, unless `include_deleted`
-    (only the delete/restore endpoints below pass it), also 404s for one
-    that's currently in the trash (`deleted_at` set), so every other
-    endpoint treats a soft-deleted document as gone, same as before it
-    had a recycle bin at all."""
-    cur = await db.execute(f"SELECT {_DOC_COLS} FROM documents d WHERE d.id = ?", (doc_id,))
-    row = await cur.fetchone()
-    if row is None or (row["deleted_at"] is not None and not include_deleted):
-        raise HTTPException(404, f"document {doc_id!r} not found")
-    return row
 
 
 def _same_source(new_source: Path, doc_ids: list[str]) -> str | None:
@@ -313,7 +194,7 @@ async def upload_document(
         if existing is not None:
             delete_doc_dir(doc_dir)
             response.status_code = 200
-            return _row_to_document(await _fetch_doc_row(db, existing), await _start_at_body(db))
+            return row_to_document(await fetch_doc_row(db, existing), await starts_at_body(db))
 
     return await create_document_from_source(
         request.app,
@@ -324,210 +205,12 @@ async def upload_document(
     )
 
 
-async def create_document_from_source(
-    app: FastAPI,
-    *,
-    doc_id: str,
-    doc_dir: Path,
-    stored_source_path: Path,
-    filename: str,
-    library_book_id: str | None = None,
-) -> Document:
-    """Shared tail of "I already have a source file written to disk at
-    `stored_source_path` (`doc_dir / 'source.<ext>'`), now make it a
-    `documents` row and kick off extraction" -- used by `upload_document`
-    above (after it finishes streaming+validating the uploaded file) and by
-    `services/library_sync.py`'s sync (after it copies a file straight off
-    the scanned library folder; no need to re-validate a file that's
-    already sitting on disk there). Looks up the `settings` (id=1)
-    defaults, INSERTs the `documents` row, and fires `run_extraction` as a
-    background task -- exactly what `upload_document` always did.
-
-    Takes `app` rather than `Request` so a caller with no request of its
-    own (the library sync's startup background task, see `app/main.py`'s
-    lifespan) can call this too -- everything this function needs
-    (`app.state.db`/`bus`/`background_tasks`) is reachable the same way
-    either kind of caller reaches it (`request.app` for a request handler).
-    """
-    title = title_from_filename(filename)
-    now = _now_iso()
-    db: Database = app.state.db
-
-    # New documents start with the app-level defaults (`settings`, id=1 —
-    # see `routers/settings.py`) instead of null engine_id/voice_id, so a
-    # freshly uploaded doc is playable immediately rather than showing
-    # "Choose engine" until the user picks one. Existing documents are
-    # never touched when these defaults change later.
-    async with db.transaction() as tx:
-        settings_cur = await tx.execute("SELECT * FROM settings WHERE id = 1")
-        settings_row = await settings_cur.fetchone()
-        if settings_row is None:
-            defaults = {
-                "engine_id": "kokoro",
-                "voice_id": "af_heart",
-                "speed": 1.0,
-                "skip_captions": 0,
-                "skip_footnotes": 0,
-                "skip_tables": 0,
-                "skip_front_matter": 1,
-                "skip_references": 1,
-                "ephemeral": 0,
-            }
-        else:
-            defaults = {
-                "engine_id": settings_row["default_engine_id"],
-                "voice_id": settings_row["default_voice_id"],
-                "speed": settings_row["default_speed"],
-                "skip_captions": settings_row["default_skip_captions"],
-                "skip_footnotes": settings_row["default_skip_footnotes"],
-                "skip_tables": settings_row["default_skip_tables"],
-                "skip_front_matter": settings_row["default_skip_front_matter"],
-                "skip_references": settings_row["default_skip_references"],
-                # "Listen only" is for books you upload to hear once -- a
-                # library import is by definition one you keep on disk.
-                "ephemeral": 0 if library_book_id else settings_row["default_ephemeral"],
-            }
-
-        await tx.execute(
-            """
-            INSERT INTO documents
-                (id, title, filename, status, created_at, engine_id, voice_id, speed,
-                 skip_captions, skip_footnotes, skip_tables, skip_front_matter, skip_references,
-                 library_book_id, ephemeral)
-            VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                doc_id,
-                title,
-                filename,
-                now,
-                defaults["engine_id"],
-                defaults["voice_id"],
-                defaults["speed"],
-                defaults["skip_captions"],
-                defaults["skip_footnotes"],
-                defaults["skip_tables"],
-                defaults["skip_front_matter"],
-                defaults["skip_references"],
-                library_book_id,
-                defaults["ephemeral"],
-            ),
-        )
-        # Read here: once the task has started it may be further along.
-        row = await _fetch_doc_row(tx, doc_id)
-
-    track_background_task(
-        app,
-        run_extraction(
-            db=db,
-            bus=app.state.bus,
-            doc_id=doc_id,
-            doc_dir=doc_dir,
-            source_file_path=stored_source_path,
-            opts_dict={"fallback_title": title},
-            engines=getattr(app.state, "engines", None),
-            scheduler=getattr(app.state, "scheduler", None),
-        ),
-    )
-
-    return _row_to_document(row, await _start_at_body(db))
-
-
-async def requeue_interrupted_extractions(app: FastAPI) -> int:
-    """Startup repair: every document still `uploaded`/`extracting` when
-    the api last stopped (a restart mid-way through a big library import,
-    say) would otherwise sit at "extracting" forever -- the in-flight
-    `run_extraction` tasks died with the old process and nothing recreated
-    them. Re-queues each one through the normal `run_extraction` path
-    (same admission gate as fresh uploads, so a restart with 50 queued
-    books doesn't start 50 extractions at once). A doc whose stored source
-    file is missing is marked `failed` instead. Returns how many were
-    re-queued."""
-    db: Database = app.state.db
-    cur = await db.execute(
-        "SELECT id, title FROM documents WHERE status IN ('uploaded', 'extracting') ORDER BY created_at, id"
-    )
-    sources: list[tuple[aiosqlite.Row, Path]] = []
-    missing: list[str] = []
-    for row in await cur.fetchall():
-        try:
-            sources.append((row, source_path(get_docs_dir() / row["id"])))
-        except FileNotFoundError:
-            missing.append(row["id"])
-    async with db.transaction() as tx:
-        await tx.executemany(
-            "UPDATE documents SET status = 'failed', error = ?, extract_stage = NULL, "
-            "extract_pct = NULL WHERE id = ?",
-            [("Extraction was interrupted and the stored source file is missing", i) for i in missing],
-        )
-        # Back to `uploaded` ("queued" in the UI) until the gate admits it,
-        # so the badge reflects reality rather than a stale "extracting" --
-        # and clear any extract_stage/pct left over from before the
-        # restart, so a doc sitting `uploaded` never carries a stale stage
-        # (harmless today, since the UI only reads these while `status ==
-        # "extracting"`, but `run_extraction` resets them to "starting"/
-        # NULL on admission anyway -- this just keeps the row honest in
-        # the meantime).
-        await tx.executemany(
-            "UPDATE documents SET status = 'uploaded', extract_stage = NULL, extract_pct = NULL WHERE id = ?",
-            [(row["id"],) for row, _ in sources],
-        )
-    for row, stored_source_path in sources:
-        track_background_task(
-            app,
-            run_extraction(
-                db=db,
-                bus=app.state.bus,
-                doc_id=row["id"],
-                doc_dir=get_docs_dir() / row["id"],
-                source_file_path=stored_source_path,
-                opts_dict={"fallback_title": row["title"]},
-                engines=getattr(app.state, "engines", None),
-                scheduler=getattr(app.state, "scheduler", None),
-            ),
-        )
-    return len(sources)
-
-
-async def _reextract_and_resume(
-    *,
-    db: Database,
-    bus,
-    doc_id: str,
-    doc_dir: Path,
-    source_file_path: Path,
-    fallback_title: str,
-    scheduler,
-) -> None:
-    """Background-task body for `POST /{id}/reextract`: runs the normal
-    `run_extraction` (same worker-pool path as upload -- flips status
-    `extracting -> ready`/`failed`, rewrites `text.json`/`chunks.json`
-    atomically, moves `position_sentence_id` along with its sentence, see
-    `services/extraction.py`), then always resumes the scheduler
-    regardless of outcome (`scheduler.stop_document(doc_id)` was called
-    synchronously in the request handler below, before this task was even
-    scheduled, so in-flight synthesis can't race the rewrite) -- a
-    `finally` rather than only the success path, so a worker crash doesn't
-    leave the document's synthesis permanently stuck as "deleted"."""
-    try:
-        await run_extraction(
-            db=db,
-            bus=bus,
-            doc_id=doc_id,
-            doc_dir=doc_dir,
-            source_file_path=source_file_path,
-            opts_dict={"fallback_title": fallback_title},
-        )
-    finally:
-        scheduler.resume_document(doc_id)
-
-
 @router.post("/{doc_id}/read-next", status_code=204)
 async def read_document_next(doc_id: str, request: Request) -> None:
     """The user opened this book while its text still has to be read: it
     doesn't wait for the other books (see `extraction.read_next`). Does nothing
     for a book that isn't waiting."""
-    await _fetch_doc_row(request.app.state.db, doc_id)
+    await fetch_doc_row(request.app.state.db, doc_id)
     read_next(doc_id)
 
 
@@ -545,7 +228,7 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
     text is unchanged is kept, in every voice: it is renamed along when
     their chunk ids change (see `services/audio_rematch.py`)."""
     db: Database = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)
+    row = await fetch_doc_row(db, doc_id)
     if row["status"] == "extracting":
         raise HTTPException(409, f"document {doc_id!r} is already extracting")
 
@@ -558,7 +241,7 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
     scheduler = request.app.state.scheduler
     # Stop any in-flight synthesis for this doc *before* kicking off the
     # background task -- unlike delete, the doc is NOT actually deleted;
-    # `_reextract_and_resume` clears this mark in a `finally` once the new
+    # `reextract_and_resume` clears this mark in a `finally` once the new
     # text.json/chunks.json are safely in place (or extraction fails).
     scheduler.stop_document(doc_id)
 
@@ -568,15 +251,15 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
     # immediately after this one reliably sees 409, and this response's own
     # body already reflects the new status.
     async with db.transaction() as tx:
-        if (await _fetch_doc_row(tx, doc_id))["status"] == "extracting":
+        if (await fetch_doc_row(tx, doc_id))["status"] == "extracting":
             raise HTTPException(409, f"document {doc_id!r} is already extracting")
         await tx.execute("UPDATE documents SET status = 'extracting' WHERE id = ?", (doc_id,))
         # Read here: after the task has started it may be `ready` again.
-        extracting = await _fetch_doc_row(tx, doc_id)
+        extracting = await fetch_doc_row(tx, doc_id)
 
     track_background(
         request,
-        _reextract_and_resume(
+        reextract_and_resume(
             db=db,
             bus=request.app.state.bus,
             doc_id=doc_id,
@@ -587,16 +270,16 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
         ),
     )
 
-    return _row_to_document(extracting, await _start_at_body(db))
+    return row_to_document(extracting, await starts_at_body(db))
 
 
 @router.get("", response_model=list[Document])
 async def list_documents(request: Request) -> list[Document]:
     db: Database = request.app.state.db
-    cur = await db.execute(f"SELECT {_DOC_COLS} FROM documents d WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC")
+    cur = await db.execute(f"SELECT {DOC_COLS} FROM documents d WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC")
     rows = await cur.fetchall()
-    sab = await _start_at_body(db)
-    return [_row_to_document(r, sab) for r in rows]
+    sab = await starts_at_body(db)
+    return [row_to_document(r, sab) for r in rows]
 
 
 @router.get("/trash", response_model=list[Document])
@@ -604,17 +287,17 @@ async def list_trash(request: Request) -> list[Document]:
     """Registered ahead of `GET /{doc_id}` below -- a path-parameter route
     would otherwise swallow this literal `/trash` segment."""
     db: Database = request.app.state.db
-    cur = await db.execute(f"SELECT {_DOC_COLS} FROM documents d WHERE d.deleted_at IS NOT NULL ORDER BY d.deleted_at DESC")
+    cur = await db.execute(f"SELECT {DOC_COLS} FROM documents d WHERE d.deleted_at IS NOT NULL ORDER BY d.deleted_at DESC")
     rows = await cur.fetchall()
-    sab = await _start_at_body(db)
-    return [_row_to_document(r, sab) for r in rows]
+    sab = await starts_at_body(db)
+    return [row_to_document(r, sab) for r in rows]
 
 
 @router.get("/{doc_id}", response_model=Document)
 async def get_document(doc_id: str, request: Request) -> Document:
     db: Database = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)
-    return _row_to_document(row, await _start_at_body(db))
+    row = await fetch_doc_row(db, doc_id)
+    return row_to_document(row, await starts_at_body(db))
 
 
 _COVER_MEDIA_TYPES = {
@@ -640,8 +323,8 @@ async def get_document_cover(doc_id: str, request: Request) -> FileResponse:
     so without this every card in the trash rendered a broken image."""
     db: Database = request.app.state.db
     # 404 if the document itself doesn't exist (a trashed one still does)
-    await _fetch_doc_row(db, doc_id, include_deleted=True)
-    cover_path = _find_cover_path(doc_id)
+    await fetch_doc_row(db, doc_id, include_deleted=True)
+    cover_path = find_cover_path(doc_id)
     if cover_path is None:
         raise HTTPException(404, f"document {doc_id!r} has no cover")
     media_type = _COVER_MEDIA_TYPES.get(cover_path.suffix.lstrip(".").lower(), "application/octet-stream")
@@ -666,14 +349,11 @@ async def delete_document(doc_id: str, request: Request) -> Response:
     Except an ephemeral ("listen only") document, which is removed for
     good right away -- not keeping it is the whole point."""
     db: Database = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)  # 404 if missing or already deleted
+    row = await fetch_doc_row(db, doc_id)  # 404 if missing or already deleted
     # Stop the document's synthesis work immediately so in-flight jobs will
     # discard their results instead of recreating the directory
     request.app.state.scheduler.stop_document(doc_id)
     if row["ephemeral"]:
-        # Deferred: trash -> library_sync -> this module is an import cycle.
-        from app.services import trash
-
         if await trash.purge_document(db, row):
             return Response(status_code=204)
         # "Keep this book" got in first: it goes to the trash like any other.
@@ -686,9 +366,9 @@ async def delete_document(doc_id: str, request: Request) -> Response:
             # even after the source file is gone for good.
             await tx.execute(
                 "INSERT OR REPLACE INTO library_ignored (library_book_id, ignored_at) VALUES (?, ?)",
-                (row["library_book_id"], _now_iso()),
+                (row["library_book_id"], now_iso()),
             )
-        await tx.execute("UPDATE documents SET deleted_at = ? WHERE id = ?", (_now_iso(), doc_id))
+        await tx.execute("UPDATE documents SET deleted_at = ? WHERE id = ?", (now_iso(), doc_id))
     return Response(status_code=204)
 
 
@@ -698,7 +378,7 @@ async def restore_document(doc_id: str, request: Request) -> Document:
     in the trash (not yet purged by `app/services/trash.py`)."""
     db: Database = request.app.state.db
     async with db.transaction() as tx:
-        row = await _fetch_doc_row(tx, doc_id, include_deleted=True)
+        row = await fetch_doc_row(tx, doc_id, include_deleted=True)
         if row["deleted_at"] is None:
             raise HTTPException(400, f"document {doc_id!r} is not deleted")
         await tx.execute("UPDATE documents SET deleted_at = NULL WHERE id = ?", (doc_id,))
@@ -710,13 +390,13 @@ async def restore_document(doc_id: str, request: Request) -> Document:
     # job for it would be discarded.
     request.app.state.scheduler.resume_document(doc_id)
     mixed_voices.start_making(request.app, doc_id)
-    return _row_to_document(await _fetch_doc_row(db, doc_id), await _start_at_body(db))
+    return row_to_document(await fetch_doc_row(db, doc_id), await starts_at_body(db))
 
 
 @router.get("/{doc_id}/text")
 async def get_document_text(doc_id: str, request: Request) -> Response:
     db: Database = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)
+    row = await fetch_doc_row(db, doc_id)
     text_path = get_docs_dir() / doc_id / "text.json"
     if not text_path.exists():
         raise HTTPException(409, f"document {doc_id!r} is not ready yet (status={row['status']!r})")
@@ -736,7 +416,7 @@ async def get_document_source(doc_id: str, request: Request) -> FileResponse:
     `FileResponse` answers range requests, so only the part of a big PDF
     that is being looked at has to be read."""
     db: Database = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)
+    row = await fetch_doc_row(db, doc_id)
     try:
         path = source_path(get_docs_dir() / row["id"])
     except FileNotFoundError:
@@ -760,7 +440,7 @@ async def get_document_positions(doc_id: str, request: Request) -> Response:
     fields are empty when that isn't known: an e-book, a book whose text was
     extracted before positions were kept, or one that isn't finished."""
     db: Database = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)
+    row = await fetch_doc_row(db, doc_id)
     path = get_docs_dir() / row["id"] / "positions.json"
     try:
         content = await asyncio.to_thread(path.read_bytes)
@@ -786,7 +466,7 @@ async def get_document_image(doc_id: str, name: str, request: Request) -> Respon
     can never later resolve to different bytes.
     """
     db: Database = request.app.state.db
-    await _fetch_doc_row(db, doc_id)  # 404 if the document itself doesn't exist
+    await fetch_doc_row(db, doc_id)  # 404 if the document itself doesn't exist
     if not name or "/" in name or "\\" in name or name in (".", ".."):
         raise HTTPException(400, "invalid image name")
     images_dir = get_docs_dir() / doc_id / "images"
@@ -807,7 +487,7 @@ async def get_document_image(doc_id: str, name: str, request: Request) -> Respon
 @router.get("/{doc_id}/chunks", response_model=ChunksResponse)
 async def get_document_chunks(doc_id: str, request: Request) -> ChunksResponse:
     db: Database = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)
+    row = await fetch_doc_row(db, doc_id)
     try:
         chunks = await chunk_store.load_chunks(doc_id)
     except FileNotFoundError:
@@ -820,44 +500,8 @@ async def get_document_chunks(doc_id: str, request: Request) -> ChunksResponse:
     # Additive `skipped`: the same rule the desktop reader applies
     # (apps/web `isBlockSkipped`) so thin clients (the phone) need neither
     # block kinds nor the global skip_credits setting.
-    chunks = await _with_skipped(db, doc_id, row, chunks)
+    chunks = await with_skipped(db, doc_id, row, chunks)
     return ChunksResponse(chunks=chunks, readiness=readiness)
-
-
-async def _skip_kinds(db: Database, row) -> dict[str, bool]:
-    """Which skippable block kinds this doc leaves out of playback."""
-    from app.services.export import read_skip_credits
-
-    return {
-        "caption": bool(row["skip_captions"]),
-        "footnote": bool(row["skip_footnotes"]),
-        "metadata": bool(row["skip_front_matter"]),
-        "table": bool(row["skip_tables"]),
-        "reference": bool(row["skip_references"]),
-        "credit": await read_skip_credits(db),
-    }
-
-
-async def _with_skipped(db: Database, doc_id: str, row, chunks: list[dict]) -> list[dict]:
-    by_kind = await _skip_kinds(db, row)
-    return await asyncio.to_thread(_with_skipped_sync, doc_id, by_kind, chunks)
-
-
-def _with_skipped_sync(doc_id: str, by_kind: dict[str, bool], chunks: list[dict]) -> list[dict]:
-    """`chunks` with a `skipped` flag each. Reads and parses the whole
-    `text.json` (multi-MB for a big book): call off the event loop."""
-    text_path = get_docs_dir() / doc_id / "text.json"
-    try:
-        blocks = json.loads(text_path.read_text(encoding="utf-8")).get("blocks", [])
-    except (OSError, ValueError):
-        return [{**c, "skipped": False} for c in chunks]
-    block_by_id = {b["id"]: b for b in blocks}
-
-    def skipped(c: dict) -> bool:
-        b = block_by_id.get(c.get("block_id"))
-        return bool(b and b.get("skippable") and by_kind.get(b.get("kind"), False))
-
-    return [{**c, "skipped": skipped(c)} for c in chunks]
 
 
 @router.patch("/{doc_id}/settings", response_model=Document)
@@ -865,7 +509,7 @@ async def update_document_settings(
     doc_id: str, update: DocumentSettingsUpdate, request: Request
 ) -> Document:
     db: Database = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)
+    row = await fetch_doc_row(db, doc_id)
 
     engines_mgr = request.app.state.engines
     target_engine_id = update.engine_id if update.engine_id is not None else row["engine_id"]
@@ -914,7 +558,7 @@ async def update_document_settings(
     revoiced = added = False
     async with mixed_voices.lock(request.app):
         # Read again: another voice change may just have finished.
-        row = await _fetch_doc_row(db, doc_id)
+        row = await fetch_doc_row(db, doc_id)
         old_voice = (row["engine_id"], row["voice_id"])
         new_voice = (update.engine_id or old_voice[0], update.voice_id or old_voice[1])
         at = {"chunk_id": update.from_chunk_id, "sentence_id": row["position_sentence_id"]}
@@ -923,7 +567,7 @@ async def update_document_settings(
             await mixed_voices.change_voice(request.app, doc_id, old_voice, new_voice, **at)
         try:
             async with db.transaction() as tx:
-                row = await _fetch_doc_row(tx, doc_id)
+                row = await fetch_doc_row(tx, doc_id)
                 if fields:
                     set_clause = ", ".join(f"{k} = ?" for k in fields)
                     await tx.execute(f"UPDATE documents SET {set_clause} WHERE id = ?", (*fields.values(), doc_id))
@@ -934,7 +578,7 @@ async def update_document_settings(
                         "UPDATE documents SET finished_at = "
                         + ("COALESCE(finished_at, ?)" if update.finished else "NULL")
                         + " WHERE id = ?",
-                        ((_now_iso(), doc_id) if update.finished else (doc_id,)),
+                        ((now_iso(), doc_id) if update.finished else (doc_id,)),
                     )
                 # `background_synthesis` is NOT a bare column write like the fields
                 # above -- it must also keep `queue_position` in step (the invariant
@@ -965,8 +609,8 @@ async def update_document_settings(
     elif revoiced:
         await generation.after_revoice(request.app, doc_id, added)
 
-    row = await _fetch_doc_row(db, doc_id)
-    doc = _row_to_document(row, await _start_at_body(db))
+    row = await fetch_doc_row(db, doc_id)
+    doc = row_to_document(row, await starts_at_body(db))
 
     if doc.engine_id:
         # Acquiring a (possibly cold) engine can take a while (first-run
@@ -986,7 +630,7 @@ async def update_document_details(doc_id: str, update: DocumentDetailsUpdate, re
     as overrides so a re-extract never undoes them. 409 for a new language
     while the book is being extracted (its text is about to be replaced)."""
     db: Database = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)
+    row = await fetch_doc_row(db, doc_id)
     fields = {k: getattr(update, k) for k in update.model_fields_set}
     if "title" in fields and not (fields["title"] or "").strip():
         raise HTTPException(400, "title can't be empty")
@@ -1000,8 +644,8 @@ async def update_document_details(doc_id: str, update: DocumentDetailsUpdate, re
             await generation.revoice(request.app, doc_id)  # a downloaded book: make the changed parts again
         elif changed:
             request.app.state.scheduler.retarget(doc_id)
-    row = await _fetch_doc_row(db, doc_id)
-    return _row_to_document(row, await _start_at_body(db))
+    row = await fetch_doc_row(db, doc_id)
+    return row_to_document(row, await starts_at_body(db))
 
 
 def _language_choice(value: str | None) -> str | None:
@@ -1020,7 +664,7 @@ def _language_choice(value: str | None) -> str | None:
 async def language_impact(doc_id: str, request: Request, language: str | None = None) -> LanguageImpact:
     """How much audio choosing `language` (left out = automatic) would
     change, for "Edit details" to say so before saving."""
-    row = await _fetch_doc_row(request.app.state.db, doc_id)
+    row = await fetch_doc_row(request.app.state.db, doc_id)
     return await doc_language.impact(row, get_docs_dir() / doc_id, _language_choice(language))
 
 
@@ -1030,10 +674,10 @@ async def set_audio_mode(doc_id: str, body: AudioModeUpdate, request: Request) -
     book in the generation queue, the others take it out. 422 on any other
     value."""
     db: Database = request.app.state.db
-    await _fetch_doc_row(db, doc_id)
+    await fetch_doc_row(db, doc_id)
     await generation.set_audio_mode(request.app, doc_id, body.mode)
     await generation.refresh_and_publish(request.app)
-    return _row_to_document(await _fetch_doc_row(db, doc_id), await _start_at_body(db))
+    return row_to_document(await fetch_doc_row(db, doc_id), await starts_at_body(db))
 
 
 @router.put("/{doc_id}/position", response_model=Document)
@@ -1041,10 +685,10 @@ async def update_document_position(
     doc_id: str, update: PositionUpdate, request: Request
 ) -> Document:
     db: Database = request.app.state.db
-    await _fetch_doc_row(db, doc_id)
+    await fetch_doc_row(db, doc_id)
     await _write_position(db, doc_id, update.position_sentence_id, update.position_offset_s)
-    row = await _fetch_doc_row(db, doc_id)
-    doc = _row_to_document(row, await _start_at_body(db))
+    row = await fetch_doc_row(db, doc_id)
+    doc = row_to_document(row, await starts_at_body(db))
     # Lets every other client (the desktop library card's "N% read" when the
     # phone companion pushes a position) patch this doc without a refetch.
     await request.app.state.bus.publish(
@@ -1073,5 +717,5 @@ async def _write_position(
         await tx.execute(
             "UPDATE documents SET position_sentence_id = ?, position_offset_s = ?, "
             "reading_progress = COALESCE(?, reading_progress), last_active_at = ? WHERE id = ?",
-            (sentence_id, offset_s, fraction, _now_iso(), doc_id),
+            (sentence_id, offset_s, fraction, now_iso(), doc_id),
         )

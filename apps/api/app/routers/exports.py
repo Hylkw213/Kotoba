@@ -35,7 +35,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from app.models import ExportStarted, ExportTimeline, Job, VoiceId
-from app.routers.documents import _fetch_doc_row
+from app.services.documents import fetch_doc_row
 from app.services import audio_retention, chunk_store, export, mixed_voices
 
 logger = logging.getLogger(__name__)
@@ -137,7 +137,7 @@ class ExportListItem(BaseModel):
 )
 async def start_export(doc_id: str, body: ExportRequest, request: Request) -> ExportStarted:
     db = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)
+    row = await fetch_doc_row(db, doc_id)
     if row["status"] != "ready":
         raise HTTPException(409, f"document {doc_id!r} is not ready yet (status={row['status']!r})")
 
@@ -377,7 +377,7 @@ async def list_exports(doc_id: str, request: Request, partial: bool = False) -> 
     """`partial=true` also lists exports of selected chapters (see the module
     docstring for why they are left out otherwise)."""
     db = request.app.state.db
-    await _fetch_doc_row(db, doc_id)  # 404 if unknown doc
+    await fetch_doc_row(db, doc_id)  # 404 if unknown doc
     cur = await db.execute(
         "SELECT * FROM jobs WHERE doc_id = ? AND kind = 'export' ORDER BY created_at DESC, id DESC",
         (doc_id,),

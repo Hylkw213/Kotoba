@@ -1,7 +1,7 @@
 """EPUB upload support for `/api/docs` (see the plan's "Feature: EPUB
 input"). The textpipe side (`textpipe.pipeline.run` dispatching on
 `.epub`) may not have landed yet when these run, so every test that needs
-extraction to actually finish monkeypatches `documents.run_extraction`
+extraction to actually finish monkeypatches `services.documents.run_extraction`
 with a fake that writes a minimal `text.json`/`chunks.json` and flips the
 doc to `ready` -- this exercises the API's own upload validation,
 `source_path` resolution, and `format` field independently of textpipe.
@@ -19,7 +19,7 @@ import zipfile
 import pytest
 
 from app.config import get_docs_dir
-from app.routers import documents as documents_router
+from app.services import documents as documents_service
 from tests.dbwrite import write
 
 
@@ -141,10 +141,10 @@ async def _fake_run_extraction(
 
 @pytest.fixture
 def fake_extraction(monkeypatch):
-    """Swaps `documents.run_extraction` for `_fake_run_extraction` so
+    """Swaps `services.documents.run_extraction` for `_fake_run_extraction` so
     upload/reextract tests don't depend on textpipe's EPUB support having
     landed yet."""
-    monkeypatch.setattr(documents_router, "run_extraction", _fake_run_extraction)
+    monkeypatch.setattr(documents_service, "run_extraction", _fake_run_extraction)
 
 
 async def _poll_status(client, doc_id: str, timeout: float = 10.0) -> dict:

@@ -39,7 +39,7 @@ export type AudioMode = "stream" | "save" | "full";
  *
  * Field notes that live nowhere else:
  * - `format` is derived from `filename`'s extension (see
- *   `apps/api/app/routers/documents.py::_format_from_filename`);
+ *   `apps/api/app/services/documents.py::_format_from_filename`);
  *   `page_count` is pages for pdf, spine-document count ("sections") for
  *   epub/mobi -- see `Library.tsx`.
  * - `skip_front_matter` defaults `true` for new documents, unlike the other
