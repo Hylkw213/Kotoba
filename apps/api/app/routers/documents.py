@@ -29,7 +29,7 @@ from app.models import (
     PositionUpdate,
     SentencePositions,
 )
-from app.services import audio_store, book_details, chunk_store, doc_language, generation, reading_progress, trash
+from app.services import audio_store, book_details, chunk_store, doc_language, generation, mixed_voices, reading_progress, trash
 from app.services.background import track_acquire, track_background
 from app.services.documents import (
     DOC_COLS,
@@ -389,6 +389,7 @@ async def restore_document(doc_id: str, request: Request) -> Document:
     # delete_document marked it stopped in the scheduler; undo that or every
     # job for it would be discarded.
     request.app.state.scheduler.resume_document(doc_id)
+    mixed_voices.start_making(request.app, doc_id)
     return row_to_document(await fetch_doc_row(db, doc_id), await starts_at_body(db))
 
 
@@ -555,37 +556,51 @@ async def update_document_settings(
 
     queued = update.background_synthesis
     revoiced = added = False
-    async with db.transaction() as tx:
-        row = await fetch_doc_row(tx, doc_id)
-        if fields:
-            set_clause = ", ".join(f"{k} = ?" for k in fields)
-            await tx.execute(f"UPDATE documents SET {set_clause} WHERE id = ?", (*fields.values(), doc_id))
-        if update.finished is not None:
-            # Listening stats: remember *when* it flipped on (keeping an
-            # earlier date), or forget it when it flips off.
-            await tx.execute(
-                "UPDATE documents SET finished_at = "
-                + ("COALESCE(finished_at, ?)" if update.finished else "NULL")
-                + " WHERE id = ?",
-                ((now_iso(), doc_id) if update.finished else (doc_id,)),
-            )
-        # `background_synthesis` is NOT a bare column write like the fields
-        # above -- it must also keep `queue_position` in step (the invariant
-        # `app/services/generation.py` owns) and its flip is a queue mutation,
-        # not just a document setting, so it publishes `generation.queue` too.
-        voice_changed = ("engine_id" in fields and fields["engine_id"] != row["engine_id"]) or (
-            "voice_id" in fields and fields["voice_id"] != row["voice_id"]
-        )
-        if queued:
-            added = await generation.enqueue_tx(tx, doc_id)
-        elif queued is not None:
-            await generation.dequeue_tx(tx, doc_id)
-        # A downloaded book stays downloaded in its new voice: re-download it,
-        # and the old voice's audio goes once that's complete (`revoice`). An
-        # explicit `background_synthesis` in the same request wins.
-        elif voice_changed and row["audio_mode"] == "full":
-            added = await generation.revoice_tx(tx, doc_id)
-            revoiced = True
+    async with mixed_voices.lock(request.app):
+        # Read again: another voice change may just have finished.
+        row = await fetch_doc_row(db, doc_id)
+        old_voice = (row["engine_id"], row["voice_id"])
+        new_voice = (update.engine_id or old_voice[0], update.voice_id or old_voice[1])
+        at = {"chunk_id": update.from_chunk_id, "sentence_id": row["position_sentence_id"]}
+        moves = new_voice != old_voice and all(old_voice) and all(new_voice)
+        if moves:
+            await mixed_voices.change_voice(request.app, doc_id, old_voice, new_voice, **at)
+        try:
+            async with db.transaction() as tx:
+                row = await fetch_doc_row(tx, doc_id)
+                if fields:
+                    set_clause = ", ".join(f"{k} = ?" for k in fields)
+                    await tx.execute(f"UPDATE documents SET {set_clause} WHERE id = ?", (*fields.values(), doc_id))
+                if update.finished is not None:
+                    # Listening stats: remember *when* it flipped on (keeping an
+                    # earlier date), or forget it when it flips off.
+                    await tx.execute(
+                        "UPDATE documents SET finished_at = "
+                        + ("COALESCE(finished_at, ?)" if update.finished else "NULL")
+                        + " WHERE id = ?",
+                        ((now_iso(), doc_id) if update.finished else (doc_id,)),
+                    )
+                # `background_synthesis` is NOT a bare column write like the fields
+                # above -- it must also keep `queue_position` in step (the invariant
+                # `app/services/generation.py` owns) and its flip is a queue mutation,
+                # not just a document setting, so it publishes `generation.queue` too.
+                voice_changed = ("engine_id" in fields and fields["engine_id"] != row["engine_id"]) or (
+                    "voice_id" in fields and fields["voice_id"] != row["voice_id"]
+                )
+                if queued:
+                    added = await generation.enqueue_tx(tx, doc_id)
+                elif queued is not None:
+                    await generation.dequeue_tx(tx, doc_id)
+                # A downloaded book stays downloaded in its new voice: re-download it,
+                # and the old voice's audio goes once that's complete (`revoice`). An
+                # explicit `background_synthesis` in the same request wins.
+                elif voice_changed and row["audio_mode"] == "full":
+                    added = await generation.revoice_tx(tx, doc_id)
+                    revoiced = True
+        except BaseException:
+            if moves:  # not saved (it just went to the trash, say): the audio goes back too
+                await mixed_voices.change_voice(request.app, doc_id, new_voice, old_voice, **at)
+            raise
 
     if queued is not None:
         if added:

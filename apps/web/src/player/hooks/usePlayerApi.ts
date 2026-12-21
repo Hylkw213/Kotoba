@@ -13,6 +13,7 @@ import { chapterNav, pause, play, seekRelativeSentence, seekToSentence, skipByIn
 import { getSkipState, type PlayerRuntime } from "../playerRuntime";
 import { isBlockSkipped } from "../textIndex";
 import { bookmarkCurrentSpot } from "../bookmarkActions";
+import { ensurePrefetcherForSettings, refreshChunkDurations } from "./usePrefetch";
 import { transferHere, transferToPhone } from "../../connect/transfer";
 
 type PlayerMethods = Omit<PlayerApi, "isReady" | "volume">;
@@ -31,8 +32,20 @@ function createPlayerMethods(rt: PlayerRuntime): PlayerMethods {
     browseChapter: (id) => browseChapter(rt, id),
     recenter: () => recenter(rt),
     setSpeed: (speed) => useReaderStore.getState().updateSettings({ speed }),
-    setEngineVoice: (engineId, voiceId) =>
-      useReaderStore.getState().updateSettings({ engine_id: engineId, voice_id: voiceId }),
+    setEngineVoice: (engineId, voiceId, fromChunkId) =>
+      useReaderStore.getState().updateSettings({
+        engine_id: engineId,
+        voice_id: voiceId,
+        // Parts before this one keep the voice they were heard in (#161).
+        from_chunk_id: fromChunkId ?? rt.engine?.currentPosition()?.chunkId ?? useAudioStore.getState().currentChunkId,
+      }),
+    reloadAudio: () => {
+      const doc = useReaderStore.getState().currentDoc;
+      if (!doc || !rt.engine || rt.lastSettingsKey === null) return;
+      rt.lastSettingsKey = "";
+      ensurePrefetcherForSettings(rt, doc);
+      refreshChunkDurations(doc, rt);
+    },
     retryFailed: () => rt.prefetcher?.retryFailed(),
     isBlockSkipped: (blockId) => {
       const skip = getSkipState();

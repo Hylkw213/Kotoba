@@ -5,6 +5,18 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Change voice without redoing the book**: the parts you've already heard keep
+  the voice you heard them in, and only the rest is made in the new one. The
+  Voice panel shows which voice reads which stretch, where you can also give a
+  stretch another voice, or use one voice for the whole book again. An export
+  asks whether you want it as you hear it or in one voice. This works between
+  voices of the same voice model; another model still reads the whole book. To
+  always have one voice, turn off **Settings > Voices > Keep earlier parts when
+  changing voice**. (#161)
+- **Storage page: voices and unused audio**: a book in several voices shows how
+  much of it is in each, and **Delete unused** removes audio in voices the book
+  doesn't play any more. (#161)
+- **All voices are equally loud**, in books, exports and voice samples. (#161)
 - **Phone: start without a computer**: the app no longer has to be paired first.
   Its first screen also offers **Add a book**: choose an EPUB and Android's own
   voice reads it. Pair whenever you like, also later, from Settings; the books

@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine, StorageAudio, StorageDoc } from "../api/types";
-import { OnDiskTab, classify, voiceLabel } from "./OnDiskTab";
+import { OnDiskTab, classify, mixLabel, voiceLabel } from "./OnDiskTab";
 
 const state = vi.hoisted(() => ({
   documents: [] as unknown[],
@@ -15,6 +15,7 @@ vi.mock("../store/reader", () => ({
 const api = vi.hoisted(() => ({
   getStorageAudio: vi.fn(),
   deleteDocAudio: vi.fn(async () => {}),
+  deleteUnusedAudio: vi.fn(async () => {}),
   docCoverUrl: (id: string) => `/c/${id}`,
 }));
 vi.mock("../api/client", () => api);
@@ -136,6 +137,39 @@ describe("OnDiskTab", () => {
     } satisfies StorageAudio);
     await act(async () => finish());
     expect(ids()).toEqual(["b", "c"]);
+  });
+
+  it("doesn't call a book ready for audio in a voice it no longer plays", () => {
+    const doc = sdoc("a", 10, 10, { plays: [{ engine_id: "kokoro", voice_id: "new", parts: 2 }], chunks_total: 10, unused_bytes: 5 });
+    expect(classify([doc], new Set())[0]).toMatchObject({ group: "listening", fraction: 0.2 });
+    expect(classify([{ ...doc, plays: [] }], new Set())[0]).toMatchObject({ group: "listening", fraction: 0 });
+    const mixed = [{ engine_id: "kokoro", voice_id: "af_heart", parts: 6 }, { engine_id: "kokoro", voice_id: "new", parts: 4 }];
+    expect(classify([{ ...doc, plays: mixed }], new Set())[0].group).toBe("ready");
+  });
+
+  it("shows a mixed book's voices and deletes only the audio it doesn't play", async () => {
+    const plays = [
+      { engine_id: "kokoro", voice_id: "af_heart", parts: 7 },
+      { engine_id: "kokoro", voice_id: "gone", parts: 3 },
+      { engine_id: "kokoro", voice_id: "rare", parts: 1 },
+    ];
+    expect(mixLabel(sdoc("a", 1, 1, { plays, chunks_total: 1000 }), [kokoro])).toBe("Heart <1%, Deleted voice <1%, Deleted voice <1%");
+    expect(mixLabel(sdoc("a", 1, 1, { plays: plays.slice(0, 1), chunks_total: 10 }), [kokoro])).toBeNull();
+    const doc = sdoc("a", 10, 10, { plays: plays.slice(0, 2), chunks_total: 10, unused_bytes: 400_000 });
+    api.getStorageAudio.mockResolvedValue({ total_bytes: 1_000_000, docs: [doc, sdoc("b", 4, 10)] } satisfies StorageAudio);
+    await act(async () => root.render(<OnDiskTab header={() => null} currentDocId={null} onSelect={() => {}} />));
+    expect(container.querySelector('[data-doc-id="a"] .disk-voice')!.textContent).toBe("Heart 70%, Deleted voice 30%");
+    expect(container.querySelectorAll(".disk-unused")).toHaveLength(1);
+    act(() => container.querySelector<HTMLButtonElement>(".disk-unused")!.click());
+    expect(api.deleteUnusedAudio).not.toHaveBeenCalled();
+    api.deleteUnusedAudio.mockRejectedValueOnce(Object.assign(new Error("busy"), { status: 409 }));
+    const confirm = () => container.querySelector<HTMLButtonElement>(".disk-confirm-delete")!;
+    await act(async () => confirm().click());
+    expect(container.textContent).toContain("try again when that's done");
+    act(() => container.querySelector<HTMLButtonElement>(".disk-unused")!.click());
+    await act(async () => confirm().click());
+    expect(api.deleteUnusedAudio).toHaveBeenLastCalledWith("a");
+    expect(api.deleteDocAudio).not.toHaveBeenCalled();
   });
 
   it("puts a row back with the error when deleting fails", async () => {

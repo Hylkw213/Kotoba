@@ -32,3 +32,14 @@ async def delete_doc_audio(doc_id: str, request: Request) -> None:
     await audio_retention.remove_download(app, doc_id)
     await audio_retention.delete_doc_audio(app, doc_id)
     await audio_retention.notify_storage_changed(app, "delete", doc_id)
+
+
+@router.delete("/api/docs/{doc_id}/audio/unused", status_code=204)
+async def delete_unused_audio(doc_id: str, request: Request) -> None:
+    """Deletes the audio the book doesn't play (other voices it was heard in
+    before). Fine while it plays; 409 while it is exported or parts are being
+    made in another voice."""
+    await fetch_doc_row(request.app.state.db, doc_id)
+    reason = await audio_retention.delete_unused_audio(request.app, doc_id)
+    if reason is not None:
+        raise HTTPException(409, f"document {doc_id!r} audio is in use ({reason})")

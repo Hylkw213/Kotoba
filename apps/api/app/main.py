@@ -31,7 +31,10 @@ from app.routers import generation as generation_router
 from app.routers import lifecycle
 from app.routers import models as models_router
 from app.security import LocalGuardMiddleware, warn_if_no_token
-from app.services import audio_retention, audio_store, body_start, book_details, doc_language, extraction, generation, library_sync, trash
+from app.services import (
+    audio_retention, audio_store, body_start, book_details, doc_language, extraction, generation, library_sync,
+    mixed_voices, trash,
+)
 from app.services import backup
 from app.services import shutdown as shutdown_state
 from app.services import voice_models
@@ -234,6 +237,11 @@ async def lifespan(app: FastAPI):
     requeued = await requeue_interrupted_extractions(app)
     if requeued:
         _log.info("re-queued %d interrupted extraction(s) from the previous run", requeued)
+
+    try:
+        await mixed_voices.resume(app)
+    except Exception:
+        _log.warning("going on with parts in another voice failed", exc_info=True)
 
     app.state.library_sync_task = None
     settings_cur = await app.state.db.execute("SELECT library_folder_path, opus_bitrate_kbps FROM settings WHERE id = 1")
