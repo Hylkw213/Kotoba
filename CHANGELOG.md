@@ -9,9 +9,12 @@ version is also its GitHub release notes (`scripts/release.sh`).
   `.pdf` (or any of PDF, EPUB, MOBI and Word under another one) is read as
   what it is, from an upload or the library folder. A PDF that still can't be
   read says so in words instead of "PDFium: Data format error". (#204)
-- **Books are read in a little faster**, which shows most after a restore,
-  when every book is read again: about a tenth less time per book. Restoring
-  now also says that this takes a while. (#207)
+- **A restored library is ready at once**: backups now keep the text of every
+  finished book, so after a restore the books open where you left them instead
+  of being read again, which took about half an hour of a busy computer for 60
+  books. A backup made with an older Kotoba still restores; its books are read
+  again, and the restore dialog says so. Books are also read in about a tenth
+  faster. (#207)
 - **The voice picker says "GPU" or "CPU"**: an engine on an AMD graphics card
   was shown as running on "cuda". (#218)
 - **Api: blend weights that aren't sane numbers are refused**: weights so large

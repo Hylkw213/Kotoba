@@ -140,6 +140,8 @@ export interface ChosenBackup {
   books: number;
   voices: number;
   audio: boolean;
+  /** Its finished books come back ready; without it every book is read again. */
+  with_text: boolean;
   library_files: number;
   had_library_folder: boolean;
   /** Where the library folder would go on this computer, or null. */

@@ -166,6 +166,10 @@
           "voices": {
             "title": "Voices",
             "type": "integer"
+          },
+          "with_text": {
+            "title": "With Text",
+            "type": "boolean"
           }
         },
         "required": [
@@ -174,6 +178,7 @@
           "books",
           "voices",
           "audio",
+          "with_text",
           "library_files",
           "had_library_folder",
           "library_folder",
