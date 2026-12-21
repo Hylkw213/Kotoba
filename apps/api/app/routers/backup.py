@@ -74,6 +74,9 @@ class BackupStatus(BaseModel):
     window_settings: dict[str, str] | None = None
     # How a restore that this start finished went; None: there was none.
     last_restore: Literal["ok", "failed"] | None = None
+    # Books in the library folder that a finished backup left out because they
+    # couldn't be read (their path inside the folder).
+    library_unreadable: list[str] = Field(default_factory=list)
 
 
 class BackupJobs:
@@ -161,8 +164,10 @@ async def cancel_backup(request: Request) -> BackupStatus:
 async def create_backup(body: BackupRequest, request: Request) -> BackupStatus:
     target = _file(body.path)
 
+    jobs = _jobs(request)
+
     async def work(cancel, progress):
-        await asyncio.to_thread(
+        unreadable = await asyncio.to_thread(
             backup.create_backup,
             data_dir=config.get_data_dir(),
             target=target,
@@ -174,8 +179,9 @@ async def create_backup(body: BackupRequest, request: Request) -> BackupStatus:
             cancel=cancel,
             progress=progress,
         )
+        jobs.status.library_unreadable = unreadable
 
-    return _jobs(request).start("backup", work)
+    return jobs.start("backup", work)
 
 
 @router.post("/inspect")

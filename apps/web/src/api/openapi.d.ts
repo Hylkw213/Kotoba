@@ -2136,6 +2136,8 @@ export interface components {
             kind?: ("backup" | "restore") | null;
             /** Last Restore */
             last_restore?: ("ok" | "failed") | null;
+            /** Library Unreadable */
+            library_unreadable?: string[];
             /**
              * State
              * @default idle

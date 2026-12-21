@@ -918,4 +918,6 @@ export interface BackupStatus {
   window_settings: Record<string, string> | null;
   /** How the restore this start finished went (null: there was none). */
   last_restore: "ok" | "failed" | null;
+  /** Books in the library folder a finished backup left out: they couldn't be read. */
+  library_unreadable: string[];
 }

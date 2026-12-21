@@ -445,3 +445,30 @@ async def test_a_voice_change_that_is_not_saved_leaves_the_audio_as_it_was(book,
     assert r.status_code == 404
     assert _heard(NOVA) == heard
     assert _heard("af_sky") == [None] * 6
+
+
+async def test_a_backup_brings_back_which_parts_keep_which_voice(book, tmp_path):
+    """#198: `mix.json` goes in a backup with the audio."""
+    import shutil
+    import threading
+
+    from app.config import get_data_dir
+    from app.services import backup
+
+    await _three_voices(book)
+    before = (await book.get(f"/api/docs/{DOC}/mixed-voices")).json()
+    assert before["kept"]
+    target = tmp_path / "b.zip"
+    backup.create_backup(
+        data_dir=get_data_dir(), target=target, home=None, app_version="dev", include_audio=True,
+        include_library=False, window_settings={}, cancel=threading.Event(),
+    )
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    await backup.prepare_restore(source=target, data_dir=elsewhere, home=None, library_folder=None, cancel=threading.Event())
+    assert backup.apply_pending_restore(elsewhere) is True
+    # The restored book's files in place of these (the database stays).
+    shutil.rmtree(get_docs_dir() / DOC)
+    shutil.copytree(elsewhere / "docs" / DOC, get_docs_dir() / DOC)
+    assert (await book.get(f"/api/docs/{DOC}/mixed-voices")).json() == before
+    assert _heard(NOVA) == ["af_heart-0", "af_heart-1", "af_alloy-2", "af_alloy-3", "af_nova-4", "af_nova-5"]
