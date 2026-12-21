@@ -9,6 +9,7 @@ import '../protocol/bookmark.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart' show ApiException;
 import '../storage/bookmark_store.dart';
+import 'local_books.dart';
 
 /// The phone's bookmarks and notes: always usable offline, synced with the
 /// desktop whenever it is connected.
@@ -52,7 +53,10 @@ class BookmarkRepository extends ChangeNotifier {
       _all.where((b) => b.docId == docId && !b.isDeleted).length;
 
   /// Whether anything is waiting to reach the desktop.
-  bool get hasPending => _all.any((b) => b.dirty);
+  bool get hasPending => _all.any(_toSend);
+
+  /// The computer doesn't know the phone's own books.
+  static bool _toSend(PhoneBookmark b) => b.dirty && !LocalBooks.owns(b.docId);
 
   /// Bookmarks the sentence at [anchor]; the same spot twice gives back the
   /// existing bookmark.
@@ -99,6 +103,15 @@ class BookmarkRepository extends ChangeNotifier {
           ? b.copyWith(clearNote: true, updatedAt: _stamp(), dirty: true)
           : b.copyWith(note: t, updatedAt: _stamp(), dirty: true),
     );
+  }
+
+  /// Forgets the bookmarks of a book of this phone alone.
+  void removeBook(String docId) {
+    _all = [
+      for (final b in _all)
+        if (b.docId != docId) b,
+    ];
+    _changed();
   }
 
   /// Deletes a bookmark (kept as a tombstone until the desktop knows).
@@ -167,7 +180,7 @@ class BookmarkRepository extends ChangeNotifier {
 
   /// False when it should stop (offline or the desktop refused us).
   Future<bool> _push() async {
-    for (final b in _all.where((b) => b.dirty).toList()) {
+    for (final b in _all.where(_toSend).toList()) {
       final a = api();
       if (a == null) return false;
       try {
@@ -226,7 +239,9 @@ class BookmarkRepository extends ChangeNotifier {
       _all = mergeRemote(_all, remote);
       await store.save(_all);
       if (gen != _gen) {
-        await store.clear(); // our save may have landed after clear()'s
+        // Our save may have landed after clear()'s.
+        await store.clear();
+        if (_all.isNotEmpty) await store.save(_all);
         return false;
       }
       await store.saveCursor(nextCursor(store.cursor, remote));
@@ -241,11 +256,16 @@ class BookmarkRepository extends ChangeNotifier {
     }
   }
 
-  /// Drops every local bookmark (the pairing they belonged to is gone).
+  /// Drops the bookmarks of the computer's books (the pairing they belonged
+  /// to is gone).
   Future<void> clear() async {
     _gen++;
-    _all = [];
+    _all = [
+      for (final b in _all)
+        if (LocalBooks.owns(b.docId)) b,
+    ];
     await store.clear();
+    if (_all.isNotEmpty) await store.save(_all);
     notifyListeners();
   }
 }

@@ -95,6 +95,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     store: PlayerStore(prefs),
     chunkStore: downloads.chunkStore,
     texts: downloads.texts,
+    local: downloads.local,
     phoneVoices: PhoneVoices(prefs: prefs, speaker: PlatformPhoneSpeaker())
       ..attachLifecycle(),
     findDownload: downloads.forExport,

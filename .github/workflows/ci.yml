@@ -243,6 +243,13 @@ jobs:
         with:
           fail-on-severity: moderate
           deny-licenses: GPL-2.0-only, SSPL-1.0, BUSL-1.1
+          # GitHub gives the licenses of Dart packages in lowercase ("mit"),
+          # which the action refuses as invalid. These were checked by hand
+          # (2026-12-21): MIT, BSD-3-Clause or Apache-2.0. Only their license
+          # check is skipped, not the one for vulnerabilities.
+          allow-dependencies-licenses: >-
+            pkg:pub/clock, pkg:pub/html, pkg:pub/listen, pkg:pub/stack_trace,
+            pkg:pub/test_api, pkg:pub/vector_math, pkg:pub/xml
 
   # Security lint for the workflows themselves (template injection, token
   # leaks, unpinned actions, over-broad permissions, ...).

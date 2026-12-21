@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../protocol/kotoba_api.dart';
 import '../state/app_state.dart';
+import '../state/local_books.dart';
 import 'command_executor.dart';
 import 'connect_player.dart';
 import 'models.dart';
@@ -311,7 +312,7 @@ class ConnectService extends ChangeNotifier {
   /// local player stays loaded (paused).
   Future<bool> transferToDesktop() async {
     final c = player.current;
-    if (c == null) return false;
+    if (c == null || LocalBooks.owns(c.download.docId)) return false;
     final wasPlaying = c.playing;
     await c.pause();
     final s = c.snapshot;

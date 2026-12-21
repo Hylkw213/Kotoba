@@ -98,6 +98,10 @@ String? describeAdded(
 ) {
   final parts = [
     if (added.isNotEmpty) uploads.addedMessage(added),
+    if (!uploads.app.isConnected &&
+        added.any((n) => bookFormat(n) == BookFormat.epub))
+      'You can read ${added.length == 1 ? 'it' : 'EPUBs'} on this phone now: '
+          'see Library.',
     if (problems.length == 1) problems.single,
     if (problems.length > 1)
       "${problems.length} files can't be added. ${problems.first}",

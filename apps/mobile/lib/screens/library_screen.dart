@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../state/phone_voices.dart';
+import '../epub/zip_file.dart' show EpubProblem;
 import '../protocol/friendly_error.dart';
 import '../protocol/models.dart';
 import '../state/app_state.dart';
+import '../state/local_books.dart';
 import '../state/share_receiver.dart';
 import '../state/upload_manager.dart';
 import '../storage/stores.dart';
@@ -95,6 +97,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// There is no separate book page; downloads and other formats live in the
   /// player's menu. A book that cannot play says why.
   Future<void> _resume(Deps deps, DocSummary d) async {
+    if (LocalBooks.owns(d.id)) return _openLocal(deps, d);
     final dl = _downloadFor(deps, d.id);
     if (deps.player != null) {
       if (dl != null) return openPlayer(context, dl, autoplay: false);
@@ -123,29 +126,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final saved = deps.downloads.books[d.id];
       final hasAudio = saved != null && saved.hasPlayable;
       final phone = !hasAudio && _phoneCanRead(deps, d.id);
-      if (phone) {
-        final voices = deps.player!.phoneVoices!;
-        await voices.load();
-        final language = d.language ?? deps.downloads.texts.doc(d.id)?.language;
-        final problem = voices.problemFor(language);
-        if (!mounted) return;
-        if (problem != null) {
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(
-                key: const Key('no-phone-voice'),
-                persist: false,
-                content: Text(problem.message(language)),
-                action: SnackBarAction(
-                  label: 'Voices',
-                  onPressed: () => unawaited(voices.openSettings()),
-                ),
-              ),
-            );
-          return;
-        }
-      }
+      if (phone && !await _hasPhoneVoice(deps, d)) return;
+      if (!mounted) return;
       if (!hasAudio && !phone) {
         // Not on this phone and the computer is out of reach: say so rather
         // than opening a player that can only spin.
@@ -169,6 +151,113 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
     }
     _cannotPlay(deps, d);
+  }
+
+  /// Whether the phone has a voice for [d]; says so when it hasn't.
+  Future<bool> _hasPhoneVoice(Deps deps, DocSummary d) async {
+    final voices = deps.player!.phoneVoices!;
+    await voices.load();
+    final language = d.language ?? deps.downloads.texts.doc(d.id)?.language;
+    final problem = voices.problemFor(language);
+    if (problem == null || !mounted) return problem == null;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          key: const Key('no-phone-voice'),
+          persist: false,
+          content: Text(problem.message(language)),
+          action: SnackBarAction(
+            label: 'Voices',
+            onPressed: () => unawaited(voices.openSettings()),
+          ),
+        ),
+      );
+    return false;
+  }
+
+  // ---- the phone's own books -----------------------------------------------
+
+  ({List<DocSummary>? docs, List<DocSummary> local, List<DocSummary> all})?
+  _allMemo;
+
+  /// The computer's books and the phone's own.
+  List<DocSummary>? _allDocs(Deps deps) {
+    final docs = _docs, local = deps.downloads.local.docs;
+    if (local.isEmpty) return docs;
+    final memo = _allMemo;
+    if (memo != null &&
+        identical(memo.docs, docs) &&
+        identical(memo.local, local)) {
+      return memo.all;
+    }
+    final all = [...local, ...?docs];
+    _allMemo = (docs: docs, local: local, all: all);
+    return all;
+  }
+
+  Future<void> _openLocal(Deps deps, DocSummary d) async {
+    if (deps.player?.phoneVoices == null) return;
+    if (!await _hasPhoneVoice(deps, d) || !mounted) return;
+    await openStreamPlayer(context, d, autoplay: false);
+  }
+
+  /// How far reading each waiting file has come (by [UploadItem.id]).
+  final _reading = <String, double>{};
+
+  /// "Read on this phone": reads a waiting EPUB here and opens it. It stays
+  /// in the list, so the computer still gets it.
+  Future<void> _readHere(Deps deps, UploadItem i) async {
+    if (_reading.containsKey(i.id)) return;
+    setState(() => _reading[i.id] = 0);
+    DocSummary? doc;
+    try {
+      doc = await deps.downloads.local.add(
+        i.path,
+        filename: i.name,
+        onProgress: (v) {
+          if (mounted && _reading.containsKey(i.id)) {
+            setState(() => _reading[i.id] = v);
+          }
+        },
+      );
+    } on EpubProblem catch (e) {
+      if (mounted) _say(e.message);
+    } finally {
+      if (mounted) setState(() => _reading.remove(i.id));
+    }
+    // Not over something else that was opened meanwhile.
+    if (doc == null || !mounted) return;
+    if (ModalRoute.of(context)?.isCurrent != true ||
+        homeTab.value != kLibraryTab) {
+      return;
+    }
+    await _openLocal(deps, doc);
+  }
+
+  Future<void> _localMenu(Deps deps, DocSummary d) async {
+    final a = await showLocalBookMenu(context, d, canSend: deps.app.isPaired);
+    if (a == null || !mounted) return;
+    switch (a) {
+      case LocalBookAction.send:
+        final problem = await deps.uploads.enqueue(
+          deps.downloads.local.epubFile(d.id).path,
+          name: d.filename,
+          mime: BookFormat.epub.mime,
+          opened: true,
+        );
+        if (mounted) _say(problem ?? deps.uploads.addedMessage([d.filename]));
+      case LocalBookAction.remove:
+        if (!await confirmRemoveLocalBook(context, d)) return;
+        final host = deps.player;
+        final preview = host?.preview;
+        if (preview?.download.docId == d.id) await host!.dropPreview(preview!);
+        if (host?.current?.download.docId == d.id) await host!.close();
+        host?.bookmarks?.removeBook(d.id);
+        await host?.store.removePosition(PlayerHost.streamId(d.id));
+        await deps.downloads.local.remove(d.id);
+        if (mounted) _say('Removed from this phone');
+    }
   }
 
   void _cannotPlay(Deps deps, DocSummary d) {
@@ -308,6 +397,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// Whether (some of) [docId] plays without the computer: a downloaded
   /// file, or parts saved on the phone.
   bool _playsOffline(Deps deps, String docId) =>
+      LocalBooks.owns(docId) ||
       _downloadFor(deps, docId) != null ||
       deps.downloads.chaptersFile(docId) != null ||
       (deps.downloads.books[docId]?.hasPlayable ?? false);
@@ -316,7 +406,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
     for (final i in _queue?.items ?? const <DesktopQueueItem>[]) i.docId,
   };
 
-  Widget _tile(DocSummary d, {bool showSeries = false}) => DocCard(
+  Widget _tile(DocSummary d, {bool showSeries = false}) =>
+      LocalBooks.owns(d.id) ? _localTile(d) : _computerTile(d, showSeries);
+
+  Widget _localTile(DocSummary d) {
+    final deps = Deps.of(context);
+    void menu() => unawaited(_localMenu(deps, d));
+    return DocCard(
+      doc: d,
+      onPhone: true,
+      status: d.startedOnPhone ? null : 'Only on this phone',
+      onMore: _selecting ? null : menu,
+      // Selecting is for what the computer can do with a book.
+      onTap: _selecting
+          ? () => _say('This book is only on this phone')
+          : () => _resume(deps, d),
+      longPressHint: 'show the menu',
+      onLongPress: _selecting ? null : menu,
+    );
+  }
+
+  Widget _computerTile(DocSummary d, bool showSeries) => DocCard(
     doc: d,
     showSeries: showSeries,
     onPhone: _playsOffline(Deps.of(context), d.id),
@@ -731,6 +841,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         b,
       );
     }
+    for (final d in deps.downloads.local.docs) {
+      take(streamDownloadFor(d), null);
+    }
     return out;
   }
 
@@ -744,9 +857,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     int key,
   ) async {
     final out = <String, double>{};
+    final local = Deps.of(context).downloads.local;
     for (final MapEntry(key: id, value: l) in listening.entries) {
       try {
-        final f = await phoneProgress(l.download, l.position, parts: l.parts);
+        final f = LocalBooks.owns(id)
+            ? local.progressAt(id, l.position.sentenceId)
+            : await phoneProgress(l.download, l.position, parts: l.parts);
         if (f != null) out[id] = f;
       } catch (_) {
         // No timeline: the book just shows "In progress".
@@ -911,7 +1027,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       shown = sortDocs(filterDocs(inView, _query), _sort, phoneTimes: phone);
       _memo = (key: key, inView: inView, shown: shown);
     }
-    _shown = shown;
+    _shown = [
+      for (final d in shown)
+        if (!LocalBooks.owns(d.id)) d,
+    ];
     final cont = searching || shelf != null || _selecting
         ? const <DocSummary>[]
         : continueDocs(docs, phoneTimes: phone, limit: 10);
@@ -966,7 +1085,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
           child: _ContinueRail(
             docs: cont,
             onTap: (d) => _resume(deps, d),
-            onLongPress: _canSelect ? (d) => _startSelecting(d.id) : null,
+            onLongPress: (d) => LocalBooks.owns(d.id)
+                ? unawaited(_localMenu(deps, d))
+                : _canSelect
+                ? _startSelecting(d.id)
+                : null,
           ),
         ),
         SliverToBoxAdapter(
@@ -1023,6 +1146,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         deps.app,
         deps.uploads,
         deps.downloads.phoneBooks,
+        deps.downloads.local,
         homeTab,
         ?deps.player,
         ?deps.player?.phoneVoices,
@@ -1046,7 +1170,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         }
         _wasConnected = app.isConnected;
         final uploads = deps.uploads.items;
-        final docs = _docs;
+        final docs = _allDocs(deps);
         final cs = Theme.of(context).colorScheme;
         final size = MediaQuery.sizeOf(context);
         final actions = <Widget>[
@@ -1191,7 +1315,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 slivers: [
                   bar,
                   if (uploads.isNotEmpty)
-                    SliverToBoxAdapter(child: _UploadsCard(deps.uploads)),
+                    SliverToBoxAdapter(
+                      child: _UploadsCard(
+                        deps.uploads,
+                        reading: _reading,
+                        onRead: deps.player?.phoneVoices == null
+                            ? null
+                            : (i) => unawaited(_readHere(deps, i)),
+                      ),
+                    ),
                   if (_error != null && docs != null)
                     SliverToBoxAdapter(
                       child: ListTile(
@@ -1464,8 +1596,20 @@ class _ContinueRail extends StatelessWidget {
 }
 
 class _UploadsCard extends StatelessWidget {
-  const _UploadsCard(this.uploads);
+  const _UploadsCard(this.uploads, {this.reading = const {}, this.onRead});
   final UploadManager uploads;
+
+  /// Files being read on this phone, and how far that is.
+  final Map<String, double> reading;
+
+  /// "Read on this phone"; null where nothing can read a book aloud.
+  final void Function(UploadItem)? onRead;
+
+  bool _canRead(UploadItem i) =>
+      onRead != null &&
+      !uploads.app.isConnected &&
+      (i.status == UploadStatus.queued || i.status == UploadStatus.failed) &&
+      bookFormat(i.name) == BookFormat.epub;
   @override
   Widget build(BuildContext context) {
     final items = uploads.items;
@@ -1493,7 +1637,7 @@ class _UploadsCard extends StatelessWidget {
                   ),
               ],
             ),
-            for (final i in items)
+            for (final i in items) ...[
               ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -1540,6 +1684,22 @@ class _UploadsCard extends StatelessWidget {
                       )
                     : null,
               ),
+              if (reading[i.id] case final v?)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: LinearProgressIndicator(
+                    value: v == 0 ? null : v,
+                    semanticsLabel: 'Reading the book',
+                  ),
+                )
+              else if (_canRead(i))
+                TextButton.icon(
+                  key: Key('read-here-${i.id}'),
+                  icon: const Icon(Icons.menu_book_rounded, size: 18),
+                  label: const Text('Read on this phone'),
+                  onPressed: () => onRead!(i),
+                ),
+            ],
           ],
         ),
       ),

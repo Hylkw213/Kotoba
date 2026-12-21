@@ -22,7 +22,11 @@ class DocCard extends StatelessWidget {
     this.onPhone = false,
     this.onMore,
     this.status,
+    this.longPressHint = 'select books',
   });
+
+  /// What TalkBack says a long press does.
+  final String longPressHint;
   final DocSummary doc;
 
   /// The book's menu (the "⋯" under the cover); none while selecting.
@@ -181,7 +185,9 @@ class DocCard extends StatelessWidget {
           : sel
           ? 'remove from selection'
           : 'add to selection',
-      onLongPressHint: sel == null ? 'select books' : null,
+      onLongPressHint: sel == null && onLongPress != null
+          ? longPressHint
+          : null,
       child: card,
     );
     final more = onMore;
