@@ -1,0 +1,27 @@
+[
+  {
+    "job_id": "job_id-887",
+    "status": "cancelled",
+    "progress": 832.25,
+    "message": "message-441",
+    "format": "mp3",
+    "engine_id": "engine_id-532",
+    "voice_id": "voice_id-392",
+    "speed": 908.25,
+    "include_skippable": true,
+    "chapter_ids": [
+      "chapter_ids-804"
+    ],
+    "chapters_label": "chapters_label-41",
+    "size_bytes": 107,
+    "filename": "filename-75",
+    "created_at": "2026-01-02T01:38:00+00:00",
+    "finished_at": "2026-01-02T01:31:00+00:00",
+    "download_url": "download_url-649",
+    "delivered_at": "2026-01-02T14:21:00+00:00",
+    "file_present": true,
+    "progress_snapshot": {
+      "stage": "encoding"
+    }
+  }
+]

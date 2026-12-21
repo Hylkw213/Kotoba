@@ -1896,6 +1896,78 @@
         "title": "ExportRequest",
         "type": "object"
       },
+      "ExportStarted": {
+        "properties": {
+          "already_running": {
+            "default": false,
+            "title": "Already Running",
+            "type": "boolean"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "resumed_from": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resumed From"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "ExportStarted",
+        "type": "object"
+      },
+      "ExportTimeline": {
+        "description": "`<export file>.timeline.json`: what the phone needs to follow the book\nwhile it plays the exported file.",
+        "properties": {
+          "chapters": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineChapter"
+            },
+            "title": "Chapters",
+            "type": "array"
+          },
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "export_id": {
+            "title": "Export Id",
+            "type": "string"
+          },
+          "segments": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineSegment"
+            },
+            "title": "Segments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "export_id",
+          "doc_id",
+          "duration_ms",
+          "chapters",
+          "segments"
+        ],
+        "title": "ExportTimeline",
+        "type": "object"
+      },
       "FailedPart": {
         "properties": {
           "attempts": {
@@ -3653,6 +3725,66 @@
           "per_chapter"
         ],
         "title": "SynthesisProgressResponse",
+        "type": "object"
+      },
+      "TimelineChapter": {
+        "properties": {
+          "end_ms": {
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "start_ms",
+          "end_ms"
+        ],
+        "title": "TimelineChapter",
+        "type": "object"
+      },
+      "TimelineSegment": {
+        "description": "One part that has audio in an export: its audio plus the pause after it.",
+        "properties": {
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "string"
+          },
+          "end_ms": {
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "sentence_id": {
+            "title": "Sentence Id",
+            "type": "string"
+          },
+          "sentence_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sentence Ids",
+            "type": "array"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chunk_id",
+          "sentence_id",
+          "sentence_ids",
+          "start_ms",
+          "end_ms"
+        ],
+        "title": "TimelineSegment",
         "type": "object"
       },
       "ValidationError": {
@@ -10405,9 +10537,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Start Export Api Docs  Doc Id  Exports Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ExportStarted"
                 }
               }
             },
@@ -17419,7 +17549,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ExportTimeline"
+                }
               }
             },
             "description": "Successful Response"

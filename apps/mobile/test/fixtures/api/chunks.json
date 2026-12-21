@@ -1,0 +1,25 @@
+{
+  "chunks": [
+    {
+      "id": "id-926",
+      "index": 207,
+      "chapter_id": "chapter_id-446",
+      "block_id": "footnote",
+      "sentence_ids": [
+        "sentence_ids-633"
+      ],
+      "char_start": 912,
+      "char_end": 202,
+      "text": "text-129",
+      "normalized_text": "normalized_text-935",
+      "text_hash": "text_hash-551",
+      "gap_before_ms": 581,
+      "is_heading": true,
+      "language": "language-915",
+      "skipped": true
+    }
+  ],
+  "readiness": {
+    "id-926": "pending"
+  }
+}

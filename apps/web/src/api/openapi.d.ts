@@ -2655,6 +2655,37 @@ export interface components {
             /** Voice Id */
             voice_id?: string | null;
         };
+        /** ExportStarted */
+        ExportStarted: {
+            /**
+             * Already Running
+             * @default false
+             */
+            already_running: boolean;
+            /** Job Id */
+            job_id: string;
+            /** Resumed From */
+            resumed_from?: {
+                [key: string]: number;
+            } | null;
+        };
+        /**
+         * ExportTimeline
+         * @description `<export file>.timeline.json`: what the phone needs to follow the book
+         *     while it plays the exported file.
+         */
+        ExportTimeline: {
+            /** Chapters */
+            chapters: components["schemas"]["TimelineChapter"][];
+            /** Doc Id */
+            doc_id: string;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Export Id */
+            export_id: string;
+            /** Segments */
+            segments: components["schemas"]["TimelineSegment"][];
+        };
         /** FailedPart */
         FailedPart: {
             /**
@@ -3315,6 +3346,31 @@ export interface components {
             total: number;
             /** Voice Id */
             voice_id: string;
+        };
+        /** TimelineChapter */
+        TimelineChapter: {
+            /** End Ms */
+            end_ms: number;
+            /** Start Ms */
+            start_ms: number;
+            /** Title */
+            title: string;
+        };
+        /**
+         * TimelineSegment
+         * @description One part that has audio in an export: its audio plus the pause after it.
+         */
+        TimelineSegment: {
+            /** Chunk Id */
+            chunk_id: string;
+            /** End Ms */
+            end_ms: number;
+            /** Sentence Id */
+            sentence_id: string;
+            /** Sentence Ids */
+            sentence_ids: string[];
+            /** Start Ms */
+            start_ms: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -8590,9 +8646,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ExportStarted"];
                 };
             };
             /** @description Bad request */
@@ -14249,7 +14303,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ExportTimeline"];
                 };
             };
             /** @description Bad request */

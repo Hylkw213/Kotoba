@@ -453,6 +453,44 @@ class GenerationState(BaseModel):
     eta_s: float | None
 
 
+class TimelineChapter(BaseModel):
+    title: str
+    start_ms: int
+    end_ms: int
+
+
+class TimelineSegment(BaseModel):
+    """One part that has audio in an export: its audio plus the pause after it."""
+
+    chunk_id: str
+    # Same id space as `position_sentence_id`: the part's first sentence.
+    sentence_id: str
+    # Every sentence of the part, in order, so a position on any of them
+    # leads to this segment.
+    sentence_ids: list[str]
+    start_ms: int
+    end_ms: int
+
+
+class ExportTimeline(BaseModel):
+    """`<export file>.timeline.json`: what the phone needs to follow the book
+    while it plays the exported file."""
+
+    export_id: str
+    doc_id: str
+    duration_ms: int
+    chapters: list[TimelineChapter]
+    segments: list[TimelineSegment]
+
+
+class ExportStarted(BaseModel):
+    job_id: str
+    # How much of it was already there: {"done": n, "total": n}.
+    resumed_from: dict[str, int] | None = None
+    # Only sent for an export that was running already.
+    already_running: bool = False
+
+
 class ChunkReadiness(BaseModel):
     chunk_id: str
     status: ChunkAudioStatus = "pending"
