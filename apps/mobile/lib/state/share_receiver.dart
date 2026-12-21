@@ -3,14 +3,16 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../logic/labels.dart';
 import 'add_books.dart';
 import 'local_books.dart';
 import 'upload_manager.dart';
 
 /// Feeds files that come from other apps ("Open with", the share sheet) to the
-/// [UploadManager]. MainActivity.kt copies each shared content URI into the
-/// cache dir and hands us `{path, name, mime}`; we then copy it into the
-/// persistent outbox (UploadManager.enqueue) and upload or queue it.
+/// [UploadManager]. MainActivity.kt copies each shared content URI into its
+/// incoming dir and hands us `{path, name, mime}`; we then add it (addBooks)
+/// and delete that copy. A copy left by an app killed before that comes again
+/// with "ready" at the next start (#190).
 ///
 /// (A small MethodChannel instead of `receive_sharing_intent`: that plugin
 /// now requires compileSdk 37 and only offers image/video/text-centric
@@ -73,8 +75,8 @@ class ShareReceiver with WidgetsBindingObserver {
         // MainActivity couldn't take it; it says why.
         problems.add(switch (m['error']) {
           'text' => "That's text or a link, not a file. Share the file itself.",
-          'size' => '“$name” is too big.',
-          _ => "Couldn't open ${name == null ? 'this file' : '“$name”'}.",
+          'size' => '${name == null ? 'This file' : quoted(name)} is too big.',
+          _ => "Couldn't open ${name == null ? 'this file' : quoted(name)}.",
         });
         continue;
       }
@@ -89,7 +91,7 @@ class ShareReceiver with WidgetsBindingObserver {
     );
     for (final f in added) {
       try {
-        await File(f.path).delete(); // cache copy; the app has its own now
+        await File(f.path).delete(); // received copy; the app has its own now
       } catch (_) {}
     }
     if (text != null) onMessage?.call(text);

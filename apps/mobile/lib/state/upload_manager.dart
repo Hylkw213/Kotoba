@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../logic/labels.dart';
 import '../platform.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
@@ -149,7 +150,7 @@ class UploadManager extends ChangeNotifier {
       return fname.toLowerCase().endsWith('.doc') ||
               mime == 'application/msword'
           ? "Old Word documents (.doc) can't be read. Save it as .docx first."
-          : "Kotoba can't read “$fname”. $supportedBooks";
+          : "Kotoba can't read ${quoted(fname)}. $supportedBooks";
     }
     // Cheap content check before queueing: the extension/mime is only a claim.
     final int size;
@@ -160,11 +161,11 @@ class UploadManager extends ChangeNotifier {
         final head = await raf.read(
           format.isText ? kTextSampleBytes : kBookMagicBytes,
         );
-        if (size == 0) return '“$fname” is empty.';
+        if (size == 0) return '${quoted(fname)} is empty.';
         if (!(format.isText
             ? looksLikeText(head)
             : hasBookMagic(head, format))) {
-          return '“$fname” ${switch (format) {
+          return '${quoted(fname)} ${switch (format) {
             BookFormat.docx => 'is damaged, has a password, or is no Word document.',
             BookFormat.txt || BookFormat.md => "isn't a text file.",
             _ => 'is damaged, or is no ${format.name.toUpperCase()}.',
@@ -174,7 +175,7 @@ class UploadManager extends ChangeNotifier {
         await raf.close();
       }
     } catch (_) {
-      return "Couldn't open “$fname”.";
+      return "Couldn't open ${quoted(fname)}.";
     }
     var safe = fname;
     if (!isBookFile(safe)) {
@@ -190,7 +191,7 @@ class UploadManager extends ChangeNotifier {
       try {
         await dest.delete();
       } catch (_) {}
-      return "Couldn't save “$fname” on this phone. Is there enough space?";
+      return "Couldn't save ${quoted(fname)} on this phone. Is there enough space?";
     }
     await queue.add(dest.path, safe, reuse: opened);
     notifyListeners();
