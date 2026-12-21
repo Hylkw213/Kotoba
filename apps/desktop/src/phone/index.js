@@ -108,7 +108,9 @@ class PhoneService extends EventEmitter {
       const req = this.httpRequest({ ...connectOpts(this.apiSocket), method: "DELETE", path: "/api/phone/now-playing", headers: { host: "kotoba", authorization: `Bearer ${this.apiToken}`, "x-kotoba-device-id": deviceId, "accept-encoding": "identity" } });
       req.setTimeout(5000, () => req.destroy());
       req.on("error", () => {});
-      req.on("response", (res) => res.resume());
+      // The api quitting mid-answer resets the socket: without a listener
+      // that is an unhandled "aborted" error in the main process (#206).
+      req.on("response", (res) => res.on("error", () => {}).resume());
       req.end();
     } catch {}
   }

@@ -128,7 +128,10 @@ async function fakePhone({ fingerprint, pin = fingerprint, handshake = true } = 
     });
     t.once("secureConnect", () => {
       if (crypto.createHash("sha256").update(t.getPeerCertificate().raw).digest("hex") !== pin) return t.destroy(); // pin mismatch
-      idle.push(t);
+      // Pooled only once the desktop's TLS 1.3 session ticket is read: since
+      // Node 26.15 a request refuses a socket with unread data on it ("socket
+      // hang up"), taking it for a stale keep-alive one (#208).
+      t.once("session", () => setImmediate(() => idle.push(t)));
     });
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
