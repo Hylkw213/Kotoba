@@ -7,6 +7,9 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 - **The voice picker says "GPU" or "CPU"**: an engine on an AMD graphics card
   was shown as running on "cuda". (#218)
+- **Api: blend weights that aren't sane numbers are refused**: weights so large
+  that they add up past the float limit saved a blend of 0% and 0%, and NaN or
+  Infinity gave a 500. Both now get a clear error. (#217, #202)
 - **Backups keep which parts of a book are in which voice**: after a restore,
   a book whose earlier parts kept their old voice is shown and played as it
   was, instead of as one voice. (#198)

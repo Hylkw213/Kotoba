@@ -231,7 +231,9 @@ async def voice_preview(engine_id: str, voice_id: str, request: Request) -> Resp
 
 class _BlendComponentIn(BaseModel):
     voice: str
-    weight: float
+    # NaN or Infinity can't be sent on to the engine as JSON: a 422 here
+    # instead of a 500 from httpx (#202, #217).
+    weight: float = Field(allow_inf_nan=False)
 
 
 class _CreateBlendIn(BaseModel):

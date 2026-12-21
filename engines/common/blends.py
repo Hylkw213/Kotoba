@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import secrets
 import threading
@@ -138,7 +139,13 @@ class BlendStore:
                 raise VoiceManagementError(400, f"unknown or non-preset blend voice {c.voice!r}")
             if not c.weight > 0:
                 raise VoiceManagementError(400, "blend weights must be greater than 0")
+            if not math.isfinite(c.weight):
+                raise VoiceManagementError(400, "blend weights must be finite numbers")
         total = sum(c.weight for c in components)
+        # Weights near the float limit sum to infinity, which divides every
+        # weight down to 0: a blend of 0% and 0% (#217).
+        if not math.isfinite(total):
+            raise VoiceManagementError(400, "blend weights are too large")
         return name, [BlendComponent(voice=c.voice, weight=c.weight / total) for c in components]
 
     def create(self, name: str, components: list[BlendComponent], try_out: bool = False) -> Voice:

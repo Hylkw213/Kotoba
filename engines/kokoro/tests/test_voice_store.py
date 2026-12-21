@@ -180,6 +180,9 @@ def test_blend_tie_uses_first_listed(env):
         ("dup", [("af_bella", 1), ("af_bella", 1)]),
         ("zero", [("af_bella", 0), ("bm_george", 1)]),
         ("neg", [("af_bella", -1), ("bm_george", 1)]),
+        ("nan", [("af_bella", float("nan")), ("bm_george", 1)]),
+        ("inf", [("af_bella", float("inf")), ("bm_george", 1)]),
+        ("huge", [("af_bella", 1e308), ("bm_george", 1e308)]),
         ("unknown", [("af_bella", 1), ("zz_x", 1)]),
     ],
 )
