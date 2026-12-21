@@ -52,7 +52,9 @@ class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
         ...?widget.texts?.languages,
         for (final d in widget.local?.docs ?? const <DocSummary>[]) ?d.language,
       ])
-        if (seen.add(primaryLanguage(l))) l,
+        // A tag that names no language ("und") is read by any voice.
+        if (widget.voices.languageOf(l) case final k?)
+          if (seen.add(primaryLanguage(k))) k,
     ];
     return books.isEmpty
         ? [Localizations.localeOf(context).toLanguageTag()]

@@ -26,9 +26,10 @@ enum PhoneVoiceProblem {
 
   String message(String? language) => switch (this) {
     noEngine => 'This phone has no text-to-speech engine to read with.',
-    noVoice =>
-      'This phone has no offline voice for '
-          '${language == null ? "this book's language" : languageName(language)}.',
+    noVoice => switch (spokenLanguage(language)) {
+      null => 'This phone has no offline voice.',
+      final l => 'This phone has no offline voice for ${languageName(l)}.',
+    },
     failed => "The phone's voice stopped working. Trying again…",
   };
 }
@@ -99,19 +100,35 @@ class PhoneVoices extends ChangeNotifier with WidgetsBindingObserver {
     }());
   }
 
+  /// A book's [tag] as a language to pick voices by: null when it names
+  /// none ("und", "mul", a mistyped code...), so the book is read by the
+  /// default voice instead of by none (#188). A tag a voice here has counts
+  /// whatever it is.
+  String? languageOf(String? tag) {
+    if (tag == null) return null;
+    for (final v in _found?.voices ?? const <AndroidVoice>[]) {
+      if (sameLanguage(v.language, tag)) return tag;
+    }
+    return spokenLanguage(tag);
+  }
+
   /// The voices that can read a book in [language] (all when unknown).
-  List<AndroidVoice> voicesFor(String? language) => [
-    for (final v in _found?.voices ?? const <AndroidVoice>[])
-      if (language == null || sameLanguage(v.language, language)) v,
-  ];
+  List<AndroidVoice> voicesFor(String? language) {
+    final l = languageOf(language);
+    return [
+      for (final v in _found?.voices ?? const <AndroidVoice>[])
+        if (l == null || sameLanguage(v.language, l)) v,
+    ];
+  }
 
-  static String _voiceKey(String? language) =>
-      'phone_voice.voice.${primaryLanguage(language) ?? 'any'}';
+  String _voiceKey(String? language) =>
+      'phone_voice.voice.${primaryLanguage(languageOf(language)) ?? 'any'}';
 
-  /// The voice that reads books in [language]: the chosen one, else the one
+  /// The voice that reads books in [tag]: the chosen one, else the one
   /// set in Android, else the best there is. Null when there is none (or
   /// before [load]).
-  AndroidVoice? voiceFor(String? language) {
+  AndroidVoice? voiceFor(String? tag) {
+    final language = languageOf(tag);
     final all = voicesFor(language);
     if (all.isEmpty) return null;
     for (final id in [
