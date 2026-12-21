@@ -23,7 +23,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 import lxml.html
-from lxml import etree
+from lxml import etree  # pyright: ignore[reportAttributeAccessIssue] -- lxml has no type information
 from PIL import Image
 from textpipe.generated_book import CODE_CLASS
 
@@ -248,7 +248,7 @@ def extract_article(page: Fetched) -> Article:
 def article_from_html(html: str, *, url: str, title: str, author: str | None, site: str | None, date: str | None) -> Article:
     """An article from a feed item that carries its whole text."""
     body = etree.Element("body")
-    parsed = lxml.html.fragment_fromstring(html, create_parent="body")
+    parsed = lxml.html.fragment_fromstring(html, create_parent="body")  # pyright: ignore[reportArgumentType] -- lxml takes a tag name too
     _copy_clean(parsed, body, url)
     _drop_repeated_title(body, title)
     return Article(url=url, title=title, body=body, words=_count_words(body), author=author, site=site, date=date)

@@ -1,15 +1,16 @@
 """Collections: CRUD, items, ordering, `collection_ids` on the listing, trash."""
 
 from __future__ import annotations
+from tests.dbwrite import write
 
 
 async def add_doc(client, doc_id):
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) VALUES (?,?,?,?,?)",
         (doc_id, doc_id, "f.pdf", "ready", f"2026-01-01T00:00:0{len(doc_id)}"),
     )
-    await db.commit()
 
 
 async def test_crud_and_membership(client):

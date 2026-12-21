@@ -24,20 +24,22 @@ from app.db import SCHEMA_PATH, SCHEMA_VERSION, open_db
 from app.services import extraction
 from app.services.events import GLOBAL_TOPIC, EventBus
 from tests.conftest import OUTLINE_PDF
+from tests.dbwrite import write
 
 
 async def _seed_doc_and_job(db: aiosqlite.Connection, doc_id: str, job_id: str) -> None:
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at, extract_stage) "
         "VALUES (?, 't', 'f.pdf', 'extracting', '2026-01-01T00:00:00Z', 'starting')",
         (doc_id,),
     )
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO jobs (id, doc_id, kind, status, progress, message, created_at) "
         "VALUES (?, ?, 'extract', 'running', 0, 'starting', '2026-01-01T00:00:00Z')",
         (job_id, doc_id),
     )
-    await db.commit()
 
 
 # ---- SCHEMA_VERSION 15 migration -------------------------------------------

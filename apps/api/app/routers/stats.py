@@ -16,9 +16,9 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
-import aiosqlite
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
+from app.db import Database
 from app.models import ListeningSession, Stats, StatsBook, StatsDay, StatsFinished
 from app.routers.documents import _fetch_doc_row
 from app.services import stats as svc
@@ -38,7 +38,7 @@ def _parse_day(value: str, name: str) -> date:
 
 @router.post("/api/stats/sessions", status_code=201)
 async def upsert_session(body: ListeningSession, request: Request, response: Response) -> dict:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     await _fetch_doc_row(db, body.document_id)
     started = svc.normalize_ts(body.started_at)
     ended = svc.normalize_ts(body.ended_at)
@@ -46,38 +46,38 @@ async def upsert_session(body: ListeningSession, request: Request, response: Res
         raise HTTPException(422, "started_at and ended_at must be ISO timestamps")
     if ended < started:
         ended = started
-    # Atomic first-post: a concurrent duplicate loses the INSERT (DO NOTHING)
-    # and takes the update path instead of hitting the primary key.
-    cur = await db.execute(
-        "INSERT INTO listening_sessions (id, document_id, device, started_at, ended_at, listened_s, "
-        "content_s, start_sentence_id, end_sentence_id) VALUES (?,?,?,?,?,?,?,?,?) "
-        "ON CONFLICT(id) DO NOTHING",
-        (body.id, body.document_id, body.device, started, ended, body.listened_s, body.content_s,
-         body.start_sentence_id, body.end_sentence_id),
-    )
-    advanced = cur.rowcount == 1  # inserted
-    if not advanced:
-        cur = await db.execute("SELECT document_id FROM listening_sessions WHERE id = ?", (body.id,))
-        existing = await cur.fetchone()
-        if existing is not None and existing["document_id"] != body.document_id:
-            raise HTTPException(409, "session id belongs to another book")
-        response.status_code = 200
-        # Only a strictly later `ended_at` is a real update; an equal one is a
-        # duplicate replay (and must not shrink/grow the stats).
-        cur = await db.execute(
-            "UPDATE listening_sessions SET device = ?, started_at = ?, ended_at = ?, listened_s = ?, "
-            "content_s = ?, start_sentence_id = ?, end_sentence_id = ? WHERE id = ? AND ended_at < ?",
-            (body.device, started, ended, body.listened_s, body.content_s,
-             body.start_sentence_id, body.end_sentence_id, body.id, ended),
+    async with db.transaction() as tx:
+        # Atomic first-post: a concurrent duplicate loses the INSERT (DO NOTHING)
+        # and takes the update path instead of hitting the primary key.
+        cur = await tx.execute(
+            "INSERT INTO listening_sessions (id, document_id, device, started_at, ended_at, listened_s, "
+            "content_s, start_sentence_id, end_sentence_id) VALUES (?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(id) DO NOTHING",
+            (body.id, body.document_id, body.device, started, ended, body.listened_s, body.content_s,
+             body.start_sentence_id, body.end_sentence_id),
         )
-        advanced = cur.rowcount == 1
+        advanced = cur.rowcount == 1  # inserted
         if not advanced:
-            return {"id": body.id, "updated": False}
-    if body.reached_end:  # only when this post inserted or advanced the row
-        await db.execute(
-            "UPDATE documents SET finished_at = ? WHERE id = ? AND finished_at IS NULL", (ended, body.document_id)
-        )
-    await db.commit()
+            cur = await tx.execute("SELECT document_id FROM listening_sessions WHERE id = ?", (body.id,))
+            existing = await cur.fetchone()
+            if existing is not None and existing["document_id"] != body.document_id:
+                raise HTTPException(409, "session id belongs to another book")
+            response.status_code = 200
+            # Only a strictly later `ended_at` is a real update; an equal one is a
+            # duplicate replay (and must not shrink/grow the stats).
+            cur = await tx.execute(
+                "UPDATE listening_sessions SET device = ?, started_at = ?, ended_at = ?, listened_s = ?, "
+                "content_s = ?, start_sentence_id = ?, end_sentence_id = ? WHERE id = ? AND ended_at < ?",
+                (body.device, started, ended, body.listened_s, body.content_s,
+                 body.start_sentence_id, body.end_sentence_id, body.id, ended),
+            )
+            advanced = cur.rowcount == 1
+            if not advanced:
+                return {"id": body.id, "updated": False}
+        if body.reached_end:  # only when this post inserted or advanced the row
+            await tx.execute(
+                "UPDATE documents SET finished_at = ? WHERE id = ? AND finished_at IS NULL", (ended, body.document_id)
+            )
     await request.app.state.bus.publish(GLOBAL_TOPIC, "stats.changed", {"doc_id": body.document_id})
     return {"id": body.id, "updated": True}
 
@@ -89,7 +89,7 @@ async def get_stats(
     to: str | None = None,
     tz_offset: int = Query(default=0, ge=-840, le=840),
 ) -> Stats:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     tz = timezone(timedelta(minutes=tz_offset))
     today = datetime.now(tz).date()
     d1 = _parse_day(to, "to") if to else today
@@ -168,9 +168,9 @@ async def get_stats(
 
 @router.delete("/api/stats", status_code=204)
 async def clear_stats(request: Request) -> Response:
-    db: aiosqlite.Connection = request.app.state.db
-    await db.execute("DELETE FROM listening_sessions")
-    await db.execute("UPDATE documents SET finished_at = NULL")
-    await db.commit()
+    db: Database = request.app.state.db
+    async with db.transaction() as tx:
+        await tx.execute("DELETE FROM listening_sessions")
+        await tx.execute("UPDATE documents SET finished_at = NULL")
     await request.app.state.bus.publish(GLOBAL_TOPIC, "stats.changed", {"doc_id": None})
     return Response(status_code=204)

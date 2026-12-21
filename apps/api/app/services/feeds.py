@@ -14,10 +14,11 @@ import io
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
-import aiosqlite
 import httpx
 import lxml.html
+from lxml import etree  # pyright: ignore[reportAttributeAccessIssue] -- lxml has no type information
 
+from app.db import Transaction
 from app.services import articles, web_fetch
 from app.services.web_fetch import FetchError, Fetched
 
@@ -57,8 +58,8 @@ def plain_text(html: str | None) -> str:
     if not html or not html.strip():
         return ""
     try:
-        text = lxml.html.fragment_fromstring(html, create_parent="div").text_content()
-    except (lxml.etree.LxmlError, ValueError):
+        text = lxml.html.fragment_fromstring(html, create_parent=True).text_content()
+    except (etree.LxmlError, ValueError):
         text = html
     return " ".join(text.split())
 
@@ -133,7 +134,7 @@ def find_feed_link(page: Fetched) -> str | None:
     """The feed a web page points to, for someone who pastes the site's link."""
     try:
         tree = lxml.html.fromstring(page.content)
-    except (lxml.etree.LxmlError, ValueError):
+    except (etree.LxmlError, ValueError):
         return None
     for link in tree.iter("link"):
         if "alternate" in (link.get("rel") or "").lower().split() and (link.get("type") or "").lower() in (
@@ -158,13 +159,13 @@ async def load_feed(client: httpx.AsyncClient, url: str) -> ParsedFeed:
     return feed
 
 
-async def store_items(db: aiosqlite.Connection, feed_id: str, feed: ParsedFeed, now: str) -> None:
-    """Replaces what the feed listed before; the caller commits. `first_seen_at`
+async def store_items(tx: Transaction, feed_id: str, feed: ParsedFeed, now: str) -> None:
+    """Replaces what the feed listed before. `first_seen_at`
     is kept, since it orders the items that have no date."""
-    cur = await db.execute("SELECT id, first_seen_at FROM feed_items WHERE feed_id = ?", (feed_id,))
+    cur = await tx.execute("SELECT id, first_seen_at FROM feed_items WHERE feed_id = ?", (feed_id,))
     seen = {r["id"]: r["first_seen_at"] for r in await cur.fetchall()}
-    await db.execute("DELETE FROM feed_items WHERE feed_id = ?", (feed_id,))
-    await db.executemany(
+    await tx.execute("DELETE FROM feed_items WHERE feed_id = ?", (feed_id,))
+    await tx.executemany(
         "INSERT INTO feed_items (feed_id, id, url, url_key, title, author, published_at, summary, content_html, first_seen_at) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [

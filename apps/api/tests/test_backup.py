@@ -20,6 +20,7 @@ import pytest
 
 from app.db import SCHEMA_VERSION, open_db
 from app.services import backup, own_voices
+from tests.dbwrite import write
 
 NOW = "2026-12-19T12:00:00+00:00"
 
@@ -60,32 +61,37 @@ async def make_library(data: Path, home: Path, *, docs=("doc-a", "doc-b")) -> Pa
         export = d / "exports" / "exp-1.m4b"
         export.write_bytes(b"m4b")
         (d / "exports" / "exp-unfinished.m4b").write_bytes(b"half")
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO documents (id, title, filename, status, created_at, position_sentence_id, position_offset_s,"
             " finished, audio_mode, prepared_at, library_book_id)"
             " VALUES (?, ?, 'f.epub', 'ready', ?, 'b1:s2', 1.5, ?, 'full', ?, ?)",
             (doc, f"Book {doc}", NOW, n, NOW, "Asimov/Fundação.epub" if n == 0 else None),
         )
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, path)"
             " VALUES (?, 'c1', 'kokoro', 'af_heart', 1.0, 'ready', ?)", (doc, str(audio / "c1.opus")))
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, path)"
             " VALUES (?, 'gone', 'kokoro', 'af_heart', 1.0, 'ready', ?)", (doc, str(audio / "gone.opus")))
         for job, status, path in (("e1", "done", str(export)), ("e2", "running", None), ("e3", "failed", None)):
-            await db.execute(
+            await write(
+                db,
                 "INSERT INTO jobs (id, doc_id, kind, status, result_path, created_at) VALUES (?, ?, 'export', ?, ?, ?)",
                 (f"{job}-{doc}", doc, status, path, NOW))
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO bookmarks (id, document_id, sentence_id, quote, context_hash, note, created_at, updated_at)"
             " VALUES (?, ?, 'b1:s1', 'q', 'h', 'my note', ?, ?)", (f"bm-{doc}", doc, NOW, NOW))
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO listening_sessions (id, document_id, device, started_at, ended_at, listened_s)"
             " VALUES (?, ?, 'desktop', ?, ?, 60)", (f"ls-{doc}", doc, NOW, NOW))
-    await db.execute("INSERT INTO collections (id, name, created_at) VALUES ('col', 'SF', ?)", (NOW,))
-    await db.execute("INSERT INTO collection_items (collection_id, document_id, added_at) VALUES ('col', ?, ?)", (docs[0], NOW))
-    await db.execute("UPDATE settings SET library_folder_path = ?, default_speed = 1.25", (str(library),))
-    await db.commit()
+    await write(db, "INSERT INTO collections (id, name, created_at) VALUES ('col', 'SF', ?)", (NOW,))
+    await write(db, "INSERT INTO collection_items (collection_id, document_id, added_at) VALUES ('col', ?, ?)", (docs[0], NOW))
+    await write(db, "UPDATE settings SET library_folder_path = ?, default_speed = 1.25", (str(library),))
     await db.close()
     return library
 
@@ -454,8 +460,7 @@ async def test_api_round_trip(old, tmp_path, monkeypatch):
         assert (await c.post("/api/backup/inspect", json={"path": str(tmp_path / "no.zip")})).status_code == 400
 
         # Lost after the backup...
-        await app.state.db.execute("DELETE FROM documents WHERE id = 'doc-a'")
-        await app.state.db.commit()
+        await write(app.state.db, "DELETE FROM documents WHERE id = 'doc-a'")
         await c.post("/api/backup/restore", json={"path": target, "library_folder": contents["library_folder"]})
         assert (await wait(c, "ready"))["window_settings"] == {"player.volume": "0.5"}
         assert (await c.post("/api/backup/create", json={"path": target})).status_code == 409
@@ -932,3 +937,21 @@ def test_where_the_engines_keep_voices(tmp_path, monkeypatch):
     monkeypatch.setenv("KOKORO_VOICES_DIR", str(tmp_path / "k"))
     assert own_voices.folder("kokoro") == tmp_path / "k"
     assert own_voices.folder("zonos") == tmp_path / "models" / "zonos-voices"
+
+
+async def test_backup_while_a_change_is_being_written(old, tmp_path):
+    """The app's writer has a transaction open: the copy is made anyway, and
+    holds nothing of it."""
+    data, home = old
+    await make_library(data, home)
+    db = await open_db(data / "app.sqlite")
+    try:
+        async with db.transaction() as tx:
+            await tx.execute("DELETE FROM documents WHERE id = 'doc-a'")
+            async with asyncio.timeout(10):
+                await asyncio.to_thread(backup._snapshot, data / "app.sqlite", tmp_path / "copy.sqlite")
+        assert len(await db.execute_fetchall("SELECT id FROM documents")) == 1
+    finally:
+        await db.close()
+    with closing(sqlite3.connect(tmp_path / "copy.sqlite")) as copy:
+        assert copy.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 2

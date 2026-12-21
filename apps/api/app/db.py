@@ -1,17 +1,44 @@
-"""SQLite access: connection lifecycle + `PRAGMA user_version` migrations.
+"""SQLite access: two connections, transactions, `PRAGMA user_version` migrations.
 
-One `aiosqlite` connection is opened at app startup (lifespan) and shared
-across requests — SQLite serializes writes internally, and `PRAGMA
-journal_mode=WAL` lets reads proceed concurrently with a writer. No ORM:
-`schema.sql` is hand-written and versioned via `PRAGMA user_version`, per
-the plan's Stack section.
+`open_db` returns a `Database`, opened at app startup (lifespan) and shared
+by every request and background task. It holds two connections to one file
+(`PRAGMA journal_mode=WAL` lets them work at the same time):
+
+- the **reader**, for `db.execute(...)`. It is `query_only`: a write on it
+  fails at once.
+- the **writer**, only reachable through `db.transaction()`, one transaction
+  at a time. A change that fails or is cancelled halfway is rolled back.
+
+A transaction belongs to a connection, not to the coroutine that started it.
+When everything shared one connection, any commit also saved whatever another
+task had written so far, or had left behind when it failed (ADR 14).
+
+Rules for writing:
+
+1. A read that decides a write goes inside the transaction, on `tx`.
+2. No engine calls, downloads, text extraction or other slow work inside a
+   transaction: every other write waits for it. Do that first, then write.
+3. A helper that writes takes `tx` and never commits. Only the outermost
+   caller opens a transaction; nesting raises.
+4. Publish events, start tasks and wake the scheduler after the block.
+5. Files can't be rolled back. When deleting, commit the rows first, then
+   delete the files.
+
+No ORM: `schema.sql` is hand-written and versioned via `PRAGMA user_version`.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from collections.abc import AsyncIterator, Iterable, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
+
+_log = logging.getLogger(__name__)
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
@@ -119,21 +146,196 @@ CREATE TABLE IF NOT EXISTS feed_items (
 """
 
 
-async def open_db(db_path: Path) -> aiosqlite.Connection:
+class Rows:
+    """The rows of a finished statement, with the part of a cursor's
+    interface the app uses. Read to the end already: an open cursor would
+    keep its connection on an old view of the data, so that later reads
+    missed what a transaction had just committed."""
+
+    def __init__(self, rows: Iterable[aiosqlite.Row], rowcount: int = -1) -> None:
+        self._rows = iter(rows)
+        self.rowcount = rowcount
+
+    async def fetchone(self) -> aiosqlite.Row | None:
+        return next(self._rows, None)
+
+    async def one(self) -> aiosqlite.Row:
+        """For a query that always returns a row (a COUNT, a row this very
+        transaction has seen). `fetchone` when there may be none."""
+        row = next(self._rows, None)
+        if row is None:
+            raise LookupError("a query that always returns a row returned none")
+        return row
+
+    async def fetchall(self) -> list[aiosqlite.Row]:
+        return list(self._rows)
+
+
+class Transaction:
+    """What `Database.transaction()` hands out. Useless once it has ended."""
+
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        self._conn: aiosqlite.Connection | None = conn
+
+    def _open(self) -> aiosqlite.Connection:
+        if self._conn is None:
+            raise RuntimeError("this database transaction has already ended")
+        if not self._conn.in_transaction:
+            # SQLite ends it by itself on some errors (a full disk). Anything
+            # written after that would be saved on its own.
+            raise RuntimeError("this database transaction was rolled back")
+        return self._conn
+
+    async def execute(self, sql: str, params: Sequence[Any] = ()) -> Rows:
+        cur = await self._open().execute(sql, params)
+        try:
+            return Rows(await cur.fetchall() if cur.description else (), cur.rowcount)
+        finally:
+            await cur.close()
+
+    async def execute_fetchall(self, sql: str, params: Sequence[Any] = ()) -> list[aiosqlite.Row]:
+        return list(await self._open().execute_fetchall(sql, params))
+
+    async def executemany(self, sql: str, params: Iterable[Sequence[Any]]) -> None:
+        await (await self._open().executemany(sql, params)).close()
+
+    @asynccontextmanager
+    async def savepoint(self) -> AsyncIterator[None]:
+        """For a best-effort part of the transaction: when the block fails,
+        only its own writes are undone. The error still propagates; catch it
+        outside the block to go on with the rest."""
+        conn = self._open()
+        await conn.execute("SAVEPOINT part")
+        try:
+            yield
+        except asyncio.CancelledError:
+            raise  # the whole transaction is rolled back
+        except BaseException:
+            await conn.execute("ROLLBACK TO part")
+            await conn.execute("RELEASE part")
+            raise
+        await conn.execute("RELEASE part")
+
+
+class Database:
+    """See the module docstring."""
+
+    def __init__(self, reader: aiosqlite.Connection, writer: aiosqlite.Connection) -> None:
+        self._reader = reader
+        self._writer = writer
+        self._tx_owner: asyncio.Task | None = None
+        self._tx_lock: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
+
+    async def execute(self, sql: str, params: Sequence[Any] = ()) -> Rows:
+        """Reads only."""
+        return Rows(await self._reader.execute_fetchall(sql, params))
+
+    async def execute_fetchall(self, sql: str, params: Sequence[Any] = ()) -> list[aiosqlite.Row]:
+        """Reads only."""
+        return list(await self._reader.execute_fetchall(sql, params))
+
+    def _transaction_lock(self) -> asyncio.Lock:
+        # An asyncio.Lock binds to the first loop it is contended on, and
+        # the test suite can run one app (hence one database) across
+        # several loops.
+        loop = asyncio.get_running_loop()
+        held = self._tx_lock
+        if held is None or held[0] is not loop:
+            held = (loop, asyncio.Lock())
+            self._tx_lock = held
+        return held[1]
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[Transaction]:
+        # A task that already holds the transaction gets an error at once,
+        # not a hang. Compare tasks, not a contextvar: a task started from
+        # inside the body must not inherit the mark.
+        task = asyncio.current_task()
+        if task is not None and self._tx_owner is task:
+            raise RuntimeError(
+                "nested database transaction: this task already holds one; "
+                "pass `tx` down instead"
+            )
+        async with self._transaction_lock():
+            self._tx_owner = task
+            tx = Transaction(self._writer)
+            try:
+                await self._writer.execute("BEGIN IMMEDIATE")
+                yield tx
+                tx._conn = None
+                await self._writer.execute("COMMIT")
+            except BaseException:
+                # Includes CancelledError: the rollback must finish before
+                # the lock is released, whatever happens to this task.
+                await self._wait_rollback()
+                raise
+            finally:
+                tx._conn = None
+                self._tx_owner = None
+
+    async def _wait_rollback(self) -> None:
+        # The rollback runs as its own task and is waited on through
+        # asyncio.shield in a loop: a (repeated) cancellation of this task
+        # cuts the wait short but never the rollback, and the original
+        # exception is what propagates.
+        rollback = asyncio.create_task(self._rollback())
+        while not rollback.done():
+            try:
+                await asyncio.shield(rollback)
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                # Logged, not raised: the caller needs the error that caused
+                # the rollback. If the transaction is still open, the next
+                # BEGIN fails and tries the rollback again.
+                _log.exception("rolling back a database transaction failed")
+
+    async def _rollback(self) -> None:
+        # A cancelled `await execute()` still ran its statement on the
+        # writer's thread; run something harmless first, so every earlier
+        # queued statement has finished before we look at the state.
+        await self._writer.execute("SELECT 1")
+        if self._writer.in_transaction:
+            await self._writer.execute("ROLLBACK")
+
+    async def close(self) -> None:
+        # Both connections, even if closing the first raises.
+        try:
+            await self._reader.close()
+        finally:
+            await self._writer.close()
+
+
+# For helpers that only read, and are called inside and outside a transaction.
+Reads = Database | Transaction
+
+
+async def open_db(db_path: Path) -> Database:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = await aiosqlite.connect(db_path)
-    conn.row_factory = aiosqlite.Row
+    reader = await aiosqlite.connect(db_path)
+    writer: aiosqlite.Connection | None = None
     try:
-        await conn.execute("PRAGMA journal_mode=WAL")
-        await conn.execute("PRAGMA foreign_keys=ON")
-        await _migrate(conn)
-        await conn.executescript(_WEB_DDL)
-        await conn.commit()
+        reader.row_factory = aiosqlite.Row
+        await reader.execute("PRAGMA journal_mode=WAL")
+        await reader.execute("PRAGMA foreign_keys=ON")
+        await _migrate(reader)
+        await reader.executescript(_WEB_DDL)
+        await reader.commit()
+        await reader.execute("PRAGMA query_only=ON")
+        # isolation_level=None: Python must not start transactions itself.
+        # busy_timeout: a backup may hold the file for a moment.
+        writer = await aiosqlite.connect(db_path, isolation_level=None)
+        writer.row_factory = aiosqlite.Row
+        await writer.execute("PRAGMA foreign_keys=ON")
+        await writer.execute("PRAGMA busy_timeout=5000")
     except BaseException:
-        # Its worker thread would otherwise keep the process (and the file) open.
-        await conn.close()
+        # Their worker threads would otherwise keep the process (and the
+        # file) open.
+        if writer is not None:
+            await writer.close()
+        await reader.close()
         raise
-    return conn
+    return Database(reader, writer)
 
 
 async def _migrate(conn: aiosqlite.Connection) -> None:

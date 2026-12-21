@@ -161,7 +161,6 @@ async def test_extra_allowed_host_keeps_origin_and_token_checks(client, monkeypa
 
 
 async def test_engine_manager_uses_uds_transport_when_engine_uds_set(monkeypatch):
-    import httpx
 
     from app.config import EngineConfig
     from app.services.engines import EngineManager

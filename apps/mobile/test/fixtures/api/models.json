@@ -1,0 +1,26 @@
+[
+  {
+    "id": "kokoro",
+    "display_name": "Kokoro (example)",
+    "description": null,
+    "license": null,
+    "optional": false,
+    "gpu_only": false,
+    "enabled": true,
+    "downloaded": true,
+    "state": "ready",
+    "progress": null,
+    "error": null,
+    "download_mb": 330,
+    "on_disk_mb": 0,
+    "device": "cpu",
+    "speed_x": 5.0,
+    "speed_measured": false,
+    "languages": [
+      "en-US",
+      "nl"
+    ],
+    "timing_source": "native",
+    "unavailable": null
+  }
+]

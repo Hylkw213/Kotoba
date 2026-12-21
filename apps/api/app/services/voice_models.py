@@ -36,9 +36,9 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-import aiosqlite
 
 from app.config import EngineConfig, get_engine_device, unavailable_engines
+from app.db import Database, Reads
 from app.services.events import GLOBAL_TOPIC
 
 logger = logging.getLogger(__name__)
@@ -114,7 +114,7 @@ def remove_repo(repo: str) -> None:
                 logger.warning("couldn't delete %s", f, exc_info=True)
 
 
-async def enabled_ids(db: aiosqlite.Connection) -> list[str]:
+async def enabled_ids(db: Reads) -> list[str]:
     cur = await db.execute("SELECT enabled_engines_json FROM settings WHERE id = 1")
     row = await cur.fetchone()
     try:
@@ -124,13 +124,8 @@ async def enabled_ids(db: aiosqlite.Connection) -> list[str]:
     return [e for e in data if isinstance(e, str)] if isinstance(data, list) else []
 
 
-async def _write_enabled(db: aiosqlite.Connection, ids: list[str]) -> None:
-    await db.execute("UPDATE settings SET enabled_engines_json = ? WHERE id = 1", (json.dumps(sorted(set(ids))),))
-    await db.commit()
-
-
 class VoiceModels:
-    def __init__(self, engines, db: aiosqlite.Connection, bus, unavailable=None) -> None:
+    def __init__(self, engines, db: Database, bus, unavailable=None) -> None:
         self.engines = engines
         # (config, reason) of the catalog's models that can't run here.
         self.unavailable: list[tuple[EngineConfig, str]] = (
@@ -278,15 +273,19 @@ class VoiceModels:
                 raise ValueError(f"{cfg.display_name} can't be turned off")
             return
         async with self._enable_lock:
-            ids = set(await enabled_ids(self.db))
-            if on:
-                ids.add(engine_id)
-            else:
-                ids.discard(engine_id)
+            async with self.db.transaction() as tx:
+                ids = set(await enabled_ids(tx))
+                if on:
+                    ids.add(engine_id)
+                else:
+                    ids.discard(engine_id)
+                await tx.execute(
+                    "UPDATE settings SET enabled_engines_json = ? WHERE id = 1", (json.dumps(sorted(ids)),)
+                )
+            if not on:
                 task = self._tasks.pop(engine_id, None)
                 if task is not None:
                     task.cancel()
-            await _write_enabled(self.db, list(ids))
         if on:
             self._packages_error = None  # "Try again"
             self._start_loading(engine_id)

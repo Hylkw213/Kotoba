@@ -98,7 +98,7 @@ def report(out: Path) -> Path:
         + p("Details", style="Kop2")
         + p(
             "We paid ",
-            f'<w:del w:id="1"><w:r><w:delText>nine</w:delText></w:r></w:del>',
+            '<w:del w:id="1"><w:r><w:delText>nine</w:delText></w:r></w:del>',
             f'<w:ins w:id="2">{r("five")}</w:ins>',
             " euros.",
         )

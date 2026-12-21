@@ -215,6 +215,10 @@ version is also its GitHub release notes (`scripts/release.sh`).
   word (#66).
 - **Very long sentences** in Spanish, French, Hindi, Italian and Portuguese
   are read to the end by Kokoro. The end of one could be left out.
+- **Fixed: half of a change could be saved.** When something went wrong halfway,
+  such as while moving bookmarks to a book's new text or reordering the queue,
+  the part that was done could still end up in your library. Now all of it is
+  saved, or none. (#165)
 
 ## 0.2.0 (2026-12-15)
 

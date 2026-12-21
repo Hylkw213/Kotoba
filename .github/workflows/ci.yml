@@ -72,6 +72,8 @@ jobs:
       # tesseract is used by the OCR tests (they skip without it).
       - name: Host programs
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu
+      - run: uv run --python 3.12 ruff check .
+      - run: uv run --python 3.12 pyright
       - run: uv run --python 3.12 pytest -n auto --dist loadgroup
 
   api:
@@ -94,6 +96,9 @@ jobs:
       # them, and we want them to run. tesseract: textpipe OCR path.
       - name: Host programs
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-eng
+      # engines/common is checked here too: see [tool.pyright] in pyproject.toml.
+      - run: uv run --python 3.12 ruff check . ../../engines/common
+      - run: uv run --python 3.12 pyright
       - run: uv run --python 3.12 pytest -n auto tests
 
   web:
@@ -141,6 +146,7 @@ jobs:
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
       - run: npm ci
+      - run: npm run types
       - run: npm test
 
   mobile:

@@ -84,12 +84,11 @@ async def delete_doc_audio(app: FastAPI, doc_id: str) -> None:
     """Removes the doc's whole chunk-audio tree and `chunk_audio` rows and
     resets the scheduler's derived state. Callers do the safety checks."""
     audio_dir = get_docs_dir() / doc_id / "audio"
+    async with app.state.db.transaction() as tx:
+        await tx.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
+        await tx.execute("UPDATE documents SET prepared_at = NULL WHERE id = ?", (doc_id,))
     await asyncio.to_thread(audio_store.remove_tree, audio_dir, True)
     _forget_dirs(audio_dir)
-    db = app.state.db
-    await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
-    await db.execute("UPDATE documents SET prepared_at = NULL WHERE id = ?", (doc_id,))
-    await db.commit()
     app.state.scheduler.invalidate_doc(doc_id)
     with audio_store._SIDECAR_FIELD_LOCK:
         audio_store._SIDECAR_FIELD_CACHE.clear()
@@ -141,11 +140,11 @@ async def prune_other_voices(app: FastAPI, doc_id: str) -> list[tuple[str, str]]
         engine_id, voice_id = row["engine_id"], row["voice_id"]
         audio_dir = get_docs_dir() / doc_id / "audio"
         pairs = await asyncio.to_thread(_other_voice_dirs, audio_dir, engine_id, voice_id)
-        await db.execute(
-            "DELETE FROM chunk_audio WHERE doc_id = ? AND NOT (engine_id = ? AND voice_id = ?)",
-            (doc_id, engine_id, voice_id),
-        )
-        await db.commit()
+        async with db.transaction() as tx:
+            await tx.execute(
+                "DELETE FROM chunk_audio WHERE doc_id = ? AND NOT (engine_id = ? AND voice_id = ?)",
+                (doc_id, engine_id, voice_id),
+            )
         if not pairs:
             return []
         await asyncio.to_thread(_remove_voice_dirs, audio_dir, pairs)

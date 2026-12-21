@@ -15,9 +15,9 @@ import math
 import time
 from typing import TYPE_CHECKING, Any
 
-import aiosqlite
 import httpx
 
+from app.db import Database
 from app.services import audio_store, chunk_store, timings
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.engines import EngineBadResponseError, EngineUnreachableError
@@ -87,7 +87,7 @@ def _is_engine_side_exc(exc: Exception) -> bool:
     return isinstance(exc, httpx.HTTPStatusError) and exc.response is not None and exc.response.status_code >= 500
 
 
-async def reclassify_stale_degraded_chunks(db: aiosqlite.Connection) -> int:
+async def reclassify_stale_degraded_chunks(db: Database) -> int:
     """Idempotent startup migration: re-checks every `degraded` `chunk_audio`
     row's sidecar against the duration guard (bounded against
     `normalized_text`) and flips it to `ready` when the engine's own
@@ -162,7 +162,7 @@ def _landed_from_disk(
     }
 
 
-async def reconcile_stale_synthesizing(db: aiosqlite.Connection) -> tuple[int, int]:
+async def reconcile_stale_synthesizing(db: Database) -> tuple[int, int]:
     """Idempotent startup repair: at startup nothing is being synthesized,
     so every `synthesizing` row is left over from a job the previous
     process never finished recording (app closed, or a job cancelled
@@ -222,7 +222,7 @@ async def reconcile_stale_synthesizing(db: aiosqlite.Connection) -> tuple[int, i
 
 
 async def repair_landed_rows(
-    db: aiosqlite.Connection, chunks: list[dict[str, Any]], doc_id: str, engine_id: str, voice_id: str
+    db: Database, chunks: list[dict[str, Any]], doc_id: str, engine_id: str, voice_id: str
 ) -> int:
     """`reconcile_stale_synthesizing` for one document, at runtime: every
     base-speed chunk of `chunks` whose row is `pending` (or missing) while
@@ -475,16 +475,16 @@ class JobRunner:
 
         async def revert() -> None:
             db = self._s.db
-            await db.execute(
-                "UPDATE chunk_audio SET status='pending', error=NULL, updated_at=? "
-                "WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=? "
-                "AND status='synthesizing'",
-                (
-                    datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                    doc_id, chunk_id, engine_id, voice_id, speed,
-                ),
-            )
-            await db.commit()
+            async with db.transaction() as tx:
+                await tx.execute(
+                    "UPDATE chunk_audio SET status='pending', error=NULL, updated_at=? "
+                    "WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=? "
+                    "AND status='synthesizing'",
+                    (
+                        datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                        doc_id, chunk_id, engine_id, voice_id, speed,
+                    ),
+                )
 
         try:
             await asyncio.shield(revert())

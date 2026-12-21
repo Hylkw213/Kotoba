@@ -25,6 +25,7 @@ from app.services import audio_store, chunk_pause, export
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from tests.fake_engine import FakeEngine, make_transport
+from tests.dbwrite import write
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -93,11 +94,11 @@ def _write_doc_files(doc_id: str) -> None:
 
 
 async def _insert_doc(db, doc_id: str, title: str = "Test Book") -> None:
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) VALUES (?,?,?,?,?)",
         (doc_id, title, "f.pdf", "ready", "now"),
     )
-    await db.commit()
 
 
 async def _make_ctx(tmp_path, engines: list[FakeEngine]):
@@ -175,7 +176,6 @@ async def test_export_m4b_has_3_chapters_and_correct_total_duration(data_dir, tm
 
         # monotonic, non-overlapping (touching is fine; never going backwards
         # or into the next chapter's range).
-        starts = [int(c["start_time_ms"]) if "start_time_ms" in c else int(float(c["start_time"]) * 1000) for c in chapters]
         bounds = []
         for c in chapters:
             start_ms = round(float(c["start_time"]) * 1000)
@@ -404,10 +404,10 @@ async def _start_and_finish_export(
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, timing_source="native")
     db = client.app.state.db
     await _insert_doc(db, doc_id)
-    await db.execute(
+    await write(
+        db,
         "UPDATE documents SET engine_id='kokoro', voice_id='v1', speed=? WHERE id=?", (doc_speed, doc_id)
     )
-    await db.commit()
 
     # Swap in a fake engine transport/config for this test's request.
     client.app.state.engines._client = client.app.state.engines._client.__class__(
@@ -801,14 +801,13 @@ async def test_startup_resumes_interrupted_export_with_same_id(data_dir, tmp_pat
         t.cancel()
     await asyncio.gather(*bg, return_exceptions=True)
     # 'running' simulates a hard crash: the row was never rewritten.
-    await db.execute("UPDATE jobs SET status = ? WHERE id = ?", (stale_status, job_id))
-    await db.commit()
+    await write(db, "UPDATE jobs SET status = ? WHERE id = ?", (stale_status, job_id))
     # An unrelated finished job must be left alone.
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO jobs (id, doc_id, kind, status, progress, params_json, created_at) "
         "VALUES ('job-old', ?, 'export', 'cancelled', 0, '{}', 'now')", (DOC_ID,),
     )
-    await db.commit()
 
     bg2: set = set()
     n = await export.resume_interrupted_exports(db=db, bus=bus, engines=mgr, background_tasks=bg2)
@@ -911,8 +910,7 @@ async def test_post_export_is_idempotent_while_running(data_dir, tmp_path, clien
     doc_id = "doc-export-idem"
     job_id = await _start_and_finish_export(client, doc_id)
     db = client.app.state.db
-    await db.execute("UPDATE jobs SET status='running' WHERE id=?", (job_id,))
-    await db.commit()
+    await write(db, "UPDATE jobs SET status='running' WHERE id=?", (job_id,))
 
     r = await client.post(f"/api/docs/{doc_id}/exports", json={"format": "m4b"})
     assert r.status_code == 202

@@ -287,6 +287,7 @@ async def _on_engine(mgr: EngineManager, engine_id: str, work: Callable[[], Awai
     when that fails. A book being read with another voice model can take the
     graphics card back in between: then once more."""
     name = mgr.configs[engine_id].display_name
+    last: Exception | None = None
     for attempt in range(2):
         try:
             await mgr.acquire(engine_id)

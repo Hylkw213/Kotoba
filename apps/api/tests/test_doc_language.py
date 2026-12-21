@@ -4,10 +4,12 @@ first-extraction switch to a voice in the book's language
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 from app import config
 from app.services import doc_language
+from tests.dbwrite import write
 
 SPANISH = (
     "El hombre que vivía en la casa de la colina no tenía ningún amigo, pero "
@@ -73,16 +75,16 @@ def test_pick_voice_treats_missing_language_field_as_english():
     assert doc_language.pick_voice([{"id": "old"}], "en", "old") is None
 
 
-# ---- auto_pick_voice --------------------------------------------------------
+# ---- choose_voice, store_voice --------------------------------------------------------
 
 
 async def _add_doc(db, doc_id, engine_id="kokoro", voice_id="af_heart"):
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at, engine_id, voice_id) "
         "VALUES (?, 'T', 'f.epub', 'ready', 'now', ?, ?)",
         (doc_id, engine_id, voice_id),
     )
-    await db.commit()
 
 
 async def _voice(db, doc_id):
@@ -90,26 +92,54 @@ async def _voice(db, doc_id):
     return (await cur.fetchone())[0]
 
 
+async def _pick(db, engines, doc_id, language):
+    """Chooses and stores, like an extraction. The new voice id, or None."""
+    choice = await doc_language.choose_voice(db, engines, doc_id, language)
+    if choice is None:
+        return None
+    async with db.transaction() as tx:
+        assert await doc_language.store_voice(tx, doc_id, choice)
+    return choice.voice_id
+
+
+async def test_a_voice_picked_while_the_engines_were_asked_is_kept(client):
+    db = client.app.state.db
+    await _add_doc(db, "d1")
+
+    class Slow(FakeEngines):
+        async def voices(self, engine_id):
+            # Would hang if a transaction were open while an engine is asked.
+            async with asyncio.timeout(5):
+                await write(db, "UPDATE documents SET voice_id = 'bf_emma' WHERE id = 'd1'")
+            return await super().voices(engine_id)
+
+    choice = await doc_language.choose_voice(db, Slow(), "d1", "es")
+    assert choice is not None and choice.voice_id == "em_alex"
+    async with db.transaction() as tx:
+        assert not await doc_language.store_voice(tx, "d1", choice)
+    assert await _voice(db, "d1") == "bf_emma"
+
+
 async def test_auto_pick_switches_default_voice(client):
     db = client.app.state.db
     await _add_doc(db, "d1")
-    assert await doc_language.auto_pick_voice(db, FakeEngines(), "d1", "es") == "em_alex"
+    assert await _pick(db, FakeEngines(), "d1", "es") == "em_alex"
     assert await _voice(db, "d1") == "em_alex"
 
 
 async def test_auto_pick_keeps_hand_picked_voice(client):
     db = client.app.state.db
     await _add_doc(db, "d1", voice_id="bf_emma")
-    assert await doc_language.auto_pick_voice(db, FakeEngines(), "d1", "es") is None
+    assert await _pick(db, FakeEngines(), "d1", "es") is None
     assert await _voice(db, "d1") == "bf_emma"
 
 
 async def test_auto_pick_no_change_when_engine_unreachable_or_language_unknown(client):
     db = client.app.state.db
     await _add_doc(db, "d1")
-    assert await doc_language.auto_pick_voice(db, FakeEngines(fail=True), "d1", "es") is None
-    assert await doc_language.auto_pick_voice(db, FakeEngines(), "d1", None) is None
-    assert await doc_language.auto_pick_voice(db, None, "d1", "es") is None
+    assert await _pick(db, FakeEngines(fail=True), "d1", "es") is None
+    assert await _pick(db, FakeEngines(), "d1", None) is None
+    assert await _pick(db, None, "d1", "es") is None
     assert await _voice(db, "d1") == "af_heart"
 
 
@@ -174,8 +204,7 @@ async def test_backfill_reads_stored_or_detects_and_never_touches_voice(client):
 async def test_backfill_v1_adds_chapter_languages_but_keeps_document_language(client):
     db = client.app.state.db
     await _add_doc(db, "v1")
-    await db.execute("UPDATE documents SET language = 'en-GB', language_version = 1 WHERE id = 'v1'")
-    await db.commit()
+    await write(db, "UPDATE documents SET language = 'en-GB', language_version = 1 WHERE id = 'v1'")
     _write_text_json("v1", language="en-GB", chapters=(("One", ENGLISH), ("Uno", SPANISH * 3)))
 
     assert await doc_language.backfill(db, config.get_docs_dir()) == 1
@@ -225,8 +254,7 @@ async def test_backfill_v3_corrects_an_old_misreading_but_not_the_voice(client):
     (row and chapters) is relabelled "nl", and its voice stays."""
     db = client.app.state.db
     await _add_doc(db, "dutch", voice_id="ff_siwis")
-    await db.execute("UPDATE documents SET language = 'fr', language_version = 2 WHERE id = 'dutch'")
-    await db.commit()
+    await write(db, "UPDATE documents SET language = 'fr', language_version = 2 WHERE id = 'dutch'")
     _write_text_json("dutch", language="fr", chapters=(("Een", DUTCH), ("Twee", DUTCH)))
     path = config.get_docs_dir() / "dutch" / "text.json"
     data = json.loads(path.read_text())
@@ -246,8 +274,7 @@ async def test_backfill_v3_keeps_a_language_the_old_detector_also_knew(client):
     detector knew, so nothing says the stored one is wrong."""
     db = client.app.state.db
     await _add_doc(db, "meta")
-    await db.execute("UPDATE documents SET language = 'en', language_version = 2 WHERE id = 'meta'")
-    await db.commit()
+    await write(db, "UPDATE documents SET language = 'en', language_version = 2 WHERE id = 'meta'")
     _write_text_json("meta", language="en", chapters=(("Uno", SPANISH * 2),))
 
     await doc_language.backfill(db, config.get_docs_dir())
@@ -271,12 +298,13 @@ def test_pick_voice_ignores_a_stale_or_wrong_language_preference():
 
 async def test_auto_pick_uses_settings_preference(client):
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "UPDATE settings SET preferred_voices_json = ? WHERE id = 1",
         (json.dumps({"kokoro": {"es": "ef_dora"}}),),
     )
     await _add_doc(db, "d1")
-    assert await doc_language.auto_pick_voice(db, FakeEngines(), "d1", "es-MX") == "ef_dora"
+    assert await _pick(db, FakeEngines(), "d1", "es-MX") == "ef_dora"
 
 
 async def test_settings_preferred_voices_roundtrip_and_validation(client, monkeypatch):
@@ -369,8 +397,7 @@ async def test_upload_detects_language_and_picks_voice_once(client, monkeypatch)
     # Back to the default by hand, then re-extract: the voice stays.
     # (`language` cleared so its return proves the re-extraction ran.)
     db = client.app.state.db
-    await db.execute("UPDATE documents SET voice_id = 'af_heart', language = NULL WHERE id = ?", (doc_id,))
-    await db.commit()
+    await write(db, "UPDATE documents SET voice_id = 'af_heart', language = NULL WHERE id = ?", (doc_id,))
     assert (await client.post(f"/api/docs/{doc_id}/reextract")).status_code in (200, 202)
     for _ in range(1200):
         doc = (await client.get(f"/api/docs/{doc_id}")).json()
@@ -435,24 +462,24 @@ async def _engine(db, doc_id):
 
 async def test_auto_pick_moves_a_dutch_book_to_an_enabled_engine(client):
     db = client.app.state.db
-    await db.execute("UPDATE settings SET enabled_engines_json = '[\"kitten\"]' WHERE id = 1")
+    await write(db, "UPDATE settings SET enabled_engines_json = '[\"kitten\"]' WHERE id = 1")
     await _add_doc(db, "d1")
-    assert await doc_language.auto_pick_voice(db, MultiEngines(), "d1", "nl") == "nl_sanne"
+    assert await _pick(db, MultiEngines(), "d1", "nl") == "nl_sanne"
     assert await _engine(db, "d1") == ("kitten", "nl_sanne")
 
 
 async def test_auto_pick_leaves_a_dutch_book_when_no_engine_for_it_is_on(client):
     db = client.app.state.db
     await _add_doc(db, "d1")
-    assert await doc_language.auto_pick_voice(db, MultiEngines(), "d1", "nl") is None
+    assert await _pick(db, MultiEngines(), "d1", "nl") is None
     assert await _engine(db, "d1") == ("kokoro", "af_heart")
 
 
 async def test_auto_pick_keeps_an_english_book_on_kokoro(client):
     db = client.app.state.db
-    await db.execute("UPDATE settings SET enabled_engines_json = '[\"kitten\"]' WHERE id = 1")
+    await write(db, "UPDATE settings SET enabled_engines_json = '[\"kitten\"]' WHERE id = 1")
     await _add_doc(db, "d1")
-    assert await doc_language.auto_pick_voice(db, MultiEngines(), "d1", "en") is None
+    assert await _pick(db, MultiEngines(), "d1", "en") is None
     assert await _engine(db, "d1") == ("kokoro", "af_heart")
 
 
@@ -479,23 +506,24 @@ async def _chosen_language_doc(client, monkeypatch, **cols):
         })
     (doc_dir / "chunks.json").write_text(json.dumps(chunks))
     (doc_dir / "text.json").write_text(json.dumps({"chapters": [{"id": "ch0", "language": "en"}], "blocks": []}))
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at, engine_id, voice_id, language, language_version) "
         "VALUES ('d1', 'T', 'f.epub', 'ready', 'now', 'kokoro', 'af_heart', 'en', 3)"
     )
     for k, v in cols.items():
-        await db.execute(f"UPDATE documents SET {k} = ? WHERE id = 'd1'", (v,))
+        await write(db, f"UPDATE documents SET {k} = ? WHERE id = 'd1'", (v,))
     audio_dir = audio_store.chunk_audio_dir("d1", "kokoro", "af_heart", 1.0)
     audio_dir.mkdir(parents=True)
     for c in chunks:
         (audio_dir / f"{c['id']}.opus").write_bytes(b"x")
         (audio_dir / f"{c['id']}.json").write_text(json.dumps({"text_hash": c["text_hash"], "duration_s": 1.0, "words": []}))
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, updated_at) "
             "VALUES ('d1', ?, 'kokoro', 'af_heart', 1.0, 'ready', 'now')",
             (c["id"],),
         )
-    await db.commit()
     monkeypatch.setattr(client.app.state.scheduler, "retarget", lambda doc_id: None)
     return doc_dir
 

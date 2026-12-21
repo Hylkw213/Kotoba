@@ -21,6 +21,7 @@ import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 
 from app.config import get_docs_dir
+from app.db import Database, Reads
 from app.models import ArticleCreate, Document, Feed, FeedItem
 from app.routers.documents import _fetch_doc_row, _row_to_document, _start_at_body, create_document_from_source
 from app.services import articles, feeds, web_fetch
@@ -45,7 +46,7 @@ def _filename(title: str) -> str:
     return f"{name[:120].strip() or 'Article'}.epub"
 
 
-async def _find_existing(db: aiosqlite.Connection, key: str) -> str | None:
+async def _find_existing(db: Reads, key: str) -> str | None:
     cur = await db.execute(
         "SELECT w.document_id FROM web_articles w JOIN documents d ON d.id = w.document_id "
         "WHERE (w.url_key = ? OR w.requested_key = ?) AND d.deleted_at IS NULL ORDER BY w.created_at DESC LIMIT 1",
@@ -55,7 +56,7 @@ async def _find_existing(db: aiosqlite.Connection, key: str) -> str | None:
     return row["document_id"] if row else None
 
 
-async def _document(db: aiosqlite.Connection, doc_id: str) -> Document:
+async def _document(db: Database, doc_id: str) -> Document:
     return _row_to_document(await _fetch_doc_row(db, doc_id), await _start_at_body(db))
 
 
@@ -64,7 +65,7 @@ async def _import(
 ) -> Document:
     """The document for the article at `url`: the one there already is
     (200), or a new one (201)."""
-    db: aiosqlite.Connection = app.state.db
+    db: Database = app.state.db
     requested_key = web_fetch.url_key(url)
     async with _import_lock:
         if (existing := await _find_existing(db, requested_key)) is not None:
@@ -93,11 +94,11 @@ async def _import(
         await create_document_from_source(
             app, doc_id=doc_id, doc_dir=doc_dir, stored_source_path=path, filename=_filename(article.title)
         )
-        await db.execute(
-            "INSERT INTO web_articles (document_id, url, url_key, requested_key, created_at) VALUES (?, ?, ?, ?, ?)",
-            (doc_id, article.url, key, requested_key, _now()),
-        )
-        await db.commit()
+        async with db.transaction() as tx:
+            await tx.execute(
+                "INSERT INTO web_articles (document_id, url, url_key, requested_key, created_at) VALUES (?, ?, ?, ?, ?)",
+                (doc_id, article.url, key, requested_key, _now()),
+            )
         return await _document(db, doc_id)
 
 
@@ -117,7 +118,7 @@ def _row_to_feed(row: aiosqlite.Row) -> Feed:
     return Feed(**{k: row[k] for k in Feed.model_fields})
 
 
-async def _get_feed(db: aiosqlite.Connection, feed_id: str) -> Feed:
+async def _get_feed(db: Reads, feed_id: str) -> Feed:
     cur = await db.execute(f"{_FEED_SQL} WHERE f.id = ?", (feed_id,))
     row = await cur.fetchone()
     if row is None:
@@ -141,7 +142,7 @@ async def list_feeds(request: Request) -> list[Feed]:
 
 @feeds_router.post("", response_model=Feed, status_code=201)
 async def add_feed(body: ArticleCreate, request: Request, response: Response) -> Feed:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     try:
         url = web_fetch.clean_url(body.url)
     except FetchError as exc:
@@ -149,49 +150,49 @@ async def add_feed(body: ArticleCreate, request: Request, response: Response) ->
     parsed = await _load(url)
     now = _now()
     feed_id = uuid.uuid4().hex
-    cur = await db.execute(
-        "INSERT INTO feeds (id, url, title, site_url, added_at, refreshed_at) VALUES (?, ?, ?, ?, ?, ?) "
-        "ON CONFLICT (url) DO NOTHING",
-        (feed_id, parsed.url, parsed.title, parsed.site_url, now, now),
-    )
-    if cur.rowcount == 0:
-        await db.commit()
-        response.status_code = 200
-        cur = await db.execute("SELECT id FROM feeds WHERE url = ?", (parsed.url,))
-        return await _get_feed(db, (await cur.fetchone())["id"])
-    await feeds.store_items(db, feed_id, parsed, now)
-    await db.commit()
+    async with db.transaction() as tx:
+        cur = await tx.execute("SELECT id FROM feeds WHERE url = ?", (parsed.url,))
+        existing = await cur.fetchone()
+        if existing is None:
+            await tx.execute(
+                "INSERT INTO feeds (id, url, title, site_url, added_at, refreshed_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (feed_id, parsed.url, parsed.title, parsed.site_url, now, now),
+            )
+            await feeds.store_items(tx, feed_id, parsed, now)
+        else:
+            feed_id = existing["id"]
+            response.status_code = 200
     return await _get_feed(db, feed_id)
 
 
 @feeds_router.delete("/{feed_id}", status_code=204)
 async def delete_feed(feed_id: str, request: Request) -> None:
     """Documents made from its items stay."""
-    db: aiosqlite.Connection = request.app.state.db
-    await _get_feed(db, feed_id)
-    await db.execute("DELETE FROM feeds WHERE id = ?", (feed_id,))
-    await db.commit()
+    db: Database = request.app.state.db
+    async with db.transaction() as tx:
+        await _get_feed(tx, feed_id)
+        await tx.execute("DELETE FROM feeds WHERE id = ?", (feed_id,))
 
 
 @feeds_router.post("/{feed_id}/refresh", response_model=Feed)
 async def refresh_feed(feed_id: str, request: Request) -> Feed:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     feed = await _get_feed(db, feed_id)
     parsed = await _load(feed.url)
-    await _get_feed(db, feed_id)  # it may have been removed meanwhile
     now = _now()
-    await db.execute(
-        "UPDATE feeds SET title = ?, site_url = ?, refreshed_at = ? WHERE id = ?",
-        (parsed.title, parsed.site_url, now, feed_id),
-    )
-    await feeds.store_items(db, feed_id, parsed, now)
-    await db.commit()
+    async with db.transaction() as tx:
+        await _get_feed(tx, feed_id)  # it may have been removed meanwhile
+        await tx.execute(
+            "UPDATE feeds SET title = ?, site_url = ?, refreshed_at = ? WHERE id = ?",
+            (parsed.title, parsed.site_url, now, feed_id),
+        )
+        await feeds.store_items(tx, feed_id, parsed, now)
     return await _get_feed(db, feed_id)
 
 
 @feeds_router.get("/{feed_id}/items", response_model=list[FeedItem])
 async def list_feed_items(feed_id: str, request: Request) -> list[FeedItem]:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     await _get_feed(db, feed_id)
     cur = await db.execute(
         "SELECT i.*, (SELECT w.document_id FROM web_articles w JOIN documents d ON d.id = w.document_id "
@@ -205,7 +206,7 @@ async def list_feed_items(feed_id: str, request: Request) -> list[FeedItem]:
 
 @feeds_router.post("/{feed_id}/items/{item_id}/document", response_model=Document, status_code=201)
 async def create_document_from_item(feed_id: str, item_id: str, request: Request, response: Response) -> Document:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     feed = await _get_feed(db, feed_id)
     cur = await db.execute("SELECT * FROM feed_items WHERE feed_id = ? AND id = ?", (feed_id, item_id))
     item = await cur.fetchone()

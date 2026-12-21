@@ -12,11 +12,14 @@ import asyncio
 import datetime
 import shutil
 
+import pytest
+
 from app.config import get_docs_dir
-from app.services import trash
+from app.services import doc_files, trash
 from tests.conftest import OUTLINE_PDF
 from tests.test_documents import _poll_status
 from tests.test_library import fake_extraction  # noqa: F401 -- pytest fixture
+from tests.dbwrite import write
 
 
 def _iso(delta: datetime.timedelta) -> str:
@@ -35,11 +38,11 @@ async def _upload_and_delete(client) -> str:
 
 async def _backdate(client, doc_id: str, *, days_ago: float) -> None:
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "UPDATE documents SET deleted_at = ? WHERE id = ?",
         (_iso(-datetime.timedelta(days=days_ago)), doc_id),
     )
-    await db.commit()
 
 
 async def test_purge_expired_removes_only_documents_past_retention(client):
@@ -228,8 +231,7 @@ async def test_purge_sweeps_listen_only_documents_left_idle(client):
     long_ago = _iso(-datetime.timedelta(hours=trash.EPHEMERAL_IDLE_HOURS + 1))
     db = client.app.state.db
     # Idle: created long ago, never played.
-    await db.execute("UPDATE documents SET created_at = ? WHERE id IN (?, ?, ?)", (long_ago, idle_id, active_id, kept_id))
-    await db.commit()
+    await write(db, "UPDATE documents SET created_at = ? WHERE id IN (?, ?, ?)", (long_ago, idle_id, active_id, kept_id))
     # Active: also created long ago, but a position was written just now.
     r = await client.put(f"/api/docs/{active_id}/position", json={"position_sentence_id": None, "position_offset_s": 0})
     assert r.status_code == 200
@@ -275,7 +277,7 @@ async def test_one_undeletable_file_does_not_keep_a_document_in_the_trash(client
     result = await trash.purge_expired(client.app)
     assert (result.purged, result.errors) == (1, 0)
     assert await _row(client, doc_id) is None
-    assert [p.name for p in doc_dir.rglob("*") if p.is_file() and p.name != trash.LEFTOVER_MARKER] == ["locked.opus"]
+    assert [p.name for p in doc_dir.rglob("*") if p.is_file() and p.name != doc_files.LEFTOVER_MARKER] == ["locked.opus"]
 
     # Still locked: the next purge leaves it for later, without an error.
     assert (await trash.purge_expired(client.app)).errors == 0
@@ -298,6 +300,60 @@ async def test_deleting_a_listen_only_document_with_an_undeletable_file(client, 
 
 async def test_leftover_sweep_never_touches_a_document_that_exists(client):
     doc_id = await _upload_and_delete(client)  # in the trash, still restorable
-    (get_docs_dir() / doc_id / trash.LEFTOVER_MARKER).touch()
+    (get_docs_dir() / doc_id / doc_files.LEFTOVER_MARKER).touch()
     await trash.purge_expired(client.app)
     assert (get_docs_dir() / doc_id / "text.json").exists()
+
+
+async def test_a_failed_purge_removes_nothing(client):
+    doc_id = await _upload_and_delete(client)
+    await _backdate(client, doc_id, days_ago=trash.TRASH_RETENTION_DAYS + 1)
+    db = client.app.state.db
+    await write(db, "CREATE TRIGGER boom BEFORE DELETE ON jobs BEGIN SELECT RAISE(ABORT, 'boom'); END")
+    result = await trash.purge_expired(client.app)
+    assert (result.purged, result.errors) == (0, 1)
+    assert await _row(client, doc_id) is not None
+    assert (get_docs_dir() / doc_id / "text.json").exists()
+
+    await write(db, "DROP TRIGGER boom")
+    assert (await trash.purge_expired(client.app)).purged == 1
+    assert not (get_docs_dir() / doc_id).exists()
+
+
+async def test_a_crash_after_the_rows_are_gone_is_cleaned_up_later(client, monkeypatch, tmp_path):
+    book = tmp_path / "library" / "Book.pdf"
+    book.parent.mkdir()
+    book.write_bytes(b"x")
+
+    async def folder(db):
+        return book.parent
+
+    monkeypatch.setattr(trash.library_sync, "resolve_configured_library", folder)
+    doc_id = await _upload_and_delete(client)
+    db = client.app.state.db
+    await write(db, "UPDATE documents SET library_book_id = 'Book.pdf' WHERE id = ?", (doc_id,))
+    await _backdate(client, doc_id, days_ago=trash.TRASH_RETENTION_DAYS + 1)
+
+    async def crash(*args):
+        raise RuntimeError("crash")
+
+    with monkeypatch.context() as m:
+        m.setattr(trash, "_delete_library_source", crash)
+        m.setattr(trash, "_sweep_leftovers", crash)
+        with pytest.raises(RuntimeError):
+            await trash.purge_expired(client.app)
+    assert await _row(client, doc_id) is None
+    assert book.exists() and (get_docs_dir() / doc_id).exists()
+
+    await trash.purge_expired(client.app)
+    assert not book.exists() and not (get_docs_dir() / doc_id).exists()
+
+
+async def test_a_document_restored_just_before_its_purge_stays(client):
+    doc_id = await _upload_and_delete(client)
+    row = await _row(client, doc_id)
+    assert (await client.post(f"/api/docs/{doc_id}/restore")).status_code == 200
+    assert await trash.purge_document(client.app.state.db, row) is False
+    assert (await client.get(f"/api/docs/{doc_id}")).status_code == 200
+    assert (get_docs_dir() / doc_id / "text.json").exists()
+    assert not (get_docs_dir() / doc_id / doc_files.LEFTOVER_MARKER).exists()

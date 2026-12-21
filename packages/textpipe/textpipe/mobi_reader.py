@@ -40,7 +40,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from pathlib import Path
 
-from lxml import etree
+from lxml import etree  # pyright: ignore[reportAttributeAccessIssue] -- compiled, ships no types
 from lxml import html as lxml_html
 
 from .epub_reader import ManifestItem, TocEntry, parse_html_document
@@ -573,8 +573,11 @@ class _Mobi6Text:
         except (MobiError, struct.error, IndexError):
             _log.warning("unreadable table of contents in a MOBI, going without")
             return []
-        rows = [(e.value(4) or 0, index.string(e.value(3)), e.value(1)) for e in index.entries]
-        rows = [r for r in rows if r[1] and r[2] is not None]
+        rows: list[tuple[int, str, int]] = []
+        for e in index.entries:
+            label, pos = index.string(e.value(3)), e.value(1)
+            if label and pos is not None:
+                rows.append((e.value(4) or 0, label, pos))
         # Stored level by level; reading order is by position.
         return sorted(rows, key=lambda r: (r[2], r[0]))
 

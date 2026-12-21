@@ -92,6 +92,7 @@ function logDir({ env, homeDir, platform = process.platform }) {
 // On Windows there are no sockets (the api and engine get loopback ports,
 // picked by main.js at launch, ADR 0037): apiSock/engineSock are null and
 // socketDir is just a private dir for the overlay file.
+/** @param {{ env: NodeJS.ProcessEnv, homeDir: string, resourcesDir: string, dev?: boolean, repoDir: string, uid?: number, tmpDir?: string, platform?: NodeJS.Platform }} where */
 function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, tmpDir, platform = process.platform }) {
   const win = platform === "win32";
   const base = baseDir({ env, homeDir, platform });

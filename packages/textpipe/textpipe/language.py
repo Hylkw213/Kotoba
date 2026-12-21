@@ -95,7 +95,7 @@ _STOPWORDS = {
     "es": {
         "el", "la", "de", "que", "y", "en", "los", "del", "las", "por",
         "con", "para", "una", "su", "al", "lo", "como", "más", "o", "pero",
-        "este", "uno", "le", "ya", "o", "ese", "ha", "sí", "porque", "esta",
+        "este", "uno", "le", "ya", "ese", "ha", "sí", "porque", "esta",
         "son", "entre", "está", "cuando", "muy", "sin", "sobre", "ser",
         "tiene", "también", "me", "hasta", "hay", "donde", "han", "quién",
     },
@@ -108,7 +108,7 @@ _STOPWORDS = {
     },
     "it": {
         "il", "la", "di", "che", "e", "un", "una", "per", "non", "con",
-        "da", "si", "in", "lo", "è", "a", "le", "dei", "dei", "gli",
+        "da", "si", "in", "lo", "è", "a", "le", "dei", "gli",
         "se", "ho", "ha", "sono", "sei", "siamo", "siete", "hanno",
         "mi", "ti", "ci", "vi", "lui", "lei", "loro", "questo", "quello",
         "su", "dal", "dalla", "al", "alla", "così", "anche", "come",
@@ -118,17 +118,17 @@ _STOPWORDS = {
         "o", "a", "de", "que", "e", "do", "da", "em", "um", "uma",
         "para", "com", "não", "os", "as", "dos", "das", "mais", "por",
         "é", "está", "são", "estão", "sido", "ser", "tem", "tinha",
-        "temos", "tenho", "tinha", "tinham", "tenha", "tenham",
+        "temos", "tenho", "tinham", "tenha", "tenham",
         "ele", "ela", "eles", "elas", "eu", "tu", "nós", "vós",
         "meu", "teu", "seu", "nosso", "vosso", "este", "esse", "aquele",
     },
     "hi": {
         # Hindi stopwords using Devanagari script
-        "का", "और", "है", "की", "की", "में", "को", "कर", "से", "हैं",
-        "यह", "था", "हो", "हूँ", "हूं", "है", "होंगे", "होंगी", "होगा",
-        "होगी", "हो", "होता", "होती", "हुआ", "हुई", "हुए", "करना",
+        "का", "और", "है", "की", "में", "को", "कर", "से", "हैं",
+        "यह", "था", "हो", "हूँ", "हूं", "होंगे", "होंगी", "होगा",
+        "होगी", "होता", "होती", "हुआ", "हुई", "हुए", "करना",
         "करे", "करो", "किया", "किए", "करेगा", "करेगी", "करेंगे",
-        "नहीं", "ना", "न", "या", "एक", "ऐसे", "जो", "यह", "वह",
+        "नहीं", "ना", "न", "या", "एक", "ऐसे", "जो", "वह",
         "इस", "उस", "कोई", "कुछ", "जब", "कभी", "जहाँ", "वहाँ",
     },
 }
@@ -167,7 +167,7 @@ _STOPWORDS.update({
         "de", "så", "men", "fra", "ved", "kan", "eller", "sig", "sin", "sit",
         "havde", "når", "nu", "skulle", "også", "efter", "under", "dette",
         "være", "vi", "mig", "ham", "hende", "dem", "ud", "op", "hvad", "noget",
-        "meget", "blev", "efter",
+        "meget", "blev",
     },
     "no": {
         "og", "at", "det", "som", "en", "på", "er", "av", "for", "med",

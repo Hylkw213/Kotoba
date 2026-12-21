@@ -9,9 +9,9 @@ import asyncio
 import time
 
 import httpx
-import pytest
 
 from tests.conftest import OUTLINE_PDF, PAPER_PDF
+from tests.dbwrite import write
 
 
 async def _poll_status(client: httpx.AsyncClient, doc_id: str, timeout: float = 60.0) -> dict:
@@ -234,11 +234,11 @@ async def test_backfill_titles_updates_existing_ready_docs(client, data_dir):
     (doc_dir / "text.json").write_text(
         json.dumps({"title": "A Real Extracted Title", "page_count": 1, "chapters": [], "blocks": []})
     )
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES ('doc-legacy', 'legacy', 'legacy.pdf', 'ready', '2024-01-01T00:00:00Z')"
     )
-    await db.commit()
 
     updated = await backfill_titles(db, data_dir / "docs")
     assert updated == 1
@@ -718,13 +718,13 @@ async def test_startup_requeues_interrupted_extractions(client, data_dir):
 
     # Simulate the previous process dying mid-way: status stuck, no task.
     db = client.app.state.db
-    await db.execute("UPDATE documents SET status = 'extracting', page_count = NULL WHERE id = ?", (doc_id,))
+    await write(db, "UPDATE documents SET status = 'extracting', page_count = NULL WHERE id = ?", (doc_id,))
     (get_docs_dir() / "doc-orphan").mkdir()
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES ('doc-orphan', 'orphan', 'orphan.pdf', 'uploaded', '2026-01-01T00:00:00Z')"
     )
-    await db.commit()
 
     assert await requeue_interrupted_extractions(client.app) == 1
 
@@ -815,11 +815,11 @@ async def test_put_position_publishes_doc_position_on_global_topic(client):
     from app.services.events import GLOBAL_TOPIC
 
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES ('doc-pos', 't', 't.pdf', 'ready', '2024-01-01T00:00:00Z')"
     )
-    await db.commit()
     sub = await client.app.state.bus.subscribe(GLOBAL_TOPIC)
 
     r = await client.put(

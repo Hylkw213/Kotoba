@@ -9,7 +9,8 @@ const path = require("node:path");
 
 const { ensureDir, writePrivate } = require("./identity");
 
-function createInbox({ phoneDir, fs = nodeFs, now = () => Date.now(), randomId = () => crypto.randomBytes(12).toString("hex") } = {}) {
+/** @param {{ phoneDir: string, fs?: typeof nodeFs, now?: () => number, randomId?: () => string }} options */
+function createInbox({ phoneDir, fs = nodeFs, now = () => Date.now(), randomId = () => crypto.randomBytes(12).toString("hex") }) {
   const file = path.join(phoneDir, "inbox.json");
   let data = null; // { [deviceId]: item[] }
   const waiters = new Map(); // deviceId -> Set<{resolve, timer}>

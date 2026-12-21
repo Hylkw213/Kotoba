@@ -13,6 +13,7 @@ import pytest
 from app.config import get_docs_dir
 from app.services import audio_rematch, early_text
 from app.services.events import GLOBAL_TOPIC
+from tests.dbwrite import write
 
 P = "The lamp went out at nine, and nobody in the house said a word about it. Then the bell rang twice. "
 
@@ -113,16 +114,17 @@ async def test_a_download_is_not_complete_while_text_is_missing(client, hold_res
     doc = await _open_early(client)
     doc_id = doc["id"]
     db, scheduler = client.app.state.db, client.app.state.scheduler
-    await db.execute(
+    await write(
+        db,
         "UPDATE documents SET background_synthesis = 1, engine_id = 'kokoro', voice_id = 'v' WHERE id = ?", (doc_id,)
     )
     for c in (await client.get(f"/api/docs/{doc_id}/chunks")).json()["chunks"]:
-        await db.execute(
+        await write(
+            db,
             "INSERT OR REPLACE INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status) "
             "VALUES (?, ?, 'kokoro', 'v', 1.0, 'ready')",
             (doc_id, c["id"]),
         )
-    await db.commit()
     assert await scheduler.complete_if_finished(doc_id) is False
     hold_rest.set()
     await _until(client, doc_id, lambda d: d["status"] == "ready")
@@ -162,8 +164,7 @@ async def test_an_interrupted_reextraction_keeps_the_whole_text(client):
     doc = await _open_early(client)
     await _until(client, doc["id"], lambda d: d["status"] == "ready")
     db = client.app.state.db
-    await db.execute("UPDATE documents SET status = 'extracting' WHERE id = ?", (doc["id"],))
-    await db.commit()
+    await write(db, "UPDATE documents SET status = 'extracting' WHERE id = ?", (doc["id"],))
     sub = await client.app.state.bus.subscribe(GLOBAL_TOPIC)
     assert await requeue_interrupted_extractions(client.app) == 1
     await _until(client, doc["id"], lambda d: d["status"] == "ready")

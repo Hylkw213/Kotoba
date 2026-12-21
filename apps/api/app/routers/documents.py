@@ -15,13 +15,16 @@ import json
 import uuid
 import zipfile
 from pathlib import Path
+from typing import cast
 
 import aiosqlite
 from fastapi import APIRouter, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from app.config import get_docs_dir, get_max_upload_bytes
+from app.db import Database, Reads
 from app.models import (
+    DocumentFormat,
     AudioModeUpdate,
     ChunksResponse,
     Document,
@@ -64,12 +67,12 @@ _UPLOAD_CONTENT_TYPES = {
 }
 
 
-def _format_from_filename(filename: str) -> str:
+def _format_from_filename(filename: str) -> DocumentFormat:
     """Derived from the stored filename's extension rather than a DB column
     -- cheap, and the extension is exactly what decided which `source.<ext>`
     was written at upload time (see `upload_document`)."""
     ext = source_extension(filename)
-    return ext if ext in _UPLOAD_FORMATS else "pdf"
+    return cast(DocumentFormat, ext) if ext in _UPLOAD_FORMATS else "pdf"
 
 
 def _file_problem(path: Path) -> str | None:
@@ -132,7 +135,7 @@ def _text_version(doc_id: str) -> int | None:
         return None
 
 
-async def _start_at_body(db: aiosqlite.Connection) -> bool:
+async def _start_at_body(db: Reads) -> bool:
     cur = await db.execute("SELECT start_at_body FROM settings WHERE id = 1")
     row = await cur.fetchone()
     return True if row is None else bool(row["start_at_body"])
@@ -203,7 +206,7 @@ def _row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document
 
 
 async def _fetch_doc_row(
-    db: aiosqlite.Connection, doc_id: str, *, include_deleted: bool = False
+    db: Reads, doc_id: str, *, include_deleted: bool = False
 ) -> aiosqlite.Row:
     """404s for a doc that doesn't exist -- and, unless `include_deleted`
     (only the delete/restore endpoints below pass it), also 404s for one
@@ -239,7 +242,6 @@ async def upload_document(
     if a book that isn't in the Trash was made from this very file, answer
     200 with that book instead of adding a copy."""
     filename = file.filename or "upload.pdf"
-    suffix = filename_name(filename).suffix.lower()
     content_type = (file.content_type or "").lower()
     ext = source_extension(filename)
     if ext == "doc":
@@ -304,7 +306,7 @@ async def upload_document(
         await file.close()
 
     if reuse:
-        db: aiosqlite.Connection = request.app.state.db
+        db: Database = request.app.state.db
         cur = await db.execute(
             "SELECT id FROM documents WHERE deleted_at IS NULL ORDER BY created_at DESC, id"
         )
@@ -351,68 +353,70 @@ async def create_document_from_source(
     """
     title = title_from_filename(filename)
     now = _now_iso()
-    db: aiosqlite.Connection = app.state.db
+    db: Database = app.state.db
 
     # New documents start with the app-level defaults (`settings`, id=1 —
     # see `routers/settings.py`) instead of null engine_id/voice_id, so a
     # freshly uploaded doc is playable immediately rather than showing
     # "Choose engine" until the user picks one. Existing documents are
     # never touched when these defaults change later.
-    settings_cur = await db.execute("SELECT * FROM settings WHERE id = 1")
-    settings_row = await settings_cur.fetchone()
-    if settings_row is None:
-        defaults = {
-            "engine_id": "kokoro",
-            "voice_id": "af_heart",
-            "speed": 1.0,
-            "skip_captions": 0,
-            "skip_footnotes": 0,
-            "skip_tables": 0,
-            "skip_front_matter": 1,
-            "skip_references": 1,
-            "ephemeral": 0,
-        }
-    else:
-        defaults = {
-            "engine_id": settings_row["default_engine_id"],
-            "voice_id": settings_row["default_voice_id"],
-            "speed": settings_row["default_speed"],
-            "skip_captions": settings_row["default_skip_captions"],
-            "skip_footnotes": settings_row["default_skip_footnotes"],
-            "skip_tables": settings_row["default_skip_tables"],
-            "skip_front_matter": settings_row["default_skip_front_matter"],
-            "skip_references": settings_row["default_skip_references"],
-            # "Listen only" is for books you upload to hear once -- a
-            # library import is by definition one you keep on disk.
-            "ephemeral": 0 if library_book_id else settings_row["default_ephemeral"],
-        }
+    async with db.transaction() as tx:
+        settings_cur = await tx.execute("SELECT * FROM settings WHERE id = 1")
+        settings_row = await settings_cur.fetchone()
+        if settings_row is None:
+            defaults = {
+                "engine_id": "kokoro",
+                "voice_id": "af_heart",
+                "speed": 1.0,
+                "skip_captions": 0,
+                "skip_footnotes": 0,
+                "skip_tables": 0,
+                "skip_front_matter": 1,
+                "skip_references": 1,
+                "ephemeral": 0,
+            }
+        else:
+            defaults = {
+                "engine_id": settings_row["default_engine_id"],
+                "voice_id": settings_row["default_voice_id"],
+                "speed": settings_row["default_speed"],
+                "skip_captions": settings_row["default_skip_captions"],
+                "skip_footnotes": settings_row["default_skip_footnotes"],
+                "skip_tables": settings_row["default_skip_tables"],
+                "skip_front_matter": settings_row["default_skip_front_matter"],
+                "skip_references": settings_row["default_skip_references"],
+                # "Listen only" is for books you upload to hear once -- a
+                # library import is by definition one you keep on disk.
+                "ephemeral": 0 if library_book_id else settings_row["default_ephemeral"],
+            }
 
-    await db.execute(
-        """
-        INSERT INTO documents
-            (id, title, filename, status, created_at, engine_id, voice_id, speed,
-             skip_captions, skip_footnotes, skip_tables, skip_front_matter, skip_references,
-             library_book_id, ephemeral)
-        VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            doc_id,
-            title,
-            filename,
-            now,
-            defaults["engine_id"],
-            defaults["voice_id"],
-            defaults["speed"],
-            defaults["skip_captions"],
-            defaults["skip_footnotes"],
-            defaults["skip_tables"],
-            defaults["skip_front_matter"],
-            defaults["skip_references"],
-            library_book_id,
-            defaults["ephemeral"],
-        ),
-    )
-    await db.commit()
+        await tx.execute(
+            """
+            INSERT INTO documents
+                (id, title, filename, status, created_at, engine_id, voice_id, speed,
+                 skip_captions, skip_footnotes, skip_tables, skip_front_matter, skip_references,
+                 library_book_id, ephemeral)
+            VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                doc_id,
+                title,
+                filename,
+                now,
+                defaults["engine_id"],
+                defaults["voice_id"],
+                defaults["speed"],
+                defaults["skip_captions"],
+                defaults["skip_footnotes"],
+                defaults["skip_tables"],
+                defaults["skip_front_matter"],
+                defaults["skip_references"],
+                library_book_id,
+                defaults["ephemeral"],
+            ),
+        )
+        # Read here: once the task has started it may be further along.
+        row = await _fetch_doc_row(tx, doc_id)
 
     track_background_task(
         app,
@@ -428,7 +432,6 @@ async def create_document_from_source(
         ),
     )
 
-    row = await _fetch_doc_row(db, doc_id)
     return _row_to_document(row, await _start_at_body(db))
 
 
@@ -442,24 +445,23 @@ async def requeue_interrupted_extractions(app: FastAPI) -> int:
     books doesn't start 50 extractions at once). A doc whose stored source
     file is missing is marked `failed` instead. Returns how many were
     re-queued."""
-    db: aiosqlite.Connection = app.state.db
+    db: Database = app.state.db
     cur = await db.execute(
         "SELECT id, title FROM documents WHERE status IN ('uploaded', 'extracting') ORDER BY created_at, id"
     )
-    rows = await cur.fetchall()
-    requeued = 0
-    for row in rows:
-        doc_id = row["id"]
-        doc_dir = get_docs_dir() / doc_id
+    sources: list[tuple[aiosqlite.Row, Path]] = []
+    missing: list[str] = []
+    for row in await cur.fetchall():
         try:
-            stored_source_path = source_path(doc_dir)
+            sources.append((row, source_path(get_docs_dir() / row["id"])))
         except FileNotFoundError:
-            await db.execute(
-                "UPDATE documents SET status = 'failed', error = ?, extract_stage = NULL, "
-                "extract_pct = NULL WHERE id = ?",
-                ("Extraction was interrupted and the stored source file is missing", doc_id),
-            )
-            continue
+            missing.append(row["id"])
+    async with db.transaction() as tx:
+        await tx.executemany(
+            "UPDATE documents SET status = 'failed', error = ?, extract_stage = NULL, "
+            "extract_pct = NULL WHERE id = ?",
+            [("Extraction was interrupted and the stored source file is missing", i) for i in missing],
+        )
         # Back to `uploaded` ("queued" in the UI) until the gate admits it,
         # so the badge reflects reality rather than a stale "extracting" --
         # and clear any extract_stage/pct left over from before the
@@ -468,31 +470,30 @@ async def requeue_interrupted_extractions(app: FastAPI) -> int:
         # "extracting"`, but `run_extraction` resets them to "starting"/
         # NULL on admission anyway -- this just keeps the row honest in
         # the meantime).
-        await db.execute(
+        await tx.executemany(
             "UPDATE documents SET status = 'uploaded', extract_stage = NULL, extract_pct = NULL WHERE id = ?",
-            (doc_id,),
+            [(row["id"],) for row, _ in sources],
         )
+    for row, stored_source_path in sources:
         track_background_task(
             app,
             run_extraction(
                 db=db,
                 bus=app.state.bus,
-                doc_id=doc_id,
-                doc_dir=doc_dir,
+                doc_id=row["id"],
+                doc_dir=get_docs_dir() / row["id"],
                 source_file_path=stored_source_path,
                 opts_dict={"fallback_title": row["title"]},
                 engines=getattr(app.state, "engines", None),
                 scheduler=getattr(app.state, "scheduler", None),
             ),
         )
-        requeued += 1
-    await db.commit()
-    return requeued
+    return len(sources)
 
 
 async def _reextract_and_resume(
     *,
-    db: aiosqlite.Connection,
+    db: Database,
     bus,
     doc_id: str,
     doc_dir: Path,
@@ -545,7 +546,7 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
     is gone (see `extraction._relocate_position`). Cached audio for chunks whose
     text is unchanged is kept, in every voice: it is renamed along when
     their chunk ids change (see `services/audio_rematch.py`)."""
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)
     if row["status"] == "extracting":
         raise HTTPException(409, f"document {doc_id!r} is already extracting")
@@ -568,8 +569,12 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
     # once it's actually scheduled to run) so a second reextract call issued
     # immediately after this one reliably sees 409, and this response's own
     # body already reflects the new status.
-    await db.execute("UPDATE documents SET status = 'extracting' WHERE id = ?", (doc_id,))
-    await db.commit()
+    async with db.transaction() as tx:
+        if (await _fetch_doc_row(tx, doc_id))["status"] == "extracting":
+            raise HTTPException(409, f"document {doc_id!r} is already extracting")
+        await tx.execute("UPDATE documents SET status = 'extracting' WHERE id = ?", (doc_id,))
+        # Read here: after the task has started it may be `ready` again.
+        extracting = await _fetch_doc_row(tx, doc_id)
 
     track_background(
         request,
@@ -584,13 +589,12 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
         ),
     )
 
-    row = await _fetch_doc_row(db, doc_id)
-    return _row_to_document(row, await _start_at_body(db))
+    return _row_to_document(extracting, await _start_at_body(db))
 
 
 @router.get("", response_model=list[Document])
 async def list_documents(request: Request) -> list[Document]:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     cur = await db.execute(f"SELECT {_DOC_COLS} FROM documents d WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC")
     rows = await cur.fetchall()
     sab = await _start_at_body(db)
@@ -601,7 +605,7 @@ async def list_documents(request: Request) -> list[Document]:
 async def list_trash(request: Request) -> list[Document]:
     """Registered ahead of `GET /{doc_id}` below -- a path-parameter route
     would otherwise swallow this literal `/trash` segment."""
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     cur = await db.execute(f"SELECT {_DOC_COLS} FROM documents d WHERE d.deleted_at IS NOT NULL ORDER BY d.deleted_at DESC")
     rows = await cur.fetchall()
     sab = await _start_at_body(db)
@@ -610,7 +614,7 @@ async def list_trash(request: Request) -> list[Document]:
 
 @router.get("/{doc_id}", response_model=Document)
 async def get_document(doc_id: str, request: Request) -> Document:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)
     return _row_to_document(row, await _start_at_body(db))
 
@@ -636,7 +640,7 @@ async def get_document_cover(doc_id: str, request: Request) -> FileResponse:
     `Trash.tsx`) shows cover thumbnails for soft-deleted documents: their
     `cover.*` is still on disk and their `has_cover` still reports True,
     so without this every card in the trash rendered a broken image."""
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     # 404 if the document itself doesn't exist (a trashed one still does)
     await _fetch_doc_row(db, doc_id, include_deleted=True)
     cover_path = _find_cover_path(doc_id)
@@ -663,7 +667,7 @@ async def delete_document(doc_id: str, request: Request) -> Response:
 
     Except an ephemeral ("listen only") document, which is removed for
     good right away -- not keeping it is the whole point."""
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)  # 404 if missing or already deleted
     # Stop the document's synthesis work immediately so in-flight jobs will
     # discard their results instead of recreating the directory
@@ -672,20 +676,21 @@ async def delete_document(doc_id: str, request: Request) -> Response:
         # Deferred: trash -> library_sync -> this module is an import cycle.
         from app.services import trash
 
-        await trash.purge_document(db, row)
-        return Response(status_code=204)
-    if row["library_book_id"]:
-        # Remember the user threw this book out so a sync doesn't
-        # re-import it while it's in the trash -- and, unlike the trashed
-        # document row itself, this is never cleaned up by the purge (see
-        # schema.sql's comment on library_ignored), so it stays ignored
-        # even after the source file is gone for good.
-        await db.execute(
-            "INSERT OR REPLACE INTO library_ignored (library_book_id, ignored_at) VALUES (?, ?)",
-            (row["library_book_id"], _now_iso()),
-        )
-    await db.execute("UPDATE documents SET deleted_at = ? WHERE id = ?", (_now_iso(), doc_id))
-    await db.commit()
+        if await trash.purge_document(db, row):
+            return Response(status_code=204)
+        # "Keep this book" got in first: it goes to the trash like any other.
+    async with db.transaction() as tx:
+        if row["library_book_id"]:
+            # Remember the user threw this book out so a sync doesn't
+            # re-import it while it's in the trash -- and, unlike the trashed
+            # document row itself, this is never cleaned up by the purge (see
+            # schema.sql's comment on library_ignored), so it stays ignored
+            # even after the source file is gone for good.
+            await tx.execute(
+                "INSERT OR REPLACE INTO library_ignored (library_book_id, ignored_at) VALUES (?, ?)",
+                (row["library_book_id"], _now_iso()),
+            )
+        await tx.execute("UPDATE documents SET deleted_at = ? WHERE id = ?", (_now_iso(), doc_id))
     return Response(status_code=204)
 
 
@@ -693,16 +698,16 @@ async def delete_document(doc_id: str, request: Request) -> Response:
 async def restore_document(doc_id: str, request: Request) -> Document:
     """Undoes `DELETE /{doc_id}` -- only valid while the document is still
     in the trash (not yet purged by `app/services/trash.py`)."""
-    db: aiosqlite.Connection = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id, include_deleted=True)
-    if row["deleted_at"] is None:
-        raise HTTPException(400, f"document {doc_id!r} is not deleted")
-    await db.execute("UPDATE documents SET deleted_at = NULL WHERE id = ?", (doc_id,))
-    if row["library_book_id"]:
-        await db.execute(
-            "DELETE FROM library_ignored WHERE library_book_id = ?", (row["library_book_id"],)
-        )
-    await db.commit()
+    db: Database = request.app.state.db
+    async with db.transaction() as tx:
+        row = await _fetch_doc_row(tx, doc_id, include_deleted=True)
+        if row["deleted_at"] is None:
+            raise HTTPException(400, f"document {doc_id!r} is not deleted")
+        await tx.execute("UPDATE documents SET deleted_at = NULL WHERE id = ?", (doc_id,))
+        if row["library_book_id"]:
+            await tx.execute(
+                "DELETE FROM library_ignored WHERE library_book_id = ?", (row["library_book_id"],)
+            )
     # delete_document marked it stopped in the scheduler; undo that or every
     # job for it would be discarded.
     request.app.state.scheduler.resume_document(doc_id)
@@ -711,7 +716,7 @@ async def restore_document(doc_id: str, request: Request) -> Document:
 
 @router.get("/{doc_id}/text")
 async def get_document_text(doc_id: str, request: Request) -> Response:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)
     text_path = get_docs_dir() / doc_id / "text.json"
     if not text_path.exists():
@@ -731,7 +736,7 @@ async def get_document_source(doc_id: str, request: Request) -> FileResponse:
     """The file the book was made from, for the reader's page view.
     `FileResponse` answers range requests, so only the part of a big PDF
     that is being looked at has to be read."""
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)
     try:
         path = source_path(get_docs_dir() / row["id"])
@@ -755,7 +760,7 @@ async def get_document_positions(doc_id: str, request: Request) -> Response:
     """Where each sentence of a PDF stands on its pages (ADR 40). Both
     fields are empty when that isn't known: an e-book, a book whose text was
     extracted before positions were kept, or one that isn't finished."""
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)
     path = get_docs_dir() / row["id"] / "positions.json"
     try:
@@ -781,7 +786,7 @@ async def get_document_image(doc_id: str, name: str, request: Request) -> Respon
     headers are safe because the name IS the content hash: the same name
     can never later resolve to different bytes.
     """
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     await _fetch_doc_row(db, doc_id)  # 404 if the document itself doesn't exist
     if not name or "/" in name or "\\" in name or name in (".", ".."):
         raise HTTPException(400, "invalid image name")
@@ -802,7 +807,7 @@ async def get_document_image(doc_id: str, name: str, request: Request) -> Respon
 
 @router.get("/{doc_id}/chunks", response_model=ChunksResponse)
 async def get_document_chunks(doc_id: str, request: Request) -> ChunksResponse:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)
     try:
         chunks = await chunk_store.load_chunks(doc_id)
@@ -820,7 +825,7 @@ async def get_document_chunks(doc_id: str, request: Request) -> ChunksResponse:
     return ChunksResponse(chunks=chunks, readiness=readiness)
 
 
-async def _skip_kinds(db: aiosqlite.Connection, row) -> dict[str, bool]:
+async def _skip_kinds(db: Database, row) -> dict[str, bool]:
     """Which skippable block kinds this doc leaves out of playback."""
     from app.services.export import read_skip_credits
 
@@ -834,7 +839,7 @@ async def _skip_kinds(db: aiosqlite.Connection, row) -> dict[str, bool]:
     }
 
 
-async def _with_skipped(db: aiosqlite.Connection, doc_id: str, row, chunks: list[dict]) -> list[dict]:
+async def _with_skipped(db: Database, doc_id: str, row, chunks: list[dict]) -> list[dict]:
     by_kind = await _skip_kinds(db, row)
     return await asyncio.to_thread(_with_skipped_sync, doc_id, by_kind, chunks)
 
@@ -860,7 +865,7 @@ def _with_skipped_sync(doc_id: str, by_kind: dict[str, bool], chunks: list[dict]
 async def update_document_settings(
     doc_id: str, update: DocumentSettingsUpdate, request: Request
 ) -> Document:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)
 
     engines_mgr = request.app.state.engines
@@ -906,41 +911,46 @@ async def update_document_settings(
         # every write path must agree on the same rounding.
         fields["speed"] = round(update.speed * 20) / 20
 
-    if fields:
-        set_clause = ", ".join(f"{k} = ?" for k in fields)
-        await db.execute(
-            f"UPDATE documents SET {set_clause} WHERE id = ?", (*fields.values(), doc_id)
-        )
+    queued = update.background_synthesis
+    revoiced = added = False
+    async with db.transaction() as tx:
+        row = await _fetch_doc_row(tx, doc_id)
+        if fields:
+            set_clause = ", ".join(f"{k} = ?" for k in fields)
+            await tx.execute(f"UPDATE documents SET {set_clause} WHERE id = ?", (*fields.values(), doc_id))
         if update.finished is not None:
             # Listening stats: remember *when* it flipped on (keeping an
             # earlier date), or forget it when it flips off.
-            await db.execute(
+            await tx.execute(
                 "UPDATE documents SET finished_at = "
                 + ("COALESCE(finished_at, ?)" if update.finished else "NULL")
                 + " WHERE id = ?",
                 ((_now_iso(), doc_id) if update.finished else (doc_id,)),
             )
-        await db.commit()
+        # `background_synthesis` is NOT a bare column write like the fields
+        # above -- it must also keep `queue_position` in step (the invariant
+        # `app/services/generation.py` owns) and its flip is a queue mutation,
+        # not just a document setting, so it publishes `generation.queue` too.
+        voice_changed = ("engine_id" in fields and fields["engine_id"] != row["engine_id"]) or (
+            "voice_id" in fields and fields["voice_id"] != row["voice_id"]
+        )
+        if queued:
+            added = await generation.enqueue_tx(tx, doc_id)
+        elif queued is not None:
+            await generation.dequeue_tx(tx, doc_id)
+        # A downloaded book stays downloaded in its new voice: re-download it,
+        # and the old voice's audio goes once that's complete (`revoice`). An
+        # explicit `background_synthesis` in the same request wins.
+        elif voice_changed and row["audio_mode"] == "full":
+            added = await generation.revoice_tx(tx, doc_id)
+            revoiced = True
 
-    # `background_synthesis` is NOT a bare column write like the fields
-    # above -- it must also keep `queue_position` in step (the invariant
-    # `app/services/generation.py` owns) and its flip is a queue mutation,
-    # not just a document setting, so it publishes `generation.queue` too.
-    # Routed through the same service `/api/generation` uses instead of
-    # duplicating that bookkeeping here -- see that module's docstring for
-    # why this legacy per-document toggle still has to go through it.
-    if update.background_synthesis is not None:
-        await generation.set_enabled(request.app, doc_id, update.background_synthesis)
+    if queued is not None:
+        if added:
+            request.app.state.scheduler.retarget(doc_id)
         await generation.refresh_and_publish(request.app)
-
-    # A downloaded book stays downloaded in its new voice: re-download it,
-    # and the old voice's audio goes once that's complete (`revoice`). An
-    # explicit `background_synthesis` in the same request wins.
-    voice_changed = ("engine_id" in fields and fields["engine_id"] != row["engine_id"]) or (
-        "voice_id" in fields and fields["voice_id"] != row["voice_id"]
-    )
-    if voice_changed and update.background_synthesis is None and row["audio_mode"] == "full":
-        await generation.revoice(request.app, doc_id)
+    elif revoiced:
+        await generation.after_revoice(request.app, doc_id, added)
 
     row = await _fetch_doc_row(db, doc_id)
     doc = _row_to_document(row, await _start_at_body(db))
@@ -962,7 +972,7 @@ async def update_document_details(doc_id: str, update: DocumentDetailsUpdate, re
     """"Edit details": title, author, series, series index, language. Stored
     as overrides so a re-extract never undoes them. 409 for a new language
     while the book is being extracted (its text is about to be replaced)."""
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)
     fields = {k: getattr(update, k) for k in update.model_fields_set}
     if "title" in fields and not (fields["title"] or "").strip():
@@ -1006,7 +1016,7 @@ async def set_audio_mode(doc_id: str, body: AudioModeUpdate, request: Request) -
     """Per-book audio mode (ADR 0033): stream | save | full. 'full' puts the
     book in the generation queue, the others take it out. 422 on any other
     value."""
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     await _fetch_doc_row(db, doc_id)
     await generation.set_audio_mode(request.app, doc_id, body.mode)
     await generation.refresh_and_publish(request.app)
@@ -1017,7 +1027,7 @@ async def set_audio_mode(doc_id: str, body: AudioModeUpdate, request: Request) -
 async def update_document_position(
     doc_id: str, update: PositionUpdate, request: Request
 ) -> Document:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     await _fetch_doc_row(db, doc_id)
     await _write_position(db, doc_id, update.position_sentence_id, update.position_offset_s)
     row = await _fetch_doc_row(db, doc_id)
@@ -1040,15 +1050,15 @@ async def update_document_position(
 
 
 async def _write_position(
-    db: aiosqlite.Connection, doc_id: str, sentence_id: str | None, offset_s: float
+    db: Database, doc_id: str, sentence_id: str | None, offset_s: float
 ) -> None:
     """The one place a position is written from a request: keeps
     `reading_progress` in step with `position_sentence_id` (see
     `services/reading_progress.py`)."""
     fraction = reading_progress.fraction_for_sentence(get_docs_dir() / doc_id, sentence_id)
-    await db.execute(
-        "UPDATE documents SET position_sentence_id = ?, position_offset_s = ?, "
-        "reading_progress = COALESCE(?, reading_progress), last_active_at = ? WHERE id = ?",
-        (sentence_id, offset_s, fraction, _now_iso(), doc_id),
-    )
-    await db.commit()
+    async with db.transaction() as tx:
+        await tx.execute(
+            "UPDATE documents SET position_sentence_id = ?, position_offset_s = ?, "
+            "reading_progress = COALESCE(?, reading_progress), last_active_at = ? WHERE id = ?",
+            (sentence_id, offset_s, fraction, _now_iso(), doc_id),
+        )

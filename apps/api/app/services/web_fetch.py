@@ -65,7 +65,7 @@ def is_public_address(address: str) -> bool:
 
 async def _resolve(host: str, port: int) -> list[str]:
     infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    return list(dict.fromkeys(info[4][0] for info in infos))
+    return list(dict.fromkeys(str(info[4][0]) for info in infos))
 
 
 def _alternate_families(addresses: list[str]) -> list[str]:
@@ -78,7 +78,7 @@ def _alternate_families(addresses: list[str]) -> list[str]:
 
 class _GuardedBackend(httpcore.AsyncNetworkBackend):
     def __init__(self) -> None:
-        self._inner = httpcore.AnyIOBackend()
+        self._inner: httpcore.AsyncNetworkBackend = httpcore.AnyIOBackend()  # pyright: ignore[reportAttributeAccessIssue] -- httpcore types it as its stand-in for a missing anyio
 
     async def connect_tcp(
         self,

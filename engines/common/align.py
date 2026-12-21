@@ -93,7 +93,7 @@ def _load():
     global _model
     with _lock:
         if _model is None:
-            from faster_whisper import WhisperModel
+            from faster_whisper import WhisperModel  # pyright: ignore[reportMissingImports] -- only engines without their own timings install it
 
             from common.hf_download import snapshot
 
@@ -118,7 +118,7 @@ def _resample(audio: np.ndarray, sr: int) -> np.ndarray:
         a = audio.astype(np.float32)
     if sr == ALIGN_SAMPLE_RATE:
         return a
-    from scipy.signal import resample_poly
+    from scipy.signal import resample_poly  # pyright: ignore[reportMissingImports] -- only engines without their own timings install it
 
     g = np.gcd(sr, ALIGN_SAMPLE_RATE)
     return resample_poly(a, ALIGN_SAMPLE_RATE // g, sr // g).astype(np.float32)

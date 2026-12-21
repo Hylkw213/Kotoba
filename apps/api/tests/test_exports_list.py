@@ -18,9 +18,10 @@ from pathlib import Path
 
 import pytest
 
-from app.config import EngineConfig, get_docs_dir
+from app.config import EngineConfig
 from tests.fake_engine import FakeEngine, make_transport
 from tests.test_export import _insert_doc, _write_doc_files
+from tests.dbwrite import write
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -36,10 +37,10 @@ async def _wire_fake_engine(client, doc_id: str) -> FakeEngine:
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, timing_source="native")
     db = client.app.state.db
     await _insert_doc(db, doc_id)
-    await db.execute(
+    await write(
+        db,
         "UPDATE documents SET engine_id='kokoro', voice_id='v1', speed=1.0 WHERE id=?", (doc_id,)
     )
-    await db.commit()
 
     client.app.state.engines._client = client.app.state.engines._client.__class__(
         timeout=client.app.state.engines._client.timeout, transport=make_transport([kokoro])

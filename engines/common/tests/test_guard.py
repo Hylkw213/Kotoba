@@ -23,7 +23,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from common.guard import (  # noqa: E402
     SynthAttempt,
-    GuardOutcome,
     duration_in_bounds,
     synthesize_with_guard,
     word_coverage,

@@ -68,6 +68,8 @@ import aiosqlite
 import httpx
 
 from app.config import get_docs_dir
+from app.models import ExportTimeline, TimelineChapter, TimelineSegment
+from app.db import Database
 from app.services import audio_store, chunk_pause, chunk_store, shutdown, timings
 from app.services.engines import EngineManager
 from app.services.events import EventBus
@@ -137,7 +139,7 @@ MAX_CHAPTERS_LABEL = 60
 ORPHAN_MIN_AGE_S = 3600
 
 
-async def sweep_orphan_exports(db: aiosqlite.Connection, *, min_age_s: float = ORPHAN_MIN_AGE_S) -> int:
+async def sweep_orphan_exports(db: Database, *, min_age_s: float = ORPHAN_MIN_AGE_S) -> int:
     """Deletes `docs/*/exports/exp-*` files (and their timeline sidecars)
     that no export job references and that haven't been written to for
     `min_age_s`; returns how many. Two things leave such files behind,
@@ -213,12 +215,12 @@ def _is_degraded(text: str, duration_s: float) -> bool:
     return _duration_guard_degraded(text, duration_s)
 
 
-async def _update_job(db: aiosqlite.Connection, job_id: str, **fields: Any) -> None:
+async def _update_job(db: Database, job_id: str, **fields: Any) -> None:
     if not fields:
         return
     set_clause = ", ".join(f"{k} = ?" for k in fields)
-    await db.execute(f"UPDATE jobs SET {set_clause} WHERE id = ?", (*fields.values(), job_id))
-    await db.commit()
+    async with db.transaction() as tx:
+        await tx.execute(f"UPDATE jobs SET {set_clause} WHERE id = ?", (*fields.values(), job_id))
 
 
 def _legacy_progress_number(tracker: ProgressTracker) -> float:
@@ -235,7 +237,7 @@ def _legacy_progress_number(tracker: ProgressTracker) -> float:
 
 
 async def _publish_tracker(
-    db: aiosqlite.Connection, bus: EventBus, doc_id: str, job_id: str, tracker: ProgressTracker
+    db: Database, bus: EventBus, doc_id: str, job_id: str, tracker: ProgressTracker
 ) -> None:
     """Persists the tracker's `snapshot()` on the job row (`progress_json`)
     alongside the legacy `progress`/`message` columns, and publishes the
@@ -262,7 +264,7 @@ _STAGE_PUBLISH_INTERVAL_S = 1.0
 
 
 def _make_throttled_publisher(
-    db: aiosqlite.Connection, bus: EventBus, doc_id: str, job_id: str, tracker: ProgressTracker
+    db: Database, bus: EventBus, doc_id: str, job_id: str, tracker: ProgressTracker
 ) -> Callable[..., Awaitable[None]]:
     """Returns an async `publish(force=False)` closure around
     `_publish_tracker` that silently no-ops unless at least
@@ -287,20 +289,20 @@ def _make_throttled_publisher(
 # -- export planning: what needs synthesizing, what's already cached -------
 
 
-async def read_skip_references(db: aiosqlite.Connection, doc_id: str) -> bool:
+async def read_skip_references(db: Database, doc_id: str) -> bool:
     cur = await db.execute("SELECT skip_references FROM documents WHERE id = ?", (doc_id,))
     row = await cur.fetchone()
     return True if row is None else bool(row["skip_references"])
 
 
-async def read_skip_credits(db: aiosqlite.Connection) -> bool:
+async def read_skip_credits(db: Database) -> bool:
     """The global `settings.skip_credits` flag (default on)."""
     cur = await db.execute("SELECT skip_credits FROM settings WHERE id = 1")
     row = await cur.fetchone()
     return True if row is None else bool(row["skip_credits"])
 
 
-async def read_start(db: aiosqlite.Connection, doc_id: str) -> tuple[str | None, str | None]:
+async def read_start(db: Database, doc_id: str) -> tuple[str | None, str | None]:
     """The doc's `(body-start chapter id, sentence id)` when the global
     `start_at_body` setting is on, else `(None, None)` (export everything)."""
     cur = await db.execute(
@@ -459,7 +461,7 @@ def compute_export_plan(
 
 async def create_export(
     *,
-    db: aiosqlite.Connection,
+    db: Database,
     bus: EventBus,
     engines: EngineManager,
     background_tasks: set,
@@ -489,12 +491,12 @@ async def create_export(
         params["chapter_ids"] = chapter_ids
         params["chapters_label"] = chapters_label
     params_json = json.dumps(params)
-    await db.execute(
-        "INSERT INTO jobs (id, doc_id, kind, status, progress, message, params_json, created_at) "
-        "VALUES (?, ?, 'export', 'running', 0, 'queued', ?, ?)",
-        (job_id, doc_id, params_json, _now_iso()),
-    )
-    await db.commit()
+    async with db.transaction() as tx:
+        await tx.execute(
+            "INSERT INTO jobs (id, doc_id, kind, status, progress, message, params_json, created_at) "
+            "VALUES (?, ?, 'export', 'running', 0, 'queued', ?, ?)",
+            (job_id, doc_id, params_json, _now_iso()),
+        )
 
     _spawn_export(
         db=db,
@@ -516,7 +518,7 @@ async def create_export(
 
 def _spawn_export(
     *,
-    db: aiosqlite.Connection,
+    db: Database,
     bus: EventBus,
     engines: EngineManager,
     background_tasks: set,
@@ -560,7 +562,7 @@ def _spawn_export(
 
 async def resume_interrupted_exports(
     *,
-    db: aiosqlite.Connection,
+    db: Database,
     bus: EventBus,
     engines: EngineManager,
     background_tasks: set,
@@ -610,7 +612,7 @@ async def resume_interrupted_exports(
 
 async def _run_export(
     *,
-    db: aiosqlite.Connection,
+    db: Database,
     bus: EventBus,
     engines: EngineManager,
     doc_id: str,
@@ -835,7 +837,7 @@ async def _run_export(
 
 async def _synthesize_at_native_speed(
     *,
-    db: aiosqlite.Connection,
+    db: Database,
     engines: EngineManager,
     doc_id: str,
     chunk: dict[str, Any],
@@ -890,7 +892,7 @@ async def _synthesize_at_native_speed(
 
 
 async def _unmark_synthesizing(
-    db: aiosqlite.Connection,
+    db: Database,
     doc_id: str,
     chunk: dict[str, Any],
     engine_id: str,
@@ -900,26 +902,29 @@ async def _unmark_synthesizing(
 ) -> None:
     chunk_id = chunk["id"]
     try:
-        row = await audio_store.get_chunk_audio(db, doc_id, chunk_id, engine_id, voice_id, speed)
-        if row is None or row["status"] != "synthesizing":
-            return
         # Its audio can be there anyway: the write runs in a thread a cancel
         # doesn't stop, and the queue may have made the part meanwhile. The
         # queue never redoes a part with audio, so it must not say `pending`.
         landed = _landed_from_disk(chunk, doc_id, engine_id, voice_id, speed)
-        if landed is not None:
-            await audio_store.set_status(
-                db, doc_id, chunk_id, engine_id, voice_id, speed, landed["status"],
-                duration_s=landed["duration_s"], timing_source=landed["timing_source"], path=landed["path"],
+        async with db.transaction() as tx:
+            row = await audio_store.get_chunk_audio(tx, doc_id, chunk_id, engine_id, voice_id, speed)
+            if row is None or row["status"] != "synthesizing":
+                return
+            if landed is not None:
+                await audio_store.set_status_tx(
+                    tx, doc_id, chunk_id, engine_id, voice_id, speed, landed["status"],
+                    duration_s=landed["duration_s"], timing_source=landed["timing_source"], path=landed["path"],
+                )
+                return
+            if before is not None and before["status"] == "synthesizing":
+                return  # someone else (the scheduler) was already making it
+            if before is not None and before["status"] == "failed":
+                status, error = "failed", before["error"]
+            else:
+                status, error = "pending", None
+            await audio_store.set_status_tx(
+                tx, doc_id, chunk_id, engine_id, voice_id, speed, status, error=error
             )
-            return
-        if before is not None and before["status"] == "synthesizing":
-            return  # someone else (the scheduler) was already making it
-        if before is not None and before["status"] == "failed":
-            status, error = "failed", before["error"]
-        else:
-            status, error = "pending", None
-        await audio_store.set_status(db, doc_id, chunk_id, engine_id, voice_id, speed, status, error=error)
     except Exception:
         logger.warning("could not reset chunk %s of %s after a stopped export", chunk_id, doc_id, exc_info=True)
 
@@ -1037,11 +1042,12 @@ async def _run_ffmpeg_encode(
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         start_new_session=True,  # survive the api group SIGTERM; see shutdown.py
     )
-    assert proc.stdout is not None and proc.stderr is not None
+    stdout, stderr = proc.stdout, proc.stderr
+    assert stdout is not None and stderr is not None
 
     async def _drain_progress() -> None:
         parser = _FfmpegProgressParser()
-        async for raw_line in proc.stdout:
+        async for raw_line in stdout:
             block = parser.feed_line(raw_line.decode(errors="replace"))
             if block is None or on_progress is None:
                 continue
@@ -1050,14 +1056,14 @@ async def _run_ffmpeg_encode(
                 await on_progress(out_s)
 
     try:
-        _, stderr = await asyncio.gather(_drain_progress(), proc.stderr.read())
+        _, err = await asyncio.gather(_drain_progress(), stderr.read())
         await proc.wait()
     finally:
         # on_progress raising, cancellation, anything: don't leave ffmpeg
         # blocked on a full stdout pipe, and always reap it.
         await _kill_and_reap(proc)
     if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')}")
+        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {err.decode(errors='replace')}")
 
 
 async def _ffprobe_duration(path: Path) -> float | None:
@@ -1235,7 +1241,7 @@ async def _assemble(
             # audio in the file. Spans the chunk's audio plus its trailing
             # pause, so segments are contiguous, exactly as live playback lays
             # the (padded) chunks out.
-            timeline_segments: list[dict[str, Any]] = []
+            timeline_segments: list[TimelineSegment] = []
 
             for chunk in chunks:
                 chap_id = chunk["chapter_id"]
@@ -1270,19 +1276,13 @@ async def _assemble(
                 cumulative_ms += pad_ms + duration_s * 1000.0
                 sentence_ids = chunk.get("sentence_ids") or []
                 if sentence_ids:
-                    timeline_segments.append({
-                        "chunk_id": chunk["id"],
-                        # Same id space as PUT /api/docs/{id}/position
-                        # (`position_sentence_id`, see reading_progress).
-                        "sentence_id": sentence_ids[0],
-                        # Every sentence id of the chunk, in order, so a
-                        # desktop position on ANY sentence maps to this
-                        # segment (per-sentence start offsets aren't in the
-                        # chunk sidecar, so none are emitted).
-                        "sentence_ids": list(sentence_ids),
-                        "start_ms": round(audio_start_ms),
-                        "end_ms": round(cumulative_ms),
-                    })
+                    timeline_segments.append(TimelineSegment(
+                        chunk_id=chunk["id"],
+                        sentence_id=sentence_ids[0],
+                        sentence_ids=sentence_ids,
+                        start_ms=round(audio_start_ms),
+                        end_ms=round(cumulative_ms),
+                    ))
 
                 if tracker is not None:
                     chunk_duration_s = (pad_ms / 1000.0) + duration_s
@@ -1363,17 +1363,17 @@ async def _assemble(
                 "export %s: assembled duration %.2fs vs ffprobe-reported %.2fs (diff %.2fs) for %s",
                 job_id, expected_s, probed, abs(probed - expected_s), out_path,
             )
-        timeline = {
-            "export_id": export_id,
-            "doc_id": doc_id,
-            "duration_ms": round(cumulative_ms),
-            "chapters": [
-                {"title": b["title"], "start_ms": round(b["start"]), "end_ms": round(b["end"])}
+        timeline = ExportTimeline(
+            export_id=export_id,
+            doc_id=doc_id,
+            duration_ms=round(cumulative_ms),
+            chapters=[
+                TimelineChapter(title=b["title"], start_ms=round(b["start"]), end_ms=round(b["end"]))
                 for b in chapter_bounds.values()
             ],
-            "segments": timeline_segments,
-        }
-        timeline_path_for(out_path).write_text(json.dumps(timeline), encoding="utf-8")
+            segments=timeline_segments,
+        )
+        timeline_path_for(out_path).write_text(timeline.model_dump_json(), encoding="utf-8")
     except BaseException:
         timeline_path_for(out_path).unlink(missing_ok=True)
         # `out_path` is a fresh per-run uuid name, so this never touches a

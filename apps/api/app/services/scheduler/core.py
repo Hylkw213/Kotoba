@@ -12,8 +12,10 @@ from typing import Any, Awaitable, Callable
 
 import aiosqlite
 
+from app.db import Database
 from app.services import audio_store, early_text
 from app.services import scheduler as tunables  # tunables are read at call time
+from app.services.background import start_task
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.scheduler.completion import CompletionListeners, doc_fully_synthesized, doc_settled_with_failures
@@ -28,7 +30,7 @@ HEAL_INTERVAL_S = 30.0
 
 
 class Scheduler:
-    def __init__(self, db: aiosqlite.Connection, bus: EventBus, engines: EngineManager) -> None:
+    def __init__(self, db: Database, bus: EventBus, engines: EngineManager) -> None:
         self.db = db
         self.bus = bus
         self.engines = engines
@@ -300,7 +302,7 @@ class Scheduler:
         jobs for a previous engine/voice and wakes the workers. The new
         voice is dispatched at once; an engine can't interrupt a part it is
         already generating, so it starts after at most one old part."""
-        asyncio.ensure_future(self._retarget_async(doc_id))
+        start_task(self._retarget_async(doc_id))
 
     async def _retarget_async(self, doc_id: str) -> None:
         cur = await self.db.execute("SELECT engine_id, voice_id FROM documents WHERE id = ?", (doc_id,))
@@ -434,7 +436,7 @@ class Scheduler:
     async def _run_job(self, instance_id: str, job: dict[str, Any], reserved: set[tuple]) -> None:
         await self._runner.run_job(instance_id, job, reserved)
 
-    def add_completion_listener(self, cb: Callable[[str], Awaitable[None]]) -> None:
+    def add_completion_listener(self, cb: Callable[[str], Awaitable[object]]) -> None:
         """Registers `cb` to be awaited the moment a *queued* document's own
         (engine, voice, speed) has no non-ready chunk left. Wired in
         `app/main.py`'s lifespan to `services/generation.py::
@@ -442,7 +444,7 @@ class Scheduler:
         panel's SSE event."""
         self._completion.add(cb)
 
-    def add_stuck_listener(self, cb: Callable[[str], Awaitable[None]]) -> None:
+    def add_stuck_listener(self, cb: Callable[[str], Awaitable[object]]) -> None:
         """`cb(doc_id)` is awaited when a document ends up with failed parts
         and nothing left to synthesize (it will show as "failed" in the
         generation queue)."""

@@ -26,9 +26,7 @@ const serverMod = require("./server");
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 function codedError(code, message) {
-  const err = new Error(message);
-  err.code = code;
-  return err;
+  return Object.assign(new Error(message), { code });
 }
 
 // Wraps the dialer's host enumeration so `extra` hosts are always swept too
@@ -50,7 +48,15 @@ class PhoneService extends EventEmitter {
   // userDataDir: Electron's userData (or any dir); the files go in <it>/phone/.
   // `dialer` carries the dialer's injectable parts ({net, tls, timers,
   // interfaces, enumerate, options}).
-  constructor({ userDataDir, apiSocket, apiToken, desktopName = os.hostname(), appVersion, httpRequest = http.request, generate, now, closeTimeoutMs = 2000, exportPollMs = 10000, timeouts, dialer = {}, extraHosts = [], samplesDirs = [] } = {}) {
+  /**
+   * @param {{
+   *   userDataDir: string, apiSocket: any, apiToken: string, desktopName?: string, appVersion?: string,
+   *   httpRequest?: typeof http.request, generate?: (desktopId: string) => Promise<{ cert: string, key: string }>,
+   *   now?: () => number, closeTimeoutMs?: number, exportPollMs?: number, timeouts?: Record<string, number>,
+   *   dialer?: Record<string, any>, extraHosts?: string[], samplesDirs?: string[],
+   * }} options
+   */
+  constructor({ userDataDir, apiSocket, apiToken, desktopName = os.hostname(), appVersion, httpRequest = http.request, generate, now, closeTimeoutMs = 2000, exportPollMs = 10000, timeouts, dialer = {}, extraHosts = [], samplesDirs = [] }) {
     super();
     // Where the shipped voice samples are (first that has the file wins).
     this.samplesDirs = samplesDirs;

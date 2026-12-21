@@ -6,15 +6,15 @@ from __future__ import annotations
 import logging
 from typing import Any, Awaitable, Callable
 
-import aiosqlite
 
+from app.db import Database
 from app.services import audio_store
 
 logger = logging.getLogger(__name__)
 
 
 async def doc_fully_synthesized(
-    db: aiosqlite.Connection,
+    db: Database,
     chunks: list[dict[str, Any]],
     doc_id: str,
     engine_id: str,
@@ -41,7 +41,7 @@ async def doc_fully_synthesized(
         "AND status IN ('ready','degraded')",
         (doc_id, engine_id, voice_id, audio_store.BASE_SPEED),
     )
-    (done,) = await cur.fetchone()
+    (done,) = await cur.one()
     if done < len(chunks):
         return False
     rows = await db.execute_fetchall(
@@ -54,7 +54,7 @@ async def doc_fully_synthesized(
 
 
 async def doc_settled_with_failures(
-    db: aiosqlite.Connection,
+    db: Database,
     chunks: list[dict[str, Any]],
     doc_id: str,
     engine_id: str,
@@ -84,9 +84,9 @@ class CompletionListeners:
     owns the `FastAPI` app and acts on completion)."""
 
     def __init__(self) -> None:
-        self._listeners: list[Callable[[str], Awaitable[None]]] = []
+        self._listeners: list[Callable[[str], Awaitable[object]]] = []
 
-    def add(self, cb: Callable[[str], Awaitable[None]]) -> None:
+    def add(self, cb: Callable[[str], Awaitable[object]]) -> None:
         self._listeners.append(cb)
 
     async def notify(self, doc_id: str) -> None:

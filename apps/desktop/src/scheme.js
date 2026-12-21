@@ -139,7 +139,7 @@ function proxyToSocket(request, { socketPath, token, url, httpRequest = http.req
           if (!res.complete) abortBody();
         });
       }
-      const response = new Response(nullBody ? null : Readable.toWeb(res), {
+      const response = new Response(nullBody ? null : /** @type {any} */ (Readable.toWeb(res)), {
         status: res.statusCode,
         statusText: res.statusMessage,
         headers: responseHeadersToForward(res.headers),
@@ -185,7 +185,7 @@ function proxyToDevServer(request, { devServer, url, httpRequest = http.request 
       const nullBody = request.method === "HEAD" || [101, 204, 205, 304].includes(res.statusCode);
       if (nullBody) res.resume();
       resolve(
-        new Response(nullBody ? null : Readable.toWeb(res), {
+        new Response(nullBody ? null : /** @type {any} */ (Readable.toWeb(res)), {
           status: res.statusCode,
           statusText: res.statusMessage,
           headers: responseHeadersToForward(res.headers),
@@ -394,6 +394,11 @@ function getOverSocket(socketPath, urlPath, { timeoutMs = 2000, httpRequest = ht
 // { status, body } (body parsed as JSON when it is JSON) or rejects. Used by
 // the engine scaler (src/scaler.js), which talks to the api from the main
 // process, not through the window.
+/**
+ * @param {any} socketPath
+ * @param {{ method?: string, path: string, token?: string, json?: any, timeoutMs?: number, httpRequest?: typeof http.request }} options
+ * @returns {Promise<{ status: number, body: any }>}
+ */
 function requestOverSocket(socketPath, { method = "GET", path: urlPath, token, json, timeoutMs = 5000, httpRequest = http.request }) {
   return new Promise((resolve, reject) => {
     const payload = json === undefined ? null : JSON.stringify(json);

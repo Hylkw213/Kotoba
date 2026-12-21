@@ -44,14 +44,13 @@ import logging
 import re
 from pathlib import Path
 
-from lxml import etree
+from lxml import etree  # pyright: ignore[reportAttributeAccessIssue] -- compiled, ships no types
 
 from . import images as _images
-from .ebook import open_book
+from .ebook import AnyBook, open_book
 from .emphasis import BOLD, Stylesheet, ranges, respace
 from .epub_reader import (
     MAX_XML_BYTES,
-    EpubBook,
     ManifestItem,
     TocEntry,
     parse_html_document,
@@ -161,7 +160,7 @@ def _is_embeddable_image(item: ManifestItem) -> bool:
     return item.media_type in IMAGE_EXT_BY_MEDIA_TYPE and not item.is_cover_image
 
 
-def _resolve_manifest_item(book: EpubBook, base_href: str, href: str) -> ManifestItem | None:
+def _resolve_manifest_item(book: AnyBook, base_href: str, href: str) -> ManifestItem | None:
     """Resolves `href` (as it appears in an `<img src>`/SVG `<image
     xlink:href>` inside the spine document at zip path `base_href`)
     against the EPUB manifest, returning the matching item, or `None` if
@@ -854,7 +853,7 @@ _FONT_OBFUSCATION_ALGORITHMS = {
 }
 
 
-def _check_not_drm(book: EpubBook) -> None:
+def _check_not_drm(book: AnyBook) -> None:
     """Raises ``ValueError`` if ``book`` has a
     ``META-INF/encryption.xml`` declaring real content-document DRM
     (Adobe ADEPT or any other whole-book encryption scheme) rather than
@@ -930,7 +929,7 @@ def _is_spine_content_item(item: ManifestItem) -> bool:
     return item.path.lower().endswith(_CONTENT_EXTENSIONS)
 
 
-def spine_content_items(book: EpubBook, *, include_nav: bool = False) -> list[ManifestItem]:
+def spine_content_items(book: AnyBook, *, include_nav: bool = False) -> list[ManifestItem]:
     """The spine's content documents in reading order (linear or not),
     without the EPUB3 nav document unless ``include_nav`` -- the list
     ``extract_epub`` numbers its pages by."""
@@ -945,7 +944,7 @@ class _Stylesheets:
     """Loads the stylesheets a book's content documents use. They nearly
     always all use the same ones, so each set is parsed once."""
 
-    def __init__(self, book: EpubBook) -> None:
+    def __init__(self, book: AnyBook) -> None:
         self._book = book
         self._css: dict[str, str] = {}
         self._sheets: dict[tuple[str, ...], Stylesheet] = {}
@@ -975,7 +974,7 @@ class _Stylesheets:
         return self._sheets[key]
 
 
-def _first_metadata(book: EpubBook, name: str) -> str:
+def _first_metadata(book: AnyBook, name: str) -> str:
     values = book.metadata_values(name)
     return (values[0] or "").strip() if values else ""
 
@@ -1012,7 +1011,7 @@ def extract_epub(path: str | Path) -> RawDocument:
         for i, item in enumerate(spine_items):
             content = book.read(item)
             boxes: list[Box] = []
-            body = None
+            root = body = None
             if content.strip():
                 try:
                     root = parse_html_document(content)

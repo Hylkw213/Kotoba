@@ -18,8 +18,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
-import aiosqlite
 
+from app.db import Database
 from app.services.extraction import source_path
 
 _log = logging.getLogger(__name__)
@@ -60,21 +60,21 @@ def _read(path: str) -> dict:
     return read_metadata(path)
 
 
-async def store_detected(db: aiosqlite.Connection, doc_id: str, source: Path) -> None:
+async def store_detected(db: Database, doc_id: str, source: Path) -> None:
     """Read `source`'s metadata and write the detected columns (overrides
     untouched). Best-effort: never raises."""
     try:
         meta = await asyncio.to_thread(_read, str(source))
-        await db.execute(
-            "UPDATE documents SET author = ?, series = ?, series_index = ?, metadata_version = ? WHERE id = ?",
-            (meta["author"], meta["series"], meta["series_index"], METADATA_VERSION, doc_id),
-        )
-        await db.commit()
+        async with db.transaction() as tx:
+            await tx.execute(
+                "UPDATE documents SET author = ?, series = ?, series_index = ?, metadata_version = ? WHERE id = ?",
+                (meta["author"], meta["series"], meta["series_index"], METADATA_VERSION, doc_id),
+            )
     except Exception:
         _log.warning("metadata read failed for document %s", doc_id, exc_info=True)
 
 
-async def backfill(db: aiosqlite.Connection, docs_dir: Path) -> int:
+async def backfill(db: Database, docs_dir: Path) -> int:
     """One-off, idempotent: documents whose `metadata_version` is NULL get
     their detected metadata from the stored source file (no extraction).
     Returns how many were processed."""
@@ -89,43 +89,45 @@ async def backfill(db: aiosqlite.Connection, docs_dir: Path) -> int:
             src = source_path(docs_dir / row["id"])
         except FileNotFoundError:
             # Nothing to read; mark it so we don't retry on every startup.
-            await db.execute(
-                "UPDATE documents SET metadata_version = ? WHERE id = ?", (METADATA_VERSION, row["id"])
-            )
+            async with db.transaction() as tx:
+                await tx.execute(
+                    "UPDATE documents SET metadata_version = ? WHERE id = ?", (METADATA_VERSION, row["id"])
+                )
             continue
         await store_detected(db, row["id"], src)
         done += 1
-    await db.commit()
     return done
 
 
 async def apply_details(
-    db: aiosqlite.Connection, doc_id: str, fields: dict[str, Any]
+    db: Database, doc_id: str, fields: dict[str, Any]
 ) -> None:
     """Apply an "Edit details" save. `fields` holds only the keys the user
     sent (title/author/series/series_index); a value equal to the detected
     one drops the override, a blank one stores the "cleared" marker."""
-    cur = await db.execute("SELECT * FROM documents WHERE id = ?", (doc_id,))
-    row = await cur.fetchone()
-    sets: dict[str, Any] = {}
-    if "title" in fields:
-        title = _text(fields["title"])
-        if title is not None:
-            sets["title"] = title
-            sets["title_override"] = title
-    for name in ("author", "series"):
-        if name in fields:
-            value = _text(fields[name])
-            detected = _text(row[name])
-            sets[f"{name}_override"] = None if value == detected else (value or "")
-    if "series_index" in fields:
-        value = fields["series_index"]
-        detected = row["series_index"]
-        if value is None:
-            sets["series_index_override"] = CLEARED_INDEX if detected is not None else None
-        else:
-            sets["series_index_override"] = None if detected is not None and value == detected else float(value)
-    if sets:
-        clause = ", ".join(f"{k} = ?" for k in sets)
-        await db.execute(f"UPDATE documents SET {clause} WHERE id = ?", (*sets.values(), doc_id))
-        await db.commit()
+    async with db.transaction() as tx:
+        cur = await tx.execute("SELECT * FROM documents WHERE id = ?", (doc_id,))
+        row = await cur.fetchone()
+        if row is None:  # deleted meanwhile
+            return
+        sets: dict[str, Any] = {}
+        if "title" in fields:
+            title = _text(fields["title"])
+            if title is not None:
+                sets["title"] = title
+                sets["title_override"] = title
+        for name in ("author", "series"):
+            if name in fields:
+                value = _text(fields[name])
+                detected = _text(row[name])
+                sets[f"{name}_override"] = None if value == detected else (value or "")
+        if "series_index" in fields:
+            value = fields["series_index"]
+            detected = row["series_index"]
+            if value is None:
+                sets["series_index_override"] = CLEARED_INDEX if detected is not None else None
+            else:
+                sets["series_index_override"] = None if detected is not None and value == detected else float(value)
+        if sets:
+            clause = ", ".join(f"{k} = ?" for k in sets)
+            await tx.execute(f"UPDATE documents SET {clause} WHERE id = ?", (*sets.values(), doc_id))

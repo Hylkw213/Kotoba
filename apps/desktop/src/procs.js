@@ -243,8 +243,8 @@ function createProcs({
   engineSock,
   engineSocks = [engineSock],
   engineHealthGet = (sock) => getOverSocket(sock, "/health"),
-  onCrash = () => {},
-  onExtraExit = () => {},
+  onCrash = /** @type {(name: string, codeOrSignal: any) => void} */ (() => {}),
+  onExtraExit = /** @type {(name: string, codeOrSignal: any) => void} */ (() => {}),
   // Windows: asks the api to shut down cleanly (POST /api/shutdown), since
   // the only signal there is taskkill /F. Resolves { status } or rejects.
   requestApiShutdown = null,

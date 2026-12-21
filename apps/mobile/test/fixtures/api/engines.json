@@ -1,0 +1,67 @@
+[
+  {
+    "id": "kokoro",
+    "display_name": "Kokoro (example)",
+    "coresident": true,
+    "default_voice": "id-926",
+    "availability": "ready",
+    "error": null,
+    "error_detail": null,
+    "loaded": true,
+    "warm": true,
+    "device": "cpu",
+    "vram_used_mb": 0.0,
+    "progress": null,
+    "max_chars": 300,
+    "supports_speed": true,
+    "supports_voice_management": false,
+    "supports_blends": false,
+    "voice_design_languages": [],
+    "voice_clone_languages": [],
+    "voice_pace_languages": [],
+    "timing_source": "native",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "languages": [
+      "en-US"
+    ],
+    "voices": [
+      {
+        "id": "hidden",
+        "name": "name-656",
+        "gender": "gender-716",
+        "description": "description-204",
+        "preview_url": "preview_url-140",
+        "user_uploaded": true,
+        "language": "language-915",
+        "language_label": "language_label-587",
+        "installed": false,
+        "size_bytes": 107,
+        "blend": [
+          {
+            "voice": "voice-769",
+            "weight": 587.25
+          }
+        ],
+        "removable": true,
+        "made": "pace"
+      },
+      {
+        "id": "id-926",
+        "name": "name-656",
+        "gender": "gender-716",
+        "description": "description-204",
+        "preview_url": "preview_url-140",
+        "user_uploaded": true,
+        "language": "language-915",
+        "language_label": "language_label-587",
+        "installed": true,
+        "size_bytes": 107,
+        "blend": null,
+        "removable": true,
+        "made": "pace"
+      }
+    ],
+    "waiting_for_vram": null
+  }
+]

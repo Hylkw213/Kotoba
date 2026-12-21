@@ -12,6 +12,7 @@ import pytest
 
 from app import config
 from app.services import audio_rematch, audio_store, chunk_store
+from tests.dbwrite import write
 
 DOC = "d1"
 KOKORO = ("kokoro", "af_heart", 1.0)
@@ -224,14 +225,16 @@ async def test_rows_follow_the_audio(client):
     old = _write_chunks(["A.", "B.", "C.", "D."])
     for c in old[:3]:
         _add_audio(c)
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) VALUES (?, 'T', 'f.pdf', 'ready', 'now')",
         (DOC,),
     )
     for c, status in zip(old, ("ready", "degraded", "ready", "failed")):
         await audio_store.set_status(db, DOC, c["id"], *KOKORO, status, duration_s=1.0)
     chunks, done = _reextract(["A.", "New.", "B.", "C.", "D."])
-    await audio_rematch.sync_rows(db, DOC, done)
+    async with db.transaction() as tx:
+        await audio_rematch.sync_rows(tx, DOC, done)
     rows = await db.execute_fetchall("SELECT chunk_id, status, path FROM chunk_audio ORDER BY chunk_id")
     # D's failure is forgotten: its row's id is C's now.
     assert [(r["chunk_id"], r["status"]) for r in rows] == [
@@ -246,6 +249,7 @@ async def test_rows_follow_the_audio(client):
     # Nothing changed: nothing is touched, a failed row included.
     await audio_store.set_status(db, DOC, "chunk-00004", *KOKORO, "failed", error="x", attempts=3)
     _, done = _reextract(["A.", "New.", "B.", "C.", "D."])
-    await audio_rematch.sync_rows(db, DOC, done)
+    async with db.transaction() as tx:
+        await audio_rematch.sync_rows(tx, DOC, done)
     row = await audio_store.get_chunk_audio(db, DOC, "chunk-00004", *KOKORO)
     assert row["status"] == "failed" and row["attempts"] == 3

@@ -7,7 +7,6 @@ import asyncio
 import io
 import zipfile
 
-import httpx
 import pytest
 from PIL import Image
 

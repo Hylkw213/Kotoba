@@ -19,6 +19,7 @@ from app.services.vram import VramUsage
 from tests.fake_engine import FakeEngine, make_transport
 from tests.test_scheduler import _wait_until, insert_doc, make_chunk, write_doc_files
 from tests.test_vram import FakeVramReader
+from tests.dbwrite import write
 
 KW = dict(eligible=True, pressure=False, free_mb=10_000.0, reserve_mb=4096.0, per_engine_mb=1600.0, up_hold_s=20.0)
 
@@ -105,8 +106,7 @@ class FakeSched:
 async def _scaler(tmp_path, *, queued, usage, device="cuda", playing=False, limit=None, sockets=1, host_load=None):
     db = await open_db(tmp_path / "s.sqlite")
     if limit is not None:
-        await db.execute("UPDATE settings SET parallel_prepare = ?", (limit,))
-        await db.commit()
+        await write(db, "UPDATE settings SET parallel_prepare = ?", (limit,))
     eng = FakeEngine("kokoro", "http://kotoba", coresident=True, device=device, vram_used_mb=1600)
     cfg = EngineConfig(
         id="kokoro", display_name="K", url="http://kotoba", replica_urls=["http://kotoba"] * (sockets - 1),
@@ -193,8 +193,7 @@ async def test_tick_limit_setting_clamps_and_applies_live(tmp_path):
     try:
         await scaler.tick()
         assert scaler.desired == 2 and scaler.snapshot()["limit"] == 2
-        await db.execute("UPDATE settings SET parallel_prepare = NULL")
-        await db.commit()
+        await write(db, "UPDATE settings SET parallel_prepare = NULL")
         await scaler.tick()
         assert scaler.snapshot()["limit"] == 24
     finally:
@@ -524,8 +523,7 @@ async def test_learning_off_records_and_predicts_nothing(tmp_path):
     try:
         await scaler.tick()
         scaler.history.record(3, scaler._others_mb())
-        await db.execute("UPDATE settings SET learn_pool_size = 0")
-        await db.commit()
+        await write(db, "UPDATE settings SET learn_pool_size = 0")
         await scaler.tick()  # sees the setting off: forgets
         assert not (tmp_path / "hist.json").exists()
         clock["t"] = ph.SAMPLE_EVERY_S * 3
@@ -622,8 +620,7 @@ async def test_tick_follows_the_engine_of_the_first_waiting_book_and_caps_it_by_
         assert scaler._want == 2
 
         # Kitten's book is done: the next waiting book is on Kokoro, which has no CPU limit.
-        await db.execute("UPDATE documents SET background_synthesis = 0 WHERE id = 'dk'")
-        await db.commit()
+        await write(db, "UPDATE documents SET background_synthesis = 0 WHERE id = 'dk'")
         await scaler.tick()
         snap = scaler.snapshot()
         assert snap["engine_id"] == "kokoro" and snap["limit"] == 24 and snap["desired"] == 1
@@ -709,7 +706,6 @@ async def test_tick_stops_growing_where_another_engine_no_longer_makes_more_audi
     load). The pool measures each size, grows only from a measured one,
     steps back to 3 and stays there (reason `saturated`) until
     CEILING_RETRY_S, then tries again."""
-    from app.services import engine_scaler as es
 
     db, mgr, scaler, clock = await _scaler(tmp_path, queued=6, usage=VramUsage(used_mb=2000, total_mb=24000), sockets=6)
     sched = MeasuredSched({1: 10.0, 2: 18.0, 3: 24.0, 4: 25.0, 5: 25.5}, queued=6)
@@ -771,8 +767,7 @@ async def test_a_fixed_count_runs_exactly_that_many_engines_at_once(tmp_path):
         assert scaler.desired == 1 and scaler.snapshot()["reason"] == "downloads_paused"
 
         scaler.scheduler.downloads_paused = False
-        await db.execute("UPDATE settings SET parallel_prepare = NULL")  # back to automatic
-        await db.commit()
+        await write(db, "UPDATE settings SET parallel_prepare = NULL")  # back to automatic
         await scaler.tick()
         assert scaler.snapshot()["reason"] != "fixed"
         assert scaler.desired < 3  # the automatic rules apply again (no room here)

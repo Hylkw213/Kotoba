@@ -21,7 +21,7 @@ Callers:
   here plus `refresh_and_publish` for the SSE side effect.
 - `app/routers/documents.py::update_document_settings` -- `PATCH
   /api/docs/{id}/settings`'s `background_synthesis` field routes into
-  `set_enabled` so that long-standing per-document toggle keeps the
+  `enqueue_tx`/`dequeue_tx` so that long-standing per-document toggle keeps the
   invariant too, unchanged from the caller's point of view.
 - `app/services/scheduler/queue_selection.py::QueueSelector` -- `doc_rank_key` reads
   `queue_position` to rank queued documents against each other (spec
@@ -40,81 +40,50 @@ settings` already does after any other settings change.
 
 from __future__ import annotations
 
-import asyncio
 import datetime
-import functools
 from typing import Literal
 
 import aiosqlite
 from fastapi import FastAPI
 
+from app.db import Database, Transaction
 from app.models import GenerationItem, GenerationState
 from app.services import audio_store
 from app.services.events import GLOBAL_TOPIC
 
 
-def _queue_lock(app: FastAPI) -> asyncio.Lock:
-    # Per event loop: an asyncio.Lock binds to the loop it is first used
-    # on, and the test suite runs one app across many loops.
-    loop = asyncio.get_running_loop()
-    held = getattr(app.state, "generation_queue_lock", None)
-    if held is None or held[0] is not loop:
-        held = app.state.generation_queue_lock = (loop, asyncio.Lock())
-    return held[1]
-
-
-def _one_at_a_time(fn):
-    """Serializes the queue's read-modify-write mutators. Each reads the
-    queue, awaits, then rewrites every position from what it read; two at
-    once (a phone deleting many downloads sends their dequeues together)
-    let the second write a queue_position back onto a book the first had
-    just removed, so deleted books stayed queued (5 of 27 in a stress
-    test). Not reentrant: these four never call one another."""
-
-    @functools.wraps(fn)
-    async def wrapper(app: FastAPI, *args, **kwargs):
-        async with _queue_lock(app):
-            return await fn(app, *args, **kwargs)
-
-    return wrapper
-
-
-async def _queued_doc_ids(db: aiosqlite.Connection) -> list[str]:
+async def _queued_doc_ids(tx: Transaction) -> list[str]:
     """Every currently-queued doc id, in queue order -- the base list
     every mutator below starts from before recomputing the new order and
-    renormalizing."""
-    cur = await db.execute(
+    renormalizing. Always read on the mutator's transaction connection,
+    inside `Database.transaction()`: the read and the rewrites that follow
+    from it are one atomic unit, so two mutators at once (a phone deleting
+    many downloads sends their dequeues together) can't let the second
+    write a queue_position back onto a book the first had just removed
+    (that is how deleted books used to stay queued, 5 of 27 in a stress
+    test)."""
+    cur = await tx.execute(
         "SELECT id FROM documents WHERE queue_position IS NOT NULL ORDER BY queue_position, rowid"
     )
     return [row["id"] for row in await cur.fetchall()]
 
 
-async def _renormalize(db: aiosqlite.Connection, doc_ids_in_order: list[str]) -> None:
+async def _renormalize(tx: Transaction, doc_ids_in_order: list[str]) -> None:
     """Rewrites `queue_position` for exactly `doc_ids_in_order` to
-    0..n-1, in that order. Called at the tail of every mutator below so
+    0..n-1, in that order, on the transaction that read the queue it is
+    based on. Called at the tail of every mutator below so
     `queue_position` never accumulates gaps large enough to matter --
     `enqueue`'s append-at-the-end would otherwise let repeated
     enqueue/dequeue cycles drift the numbers arbitrarily far apart over a
     long-running app (still correct either way, since only relative order
     matters, but unbounded drift is needless)."""
     for position, doc_id in enumerate(doc_ids_in_order):
-        await db.execute("UPDATE documents SET queue_position = ? WHERE id = ?", (position, doc_id))
+        await tx.execute("UPDATE documents SET queue_position = ? WHERE id = ?", (position, doc_id))
 
 
-@_one_at_a_time
-async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> bool:
-    """Turns on background synthesis for `doc_id` and gives it a
-    `queue_position`. `position=None` (the default -- "Generate this
-    book") appends to the end; `position=0` ("Generate next") puts it
-    first, shifting everyone else down one. Idempotent for a doc that's
-    already queued and `position=None`: its place is left alone, so
-    re-clicking "Download audiobook" on a book already in the queue can't
-    silently reorder it. An explicit `position` always moves it there,
-    queued or not. Returns True when the doc was not queued before (this
-    call added it), False when it only kept or moved its place."""
-    db: aiosqlite.Connection = app.state.db
-    queued = await _queued_doc_ids(db)
-
+async def enqueue_tx(tx: Transaction, doc_id: str, position: int | None = None) -> bool:
+    """`enqueue`'s writes. The caller wakes the scheduler after the commit."""
+    queued = await _queued_doc_ids(tx)
     added = doc_id not in queued
     if not added:
         if position is None:
@@ -127,17 +96,84 @@ async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> boo
         queued.insert(max(position, 0), doc_id)
 
     # Queued == per-book audio mode 'full' (ADR 0033).
-    await db.execute(
+    await tx.execute(
         "UPDATE documents SET background_synthesis = 1, audio_mode = 'full' WHERE id = ?", (doc_id,)
     )
-    await _renormalize(db, queued)
-    await db.commit()
-
-    app.state.scheduler.retarget(doc_id)
+    await _renormalize(tx, queued)
     return added
 
 
-@_one_at_a_time
+async def dequeue_tx(tx: Transaction, doc_id: str, *, keep_mode: bool = False) -> None:
+    """`dequeue`'s writes."""
+    queued = await _queued_doc_ids(tx)
+    if doc_id in queued:
+        queued.remove(doc_id)
+
+    await tx.execute(
+        "UPDATE documents SET background_synthesis = 0, queue_position = NULL WHERE id = ?", (doc_id,)
+    )
+    if not keep_mode:
+        await tx.execute(
+            "UPDATE documents SET audio_mode = 'save', prepared_at = NULL WHERE id = ? AND audio_mode = 'full'",
+            (doc_id,),
+        )
+    await _renormalize(tx, queued)
+
+
+async def _enqueue_many(
+    tx: Transaction, doc_ids: list[str], position: int | None = None
+) -> list[str]:
+    """`enqueue_many`'s writes. Returns the ids taken, in the order given."""
+    unique = list(dict.fromkeys(doc_ids))
+    if not unique:
+        return []
+    marks = ",".join("?" for _ in unique)
+    cur = await tx.execute(
+        f"SELECT id FROM documents WHERE id IN ({marks}) AND deleted_at IS NULL AND status = 'ready'",
+        unique,
+    )
+    ok = {row["id"] for row in await cur.fetchall()}
+    valid = [d for d in unique if d in ok]
+    if not valid:
+        return []
+
+    queued = await _queued_doc_ids(tx)
+    queued_set = set(queued)
+    if position is None:
+        new_order = queued + [d for d in valid if d not in queued_set]
+    else:
+        valid_set = set(valid)
+        rest = [d for d in queued if d not in valid_set]
+        at = max(0, min(position, len(rest)))
+        new_order = rest[:at] + valid + rest[at:]
+
+    for doc_id in valid:
+        await tx.execute(
+            "UPDATE documents SET background_synthesis = 1, audio_mode = 'full' WHERE id = ?", (doc_id,)
+        )
+    await _renormalize(tx, new_order)
+    return valid
+
+
+async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> bool:
+    """Turns on background synthesis for `doc_id` and gives it a
+    `queue_position`. `position=None` (the default -- "Generate this
+    book") appends to the end; `position=0` ("Generate next") puts it
+    first, shifting everyone else down one. Idempotent for a doc that's
+    already queued and `position=None`: its place is left alone, so
+    re-clicking "Download audiobook" on a book already in the queue can't
+    silently reorder it. An explicit `position` always moves it there,
+    queued or not. Returns True when the doc was not queued before (this
+    call added it), False when it only kept or moved its place."""
+    db: Database = app.state.db
+    async with db.transaction() as tx:
+        added = await enqueue_tx(tx, doc_id, position)
+
+    if added or position is not None:
+        app.state.scheduler.retarget(doc_id)
+    return added
+
+
 async def enqueue_many(app: FastAPI, doc_ids: list[str], position: int | None = None) -> list[str]:
     """Batch `enqueue` ("Download audiobook" on several books at once), in
     ONE transaction and ONE renormalize, then a single scheduler wake.
@@ -152,36 +188,11 @@ async def enqueue_many(app: FastAPI, doc_ids: list[str], position: int | None = 
     Any other `position` inserts the block at that index (clamped), and
     moves already-queued ones like `enqueue` does. Returns the ids taken,
     in the order given."""
-    db: aiosqlite.Connection = app.state.db
-    unique = list(dict.fromkeys(doc_ids))
-    valid: list[str] = []
-    if unique:
-        marks = ",".join("?" for _ in unique)
-        cur = await db.execute(
-            f"SELECT id FROM documents WHERE id IN ({marks}) AND deleted_at IS NULL AND status = 'ready'",
-            unique,
-        )
-        ok = {row["id"] for row in await cur.fetchall()}
-        valid = [d for d in unique if d in ok]
+    db: Database = app.state.db
+    async with db.transaction() as tx:
+        valid = await _enqueue_many(tx, doc_ids, position)
     if not valid:
         return []
-
-    queued = await _queued_doc_ids(db)
-    queued_set = set(queued)
-    if position is None:
-        new_order = queued + [d for d in valid if d not in queued_set]
-    else:
-        valid_set = set(valid)
-        rest = [d for d in queued if d not in valid_set]
-        at = max(0, min(position, len(rest)))
-        new_order = rest[:at] + valid + rest[at:]
-
-    for doc_id in valid:
-        await db.execute(
-            "UPDATE documents SET background_synthesis = 1, audio_mode = 'full' WHERE id = ?", (doc_id,)
-        )
-    await _renormalize(db, new_order)
-    await db.commit()
 
     for doc_id in valid:
         app.state.scheduler.retarget(doc_id)
@@ -193,9 +204,9 @@ async def set_paused(app: FastAPI, paused: bool) -> None:
     """"Pause all downloads": persists `settings.downloads_paused` and
     flips the scheduler's cached copy (which also wakes every loop, so a
     resume starts synthesizing within one tick). The queue is untouched."""
-    db: aiosqlite.Connection = app.state.db
-    await db.execute("UPDATE settings SET downloads_paused = ? WHERE id = 1", (int(paused),))
-    await db.commit()
+    db: Database = app.state.db
+    async with db.transaction() as tx:
+        await tx.execute("UPDATE settings SET downloads_paused = ? WHERE id = 1", (int(paused),))
     app.state.scheduler.set_downloads_paused(paused)
 
 
@@ -206,19 +217,20 @@ async def set_audio_mode(app: FastAPI, doc_id: str, mode: str) -> None:
     lookahead cap takes effect within one tick. A book whose parts are all
     made already (listened through, or read ahead) completes at once: no
     part will land to fire completion, so it would sit in the queue."""
-    db: aiosqlite.Connection = app.state.db
+    db: Database = app.state.db
     if mode == "full":
         await enqueue(app, doc_id)
         await app.state.scheduler.complete_if_finished(doc_id)
     else:
-        await dequeue(app, doc_id)
-        await db.execute("UPDATE documents SET audio_mode = ? WHERE id = ?", (mode, doc_id))
-        await db.commit()
+        # Dequeue and mode change are one transaction: a failed mode
+        # update leaves the book exactly where it was, still queued.
+        async with db.transaction() as tx:
+            await dequeue_tx(tx, doc_id)
+            await tx.execute("UPDATE documents SET audio_mode = ? WHERE id = ?", (mode, doc_id))
         app.state.scheduler.retarget(doc_id)
     app.state.scheduler.wake_all_engines()
 
 
-@_one_at_a_time
 async def dequeue(app: FastAPI, doc_id: str, *, keep_mode: bool = False) -> None:
     """Turns off background synthesis for `doc_id`, clears its
     `queue_position`, and renormalizes everyone behind it. A no-op write
@@ -227,24 +239,11 @@ async def dequeue(app: FastAPI, doc_id: str, *, keep_mode: bool = False) -> None
     to check first. A user-driven dequeue drops the book's audio mode from
     'full' back to 'save' (ADR 0033); `keep_mode=True` (a book that
     finished generating on its own) leaves it 'full'."""
-    db: aiosqlite.Connection = app.state.db
-    queued = await _queued_doc_ids(db)
-    if doc_id in queued:
-        queued.remove(doc_id)
-
-    await db.execute(
-        "UPDATE documents SET background_synthesis = 0, queue_position = NULL WHERE id = ?", (doc_id,)
-    )
-    if not keep_mode:
-        await db.execute(
-            "UPDATE documents SET audio_mode = 'save', prepared_at = NULL WHERE id = ? AND audio_mode = 'full'",
-            (doc_id,),
-        )
-    await _renormalize(db, queued)
-    await db.commit()
+    db: Database = app.state.db
+    async with db.transaction() as tx:
+        await dequeue_tx(tx, doc_id, keep_mode=keep_mode)
 
 
-@_one_at_a_time
 async def reorder(app: FastAPI, doc_ids: list[str]) -> None:
     """Full reorder, from the panel's up/down controls: `doc_ids` entries
     that aren't currently queued are ignored (reordering never queues a
@@ -253,32 +252,21 @@ async def reorder(app: FastAPI, doc_ids: list[str]) -> None:
     that *was* named -- so a client reordering a slightly-stale snapshot
     of the queue can't accidentally drop a book that got queued elsewhere
     a moment ago."""
-    db: aiosqlite.Connection = app.state.db
-    currently_queued = await _queued_doc_ids(db)
-    currently_queued_set = set(currently_queued)
+    db: Database = app.state.db
+    async with db.transaction() as tx:
+        currently_queued = await _queued_doc_ids(tx)
+        currently_queued_set = set(currently_queued)
 
-    named = [d for d in doc_ids if d in currently_queued_set]
-    named_set = set(named)
-    unnamed = [d for d in currently_queued if d not in named_set]
+        named = [d for d in doc_ids if d in currently_queued_set]
+        named_set = set(named)
+        unnamed = [d for d in currently_queued if d not in named_set]
 
-    await _renormalize(db, named + unnamed)
-    await db.commit()
+        await _renormalize(tx, named + unnamed)
     app.state.scheduler.wake_all_engines()
 
 
-async def set_enabled(app: FastAPI, doc_id: str, enabled: bool) -> None:
-    """What `PATCH /api/docs/{id}/settings`'s `background_synthesis`
-    field routes into -- for a caller that only ever means "on or
-    off", with no opinion on where in the queue a newly-enabled doc lands
-    (it appends, via `enqueue`'s own `position=None` default)."""
-    if enabled:
-        await enqueue(app, doc_id)
-    else:
-        await dequeue(app, doc_id)
-
-
 async def _generation_item(
-    db: aiosqlite.Connection,
+    db: Database,
     row: aiosqlite.Row,
     position: int,
     state: Literal["generating", "queued", "failed"],
@@ -337,7 +325,7 @@ async def queue_state(app: FastAPI) -> GenerationState:
     position 0 that outranks the queue because it's playing was invisible
     as "the" active one. `active_doc_ids()` fixes all three by construction
     (see its own docstring) -- this function just reads it."""
-    db: aiosqlite.Connection = app.state.db
+    db: Database = app.state.db
     engines = app.state.engines
     scheduler = app.state.scheduler
 
@@ -442,12 +430,15 @@ async def handle_doc_complete(app: FastAPI, doc_id: str) -> None:
     queue at all."""
     from app.services import audio_retention
 
-    await dequeue(app, doc_id, keep_mode=True)
-    await app.state.db.execute(
-        "UPDATE documents SET prepared_at = ? WHERE id = ?",
-        (datetime.datetime.now(datetime.timezone.utc).isoformat(), doc_id),
-    )
-    await app.state.db.commit()
+    db: Database = app.state.db
+    # Dequeue and the prepared_at stamp are one transaction: a failed
+    # stamp leaves the book queued, so it completes again next time.
+    async with db.transaction() as tx:
+        await dequeue_tx(tx, doc_id, keep_mode=True)
+        await tx.execute(
+            "UPDATE documents SET prepared_at = ? WHERE id = ?",
+            (datetime.datetime.now(datetime.timezone.utc).isoformat(), doc_id),
+        )
     # A re-download in a new voice (`revoice`) is done: drop the old one.
     await audio_retention.prune_other_voices(app, doc_id)
     await refresh_and_publish(app)
@@ -461,10 +452,21 @@ async def revoice(app: FastAPI, doc_id: str) -> None:
     back is instant, until the new voice is complete: `handle_doc_complete`
     then deletes it (`audio_retention.prune_other_voices`). If the new voice
     is already complete (switched back), that happens right away."""
-    db: aiosqlite.Connection = app.state.db
-    await db.execute("UPDATE documents SET prepared_at = NULL WHERE id = ?", (doc_id,))
-    await db.commit()
-    await enqueue(app, doc_id)
+    db: Database = app.state.db
+    async with db.transaction() as tx:
+        added = await revoice_tx(tx, doc_id)
+    await after_revoice(app, doc_id, added)
+
+
+async def revoice_tx(tx: Transaction, doc_id: str) -> bool:
+    """`revoice`'s writes; call `after_revoice` once they are committed."""
+    await tx.execute("UPDATE documents SET prepared_at = NULL WHERE id = ?", (doc_id,))
+    return await enqueue_tx(tx, doc_id)
+
+
+async def after_revoice(app: FastAPI, doc_id: str, added: bool) -> None:
+    if added:
+        app.state.scheduler.retarget(doc_id)
     if not await app.state.scheduler.complete_if_finished(doc_id):
         await refresh_and_publish(app)
     app.state.scheduler.wake_all_engines()
@@ -475,17 +477,17 @@ async def retry_failed(app: FastAPI, doc_id: str) -> int:
     `pending` with zero attempts so the scheduler picks them up again, then
     wakes it. Returns how many chunks were reset. The "Retry" button on the
     Queue page."""
-    db: aiosqlite.Connection = app.state.db
-    rows = await db.execute_fetchall(
-        "SELECT chunk_id FROM chunk_audio WHERE doc_id = ? AND status = 'failed'", (doc_id,)
-    )
-    chunk_ids = [r["chunk_id"] for r in rows]
-    await db.execute(
-        "UPDATE chunk_audio SET status = 'pending', attempts = 0, error = NULL "
-        "WHERE doc_id = ? AND status = 'failed'",
-        (doc_id,),
-    )
-    await db.commit()
+    db: Database = app.state.db
+    async with db.transaction() as tx:
+        cur = await tx.execute(
+            "SELECT chunk_id FROM chunk_audio WHERE doc_id = ? AND status = 'failed'", (doc_id,)
+        )
+        chunk_ids = [row["chunk_id"] for row in await cur.fetchall()]
+        await tx.execute(
+            "UPDATE chunk_audio SET status = 'pending', attempts = 0, error = NULL "
+            "WHERE doc_id = ? AND status = 'failed'",
+            (doc_id,),
+        )
     for chunk_id in chunk_ids:
         app.state.scheduler.forget_chunk(doc_id, chunk_id)
     if chunk_ids:

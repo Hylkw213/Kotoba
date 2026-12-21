@@ -300,6 +300,7 @@ function attachExternalLinkHandling(win) {
 
 // `onLoad` runs once splash.html has loaded: start() on launch, or an
 // error report after a crash (handleCrash).
+/** @param {{ onLoad?: () => unknown, bounds?: Partial<Electron.Rectangle> }} [options] */
 function createSplashWindow({ onLoad = start, bounds = { width: 1280, height: 860 } } = {}) {
   splashWin = new BrowserWindow({
     ...bounds,
@@ -562,7 +563,9 @@ async function start() {
     // each process prints, so everything holding them (the scheme handler,
     // the phone service, the scaler) sees the real port (ADR 0037). Only
     // dev mode's uvicorn --reload needs a fixed api port up front.
+    /** @type {string | { host: string, port: number }} */
     let apiEp = paths.apiSock;
+    /** @type {string | { host: string, port: number }} */
     let engineEp = paths.engineSock;
     if (WIN) {
       apiEp = { host: endpointMod.LOOPBACK, port: DEV_SERVER ? await endpointMod.freePort() : 0 };
@@ -1123,7 +1126,7 @@ if (!app.requestSingleInstanceLock({ files: launchFiles })) {
   app.quit();
 } else {
   openFiles.add(launchFiles);
-  app.on("second-instance", (_event, _argv, _cwd, data) => {
+  app.on("second-instance", (_event, _argv, _cwd, /** @type {any} */ data) => {
     const files = data && Array.isArray(data.files) ? data.files.filter((f) => typeof f === "string") : [];
     openFiles.add(files);
     const win = currentWindow();
