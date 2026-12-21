@@ -305,6 +305,18 @@ Future<void> _until(WidgetTester t, String what, bool Function() ok) async {
   fail('never: $what');
 }
 
+/// Lets the sheet close and the player catch up. Not pumpAndSettle: while a
+/// new voice gets going the play button shows a spinner, and its loading
+/// runs in real time, which pumpAndSettle never lets pass.
+Future<void> _settle(WidgetTester t) async {
+  for (var i = 0; i < 20; i++) {
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await t.pump(const Duration(milliseconds: 50));
+  }
+}
+
 Future<void> _open(WidgetTester t, _Rig r) async {
   t.view.physicalSize = const Size(1080, 2400);
   t.view.devicePixelRatio = 2.8125;
@@ -480,7 +492,7 @@ void main() {
     // One of Android's voices starts at once.
     await t.tap(find.byKey(const Key('phone-voice-en-b')));
     await _until(t, 'phone voice', () => r.c.phoneVoice.inUse);
-    await t.pumpAndSettle();
+    await _settle(t);
     expect(find.text('Phone voice'), findsOneWidget);
     expect(r.host.phoneVoices!.choiceFor('d1'), isTrue);
 
@@ -488,7 +500,7 @@ void main() {
     await _sheet(t);
     await t.tap(find.byKey(const Key('voice-saved-kokoro/af_heart')));
     await _until(t, 'saved voice', () => !r.c.phoneVoice.inUse);
-    await t.pumpAndSettle();
+    await _settle(t);
     expect(find.text('Heart'), findsOneWidget);
     expect(r.choices.requestFor('d1'), isNull); // changed their mind
     await t.runAsync(r.host.close);
