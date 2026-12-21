@@ -7,6 +7,8 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
 from app import config
 from app.services import doc_language
 from tests.dbwrite import write
@@ -586,6 +588,25 @@ async def test_a_downloaded_book_is_queued_again_for_the_changed_parts(client, m
     monkeypatch.setattr(generation, "revoice", revoice)
     await client.patch("/api/docs/d1/details", json={"language": "nl"})
     assert asked == ["d1"]
+
+
+@pytest.mark.parametrize("audio_mode", ["stream", "full"])
+async def test_the_scheduler_forgets_the_old_text_when_the_language_changes(client, monkeypatch, audio_mode):
+    """#226: it went on making parts from the chunks it read before."""
+    from app.services import generation
+
+    await _chosen_language_doc(client, monkeypatch, audio_mode=audio_mode)
+    told = []
+    monkeypatch.setattr(client.app.state.scheduler, "text_changed", told.append)
+
+    async def revoice(app, doc_id):
+        pass
+
+    monkeypatch.setattr(generation, "revoice", revoice)
+    await client.patch("/api/docs/d1/details", json={"language": "nl"})
+    assert told == ["d1"]
+    await client.patch("/api/docs/d1/details", json={"title": "Other"})  # no new language: nothing to forget
+    assert told == ["d1"]
 
 
 async def test_the_chosen_language_reaches_a_re_extraction_and_survives_it(client, monkeypatch):

@@ -661,10 +661,11 @@ async def update_document_details(doc_id: str, update: DocumentDetailsUpdate, re
     await book_details.apply_details(db, doc_id, fields)
     if new_language != row["language_override"]:
         changed = await doc_language.set_override(db, get_docs_dir() / doc_id, doc_id, new_language)
+        if changed:
+            # Not from the chunks it read before (#226).
+            request.app.state.scheduler.text_changed(doc_id)
         if changed and row["audio_mode"] == "full":
             await generation.revoice(request.app, doc_id)  # a downloaded book: make the changed parts again
-        elif changed:
-            request.app.state.scheduler.retarget(doc_id)
     row = await fetch_doc_row(db, doc_id)
     return row_to_document(row, await starts_at_body(db))
 
