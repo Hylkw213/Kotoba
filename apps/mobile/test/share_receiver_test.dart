@@ -215,10 +215,22 @@ void main() {
       expect(said.single, contains('“photo.jpg”'));
     });
 
+    test('the note of a file\'s type goes with the file', () async {
+      final meta = File('${tmp.path}/1.mime')..writeAsStringSync('x/y');
+      await open([
+        {...file('a.pdf', pdf), 'meta': meta.path},
+      ]);
+      expect(meta.existsSync(), isFalse);
+      expect(tmp.listSync(), isEmpty);
+    });
+
     test('a very long name is cut short in the message (#189)', () async {
       // On disk under a short name: the long one only comes from Android.
       await open([
-        {...file('long.jpg', [1]), 'name': '${'x' * 30000}.jpg'},
+        {
+          ...file('long.jpg', [1]),
+          'name': '${'x' * 30000}.jpg',
+        },
       ]);
       expect(said.single, contains('“${'x' * 59}…”'));
       expect(said.single.length, lessThan(200));

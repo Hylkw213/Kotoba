@@ -302,15 +302,19 @@ class MainActivity : AudioServiceActivity() {
         for (f in files) {
             val m = COMPLETE.matchEntire(f.name)
             if (m == null) {
-                // Left by a copy that was cut off, or a file Dart has added.
+                // "<id>.part" is a copy, cut off unless it is still being made;
+                // "<id>.mime" without its file or copy is one Dart has added.
                 val id = f.name.substringBefore('.')
-                val owner = files.any { it.name.startsWith("$id-") }
-                if (!owner && f.lastModified() < dayAgo) f.delete()
+                if (files.any { it.name.startsWith("$id-") }) continue
+                val copying = files.any { it.name == "$id.part" }
+                if (f.name.endsWith(".part") && f.lastModified() >= dayAgo) continue
+                if (f.name.endsWith(".mime") && copying) continue
+                f.delete()
                 continue
             }
             if (!handedOver.add(f.absolutePath)) continue
-            val mime = File(f.parentFile, "${m.groupValues[1]}.mime").takeIf { it.exists() }?.readText()
-            out.add(mapOf("path" to f.absolutePath, "name" to m.groupValues[2], "mime" to mime))
+            val meta = File(f.parentFile, "${m.groupValues[1]}.mime")
+            out.add(received(f, m.groupValues[2], meta.takeIf { it.exists() }?.readText(), meta))
         }
         return out
     }
@@ -359,8 +363,13 @@ class MainActivity : AudioServiceActivity() {
             File(dir, "$id.mime").delete()
             throw e
         }
-        return mapOf("path" to dest.absolutePath, "name" to fname, "mime" to type)
+        return received(dest, fname, type, File(dir, "$id.mime"))
     }
+
+    // What Dart gets for a received file. It deletes "path" and "meta" (the
+    // type, if any) once the book is added.
+    private fun received(file: File, name: String, mime: String?, meta: File) =
+        mapOf("path" to file.absolutePath, "name" to name, "mime" to mime, "meta" to meta.absolutePath)
 
     companion object {
         private const val MAX_SHARE_BYTES = 1L shl 30 // 1 GiB
