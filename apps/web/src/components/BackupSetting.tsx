@@ -271,6 +271,9 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
               <strong>This replaces {estimate?.books ? `the ${books(estimate.books)} and all settings` : "everything"} Kotoba has now.</strong>{" "}
               On a new computer, pair your phone again afterwards. Kotoba restarts to finish.
             </p>
+            <p className="settings-desc">
+              Then it reads every book again, which keeps the computer busy for a while: roughly half a minute per book.
+            </p>
             <div className="settings-backup-actions">
               <button type="button" className="settings-voice-button" disabled={busy} onClick={() => void restore()}>
                 Replace my library
