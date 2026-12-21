@@ -22,6 +22,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from app.config import get_docs_dir
 from app.services import documents as documents_service
 from app.services import library_scan, library_sync
 from tests.dbwrite import write
@@ -339,6 +340,22 @@ async def test_sync_library_imports_every_book_including_nested(
     assert len(docs) == 3
     assert {d["library_book_id"] for d in docs} == LIBRARY_BOOK_IDS
     assert {d["filename"] for d in docs} == {"Foundation.epub", "Second Foundation.epub", "Report.PDF"}
+
+
+async def test_sync_library_reads_a_book_by_its_content(
+    client, monkeypatch, library_root, tmp_path, fake_extraction
+):
+    """#204: an EPUB named `.pdf` in the library folder is read as an EPUB."""
+    (library_root / "Nonfiction" / "Report.PDF").write_bytes(_build_epub_bytes())
+    await _configure_library(client, monkeypatch, library_root, tmp_path)
+
+    r = await client.post("/api/library/sync")
+    assert r.status_code == 200, r.text
+    docs = await _wait_until_all_ready(client)
+    report = next(d for d in docs if d["library_book_id"].endswith("Report.PDF"))
+    assert report["filename"] == "Report.epub"
+    assert report["format"] == "epub"
+    assert [p.name for p in (get_docs_dir() / report["id"]).glob("source.*")] == ["source.epub"]
 
 
 async def test_sync_library_idempotent(client, monkeypatch, library_root, tmp_path, fake_extraction):

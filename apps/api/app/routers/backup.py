@@ -57,6 +57,8 @@ class BackupContents(BaseModel):
     books: int
     voices: int
     audio: bool
+    # Its finished books come back ready; without it every book is read again.
+    with_text: bool
     library_files: int
     had_library_folder: bool
     # Where the library folder would go here, and whether that exists.
@@ -197,6 +199,7 @@ async def inspect_backup(body: BackupFile) -> BackupContents:
         books=info.books,
         voices=info.voices,
         audio=info.audio,
+        with_text=info.with_text,
         library_files=len(info.library_files),
         had_library_folder=info.library_folder is not None,
         library_folder=folder,

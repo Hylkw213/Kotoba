@@ -740,8 +740,10 @@ async def test_startup_requeues_interrupted_extractions(client, data_dir):
 async def test_upload_sniffs_magic_bytes_415(client):
     r = await client.post("/api/docs", files={"file": ("a.pdf", b"GIF89a not a pdf", "application/pdf")})
     assert r.status_code == 415
+    # Named as one format, starting as another: read as what it is (#204).
     r = await client.post("/api/docs", files={"file": ("a.epub", b"%PDF-1.4 hi", "application/epub+zip")})
-    assert r.status_code == 415
+    assert r.status_code == 201
+    assert r.json()["format"] == "pdf"
 
 
 async def test_upload_size_cap_413_and_partial_removed(client, monkeypatch):

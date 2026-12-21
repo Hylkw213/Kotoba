@@ -28,6 +28,7 @@ import bisect
 import hashlib
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from .normalize import normalize
 from .types import Block, Chunk, PipelineOptions
@@ -57,6 +58,7 @@ class Piece:
     text: str
 
 
+@lru_cache(maxsize=4096)  # packing measures the same sentences again
 def _norm_len(text: str) -> int:
     """Length of `text` after TTS normalization.
 

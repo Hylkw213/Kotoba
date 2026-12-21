@@ -12,6 +12,7 @@ import sqlite3
 import threading
 import wave
 import zipfile
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -221,9 +222,14 @@ async def test_older_schema_is_migrated_and_newer_refused(old, new, tmp_path):
         backup.inspect(newer)
 
 
-def rewrite(source: Path, dest: Path, *, manifest: dict | None = None, add: dict[str, bytes] | None = None, sql: str | None = None) -> Path:
+def rewrite(
+    source: Path, dest: Path, *, manifest: dict | None = None, add: dict[str, bytes] | None = None,
+    sql: str | None = None, drop: Callable[[str], bool] = lambda name: False,
+) -> Path:
     with zipfile.ZipFile(source) as a, zipfile.ZipFile(dest, "w") as b:
         for name in a.namelist():
+            if drop(name):
+                continue
             content = a.read(name)
             if name == "manifest.json" and manifest:
                 content = json.dumps({**json.loads(content), **manifest}).encode()
@@ -465,6 +471,7 @@ async def test_api_round_trip(old, tmp_path, monkeypatch):
         await wait(c, "done")
         contents = (await c.post("/api/backup/inspect", json={"path": target})).json()
         assert contents["library_folder"] == str(home / "Books") and contents["library_folder_exists"]
+        assert contents["with_text"]
         assert (await c.post("/api/backup/inspect", json={"path": str(tmp_path / "no.zip")})).status_code == 400
 
         # Lost after the backup...
@@ -516,31 +523,81 @@ def book_text(*sentences: str) -> str:
     ]})
 
 
-async def test_without_audio_only_the_books_and_the_database_go_in(old, new, tmp_path):
+async def test_without_audio_a_finished_book_comes_back_ready(old, new, tmp_path):
+    """#207: its text goes in, so it isn't read again, and its place is the
+    exact sentence. A book still being imported brings only its file and the
+    sentence its position is at, and is read again."""
     await make_library(*old)
-    doc = old[0] / "docs" / "doc-a"
-    (doc / "extract.log").write_text("log")
-    (doc / "text.json").write_text(book_text("One.", "Two.", "Three."))
+    for doc in ("doc-a", "doc-b"):
+        d = old[0] / "docs" / doc
+        (d / "extract.log").write_text("log")
+        (d / "text.json").write_text(book_text("One.", "Two.", "Three."))
     with closing(sqlite3.connect(old[0] / "app.sqlite")) as db:
         db.execute("UPDATE documents SET position_sentence_id = 'b1:s0'")
+        db.execute("UPDATE documents SET status = 'extracting' WHERE id = 'doc-b'")
         db.commit()
     target = tmp_path / "b.zip"
     make_backup(old[0], target, old[1], audio=False, library=False)
     assert sorted(zipfile.ZipFile(target).namelist()) == [
-        "app.sqlite", "docs/doc-a/position.json", "docs/doc-a/source.epub", "docs/doc-b/source.epub", "manifest.json"]
+        "app.sqlite",
+        "docs/doc-a/chunks.json", "docs/doc-a/cover.png", "docs/doc-a/images/i1.png", "docs/doc-a/source.epub",
+        "docs/doc-a/text.json",
+        "docs/doc-b/position.json", "docs/doc-b/source.epub",
+        "manifest.json",
+    ]
 
     await prepare(target, *new)
     backup.apply_pending_restore(new[0])
-    # Read again at the next start, with the position still known.
-    assert rows(new[0], "SELECT status, position_sentence_id FROM documents") == [("uploaded", "b1:s0")] * 2
-    # Backing up before that has happened keeps the anchor.
+    assert rows(new[0], "SELECT id, status, position_sentence_id FROM documents ORDER BY id") == [
+        ("doc-a", "ready", "b1:s0"), ("doc-b", "extracting", "b1:s0")]  # doc-b: read again at the start
+    assert (new[0] / "docs" / "doc-a" / "text.json").read_text() == book_text("One.", "Two.", "Three.")
+    # Backing up before doc-b has been read again keeps its anchor.
     again = tmp_path / "again.zip"
     make_backup(new[0], again, new[1], audio=False, library=False)
-    name = "docs/doc-a/position.json"
+    name = "docs/doc-b/position.json"
     assert zipfile.ZipFile(again).read(name) == zipfile.ZipFile(target).read(name)
 
 
-async def test_only_books_with_audio_bring_their_text(old, tmp_path):
+async def test_a_backup_made_before_books_brought_their_text_restores(old, new, tmp_path):
+    """Until #207 a book without audio came without its text: it is read
+    again, and finds its place by `position.json`."""
+    await make_library(*old)
+    (old[0] / "docs" / "doc-a" / "text.json").write_text(book_text("One.", "Two.", "Three."))
+    with closing(sqlite3.connect(old[0] / "app.sqlite")) as db:
+        db.execute("UPDATE documents SET position_sentence_id = 'b1:s0'")
+        db.commit()
+    from app.services import bookmarks
+
+    anchor = bookmarks.make_anchor(old[0] / "docs" / "doc-a", "b1:s0")
+    current = tmp_path / "b.zip"
+    make_backup(old[0], current, old[1], audio=False, library=False)
+    assert backup.inspect(current).with_text
+    older = rewrite(
+        current, tmp_path / "older.zip", manifest={"text": None}, add={"docs/doc-a/position.json": anchor},
+        drop=lambda n: n.startswith("docs/") and not n.endswith("/source.epub"),
+    )
+    assert not backup.inspect(older).with_text
+    await prepare(older, *new)
+    backup.apply_pending_restore(new[0])
+    assert rows(new[0], "SELECT status, position_sentence_id FROM documents") == [("uploaded", "b1:s0")] * 2
+    assert (new[0] / "docs" / "doc-a" / "position.json").read_bytes() == anchor
+
+
+async def test_the_estimate_counts_the_text_of_finished_books(old):
+    """#207: in the base size, not in the audio's."""
+    await make_library(*old)
+    d = old[0] / "docs" / "doc-a"
+    text = sum((d / n).stat().st_size for n in ("text.json", "chunks.json", "cover.png", "images/i1.png"))
+    before = backup.estimate(old[0], str(old[1]))
+    with closing(sqlite3.connect(old[0] / "app.sqlite")) as db:
+        db.execute("UPDATE documents SET status = 'extracting' WHERE id = 'doc-a'")
+        db.commit()
+    after = backup.estimate(old[0], str(old[1]))
+    assert before["base_bytes"] - after["base_bytes"] == text
+    assert after["audio_bytes"] - before["audio_bytes"] == text  # comes along with its audio
+
+
+async def test_only_finished_books_bring_their_text(old, tmp_path):
     await make_library(*old)
     for sub in ("audio", "exports"):
         shutil.rmtree(old[0] / "docs" / "doc-b" / sub)
@@ -549,8 +606,15 @@ async def test_only_books_with_audio_bring_their_text(old, tmp_path):
     make_backup(old[0], target, old[1], library=False)
     names = zipfile.ZipFile(target).namelist()
     assert "docs/doc-a/text.json" in names and "docs/doc-a/images/i1.png" in names
+    assert "docs/doc-b/text.json" in names and "docs/doc-b/cover.png" in names
     assert not any(n.endswith("extract.log") for n in names)
-    assert [n for n in names if n.startswith("docs/doc-b/")] == ["docs/doc-b/source.epub"]
+    for status in ("extracting", "uploaded", "failed"):
+        with closing(sqlite3.connect(old[0] / "app.sqlite")) as db:
+            db.execute("UPDATE documents SET status = ? WHERE id = 'doc-b'", (status,))
+            db.commit()
+        make_backup(old[0], target, old[1], library=False)
+        names = zipfile.ZipFile(target).namelist()
+        assert [n for n in names if n.startswith("docs/doc-b/")] == ["docs/doc-b/source.epub"], status
 
 
 async def test_a_book_without_its_file_keeps_its_text(old, tmp_path):
@@ -573,8 +637,10 @@ def test_the_position_is_found_in_renumbered_text(tmp_path):
     assert bookmarks.relocate_by_anchor(tmp_path, sentences, "b3:s0") is None
 
 
-async def test_a_restored_book_is_read_again_and_keeps_its_place(tmp_path, monkeypatch):
-    """A real book through backup, restore and the startup repair."""
+async def test_a_restored_book_is_ready_or_read_again_and_keeps_its_place(tmp_path, monkeypatch):
+    """A real book through backup and restore: from a backup with its text it
+    is ready at once, with its exact place (#207); from an older one without
+    it, the startup repair reads it again and finds the place."""
     from app.main import app
     from app.services import bookmarks
     from tests.conftest import OUTLINE_PDF
@@ -618,8 +684,21 @@ async def test_a_restored_book_is_read_again_and_keeps_its_place(tmp_path, monke
 
     target = tmp_path / "b.zip"
     make_backup(tmp_path / "a", target, home, audio=False, library=False)
+    assert f"docs/{doc_id}/text.json" in zipfile.ZipFile(target).namelist()
+
+    (tmp_path / "c").mkdir()
+    await prepare(target, tmp_path / "c", home)
+    backup.apply_pending_restore(tmp_path / "c")
+    assert rows(tmp_path / "c", "SELECT status, position_sentence_id FROM documents") == [("ready", "b9999:s0")]
+    assert (tmp_path / "c" / "docs" / doc_id / "text.json").read_text() == (doc_dir / "text.json").read_text()
+
+    older = rewrite(
+        target, tmp_path / "older.zip",
+        add={f"docs/{doc_id}/{bookmarks.ANCHOR_FILE}": bookmarks.make_anchor(doc_dir, "b9999:s0")},
+        drop=lambda n: n.startswith("docs/") and "/source." not in n,
+    )
     (tmp_path / "b").mkdir()
-    await prepare(target, tmp_path / "b", home)
+    await prepare(older, tmp_path / "b", home)
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "b"))
     async with app.router.lifespan_context(app), connect() as c:
         doc = await ready(c, doc_id)

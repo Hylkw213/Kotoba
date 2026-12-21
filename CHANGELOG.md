@@ -5,6 +5,16 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **A book with the wrong file extension is read anyway**: an EPUB named
+  `.pdf` (or any of PDF, EPUB, MOBI and Word under another one) is read as
+  what it is, from an upload or the library folder. A PDF that still can't be
+  read says so in words instead of "PDFium: Data format error". (#204)
+- **A restored library is ready at once**: backups now keep the text of every
+  finished book, so after a restore the books open where you left them instead
+  of being read again, which took about half an hour of a busy computer for 60
+  books. A backup made with an older Kotoba still restores; its books are read
+  again, and the restore dialog says so. Books are also read in about a tenth
+  faster. (#207)
 - **A voice that part of a book uses can't be deleted**: a blend or other voice
   of your own given to a stretch of a book (“Give these parts another
   voice”) could be deleted, and the book then showed a raw error. Deleting
