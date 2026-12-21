@@ -540,6 +540,7 @@ class PlayerController extends ChangeNotifier {
   // ---- transport ------------------------------------------------------
 
   Future<void> play() async {
+    if (_closed) return;
     final first = beforeFirstPlay;
     if (first != null && !_firstPlayDone) {
       _firstPlayDone = true;
@@ -551,6 +552,7 @@ class PlayerController extends ChangeNotifier {
     } else {
       await _applyAutoRewind();
     }
+    if (_closed) return;
     await backend.play();
   }
 
@@ -592,11 +594,15 @@ class PlayerController extends ChangeNotifier {
     return start == null ? ms : math.min(start, ms);
   }
 
-  Future<void> pause() => backend.pause();
+  Future<void> pause() async {
+    if (!_closed) await backend.pause();
+  }
 
   Future<void> togglePlay() => playing ? pause() : play();
 
   Future<void> seekTo(int ms) async {
+    // The player screen can still take a tap while the player shuts down.
+    if (_closed) return;
     final max = durationMs > 0 ? durationMs : ms;
     positionMs = ms.clamp(0, max);
     _resetSavable();
@@ -628,6 +634,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> setSpeed(double v) async {
+    if (_closed) return;
     speed = v;
     await backend.setSpeed(v);
     await store.saveSpeed(download.exportId, v);

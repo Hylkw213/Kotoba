@@ -253,6 +253,7 @@ class JustAudioStreamBackend
 
   @override
   Future<void> play() async {
+    if (_disposed) return;
     _want = true;
     _playing.add(true);
     _ensurePump();
@@ -262,6 +263,7 @@ class JustAudioStreamBackend
 
   @override
   Future<void> pause() async {
+    if (_disposed) return;
     _want = false;
     _playing.add(false);
     if (_first >= 0) await _p.pause();
@@ -270,6 +272,9 @@ class JustAudioStreamBackend
 
   @override
   Future<void> seek(Duration position) async {
+    // A tap on a player screen that is closing still lands here: after
+    // dispose the streams are closed, so there is nothing to do (#187).
+    if (_disposed) return;
     final at = _tl.locate(position.inMilliseconds);
     _ensurePump();
     final ms = _tl.startMs(at.index) + at.offsetMs;
@@ -306,12 +311,18 @@ class JustAudioStreamBackend
   }
 
   @override
-  Future<void> setSpeed(double speed) => _p.setSpeed(speed);
+  Future<void> setSpeed(double speed) async {
+    if (!_disposed) await _p.setSpeed(speed);
+  }
+
   @override
-  Future<void> setVolume(double volume) => _p.setVolume(volume);
+  Future<void> setVolume(double volume) async {
+    if (!_disposed) await _p.setVolume(volume);
+  }
 
   @override
   Future<void> dispose() async {
+    if (_disposed) return;
     _disposed = true;
     _durTimer?.cancel();
     _skipNotice?.cancel();
@@ -388,7 +399,7 @@ class JustAudioStreamBackend
   @override
   Future<void> useVoice({required bool phone}) async {
     final pv = _pv;
-    if (pv == null) return;
+    if (pv == null || _disposed) return;
     _gen++;
     _switching = true;
     _problem = null;

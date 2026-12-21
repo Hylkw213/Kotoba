@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kotoba_companion/logic/prepare_estimate.dart';
 import 'package:kotoba_companion/phone_speaker.dart';
 import 'package:kotoba_companion/player/logic/stream_plan.dart';
 import 'package:kotoba_companion/player/logic/wav.dart';
@@ -424,6 +425,28 @@ void main() {
   });
 
   group('trouble', () {
+    test('taps after the player was shut down do nothing (#187)', () async {
+      final r = await Rig.open(Prepared({}), FakeSpeaker());
+      await until(() => r.tags.isNotEmpty);
+      // The backend is gone, the screen is not: its taps still come in.
+      await r.backend.dispose();
+      await r.backend.seek(const Duration(seconds: 3));
+      await r.backend.play();
+      await r.backend.pause();
+      await r.backend.setSpeed(1.5);
+      await r.backend.setVolume(0.5);
+      await r.backend.useVoice(phone: true);
+      await r.backend.dispose();
+      // And through the controller, once it is closed.
+      await r.c.close();
+      await r.c.seekTo(2000);
+      await r.c.rewind();
+      await r.c.play();
+      await r.c.pause();
+      await r.c.setSpeed(1.2);
+      await settle();
+    });
+
     test(
       'an engine that fails halfway is restarted, the part is whole',
       () async {
@@ -592,6 +615,68 @@ void main() {
       expect(v.voiceFor('nl')!.id, 'nl');
       expect(v.voiceFor('de'), isNull);
       expect(v.nameOf(otherEnglishVoice), 'English (United States), voice 2');
+    });
+
+    test(
+      'a tag that names no language is read by the chosen voice (#188)',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final v = PhoneVoices(
+          prefs: prefs,
+          speaker: FakeSpeaker(
+            found: const AndroidVoices(
+              hasEngine: true,
+              voices: [
+                englishVoice,
+                otherEnglishVoice,
+                AndroidVoice(id: 'fil', language: 'fil-PH', label: 'Filipino'),
+              ],
+            ),
+          ),
+        );
+        await v.load();
+        await v.setVoice(null, 'en-b');
+        for (final tag in ['und', 'mul', 'zxx', 'xx', 'qaa', 'English', '']) {
+          expect(v.problemFor(tag), isNull, reason: tag);
+          expect(v.voiceFor(tag)!.id, 'en-b', reason: tag);
+          expect(v.voicesFor(tag), hasLength(3), reason: tag);
+        }
+        // Real languages still need their own voice.
+        expect(v.problemFor('ar'), PhoneVoiceProblem.noVoice);
+        expect(v.problemFor('ara'), PhoneVoiceProblem.noVoice);
+        // Three-letter codes are languages too; and one a voice has counts.
+        expect(v.voiceFor('eng')!.language, startsWith('en'));
+        expect(v.voiceFor('fil')!.id, 'fil');
+        expect(
+          PhoneVoiceProblem.noVoice.message('und'),
+          'This phone has no offline voice.',
+        );
+        expect(
+          PhoneVoiceProblem.noVoice.message('ara'),
+          'This phone has no offline voice for Arabic.',
+        );
+      },
+    );
+
+    test('spokenLanguage', () {
+      expect(spokenLanguage('en-GB'), 'en-GB');
+      expect(spokenLanguage('eng_US'), 'en-US');
+      expect(spokenLanguage('NL'), 'nl');
+      expect(spokenLanguage('iw'), 'iw');
+      for (final t in [
+        null,
+        '',
+        'und',
+        'mul',
+        'zxx',
+        'mis',
+        'xx',
+        'q',
+        'English',
+      ]) {
+        expect(spokenLanguage(t), isNull, reason: t);
+      }
     });
   });
 

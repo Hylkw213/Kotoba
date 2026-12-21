@@ -61,6 +61,66 @@ String? primaryLanguage(String? tag) {
   return _aliases[p] ?? p;
 }
 
+/// ISO 639-1: every two-letter code that names a language.
+const _iso639_1 = {
+  'aa', 'ab', 'ae', 'af', 'ak', 'am', 'an', 'ar', 'as', 'av', 'ay', 'az', //
+  'ba', 'be', 'bg', 'bh', 'bi', 'bm', 'bn', 'bo', 'br', 'bs', 'ca', 'ce',
+  'ch', 'co', 'cr', 'cs', 'cu', 'cv', 'cy', 'da', 'de', 'dv', 'dz', 'ee',
+  'el', 'en', 'eo', 'es', 'et', 'eu', 'fa', 'ff', 'fi', 'fj', 'fo', 'fr',
+  'fy', 'ga', 'gd', 'gl', 'gn', 'gu', 'gv', 'ha', 'he', 'hi', 'ho', 'hr',
+  'ht', 'hu', 'hy', 'hz', 'ia', 'id', 'ie', 'ig', 'ii', 'ik', 'io', 'is',
+  'it', 'iu', 'ja', 'jv', 'ka', 'kg', 'ki', 'kj', 'kk', 'kl', 'km', 'kn',
+  'ko', 'kr', 'ks', 'ku', 'kv', 'kw', 'ky', 'la', 'lb', 'lg', 'li', 'ln',
+  'lo', 'lt', 'lu', 'lv', 'mg', 'mh', 'mi', 'mk', 'ml', 'mn', 'mr', 'ms',
+  'mt', 'my', 'na', 'nb', 'nd', 'ne', 'ng', 'nl', 'nn', 'no', 'nr', 'nv',
+  'ny', 'oc', 'oj', 'om', 'or', 'os', 'pa', 'pi', 'pl', 'ps', 'pt', 'qu',
+  'rm', 'rn', 'ro', 'ru', 'rw', 'sa', 'sc', 'sd', 'se', 'sg', 'si', 'sk',
+  'sl', 'sm', 'sn', 'so', 'sq', 'sr', 'ss', 'st', 'su', 'sv', 'sw', 'ta',
+  'te', 'tg', 'th', 'ti', 'tk', 'tl', 'tn', 'to', 'tr', 'ts', 'tt', 'tw',
+  'ty', 'ug', 'uk', 'ur', 'uz', 've', 'vi', 'vo', 'wa', 'wo', 'xh', 'yi',
+  'yo', 'za', 'zh', 'zu',
+};
+
+/// Three-letter codes (ISO 639-2, both forms) of languages that have a
+/// two-letter one: EPUBs use both. The ones textpipe maps
+/// (`_LANG_3_TO_2`), and more.
+const _iso639_2 = {
+  'afr': 'af', 'alb': 'sq', 'amh': 'am', 'ara': 'ar', 'arm': 'hy', //
+  'aze': 'az', 'baq': 'eu', 'bel': 'be', 'ben': 'bn', 'bos': 'bs',
+  'bul': 'bg', 'bur': 'my', 'cat': 'ca', 'ces': 'cs', 'chi': 'zh',
+  'cym': 'cy', 'cze': 'cs', 'dan': 'da', 'deu': 'de', 'dut': 'nl',
+  'ell': 'el', 'eng': 'en', 'epo': 'eo', 'est': 'et', 'eus': 'eu',
+  'fas': 'fa', 'fin': 'fi', 'fra': 'fr', 'fre': 'fr', 'geo': 'ka',
+  'ger': 'de', 'gle': 'ga', 'glg': 'gl', 'gre': 'el', 'guj': 'gu',
+  'hau': 'ha', 'heb': 'he', 'hin': 'hi', 'hrv': 'hr', 'hun': 'hu',
+  'hye': 'hy', 'ibo': 'ig', 'ice': 'is', 'ind': 'id', 'isl': 'is',
+  'ita': 'it', 'jpn': 'ja', 'kan': 'kn', 'kat': 'ka', 'kaz': 'kk',
+  'khm': 'km', 'kor': 'ko', 'lao': 'lo', 'lat': 'la', 'lav': 'lv',
+  'lit': 'lt', 'ltz': 'lb', 'mac': 'mk', 'mal': 'ml', 'mar': 'mr',
+  'may': 'ms', 'mkd': 'mk', 'mlt': 'mt', 'mon': 'mn', 'msa': 'ms',
+  'mya': 'my', 'nep': 'ne', 'nld': 'nl', 'nno': 'nn', 'nob': 'nb',
+  'nor': 'no', 'pan': 'pa', 'per': 'fa', 'pol': 'pl', 'por': 'pt',
+  'ron': 'ro', 'rum': 'ro', 'rus': 'ru', 'sin': 'si', 'slk': 'sk',
+  'slo': 'sk', 'slv': 'sl', 'som': 'so', 'spa': 'es', 'sqi': 'sq',
+  'srp': 'sr', 'swa': 'sw', 'swe': 'sv', 'swh': 'sw', 'tam': 'ta',
+  'tat': 'tt', 'tel': 'te', 'tgl': 'tl', 'tha': 'th', 'tur': 'tr',
+  'ukr': 'uk', 'urd': 'ur', 'uzb': 'uz', 'vie': 'vi', 'wel': 'cy',
+  'xho': 'xh', 'yid': 'yi', 'yor': 'yo', 'zho': 'zh', 'zul': 'zu',
+};
+
+/// [tag] when it names a language, with a three-letter code made two
+/// ("eng-GB" -> "en-GB"); null for one that names none: "und", "mul",
+/// "zxx", a private or mistyped code, or a word. A book with such a tag is
+/// read as one of unknown language (#188).
+String? spokenLanguage(String? tag) {
+  if (tag == null) return null;
+  final parts = tag.trim().replaceAll('_', '-').split('-');
+  var p = parts.first.toLowerCase();
+  p = _iso639_2[p] ?? p;
+  if (!_iso639_1.contains(p) && !_aliases.containsKey(p)) return null;
+  return [p, ...parts.skip(1)].join('-');
+}
+
 /// Same language, by primary subtag alone: an English book read by a
 /// British voice is not a mismatch.
 bool sameLanguage(String? a, String? b) {
