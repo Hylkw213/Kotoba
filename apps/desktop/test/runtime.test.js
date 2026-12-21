@@ -188,6 +188,36 @@ test("runtime: gc removes other venvs and uv's cache, keeps the current venv and
   assert.deepEqual(fs.readdirSync(baseDir).sort(), [path.basename(rt.venvDir), "python"].sort());
 });
 
+test("runtime: gc keeps the last other flavor's ready runtime, so switching back downloads nothing (#201)", async () => {
+  const { lockDir, baseDir } = setup();
+  const cpu = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });
+  await cpu.install();
+  const models = createModelPackages({ baseDir, lockDir, uv: "uv", run: recordingRun(), python: cpu.python, log: () => {} });
+  fs.mkdirSync(models.dir, { recursive: true });
+  const rocm = createRuntime({ baseDir, flavor: "rocm", lockDir, uv: "uv", run: recordingRun() });
+  await rocm.install();
+  // An unfinished or out-of-date runtime of another flavor still goes.
+  fs.mkdirSync(path.join(baseDir, "venv-cuda-0123456789ab"), { recursive: true });
+  fs.mkdirSync(path.join(baseDir, "venv-cpu-0123456789ab"), { recursive: true });
+
+  assert.deepEqual(rocm.gc(), []);
+  assert.equal(cpu.isReady(), true);
+  assert.equal(fs.existsSync(models.dir), true);
+  assert.deepEqual(
+    fs.readdirSync(baseDir).filter((n) => n.startsWith("venv-")).sort(),
+    [path.basename(cpu.venvDir), path.basename(rocm.venvDir)].sort(),
+  );
+
+  // And back: the rocm one stays too.
+  assert.deepEqual(cpu.gc(), []);
+  assert.equal(rocm.isReady(), true);
+
+  // Not once its lock files change: then it would be rebuilt anyway.
+  fs.writeFileSync(path.join(lockDir, "requirements-rocm.txt"), "torch==2.15+rocm7.2\n");
+  cpu.gc();
+  assert.equal(fs.existsSync(rocm.venvDir), false);
+});
+
 test("runtime: gc never throws when a removal fails (Windows EPERM on a locked file)", async () => {
   const { lockDir, baseDir } = setup();
   const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });

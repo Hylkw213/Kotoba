@@ -128,7 +128,10 @@ function proxyToSocket(request, { socketPath, token, url, httpRequest = http.req
     req.on("response", (res) => {
       responded = true;
       const nullBody = request.method === "HEAD" || [101, 204, 205, 304].includes(res.statusCode);
-      if (nullBody) res.resume();
+      // A reset while it is drained must not become an unhandled "aborted"
+      // error in the main process (#206); with a body, Readable.toWeb
+      // below listens for errors.
+      if (nullBody) res.on("error", () => {}).resume();
       else {
         // Mid-body drop: make sure the web stream errors instead of stalling.
         const abortBody = () => {
@@ -183,7 +186,7 @@ function proxyToDevServer(request, { devServer, url, httpRequest = http.request 
     req.on("error", fail);
     req.on("response", (res) => {
       const nullBody = request.method === "HEAD" || [101, 204, 205, 304].includes(res.statusCode);
-      if (nullBody) res.resume();
+      if (nullBody) res.on("error", () => {}).resume(); // (#206, as above)
       resolve(
         new Response(nullBody ? null : /** @type {any} */ (Readable.toWeb(res)), {
           status: res.statusCode,

@@ -100,7 +100,8 @@ async function fakePhone({ fingerprint, pin = fingerprint, handshake = true } = 
     });
     t.once("secureConnect", () => {
       if (crypto.createHash("sha256").update(t.getPeerCertificate().raw).digest("hex") !== pin) return t.destroy(); // pin mismatch
-      idle.push(t);
+      // Pooled once the session ticket is read (#208; see phone-server.test.js).
+      t.once("session", () => setImmediate(() => idle.push(t)));
     });
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
