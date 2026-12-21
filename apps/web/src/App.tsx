@@ -55,6 +55,8 @@ import { phoneBridge } from "./lib/desktop";
 import { useOpenedFiles } from "./lib/useOpenedFiles";
 import { navigateToDoc, parseDocIdFromHash } from "./lib/navigate";
 import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
+import { useWindowDrop } from "./lib/useWindowDrop";
+import { addAndOpen } from "./store/uploads";
 import "./settings.css";
 import "./bookmarks.css";
 import "./generation.css";
@@ -287,6 +289,16 @@ export default function App() {
     // `GenerationPanel.tsx`) only starts once it's mounted.
     void refreshGeneration();
   }, [loadLibrary, loadEngines, refreshGeneration]);
+
+  // Books dropped anywhere but the Uploads drop area: read in there, where
+  // the progress and the summary show; a single one then opens (#219).
+  useWindowDrop((files) => {
+    setSettingsOpen(false);
+    setPhoneOpen(false);
+    closeDocumentView();
+    selectSidebarTab("documents");
+    void addAndOpen(files, navigateToDoc);
+  });
 
   // "Open with > Kotoba" in the file manager (desktop app).
   useOpenedFiles({
