@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from app.config import EngineConfig, get_docs_dir
+from app.config import EngineConfig
 from tests.fake_engine import FakeEngine, make_transport
 from tests.test_export import _insert_doc, _write_doc_files
 from tests.dbwrite import write

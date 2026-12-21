@@ -108,6 +108,8 @@ async def apply_details(
     async with db.transaction() as tx:
         cur = await tx.execute("SELECT * FROM documents WHERE id = ?", (doc_id,))
         row = await cur.fetchone()
+        if row is None:  # deleted meanwhile
+            return
         sets: dict[str, Any] = {}
         if "title" in fields:
             title = _text(fields["title"])

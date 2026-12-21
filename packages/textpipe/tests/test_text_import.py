@@ -12,7 +12,7 @@ from textpipe.metadata import read_metadata
 from textpipe.pipeline import run
 from textpipe.types import PipelineOptions
 
-from .docx_builder import W, note_ref, p, r, report, table, write_docx
+from .docx_builder import note_ref, p, r, report, write_docx
 
 
 def read(tmp_path, text: str | bytes, name: str = "book.txt", **options):

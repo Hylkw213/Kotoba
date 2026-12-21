@@ -185,7 +185,7 @@ def _retag(doc_dir: Path, override: str | None, detected: str | None) -> tuple[l
         by_chapter = {ch["id"]: ch.get("language") for ch in text.get("chapters") or []}
     changed: set[str] = set()
     for c in chunks:
-        old, new = c.get("language"), override or by_chapter.get(c.get("chapter_id")) or detected
+        old, new = c.get("language"), override or by_chapter.get(c["chapter_id"]) or detected
         c["language"] = new
         # Compared with today's normalizer on both sides: a chunk stored by an
         # older one must not lose its audio over an unrelated difference.
@@ -219,10 +219,13 @@ async def set_override(db: Database, doc_dir: Path, doc_id: str, override: str |
     longer matches its `text_hash`, so it is made again when needed."""
     cur = await db.execute("SELECT language FROM documents WHERE id = ?", (doc_id,))
     row = await cur.fetchone()
+    if row is None:  # deleted meanwhile
+        return False
+    detected = row["language"]
 
     def write() -> set[str]:
         try:
-            chunks, changed = _retag(doc_dir, override, row["language"])
+            chunks, changed = _retag(doc_dir, override, detected)
         except FileNotFoundError:  # not extracted yet: the extraction uses it
             return set()
         tmp = doc_dir / "chunks.json.lang-tmp"

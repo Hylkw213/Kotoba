@@ -59,7 +59,7 @@ function createVoiceModels({
   healthyTimeoutMs = HEALTHY_TIMEOUT_MS,
   restartBackoffMs = RESTART_BACKOFF_MS,
   intervalMs = 3000,
-  log = () => {},
+  log = /** @type {(message: string) => void} */ (() => {}),
 }) {
   const started = new Set(); // engine ids whose process we started
   const noStartUntil = new Map();

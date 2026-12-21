@@ -155,7 +155,7 @@ async def test_priority_background_flag_is_optional_and_ignored(client):
 
 
 async def test_audio_endpoints_404_for_missing_document(client):
-    r = await client.get(f"/api/docs/doc-does-not-exist/audio/chunk-00000.opus?e=kokoro&v=af_heart&s=1.0")
+    r = await client.get("/api/docs/doc-does-not-exist/audio/chunk-00000.opus?e=kokoro&v=af_heart&s=1.0")
     assert r.status_code == 404
 
 

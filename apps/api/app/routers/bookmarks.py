@@ -15,12 +15,13 @@ last-write-wins and may come from a skewed client clock.
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import aiosqlite
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.config import get_docs_dir
-from app.db import Database, Reads
+from app.db import Database, Reads, Transaction
 from app.models import Bookmark, BookmarkCreate, BookmarkUpdate
 from app.routers.documents import _fetch_doc_row
 from app.services import bookmarks as svc
@@ -115,6 +116,11 @@ async def list_bookmarks(doc_id: str, request: Request, updated_since: str | Non
     return await _list(db, doc_id, updated_since)
 
 
+async def _get_one(tx: Transaction, bookmark_id: str) -> aiosqlite.Row:
+    """A bookmark this transaction has just written."""
+    return await (await tx.execute("SELECT * FROM bookmarks WHERE id = ?", (bookmark_id,))).one()
+
+
 async def _get(db: Reads, bookmark_id: str) -> aiosqlite.Row | None:
     cur = await db.execute("SELECT * FROM bookmarks WHERE id = ?", (bookmark_id,))
     return await cur.fetchone()
@@ -141,7 +147,7 @@ async def create_bookmark(doc_id: str, body: BookmarkCreate, request: Request, r
             return _row(existing)
 
         lost = 0
-        if desc is not None:
+        if sentences and desc is not None:
             quote, ctx, chapter = desc
             end_id = _range_end(sentences, body.sentence_id, body.end_sentence_id)
         elif sentences:  # text is readable but the id isn't in it
@@ -181,7 +187,7 @@ async def create_bookmark(doc_id: str, body: BookmarkCreate, request: Request, r
                 if current is None or current["document_id"] != doc_id:
                     raise HTTPException(409, "bookmark id belongs to another book")
                 return _row(current)
-    bm = _row(await _get(db, bid))
+        bm = _row(await _get_one(tx, bid))
     await _changed(request, bm)
     return bm
 
@@ -196,7 +202,8 @@ async def update_bookmark(bookmark_id: str, body: BookmarkUpdate, request: Reque
         updated = _ts_or_now(body.updated_at, "updated_at", svc.now_iso())
         if updated <= row["updated_at"]:
             return _row(row)  # stale write: last write wins
-        sets, params = ["updated_at = ?", "synced_at = ?"], [updated, svc.now_iso()]
+        sets = ["updated_at = ?", "synced_at = ?"]
+        params: list[Any] = [updated, svc.now_iso()]
         fields = body.model_fields_set
         if "note" in fields:
             sets.append("note = ?")
@@ -207,7 +214,7 @@ async def update_bookmark(bookmark_id: str, body: BookmarkUpdate, request: Reque
         if row["deleted_at"] is not None:
             sets.append("deleted_at = NULL")  # an edit newer than the delete revives it
         await tx.execute(f"UPDATE bookmarks SET {', '.join(sets)} WHERE id = ?", (*params, bookmark_id))
-    bm = _row(await _get(db, bookmark_id))
+        bm = _row(await _get_one(tx, bookmark_id))
     await _changed(request, bm)
     return bm
 
@@ -224,5 +231,6 @@ async def delete_bookmark(bookmark_id: str, request: Request, deleted_at: str | 
             return Response(status_code=204)  # edited after the delete: keep it
         await tx.execute("UPDATE bookmarks SET deleted_at = ?, updated_at = ?, synced_at = ? WHERE id = ?",
             (now, now, svc.now_iso(), bookmark_id),)
-    await _changed(request, _row(await _get(db, bookmark_id)))
+        bm = _row(await _get_one(tx, bookmark_id))
+    await _changed(request, bm)
     return Response(status_code=204)

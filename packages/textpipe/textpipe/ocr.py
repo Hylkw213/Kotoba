@@ -104,7 +104,7 @@ def _ocr_one_page(args: tuple[str, int, int, str]) -> tuple[int, str]:
 
     pdf = pdfium.PdfDocument(pdf_path)
     try:
-        img = pdf[page_index].render(scale=dpi / 72.0, grayscale=True).to_pil()
+        img = pdf[page_index].render(scale=dpi / 72.0, grayscale=True).to_pil()  # pyright: ignore[reportArgumentType] -- takes a float; the type is guessed from its default
     finally:
         pdf.close()
     return page_index, tesseract.image_to_string(img, lang)

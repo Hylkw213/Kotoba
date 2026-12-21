@@ -49,7 +49,8 @@ def valid_engine_opt(request: Request, e: str | None = Query(None)) -> str | Non
 
 
 def valid_engine(request: Request, e: str = Query(...)) -> str:
-    return valid_engine_opt(request, e)  # type: ignore[return-value]
+    valid_engine_opt(request, e)
+    return e
 
 
 def valid_voice_opt(v: str | None = Query(None)) -> str | None:
@@ -59,7 +60,8 @@ def valid_voice_opt(v: str | None = Query(None)) -> str | None:
 
 
 def valid_voice(v: str = Query(...)) -> str:
-    return valid_voice_opt(v)  # type: ignore[return-value]
+    valid_voice_opt(v)
+    return v
 
 
 router = APIRouter(prefix="/api/docs/{doc_id}", tags=["audio"])

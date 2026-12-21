@@ -66,7 +66,7 @@ def downscale_if_needed(data: bytes, ext: str, max_dimension: int = MAX_DIMENSIO
             scale = max_dimension / max(width, height)
             new_size = (max(1, round(width * scale)), max(1, round(height * scale)))
             resized = im.convert("RGBA") if im.mode in ("P", "LA") else im.copy()
-            resized = resized.resize(new_size, Image.LANCZOS)
+            resized = resized.resize(new_size, Image.Resampling.LANCZOS)
             save_format = _PILLOW_FORMAT_BY_EXT.get(ext.lower()) or im.format or "PNG"
             if save_format == "JPEG" and resized.mode in ("RGBA", "P", "LA"):
                 resized = resized.convert("RGB")

@@ -12,15 +12,18 @@
   "scripts": {
     "start": "electron .",
     "dev": "electronmon .",
+    "types": "tsc -p .",
     "test": "node --test \"test/**/*.test.js\"",
     "dist": "electron-builder --linux",
     "pack": "electron-builder --linux --dir",
     "dist:win": "electron-builder --win"
   },
   "devDependencies": {
+    "@types/node": "26.6.12",
     "electron": "45.5.0",
     "electron-builder": "26.18.0",
-    "electronmon": "2.0.4"
+    "electronmon": "2.0.4",
+    "typescript": "7.1.2"
   },
   "electronmon": {
     "patterns": [

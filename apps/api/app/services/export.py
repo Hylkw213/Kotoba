@@ -1041,11 +1041,12 @@ async def _run_ffmpeg_encode(
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         start_new_session=True,  # survive the api group SIGTERM; see shutdown.py
     )
-    assert proc.stdout is not None and proc.stderr is not None
+    stdout, stderr = proc.stdout, proc.stderr
+    assert stdout is not None and stderr is not None
 
     async def _drain_progress() -> None:
         parser = _FfmpegProgressParser()
-        async for raw_line in proc.stdout:
+        async for raw_line in stdout:
             block = parser.feed_line(raw_line.decode(errors="replace"))
             if block is None or on_progress is None:
                 continue
@@ -1054,14 +1055,14 @@ async def _run_ffmpeg_encode(
                 await on_progress(out_s)
 
     try:
-        _, stderr = await asyncio.gather(_drain_progress(), proc.stderr.read())
+        _, err = await asyncio.gather(_drain_progress(), stderr.read())
         await proc.wait()
     finally:
         # on_progress raising, cancellation, anything: don't leave ffmpeg
         # blocked on a full stdout pipe, and always reap it.
         await _kill_and_reap(proc)
     if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')}")
+        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {err.decode(errors='replace')}")
 
 
 async def _ffprobe_duration(path: Path) -> float | None:

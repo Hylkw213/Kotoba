@@ -12,7 +12,6 @@ the live Kokoro container while building the M3 backend).
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import io
 import json

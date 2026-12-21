@@ -112,7 +112,7 @@ async def test_failed_status_returns_410_webm(client):
 
 
 async def test_webm_endpoint_404_for_missing_document(client):
-    r = await client.get(f"/api/docs/doc-does-not-exist/audio/chunk-00000.webm?e=kokoro&v=af_heart&s=1.0")
+    r = await client.get("/api/docs/doc-does-not-exist/audio/chunk-00000.webm?e=kokoro&v=af_heart&s=1.0")
     assert r.status_code == 404
 
 

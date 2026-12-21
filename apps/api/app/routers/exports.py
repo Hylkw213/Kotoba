@@ -270,7 +270,7 @@ def _row_to_list_item(row: Any) -> ExportListItem:
 
     return ExportListItem(
         job_id=row["id"],
-        status=status,  # type: ignore[arg-type]
+        status=status,  # pyright: ignore[reportArgumentType] -- from the database; pydantic checks it
         progress=row["progress"],
         message=row["message"],
         format=params.get("format"),

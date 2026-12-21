@@ -13,9 +13,9 @@ from typing import Callable
 
 import numpy as np
 
-from common.schemas import BlendComponent, InfoResponse, Pace, Voice, WordTiming
+from common.schemas import BlendComponent, InfoResponse, Pace, ProgressStage, Voice, WordTiming
 
-ProgressCallback = Callable[[str, float], None]
+ProgressCallback = Callable[[ProgressStage, float], None]
 """Called by `load()` as `cb(stage, pct)` with stage in
 {"downloading", "loading", "warming"} and pct in [0, 100]."""
 

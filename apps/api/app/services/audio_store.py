@@ -75,7 +75,7 @@ import aiosqlite
 from app.config import get_docs_dir, get_opus_bitrate
 from app.db import Database, Reads, Transaction
 from app.services import chunk_store, ogg_opus, shutdown
-from app.engine_schemas import SynthesizeResponse
+from app.engine_schemas import SynthesizeMeta, SynthesizeResponse
 
 _log = logging.getLogger(__name__)
 
@@ -409,7 +409,7 @@ def silent_synth() -> SynthesizeResponse:
         audio_wav_b64=base64.b64encode(buf.getvalue()).decode("ascii"),
         words=[],
         timing_source="none",
-        meta={"gen_time_s": 0.0, "retries": 0, "degraded": False},
+        meta=SynthesizeMeta(gen_time_s=0.0),
     )
 
 
@@ -1159,7 +1159,7 @@ async def readiness_map(
                 # made, as `synthesis_summary` says.
                 if resolved in ("ready", "degraded"):
                     resolved = "pending"
-                out[c["id"]] = resolved  # type: ignore[assignment]
+                out[c["id"]] = resolved
         return out
 
     return await asyncio.to_thread(_compute)
@@ -1261,7 +1261,7 @@ async def synthesis_summary(
         return {"counts": counts, "per_chapter": per_chapter, "total": len(chunks)}
 
     out = await asyncio.to_thread(_compute)
-    if cache_key is not None:
+    if cache_key is not None and cache_state is not None:
         with _SUMMARY_LOCK:
             _SUMMARY_CACHE[cache_key] = (cache_state, copy.deepcopy(out))
             _SUMMARY_CACHE.move_to_end(cache_key)

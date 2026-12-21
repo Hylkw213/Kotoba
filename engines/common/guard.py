@@ -29,8 +29,9 @@ imports torch, so it's plain-Python testable.
 from __future__ import annotations
 
 import random
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Callable, Protocol
+from typing import Protocol
 
 MAX_S_PER_CHAR = 1 / 6
 MIN_S_PER_CHAR = 1 / 60
@@ -73,7 +74,7 @@ class _HasCharSpan(Protocol):
     char_end: int
 
 
-def word_coverage(words: list[_HasCharSpan] | None, text: str) -> float:
+def word_coverage(words: Sequence[_HasCharSpan] | None, text: str) -> float:
     """Fraction of `text`'s *non-whitespace* characters covered by the
     union of word char spans.
 
@@ -126,7 +127,7 @@ class SynthAttempt:
 
     audio_len: int
     sample_rate: int
-    words: list[_HasCharSpan] | None
+    words: Sequence[_HasCharSpan] | None
     expected_words: int | None = None
     # Aligned engines: False when the recognizer heard the speech stop well
     # before the end of the text (a truncated take, see `common/align.py`).
@@ -134,8 +135,8 @@ class SynthAttempt:
 
 
 @dataclass
-class GuardOutcome:
-    result: object  # whatever `attempt_fn` returned as its first element
+class GuardOutcome[R]:
+    result: R  # whatever `attempt_fn` returned as its first element
     gen_time_s: float
     degraded: bool
     retries: int
@@ -147,15 +148,15 @@ def _score(dur_ok: bool, coverage: float | None) -> float:
     return (1.0 if dur_ok else 0.0) + (coverage if coverage is not None else 1.0)
 
 
-def synthesize_with_guard(
-    attempt_fn: Callable[[int | None], tuple[object, float, SynthAttempt]],
+def synthesize_with_guard[R](
+    attempt_fn: Callable[[int | None], tuple[R, float, SynthAttempt]],
     text: str,
     timing_source: str,
     seed: int | None = None,
     max_retries: int = 2,
     coverage_threshold: float = DEFAULT_COVERAGE_THRESHOLD,
     rng: random.Random | None = None,
-) -> GuardOutcome:
+) -> GuardOutcome[R]:
     """Runs `attempt_fn(seed)` up to `1 + max_retries` times.
 
     `attempt_fn` must return `(result, gen_time_s, attempt)` where `attempt`
@@ -167,7 +168,7 @@ def synthesize_with_guard(
     rng = rng or random.SystemRandom()
     current_seed = seed
 
-    best: GuardOutcome | None = None
+    best: GuardOutcome[R] | None = None
     best_score = -1.0
     attempts_made = 1 + max_retries
 

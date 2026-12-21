@@ -21,6 +21,12 @@ const path = require("node:path");
 // `spawn` is injectable for tests.
 const live = new Set();
 
+/**
+ * @param {string} cmd
+ * @param {string[]} args
+ * @param {{ env?: NodeJS.ProcessEnv, cwd?: string, onLine?: (line: string) => void, spawn?: typeof spawn }} [options]
+ * @returns {Promise<{ code: number | null, out: string, killed?: boolean }>}
+ */
 function run(cmd, args, { env, cwd, onLine, spawn: spawnFn = spawn } = {}) {
   return new Promise((resolve) => {
     let child;
@@ -67,6 +73,7 @@ function run(cmd, args, { env, cwd, onLine, spawn: spawnFn = spawn } = {}) {
 // partial venv), then SIGKILL for anything still around after `graceMs`.
 // Resolves once all of them have exited (or been SIGKILLed). Call from
 // shutdown(); never rejects.
+/** @returns {Promise<void>} */
 function killAll({ graceMs = 2000 } = {}) {
   const entries = [...live];
   if (!entries.length) return Promise.resolve();

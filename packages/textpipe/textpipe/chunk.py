@@ -237,11 +237,12 @@ def _split_piece_to_fit(piece: Piece, max_chunk_chars: int) -> list[Piece]:
     best effort, not a guarantee we can always meet).
     """
     src_budget = max_chunk_chars
+    out: list[Piece] = []
     for _ in range(4):
         ratio = _norm_len(piece.text) / max(1, len(piece.text))
         src_budget = min(src_budget, int(max_chunk_chars / max(ratio, 1.0)))
         src_budget = max(40, src_budget)
-        out: list[Piece] = []
+        out = []
         for start, end in split_long_text(piece.text, src_budget):
             frag = piece.text[start:end].strip()
             if not frag:

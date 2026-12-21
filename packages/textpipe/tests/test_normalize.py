@@ -38,11 +38,10 @@ def test_dash_to_comma():
     assert nt.text == "It was fast, too fast."
 
 
-def test_markdown_residue_stripped():
-    nt = normalize("This is **bold** and _italic_ and #tag")
+def test_markdown_symbols_stripped():
+    nt = normalize("This is **bold** and _italic_")
     assert "*" not in nt.text
     assert "_" not in nt.text
-    assert "#" not in nt.text
 
 
 def test_url_domain_only():

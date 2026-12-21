@@ -117,7 +117,7 @@ async def _fetch_row(db: Database) -> aiosqlite.Row:
         async with db.transaction() as tx:
             await tx.execute("INSERT OR IGNORE INTO settings (id) VALUES (1)")
         cur = await db.execute("SELECT * FROM settings WHERE id = 1")
-        row = await cur.fetchone()
+        row = await cur.one()
     return row
 
 

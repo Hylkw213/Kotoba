@@ -34,7 +34,7 @@ function privateAddrs(interfaces = os.networkInterfaces()) {
   for (const [name, addrs] of Object.entries(interfaces)) {
     if (EXCLUDED_IFACE.test(name)) continue;
     for (const a of addrs || []) {
-      const v4 = a.family === "IPv4" || a.family === 4;
+      const v4 = a.family === "IPv4" || /** @type {unknown} */ (a.family) === 4; // a number in some Node 18 releases
       if (v4 && !a.internal && isRfc1918(a.address)) out.push({ name, address: a.address, netmask: a.netmask || "255.255.255.0" });
     }
   }

@@ -15,6 +15,7 @@ import json
 import uuid
 import zipfile
 from pathlib import Path
+from typing import cast
 
 import aiosqlite
 from fastapi import APIRouter, FastAPI, File, HTTPException, Request, UploadFile
@@ -23,6 +24,7 @@ from fastapi.responses import FileResponse, Response
 from app.config import get_docs_dir, get_max_upload_bytes
 from app.db import Database, Reads
 from app.models import (
+    DocumentFormat,
     AudioModeUpdate,
     ChunksResponse,
     Document,
@@ -65,12 +67,12 @@ _UPLOAD_CONTENT_TYPES = {
 }
 
 
-def _format_from_filename(filename: str) -> str:
+def _format_from_filename(filename: str) -> DocumentFormat:
     """Derived from the stored filename's extension rather than a DB column
     -- cheap, and the extension is exactly what decided which `source.<ext>`
     was written at upload time (see `upload_document`)."""
     ext = source_extension(filename)
-    return ext if ext in _UPLOAD_FORMATS else "pdf"
+    return cast(DocumentFormat, ext) if ext in _UPLOAD_FORMATS else "pdf"
 
 
 def _file_problem(path: Path) -> str | None:
@@ -238,7 +240,6 @@ async def upload_document(
     if a book that isn't in the Trash was made from this very file, answer
     200 with that book instead of adding a copy."""
     filename = file.filename or "upload.pdf"
-    suffix = filename_name(filename).suffix.lower()
     content_type = (file.content_type or "").lower()
     ext = source_extension(filename)
     if ext == "doc":
