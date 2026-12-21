@@ -377,6 +377,8 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
     final folder = _folder;
     final saved = folder == null ? null : await store.readOpus(folder, chunkId);
     if (saved != null) return saved;
+    // ignore: avoid_print
+    print('K210 LocalFirst.chunkAudio $chunkId not on disk: folder=$folder docId=$docId savedOnly=$_savedOnly remoteOpened=$_remoteOpened');
     final r = remote;
     if (r == null || _savedOnly) throw ChunkNotSaved(chunkId);
     try {

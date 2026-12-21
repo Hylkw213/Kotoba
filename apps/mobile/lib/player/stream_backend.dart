@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -12,6 +14,8 @@ import 'logic/position_guard.dart';
 import 'logic/stream_plan.dart';
 import 'phone_voice_source.dart';
 import '../state/phone_voices.dart';
+
+void _d(String m) => debugPrint('K210 ${DateTime.now().toIso8601String()} $m');
 
 /// An [AudioBackend] that plays a book while the desktop is still
 /// synthesizing it: one virtual timeline over all chunks (see
@@ -276,6 +280,7 @@ class JustAudioStreamBackend
     // dispose the streams are closed, so there is nothing to do (#187).
     if (_disposed) return;
     final at = _tl.locate(position.inMilliseconds);
+    _d('seek ${position.inMilliseconds} -> chunk ${at.index}+${at.offsetMs} first=$_first last=$_last switching=$_switching');
     _ensurePump();
     final ms = _tl.startMs(at.index) + at.offsetMs;
     _jump.reset(ms, DateTime.now().millisecondsSinceEpoch);
@@ -382,6 +387,7 @@ class JustAudioStreamBackend
       problem: _blocked ? _problem : null,
     );
     if (s == _phone) return;
+    _d('phoneState inUse=$inUse again=${s.preparedAgain} standsIn=$standsIn at=$at');
     _phone = s;
     _phoneC.add(s);
   }
@@ -400,6 +406,7 @@ class JustAudioStreamBackend
   Future<void> useVoice({required bool phone}) async {
     final pv = _pv;
     if (pv == null || _disposed) return;
+    _d('useVoice phone=$phone cur=$_currentChunk first=$_first last=$_last gen=$_gen');
     _gen++;
     _switching = true;
     _problem = null;
@@ -415,6 +422,7 @@ class JustAudioStreamBackend
     await pv.usePhone(phone);
     if (_disposed) return;
     _tl = _timelineOf(pv.knownDurations());
+    _d('useVoice done pv.phone=${pv.phone} standsIn=${pv.standsIn} known=${pv.knownDurations()}');
     _ready.clear();
     _markKnown();
     _tlC.add(null);
@@ -434,7 +442,9 @@ class JustAudioStreamBackend
       unawaited(pv.prefetch(id)); // ready when its turn comes
       return false;
     }
+    _d('takeOver? need=$need id=$id first=$_first runDry=$_runDry');
     final ok = await pv.takeOver(id);
+    _d('takeOver $id -> $ok (gen ${gen == _gen})');
     if (_disposed || gen != _gen) return true;
     _problem = ok ? null : pv.problem;
     return ok;
@@ -614,7 +624,8 @@ class JustAudioStreamBackend
         _pumpStatus = StreamStatus.failed;
         _emitState();
         wait = const Duration(seconds: 5);
-      } on ChunkNotSaved {
+      } on ChunkNotSaved catch (e, st) {
+        _d('ChunkNotSaved $e first=$_first target=$_target\n$st');
         if (await _phoneTakesOver() || await _skipUnsaved()) {
           attempt = 0;
           continue;
@@ -624,7 +635,8 @@ class JustAudioStreamBackend
             : StreamStatus.notSaved;
         _emitState();
         wait = pollDelay(attempt++);
-      } on StreamOffline {
+      } on StreamOffline catch (e, st) {
+        _d('StreamOffline $e first=$_first target=$_target\n$st');
         if (await _phoneTakesOver()) {
           attempt = 0;
           continue;
@@ -634,7 +646,8 @@ class JustAudioStreamBackend
             : StreamStatus.offline;
         _emitState();
         wait = pollDelay(attempt++);
-      } catch (_) {
+      } catch (e, st) {
+        _d('pump error $e\n$st');
         _pumpStatus = StreamStatus.offline;
         _emitState();
         wait = pollDelay(attempt++);
@@ -664,7 +677,9 @@ class JustAudioStreamBackend
     // voice hadn't read this part yet.
     final estimated = pv != null && !pv.hasSpoken(id);
     final basisMs = _tl.endMs(need) - _tl.startMs(need);
+    _d('step need=$need id=$id first=$_first phone=${pv?.phone}');
     final bytes = await source.chunkAudio(id);
+    _d('step got $id ${bytes?.length} byPhone=${pv?.readsWithPhone(id)} stale=${gen != _gen}');
     if (_disposed || gen != _gen) return true;
     if (bytes != null && pv != null && pv.readsWithPhone(id)) {
       if (estimated && _first < 0) {

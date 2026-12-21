@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
 import '../phone_speaker.dart';
 import '../protocol/book_text.dart';
 import '../protocol/models.dart';
@@ -129,6 +131,7 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
       _innerDurations = b.durationsS;
       _innerOpen = true;
     } catch (e) {
+      debugPrint('K210 inner.open threw $e');
       // Nothing prepared here and no computer (or no voice chosen there):
       // the text is enough for the phone voice.
       if (!_may || (e is! StreamOffline && e is! ApiException)) rethrow;
@@ -223,6 +226,7 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
 
   /// Reads with the phone voice from here on, or goes back to [inner].
   Future<void> usePhone(bool on) async {
+    debugPrint('K210 usePhone $on innerOpen=$_innerOpen online=${online()} inner=${inner.runtimeType}');
     _phone = on;
     _chosen = on;
     _byPhone.clear();
@@ -279,7 +283,13 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
       _byPhone[chunkId] = true;
       return bytes;
     }
-    final bytes = await inner.chunkAudio(chunkId);
+    final Uint8List? bytes;
+    try {
+      bytes = await inner.chunkAudio(chunkId);
+    } catch (e) {
+      debugPrint('K210 inner.chunkAudio $chunkId threw $e');
+      rethrow;
+    }
     if (bytes != null) _byPhone[chunkId] = false;
     return bytes;
   }

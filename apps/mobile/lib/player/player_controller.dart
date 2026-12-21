@@ -276,6 +276,7 @@ class PlayerController extends ChangeNotifier {
     final sb = backend, pb = _phoneBackend;
     if (pb == null || sb is! StreamingAudioBackend || _closed) return;
     final spot = _spotAt(_savableMs);
+    debugPrint('K210 switchVoice phone=$phone pos=$positionMs savable=$_savableMs spot=$spot playing=$playing');
     await pb.useVoice(phone: phone);
     if (_closed) return;
     readAlong?.forgetWords();
@@ -284,6 +285,7 @@ class PlayerController extends ChangeNotifier {
         ? null
         : map!.msForSentence(spot.sentenceId, spot.offsetS);
     positionMs = (ms ?? positionMs).clamp(0, durationMs);
+    debugPrint('K210 switchVoice seek to $positionMs (ms=$ms)');
     _resetSavable();
     await backend.seek(Duration(milliseconds: positionMs));
     _reportNowPlaying();

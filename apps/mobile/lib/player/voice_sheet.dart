@@ -125,6 +125,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
 
   Future<void> _useSaved() async {
     await _choices.cancel(_docId);
+    debugPrint('K210 _useSaved prepared=${c.preparedVoice?.call()} saved=${_saved!.key} inUse=${c.phoneVoice.inUse}');
     if (c.preparedVoice?.call() != _saved!.key) {
       // It plays the voice that is still coming in: the computer has to go
       // back to this one, else it would open in that again.
