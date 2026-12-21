@@ -23,12 +23,12 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
-import aiosqlite
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.config import get_docs_dir
+from app.db import Database
 from app.models import is_valid_voice_id
 from app.routers.documents import _fetch_doc_row, _skip_kinds, _with_skipped_sync
 from app.services import audio_store, chunk_pause, chunk_store, generation
@@ -216,7 +216,7 @@ async def _not_ready_response(
 
 
 async def _ready_durations(
-    db: aiosqlite.Connection, chunks: list[dict[str, Any]], doc_id: str, e: str, v: str
+    db: Database, chunks: list[dict[str, Any]], doc_id: str, e: str, v: str
 ) -> dict[str, float]:
     """Base-speed seconds of audio per chunk id, for the parts of `chunks`
     whose audio really exists in this voice."""

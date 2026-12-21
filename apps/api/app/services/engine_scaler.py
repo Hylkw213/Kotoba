@@ -86,9 +86,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-import aiosqlite
 
 from app.config import get_data_dir
+from app.db import Database
 from app.services.engines import MAX_POOL_SIZE, EngineManager
 from app.services.host_load import HostLoad
 from app.services.pool_history import FILE_NAME, SAMPLE_EVERY_S, PoolHistory
@@ -170,7 +170,7 @@ class EngineScaler:
         self,
         engines: EngineManager,
         scheduler: Any,
-        db: aiosqlite.Connection,
+        db: Database,
         bus: EventBus,
         *,
         engine_id: str = ENGINE_ID,

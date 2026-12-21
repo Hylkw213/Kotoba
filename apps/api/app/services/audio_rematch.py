@@ -34,8 +34,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import aiosqlite
 
+from app.db import Transaction
 from app.services import audio_store, chunk_store
 
 _log = logging.getLogger(__name__)
@@ -250,12 +250,12 @@ def install(doc_dir: Path, suffix: str = NEW_SUFFIX) -> Installed:
     return done
 
 
-async def sync_rows(db: aiosqlite.Connection, doc_id: str, done: Installed) -> None:
+async def sync_rows(tx: Transaction, doc_id: str, done: Installed) -> None:
     """Brings the book's `chunk_audio` rows in step with `done`: a row whose
     chunk id now names other text goes (a `failed` one too, its error was
     about the old text), and every chunk with audio has a `ready`/`degraded`
-    one. Does not commit (the caller's transaction does)."""
-    rows = await db.execute_fetchall(
+    one."""
+    rows = await tx.execute_fetchall(
         "SELECT chunk_id, engine_id, voice_id, speed, status FROM chunk_audio WHERE doc_id = ?", (doc_id,)
     )
     status: dict[tuple[str, str, str, str], str] = {}
@@ -285,11 +285,11 @@ async def sync_rows(db: aiosqlite.Connection, doc_id: str, done: Installed) -> N
                 doc_id, chunk_id, engine, voice, float(speed), was, pair.duration_s, pair.timing_source, str(path), now,
             ))
     if gone:
-        await db.executemany(
+        await tx.executemany(
             "DELETE FROM chunk_audio WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=?", gone
         )
     if landed_rows:
-        await db.executemany(
+        await tx.executemany(
             "INSERT OR REPLACE INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, "
             "duration_s, timing_source, path, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
             landed_rows,

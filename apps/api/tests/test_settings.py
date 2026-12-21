@@ -26,6 +26,7 @@ from app.config import load_engine_configs
 from app.db import SCHEMA_VERSION, open_db
 from app.services.engines import EngineManager
 from tests.fake_engine import FakeEngine, make_transport
+from tests.dbwrite import write
 
 KOKORO_URL = "http://engine-kokoro:8101"
 
@@ -310,10 +311,9 @@ async def test_settings_migration_v35_drops_gpu_mode(tmp_path, stored, paused):
     db_path = tmp_path / "v34.sqlite"
     conn = await open_db(db_path)
     try:
-        await conn.execute("ALTER TABLE settings ADD COLUMN gpu_mode TEXT NOT NULL DEFAULT 'balanced'")
-        await conn.execute("UPDATE settings SET gpu_mode = ? WHERE id = 1", (stored,))
-        await conn.execute("PRAGMA user_version = 34")
-        await conn.commit()
+        await write(conn, "ALTER TABLE settings ADD COLUMN gpu_mode TEXT NOT NULL DEFAULT 'balanced'")
+        await write(conn, "UPDATE settings SET gpu_mode = ? WHERE id = 1", (stored,))
+        await write(conn, "PRAGMA user_version = 34")
     finally:
         await conn.close()
 

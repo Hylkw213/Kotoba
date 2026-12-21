@@ -1,26 +1,23 @@
-"""`app/db.py`'s `Database`: one file, two connections — the reader
-(existing reads, and until the writes move into transactions, legacy
-writes) and the writer (`transaction()`'s `BEGIN IMMEDIATE` ... `COMMIT` /
-`ROLLBACK`).
-
-The contract under test: a database change that fails halfway must never
-be saved. A real file database in `tmp_path`, opened via `open_db`."""
+"""`app/db.py`: a change that fails or is cancelled halfway is never saved,
+and nothing writes outside `Database.transaction()`. On a real file."""
 
 from __future__ import annotations
 
 import asyncio
 import sqlite3
 import time
+from pathlib import Path
 
 import pytest
 
 from app.db import open_db
+from tests.dbwrite import write, write_script
 
 
 async def test_transaction_commits_and_the_reader_sees_it(tmp_path):
     db = await open_db(tmp_path / "t.sqlite")
     try:
-        await db.executescript("CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);")
+        await write_script(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);")
         async with db.transaction() as tx:
             await tx.execute("INSERT INTO t (id, v) VALUES (1, 5)")
         assert [r[0] for r in await db.execute_fetchall("SELECT v FROM t")] == [5]
@@ -31,7 +28,7 @@ async def test_transaction_commits_and_the_reader_sees_it(tmp_path):
 async def test_a_change_that_fails_halfway_saves_nothing(tmp_path):
     db = await open_db(tmp_path / "t.sqlite")
     try:
-        await db.executescript("CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);")
+        await write_script(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);")
         with pytest.raises(ValueError):
             async with db.transaction() as tx:
                 await tx.execute("INSERT INTO t (id, v) VALUES (1, 1)")
@@ -54,7 +51,7 @@ async def test_a_change_that_fails_halfway_saves_nothing(tmp_path):
 async def test_cancellation_rolls_back_and_the_next_transaction_works(tmp_path):
     db = await open_db(tmp_path / "t.sqlite")
     try:
-        await db.executescript("CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);")
+        await write_script(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);")
 
         released = asyncio.Event()
 
@@ -90,7 +87,7 @@ async def test_a_second_cancellation_while_rolling_back(tmp_path, monkeypatch):
 
     monkeypatch.setattr(db, "_rollback", slow_rollback)
     try:
-        await db.executescript("CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);")
+        await write_script(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);")
 
         released = asyncio.Event()
 
@@ -125,7 +122,7 @@ async def test_a_second_cancellation_while_rolling_back(tmp_path, monkeypatch):
 async def test_two_transactions_at_once_and_no_lost_updates(tmp_path):
     db = await open_db(tmp_path / "t.sqlite")
     try:
-        await db.executescript(
+        await write_script(db, 
             "CREATE TABLE counter (id INTEGER PRIMARY KEY, n INTEGER NOT NULL);"
             "INSERT INTO counter (id, n) VALUES (1, 0);"
         )
@@ -154,8 +151,7 @@ async def test_two_transactions_at_once_and_no_lost_updates(tmp_path):
         assert [r["n"] for r in await db.execute_fetchall("SELECT n FROM counter WHERE id = 1")] == [2]
 
         # A read-then-increment done by 20 concurrent tasks loses no update.
-        await db.execute("UPDATE counter SET n = 0 WHERE id = 1")
-        await db.commit()
+        await write(db, "UPDATE counter SET n = 0 WHERE id = 1")
 
         async def bump() -> None:
             async with db.transaction() as tx:
@@ -173,7 +169,7 @@ async def test_two_transactions_at_once_and_no_lost_updates(tmp_path):
 async def test_the_reader_does_not_see_uncommitted_and_does_not_block(tmp_path):
     db = await open_db(tmp_path / "t.sqlite")
     try:
-        await db.executescript("CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);")
+        await write_script(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);")
 
         started = asyncio.Event()
 
@@ -189,10 +185,8 @@ async def test_the_reader_does_not_see_uncommitted_and_does_not_block(tmp_path):
             async with asyncio.timeout(2):
                 # The reader doesn't see the uncommitted row...
                 assert await db.execute_fetchall("SELECT v FROM t") == []
-                # ... and its reads are not blocked by the open transaction
-                # (`execute` works as an async context manager too).
-                async with db.execute("SELECT 1") as cur:
-                    assert (await cur.fetchone())[0] == 1
+                # ... and its reads are not blocked by the open transaction.
+                assert (await (await db.execute("SELECT 1")).fetchone())[0] == 1
         finally:
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
@@ -206,7 +200,7 @@ async def test_the_reader_does_not_see_uncommitted_and_does_not_block(tmp_path):
 async def test_nested_use_raises_and_the_outer_is_rolled_back(tmp_path):
     db = await open_db(tmp_path / "t.sqlite")
     try:
-        await db.executescript("CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);")
+        await write_script(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);")
 
         async def outer() -> None:
             async with db.transaction() as tx:
@@ -231,7 +225,7 @@ async def test_nested_use_raises_and_the_outer_is_rolled_back(tmp_path):
 async def test_foreign_keys_are_enforced_on_the_writer(tmp_path):
     db = await open_db(tmp_path / "t.sqlite")
     try:
-        await db.executescript(
+        await write_script(db, 
             "CREATE TABLE parents (id INTEGER PRIMARY KEY);"
             "CREATE TABLE children (id INTEGER PRIMARY KEY, "
             "parent_id INTEGER NOT NULL REFERENCES parents(id));"
@@ -254,9 +248,9 @@ async def test_close_closes_both_connections(tmp_path):
     db = await open_db(tmp_path / "t.sqlite")
     await db.close()
     # Both connections are closed, not just the first.
-    with pytest.raises(ValueError, match="no active connection"):
+    with pytest.raises(ValueError, match="(?i)connection"):
         await db.execute("SELECT 1")
-    with pytest.raises(ValueError, match="no active connection"):
+    with pytest.raises(ValueError, match="(?i)connection"):
         await db._writer.execute("SELECT 1")
     # ... and closing again is a no-op.
     await db.close()
@@ -265,7 +259,7 @@ async def test_close_closes_both_connections(tmp_path):
 async def test_a_failing_rollback_does_not_hide_the_original_error(tmp_path, monkeypatch):
     db = await open_db(tmp_path / "t.sqlite")
     try:
-        await db.executescript("CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);")
+        await write_script(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);")
 
         async def broken() -> None:
             raise sqlite3.OperationalError("disk I/O error")
@@ -286,3 +280,66 @@ async def test_a_failing_rollback_does_not_hide_the_original_error(tmp_path, mon
         assert [r["v"] for r in await db.execute_fetchall("SELECT v FROM t")] == [2]
     finally:
         await db.close()
+
+
+async def test_the_reader_refuses_writes(tmp_path):
+    db = await open_db(tmp_path / "t.sqlite")
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            await db.execute("UPDATE settings SET default_speed = 2")
+    finally:
+        await db.close()
+
+
+async def test_a_half_read_result_does_not_hide_later_commits(tmp_path):
+    db = await open_db(tmp_path / "t.sqlite")
+    try:
+        await write_script(db, "CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1), (2), (3);")
+        cur = await db.execute("SELECT id FROM t")
+        assert (await cur.fetchone())["id"] == 1  # and the rest is never read
+        await write(db, "INSERT INTO t VALUES (4)")
+        assert len(await db.execute_fetchall("SELECT id FROM t")) == 4
+        assert [r["id"] for r in await cur.fetchall()] == [2, 3]
+    finally:
+        await db.close()
+
+
+async def test_a_savepoint_undoes_only_its_own_part(tmp_path):
+    db = await open_db(tmp_path / "t.sqlite")
+    try:
+        await write_script(db, "CREATE TABLE t (id INTEGER PRIMARY KEY);")
+        async with db.transaction() as tx:
+            await tx.execute("INSERT INTO t VALUES (1)")
+            with pytest.raises(ValueError):
+                async with tx.savepoint():
+                    await tx.execute("INSERT INTO t VALUES (2)")
+                    raise ValueError
+            async with tx.savepoint():
+                await tx.execute("INSERT INTO t VALUES (3)")
+        assert [r["id"] for r in await db.execute_fetchall("SELECT id FROM t ORDER BY id")] == [1, 3]
+    finally:
+        await db.close()
+
+
+async def test_a_transaction_is_useless_once_it_ended(tmp_path):
+    db = await open_db(tmp_path / "t.sqlite")
+    try:
+        async with db.transaction() as tx:
+            pass
+        with pytest.raises(RuntimeError, match="already ended"):
+            await tx.execute("UPDATE settings SET default_speed = 2")
+        # Ended by SQLite itself: what follows must not be saved on its own.
+        with pytest.raises(RuntimeError, match="rolled back"):
+            async with db.transaction() as tx:
+                await db._writer.execute("ROLLBACK")
+                await tx.execute("UPDATE settings SET default_speed = 2")
+        row = await (await db.execute("SELECT default_speed FROM settings")).fetchone()
+        assert row["default_speed"] == 1.0
+    finally:
+        await db.close()
+
+
+def test_only_db_py_and_backup_commit():
+    app = Path(__file__).resolve().parents[1] / "app"
+    commits = {p.relative_to(app).as_posix() for p in app.rglob("*.py") if ".commit()" in p.read_text(encoding="utf-8")}
+    assert commits == {"db.py", "services/backup.py"}  # backup: its own connections

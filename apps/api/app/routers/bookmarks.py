@@ -20,6 +20,7 @@ import aiosqlite
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.config import get_docs_dir
+from app.db import Database, Reads
 from app.models import Bookmark, BookmarkCreate, BookmarkUpdate
 from app.routers.documents import _fetch_doc_row
 from app.services import bookmarks as svc
@@ -47,7 +48,7 @@ def _row(row: aiosqlite.Row) -> Bookmark:
     )
 
 
-async def _list(db: aiosqlite.Connection, doc_id: str | None, updated_since: str | None) -> list[Bookmark]:
+async def _list(db: Reads, doc_id: str | None, updated_since: str | None) -> list[Bookmark]:
     where, params = [], []
     if doc_id is not None:
         where.append("b.document_id = ?")
@@ -109,19 +110,19 @@ async def list_all_bookmarks(request: Request, updated_since: str | None = None)
 
 @router.get("/api/docs/{doc_id}/bookmarks", response_model=list[Bookmark])
 async def list_bookmarks(doc_id: str, request: Request, updated_since: str | None = None) -> list[Bookmark]:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     await _fetch_doc_row(db, doc_id)
     return await _list(db, doc_id, updated_since)
 
 
-async def _get(db: aiosqlite.Connection, bookmark_id: str) -> aiosqlite.Row | None:
+async def _get(db: Reads, bookmark_id: str) -> aiosqlite.Row | None:
     cur = await db.execute("SELECT * FROM bookmarks WHERE id = ?", (bookmark_id,))
     return await cur.fetchone()
 
 
 @router.post("/api/docs/{doc_id}/bookmarks", response_model=Bookmark, status_code=201)
 async def create_bookmark(doc_id: str, body: BookmarkCreate, request: Request, response: Response) -> Bookmark:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     await _fetch_doc_row(db, doc_id)
     sentences = svc.load_sentences(get_docs_dir() / doc_id)
     desc = svc.describe(sentences, body.sentence_id, body.end_sentence_id) if sentences else None
@@ -131,55 +132,55 @@ async def create_bookmark(doc_id: str, body: BookmarkCreate, request: Request, r
     note = (body.note or "").strip() or None
     bid = body.id or uuid.uuid4().hex
 
-    existing = await _get(db, bid)
-    if existing is not None and existing["document_id"] != doc_id:
-        raise HTTPException(409, "bookmark id belongs to another book")
-    if existing is not None and updated <= existing["updated_at"]:
-        response.status_code = 200
-        return _row(existing)
+    async with db.transaction() as tx:
+        existing = await _get(tx, bid)
+        if existing is not None and existing["document_id"] != doc_id:
+            raise HTTPException(409, "bookmark id belongs to another book")
+        if existing is not None and updated <= existing["updated_at"]:
+            response.status_code = 200
+            return _row(existing)
 
-    lost = 0
-    if desc is not None:
-        quote, ctx, chapter = desc
-        end_id = _range_end(sentences, body.sentence_id, body.end_sentence_id)
-    elif sentences:  # text is readable but the id isn't in it
-        if existing is None:
-            raise HTTPException(422, f"sentence {body.sentence_id!r} not found in this book")
-        # Upsert of a stale anchor (e.g. an offline phone): keep the row, flag it lost.
-        lost = 1
-        quote = svc._norm(body.quote or "") or existing["quote"]
-        ctx, chapter = svc.context_hash(quote, None), body.chapter_title or existing["chapter_title"]
-        end_id = body.end_sentence_id
-    else:
-        quote = svc._norm(body.quote or "")
-        if not quote:
-            raise HTTPException(409, "book text is not available and no quote was given")
-        ctx, chapter, end_id = svc.context_hash(quote, None), body.chapter_title, body.end_sentence_id
+        lost = 0
+        if desc is not None:
+            quote, ctx, chapter = desc
+            end_id = _range_end(sentences, body.sentence_id, body.end_sentence_id)
+        elif sentences:  # text is readable but the id isn't in it
+            if existing is None:
+                raise HTTPException(422, f"sentence {body.sentence_id!r} not found in this book")
+            # Upsert of a stale anchor (e.g. an offline phone): keep the row, flag it lost.
+            lost = 1
+            quote = svc._norm(body.quote or "") or existing["quote"]
+            ctx, chapter = svc.context_hash(quote, None), body.chapter_title or existing["chapter_title"]
+            end_id = body.end_sentence_id
+        else:
+            quote = svc._norm(body.quote or "")
+            if not quote:
+                raise HTTPException(409, "book text is not available and no quote was given")
+            ctx, chapter, end_id = svc.context_hash(quote, None), body.chapter_title, body.end_sentence_id
 
-    # Atomic: a concurrent duplicate first-post loses the INSERT and falls
-    # through to the guarded UPDATE instead of raising IntegrityError.
-    cur = await db.execute(
-        "INSERT INTO bookmarks (id, document_id, sentence_id, offset_s, end_sentence_id, quote, "
-        "context_hash, chapter_title, note, lost, created_at, updated_at, synced_at) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
-        "ON CONFLICT(id) DO NOTHING",
-        (bid, doc_id, body.sentence_id, body.offset_s, end_id, quote, ctx, chapter, note, lost, created, updated, svc.now_iso()),
-    )
-    if cur.rowcount != 1:
-        response.status_code = 200
-        cur = await db.execute(
-            "UPDATE bookmarks SET sentence_id = ?, end_sentence_id = ?, offset_s = ?, quote = ?, "
-            "context_hash = ?, chapter_title = ?, note = ?, lost = ?, updated_at = ?, synced_at = ?, deleted_at = NULL "
-            "WHERE id = ? AND document_id = ? AND updated_at < ?",
-            (body.sentence_id, end_id, body.offset_s, quote, ctx, chapter, note, lost, updated, svc.now_iso(),
-             bid, doc_id, updated),
+        # Atomic: a concurrent duplicate first-post loses the INSERT and falls
+        # through to the guarded UPDATE instead of raising IntegrityError.
+        cur = await tx.execute(
+            "INSERT INTO bookmarks (id, document_id, sentence_id, offset_s, end_sentence_id, quote, "
+            "context_hash, chapter_title, note, lost, created_at, updated_at, synced_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(id) DO NOTHING",
+            (bid, doc_id, body.sentence_id, body.offset_s, end_id, quote, ctx, chapter, note, lost, created, updated, svc.now_iso()),
         )
-        if cur.rowcount != 1:  # lost a race to a newer write
-            current = await _get(db, bid)
-            if current is None or current["document_id"] != doc_id:
-                raise HTTPException(409, "bookmark id belongs to another book")
-            return _row(current)
-    await db.commit()
+        if cur.rowcount != 1:
+            response.status_code = 200
+            cur = await tx.execute(
+                "UPDATE bookmarks SET sentence_id = ?, end_sentence_id = ?, offset_s = ?, quote = ?, "
+                "context_hash = ?, chapter_title = ?, note = ?, lost = ?, updated_at = ?, synced_at = ?, deleted_at = NULL "
+                "WHERE id = ? AND document_id = ? AND updated_at < ?",
+                (body.sentence_id, end_id, body.offset_s, quote, ctx, chapter, note, lost, updated, svc.now_iso(),
+                 bid, doc_id, updated),
+            )
+            if cur.rowcount != 1:  # lost a race to a newer write
+                current = await _get(tx, bid)
+                if current is None or current["document_id"] != doc_id:
+                    raise HTTPException(409, "bookmark id belongs to another book")
+                return _row(current)
     bm = _row(await _get(db, bid))
     await _changed(request, bm)
     return bm
@@ -187,25 +188,25 @@ async def create_bookmark(doc_id: str, body: BookmarkCreate, request: Request, r
 
 @router.patch("/api/bookmarks/{bookmark_id}", response_model=Bookmark)
 async def update_bookmark(bookmark_id: str, body: BookmarkUpdate, request: Request) -> Bookmark:
-    db: aiosqlite.Connection = request.app.state.db
-    row = await _get(db, bookmark_id)
-    if row is None:
-        raise HTTPException(404, f"bookmark {bookmark_id!r} not found")
-    updated = _ts_or_now(body.updated_at, "updated_at", svc.now_iso())
-    if updated <= row["updated_at"]:
-        return _row(row)  # stale write: last write wins
-    sets, params = ["updated_at = ?", "synced_at = ?"], [updated, svc.now_iso()]
-    fields = body.model_fields_set
-    if "note" in fields:
-        sets.append("note = ?")
-        params.append((body.note or "").strip() or None)
-    if body.offset_s is not None:
-        sets.append("offset_s = ?")
-        params.append(body.offset_s)
-    if row["deleted_at"] is not None:
-        sets.append("deleted_at = NULL")  # an edit newer than the delete revives it
-    await db.execute(f"UPDATE bookmarks SET {', '.join(sets)} WHERE id = ?", (*params, bookmark_id))
-    await db.commit()
+    db: Database = request.app.state.db
+    async with db.transaction() as tx:
+        row = await _get(tx, bookmark_id)
+        if row is None:
+            raise HTTPException(404, f"bookmark {bookmark_id!r} not found")
+        updated = _ts_or_now(body.updated_at, "updated_at", svc.now_iso())
+        if updated <= row["updated_at"]:
+            return _row(row)  # stale write: last write wins
+        sets, params = ["updated_at = ?", "synced_at = ?"], [updated, svc.now_iso()]
+        fields = body.model_fields_set
+        if "note" in fields:
+            sets.append("note = ?")
+            params.append((body.note or "").strip() or None)
+        if body.offset_s is not None:
+            sets.append("offset_s = ?")
+            params.append(body.offset_s)
+        if row["deleted_at"] is not None:
+            sets.append("deleted_at = NULL")  # an edit newer than the delete revives it
+        await tx.execute(f"UPDATE bookmarks SET {', '.join(sets)} WHERE id = ?", (*params, bookmark_id))
     bm = _row(await _get(db, bookmark_id))
     await _changed(request, bm)
     return bm
@@ -213,15 +214,15 @@ async def update_bookmark(bookmark_id: str, body: BookmarkUpdate, request: Reque
 
 @router.delete("/api/bookmarks/{bookmark_id}", status_code=204)
 async def delete_bookmark(bookmark_id: str, request: Request, deleted_at: str | None = None) -> Response:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     now = _ts_or_now(deleted_at, "deleted_at", svc.now_iso())
-    row = await _get(db, bookmark_id)
-    if row is None or row["deleted_at"] is not None:
-        return Response(status_code=204)  # idempotent: a retried sync delete
-    if now <= row["updated_at"]:
-        return Response(status_code=204)  # edited after the delete: keep it
-    await db.execute("UPDATE bookmarks SET deleted_at = ?, updated_at = ?, synced_at = ? WHERE id = ?",
-        (now, now, svc.now_iso(), bookmark_id),)
-    await db.commit()
+    async with db.transaction() as tx:
+        row = await _get(tx, bookmark_id)
+        if row is None or row["deleted_at"] is not None:
+            return Response(status_code=204)  # idempotent: a retried sync delete
+        if now <= row["updated_at"]:
+            return Response(status_code=204)  # edited after the delete: keep it
+        await tx.execute("UPDATE bookmarks SET deleted_at = ?, updated_at = ?, synced_at = ? WHERE id = ?",
+            (now, now, svc.now_iso(), bookmark_id),)
     await _changed(request, _row(await _get(db, bookmark_id)))
     return Response(status_code=204)

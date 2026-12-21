@@ -24,6 +24,7 @@ import pytest
 
 from app.routers import documents as documents_router
 from app.services import library_scan, library_sync
+from tests.dbwrite import write
 
 
 def _build_epub_bytes() -> bytes:
@@ -264,11 +265,11 @@ async def _fake_run_extraction(*, db, bus, doc_id, doc_dir, source_file_path, op
         json.dumps({"title": title, "page_count": 1, "chapters": [], "blocks": []}), encoding="utf-8"
     )
     (doc_dir / "chunks.json").write_text(json.dumps([]), encoding="utf-8")
-    await db.execute(
+    await write(
+        db,
         "UPDATE documents SET status = 'ready', title = ?, page_count = ?, total_words = ? WHERE id = ?",
         (title, 1, 2, doc_id),
     )
-    await db.commit()
     await bus.publish(
         f"doc:{doc_id}",
         "extract.done",
@@ -386,13 +387,13 @@ async def test_sync_library_removes_duplicate_imports(
     db = client.app.state.db
     for dup_id, status in (("doc-dup-extracting", "extracting"), ("doc-dup-ready", "ready")):
         (get_docs_dir() / dup_id).mkdir(parents=True, exist_ok=True)
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO documents (id, filename, title, status, created_at, library_book_id) "
             "SELECT ?, filename, title, ?, '2999-01-01T00:00:00Z', library_book_id "
             "FROM documents WHERE id = ?",
             (dup_id, status, keep["id"]),
         )
-    await db.commit()
     assert len((await client.get("/api/docs")).json()) == 5
 
     r = await client.post("/api/library/sync")
@@ -451,10 +452,10 @@ async def test_startup_sync_imports_when_configured(data_dir, monkeypatch, libra
     from app.db import open_db
 
     seed_db = await open_db(get_db_path())
-    await seed_db.execute(
+    await write(
+        seed_db,
         "UPDATE settings SET library_folder_path = ? WHERE id = 1", (str(library_root),)
     )
-    await seed_db.commit()
     await seed_db.close()
 
     from app.main import app

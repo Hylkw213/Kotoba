@@ -22,6 +22,7 @@ from app.config import get_docs_dir
 from app.engine_schemas import SynthesizeMeta, SynthesizeResponse
 from app.services import audio_store
 from tests.fake_engine import make_wav_b64
+from tests.dbwrite import write
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not on PATH")
 
@@ -50,11 +51,11 @@ def _decode_to_pcm(path) -> bytes:
 
 async def _seed_doc(client) -> None:
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) VALUES (?,?,?,?,?)",
         (DOC_ID, "t", "f.pdf", "ready", "now"),
     )
-    await db.commit()
     doc_dir = get_docs_dir() / DOC_ID
     doc_dir.mkdir(parents=True, exist_ok=True)
     (doc_dir / "chunks.json").write_text(json.dumps([CHUNK]))
@@ -210,8 +211,7 @@ async def test_pad_follows_next_chunks_gap_and_skips_skipped_chunks(client):
         {"id": "b-skip", "kind": "footnote", "skippable": True},
         {"id": "b-head", "kind": "heading"},
     ]}))
-    await client.app.state.db.execute("UPDATE documents SET skip_footnotes = 1 WHERE id = ?", (DOC_ID,))
-    await client.app.state.db.commit()
+    await write(client.app.state.db, "UPDATE documents SET skip_footnotes = 1 WHERE id = ?", (DOC_ID,))
 
     r = await client.get(_url("webm"))
     assert r.status_code == 200
@@ -239,8 +239,7 @@ async def test_cached_pause_follows_a_skip_setting_change(client):
     r = await client.get(_url("json"))  # served from the cache
     assert r.json()["playback_duration_s"] == pytest.approx(2.75)
 
-    await client.app.state.db.execute("UPDATE documents SET skip_footnotes = 1 WHERE id = ?", (DOC_ID,))
-    await client.app.state.db.commit()
+    await write(client.app.state.db, "UPDATE documents SET skip_footnotes = 1 WHERE id = ?", (DOC_ID,))
     r = await client.get(_url("json"))
     assert r.json()["playback_duration_s"] == pytest.approx(3.35)  # 350 + 1000
 

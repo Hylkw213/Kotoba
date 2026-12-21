@@ -6,15 +6,15 @@ from __future__ import annotations
 import logging
 from typing import Any, Awaitable, Callable
 
-import aiosqlite
 
+from app.db import Database
 from app.services import audio_store
 
 logger = logging.getLogger(__name__)
 
 
 async def doc_fully_synthesized(
-    db: aiosqlite.Connection,
+    db: Database,
     chunks: list[dict[str, Any]],
     doc_id: str,
     engine_id: str,
@@ -54,7 +54,7 @@ async def doc_fully_synthesized(
 
 
 async def doc_settled_with_failures(
-    db: aiosqlite.Connection,
+    db: Database,
     chunks: list[dict[str, Any]],
     doc_id: str,
     engine_id: str,

@@ -38,8 +38,9 @@ from pydantic import BaseModel
 
 from app import config
 from app.config import get_docs_dir
+from app.db import Database, Reads
 from app.routers.documents import create_document_from_source
-from app.services import koreader_sidecar, library_scan
+from app.services import doc_files, koreader_sidecar, library_scan
 from app.services.extraction import delete_doc_dir, source_extension
 
 _log = logging.getLogger(__name__)
@@ -72,7 +73,7 @@ def _sync_lock(app: FastAPI) -> asyncio.Lock:
     return lock
 
 
-async def resolve_configured_library(db: aiosqlite.Connection) -> Path:
+async def resolve_configured_library(db: Reads) -> Path:
     """Fetches `settings.library_folder_path` (id=1) and resolves it
     against the host's home directory -- the same "not configured"/
     `LibraryScanError` semantics `routers/library.py` and `routers/
@@ -117,7 +118,7 @@ async def _import_one(app: FastAPI, library_path: Path, rel_id: str) -> None:
     )
 
 
-async def _remove_duplicate_imports(app: FastAPI, db: aiosqlite.Connection) -> int:
+async def _remove_duplicate_imports(app: FastAPI, db: Database) -> int:
     """Repairs the fallout of the pre-lock overlapping-sync bug: for every
     library_book_id with more than one document, keeps the best one (a
     `ready` doc over one still extracting, then the oldest) and deletes the
@@ -132,7 +133,7 @@ async def _remove_duplicate_imports(app: FastAPI, db: aiosqlite.Connection) -> i
     for row in await cur.fetchall():
         by_book.setdefault(row["library_book_id"], []).append(row)
 
-    removed = 0
+    extra: list[str] = []
     for rel_id, rows in by_book.items():
         if len(rows) < 2:
             continue
@@ -140,17 +141,19 @@ async def _remove_duplicate_imports(app: FastAPI, db: aiosqlite.Connection) -> i
         for row in rows:
             if row["id"] == keep["id"]:
                 continue
-            doc_id = row["id"]
-            _log.info("removing duplicate library import %s of %r (keeping %s)", doc_id, rel_id, keep["id"])
-            app.state.scheduler.stop_document(doc_id)
-            await db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
-            await db.execute("DELETE FROM jobs WHERE doc_id = ?", (doc_id,))
-            await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
-            delete_doc_dir(get_docs_dir() / doc_id)
-            removed += 1
-    if removed:
-        await db.commit()
-    return removed
+            _log.info("removing duplicate library import %s of %r (keeping %s)", row["id"], rel_id, keep["id"])
+            extra.append(row["id"])
+    if not extra:
+        return 0
+    for doc_id in extra:
+        app.state.scheduler.stop_document(doc_id)
+        doc_files.mark_for_removal(doc_id)
+    async with db.transaction() as tx:
+        for doc_id in extra:
+            await doc_files.delete_rows(tx, doc_id)
+    for doc_id in extra:
+        doc_files.remove_doc_dir(doc_id)
+    return len(extra)
 
 
 async def sync_library(app: FastAPI) -> LibrarySyncResult:
@@ -171,7 +174,7 @@ async def sync_library(app: FastAPI) -> LibrarySyncResult:
 
 
 async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
-    db: aiosqlite.Connection = app.state.db
+    db: Database = app.state.db
     library_path = await resolve_configured_library(db)
     deduplicated = await _remove_duplicate_imports(app, db)
 

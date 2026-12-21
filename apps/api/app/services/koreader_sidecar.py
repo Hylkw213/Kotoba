@@ -62,9 +62,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import aiosqlite
 
 from app.config import get_docs_dir
+from app.db import Database
 from app.services import chunk_store, library_scan, reading_progress
 
 _log = logging.getLogger(__name__)
@@ -600,7 +600,7 @@ def _resolve_percent(percent: float, blocks: list[dict[str, Any]]) -> str | None
 
 
 async def apply_sidecar(
-    db: aiosqlite.Connection,
+    db: Database,
     doc_id: str,
     library_book_id: str,
     library_path: Path,
@@ -652,24 +652,26 @@ async def apply_sidecar(
     if pos.last_xpointer is None and pos.percent_finished is None:
         # Sidecar exists but KOReader never recorded a position (book
         # opened once and closed, say) -- remember we looked, keep ours.
-        await db.execute(
-            "UPDATE documents SET koreader_sidecar_mtime = ?, koreader_resolver_version = ? WHERE id = ?",
-            (mtime, RESOLVER_VERSION, doc_id),
-        )
-        await db.commit()
+        async with db.transaction() as tx:
+            await tx.execute(
+                "UPDATE documents SET koreader_sidecar_mtime = ?, koreader_resolver_version = ? WHERE id = ?",
+                (mtime, RESOLVER_VERSION, doc_id),
+            )
         return False
     sentence_id = await loop.run_in_executor(None, resolve_position, doc_dir, pos)
     if sentence_id is None:
         _log.warning("could not map KOReader position for %s (%s)", doc_id, sidecar_path.name)
         return False
     fraction = reading_progress.fraction_for_sentence(doc_dir, sentence_id)
-    await db.execute(
-        "UPDATE documents SET position_sentence_id = ?, position_offset_s = 0.0, "
-        "reading_progress = ?, koreader_sidecar_mtime = ?, koreader_resolver_version = ? "
-        "WHERE id = ?",
-        (sentence_id, fraction, mtime, RESOLVER_VERSION, doc_id),
-    )
-    await db.commit()
+    async with db.transaction() as tx:
+        cur = await tx.execute(
+            "UPDATE documents SET position_sentence_id = ?, position_offset_s = 0.0, "
+            "reading_progress = ?, koreader_sidecar_mtime = ?, koreader_resolver_version = ? "
+            "WHERE id = ? AND status = 'ready' AND position_sentence_id IS ?",
+            (sentence_id, fraction, mtime, RESOLVER_VERSION, doc_id, row["position_sentence_id"]),
+        )
+    if cur.rowcount != 1:
+        return False  # read on, or read again, meanwhile: the next sync looks again
     _log.info(
         "applied KOReader position for %s: %s (%.1f%%, xpointer=%r)",
         doc_id,
@@ -680,7 +682,7 @@ async def apply_sidecar(
     return True
 
 
-async def apply_all_sidecars(db: aiosqlite.Connection, library_path: Path) -> int:
+async def apply_all_sidecars(db: Database, library_path: Path) -> int:
     """Every ready library-imported doc: apply its sidecar if changed.
     Returns how many positions moved. A failure on one doc is logged and
     skipped, like everything else in a sync."""

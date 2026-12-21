@@ -369,17 +369,20 @@ async def delete_export(job_id: str, request: Request) -> None:
     if row is None:
         raise HTTPException(404, f"export {job_id!r} not found")
 
+    # The row first: a file left behind by a crash is swept at startup
+    # (`export.sweep_orphan_exports`), a row without its file would stay.
+    async with db.transaction() as tx:
+        await tx.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+
     if row["result_path"]:
         path = Path(row["result_path"])
         try:
             path.unlink(missing_ok=True)
             export.timeline_path_for(path).unlink(missing_ok=True)
         except OSError as exc:
-            # best-effort — the job row is still removed below
+            # best-effort — the job row is gone already
             logger.warning("could not delete export file %s: %s", path, exc)
 
-    await db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
-    await db.commit()
     await audio_retention.notify_storage_changed(request.app, "export-deleted", row["doc_id"])
 
 
@@ -395,10 +398,10 @@ async def export_delivered(job_id: str, request: Request) -> None:
         raise HTTPException(409, f"export {job_id!r} is not finished (status={row['status']!r})")
 
     if not row["delivered_at"]:
-        await db.execute(
-            "UPDATE jobs SET delivered_at = ? WHERE id = ?", (export._now_iso(), job_id)
-        )
-        await db.commit()
+        async with db.transaction() as tx:
+            await tx.execute(
+                "UPDATE jobs SET delivered_at = ? WHERE id = ?", (export._now_iso(), job_id)
+            )
 
     if row["result_path"]:
         path = Path(row["result_path"])

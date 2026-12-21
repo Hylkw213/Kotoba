@@ -5,15 +5,16 @@ from __future__ import annotations
 import json
 
 from tests.test_export import _insert_doc
+from tests.dbwrite import write
 
 
 async def _job(db, jid, doc_id, status, kind="export", fmt="mp3"):
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO jobs (id, doc_id, kind, status, progress, message, params_json, created_at)"
         " VALUES (?,?,?,?,?,?,?,?)",
         (jid, doc_id, kind, status, 12.5, "msg", json.dumps({"format": fmt}), f"2026-01-01T00:00:0{len(jid) % 9}"),
     )
-    await db.commit()
 
 
 async def test_lists_pending_and_running_only(client):

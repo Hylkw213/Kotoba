@@ -21,8 +21,10 @@ import re
 
 import asyncio
 import json
+import sqlite3
 
 import aiosqlite
+import pytest
 
 from app.config import get_docs_dir
 from app.db import SCHEMA_PATH, SCHEMA_VERSION, open_db
@@ -30,6 +32,7 @@ from app.engine_schemas import SynthesizeMeta, SynthesizeResponse
 from app.services import audio_store
 from tests.conftest import read_sse
 from tests.fake_engine import make_wav_b64
+from tests.dbwrite import write
 
 
 def _chunk(index: int) -> dict:
@@ -58,12 +61,12 @@ async def _seed_doc(
     engine_id: str = "kokoro",
     voice_id: str = "af_heart",
 ) -> None:
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at, engine_id, voice_id) "
         "VALUES (?,?,?,?,?,?,?)",
         (doc_id, doc_id, "f.pdf", "ready", "now", engine_id, voice_id),
     )
-    await db.commit()
     doc_dir = get_docs_dir() / doc_id
     doc_dir.mkdir(parents=True, exist_ok=True)
     (doc_dir / "chunks.json").write_text(json.dumps([_chunk(i) for i in range(n_chunks)]))
@@ -198,8 +201,7 @@ async def test_enqueue_appends_and_position_zero_generates_next(client):
 async def test_enqueue_unknown_or_deleted_doc_404(client):
     db = client.app.state.db
     await _seed_doc(db, "doc-1")
-    await db.execute("UPDATE documents SET deleted_at = '2020-01-01T00:00:00Z' WHERE id = 'doc-1'")
-    await db.commit()
+    await write(db, "UPDATE documents SET deleted_at = '2020-01-01T00:00:00Z' WHERE id = 'doc-1'")
 
     r = await client.post("/api/generation/queue", json={"doc_id": "nope"})
     assert r.status_code == 404
@@ -283,6 +285,80 @@ async def test_reorder_ignores_unqueued_ids_and_keeps_omitted_ones_at_the_end(cl
     # doc-2 (omitted, but still queued) kept, appended at the end.
     assert [i["doc_id"] for i in body["items"]] == ["doc-3", "doc-1", "doc-2"]
     assert [i["position"] for i in body["items"]] == [0, 1, 2]
+
+
+# ---- queue writes are one transaction: a failure saves nothing -------------
+
+
+async def test_handle_doc_complete_failure_keeps_the_book_queued(client):
+    """Dequeue and the prepared_at stamp are one transaction: when the
+    stamp's UPDATE fails (a real SQLite abort from a temporary trigger,
+    not a patched function), the dequeue rolls back too -- the book stays
+    queued with prepared_at still NULL, so the next completion fires the
+    same way and nothing half-finished is saved."""
+    from app.services import generation
+
+    db = client.app.state.db
+    await _seed_doc(db, "a")
+    await client.post("/api/generation/queue", json={"doc_id": "a"})
+
+    await write(
+        db,
+        "CREATE TRIGGER abort_prepared_at BEFORE UPDATE OF prepared_at ON documents "
+        "WHEN NEW.id = 'a' BEGIN SELECT RAISE(ABORT, 'boom'); END"
+    )
+    try:
+        with pytest.raises(sqlite3.IntegrityError):
+            await generation.handle_doc_complete(client.app, "a")
+    finally:
+        await write(db, "DROP TRIGGER abort_prepared_at")
+
+    cur = await db.execute(
+        "SELECT background_synthesis, queue_position, prepared_at, audio_mode FROM documents WHERE id = 'a'"
+    )
+    row = await cur.fetchone()
+    assert (row["background_synthesis"], row["queue_position"]) == (1, 0)  # still queued
+    assert row["prepared_at"] is None
+    assert row["audio_mode"] == "full"
+
+
+async def test_reorder_failure_keeps_the_old_order(client):
+    """The read, every position rewrite and the renormalize are one
+    transaction: when one UPDATE fails partway (a real SQLite abort from a
+    temporary trigger), the position rewrites that already ran roll back
+    too -- the old order is kept exactly, and a later, unrelated committed
+    write still works and keeps it."""
+    from app.services import generation
+
+    db = client.app.state.db
+    for doc_id in ("doc-1", "doc-2", "doc-3"):
+        await _seed_doc(db, doc_id)
+        await client.post("/api/generation/queue", json={"doc_id": doc_id})
+
+    # doc-2 is last in the new order, so its rewrite aborts the
+    # transaction after doc-3's and doc-1's already ran.
+    await write(
+        db,
+        "CREATE TRIGGER abort_queue_position BEFORE UPDATE OF queue_position ON documents "
+        "WHEN NEW.id = 'doc-2' BEGIN SELECT RAISE(ABORT, 'boom'); END"
+    )
+    try:
+        with pytest.raises(sqlite3.IntegrityError):
+            await generation.reorder(client.app, ["doc-3", "doc-1"])
+    finally:
+        await write(db, "DROP TRIGGER abort_queue_position")
+
+    cur = await db.execute(
+        "SELECT id FROM documents WHERE queue_position IS NOT NULL ORDER BY queue_position"
+    )
+    assert [r["id"] for r in await cur.fetchall()] == ["doc-1", "doc-2", "doc-3"]  # old order kept
+
+    # A later, unrelated committed write still works and keeps it.
+    await write(db, "UPDATE documents SET title = 'renamed' WHERE id = 'doc-2'")
+    cur = await db.execute(
+        "SELECT id FROM documents WHERE queue_position IS NOT NULL ORDER BY queue_position"
+    )
+    assert [r["id"] for r in await cur.fetchall()] == ["doc-1", "doc-2", "doc-3"]
 
 
 # ---- GET /api/generation: shape, ordering, counts --------------------------
@@ -603,9 +679,8 @@ async def test_batch_enqueue_skips_unknown_trashed_and_not_ready(client):
     db = client.app.state.db
     for d in ("ok", "trashed", "pending"):
         await _seed_doc(db, d)
-    await db.execute("UPDATE documents SET deleted_at = 'now' WHERE id = 'trashed'")
-    await db.execute("UPDATE documents SET status = 'extracting' WHERE id = 'pending'")
-    await db.commit()
+    await write(db, "UPDATE documents SET deleted_at = 'now' WHERE id = 'trashed'")
+    await write(db, "UPDATE documents SET status = 'extracting' WHERE id = 'pending'")
 
     r = await client.post(
         "/api/generation/queue/batch", json={"doc_ids": ["nope", "trashed", "ok", "pending"]}

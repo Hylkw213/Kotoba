@@ -26,6 +26,7 @@ import aiosqlite
 from fastapi import APIRouter, HTTPException, Request
 
 from app import config
+from app.db import Database
 from app.models import Settings, SettingsUpdate, VoiceRef
 from app.services import audio_store, doc_language, generation, library_scan
 from app.services.events import GLOBAL_TOPIC
@@ -106,15 +107,15 @@ async def _validate_preferred_voices(
     return out
 
 
-async def _fetch_row(db: aiosqlite.Connection) -> aiosqlite.Row:
+async def _fetch_row(db: Database) -> aiosqlite.Row:
     cur = await db.execute("SELECT * FROM settings WHERE id = 1")
     row = await cur.fetchone()
     if row is None:
         # Defensive only -- the migration/schema.sql always seeds this row
         # for both fresh and upgraded DBs -- but a DB that somehow lost it
         # shouldn't 500 forever; reseed with the column defaults and retry.
-        await db.execute("INSERT OR IGNORE INTO settings (id) VALUES (1)")
-        await db.commit()
+        async with db.transaction() as tx:
+            await tx.execute("INSERT OR IGNORE INTO settings (id) VALUES (1)")
         cur = await db.execute("SELECT * FROM settings WHERE id = 1")
         row = await cur.fetchone()
     return row
@@ -122,14 +123,14 @@ async def _fetch_row(db: aiosqlite.Connection) -> aiosqlite.Row:
 
 @router.get("", response_model=Settings)
 async def get_settings(request: Request) -> Settings:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     row = await _fetch_row(db)
     return _row_to_settings(row)
 
 
 @router.put("", response_model=Settings)
 async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
-    db: aiosqlite.Connection = request.app.state.db
+    db: Database = request.app.state.db
     engines_mgr = request.app.state.engines
     row = await _fetch_row(db)
 
@@ -218,8 +219,8 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
 
     if fields:
         set_clause = ", ".join(f"{k} = ?" for k in fields)
-        await db.execute(f"UPDATE settings SET {set_clause} WHERE id = 1", tuple(fields.values()))
-        await db.commit()
+        async with db.transaction() as tx:
+            await tx.execute(f"UPDATE settings SET {set_clause} WHERE id = 1", tuple(fields.values()))
 
     # `skip_credits` is global too: refresh the scheduler's cached copy and
     # wake every loop so skipped/unskipped credit chunks are re-ranked now.

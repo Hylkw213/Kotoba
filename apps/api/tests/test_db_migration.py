@@ -5,6 +5,7 @@ index set as a fresh one."""
 from __future__ import annotations
 
 from app.db import SCHEMA_VERSION, open_db
+from tests.dbwrite import write
 
 
 async def _indexes(conn) -> set[str]:
@@ -19,10 +20,9 @@ async def test_v16_chunk_audio_index_migrates_to_fresh_shape(tmp_path):
     try:
         fresh_indexes = await _indexes(fresh)
         # Rewind to the v16 shape.
-        await fresh.execute("DROP INDEX idx_chunk_audio_doc_engine_voice_speed")
-        await fresh.execute("CREATE INDEX idx_chunk_audio_doc_id ON chunk_audio (doc_id)")
-        await fresh.execute("PRAGMA user_version = 16")
-        await fresh.commit()
+        await write(fresh, "DROP INDEX idx_chunk_audio_doc_engine_voice_speed")
+        await write(fresh, "CREATE INDEX idx_chunk_audio_doc_id ON chunk_audio (doc_id)")
+        await write(fresh, "PRAGMA user_version = 16")
     finally:
         await fresh.close()
     assert "idx_chunk_audio_doc_engine_voice_speed" in fresh_indexes
@@ -41,9 +41,8 @@ async def test_v17_gets_global_skip_credits_default_on(tmp_path):
     path = tmp_path / "v17.sqlite"
     conn = await open_db(path)
     try:
-        await conn.execute("ALTER TABLE settings DROP COLUMN skip_credits")
-        await conn.execute("PRAGMA user_version = 17")
-        await conn.commit()
+        await write(conn, "ALTER TABLE settings DROP COLUMN skip_credits")
+        await write(conn, "PRAGMA user_version = 17")
     finally:
         await conn.close()
 
@@ -63,16 +62,16 @@ async def test_v42_drops_the_audio_retention_columns(tmp_path):
     path = tmp_path / "v42.sqlite"
     conn = await open_db(path)
     try:
-        await conn.execute("ALTER TABLE settings ADD COLUMN keep_synthesized_audio INTEGER NOT NULL DEFAULT 0")
-        await conn.execute("ALTER TABLE settings ADD COLUMN audio_retention_days INTEGER NOT NULL DEFAULT 7")
-        await conn.execute("ALTER TABLE documents ADD COLUMN audio_last_used_at TEXT")
-        await conn.execute("UPDATE settings SET default_speed = 1.5")
-        await conn.execute(
+        await write(conn, "ALTER TABLE settings ADD COLUMN keep_synthesized_audio INTEGER NOT NULL DEFAULT 0")
+        await write(conn, "ALTER TABLE settings ADD COLUMN audio_retention_days INTEGER NOT NULL DEFAULT 7")
+        await write(conn, "ALTER TABLE documents ADD COLUMN audio_last_used_at TEXT")
+        await write(conn, "UPDATE settings SET default_speed = 1.5")
+        await write(
+            conn,
             "INSERT INTO documents (id, title, filename, status, created_at, audio_last_used_at) "
             "VALUES ('a', 't', 'f.pdf', 'ready', '2026-01-01', '2026-02-02')"
         )
-        await conn.execute("PRAGMA user_version = 42")
-        await conn.commit()
+        await write(conn, "PRAGMA user_version = 42")
     finally:
         await conn.close()
 
@@ -97,14 +96,14 @@ async def test_v26_gets_listening_stats(tmp_path):
     path = tmp_path / "v26.sqlite"
     conn = await open_db(path)
     try:
-        await conn.execute(
+        await write(
+            conn,
             "INSERT INTO documents (id, title, filename, status, created_at, finished, last_active_at) "
             "VALUES ('d', 'T', 'f.pdf', 'ready', '2026-01-01T00:00:00+00:00', 1, '2026-02-02T00:00:00+00:00')"
         )
-        await conn.execute("DROP TABLE listening_sessions")
-        await conn.execute("ALTER TABLE documents DROP COLUMN finished_at")
-        await conn.execute("PRAGMA user_version = 26")
-        await conn.commit()
+        await write(conn, "DROP TABLE listening_sessions")
+        await write(conn, "ALTER TABLE documents DROP COLUMN finished_at")
+        await write(conn, "PRAGMA user_version = 26")
     finally:
         await conn.close()
 
@@ -124,18 +123,19 @@ async def test_v27_gets_bookmark_synced_at(tmp_path):
     path = tmp_path / "v27.sqlite"
     conn = await open_db(path)
     try:
-        await conn.execute(
+        await write(
+            conn,
             "INSERT INTO documents (id, title, filename, status, created_at) "
             "VALUES ('d', 'T', 'f.pdf', 'ready', '2026-01-01T00:00:00+00:00')"
         )
-        await conn.execute("DROP INDEX idx_bookmarks_synced")
-        await conn.execute("ALTER TABLE bookmarks DROP COLUMN synced_at")
-        await conn.execute(
+        await write(conn, "DROP INDEX idx_bookmarks_synced")
+        await write(conn, "ALTER TABLE bookmarks DROP COLUMN synced_at")
+        await write(
+            conn,
             "INSERT INTO bookmarks (id, document_id, sentence_id, quote, context_hash, created_at, updated_at) "
             "VALUES ('b1', 'd', 's', 'q', 'h', '2026-01-01T00:00:00+00:00', '2026-03-03T00:00:00+00:00')"
         )
-        await conn.execute("PRAGMA user_version = 27")
-        await conn.commit()
+        await write(conn, "PRAGMA user_version = 27")
     finally:
         await conn.close()
 
@@ -152,9 +152,8 @@ async def test_v28_gets_downloads_paused_default_off(tmp_path):
     path = tmp_path / "v28.sqlite"
     conn = await open_db(path)
     try:
-        await conn.execute("ALTER TABLE settings DROP COLUMN downloads_paused")
-        await conn.execute("PRAGMA user_version = 28")
-        await conn.commit()
+        await write(conn, "ALTER TABLE settings DROP COLUMN downloads_paused")
+        await write(conn, "PRAGMA user_version = 28")
     finally:
         await conn.close()
 
@@ -174,17 +173,17 @@ async def test_v29_gets_prepared_at_backfilled_for_prepared_books(tmp_path):
     path = tmp_path / "v29.sqlite"
     conn = await open_db(path)
     try:
-        await conn.execute("ALTER TABLE documents ADD COLUMN audio_last_used_at TEXT")
+        await write(conn, "ALTER TABLE documents ADD COLUMN audio_last_used_at TEXT")
         for doc_id, mode, qpos in (("a", "full", None), ("b", "full", 0), ("c", "save", None)):
-            await conn.execute(
+            await write(
+                conn,
                 "INSERT INTO documents (id, title, filename, status, created_at, audio_mode, queue_position, "
                 "audio_last_used_at) VALUES (?, 't', 'f.pdf', 'ready', '2026-01-01T00:00:00+00:00', ?, ?, "
                 "'2026-02-02T00:00:00+00:00')",
                 (doc_id, mode, qpos),
             )
-        await conn.execute("ALTER TABLE documents DROP COLUMN prepared_at")
-        await conn.execute("PRAGMA user_version = 29")
-        await conn.commit()
+        await write(conn, "ALTER TABLE documents DROP COLUMN prepared_at")
+        await write(conn, "PRAGMA user_version = 29")
     finally:
         await conn.close()
 
@@ -205,11 +204,10 @@ async def test_v31_parallel_prepare_resets_to_null_limit(tmp_path):
     path = tmp_path / "v31.sqlite"
     conn = await open_db(path)
     try:
-        await conn.execute("ALTER TABLE settings DROP COLUMN parallel_prepare")
-        await conn.execute("ALTER TABLE settings ADD COLUMN parallel_prepare INTEGER NOT NULL DEFAULT 1")
-        await conn.execute("UPDATE settings SET parallel_prepare = 3")
-        await conn.execute("PRAGMA user_version = 31")
-        await conn.commit()
+        await write(conn, "ALTER TABLE settings DROP COLUMN parallel_prepare")
+        await write(conn, "ALTER TABLE settings ADD COLUMN parallel_prepare INTEGER NOT NULL DEFAULT 1")
+        await write(conn, "UPDATE settings SET parallel_prepare = 3")
+        await write(conn, "PRAGMA user_version = 31")
     finally:
         await conn.close()
 
@@ -217,7 +215,7 @@ async def test_v31_parallel_prepare_resets_to_null_limit(tmp_path):
     try:
         cur = await migrated.execute("SELECT parallel_prepare FROM settings WHERE id = 1")
         assert (await cur.fetchone())["parallel_prepare"] is None
-        await migrated.execute("UPDATE settings SET parallel_prepare = NULL")  # nullable now
+        await write(migrated, "UPDATE settings SET parallel_prepare = NULL")  # nullable now
         cur = await migrated.execute("PRAGMA user_version")
         assert (await cur.fetchone())[0] == SCHEMA_VERSION
     finally:
@@ -229,13 +227,13 @@ async def test_v32_gets_chunk_audio_updated_at(tmp_path):
     path = tmp_path / "v32.sqlite"
     conn = await open_db(path)
     try:
-        await conn.execute("ALTER TABLE chunk_audio DROP COLUMN updated_at")
-        await conn.execute(
+        await write(conn, "ALTER TABLE chunk_audio DROP COLUMN updated_at")
+        await write(
+            conn,
             "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, error) "
             "VALUES ('d','c','e','v',1.0,'failed','boom')"
         )
-        await conn.execute("PRAGMA user_version = 32")
-        await conn.commit()
+        await write(conn, "PRAGMA user_version = 32")
     finally:
         await conn.close()
 
@@ -253,9 +251,8 @@ async def test_v32_gets_chunk_audio_updated_at(tmp_path):
 async def test_v35_gets_opus_bitrate_24(tmp_path):
     db_path = tmp_path / "v35.db"
     migrated = await open_db(db_path)
-    await migrated.execute("ALTER TABLE settings DROP COLUMN opus_bitrate_kbps")
-    await migrated.execute("PRAGMA user_version = 35")
-    await migrated.commit()
+    await write(migrated, "ALTER TABLE settings DROP COLUMN opus_bitrate_kbps")
+    await write(migrated, "PRAGMA user_version = 35")
     await migrated.close()
     migrated = await open_db(db_path)
     try:
@@ -270,10 +267,9 @@ async def test_v35_gets_opus_bitrate_24(tmp_path):
 async def test_v36_gets_document_language_columns(tmp_path):
     db_path = tmp_path / "v36.db"
     migrated = await open_db(db_path)
-    await migrated.execute("ALTER TABLE documents DROP COLUMN language")
-    await migrated.execute("ALTER TABLE documents DROP COLUMN language_version")
-    await migrated.execute("PRAGMA user_version = 36")
-    await migrated.commit()
+    await write(migrated, "ALTER TABLE documents DROP COLUMN language")
+    await write(migrated, "ALTER TABLE documents DROP COLUMN language_version")
+    await write(migrated, "PRAGMA user_version = 36")
     await migrated.close()
     migrated = await open_db(db_path)
     try:
@@ -289,9 +285,8 @@ async def test_v36_gets_document_language_columns(tmp_path):
 async def test_v37_gets_empty_preferred_voices(tmp_path):
     db_path = tmp_path / "v37.db"
     migrated = await open_db(db_path)
-    await migrated.execute("ALTER TABLE settings DROP COLUMN preferred_voices_json")
-    await migrated.execute("PRAGMA user_version = 37")
-    await migrated.commit()
+    await write(migrated, "ALTER TABLE settings DROP COLUMN preferred_voices_json")
+    await write(migrated, "PRAGMA user_version = 37")
     await migrated.close()
     migrated = await open_db(db_path)
     try:
@@ -306,9 +301,8 @@ async def test_v37_gets_empty_preferred_voices(tmp_path):
 async def test_v38_gets_no_enabled_voice_models(tmp_path):
     db_path = tmp_path / "v38.db"
     migrated = await open_db(db_path)
-    await migrated.execute("ALTER TABLE settings DROP COLUMN enabled_engines_json")
-    await migrated.execute("PRAGMA user_version = 38")
-    await migrated.commit()
+    await write(migrated, "ALTER TABLE settings DROP COLUMN enabled_engines_json")
+    await write(migrated, "PRAGMA user_version = 38")
     await migrated.close()
     migrated = await open_db(db_path)
     try:
@@ -325,13 +319,13 @@ async def test_v39_gets_skip_references_default_on(tmp_path):
     path = tmp_path / "v39.sqlite"
     conn = await open_db(path)
     try:
-        await conn.execute("ALTER TABLE settings DROP COLUMN default_skip_references")
-        await conn.execute("ALTER TABLE documents DROP COLUMN skip_references")
-        await conn.execute(
+        await write(conn, "ALTER TABLE settings DROP COLUMN default_skip_references")
+        await write(conn, "ALTER TABLE documents DROP COLUMN skip_references")
+        await write(
+            conn,
             "INSERT INTO documents (id, title, filename, status, created_at) VALUES ('d', 't', 't.pdf', 'ready', '2026-01-01')"
         )
-        await conn.execute("PRAGMA user_version = 39")
-        await conn.commit()
+        await write(conn, "PRAGMA user_version = 39")
     finally:
         await conn.close()
 
@@ -349,9 +343,8 @@ async def test_v41_gets_no_favourite_voices(tmp_path):
     path = tmp_path / "v41.sqlite"
     conn = await open_db(path)
     try:
-        await conn.execute("ALTER TABLE settings DROP COLUMN favourite_voices_json")
-        await conn.execute("PRAGMA user_version = 41")
-        await conn.commit()
+        await write(conn, "ALTER TABLE settings DROP COLUMN favourite_voices_json")
+        await write(conn, "PRAGMA user_version = 41")
     finally:
         await conn.close()
 
