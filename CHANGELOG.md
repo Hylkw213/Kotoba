@@ -5,6 +5,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Changing a playing book's language no longer stops all audio**: the parts
+  spoken differently in the new language (numbers, abbreviations) were made
+  again and again from the old text, so playback stopped at the first of them
+  and no other book got audio until Kotoba was restarted. They are now made
+  once, from the new text. (#226)
 - **Phone: at the end of a book or file the player shows play**: it kept
   showing pause, and Android kept the media notification on "playing", so it
   couldn't be swiped away. (#214)

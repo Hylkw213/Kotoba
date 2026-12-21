@@ -289,6 +289,8 @@ class JobRunner:
                 logger.debug("discarding job for %s/%s: vram_pressure", doc_id, chunk_id)
                 return
 
+            if await self._text_changed(doc_id, chunk, engine_id, voice_id, speed):
+                return
             await audio_store.set_status(s.db, doc_id, chunk_id, engine_id, voice_id, speed, "synthesizing")
             if audio_store.has_speakable_text(chunk["normalized_text"]):
                 await s.engines.acquire_instance(instance_id)
@@ -310,6 +312,8 @@ class JobRunner:
                 # The book may come back from the trash: without this its
                 # part would say `synthesizing` with nobody making it.
                 await self._requeue_cancelled(doc_id, chunk, engine_id, voice_id, speed)
+                return
+            if await self._text_changed(doc_id, chunk, engine_id, voice_id, speed):
                 return
             words, timing_source_out = timings.compute_words(
                 chunk_text=chunk["text"],
@@ -455,6 +459,44 @@ class JobRunner:
             finally:
                 reserved.discard(job["key"])
                 s._wake_instance(instance_id)
+
+    async def _text_changed(
+        self, doc_id: str, chunk: dict[str, Any], engine_id: str, voice_id: str, speed: float
+    ) -> bool:
+        """Whether the part's spoken text changed since this job was handed
+        out (its book's language was changed, #226): its audio would say the
+        old text. Saved, it was deleted as stale by the next check against
+        the new chunks, the row still said `ready` (the player looped on a
+        part with no file) and the scheduler made it again, without end and
+        ahead of every other book. Not made then: the scheduler reads the
+        book's chunks again, and the part goes back to `pending` with an
+        attempt counted, so a part whose text never settles fails instead.
+        A part no longer in the book, or a book without chunks, is left to
+        the paths that handle those."""
+        try:
+            current = await chunk_store.chunk_by_id(doc_id, chunk["id"])
+        except (FileNotFoundError, ValueError):
+            return False
+        if current is None or current.get("text_hash") == chunk.get("text_hash"):
+            return False
+        s = self._s
+        chunk_id = chunk["id"]
+        logger.info("part %s/%s changed while it was made; making it again from its new text", doc_id, chunk_id)
+        s.invalidate_doc(doc_id)
+        attempts = await audio_store.increment_attempts(s.db, doc_id, chunk_id, engine_id, voice_id, speed)
+        if attempts >= tunables.MAX_ATTEMPTS:
+            error_text = "the text of this part kept changing while it was made"
+            await audio_store.set_status(
+                s.db, doc_id, chunk_id, engine_id, voice_id, speed, "failed", error=error_text
+            )
+            await s.bus.publish(
+                f"doc:{doc_id}", "chunk.failed",
+                {"chunk_id": chunk_id, "engine_id": engine_id, "voice_id": voice_id, "speed": speed, "error": error_text},
+            )
+            await s._notify_doc_stuck_if_settled(doc_id, engine_id, voice_id)
+        else:
+            await audio_store.set_status(s.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending")
+        return True
 
     async def _requeue_cancelled(
         self, doc_id: str, chunk: dict[str, Any], engine_id: str, voice_id: str, speed: float
