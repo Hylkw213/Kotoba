@@ -17,6 +17,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
   much of it is in each, and **Delete unused** removes audio in voices the book
   doesn't play any more. (#161)
 - **All voices are equally loud**, in books, exports and voice samples. (#161)
+- **Phone: a book you open with Kotoba is no longer lost** when Android closes
+  the app in its first seconds: it is added the next time the app starts.
+  (#190)
+- **Phone: a very long book title no longer fills the screen** in the "Added"
+  message; it is cut short. (#189)
 - **Phone: start without a computer**: the app no longer has to be paired first.
   Its first screen also offers **Add a book**: choose an EPUB and Android's own
   voice reads it. Pair whenever you like, also later, from Settings; the books

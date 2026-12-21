@@ -70,7 +70,11 @@ final appMessenger = GlobalKey<ScaffoldMessengerState>();
 void showAppMessage(String text) =>
     (WidgetsBinding.instance..ensureVisualUpdate()).addPostFrameCallback((_) {
       appMessenger.currentState?.showSnackBar(
-        SnackBar(content: Text(text), duration: const Duration(seconds: 6)),
+        SnackBar(
+          // Never the whole screen, whatever a book's name is (#189).
+          content: Text(text, maxLines: 6, overflow: TextOverflow.ellipsis),
+          duration: const Duration(seconds: 6),
+        ),
       );
     }, debugLabel: 'showAppMessage');
 

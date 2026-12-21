@@ -215,6 +215,12 @@ void main() {
       expect(said.single, contains('“photo.jpg”'));
     });
 
+    test('a very long name is cut short in the message (#189)', () async {
+      await open([file('${'x' * 30000}.jpg', [1])]);
+      expect(said.single, contains('“${'x' * 59}…”'));
+      expect(said.single.length, lessThan(200));
+    });
+
     test(
       'the desktop refuses a file: it says why, and nothing loops',
       () async {

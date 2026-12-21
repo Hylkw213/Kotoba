@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 
 import '../epub/zip_file.dart' show EpubProblem;
+import '../logic/labels.dart';
 import 'local_books.dart';
 import 'upload_manager.dart';
 
@@ -41,7 +42,7 @@ Future<String?> addBooks(
     problem == null ? sent.add(filename) : bad.add(problem);
   }
   final parts = [
-    if (here.length == 1) 'Added “${here.single}”.',
+    if (here.length == 1) 'Added ${quoted(here.single)}.',
     if (here.length > 1) 'Added ${here.length} books.',
     if (sent.isNotEmpty) uploads.addedMessage(sent),
     if (uploads.app.isPaired &&
