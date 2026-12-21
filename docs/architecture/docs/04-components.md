@@ -13,10 +13,10 @@ That view is honest but dense. Two narrower ones are easier to follow:
 The two pieces worth understanding first are the **Synthesis Scheduler**
 and the **Engine Manager**. The scheduler decides *what* should be
 synthesized, from a queue it recomputes every tick rather than stores
-(ADR 3). The engine manager decides *whether and where* it may run, under
-the three stacked GPU policies (ADR 10) and across the engine pool
-(ADR 11) — currently a pool of one Kokoro container, since the
-multi-replica deployment was removed while the pool-aware code stays.
+(ADR 3). The engine manager decides *whether and where* it may run: which
+process of the engine's pool, and whether there is VRAM for it (ADR 10,
+without the GPU mode that ADR 35 removed). The **Engine Scaler** decides how
+many processes that pool should have (ADR 36).
 Everything else in the container is ingestion, caching, the library
 lifecycle, or the HTTP surface over those.
 
@@ -40,8 +40,11 @@ inaudible-but-not-digitally-silent anchor tone in lockstep with playback.
 
 ![](embed:EngineComponents)
 
-Everything except the backend is shared by all four engines. The contract
+The view shows Kokoro. Everything except the backend is shared by all four
+engines. The contract
 server owns the load/unload lifecycle, the idle watchdog, and the two-lock
 concurrency scheme that overlaps one request's phonemization with another's
 GPU work (ADR 5). The guard sits between the server and the backend,
-bounding every attempt (ADR 6).
+bounding every attempt (ADR 6). The three engines without word timings of
+their own also share an aligner, which listens to each take to find them
+(ADR 38).

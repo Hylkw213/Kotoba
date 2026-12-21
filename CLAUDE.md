@@ -68,24 +68,29 @@ running engine — defaults to Kokoro on `:8101`) to confirm the contract
 still holds end-to-end. If you change the shape of the contract itself,
 edit both files identically in the same change.
 
-## Repo map (M2 subset — see the plan for the full picture)
+## Repo map
 
 ```
 docker-compose.yml   compose.dev.yml   justfile
 engines/
   base/               shared ROCm+python3.12 image every engine builds FROM
-  common/             the one contract implementation (server/backend/schemas/audio/...)
+  common/             the one contract implementation (server/backend/schemas/audio/
+                      guard/align/...)
   kokoro/             the default engine (preset voices, native word timings)
-packages/textpipe/    PDF -> clean text -> chunks (pure Python, CPU-testable; M1)
-apps/api/             FastAPI: /api/health, /api/engines, /api/docs/* + SSE (M2);
-                      multi-stage Dockerfile builds apps/web into its static dir
-apps/web/             React+Vite+TS SPA: upload/library/reader (M2); playback is
-                      a disabled placeholder until M3
-apps/desktop/         Electron app: runs the api + Kokoro natively (no Docker),
+  kitten/ zonos/ voxcpm/
+                      voice models the user turns on (ADR 38); voxcpm is GPU only
+packages/textpipe/    books and documents -> clean text -> chunks (pure Python,
+                      CPU-testable)
+apps/api/             FastAPI: library, extraction, synthesis scheduler, exports, SSE.
+                      Routers use services, never the other way round
+apps/web/             React+Vite+TS SPA: library, reader, player, queue, settings
+apps/desktop/         Electron app: runs the api + engines natively (no Docker),
                       starts them on open, stops them on close (see below)
+apps/mobile/          Flutter phone app; its desktop side is apps/desktop/src/phone
 tests/contract/       engine contract test, run against any engines/* container
+tests/e2e/            Playwright, against a running stack
 docs/architecture/    Structurizr (C4) model + decision records (`just diagrams`)
-scripts/              justfile recipe bodies (contract-test.sh, smoke.sh, download-models.sh)
+scripts/              justfile recipe bodies, CI checks, release and packaging
 samples/              public-domain PDFs used by textpipe/api tests
 ```
 
@@ -133,7 +138,7 @@ See ADR 25 and ADR 28, `docs/native-desktop-plan.md`, and
   tar.gz (it assembles `apps/desktop/resources/`, which is generated and
   gitignored). There are no GHCR images any more.
 
-## Extraction pipeline (M1 + M2)
+## Extraction pipeline
 
 `apps/api/app/services/extraction.py` runs `textpipe.pipeline.run` in a
 `ProcessPoolExecutor` (module-level pool, created in the app lifespan) so a
@@ -199,8 +204,7 @@ and cancelling the app task once enough events have been seen — use it
 
 - `just contract [url]` — engine HTTP contract, works against any
   `engines/*` container.
-- `just test` — runs `packages/textpipe` tests (once they exist) and
-  `apps/api` tests.
+- `just test` — runs the `packages/textpipe`, `apps/api` and `apps/web` tests.
 - `just types` — pyright, ruff and the desktop's TypeScript check; CI runs
   them in the `api`, `textpipe` and `desktop` jobs. An exception names its
   rule and says why: `# pyright: ignore[rule] -- reason`.
