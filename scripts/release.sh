@@ -132,8 +132,14 @@ changelog() {  # Unreleased -> "<version> (<date>)", new empty Unreleased on top
             { print }
         ' CHANGELOG.md >CHANGELOG.md.new
         mv CHANGELOG.md.new CHANGELOG.md
-        echo "$list" | xargs rm -f --
-        echo "==> moved $(echo "$list" | wc -l) entries from changelog.d/ into CHANGELOG.md"
+        if [ "${DRY:-0}" -eq 1 ]; then
+            # A dry run may have fragments not committed yet, which
+            # `git checkout -- .` couldn't bring back: they stay.
+            echo "==> copied $(echo "$list" | wc -l) changelog.d/ files into CHANGELOG.md (dry run: the files stay)"
+        else
+            echo "$list" | xargs rm -f --
+            echo "==> moved $(echo "$list" | wc -l) changelog.d/ files into CHANGELOG.md"
+        fi
     fi
     rm -f "$entries"
 }
