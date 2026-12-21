@@ -19,7 +19,31 @@ function DismissIcon() {
   );
 }
 
-/** Engine load/download progress strip, seeded from `GET /api/engines` and
+function gb(mb: number): string {
+  return `${(mb / 1024).toFixed(1)} GB`;
+}
+
+/** What the VRAM-pressure notice says. When "Video memory to keep free" is
+ * what leaves too little room (more than the card has, or more than other
+ * apps use), it names that setting instead of blaming other apps (#232). */
+export function gpuPressureText(gpu: GpuStatus | null): string {
+  const reserve = gpu?.reserve_mb;
+  const total = gpu?.total_mb;
+  const others = gpu?.others_mb;
+  const fix = "Lower it in Settings > Performance.";
+  if (reserve != null && total != null && reserve >= total) {
+    return `Synthesis paused — Video memory to keep free (${gb(reserve)}) is more than this card has (${gb(total)}). ${fix}`;
+  }
+  if (reserve != null && total != null && others != null && others < reserve) {
+    return `Synthesis paused — Video memory to keep free (${gb(reserve)}) and other apps (${gb(others)}) leave too little of this card's ${gb(total)}. ${fix}`;
+  }
+  if (others != null) {
+    return `Synthesis paused — other apps are using ${Math.round(others)} MB of VRAM`;
+  }
+  return "Synthesis paused — not enough free VRAM";
+}
+
+/** Engine load/download progress strip/** Engine load/download progress strip, seeded from `GET /api/engines` and
  * kept live by the global SSE stream's `engine.status` events (see
  * `App.tsx`). Scoped to the current document's own active engine
  * (`activeEngineId`, i.e. `doc.engine_id`) — an unrelated engine stuck
@@ -83,10 +107,7 @@ export function StatusBanner({
   }, [settings, loadSettings]);
 
   const showPressureNotice = Boolean(gpuStatus?.pressure) && !pressureNoticeDismissed;
-  const pressureText =
-    gpuStatus?.pressure && gpuStatus.others_mb != null
-      ? `Synthesis paused — other apps are using ${Math.round(gpuStatus.others_mb)} MB of VRAM`
-      : "Synthesis paused — not enough free VRAM";
+  const pressureText = gpuPressureText(gpuStatus);
 
   const notable = bannerEngines(engines, activeEngineId).filter(
     (e) => dismissed[e.id] !== (availabilityReason(e) ?? ""),

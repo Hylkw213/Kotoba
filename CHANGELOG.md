@@ -5,6 +5,10 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Desktop: "Video memory to keep free" can't be more than the graphics card
+  has**: Settings refuses it, and says so beside the field if an earlier one
+  is. When that setting is what leaves too little room, the "Synthesis
+  paused" notice now names it instead of blaming other apps. (#232)
 - **Phone: at the end of a book or file the player shows play**: it kept
   showing pause, and Android kept the media notification on "playing", so it
   couldn't be swiped away. (#214)

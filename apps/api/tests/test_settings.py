@@ -546,3 +546,27 @@ async def test_put_settings_publishes_changed_event(client, monkeypatch, tmp_pat
     while not sub.queue.empty():
         seen.append(sub.queue.get_nowait())
     assert ("settings.changed", {"reason": "settings"}) in seen
+
+
+# ---- a reserve the card can't have (#232) ----
+
+
+async def test_put_settings_vram_reserve_above_card_422(client, monkeypatch):
+    gpu = {"available": True, "total_mb": 20464.0}
+    monkeypatch.setattr(client.app.state.engines, "vram_status", lambda: gpu)
+    r = await client.put("/api/settings", json={"vram_reserve_mb": 24000})
+    assert r.status_code == 422
+    assert "20.0 GB" in r.json()["detail"]
+    assert (await client.get("/api/settings")).json()["vram_reserve_mb"] == 4096
+    assert client.app.state.engines.vram_reserve_mb != 24000
+    # Less than the card is fine.
+    ok = await client.put("/api/settings", json={"vram_reserve_mb": 16000})
+    assert ok.status_code == 200
+    assert ok.json()["vram_reserve_mb"] == 16000
+
+
+async def test_put_settings_vram_reserve_unreadable_card_accepted(client, monkeypatch):
+    gpu = {"available": False, "total_mb": None}
+    monkeypatch.setattr(client.app.state.engines, "vram_status", lambda: gpu)
+    r = await client.put("/api/settings", json={"vram_reserve_mb": 24000})
+    assert r.status_code == 200

@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GpuStatus, Settings } from "../api/types";
-import { StatusBanner } from "./StatusBanner";
+import { StatusBanner, gpuPressureText } from "./StatusBanner";
 
 // Same `vi.hoisted` + mutable-fixture pattern `SettingsDialog.test.tsx`
 // uses -- `StatusBanner` reads `settings`/`loadSettings` from
@@ -151,5 +151,31 @@ describe("StatusBanner", () => {
     });
 
     expect(container.textContent).toContain("waiting for VRAM");
+  });
+
+  describe("gpuPressureText (#232)", () => {
+    const gpu = (over: Partial<GpuStatus>): GpuStatus => ({ ...benignGpuStatus(), pressure: true, ...over });
+
+    it("names the setting when it is more than the card has", () => {
+      expect(gpuPressureText(gpu({ total_mb: 20480, reserve_mb: 24000, others_mb: 882 }))).toBe(
+        "Synthesis paused — Video memory to keep free (23.4 GB) is more than this card has (20.0 GB). Lower it in Settings > Performance.",
+      );
+    });
+
+    it("names the setting when other apps use less than it keeps free", () => {
+      expect(gpuPressureText(gpu({ total_mb: 20480, reserve_mb: 12288, others_mb: 9216 }))).toBe(
+        "Synthesis paused — Video memory to keep free (12.0 GB) and other apps (9.0 GB) leave too little of this card's 20.0 GB. Lower it in Settings > Performance.",
+      );
+    });
+
+    it("blames other apps when they use more than is kept free", () => {
+      expect(gpuPressureText(gpu({ reserve_mb: 4000, others_mb: 17000 }))).toBe(
+        "Synthesis paused — other apps are using 17000 MB of VRAM",
+      );
+    });
+
+    it("without numbers, says only that there isn't enough", () => {
+      expect(gpuPressureText(null)).toBe("Synthesis paused — not enough free VRAM");
+    });
   });
 });
