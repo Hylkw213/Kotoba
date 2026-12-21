@@ -91,7 +91,8 @@ version is also its GitHub release notes (`scripts/release.sh`).
   audio. For this the phone keeps the text of every book in your library, after
   connecting once. Choose when to use it, and which voice, in Settings >
   Listening. Only voices that work offline are offered, so your books stay on
-  your own devices. (#97)
+  your own devices. Works with Google's and Samsung's speech engines. (#97,
+  #180)
 - **Phone: italics and bold while you read along**, as on the desktop, also
   offline. For EPUB and MOBI books. Books already on the phone get them the next
   time it is connected, without downloading the audio again; for a book added
