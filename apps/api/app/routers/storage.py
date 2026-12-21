@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
 
-from app.routers.documents import _fetch_doc_row
+from app.services.documents import fetch_doc_row
 from app.services import audio_retention
 
 router = APIRouter(tags=["storage"])
@@ -25,7 +25,7 @@ async def delete_doc_audio(doc_id: str, request: Request) -> None:
     drops to 'save' first (else the scheduler would re-synthesize it at
     once). Exports are untouched."""
     app = request.app
-    await _fetch_doc_row(app.state.db, doc_id)
+    await fetch_doc_row(app.state.db, doc_id)
     reason = await audio_retention._busy_reason(app, doc_id, allow_queued=True)
     if reason is not None:
         raise HTTPException(409, f"document {doc_id!r} audio is in use ({reason})")

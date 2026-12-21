@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS documents (
     -- NULL = active. Set to "now" (UTC isoformat, like every other
     -- timestamp column here) by `DELETE /api/docs/{id}` instead of
     -- actually removing the row -- the document disappears from every
-    -- normal listing/lookup (see routers/documents.py's `_fetch_doc_row`/
+    -- normal listing/lookup (see routers/documents.py's `fetch_doc_row`/
     -- `list_documents`) but is recoverable via `POST
     -- /api/docs/{id}/restore` until app/services/trash.py's periodic
     -- purge (TRASH_RETENTION_DAYS after this timestamp) deletes it for

@@ -17,7 +17,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from app.models import GenerationState
-from app.routers.documents import _fetch_doc_row
+from app.services.documents import fetch_doc_row
 from app.services import generation
 
 router = APIRouter(prefix="/api/generation", tags=["generation"])
@@ -54,7 +54,7 @@ async def get_generation(request: Request) -> GenerationState:
 async def enqueue_generation(body: EnqueueRequest, request: Request) -> GenerationState:
     # 404 on an unknown/soft-deleted doc, same as `routers/audio.py`'s
     # endpoints -- reused rather than duplicated (see that router).
-    await _fetch_doc_row(request.app.state.db, body.doc_id)
+    await fetch_doc_row(request.app.state.db, body.doc_id)
     await generation.enqueue(request.app, body.doc_id, body.position)
     return await generation.refresh_and_publish(request.app)
 
@@ -77,7 +77,7 @@ async def set_generation_paused(body: PausedRequest, request: Request) -> Genera
 
 @router.delete("/queue/{doc_id}", response_model=GenerationState)
 async def dequeue_generation(doc_id: str, request: Request) -> GenerationState:
-    await _fetch_doc_row(request.app.state.db, doc_id)
+    await fetch_doc_row(request.app.state.db, doc_id)
     await generation.dequeue(request.app, doc_id)
     return await generation.refresh_and_publish(request.app)
 
@@ -85,7 +85,7 @@ async def dequeue_generation(doc_id: str, request: Request) -> GenerationState:
 @router.post("/retry/{doc_id}", response_model=GenerationState)
 async def retry_generation(doc_id: str, request: Request) -> GenerationState:
     """Re-arms the book's failed chunks (the Queue page's "Retry")."""
-    await _fetch_doc_row(request.app.state.db, doc_id)
+    await fetch_doc_row(request.app.state.db, doc_id)
     await generation.retry_failed(request.app, doc_id)
     return await generation.refresh_and_publish(request.app)
 

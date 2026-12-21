@@ -708,7 +708,7 @@ async def test_startup_requeues_interrupted_extractions(client, data_dir):
     normal extraction path on the next startup instead of sitting at
     "extracting" forever; one with no stored source becomes `failed`."""
     from app.config import get_docs_dir
-    from app.routers.documents import requeue_interrupted_extractions
+    from app.services.documents import requeue_interrupted_extractions
 
     with OUTLINE_PDF.open("rb") as f:
         r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
