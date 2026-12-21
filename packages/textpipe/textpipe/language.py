@@ -34,7 +34,8 @@ Limitations:
 from __future__ import annotations
 
 import re
-import unicodedata
+from functools import cache
+from itertools import islice
 
 # Maps 3-letter ISO 639-2/T codes to 2-letter ISO 639-1 codes
 _LANG_3_TO_2 = {
@@ -344,12 +345,22 @@ def normalize_language_tag(raw: str | None) -> str | None:
     return lang_code
 
 
+@cache  # a book has few distinct letters, and this runs for 20,000 of them
 def _script_of(char: str) -> str | None:
     cp = ord(char)
     for name, ranges in _SCRIPT_RANGES:
         if any(lo <= cp <= hi for lo, hi in ranges):
             return name
     return None
+
+
+_WORD_RE = re.compile(r"\b\w+\b")
+
+
+def _first_words(text: str, max_words: int) -> list[str]:
+    """The first `max_words` words of `text`, lowercased, without reading
+    the rest of a long text."""
+    return [m.group().lower() for m in islice(_WORD_RE.finditer(text), max_words)]
 
 
 def _best_by_stopwords(tokens: list[str], stopwords: dict[str, set[str]]) -> str | None:
@@ -405,7 +416,7 @@ def detect_language(text: str, *, max_words: int = 4000) -> str | None:
     counts: dict[str, int] = {}
     letter_count = 0
     for char in text:
-        if unicodedata.category(char)[0] != "L":
+        if not char.isalpha():  # the same as Unicode category L*, but faster
             continue
         letter_count += 1
         script = _script_of(char)
@@ -424,13 +435,13 @@ def detect_language(text: str, *, max_words: int = 4000) -> str | None:
         if counts.get("arabic", 0) / letter_count >= 0.30:
             return None
         if counts.get("cyrillic", 0) / letter_count >= 0.30:
-            tokens = re.findall(r"\b\w+\b", text.lower())[:max_words]
+            tokens = _first_words(text, max_words)
             if len(tokens) < 20:
                 return None
             return _best_by_stopwords(tokens, _CYRILLIC_STOPWORDS)
 
     # Tokenize: split on whitespace/punctuation, take first max_words
-    tokens = re.findall(r"\b\w+\b", text.lower())[:max_words]
+    tokens = _first_words(text, max_words)
 
     if len(tokens) < 20:
         return None
