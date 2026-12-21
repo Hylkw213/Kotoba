@@ -485,6 +485,55 @@ def source_extension(filename: str) -> str:
     return "md" if ext == "markdown" else ext
 
 
+# Enough of a file's start to tell the formats with magic bytes apart: a PDF
+# starts with "%PDF", a zip (EPUB, Word) with "PK", and a MOBI is a Palm
+# database whose type and creator follow a 60-byte header.
+SNIFF_BYTES = 68
+
+
+def sniff_head(head: bytes) -> str | None:
+    """What a file's first `SNIFF_BYTES` say it is: "pdf", "mobi", "zip"
+    (an EPUB or a Word document: `sniff_zip` tells which) or `None` (text,
+    or something not supported)."""
+    if head.startswith(b"%PDF"):
+        return "pdf"
+    if head.startswith(b"PK\x03\x04"):
+        return "zip"
+    if head[60:68] == b"BOOKMOBI":
+        return "mobi"
+    return None
+
+
+def sniff_zip(path: Path) -> str | None:
+    """"epub" or "docx" for a zip, by what it holds; `None` for any other
+    zip, or one that can't be read."""
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(path) as zf:
+            names = set(zf.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return None
+    if "mimetype" in names or "META-INF/container.xml" in names:
+        return "epub"
+    if "word/document.xml" in names:
+        return "docx"
+    return None
+
+
+def sniff_format(path: Path) -> str | None:
+    """A file's format by its content rather than its name (#204): an EPUB
+    called `.pdf` is an EPUB. `None` when the content doesn't say (text and
+    Markdown have no magic bytes) or the file can't be read."""
+    try:
+        with path.open("rb") as f:
+            head = f.read(SNIFF_BYTES)
+    except OSError:
+        return None
+    kind = sniff_head(head)
+    return sniff_zip(path) if kind == "zip" else kind
+
+
 def source_path(doc_dir: Path) -> Path:
     """Returns the doc's stored source file -- `source.<ext>`,
     whichever of `_SOURCE_EXTENSIONS` exists on disk -- so every call site that used
@@ -634,6 +683,9 @@ def _friendly_error(raw_error: str) -> str:
         return "This file has scanned pages. Reading them needs Tesseract, which is not installed"
     if "failed loading language" in lowered:
         return "This file has scanned pages, but Tesseract's language data for reading them is missing"
+    if "data format error" in lowered:
+        # PDFium on a file that isn't a PDF, or is a damaged one (#204).
+        return "This file can't be read as a PDF: it is damaged, or another kind of file with a .pdf name"
     return raw_error
 
 
