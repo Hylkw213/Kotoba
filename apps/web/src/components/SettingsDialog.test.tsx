@@ -631,6 +631,21 @@ describe("SettingsDialog", () => {
     expect(state.saveSettings).toHaveBeenCalledWith({ vram_reserve_mb: 2048 });
   });
 
+  it("says so beside a reserve of more than the card has (#232)", async () => {
+    getGpuStatus.mockImplementation(readableGpu);
+    state.settings = { ...baseSettings(), vram_reserve_mb: 24000 };
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Performance");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("More than this card has (19.5 GB): nothing can be prepared.");
+    const input = container.querySelector<HTMLInputElement>("#settings-vram-reserve")!;
+    expect(input.max).toBe("19999");
+  });
+
   it("does not call saveSettings on blur when the reserve input is unchanged", async () => {
     getGpuStatus.mockImplementation(readableGpu);
     await act(async () => {

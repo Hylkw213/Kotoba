@@ -216,14 +216,19 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
                 label="Video memory to keep free"
                 description="Kotoba backs off when less than this is free, leaving room for other apps."
                 htmlFor="settings-vram-reserve"
-                error={errorFor("vram_reserve_mb")}
+                error={
+                  errorFor("vram_reserve_mb") ??
+                  (gpu?.total_mb && settings.vram_reserve_mb >= gpu.total_mb
+                    ? `More than this card has (${formatGb(gpu.total_mb)}): nothing can be prepared. Keep free less.`
+                    : null)
+                }
               >
                 <NumberField
                   id="settings-vram-reserve"
                   value={settings.vram_reserve_mb}
                   unit="MB"
                   min={0}
-                  max={24000}
+                  max={gpu?.total_mb ? Math.max(0, Math.ceil(gpu.total_mb) - 1) : 24000}
                   step={256}
                   onCommit={(mb) => save({ vram_reserve_mb: mb ?? 0 })}
                 />

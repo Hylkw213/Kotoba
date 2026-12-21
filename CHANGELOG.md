@@ -5,6 +5,10 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Desktop: "Video memory to keep free" can't be more than the graphics card
+  has**: Settings refuses it, and says so beside the field if an earlier one
+  is. When that setting is what leaves too little room, the "Synthesis
+  paused" notice now names it instead of blaming other apps. (#232)
 - **Changing a playing book's language no longer stops all audio**: the parts
   spoken differently in the new language (numbers, abbreviations) were made
   again and again from the old text, so playback stopped at the first of them

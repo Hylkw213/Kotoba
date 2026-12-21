@@ -21,6 +21,7 @@ ignored like any unknown field.)
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import aiosqlite
 from fastapi import APIRouter, HTTPException, Request
@@ -129,6 +130,19 @@ async def get_settings(request: Request) -> Settings:
     return _row_to_settings(row)
 
 
+def _check_vram_reserve(gpu: dict[str, Any], reserve_mb: int) -> None:
+    """Refuses (422) a reserve of at least the whole card (#232): with it
+    nothing can ever be prepared, and the status banner can only blame other
+    apps. Accepted as is when the card can't be read (no reading, CPU only)."""
+    total = gpu.get("total_mb") if gpu.get("available") else None
+    if total and reserve_mb >= total:
+        raise HTTPException(
+            422,
+            f"This graphics card has {total / 1024:.1f} GB of video memory. "
+            "Keep free less than that, or nothing can be prepared.",
+        )
+
+
 @router.put("", response_model=Settings)
 async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
     db: Database = request.app.state.db
@@ -138,6 +152,9 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
     target_engine_id = (
         update.default_engine_id if update.default_engine_id is not None else row["default_engine_id"]
     )
+
+    if update.vram_reserve_mb is not None:
+        _check_vram_reserve(engines_mgr.vram_status(), update.vram_reserve_mb)
 
     if update.default_engine_id is not None and update.default_engine_id not in engines_mgr.configs:
         raise HTTPException(400, f"unknown engine {update.default_engine_id!r}")
