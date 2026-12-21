@@ -245,20 +245,6 @@ def extract_article(page: Fetched) -> Article:
     )
 
 
-def article_from_html(html: str, *, url: str, title: str, author: str | None, site: str | None, date: str | None) -> Article:
-    """An article from a feed item that carries its whole text."""
-    body = etree.Element("body")
-    parsed = lxml.html.fragment_fromstring(html, create_parent="body")  # pyright: ignore[reportArgumentType] -- lxml takes a tag name too
-    _copy_clean(parsed, body, url)
-    _drop_repeated_title(body, title)
-    return Article(url=url, title=title, body=body, words=_count_words(body), author=author, site=site, date=date)
-
-
-def set_title(article: Article, title: str) -> None:
-    article.title = title
-    _drop_repeated_title(article.body, title)
-
-
 def _drop_repeated_title(body: etree._Element, title: str) -> None:
     """The title is added as the heading; don't read it out twice."""
     first = next((e for e in body.iter() if e is not body and e.text and e.text.strip()), None)
@@ -379,7 +365,7 @@ def check_is_page(page: Fetched) -> None:
     if kind == "application/pdf" or start.startswith(b"%pdf-"):
         raise ArticleError("This link is a PDF file. Download it and add it as a file instead.")
     if looks_like_feed(page):
-        raise ArticleError("This link is a feed, not an article. Add it on the Feeds page.")
+        raise ArticleError("This link is a feed, not an article.")
     if kind and kind not in ("text/html", "application/xhtml+xml", "text/plain", "application/octet-stream"):
         raise ArticleError(f"This link isn't a web page ({kind}).")
 

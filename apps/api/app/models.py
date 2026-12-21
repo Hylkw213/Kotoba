@@ -632,24 +632,3 @@ class Stats(BaseModel):
 
 class ArticleCreate(BaseModel):
     url: str
-
-
-class Feed(BaseModel):
-    id: str
-    url: str
-    title: str
-    site_url: str | None = None
-    added_at: str
-    refreshed_at: str | None = None
-    item_count: int = 0
-
-
-class FeedItem(BaseModel):
-    id: str
-    url: str | None = None
-    title: str
-    author: str | None = None
-    published_at: str | None = None
-    summary: str = ""
-    # The document made from this item, if there is one outside the Trash.
-    document_id: str | None = None

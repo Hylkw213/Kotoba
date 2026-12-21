@@ -1,0 +1,46 @@
+.add-link {
+  margin: 0 0 28px;
+}
+
+.add-link-row {
+  display: flex;
+  gap: 8px;
+}
+
+.add-link-row input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.add-link-row button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.add-link-row button:hover:not(:disabled) {
+  background: var(--bg-raised);
+}
+
+.add-link-row button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.add-link-error {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--danger);
+}

@@ -1,6 +1,6 @@
-"""Fetches a web page, image or feed for the articles and feeds feature (#140).
+"""Fetches a web page or image for the articles feature (#140).
 
-Links come from feeds and pages nobody here controls, so every connection is
+Links come from pages nobody here controls, so every connection is
 checked, not just the link: `_GuardedBackend` resolves the host itself,
 refuses it if any of its addresses is not a public one, and connects to the
 address it checked. That covers redirects (each hop is a new connection) and

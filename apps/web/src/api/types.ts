@@ -100,10 +100,6 @@ export type AudioMode = "stream" | "save" | "full";
  *   (see `extractionStageLabel`). */
 export type Document = components["schemas"]["Document"];
 
-/** RSS/Atom feeds (#140), `routers/articles.py`. */
-export type Feed = components["schemas"]["Feed"];
-export type FeedItem = components["schemas"]["FeedItem"];
-
 /** `PATCH /api/docs/{id}/settings`. Only `ephemeral: false` ("Keep this
  * book") is accepted -- 400 otherwise. */
 export type DocumentSettingsUpdate =

@@ -108,10 +108,10 @@ CREATE INDEX IF NOT EXISTS idx_collection_items_doc ON collection_items (documen
 """
 
 
-# Web articles and feeds (#140, proof of concept). Not in schema.sql and no
+# Web articles (#140, proof of concept). Not in schema.sql and no
 # SCHEMA_VERSION bump, on purpose: the version stays what `main` has, so a
 # library opened with this branch still opens in every other build, which
-# ignores these tables. A real version of the feature gets a normal migration.
+# ignores this table. A real version of the feature gets a normal migration.
 _WEB_DDL = """
 CREATE TABLE IF NOT EXISTS web_articles (
     document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
@@ -122,27 +122,6 @@ CREATE TABLE IF NOT EXISTS web_articles (
 );
 CREATE INDEX IF NOT EXISTS idx_web_articles_key ON web_articles (url_key);
 CREATE INDEX IF NOT EXISTS idx_web_articles_requested ON web_articles (requested_key);
-CREATE TABLE IF NOT EXISTS feeds (
-    id TEXT PRIMARY KEY,
-    url TEXT NOT NULL UNIQUE,
-    title TEXT NOT NULL,
-    site_url TEXT,
-    added_at TEXT NOT NULL,
-    refreshed_at TEXT
-);
-CREATE TABLE IF NOT EXISTS feed_items (
-    feed_id TEXT NOT NULL REFERENCES feeds(id) ON DELETE CASCADE,
-    id TEXT NOT NULL,
-    url TEXT,
-    url_key TEXT,
-    title TEXT NOT NULL,
-    author TEXT,
-    published_at TEXT,
-    summary TEXT NOT NULL DEFAULT '',
-    content_html TEXT,
-    first_seen_at TEXT NOT NULL,
-    PRIMARY KEY (feed_id, id)
-);
 """
 
 

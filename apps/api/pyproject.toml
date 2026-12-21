@@ -13,7 +13,6 @@ dependencies = [
   "python-multipart>=0.0.9",
   "textpipe",
   "trafilatura>=2.4.0",
-  "feedparser>=6.0.14",
 ]
 
 [dependency-groups]

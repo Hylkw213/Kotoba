@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { uploadErrorMessage } from "./Upload";
 
 /** One line to paste a link in, with its button and error. Used for an
- * article (Uploads) and for a feed (Feeds), #140. `onAdd` does the work and
+ * article (Uploads), #140. `onAdd` does the work and
  * throws to show an error; the field is emptied when it succeeds. */
 export function AddLinkForm({
   label,

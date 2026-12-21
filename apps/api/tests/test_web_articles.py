@@ -1,4 +1,4 @@
-"""Web articles and feeds (#140). No test reaches the network: the fetcher's
+"""Web articles (#140). No test reaches the network: the fetcher's
 address check is tested against a local server, the rest with a fake `fetch`."""
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import zipfile
 import pytest
 from PIL import Image
 
-from app.services import articles, feeds, web_fetch
+from app.services import articles, web_fetch
 from app.services.web_fetch import FetchError, Fetched
 
 SENTENCE = "This is a sentence of the article that is long enough to be read aloud. "
@@ -19,14 +19,10 @@ PAGE = f"""<html lang="en"><head><title>A walk - Example</title><meta property="
 <p>Call <code>go()</code> to start & walk. {SENTENCE * 4}</p><h2>Second part</h2><p onclick="x()">{SENTENCE * 4}</p>
 <pre><code>line one
 line two</code></pre><script>alert(1)</script><img src="/pic.png" alt="A hill"><p>{SENTENCE * 4}</p></article></body></html>"""
-FULL_TEXT = f"<p>{SENTENCE * 30}</p>"
-RSS = f"""<?xml version="1.0"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+RSS = """<?xml version="1.0"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
 <title>Example feed</title><link>https://example.com/</link>
 <item><title>Old</title><link>https://example.com/old?utm_source=rss</link><guid>1</guid><description>&lt;b&gt;Short&lt;/b&gt; text</description><pubDate>Mon, 01 Dec 2026 10:00:00 GMT</pubDate></item>
-<item><title>New</title><link>https://example.com/new</link><guid>2</guid><content:encoded><![CDATA[{FULL_TEXT}]]></content:encoded><pubDate>Tue, 02 Dec 2026 10:00:00 GMT</pubDate></item>
 </channel></rss>"""
-ATOM = """<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom feed</title><id>x</id><updated>2026-12-01T00:00:00Z</updated>
-<entry><title>Entry</title><id>a</id><link href="/entry"/><updated>2026-12-01T00:00:00Z</updated><summary>Hi</summary></entry></feed>"""
 
 
 def _png() -> bytes:
@@ -37,11 +33,8 @@ def _png() -> bytes:
 
 SITE = {
     "https://example.com/walk": ("text/html", PAGE.encode()),
-    "https://example.com/old?utm_source=rss": ("text/html", PAGE.encode()),
     "https://example.com/pic.png": ("image/png", _png()),
     "https://example.com/feed": ("application/rss+xml", RSS.encode()),
-    "https://example.com/atom": ("text/xml", ATOM.encode()),
-    "https://example.com/": ("text/html", b'<html><head><link rel="alternate" type="application/rss+xml" href="/feed"></head></html>'),
     "https://example.com/empty": ("text/html", b"<html><body><div id=root></div><script src=x></script></body></html>"),
     "https://example.com/paid": (
         "text/html",
@@ -225,14 +218,8 @@ def test_article_in_several_blocks_is_whole():
     assert -1 < text.find("Part one") < text.find("Part two") < text.find("Part three")
 
 
-def test_plain_text_title_keeps_angle_brackets():
-    atom = ATOM.replace("<title>Entry</title>", "<title>The &lt;video&gt; tag</title>")
-    feed = feeds.parse_feed(Fetched("https://example.com/atom", atom.encode(), "text/xml", {}))
-    assert feed.items[0].title == "The <video> tag"
-
-
 @pytest.mark.parametrize(
-    "name,message", [("empty", "JavaScript"), ("paid", "paywall"), ("doc.pdf", "PDF"), ("feed", "Feeds page"), ("gone", "404")]
+    "name,message", [("empty", "JavaScript"), ("paid", "paywall"), ("doc.pdf", "PDF"), ("feed", "feed"), ("gone", "404")]
 )
 async def test_unreadable_pages(client, site, name, message):
     res = await client.post("/api/articles", json={"url": f"https://example.com/{name}"})
@@ -270,52 +257,3 @@ async def test_import_article_once(client, site):
 async def test_page_that_only_redirects(client, site):
     res = await client.post("/api/articles", json={"url": "https://example.com/moved"})
     assert res.status_code == 201 and res.json()["source_url"] == "https://example.com/walk"
-
-
-# -- feeds --------------------------------------------------------------------
-
-
-async def test_feed_items_become_documents_on_request(client, site):
-    # The site's own link finds its feed.
-    feed = (await client.post("/api/feeds", json={"url": "https://example.com/"})).json()
-    assert (feed["title"], feed["url"], feed["item_count"]) == ("Example feed", "https://example.com/feed", 2)
-    items = (await client.get(f"/api/feeds/{feed['id']}/items")).json()
-    assert [(i["title"], i["document_id"]) for i in items] == [("New", None), ("Old", None)]
-    assert items[1]["summary"] == "Short text"
-    assert (await client.get("/api/docs")).json() == []
-
-    # The whole text is in the feed: the page isn't fetched.
-    del site[:]
-    new = await client.post(f"/api/feeds/{feed['id']}/items/{items[0]['id']}/document")
-    assert new.status_code == 201 and site == []
-    # Only a summary: the page is.
-    old = await client.post(f"/api/feeds/{feed['id']}/items/{items[1]['id']}/document")
-    assert old.status_code == 201 and site[0].startswith("https://example.com/old")
-
-    assert (await client.post(f"/api/feeds/{feed['id']}/refresh")).status_code == 200
-    items = (await client.get(f"/api/feeds/{feed['id']}/items")).json()
-    assert [i["document_id"] for i in items] == [new.json()["id"], old.json()["id"]]
-
-    assert (await client.delete(f"/api/feeds/{feed['id']}")).status_code == 204
-    assert (await client.get("/api/feeds")).json() == []
-    assert len((await client.get("/api/docs")).json()) == 2
-
-
-async def test_atom_feed_and_adding_twice(client, site):
-    res = await client.post("/api/feeds", json={"url": "https://example.com/atom"})
-    items = (await client.get(f"/api/feeds/{res.json()['id']}/items")).json()
-    assert [(i["title"], i["url"]) for i in items] == [("Entry", "https://example.com/entry")]
-    again = await client.post("/api/feeds", json={"url": "https://example.com/atom"})
-    assert (again.status_code, again.json()["id"]) == (200, res.json()["id"])
-
-
-async def test_no_feed(client, site):
-    res = await client.post("/api/feeds", json={"url": "https://example.com/walk"})
-    assert res.status_code == 422 and "No feed" in res.json()["detail"]
-
-
-def test_feed_text_is_never_opened_as_a_file(tmp_path):
-    secret = tmp_path / "feed.xml"
-    secret.write_text(RSS)
-    page = Fetched(url="https://e.com/", content=str(secret).encode(), content_type="text/xml", headers={})
-    assert feeds.parse_feed(page) is None
