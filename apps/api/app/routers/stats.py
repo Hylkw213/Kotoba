@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from app.db import Database
 from app.models import ListeningSession, Stats, StatsBook, StatsDay, StatsFinished
-from app.routers.documents import _fetch_doc_row
+from app.services.documents import fetch_doc_row
 from app.services import stats as svc
 from app.services.events import GLOBAL_TOPIC
 
@@ -39,7 +39,7 @@ def _parse_day(value: str, name: str) -> date:
 @router.post("/api/stats/sessions", status_code=201)
 async def upsert_session(body: ListeningSession, request: Request, response: Response) -> dict:
     db: Database = request.app.state.db
-    await _fetch_doc_row(db, body.document_id)
+    await fetch_doc_row(db, body.document_id)
     started = svc.normalize_ts(body.started_at)
     ended = svc.normalize_ts(body.ended_at)
     if started is None or ended is None:

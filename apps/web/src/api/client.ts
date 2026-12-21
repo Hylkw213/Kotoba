@@ -333,17 +333,6 @@ export function getChunkDurations(
   );
 }
 
-export interface PreparedVoice {
-  engine_id: string;
-  voice_id: string;
-  duration_s: number;
-}
-
-/** The voices a book already has audio in, most audio first. */
-export async function getPreparedVoices(docId: string): Promise<PreparedVoice[]> {
-  return (await request<{ voices: PreparedVoice[] }>(`/api/docs/${docId}/audio/voices`)).voices;
-}
-
 // ---- M3: synthesis control ----
 
 export function postSynthesisPriority(
@@ -354,6 +343,57 @@ export function postSynthesisPriority(
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ chunk_ids: chunkIds }),
+  });
+}
+
+/** A stretch of the book in one voice; `end_index` is the part after it. */
+export interface VoiceSegment {
+  engine_id: string;
+  voice_id: string;
+  first_chunk_id: string;
+  last_chunk_id: string;
+  first_index: number;
+  end_index: number;
+  parts: number;
+  /** Still being made in this voice; the old audio plays until then. */
+  to_make: number;
+}
+
+export interface MixedVoices {
+  kept: { engine_id: string; voice_id: string; parts: number }[];
+  total_parts: number;
+  segments: VoiceSegment[];
+  /** Indexes of the parts still being made in another voice. */
+  waiting: number[];
+  /** Which part plays in which voice, to compare; null = one voice. */
+  mix_id: string | null;
+  /** What has to be made to have the whole book in its own voice. */
+  remake_parts: number;
+  remake_seconds: number;
+  error?: string | null;
+}
+
+/** Which parts of the book play in which voice (#161). */
+export function getMixedVoices(docId: string): Promise<MixedVoices> {
+  return request<MixedVoices>(`/api/docs/${docId}/mixed-voices`);
+}
+
+/** The whole book in its own voice again. */
+export function setOneVoice(docId: string): Promise<MixedVoices> {
+  return request<MixedVoices>(`/api/docs/${docId}/mixed-voices`, { method: "DELETE" });
+}
+
+/** Gives a stretch another voice, made in the background; null = the book's
+ * own voice again. */
+export function setVoiceRange(
+  docId: string,
+  range: { first_chunk_id: string; last_chunk_id: string },
+  voice: { engine_id: string; voice_id: string } | null,
+): Promise<MixedVoices> {
+  return request<MixedVoices>(`/api/docs/${docId}/mixed-voices/range`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ first_chunk_id: range.first_chunk_id, last_chunk_id: range.last_chunk_id, ...voice }),
   });
 }
 
@@ -652,6 +692,12 @@ export function getStorageAudio(): Promise<StorageAudio> {
 /** 409 (ApiError.status) while the doc is playing. */
 export async function deleteDocAudio(docId: string): Promise<void> {
   await request<void>(`/api/docs/${encodeURIComponent(docId)}/audio`, { method: "DELETE" });
+}
+
+/** Deletes the audio the book doesn't play. 409 while it is exported or
+ * parts are being made in another voice. */
+export async function deleteUnusedAudio(docId: string): Promise<void> {
+  await request<void>(`/api/docs/${encodeURIComponent(docId)}/audio/unused`, { method: "DELETE" });
 }
 
 export function getPhoneNowPlaying(): Promise<NowPlaying | null> {

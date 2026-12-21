@@ -48,7 +48,7 @@ class Document(BaseModel):
     id: str
     title: str
     filename: str
-    # Derived from `filename`'s extension (see `routers/documents.py::
+    # Derived from `filename`'s extension (see `services/documents.py::
     # _format_from_filename`) rather than a DB column -- cheap to derive,
     # and it's exactly what decided which `source.<ext>` was written at
     # upload time. `page_count` is pages for pdf, spine-document count
@@ -100,8 +100,8 @@ class Document(BaseModel):
     # actually playing. See scheduler/queue_selection.py::QueueSelector.docs_for_engine.
     background_synthesis: bool = False
     # Whether `GET /api/docs/{id}/cover` has an image to serve. Derived at
-    # read time from `doc_dir.glob("cover.*")` (see `routers/documents.py::
-    # _row_to_document`), the same way `format` is derived from `filename`
+    # read time from `doc_dir.glob("cover.*")` (see `services/documents.py::
+    # row_to_document`), the same way `format` is derived from `filename`
     # -- no DB column/migration needed, since this is purely a filesystem
     # fact (see `app/services/extraction.py`'s cover-generation code).
     has_cover: bool = False
@@ -167,6 +167,10 @@ class AudioModeUpdate(BaseModel):
 class DocumentSettingsUpdate(BaseModel):
     engine_id: str | None = None
     voice_id: VoiceId | None = None
+    # With a new voice: the part being listened to. Parts before it keep the
+    # voice they were made in (services/mixed_voices.py). Left out = the
+    # saved position.
+    from_chunk_id: str | None = None
     background_synthesis: bool | None = None
     # Range 0.5-3.5 (same as the web/phone UIs); anything outside it is a
     # 422 rather than silently clamped. Quantized to 0.05 by the routers
@@ -283,6 +287,9 @@ class Settings(BaseModel):
     # Voices marked as favourites, in the order they were added. Kept as
     # engine + voice, whether or not either is installed right now.
     favourite_voices: list[VoiceRef] = Field(default_factory=list)
+    # GLOBAL: when a book changes voice, the parts already heard keep theirs
+    # (services/mixed_voices.py). Counts from the next voice change on.
+    keep_earlier_voices: bool = True
 
 
 class SettingsUpdate(BaseModel):
@@ -319,6 +326,7 @@ class SettingsUpdate(BaseModel):
     # routers/settings.py::update_settings).
     parallel_prepare: int | None = Field(default=None, ge=1, le=24)
     learn_pool_size: bool | None = None
+    keep_earlier_voices: bool | None = None
     opus_bitrate_kbps: OpusBitrate | None = None
     # Replaces the whole map (absent/None = unchanged, {} = all automatic).
     preferred_voices: dict[str, dict[str, str]] | None = None

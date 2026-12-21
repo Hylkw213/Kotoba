@@ -26,7 +26,7 @@ import time
 
 import pytest
 
-from app.routers import documents as documents_router
+from app.services import documents as documents_service
 from app.services import extraction
 from app.services.events import GLOBAL_TOPIC
 from tests.conftest import OUTLINE_PDF
@@ -95,7 +95,7 @@ async def _fake_run_extraction_no_cover(*, db, bus, doc_id, doc_dir, source_file
 
 @pytest.fixture
 def no_cover_extraction(monkeypatch):
-    monkeypatch.setattr(documents_router, "run_extraction", _fake_run_extraction_no_cover)
+    monkeypatch.setattr(documents_service, "run_extraction", _fake_run_extraction_no_cover)
 
 
 async def _upload_outline(client) -> str:
@@ -245,7 +245,7 @@ async def test_cover_is_served_for_a_document_in_the_trash(client, data_dir):
     every *other* endpoint treats a trashed doc as gone (404), but the
     thumbnail is exactly what makes the trash readable, and its `cover.*`
     is still on disk. Regression: `GET /api/docs/{id}/cover` went through
-    the plain `_fetch_doc_row`, so every card in the trash rendered a
+    the plain `fetch_doc_row`, so every card in the trash rendered a
     broken image despite reporting `has_cover: true`."""
     db = client.app.state.db
     doc_dir = data_dir / "docs" / "doc-trashed-cover"

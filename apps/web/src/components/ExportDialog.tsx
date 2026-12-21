@@ -39,6 +39,8 @@ export function findMatchingExport(
     voiceId: string | null;
     /** The selected chapters in book order; null = whole book. */
     chapterIds: string[] | null;
+    /** Which part plays in which voice; null = one voice. */
+    mixId?: string | null;
   },
 ): ExportListItem | null {
   const candidates = items.filter(
@@ -47,6 +49,7 @@ export function findMatchingExport(
       i.include_skippable === settings.includeSkippable &&
       i.engine_id === settings.engineId &&
       i.voice_id === settings.voiceId &&
+      (i.mix_id ?? null) === (settings.mixId ?? null) &&
       (i.chapter_ids ?? null)?.join("\n") === settings.chapterIds?.join("\n") &&
       (i.status === "done" || i.status === "running" || i.status === "pending" || i.status === "cancelled"),
   );
@@ -102,11 +105,25 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   // stuck on.
   const [forceNew, setForceNew] = useState(false);
 
+  // A book in several voices: exported as it plays, or in its own voice.
+  const [mix, setMix] = useState<api.MixedVoices | null>(null);
+  const [oneVoice, setOneVoice] = useState(false);
+  const docId = doc?.id;
+  useEffect(() => {
+    let live = true;
+    setMix(null);
+    if (docId) api.getMixedVoices(docId).then((m) => live && setMix(m)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [docId, doc?.voice_id, doc?.engine_id]);
+  const mixed = !!mix?.mix_id;
+
   useEscapeToClose(onClose);
 
   useEffect(() => {
     setForceNew(false);
-  }, [format, includeSkippable, deselected]);
+  }, [format, includeSkippable, deselected, oneVoice]);
 
   const engine = engines.find((e) => e.id === doc?.engine_id);
   const voice = engine?.voices.find((v) => v.id === doc?.voice_id);
@@ -120,7 +137,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const nothingSelected = chapters.length > 0 && selected.length === 0;
   const lengthS = selected.reduce((sum, c) => sum + c.seconds, 0);
   const estimateMinutes = estimateExportMinutes(
-    selected.reduce((sum, c) => sum + c.missingSeconds, 0),
+    selected.reduce((sum, c) => sum + c.missingSeconds, 0) + (mixed && oneVoice && allSelected ? mix.remake_seconds : 0),
     doc?.engine_id,
   );
   const matchingExport =
@@ -131,6 +148,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           engineId: doc.engine_id ?? null,
           voiceId: doc.voice_id ?? null,
           chapterIds,
+          mixId: oneVoice ? null : mix?.mix_id,
         })
       : null;
 
@@ -184,6 +202,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       const { job_id } = await api.createExport(doc.id, {
         format,
         include_skippable: includeSkippable,
+        ...(mixed && oneVoice && { one_voice: true }),
         ...(chapterIds && { chapter_ids: chapterIds }),
       });
       const initial = await api.getJob(job_id);
@@ -261,15 +280,33 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
           <div className="export-option">
             <div className="export-option-text">
-              <span className="export-option-label">Voice</span>
+              <span className="export-option-label" id="export-voice-label">
+                Voice
+              </span>
               <span className="export-option-desc">
-                Speed 1.0× — adjust it in your audiobook app
+                {mixed && oneVoice && mix.remake_parts > 0
+                  ? `${mix.remake_parts === 1 ? "1 part is" : `${mix.remake_parts} parts are`} made again for the file. The book keeps its voices.`
+                  : "Speed 1.0× — adjust it in your audiobook app"}
               </span>
             </div>
-            <span className="export-option-value">
-              {engine?.display_name ?? doc.engine_id ?? "Default engine"}
-              {voice ? ` · ${voice.name}` : ""}
-            </span>
+            {mixed ? (
+              <fieldset className="export-segmented" disabled={!!job} aria-labelledby="export-voice-label">
+                {[
+                  { one: false, label: "As you hear it" },
+                  { one: true, label: `Only ${voice?.name ?? "one voice"}` },
+                ].map(({ one, label }) => (
+                  <label key={label} className={oneVoice === one ? "selected" : ""}>
+                    <input type="radio" name="export-voice" checked={oneVoice === one} onChange={() => setOneVoice(one)} />
+                    {label}
+                  </label>
+                ))}
+              </fieldset>
+            ) : (
+              <span className="export-option-value">
+                {engine?.display_name ?? doc.engine_id ?? "Default engine"}
+                {voice ? ` · ${voice.name}` : ""}
+              </span>
+            )}
           </div>
 
           <label className="export-option export-skippable">

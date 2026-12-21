@@ -17,7 +17,7 @@ sidecar (if one sits next to it in the folder) is checked and applied
 when new/changed -- `services/koreader_sidecar.py`.
 
 Importing a book copies the file straight off the library folder into
-`data/docs/<new id>/source.<ext>` and hands off to `routers/documents.py::
+`data/docs/<new id>/source.<ext>` and hands off to `services/documents.py::
 create_document_from_source` -- the exact same "make a documents row + kick
 off extraction" tail a normal upload uses. A single bad file (unreadable,
 vanished mid-sync, etc.) is logged and skipped -- one bad book must never
@@ -39,8 +39,8 @@ from pydantic import BaseModel
 from app import config
 from app.config import get_docs_dir
 from app.db import Database, Reads
-from app.routers.documents import create_document_from_source
 from app.services import doc_files, koreader_sidecar, library_scan
+from app.services.documents import create_document_from_source
 from app.services.extraction import delete_doc_dir, source_extension
 
 _log = logging.getLogger(__name__)

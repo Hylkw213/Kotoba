@@ -58,6 +58,7 @@ async def test_get_settings_defaults(client):
         "opus_bitrate_kbps": 24,
         "preferred_voices": {},
         "favourite_voices": [],
+        "keep_earlier_voices": True,
     }
 
 

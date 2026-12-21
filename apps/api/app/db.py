@@ -45,7 +45,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 43
+SCHEMA_VERSION = 44
 
 
 # Same statements as the bookmarks block in schema.sql (kept here so a
@@ -896,6 +896,15 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
             if column in {r[1] for r in await cur.fetchall()}:
                 await conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
         await conn.execute("PRAGMA user_version = 43")
+        await conn.commit()
+
+    if version < 44:
+        # `settings.keep_earlier_voices`: parts already heard keep their voice
+        # when a book gets another (app/services/mixed_voices.py, ADR 46).
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "keep_earlier_voices" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings ADD COLUMN keep_earlier_voices INTEGER NOT NULL DEFAULT 1")
+        await conn.execute("PRAGMA user_version = 44")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

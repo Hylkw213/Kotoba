@@ -166,7 +166,7 @@ def _bundle(tmp_path: Path) -> dict[str, Any]:
     path = tmp_path / "chunk.json"
     word = _example(WordTiming).model_dump()
     path.write_text(audio_store.pack_sidecar({"chunk_id": "c1", "duration_s": 2.5, "words": [word]}), encoding="utf-8")
-    meta = audio._read_meta(path, 250)
+    meta = audio._read_meta(audio_store.load_sidecar(path), 250)
     frames = (
         audio._bundle_frame({"id": "c1", "status": "ready"}, b"sound", meta)
         + audio._bundle_frame({"id": "c2", "status": "pending"})

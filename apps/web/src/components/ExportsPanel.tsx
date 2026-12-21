@@ -357,6 +357,8 @@ export function ExportsPanel({
         voice_id: item.voice_id,
         speed: item.speed,
         include_skippable: item.include_skippable,
+        // The book may play in several voices by now.
+        ...(!item.mix_id && { one_voice: true }),
         // Without these a retry would make the whole book.
         ...(item.chapter_ids && { chapter_ids: item.chapter_ids }),
       });
@@ -485,7 +487,7 @@ function ExportItemRow({
 }) {
   const engine = engines.find((e) => e.id === item.engine_id);
   const voice = engine?.voices.find((v) => v.id === item.voice_id);
-  const settingsLabel = [engine?.display_name ?? item.engine_id, voice?.name, speedLabel(item.speed)]
+  const settingsLabel = [engine?.display_name ?? item.engine_id, item.mix_id ? "Several voices" : voice?.name, speedLabel(item.speed)]
     .filter(Boolean)
     .join(" · ");
 

@@ -82,6 +82,7 @@ function baseSettings(): Settings {
     learn_pool_size: true,
     opus_bitrate_kbps: 24,
     downloads_paused: false,
+    keep_earlier_voices: true,
   };
 }
 

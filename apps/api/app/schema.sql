@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS documents (
     -- NULL = active. Set to "now" (UTC isoformat, like every other
     -- timestamp column here) by `DELETE /api/docs/{id}` instead of
     -- actually removing the row -- the document disappears from every
-    -- normal listing/lookup (see routers/documents.py's `_fetch_doc_row`/
+    -- normal listing/lookup (see routers/documents.py's `fetch_doc_row`/
     -- `list_documents`) but is recoverable via `POST
     -- /api/docs/{id}/restore` until app/services/trash.py's periodic
     -- purge (TRASH_RETENTION_DAYS after this timestamp) deletes it for
@@ -313,7 +313,10 @@ CREATE TABLE IF NOT EXISTS settings (
     enabled_engines_json TEXT NOT NULL DEFAULT '[]',
     -- Voices marked as favourites, as a JSON list of {engine_id, voice_id}.
     -- SCHEMA_VERSION 42.
-    favourite_voices_json TEXT NOT NULL DEFAULT '[]'
+    favourite_voices_json TEXT NOT NULL DEFAULT '[]',
+    -- GLOBAL: 1 = when a book changes voice, the parts already heard keep
+    -- theirs (app/services/mixed_voices.py, ADR 46). SCHEMA_VERSION 44.
+    keep_earlier_voices INTEGER NOT NULL DEFAULT 1
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);

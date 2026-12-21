@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from app.routers import documents as documents_router
+from app.services import documents as documents_service
 from app.services import koreader_sidecar as ks
 from app.services import reading_progress
 from tests.dbwrite import write
@@ -399,7 +399,7 @@ async def _fake_run_extraction(*, db, bus, doc_id, doc_dir, source_file_path, op
 
 @pytest.fixture
 def fake_extraction(monkeypatch):
-    monkeypatch.setattr(documents_router, "run_extraction", _fake_run_extraction)
+    monkeypatch.setattr(documents_service, "run_extraction", _fake_run_extraction)
 
 
 def _sidecar_lua(percent: float) -> str:

@@ -58,6 +58,7 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         opus_bitrate_kbps=row["opus_bitrate_kbps"],
         preferred_voices=_load_preferred_voices(row["preferred_voices_json"]),
         favourite_voices=_load_favourite_voices(row["favourite_voices_json"]),
+        keep_earlier_voices=bool(row["keep_earlier_voices"]),
     )
 
 
@@ -176,6 +177,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "downloads_paused",
         "learn_pool_size",
         "opus_bitrate_kbps",
+        "keep_earlier_voices",
     ):
         value = getattr(update, name)
         if value is not None:

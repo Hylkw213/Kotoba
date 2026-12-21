@@ -24,14 +24,14 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.config import get_docs_dir
 from app.db import Database
-from app.models import is_valid_voice_id
-from app.routers.documents import _fetch_doc_row, _skip_kinds, _with_skipped_sync
-from app.services import audio_store, chunk_pause, chunk_store, generation
+from app.models import VoiceId, is_valid_voice_id
+from app.services.documents import fetch_doc_row, skip_kinds, with_skipped, with_skipped_sync
+from app.services import audio_store, chunk_pause, chunk_store, generation, mixed_voices
 from app.services.background import track_acquire
 from app.services.engines import EngineManager
 from app.services.scheduler import TRANSIENT_ERROR_PREFIX
@@ -145,7 +145,7 @@ def _file_sig(path: Path) -> tuple[int, int, int] | None:
 
 
 def _compute_tail_pauses(doc_id: str, by_kind: dict[str, bool], chunks: list[dict]) -> dict[str, int]:
-    flagged = _with_skipped_sync(doc_id, by_kind, chunks)
+    flagged = with_skipped_sync(doc_id, by_kind, chunks)
     return chunk_pause.tail_pauses_ms(flagged, {c["id"] for c in flagged if c["skipped"]})
 
 
@@ -154,12 +154,12 @@ async def _tail_pauses(request: Request, doc_id: str) -> dict[str, int]:
     skips (same rule as `GET /chunks`) left out as "the next chunk". Cached
     (see `_tail_pause_cache`); the returned dict is shared, read-only."""
     db = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)
+    row = await fetch_doc_row(db, doc_id)
     try:
         chunks = await chunk_store.load_chunks(doc_id)
     except FileNotFoundError:
         raise HTTPException(404, f"document {doc_id!r} has no chunks yet") from None
-    by_kind = await _skip_kinds(db, row)
+    by_kind = await skip_kinds(db, row)
     doc_dir = get_docs_dir() / doc_id
     sig = (
         _file_sig(doc_dir / "chunks.json"),
@@ -274,7 +274,7 @@ async def get_chunk_durations(
     and falls back to back-computing from derived-speed rows if available.
     Chunks with no audio at any speed get null in the durations array.
     """
-    await _fetch_doc_row(request.app.state.db, doc_id)
+    await fetch_doc_row(request.app.state.db, doc_id)
     try:
         chunks = await chunk_store.load_chunks(doc_id)
     except FileNotFoundError:
@@ -306,7 +306,7 @@ async def get_prepared_voices(doc_id: str, request: Request) -> PreparedVoicesRe
     on disk, like the durations above, so audio that was cleaned up doesn't
     count."""
     db = request.app.state.db
-    await _fetch_doc_row(db, doc_id)
+    await fetch_doc_row(db, doc_id)
     try:
         chunks = await chunk_store.load_chunks(doc_id)
     except FileNotFoundError:
@@ -323,6 +323,121 @@ async def get_prepared_voices(doc_id: str, request: Request) -> PreparedVoicesRe
             voices.append(PreparedVoice(engine_id=engine_id, voice_id=voice_id, duration_s=sum(ready.values())))
     voices.sort(key=lambda p: -p.duration_s)
     return PreparedVoicesResponse(voices=voices)
+
+
+class KeptVoice(BaseModel):
+    engine_id: str
+    voice_id: str
+    parts: int
+
+
+class VoiceSegment(BaseModel):
+    """A stretch of the book in one voice. The indexes count all parts, and
+    `end_index` is the one after the last."""
+
+    engine_id: str
+    voice_id: str
+    first_chunk_id: str
+    last_chunk_id: str
+    first_index: int
+    end_index: int
+    parts: int
+    # Parts still being made in this voice; the old audio plays until then.
+    to_make: int
+
+
+class MixedVoicesResponse(BaseModel):
+    kept: list[KeptVoice]
+    total_parts: int
+    segments: list[VoiceSegment]
+    # Indexes of the parts still being made in another voice.
+    waiting: list[int]
+    # Which part plays in which voice, to compare; None = all in one voice.
+    mix_id: str | None = None
+    # What still has to be made to have the whole book in its own voice.
+    remake_parts: int = 0
+    remake_seconds: float = 0.0
+    error: str | None = None
+
+
+class VoiceRangeUpdate(BaseModel):
+    first_chunk_id: str
+    last_chunk_id: str
+    # Both left out: the book's own voice again.
+    engine_id: str | None = None
+    voice_id: VoiceId | None = None
+
+
+async def _mixed_voices(request: Request, doc_id: str) -> MixedVoicesResponse:
+    db = request.app.state.db
+    row = await fetch_doc_row(db, doc_id)
+    current = (row["engine_id"], row["voice_id"])
+    chunks = await with_skipped(db, doc_id, row, await mixed_voices._chunks(doc_id))
+    return MixedVoicesResponse(
+        **await mixed_voices.describe(request.app, doc_id, current if all(current) else None, chunks)
+    )
+
+
+async def _made_again(request: Request, doc_id: str, row: Any) -> None:
+    """A downloaded book that lost parts is no longer complete: it goes back
+    in the queue, as after a voice change."""
+    if row["audio_mode"] == "full":
+        await generation.revoice(request.app, doc_id)
+
+
+@router.get("/mixed-voices")
+async def get_mixed_voices(doc_id: str, request: Request) -> MixedVoicesResponse:
+    """Which parts of the book play in which voice (#161)."""
+    return await _mixed_voices(request, doc_id)
+
+
+@router.delete("/mixed-voices")
+async def use_one_voice(doc_id: str, request: Request) -> MixedVoicesResponse:
+    """The whole book in its own voice. What that voice has no audio for is
+    made when the listener gets there."""
+    async with mixed_voices.lock(request.app):
+        row = await fetch_doc_row(request.app.state.db, doc_id)
+        current = (row["engine_id"], row["voice_id"])
+        if not all(current):
+            raise HTTPException(409, "the book has no voice yet")
+        await mixed_voices.set_range(request.app, doc_id, current, await mixed_voices._chunks(doc_id), None)
+    await _made_again(request, doc_id, row)
+    return await _mixed_voices(request, doc_id)
+
+
+@router.put("/mixed-voices/range")
+async def set_voice_range(doc_id: str, body: VoiceRangeUpdate, request: Request) -> MixedVoicesResponse:
+    """Gives a stretch of the book another voice, made in the background."""
+    voice = (body.engine_id, body.voice_id) if body.engine_id and body.voice_id else None
+    if voice is None and (body.engine_id or body.voice_id):
+        raise HTTPException(400, "give both engine_id and voice_id, or neither")
+    if voice is not None:
+        engines_mgr = request.app.state.engines
+        if voice[0] not in engines_mgr.configs:
+            raise HTTPException(400, f"unknown engine {voice[0]!r}")
+        known = await engines_mgr.voices(voice[0])
+        if known and not any(v["id"] == voice[1] for v in known):
+            raise HTTPException(400, f"unknown voice {voice[1]!r} for engine {voice[0]!r}")
+    db = request.app.state.db
+    async with mixed_voices.lock(request.app):
+        row = await fetch_doc_row(db, doc_id)
+        current = (row["engine_id"], row["voice_id"])
+        if not all(current):
+            raise HTTPException(409, "the book has no voice yet")
+        if voice is not None and voice[0] != current[0]:
+            raise HTTPException(400, "a book's voices must all be of the same engine")
+        chunks = await with_skipped(db, doc_id, row, await mixed_voices._chunks(doc_id))
+        at = {c["id"]: i for i, c in enumerate(chunks)}
+        if body.first_chunk_id not in at or body.last_chunk_id not in at:
+            raise HTTPException(404, "no such part")
+        chosen = chunks[at[body.first_chunk_id] : at[body.last_chunk_id] + 1]
+        if voice is not None and voice != current:
+            chosen = [c for c in chosen if not c["skipped"]]
+        await mixed_voices.set_range(request.app, doc_id, current, chosen, voice)
+    if voice is None or voice == current:
+        await _made_again(request, doc_id, row)
+    mixed_voices.start_making(request.app, doc_id)
+    return await _mixed_voices(request, doc_id)
 
 
 @router.get("/synthesis")
@@ -344,7 +459,7 @@ async def get_synthesis_progress(
     error -- there's nothing wrong with the request, there's just no audio
     yet for that pair.
     """
-    row = await _fetch_doc_row(request.app.state.db, doc_id)
+    row = await fetch_doc_row(request.app.state.db, doc_id)
     engine_id = e or row["engine_id"] or ""
     voice_id = v or row["voice_id"] or ""
 
@@ -405,7 +520,7 @@ async def get_synthesis_failures(
     (or the given) engine/voice, in reading order, with the stored error
     text: the Queue page's "Couldn't finish" details and copyable report."""
     db = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)
+    row = await fetch_doc_row(db, doc_id)
     engine_id = e or row["engine_id"] or ""
     voice_id = v or row["voice_id"] or ""
     rows = await db.execute_fetchall(
@@ -448,11 +563,14 @@ async def get_chunk_opus(
     v: str = Depends(valid_voice),
     s: float = Query(...),
 ) -> Response:
-    await _fetch_doc_row(request.app.state.db, doc_id)
+    await fetch_doc_row(request.app.state.db, doc_id)
     chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
         pad_ms = (await _tail_pauses(request, doc_id))[chunk_id]
-        audio = await audio_store.padded_opus_bytes(doc_id, e, v, s, chunk_id, pad_ms)
+        try:
+            audio = await audio_store.padded_opus_bytes(doc_id, e, v, s, chunk_id, pad_ms)
+        except FileNotFoundError:  # got another voice this very moment (#161)
+            return await _not_ready_response(request, doc_id, chunk_id, e, v, s)
         return Response(audio, media_type="audio/ogg", headers=_PADDED_CACHE_HEADERS)
     return await _not_ready_response(request, doc_id, chunk_id, e, v, s)
 
@@ -470,12 +588,18 @@ async def get_chunk_webm(
     (M10) -- MediaSource doesn't accept Ogg/Opus. Same readiness contract
     (`_not_ready_response`) and same trailing pause as `.opus`; cached on
     disk by `audio_store.ensure_padded` -- see its docstring."""
-    await _fetch_doc_row(request.app.state.db, doc_id)
+    await fetch_doc_row(request.app.state.db, doc_id)
     chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
         pad_ms = (await _tail_pauses(request, doc_id))[chunk_id]
-        path = await audio_store.ensure_padded(doc_id, e, v, s, chunk_id, "webm", pad_ms)
-        return FileResponse(path, media_type="audio/webm", headers=_PADDED_CACHE_HEADERS)
+        for _ in range(2):  # it can get another voice this very moment (#161)
+            try:
+                path = await audio_store.ensure_padded(doc_id, e, v, s, chunk_id, "webm", pad_ms)
+                # Read now, not while sending: it could be gone by then.
+                audio = await asyncio.to_thread(path.read_bytes)
+                return Response(audio, media_type="audio/webm", headers=_PADDED_CACHE_HEADERS)
+            except FileNotFoundError:
+                continue
     return await _not_ready_response(request, doc_id, chunk_id, e, v, s)
 
 
@@ -488,10 +612,13 @@ async def get_chunk_timings(
     v: str = Depends(valid_voice),
     s: float = Query(...),
 ) -> Response:
-    await _fetch_doc_row(request.app.state.db, doc_id)
+    await fetch_doc_row(request.app.state.db, doc_id)
     chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
-        meta = await asyncio.to_thread(audio_store.load_sidecar, audio_store.json_path(doc_id, e, v, s, chunk_id))
+        try:
+            meta = await asyncio.to_thread(audio_store.load_sidecar, audio_store.json_path(doc_id, e, v, s, chunk_id))
+        except FileNotFoundError:
+            return await _not_ready_response(request, doc_id, chunk_id, e, v, s)
         # Additive: the length of the audio the `.opus`/`.webm` routes serve
         # (audio + trailing pause), for players' seek/clock math. The words
         # and `duration_s` stay the unpadded audio.
@@ -516,9 +643,9 @@ def _bundle_frame(head: dict, audio: bytes = b"", meta: bytes = b"") -> bytes:
     return struct.pack(">I", len(h)) + h + audio + meta
 
 
-def _read_meta(json_path: Path, pad_ms: int) -> bytes:
+def _read_meta(sidecar: dict, pad_ms: int) -> bytes:
     """The `.json` route's body: the chunk's meta plus `playback_duration_s`."""
-    meta = audio_store.load_sidecar(json_path)
+    meta = dict(sidecar)
     meta["playback_duration_s"] = float(meta.get("duration_s") or 0.0) + pad_ms / 1000.0
     return json.dumps(meta, separators=(",", ":"), ensure_ascii=False).encode()
 
@@ -528,9 +655,12 @@ def _read_part(
 ) -> tuple[bytes | None, bytes]:
     """Padded audio (None: pad it with `ensure_padded`) and meta of a ready
     chunk, in one trip off the event loop."""
-    meta = _read_meta(audio_store.json_path(doc_id, e, v, s, cid), pad_ms)
+    part = audio_store.read_part(audio_store.opus_path(doc_id, e, v, s, cid))
+    if not part.sidecar:
+        raise FileNotFoundError(audio_store.json_path(doc_id, e, v, s, cid))
+    meta = _read_meta(part.sidecar, pad_ms)
     audio = (
-        audio_store.padded_opus_bytes_sync(doc_id, e, v, s, cid, pad_ms, silence)
+        audio_store.padded_opus_bytes_sync(doc_id, e, v, s, cid, pad_ms, silence, part)
         if silence is not None
         else None
     )
@@ -554,7 +684,7 @@ async def get_chunk_bundle(
     row, chunk list, pause table, readiness) is done once for the whole
     batch instead of twice per chunk, and file work runs off the loop."""
     db = request.app.state.db
-    await _fetch_doc_row(db, doc_id)
+    await fetch_doc_row(db, doc_id)
     try:
         chunks = await chunk_store.load_chunks(doc_id)
     except FileNotFoundError:
@@ -580,6 +710,8 @@ async def get_chunk_bundle(
                     if audio is None:
                         path = await audio_store.ensure_padded(doc_id, e, v, s, cid, "opus", pad_ms)
                         audio = await asyncio.to_thread(path.read_bytes)
+                        if (await asyncio.to_thread(_read_part, doc_id, e, v, s, cid, pad_ms, None))[1] != meta:
+                            raise FileNotFoundError(path)  # another voice's by now: asked for again
                 except (OSError, ValueError):
                     # Gone since the readiness check (pruned, re-synthesized).
                     yield _bundle_frame({"id": cid, "status": "pending"})
@@ -607,7 +739,7 @@ class PriorityRequest(BaseModel):
 async def set_priority(doc_id: str, body: PriorityRequest, request: Request) -> dict:
     # Invalidate requested chunks from the ready cache so they get re-synthesized
     # if their cached files were deleted (e.g., via prune or manual deletion)
-    row = await _fetch_doc_row(request.app.state.db, doc_id)
+    row = await fetch_doc_row(request.app.state.db, doc_id)
     for chunk_id in body.chunk_ids:
         request.app.state.scheduler.forget_chunk(doc_id, chunk_id)
     # A transiently-failed chunk the player is waiting on is re-armed now,
@@ -631,7 +763,7 @@ async def synthesize_whole_book(doc_id: str, request: Request) -> dict:
     there before). The phone remembers that and only undoes it (`DELETE`)
     for a book it queued itself -- one the desktop user queued stays."""
     db = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)
+    row = await fetch_doc_row(db, doc_id)
     if not row["engine_id"] or not row["voice_id"]:
         raise HTTPException(status_code=409, detail="This book has no voice selected yet.")
     # Rows that say `ready` for audio that is gone would make the book look
@@ -665,7 +797,7 @@ async def stop_whole_book(doc_id: str, request: Request) -> dict:
     """Undoes `POST /synthesis/all`: takes the book out of the generation
     queue (the phone deleted its download, so nobody is waiting for the
     rest). Audio already made stays; a book not queued is a no-op."""
-    await _fetch_doc_row(request.app.state.db, doc_id)
+    await fetch_doc_row(request.app.state.db, doc_id)
     await generation.dequeue(request.app, doc_id)
     await generation.refresh_and_publish(request.app)
     return {"queued": False}
@@ -673,13 +805,13 @@ async def stop_whole_book(doc_id: str, request: Request) -> dict:
 
 @router.post("/synthesis/pause")
 async def pause_synthesis(doc_id: str, request: Request) -> dict:
-    await _fetch_doc_row(request.app.state.db, doc_id)
+    await fetch_doc_row(request.app.state.db, doc_id)
     request.app.state.scheduler.pause(doc_id)
     return {"paused": True}
 
 
 @router.post("/synthesis/resume")
 async def resume_synthesis(doc_id: str, request: Request) -> dict:
-    await _fetch_doc_row(request.app.state.db, doc_id)
+    await fetch_doc_row(request.app.state.db, doc_id)
     request.app.state.scheduler.resume(doc_id)
     return {"paused": False}

@@ -2,7 +2,7 @@ import { languageVoiceRows } from "../lib/language";
 import type { SettingsSaver } from "../lib/useSettingsSaver";
 import { useModelsStore } from "../store/models";
 import { useReaderStore } from "../store/reader";
-import { SettingItem, SettingsGroup } from "./settingsUi";
+import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
 import { VoiceModelsSetting } from "./VoiceModelsSetting";
 
 /** Settings > Voices: what new books are read with, and the voices and
@@ -44,6 +44,18 @@ export function VoicesSetting({
           <button type="button" className="settings-voice-button" onClick={onChooseVoice}>
             {engine?.display_name ?? engineId} · {voice?.name ?? voiceId}
           </button>
+        </SettingItem>
+        <SettingItem
+          label="Keep earlier parts when changing voice"
+          description="What you've already heard of a book stays in the voice you heard it in. Off, a new voice is for the whole book."
+          htmlFor="settings-keep-earlier-voices"
+          error={errorFor("keep_earlier_voices")}
+        >
+          <Switch
+            id="settings-keep-earlier-voices"
+            checked={settings.keep_earlier_voices ?? true}
+            onChange={(v) => save({ keep_earlier_voices: v })}
+          />
         </SettingItem>
       </SettingsGroup>
 

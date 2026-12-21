@@ -14,16 +14,15 @@ import re
 import uuid
 from collections.abc import Awaitable, Callable
 
-import aiosqlite
 import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 
 from app.config import get_docs_dir
 from app.db import Database, Reads
 from app.models import ArticleCreate, Document
-from app.routers.documents import _fetch_doc_row, _row_to_document, _start_at_body, create_document_from_source
 from app.services import articles, web_fetch
 from app.services.articles import Article, ArticleError
+from app.services.documents import create_document_from_source, fetch_doc_row, row_to_document, starts_at_body
 from app.services.extraction import delete_doc_dir
 from app.services.web_fetch import FetchError
 
@@ -53,7 +52,7 @@ async def _find_existing(db: Reads, key: str) -> str | None:
 
 
 async def _document(db: Database, doc_id: str) -> Document:
-    return _row_to_document(await _fetch_doc_row(db, doc_id), await _start_at_body(db))
+    return row_to_document(await fetch_doc_row(db, doc_id), await starts_at_body(db))
 
 
 async def _import(

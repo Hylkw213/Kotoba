@@ -105,6 +105,7 @@ function baseSettings(): Settings {
     learn_pool_size: true,
     opus_bitrate_kbps: 24,
     downloads_paused: false,
+    keep_earlier_voices: true,
   };
 }
 
@@ -219,6 +220,10 @@ describe("SettingsDialog", () => {
       ".settings-voice-button",
     ) as HTMLButtonElement;
     expect(voiceButton.textContent).toBe("Kokoro · Heart");
+    const keep = container.querySelector<HTMLInputElement>("#settings-keep-earlier-voices")!;
+    expect(keep.checked).toBe(true);
+    await act(async () => keep.click());
+    expect(state.saveSettings).toHaveBeenCalledWith({ keep_earlier_voices: false });
     await selectCategory("Playback");
     const speedSelect = container.querySelector(
       "#settings-default-speed",

@@ -122,7 +122,7 @@ from typing import Any
 
 
 from app.db import Database, Transaction
-from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, early_text, host_load, import_preview, pronunciation, reading_progress, shutdown
+from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, early_text, host_load, import_preview, mixed_voices, pronunciation, reading_progress, shutdown
 from app.services.background import start_task
 from app.services.child_process import exit_with_parent
 from app.services.events import GLOBAL_TOPIC, EventBus
@@ -861,6 +861,7 @@ async def _open_early(
                     body_start_service.BODY_START_VERSION, doc_id,
                 ),
             )
+        await mixed_voices.settle_doc(db, doc_id)
         scheduler.invalidate_doc(doc_id)
         early_text.opened(doc_id)
         await bus.publish(f"doc:{doc_id}", "extract.readable", {"doc_id": doc_id})
@@ -1131,6 +1132,10 @@ async def _run_extraction_admitted(
                     message=f"extracted in {elapsed:.2f}s", finished_at=finished_at,
                 )
             break
+        try:
+            await mixed_voices.settle_doc(db, doc_id)
+        except Exception:
+            _log.warning("checking the audio rows of document %s failed", doc_id, exc_info=True)
         (doc_dir / bookmarks.ANCHOR_FILE).unlink(missing_ok=True)  # the text is here now
         early_text.closed(doc_id)  # only now: `readable` must not drop out in between
         # Author / series from the source file (overrides stay untouched).
@@ -1161,7 +1166,7 @@ async def _run_extraction_admitted(
         # position can be mapped (the sync that imported this file
         # couldn't -- see services/koreader_sidecar.py). Best-effort, like
         # the cover below. Imported lazily: library_sync imports
-        # routers/documents.py, which imports this module.
+        # services/documents.py, which imports this module.
         if doc_row is not None and doc_row["library_book_id"]:
             try:
                 from app.services import koreader_sidecar

@@ -33,10 +33,10 @@ export type DiskGroup = "ready" | "partial" | "listening";
 export interface DiskBook {
   doc: StorageDoc;
   group: DiskGroup;
-  /** The voice to describe the book by: a complete one, else the one with
-   * the most parts. */
+  /** The voice to describe the book by: the one it plays in, else a complete
+   * one, else the one with the most parts. */
   main: StorageVoice | null;
-  /** 0..1 of the main voice's parts. */
+  /** 0..1 of the parts the book plays (without a voice yet: of `main`'s). */
   fraction: number;
 }
 
@@ -50,10 +50,18 @@ export function classify(docs: StorageDoc[], queuedIds: Set<string>): DiskBook[]
     .filter((d) => d.audio_bytes > 0)
     .map((doc) => {
       const voices = [...doc.voices].sort((a, b) => b.chunks_ready - a.chunks_ready);
-      const main = voices.find(complete) ?? voices[0] ?? null;
-      const fraction = main && main.chunks_total > 0 ? Math.min(1, main.chunks_ready / main.chunks_total) : 0;
+      const plays = doc.plays ?? [];
+      const main =
+        voices.find((v) => v.engine_id === plays[0]?.engine_id && v.voice_id === plays[0]?.voice_id) ??
+        voices.find(complete) ??
+        voices[0] ??
+        null;
+      let fraction = main && main.chunks_total > 0 ? Math.min(1, main.chunks_ready / main.chunks_total) : 0;
+      // Audio in a voice it no longer plays doesn't make a book ready.
+      if (doc.chunks_total && (plays.length > 0 || doc.unused_bytes))
+        fraction = Math.min(1, plays.reduce((n, p) => n + p.parts, 0) / doc.chunks_total);
       const group: DiskGroup =
-        main && complete(main) ? "ready" : doc.downloaded || queuedIds.has(doc.doc_id) ? "partial" : "listening";
+        fraction >= 1 ? "ready" : doc.downloaded || queuedIds.has(doc.doc_id) ? "partial" : "listening";
       return { doc, group, main, fraction };
     });
 }
@@ -63,6 +71,21 @@ export function voiceLabel(v: StorageVoice, engines: Engine[]): string {
   const engine = engines.find((e) => e.id === v.engine_id);
   const voice = engine?.voices.find((x) => x.id === v.voice_id);
   return `${engine?.display_name ?? v.engine_id} · ${voice?.name ?? v.voice_id}`;
+}
+
+/** "Nova 33%, Alloy 33%, Heart 33%": how much of the book plays in which
+ * voice; null for a book in one voice. */
+export function mixLabel(doc: StorageDoc, engines: Engine[]): string | null {
+  const plays = doc.plays ?? [];
+  const total = doc.chunks_total ?? 0;
+  if (plays.length < 2 || total === 0) return null;
+  return plays
+    .map((p) => {
+      const name = engines.find((e) => e.id === p.engine_id)?.voices.find((v) => v.id === p.voice_id)?.name;
+      const pct = Math.floor((p.parts / total) * 100);
+      return `${name ?? "Deleted voice"} ${pct < 1 ? "<1" : pct}%`;
+    })
+    .join(", ");
 }
 
 export function OnDiskTab({
@@ -77,6 +100,7 @@ export function OnDiskTab({
   const [data, setData] = useState<StorageAudio | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [unusedId, setUnusedId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
   const [filter, setFilter] = useState<DiskGroup | null>(null);
   // Rows deleted but not yet gone from the server's listing: hidden at
@@ -165,6 +189,25 @@ export function OnDiskTab({
             `${failed.length === 1 ? "1 book" : `${failed.length} books`} kept ${failed.length === 1 ? "its" : "their"} audio${playing ? ": stop playback first" : ""}.`,
           );
       }
+    }
+  }
+
+  async function deleteUnused(docId: string): Promise<void> {
+    setRowError(null);
+    setUnusedId(null);
+    try {
+      await api.deleteUnusedAudio(docId);
+      await refresh();
+    } catch (err) {
+      if (!mounted.current) return;
+      const status = (err as { status?: number })?.status;
+      setRowError({
+        id: docId,
+        message:
+          status === 409
+            ? "Still in use by an export or a voice change: try again when that's done"
+            : err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -266,8 +309,11 @@ export function OnDiskTab({
   function row(b: DiskBook) {
     const doc = byId.get(b.doc.doc_id);
     const others = b.doc.voices.length - 1;
-    const voice = b.main ? voiceLabel(b.main, engines) + (others > 0 ? ` +${others}` : "") : "";
-    const confirming = confirmId === b.doc.doc_id;
+    const voice =
+      mixLabel(b.doc, engines) ?? (b.main ? voiceLabel(b.main, engines) + (others > 0 ? ` +${others}` : "") : "");
+    const unused = b.doc.unused_bytes ?? 0;
+    const confirmingUnused = unusedId === b.doc.doc_id;
+    const confirming = confirmId === b.doc.doc_id || confirmingUnused;
     const error = rowError?.id === b.doc.doc_id ? rowError.message : null;
     return (
       <li
@@ -299,8 +345,22 @@ export function OnDiskTab({
           ) : (
             doc?.author && <span className="disk-author">{doc.author}</span>
           )}
+          {unused > 0 && (
+            <button
+              type="button"
+              className="disk-unused"
+              aria-label={`Delete unused audio for ${b.doc.title}`}
+              title="Audio in other voices, which this book doesn't play now"
+              onClick={() => {
+                setConfirmId(null);
+                setUnusedId(b.doc.doc_id);
+              }}
+            >
+              Delete unused · {formatBytes(unused)}
+            </button>
+          )}
         </span>
-        <span className="disk-voice" title={voice}>
+        <span className={`disk-voice${(b.doc.plays?.length ?? 0) > 1 ? " mixed" : ""}`} title={voice}>
           {voice}
         </span>
         {status(b)}
@@ -311,18 +371,38 @@ export function OnDiskTab({
             className="disk-delete"
             aria-label={`Delete audio for ${b.doc.title}`}
             title="Delete audio"
-            onClick={() => setConfirmId(b.doc.doc_id)}
+            onClick={() => {
+              setUnusedId(null);
+              setConfirmId(b.doc.doc_id);
+            }}
           >
             <IconNavTrash />
           </button>
         </span>
         {confirming && (
-          <span className="disk-confirm" role="group" aria-label={`Delete audio for ${b.doc.title}`}>
-            Delete {formatBytes(b.doc.audio_bytes)} of audio?
-            <button type="button" className="disk-confirm-delete" onClick={() => void deleteAudio(b.doc.doc_id)}>
+          <span
+            className="disk-confirm"
+            role="group"
+            aria-label={`Delete ${confirmingUnused ? "unused " : ""}audio for ${b.doc.title}`}
+          >
+            {confirmingUnused
+              ? `Delete ${formatBytes(unused)} in voices this book doesn't play now?`
+              : `Delete ${formatBytes(b.doc.audio_bytes)} of audio?`}
+            <button
+              type="button"
+              className="disk-confirm-delete"
+              onClick={() => void (confirmingUnused ? deleteUnused : deleteAudio)(b.doc.doc_id)}
+            >
               Delete
             </button>
-            <button type="button" className="disk-confirm-cancel" onClick={() => setConfirmId(null)}>
+            <button
+              type="button"
+              className="disk-confirm-cancel"
+              onClick={() => {
+                setConfirmId(null);
+                setUnusedId(null);
+              }}
+            >
               Cancel
             </button>
           </span>

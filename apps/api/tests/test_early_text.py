@@ -159,7 +159,7 @@ async def test_a_failure_after_opening_closes_the_book(client, monkeypatch):
 
 async def test_an_interrupted_reextraction_keeps_the_whole_text(client):
     """Its old text is complete: the first chapters must not replace it."""
-    from app.routers.documents import requeue_interrupted_extractions
+    from app.services.documents import requeue_interrupted_extractions
 
     doc = await _open_early(client)
     await _until(client, doc["id"], lambda d: d["status"] == "ready")
