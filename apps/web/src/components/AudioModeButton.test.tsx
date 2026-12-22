@@ -83,7 +83,7 @@ function modeCalls() {
 
 describe("AudioModeButton", () => {
   it("labels the button with the current mode and opens a menu", () => {
-    expect(button().getAttribute("aria-label")).toBe("Audio mode: Stream — open menu");
+    expect(button().getAttribute("aria-label")).toBe("Audio isn't kept (Stream) — change what happens to this book's audio");
     expect(button().getAttribute("aria-haspopup")).toBe("menu");
     expect(button().getAttribute("aria-expanded")).toBe("false");
   });

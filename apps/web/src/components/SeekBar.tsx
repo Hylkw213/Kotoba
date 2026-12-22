@@ -65,7 +65,8 @@ export function SeekBar({
 }): React.ReactElement {
   // Where the scrubber thumb is while it's being dragged (0-1), `null` otherwise.
   const [scrubFraction, setScrubFraction] = useState<number | null>(null);
-  const progressFraction = totalS > 0 ? Math.min(elapsedS / totalS, 1) : 0;
+  // Never NaN: React warns about a NaN `value`, and the thumb would vanish.
+  const progressFraction = totalS > 0 && Number.isFinite(elapsedS) ? Math.min(Math.max(elapsedS / totalS, 0), 1) : 0;
   const shownFraction = scrubFraction ?? progressFraction;
   const shownElapsedS = scrubFraction !== null ? scrubFraction * totalS : elapsedS;
 

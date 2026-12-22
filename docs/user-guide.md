@@ -188,14 +188,17 @@ quick-pick chips (1.0, 1.25, 1.5, 2.0); on the phone the speed chip opens the
 same controls. Speed is applied while playing and never changes the
 synthesized audio or exports.
 
-**Sleep timer**: the moon button in the player bar (next to the speed
-button) opens a list: 5, 10, 15, 30, 45, 60 or 90 minutes, or the end of the
-chapter. While it runs the button shows the time left ("12:04", or "End of
-ch."). The last 10 seconds fade the volume out, then playback pauses and
-your volume setting comes back as it was. Pressing a key or clicking
-anywhere while a minute or less is left starts a timed timer over, so you
-don't fall asleep to silence by accident; "Off" in the same list cancels it.
-The timer is not kept when you close the window.
+**Stop timer (desktop)**: the stopwatch button in the player bar (next to
+the speed button) stops playback for you: at the end of the chapter you're
+in, or after 15, 30 or 45 minutes, 1, 1½ or 2 hours. While it runs the button
+shows the time left ("12:04", or "End of ch."). The last 10 seconds fade the
+volume out, then playback pauses and your volume setting comes back as it
+was. Using the app doesn't extend it; "Cancel timer" in the same list stops
+it. The timer is not kept when you close the window.
+
+**Sleep timer (phone)**: the phone has the same idea as a sleep timer, with
+shorter presets, and touching the screen while a minute or less is left
+starts a timed timer over, so you don't fall asleep to silence by accident.
 
 **Shake to extend (phone)**: while the phone's sleep timer runs, shaking the
 phone (two firm shakes) starts it over: a timed timer goes back to its full

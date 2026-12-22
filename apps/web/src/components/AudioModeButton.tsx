@@ -23,8 +23,17 @@ export const AUDIO_MODE_CAPTION: Record<AudioMode, string> = {
 
 export const AUDIO_MODE_CAPTION_MS = 2500;
 
+/** What the mode does to this book's audio, for the button's name. */
+const STATE: Record<AudioMode, string> = {
+  stream: "Audio isn't kept",
+  save: "Audio is kept",
+  full: "Preparing the whole book",
+};
+
+/** The button's name says what happens to the audio now, and that it opens
+ * the choice; "Audio mode: Save" alone didn't say what it does. */
 export function audioModeTitle(mode: AudioMode): string {
-  return `Audio mode: ${LABEL[mode]} — open menu`;
+  return `${STATE[mode]} (${LABEL[mode]}) — change what happens to this book's audio`;
 }
 
 export interface AudioModeToggle {

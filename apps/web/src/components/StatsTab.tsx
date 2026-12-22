@@ -127,64 +127,67 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
         </div>
       </dl>
 
-      <figure className="stats-chart">
-        <svg
-          viewBox={`0 0 ${PLOT_W} ${PLOT_H + AXIS_H}`}
-          role="img"
-          aria-label={chartSummary(data.days)}
-          preserveAspectRatio="xMidYMid meet"
-        >
-          <line className="stats-axis" x1="0" x2={PLOT_W} y1={PLOT_H + 0.5} y2={PLOT_H + 0.5} />
-          {bars.map((b, i) => {
-            const d = data.days[i];
-            return (
-              <rect
-                key={d.date}
-                className={`stats-bar${d.listened_s > 0 ? "" : " stats-bar-empty"}`}
-                x={b.x}
-                y={b.y}
-                width={b.w}
-                height={b.h}
-                rx="2"
-              >
-                <title>{`${dayLabel(d.date, "long")}: ${formatDuration(d.listened_s)}`}</title>
-              </rect>
-            );
-          })}
-          {data.days.map((d, i) =>
-            labels.has(i) ? (
-              <text
-                key={d.date}
-                className="stats-tick"
-                x={i * slot + slot / 2}
-                y={PLOT_H + 16}
-                textAnchor="middle"
-              >
-                {data.days.length <= 7 ? dayLabel(d.date) : String(parseYmd(d.date).getDate())}
-              </text>
-            ) : null,
-          )}
-        </svg>
-        <figcaption className="visually-hidden">
-          <table>
-            <caption>Listening per day</caption>
-            <thead>
-              <tr>
-                <th>Day</th>
-                <th>Listened</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.days.map((d) => (
-                <tr key={d.date}>
-                  <td>{dayLabel(d.date, "long")}</td>
-                  <td>{formatDuration(d.listened_s)}</td>
+      {/* Nothing to draw: the message below says so on its own. */}
+      {!empty && (
+        <figure className="stats-chart">
+          <svg
+            viewBox={`0 0 ${PLOT_W} ${PLOT_H + AXIS_H}`}
+            role="img"
+            aria-label={chartSummary(data.days)}
+            preserveAspectRatio="xMidYMid meet"
+          >
+            <line className="stats-axis" x1="0" x2={PLOT_W} y1={PLOT_H + 0.5} y2={PLOT_H + 0.5} />
+            {bars.map((b, i) => {
+              const d = data.days[i];
+              return (
+                <rect
+                  key={d.date}
+                  className={`stats-bar${d.listened_s > 0 ? "" : " stats-bar-empty"}`}
+                  x={b.x}
+                  y={b.y}
+                  width={b.w}
+                  height={b.h}
+                  rx="2"
+                >
+                  <title>{`${dayLabel(d.date, "long")}: ${formatDuration(d.listened_s)}`}</title>
+                </rect>
+              );
+            })}
+            {data.days.map((d, i) =>
+              labels.has(i) ? (
+                <text
+                  key={d.date}
+                  className="stats-tick"
+                  x={i * slot + slot / 2}
+                  y={PLOT_H + 16}
+                  textAnchor="middle"
+                >
+                  {data.days.length <= 7 ? dayLabel(d.date) : String(parseYmd(d.date).getDate())}
+                </text>
+              ) : null,
+            )}
+          </svg>
+          <figcaption className="visually-hidden">
+            <table>
+              <caption>Listening per day</caption>
+              <thead>
+                <tr>
+                  <th>Day</th>
+                  <th>Listened</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </figcaption>
-      </figure>
+              </thead>
+              <tbody>
+                {data.days.map((d) => (
+                  <tr key={d.date}>
+                    <td>{dayLabel(d.date, "long")}</td>
+                    <td>{formatDuration(d.listened_s)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </figcaption>
+        </figure>
+      )}
 
       {empty ? (
         <p className="library-tab-message">
