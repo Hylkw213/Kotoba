@@ -47,7 +47,47 @@
   #filter{font:inherit;font-size:13px;width:15rem;background:var(--bg);color:var(--text);border:1px solid var(--line-strong);border-radius:var(--r);padding:6px 10px}
   #filter::placeholder{color:var(--faint)}
 
-  main{display:grid;grid-template-columns:minmax(380px,34rem) 1fr;height:calc(100vh - 54px)}
+  body{display:flex;flex-direction:column;height:100vh}
+  main{display:grid;grid-template-columns:minmax(360px,30rem) 1fr;flex:1;min-height:0}
+
+  /* dev -> main, always on top */
+  #flow{display:grid;grid-template-columns:minmax(0,1fr) 15rem minmax(0,1fr);border-bottom:1px solid var(--line);background:var(--bg)}
+  .lane{padding:14px 20px 14px;cursor:pointer;display:flex;flex-direction:column;gap:6px;min-width:0;border:1px solid transparent;transition:background .15s}
+  .lane:hover{background:#15181b}
+  .lane.sel{background:var(--sel);border-color:#3b414a}
+  .lane-top{display:flex;align-items:center;gap:10px;min-height:30px}
+  .lane-name{font-size:15px;font-weight:700;letter-spacing:-.01em}
+  .lane-role{font-size:12.5px;color:var(--faint)}
+  .lane-top .grow{flex:1}
+  .lane-top .app{font-size:12.5px;color:var(--faint);display:inline-flex;align-items:center;gap:6px}
+  .lane-top .app .dot{margin:0}
+  .lane-big{font-size:17px;font-weight:650;letter-spacing:-.01em;line-height:1.3}
+  .lane-big.quiet{color:var(--dim);font-weight:550}
+  .lane-list{list-style:none;margin:0;padding:0;display:grid;gap:1px;font-size:13px}
+  .lane-list li{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:baseline;min-width:0}
+  .lane-list .iss{color:var(--link);font-size:12.5px;min-width:2.6rem}
+  .lane-list .subj{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim)}
+  .lane-list .when,.lane-note .when{color:var(--faint);font-size:12px;white-space:nowrap}
+  .lane-note{margin:0;font-size:13px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .lane-foot{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--faint);margin-top:auto;padding-top:2px;align-items:center}
+  .fact{display:inline-flex;align-items:center;gap:6px}
+  .fact.ok{color:#a9e6c7} .fact.warn{color:var(--warn)} .fact.bad{color:#f3b9b9}
+  button.small{font-size:12.5px;padding:5px 10px}
+  button.icon{padding:5px 7px;background:none;border-color:transparent;color:var(--faint)}
+  button.icon:hover:not(:disabled){color:var(--text);background:var(--raise);border-color:var(--line-strong)}
+
+  .hop{display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:4px;padding:12px 10px;border-left:1px solid var(--line);border-right:1px solid var(--line);--hop:#4a4f57}
+  .hop svg.arrow{width:100%;height:14px;color:var(--hop);margin-bottom:6px}
+  .hop-title{font-size:14px;font-weight:650}
+  .hop-sub{font-size:12.5px;color:var(--faint);line-height:1.4}
+  .hop.ok{--hop:#2f6a4e} .hop.ok .hop-title{color:#a9e6c7}
+  .hop.waiting{--hop:var(--you)} .hop.waiting .hop-title{color:var(--you-ink)}
+  .hop.busy{--hop:var(--violet)} .hop.busy .hop-title{color:var(--violet)}
+  .hop.busy svg.arrow path.run{stroke-dasharray:4 5;animation:flowing 1s linear infinite}
+  .hop.bad{--hop:var(--bad)} .hop.bad .hop-title{color:#f3b9b9}
+  .hop.warn{--hop:var(--warn)} .hop.warn .hop-title{color:var(--warn)}
+  @keyframes flowing{to{stroke-dashoffset:-9}}
+  .hop code{font-size:12px}
   #list{overflow:auto;border-right:1px solid var(--line);background:var(--panel);padding-bottom:24px}
   #detail{overflow:auto}
 
@@ -60,7 +100,7 @@
   .group.folded summary svg{transition:transform .15s}
   .group.folded[open] summary svg{transform:rotate(90deg)}
 
-  .wt{display:grid;grid-template-columns:10px 1fr;column-gap:12px;padding:9px 10px 10px;border-radius:9px;cursor:pointer;border:1px solid transparent}
+  .wt{display:grid;grid-template-columns:10px 1fr;column-gap:12px;padding:8px 10px 9px;border-radius:9px;cursor:pointer;border:1px solid transparent}
   .wt:hover{background:var(--raise)}
   .wt.sel{background:var(--sel);border-color:#3b414a}
   .dot{width:8px;height:8px;border-radius:50%;margin-top:7px;background:#3d424a}
@@ -80,6 +120,7 @@
   .tag.you{background:var(--you-bg);color:var(--you-ink)}
   .tag.agent{background:var(--bad-bg);color:#f3b9b9}
   .tag.good{background:var(--accent-bg);color:#a9e6c7}
+  .tag.work-uncommitted{background:#33290f;color:#f0cf8a} .tag.work-unlanded{background:#1f262f;color:var(--text)} .tag.work-landed{background:var(--accent-bg);color:#a9e6c7}
   .tag.open{background:#1f262f;color:var(--dim)} .tag.merged{background:var(--violet-bg);color:var(--violet)} .tag.closed{background:var(--bad-bg);color:#f3b9b9}
 
   .pane{max-width:56rem;padding:26px 32px 60px}
@@ -106,6 +147,15 @@
   .verdict .given{font-size:13px;color:var(--dim)}
   .verdict .given b{color:var(--text)}
   .verdict .given .note{white-space:pre-wrap;color:var(--text);margin-top:4px}
+  .where{margin-top:18px;display:flex;gap:10px;align-items:start;font-size:13.5px;max-width:52rem;padding:11px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel)}
+  .where > svg{margin-top:3px}
+  .where.landed{border-color:#2a4d3c;background:#13211a}
+  .where.landed > svg{color:var(--accent)}
+  .where.uncommitted{border-color:#4d4123;background:#1f1a10}
+  .where.uncommitted > svg{color:var(--warn)}
+  .where p{margin:0}
+  .where .cmd{display:flex;gap:8px;align-items:center;margin-top:8px}
+  .where .cmd code{padding:5px 8px}
   .nobrief{margin-top:22px;border:1px dashed var(--line-strong);border-radius:10px;padding:16px 18px;color:var(--dim);max-width:46rem;display:grid;gap:10px}
   .nobrief p{margin:0}
   .nobrief .ask{display:flex;gap:8px;align-items:start}
@@ -138,6 +188,10 @@
   select{font:inherit;font-size:13px;background:var(--raise);color:var(--text);border:1px solid var(--line-strong);border-radius:var(--r);padding:6px 8px}
   .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   @media (max-width: 900px){
+    body{height:auto;display:block}
+    #flow{grid-template-columns:1fr}
+    .hop{border:none;border-top:1px solid var(--line);border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;gap:4px 10px}
+    .hop svg.arrow{display:none}
     main{grid-template-columns:1fr;height:auto}
     #list{border-right:none;border-bottom:1px solid var(--line)}
     .pane,.glance{padding:20px}
@@ -158,6 +212,7 @@
   <span class="muted" id="count"></span>
   <input id="filter" type="search" placeholder="Filter worktrees  ( / )" aria-label="Filter worktrees">
 </header>
+<section id="flow" aria-label="dev and main"></section>
 <main>
   <nav id="list" aria-label="Worktrees"></nav>
   <section id="detail"></section>
@@ -177,22 +232,26 @@ const icon = {
   chevron: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>',
   check: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8.5 3.2 3L13 4.5"/></svg>',
   x: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>',
+  done: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="m5.4 8.2 1.8 1.8 3.4-3.6"/></svg>',
+  branch: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7c0 2.5-3 2.5-6.2 4.2"/></svg>',
+  pencil: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3 13 5.5 6 12.5H3.5V10z"/></svg>',
   copy: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M10.5 5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5"/></svg>',
 };
 
-// The groups, in order: whose move it is (the server's `move`, lib.mjs whoseMove).
+// The groups below dev and main, in order (the server's `move`, lib.mjs whoseMove).
+// Folded ones start closed.
 const GROUPS = [
-  ["pinned", "Dev and main", "Dev has everything landed so far; main is what's on GitHub."],
-  ["you", "Waiting on you", "Their agent wrote a brief: open it and try it."],
+  ["you", "Waiting on you", "Their agent wrote a brief: try it and give a verdict."],
   ["agent", "Back with the agent", "You said needs work; the agent has your note."],
-  ["working", "Agents working now", "Active in the last 15 minutes, no brief yet."],
-  ["good", "Looks good", "You tried these and were happy."],
-  ["idle", "Idle", "No agent activity for a while, no brief."],
-  ["parked", "Parked or done", "Untouched for two days, or the PR is merged or closed."],
+  ["working", "Agents working now", "Active in the last 15 minutes."],
+  ["good", "Looks good, not landed yet", "You were happy; its agent still has to land it."],
+  ["open", "Work not landed", "Changes on neither dev nor main, and no agent on it now."],
+  ["done", "Landed: can be removed", "Everything it did is on dev or main.", "folded"],
+  ["empty", "Nothing of its own", "No commits or changes of its own.", "folded"],
 ];
 const MOVE_TAG = { you: ["you", "Ready to test"], agent: ["agent", "Needs work"], good: ["good", "Looks good"] };
 
-let list = [], selected = decodeURIComponent(location.hash.slice(1)) || null, tab = "changes", pendingOpen = new Set();
+let list = [], pipe = null, selected = decodeURIComponent(location.hash.slice(1)) || null, tab = "changes", pendingOpen = new Set();
 let lastListHtml = "", lastDetailKey = "", filter = "", autoPicked = false;
 
 function ago(ms) {
@@ -206,6 +265,15 @@ function activity(w) {
   const working = Date.now() - w.session.modified < 15 * 60_000;
   return `<span class="act ${working ? "working" : ""}" title="Last activity of its Claude Code session${w.session.title ? ": " + esc(w.session.title) : ""}">${working ? "agent working" : "agent " + ago(w.session.modified)}</span>`;
 }
+/** Where a worktree's own work is, as a tag (lib.mjs workState). */
+function workTag(w) {
+  if (w.dirty) return `<span class="tag work-uncommitted" title="${w.dirty} files changed and not committed">${w.dirty} uncommitted</span>`;
+  if (w.landed) return `<span class="tag work-landed" title="Landed as ${esc(w.landed.hash)} ${esc(w.landed.subject)}">on ${esc(w.landed.where)}</span>`;
+  if (w.ahead && w.pr?.state === "MERGED") return `<span class="tag work-landed">PR merged</span>`;
+  if (w.ahead) return `<span class="tag work-unlanded" title="Commits that are on neither dev nor main">${w.ahead} commit${w.ahead > 1 ? "s" : ""} not landed</span>`;
+  return "";
+}
+const issueOf = (w) => w.brief?.issue ?? w.issue;
 const branchLabel = (w) => (w.name === "main" ? `origin/main @ ${w.head}` : w.branch ? (w.branch === w.name ? "" : w.branch) : "no branch");
 /** What the worktree is, and where that came from: the agent's brief is
  * trusted, anything else is a guess and is marked so. */
@@ -215,6 +283,7 @@ function headline(w) {
   if (w.name === "main-checkout") return { text: `Your own main checkout${w.behind ? `, ${w.behind} commits behind GitHub` : ""}`, src: null };
   if (w.brief) return { text: w.brief.title, src: null };
   if (w.pr && w.pr.state === "OPEN") return { text: w.pr.title, src: "PR" };
+  if (w.ahead > 0 && w.lastCommit && w.pr && /^Merge /.test(w.lastCommit)) return { text: w.pr.title, src: "PR" };
   if (w.ahead > 0 && w.lastCommit) return { text: w.lastCommit, src: "commit" };
   if (w.session?.title) return { text: w.session.title, src: "session" };
   if (w.pr) return { text: w.pr.title, src: "PR" };
@@ -224,32 +293,32 @@ const matches = (w) => !filter || [w.name, w.branch, w.brief?.title, w.session?.
 
 function row(w) {
   const h = headline(w), t = MOVE_TAG[w.move];
-  const pr = w.pr ? `<span class="tag ${w.pr.state.toLowerCase()}">#${w.pr.number} ${w.pr.state.toLowerCase()}</span>` : "";
   const run = w.status === "running" ? "app running" : w.status === "starting" ? (w.step || "starting") + "…" : w.status === "failed" ? "failed to start" : "";
   const sel = w.name === selected;
+  const quiet = w.move === "done" || w.move === "empty";
   return `<div class="wt ${sel ? "sel" : ""}" data-name="${esc(w.name)}" role="button" tabindex="0" ${sel ? 'aria-current="true"' : ""}>
     <span class="dot ${esc(w.status)}" title="App ${esc(w.status)}"></span>
     <div>
-      <div class="title ${h.src ? "guess" : ""}">${h.src ? `<span class="src" title="No brief: this is a guess from the ${h.src}">${h.src}</span>` : ""}${esc(h.text)}</div>
-      <div class="meta"><span class="nm">${esc(w.name)}</span>${branchLabel(w) ? `<span>${esc(branchLabel(w))}</span>` : ""}
-        ${t ? `<span class="tag ${t[0]}">${t[1]}</span>` : ""}${activity(w) || ""}${pr}
-        ${w.dirty ? `<span title="${w.dirty} uncommitted files">±${w.dirty}</span>` : ""}
+      <div class="title ${h.src || quiet ? "guess" : ""}">${h.src ? `<span class="src" title="No brief: this is a guess from the ${h.src}">${h.src}</span>` : ""}${esc(h.text)}</div>
+      <div class="meta"><span class="nm" title="${esc(w.branch || "detached at " + w.head)}">${esc(w.name)}</span>${issueOf(w) ? `<span>#${issueOf(w)}</span>` : ""}
+        ${t ? `<span class="tag ${t[0]}">${t[1]}</span>` : ""}${workTag(w)}${activity(w) || (w.lastWhen && w.ahead ? `<span>last commit ${esc(w.lastWhen)}</span>` : "")}
         ${run ? `<span>${esc(run)}</span>` : ""}</div>
     </div>
   </div>`;
 }
 
 function renderList() {
-  const shown = list.filter(matches);
+  const shown = list.filter(matches).filter((w) => w.move !== "pinned");
   const recent = (a, b) => (b.brief?.updatedAt ?? b.session?.modified ?? 0) - (a.brief?.updatedAt ?? a.session?.modified ?? 0);
-  const html = GROUPS.map(([key, title, why]) => {
-    // Pinned: dev, then latest main. Elsewhere, most recent first.
-    const pinRank = (w) => (w.branch === "dev" ? 0 : w.name === "main" ? 1 : 2);
-    const items = shown.filter((w) => w.move === key).sort(recent).sort((a, b) => pinRank(a) - pinRank(b));
+  const html = GROUPS.map(([key, title, why, folded]) => {
+    const items = shown.filter((w) => w.move === key).sort(recent);
     if (!items.length) return "";
-    if (key === "parked" && !filter) return `<details class="group folded" ${localStorage.hubParkedOpen === "1" ? "open" : ""}><summary>${icon.chevron} ${title} <span class="n" style="color:var(--faint);font-weight:500">${items.length}</span></summary><p class="why">${why}</p>${items.map(row).join("")}</details>`;
+    if (folded && !filter) {
+      const k = "hubOpen:" + key;
+      return `<details class="group folded" data-key="${key}" ${localStorage[k] === "1" ? "open" : ""}><summary>${icon.chevron} ${title} <span class="n" style="color:var(--faint);font-weight:500">${items.length}</span></summary><p class="why">${why}</p>${items.map(row).join("")}</details>`;
+    }
     return `<section class="group" aria-label="${title}"><h2>${title} <span class="n">${items.length}</span></h2><p class="why">${why}</p>${items.map(row).join("")}</section>`;
-  }).join("") || `<p class="muted" style="padding:20px">No worktree matches “${esc(filter)}”.</p>`;
+  }).join("") || `<p class="muted" style="padding:20px">${filter ? `No worktree matches “${esc(filter)}”.` : "No other worktrees."}</p>`;
   if (html === lastListHtml) return;
   const focused = document.activeElement?.closest?.(".wt")?.dataset.name;
   $("#list").innerHTML = html;
@@ -257,9 +326,93 @@ function renderList() {
   if (focused) $(`.wt[data-name="${CSS.escape(focused)}"]`)?.focus();
 }
 
+// ------------------------------------------------ dev -> main strip
+
+const arrow = '<svg class="arrow" viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden="true"><path class="run" d="M2 7H190" stroke="currentColor" stroke-width="2" fill="none"/><path d="M186 2l8 5-8 5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+const bare = (s) => String(s || "").replace(/(\s*\(#\d+\))+\s*$/, "");
+const shortWhen = (s) => String(s || "").replace(/ minutes?/, " min").replace(/ hours?/, " h").replace(/ days?/, " d").replace(/ weeks?/, " wk");
+
+function appControl(w) {
+  if (!w) return "";
+  if (w.status === "running") return `<span class="app"><span class="dot running"></span>app running</span><button class="small" data-act="open" data-name="${esc(w.name)}" title="Open its app in a new tab">${icon.open} Open</button>`;
+  if (w.status === "starting" || w.status === "stopping") return `<button class="small" disabled>${esc(w.step || w.status)}…</button>`;
+  return `${w.status === "failed" ? `<span class="app" style="color:#f3b9b9"><span class="dot failed"></span>failed</span>` : ""}<button class="small" data-act="open" data-name="${esc(w.name)}" title="Start its app and open it">${icon.play} Start</button>`;
+}
+
+function hopHtml(p) {
+  const n = p.dev?.commits.length ?? 0, pr = p.pr;
+  if (pr?.state === "OPEN") {
+    const c = pr.checks, cls = c.fail ? "bad" : "busy";
+    const checks = c.fail ? `${plural(c.fail, "check")} failing: ${pr.failing.slice(0, 2).map((f) => `<a href="${esc(f.url)}" target="_blank">${esc(f.name)}</a>`).join(", ")}`
+      : c.pending ? `${plural(c.pending, "check")} running, ${c.pass} passed` : `checks passed${pr.autoMerge ? "" : ": ready to merge"}`;
+    return `<div class="hop ${cls}">${arrow}<div class="hop-title">Promote <a href="${esc(pr.url)}" target="_blank">PR #${pr.number}</a> open</div><div class="hop-sub">${checks}${pr.autoMerge && !c.fail ? "<br>merges by itself when green" : ""}</div></div>`;
+  }
+  if (p.dev?.promoting) return `<div class="hop warn">${arrow}<div class="hop-title">Promote merged</div><div class="hop-sub">dev isn't back on main yet:<br><code>just promote --sync</code></div></div>`;
+  if (p.dev?.behind) return `<div class="hop warn">${arrow}<div class="hop-title">dev is behind main</div><div class="hop-sub">${plural(p.dev.behind, "commit")} on main dev lacks:<br><code>just promote --sync</code></div></div>`;
+  if (n) return `<div class="hop waiting">${arrow}<div class="hop-title">${plural(n, "change")} to promote</div><div class="hop-sub">No PR yet. To put them on main:<br><code>just promote</code></div></div>`;
+  const last = pr?.state === "MERGED" ? `Last promote <a href="${esc(pr.url)}" target="_blank">#${pr.number}</a>, ${ago(Date.parse(pr.mergedAt))}` : "Nothing landed that main lacks";
+  return `<div class="hop ok">${arrow}<div class="hop-title">In sync</div><div class="hop-sub">${last}</div></div>`;
+}
+
+function renderFlow() {
+  const el = $("#flow");
+  if (!pipe) { el.innerHTML = ""; return; }
+  const dev = list.find((w) => w.branch === "dev"), main = list.find((w) => w.name === "main");
+  const d = pipe.dev, m = pipe.main;
+  let devLane;
+  if (!d) devLane = `<div class="lane"><div class="lane-top"><span class="lane-name">dev</span></div><div class="lane-big quiet">No local dev branch</div><p class="lane-note">git worktree add ../Kotoba-dev dev</p></div>`;
+  else {
+    const n = d.commits.length;
+    const facts = [
+      d.unpushed ? `<span class="fact warn" title="${d.promoting ? "A promote PR is open, so lands wait; just promote --sync pushes them" : "git push failed in a land?"}">${plural(d.unpushed, "land")} not on GitHub yet</span>` : `<span class="fact">on GitHub</span>`,
+      d.notLocal ? `<span class="fact warn">GitHub's dev has ${plural(d.notLocal, "commit")} the local one lacks</span>` : "",
+      d.last && n ? `<span class="fact">last land ${esc(d.last.when)}</span>` : "",
+      dev?.dirty ? `<span class="fact bad" title="Lands refuse to run until it's clean">dev worktree has ${plural(dev.dirty, "uncommitted file")}</span>` : "",
+    ].join("");
+    devLane = `<div class="lane ${selected === dev?.name ? "sel" : ""}" data-pick="${esc(dev?.name || "")}" role="button" tabindex="0" aria-label="dev: show details">
+      <div class="lane-top"><span class="lane-name">dev</span><span class="lane-role">everything landed</span><span class="grow"></span>${appControl(dev)}</div>
+      <div class="lane-big ${n ? "" : "quiet"}">${n ? `${plural(n, "change")} not on main yet` : "Same as main"}</div>
+      ${n ? `<ul class="lane-list">${d.commits.slice(0, 4).map((c) => `<li><span class="iss">${c.issues.length ? c.issues.map((i) => "#" + i).join(" ") : ""}</span><span class="subj" title="${esc(c.subject)}">${esc(bare(c.subject))}</span><span class="when">${esc(shortWhen(c.when))}</span></li>`).join("")}</ul>${n > 4 ? `<div class="lane-note" style="color:var(--faint)">and ${n - 4} more</div>` : ""}`
+        : d.last ? `<p class="lane-note">Last land: ${esc(bare(d.last.subject))} <span class="when">${esc(shortWhen(d.last.when))}</span></p>` : ""}
+      <div class="lane-foot">${facts}</div>
+    </div>`;
+  }
+  const hub = m.hub;
+  const fetched = pipe.fetched.at ? `checked GitHub ${ago(pipe.fetched.at)}` : "not checked GitHub yet";
+  const mainLane = `<div class="lane ${selected === "main" ? "sel" : ""}" data-pick="main" role="button" tabindex="0" aria-label="main: show details">
+    <div class="lane-top"><span class="lane-name">main</span><span class="lane-role">on GitHub</span><span class="grow"></span>${hub?.behind && main ? `<button class="small" data-act="update" data-name="main" title="Bring the hub's copy to the newest main; an open app reloads by itself">${icon.restart} Update</button>` : ""}${appControl(main)}</div>
+    <div class="lane-big quiet" title="${esc(m.subject)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(bare(m.subject) || "—")}</div>
+    <p class="lane-note"><code>${esc(m.hash || "")}</code> ${m.issues?.length ? m.issues.map((i) => "#" + i).join(" ") + " · " : ""}<span class="when">${esc(m.when || "")}</span></p>
+    <div class="lane-foot">
+      ${m.release ? `<span class="fact" title="Released ${esc(m.release.when)}">${esc(m.release.tag)} · ${plural(m.release.since, "commit")} since</span>` : `<span class="fact">no release yet</span>`}
+      ${hub ? (hub.behind ? `<span class="fact warn">the hub's copy is ${hub.behind} behind</span>` : `<span class="fact ok">the hub's copy is current</span>`) : ""}
+      <span class="fact ${pipe.fetched.error ? "bad" : ""}" title="${esc(pipe.fetched.error || "The hub fetches every 2 minutes")}">${pipe.fetched.error ? "can't reach GitHub" : fetched}<button class="icon" data-refresh aria-label="Check GitHub now" title="Check GitHub now">${icon.restart}</button></span>
+    </div>
+  </div>`;
+  const html = devLane + hopHtml(pipe) + mainLane;
+  if (el.dataset.html === html) return;
+  el.dataset.html = html;
+  el.innerHTML = html;
+}
+
+$("#flow").addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (b?.dataset.act) { e.stopPropagation(); return act(b.dataset.name, b.dataset.act, b); }
+  if (b?.hasAttribute("data-refresh")) { b.disabled = true; try { pipe = await post("/api/pipeline"); } catch {} renderFlow(); return; }
+  if (e.target.closest("a")) return;
+  const lane = e.target.closest("[data-pick]");
+  if (lane?.dataset.pick) select(lane.dataset.pick);
+});
+$("#flow").addEventListener("keydown", (e) => {
+  const lane = e.target.closest?.("[data-pick]");
+  if (lane === e.target && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); select(lane.dataset.pick); }
+});
+
+let pipeTick = 0;
 async function refresh() {
   try {
-    list = await api("/api/worktrees");
+    [list, pipe] = await Promise.all([api("/api/worktrees"), pipeTick++ % 4 ? pipe : api("/api/pipeline").catch(() => pipe)]);
     const engine = await api("/api/engine");
     $("#engine").innerHTML = `<span class="dot ${engine.status === "running" ? "running" : esc(engine.status)}" style="margin:0"></span> Kokoro engine ${esc(engine.status)}`;
     $("#engine").title = `Shared by every worktree, port ${engine.port}, code from ${engine.source}${engine.error ? "\n" + engine.error : ""}`;
@@ -269,9 +422,10 @@ async function refresh() {
     const first = list.filter((w) => w.move === "you").sort((a, b) => b.brief.updatedAt - a.brief.updatedAt)[0];
     if (first) selected = first.name;
   }
+  renderFlow();
   renderList();
-  const you = list.filter((w) => w.move === "you").length;
-  $("#count").textContent = `${you} waiting on you · ${list.filter((w) => w.status === "running").length} of ${list.length} running`;
+  const you = list.filter((w) => w.move === "you").length, working = list.filter((w) => w.move === "working").length;
+  $("#count").textContent = `${you} waiting on you · ${plural(working, "agent")} working · ${list.filter((w) => w.status === "running").length} apps running`;
   document.title = you ? `(${you}) Kotoba worktree hub` : "Kotoba worktree hub";
   for (const name of [...pendingOpen]) {
     const w = list.find((x) => x.name === name);
@@ -281,7 +435,7 @@ async function refresh() {
   renderDetail();
 }
 
-document.addEventListener("toggle", (e) => { if (e.target.matches?.(".group.folded")) localStorage.hubParkedOpen = e.target.open ? "1" : "0"; }, true);
+document.addEventListener("toggle", (e) => { if (e.target.matches?.(".group.folded")) localStorage["hubOpen:" + e.target.dataset.key] = e.target.open ? "1" : "0"; }, true);
 $("#list").addEventListener("click", (e) => { const el = e.target.closest(".wt"); if (el) select(el.dataset.name); });
 $("#list").addEventListener("keydown", (e) => {
   const el = e.target.closest(".wt"); if (!el) return;
@@ -302,12 +456,12 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "/") { e.preventDefault(); $("#filter").focus(); }
   else if (e.key === "o" && w) act(w.name, "open");
   else if (e.key === "n" && w) { const next = list.filter((x) => x.move === "you" && x.name !== w.name)[0]; if (next) select(next.name); }
-  else if (e.key === "Escape") { selected = null; history.replaceState(null, "", location.pathname + "#"); lastDetailKey = ""; lastListHtml = ""; renderList(); renderDetail(); }
+  else if (e.key === "Escape") { selected = null; history.replaceState(null, "", location.pathname + "#"); lastDetailKey = ""; lastListHtml = ""; renderFlow(); renderList(); renderDetail(); }
 });
 
 function select(name, { keepFocus } = {}) {
   selected = name; history.replaceState(null, "", "#" + encodeURIComponent(name));
-  lastDetailKey = ""; lastListHtml = ""; renderList(); renderDetail();
+  lastDetailKey = ""; lastListHtml = ""; renderFlow(); renderList(); renderDetail();
   if (keepFocus) $(`.wt[data-name="${CSS.escape(name)}"]`)?.focus();
 }
 
@@ -343,9 +497,10 @@ function goodLabel(w) {
 
 function briefHtml(w) {
   const b = w.brief;
-  if (w.name === "main") return `<div class="nobrief"><p><b>The version to compare with.</b> The hub keeps its own checkout of main and brings it to GitHub's newest every time it starts${w.behind ? `. It's ${w.behind} commit${w.behind > 1 ? "s" : ""} behind now: Update to latest` : ""}. Its data, with the test book, is its own.</p></div>`;
+  if (w.name === "main") return `<div class="nobrief"><p><b>The version to compare with.</b> The hub keeps its own checkout of main and follows GitHub's newest by itself (every 2 minutes)${w.behind ? `. It's ${w.behind} commit${w.behind > 1 ? "s" : ""} behind now: Update to latest` : ""}. Its data, with the test book, is its own.</p></div>`;
   if (w.branch === "dev") return `<div class="nobrief"><p><b>Everything landed so far.</b> Sessions put their finished work here with <code>scripts/dev-land.sh</code>; it goes to main in one PR when you ask for it (<code>scripts/dev-promote.sh</code>)${w.ahead ? `. ${w.ahead} change${w.ahead > 1 ? "s" : ""} not on main yet` : ". Nothing that main doesn't have yet"}. A land changes its files, so an open app reloads by itself.</p></div>`;
   if (w.name === "main-checkout") return `<div class="nobrief"><p><b>Your own checkout of the repo</b> (<code>${esc(w.path)}</code>), as it is on disk${w.behind ? `: ${w.behind} commits behind GitHub's main` : ""}. To see what main looks like now, use <b>main</b> instead.</p></div>`;
+  if (!b && (w.move === "done" || w.move === "empty")) return "";
   if (!b) {
     const ask = `Put this worktree in the hub for me to test: from inside it, run scripts/hub/hub up --title "…" --summary "…" --test "…" (one --test per thing to try). See scripts/hub/README.md.`;
     return `<div class="nobrief"><p><b>No brief from its agent yet</b>, so the title above is a guess${headline(w).src ? ` from the ${headline(w).src}` : ""}. What changed is below.</p>
@@ -368,6 +523,18 @@ function briefHtml(w) {
   </div>`;
 }
 
+/** Where its work is, and what that means you can do with the worktree. */
+function whereHtml(w) {
+  if (w.move === "pinned" || w.name === "main-checkout") return "";
+  const remove = `git worktree remove ${w.path}`;
+  const cmd = `<div class="cmd"><code id="rmText">${esc(remove)}</code><button class="small" data-copy-rm aria-label="Copy the command">${icon.copy} Copy</button></div>`;
+  if (w.dirty) return `<div class="where uncommitted">${icon.pencil}<div><p><b>${plural(w.dirty, "file")} changed and not committed.</b> ${w.ahead ? `Plus ${plural(w.ahead, "commit")}${w.landed ? `, already on ${esc(w.landed.where)}` : " not landed"}.` : ""} Its agent ${w.session && Date.now() - w.session.modified < 15 * 60_000 ? "is working on it now" : "isn't working on it now"}.</p></div></div>`;
+  if (w.landed) return `<div class="where landed">${icon.done}<div><p><b>Landed on ${esc(w.landed.where)}</b> as <code>${esc(w.landed.hash)}</code> ${esc(w.landed.subject)}, ${esc(w.landed.when)}. Nothing in this worktree is missing from ${esc(w.landed.where)}, so it can be removed:</p>${cmd}</div></div>`;
+  if (w.ahead && w.pr?.state === "MERGED") return `<div class="where landed">${icon.done}<div><p><b>Its PR #${w.pr.number} merged.</b> It can be removed:</p>${cmd}</div></div>`;
+  if (w.ahead) return `<div class="where">${icon.branch}<div><p><b>${plural(w.ahead, "commit")} on neither dev nor main</b>, last one ${esc(w.lastWhen)}. ${w.pr?.state === "CLOSED" ? `Its PR #${w.pr.number} was closed without merging. ` : ""}Its agent lands it with <code>just land ${esc(w.branch || "&lt;branch&gt;")}</code>.</p></div></div>`;
+  return `<div class="where">${icon.branch}<div><p><b>Nothing of its own:</b> no commits or changes beyond ${esc(w.base || "main")}${w.behind ? `, which it's ${w.behind} behind` : ""}. If nobody needs it, it can be removed:</p>${cmd}</div></div>`;
+}
+
 function glance() {
   const of = (k) => list.filter((w) => w.move === k);
   const item = (w) => `<li><button data-pick="${esc(w.name)}"><b>${esc(w.name)}</b> <span class="muted">· ${esc(headline(w).text)}</span></button></li>`;
@@ -376,7 +543,7 @@ function glance() {
   return `<div class="glance">
     <h2>${you ? `${you} worktree${you > 1 ? "s" : ""} waiting on you` : "Nothing waiting on you"}</h2>
     <p class="muted" style="margin:0 0 22px">${you ? "Pick one to read its brief, try it and give a verdict." : "When an agent runs <code>scripts/hub/hub up</code>, its worktree shows up here and first on the left, with a brief: what changed and what to try."}</p>
-    ${block("you", "Waiting on you")}${block("agent", "Back with the agent")}${block("working", "Agents working now")}
+    ${block("you", "Waiting on you")}${block("agent", "Back with the agent")}${block("working", "Agents working now")}${block("good", "Looks good, not landed yet")}
     <div class="keys"><span><kbd>/</kbd> filter</span><span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>o</kbd> open the app</span><span><kbd>n</kbd> next waiting on you</span><span><kbd>Esc</kbd> back here</span></div>
   </div>`;
 }
@@ -390,7 +557,7 @@ function renderDetail() {
     return;
   }
   // Re-render only when something shown changed, and never under a note being typed.
-  const key = JSON.stringify([w.name, w.status, w.step, w.error, w.brief?.updatedAt, w.brief?.feedback?.at, w.pr?.state, w.issue, w.move, tab]);
+  const key = JSON.stringify([w.name, w.status, w.step, w.error, w.brief?.updatedAt, w.brief?.feedback?.at, w.pr?.state, w.issue, w.move, w.dirty, w.ahead, w.landed?.hash, tab]);
   if (key === lastDetailKey) return;
   if (document.activeElement?.id === "note" && $("#note").value && lastDetailKey.startsWith(`["${w.name}"`)) { $("#acts").innerHTML = controls(w); return; }
   lastDetailKey = key;
@@ -407,6 +574,7 @@ function renderDetail() {
       <div class="acts" id="acts">${controls(w)}</div>
     </div>
     <div class="err" id="acterr" role="alert" ${w.error ? "" : "hidden"}>${w.error ? `${esc(w.error)}. The Logs tab below has the details.` : ""}</div>
+    ${whereHtml(w)}
     ${briefHtml(w)}
     <div class="tabs" role="tablist" aria-label="Details">${["changes", "logs", "data"].map((t) => `<button role="tab" id="tab-${t}" aria-controls="tabpanel" aria-selected="${t === tab}" tabindex="${t === tab ? 0 : -1}" data-tab="${t}">${{ changes: "What changed", logs: "Logs", data: "Data" }[t]}</button>`).join("")}</div>
     <div id="tabpanel" role="tabpanel" aria-labelledby="tab-${tab}"><div class="muted">Loading…</div></div>
@@ -428,6 +596,7 @@ function renderDetail() {
     catch (e) { $("#vmsg").textContent = e.message; }
   });
   const wd = $("[data-withdraw]"); if (wd) wd.onclick = async () => { await post(`/api/worktrees/${w.name}/feedback`, { verdict: null }); say("Verdict withdrawn"); lastDetailKey = ""; refresh(); };
+  const rm = $("[data-copy-rm]"); if (rm) rm.onclick = async () => { await navigator.clipboard.writeText($("#rmText").textContent); rm.innerHTML = `${icon.check} Copied`; };
   const cp = $("[data-copy]"); if (cp) cp.onclick = async () => { await navigator.clipboard.writeText($("#askText").textContent); cp.innerHTML = `${icon.check} Copied`; };
   renderTab(w);
 }

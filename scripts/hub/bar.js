@@ -54,7 +54,7 @@
   const menu = root.querySelector(".menu");
   root.querySelector(".name").textContent = me;
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  const GROUPS = [["you", "Waiting on you"], ["agent", "Back with the agent"], ["working", "Agents working now"], ["good", "Looks good"], ["idle", "Idle"]];
+  const GROUPS = [["pinned", "Dev and main"], ["you", "Waiting on you"], ["agent", "Back with the agent"], ["working", "Agents working now"], ["good", "Looks good"], ["open", "Work not landed"]];
 
   async function load() {
     const data = await (await fetch("/__hub/worktrees")).json();
@@ -67,10 +67,11 @@
     pill.title = `${mine?.brief?.title || ""}\nSwitch worktree`.trim();
     const rowHtml = (w) => `<a class="row ${w.name === data.me ? "me" : ""}" role="menuitem" href="${esc(w.url)}">
         <span class="s ${esc(w.status)}"></span>
-        <span class="t"><b>${esc(w.name)}</b><div class="sub">${esc(w.brief?.title || w.pr?.title || w.session?.title || "no brief")}</div></span></a>`;
-    // Parked worktrees are left out, except the one you're in.
+        <span class="t"><b>${esc(w.name)}</b><div class="sub">${esc(w.move === "pinned" ? (w.branch === "dev" ? "everything landed" : "latest main from GitHub") : w.brief?.title || w.pr?.title || w.session?.title || "no brief")}</div></span></a>`;
+    // Landed and empty worktrees are left out, except the one you're in.
+    const pin = (w) => (w.branch === "dev" ? 0 : 1);
     menu.innerHTML = GROUPS.map(([k, t]) => {
-      const items = data.list.filter((w) => w.move === k || (k === "idle" && w.move === "parked" && w.name === data.me));
+      const items = data.list.filter((w) => w.move === k || (k === "open" && ["done", "empty"].includes(w.move) && w.name === data.me)).sort((a, b) => pin(a) - pin(b));
       return items.length ? `<h2>${t}</h2>${items.map(rowHtml).join("")}` : "";
     }).join("") + `<div class="foot"><a href="${esc(data.hub)}#${esc(data.me)}" role="menuitem">Open the hub: brief, changes, verdict</a></div>`;
   }

@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import {
   parseWorktrees, nameFor, uniqueNames, assignSlots, portsFor, routeHost,
   originAllowed, issueFromBranch, sessionInfo, worktreeForPath, normalizeBrief, testState, whoseMove,
+  issuesIn, bareSubject,
 } from "./lib.mjs";
 
 const run = promisify(execFile);
@@ -512,6 +513,7 @@ async function baseFor(wt) {
 
 async function gitSummary(wt) {
   const base = await baseFor(wt);
+  const pinned = wt.path === LATEST || wt.branch === "dev";
   const [status, counts] = await Promise.all([
     git(wt.path, "status", "--porcelain").catch(() => ""),
     git(wt.path, "rev-list", "--left-right", "--count", `${base.ref}...HEAD`).catch(() => "0\t0"),
@@ -519,7 +521,8 @@ async function gitSummary(wt) {
   const [behind, ahead] = counts.trim().split(/\s+/).map(Number);
   const subject = await git(wt.path, "log", "-1", "--format=%s%x09%cr").catch(() => "");
   const [lastCommit, lastWhen] = subject.trim().split("\t");
-  return { dirty: status.split("\n").filter(Boolean).length, ahead, behind, base: base.label, lastCommit, lastWhen };
+  const landed = ahead > 0 && !pinned ? await landedFor(wt, base) : null;
+  return { dirty: status.split("\n").filter(Boolean).length, ahead, behind, base: base.label, lastCommit, lastWhen, landed };
 }
 
 async function changes(wt) {
@@ -624,6 +627,157 @@ async function worktreeList() {
   return rows;
 }
 
+// ------------------------------------------------------------- landed?
+
+// Whether a worktree's work is on dev or main already. dev-land.sh puts a
+// branch on dev as one new commit and GitHub rewrites commits when it
+// merges, so the commits themselves never are: compare what they change
+// (git patch-id) and, failing that, the commit subject. The index covers
+// dev's commits not on main, and main's last 400.
+let landIndex = { key: null, ids: new Map(), subjects: new Map() };
+async function landedIndex() {
+  const key = (await git(repoRoot, "rev-parse", "origin/main", "dev").catch(() => git(repoRoot, "rev-parse", "origin/main").catch(() => ""))).trim();
+  if (key === landIndex.key) return landIndex;
+  const ids = new Map(), subjects = new Map();
+  const hasDev = key.includes("\n");
+  for (const [where, args] of [["main", ["-n", "400", "origin/main"]], ...(hasDev ? [["dev", ["origin/main..dev"]]] : [])]) {
+    const meta = await git(repoRoot, "log", "--no-merges", "--format=%H%x09%h%x09%s%x09%cr", ...args).catch(() => "");
+    const byHash = new Map();
+    for (const l of meta.split("\n").filter(Boolean)) {
+      const [full, hash, subject, when] = l.split("\t");
+      const c = { where, hash, subject, when };
+      byHash.set(full, c);
+      subjects.set(bareSubject(subject), c);
+    }
+    const pids = await patchIds(["log", "-p", "--no-merges", ...args]);
+    for (const [pid, full] of pids) if (byHash.has(full)) ids.set(pid, byHash.get(full));
+  }
+  landIndex = { key, ids, subjects };
+  return landIndex;
+}
+
+/** `git <args> | git patch-id --stable` -> [[patchId, commit]]. */
+async function patchIds(args, cwd = repoRoot) {
+  const { stdout } = await run("bash", ["-c", 'git -C "$1" "${@:2}" | git -C "$1" patch-id --stable', "_", cwd, ...args], { maxBuffer: 256 << 20 }).catch(() => ({ stdout: "" }));
+  return stdout.split("\n").filter(Boolean).map((l) => l.split(" "));
+}
+
+const landedCache = new Map(); // wt path -> { key, landed }
+/** { where: "dev"|"main", hash, subject, when } for the commit its work
+ * became, or null. Only asked for a worktree with commits of its own. */
+async function landedFor(wt, base) {
+  const idx = await landedIndex();
+  const key = `${wt.head}|${idx.key}|${base.ref}`;
+  const hit = landedCache.get(wt.path);
+  if (hit?.key === key) return hit.landed;
+  let landed = null;
+  const fork = (await git(wt.path, "merge-base", base.ref, "HEAD").catch(() => "")).trim();
+  if (fork) {
+    const whole = await patchIds(["diff", fork, "HEAD"], wt.path);
+    landed = idx.ids.get(whole[0]?.[0]) ?? null;
+    if (!landed) {
+      // Each commit on its own (an old PR merged commit by commit), then by subject.
+      const each = await patchIds(["log", "-p", "--no-merges", `${fork}..HEAD`], wt.path);
+      const found = each.map(([pid]) => idx.ids.get(pid));
+      if (each.length && found.every(Boolean)) landed = found.find((c) => c.where === "dev") ?? found[0];
+    }
+    if (!landed) {
+      const subjects = (await git(wt.path, "log", "--format=%s", `${fork}..HEAD`).catch(() => "")).split("\n").filter(Boolean);
+      if (subjects.length === 1) landed = idx.subjects.get(bareSubject(subjects[0])) ?? null;
+    }
+  }
+  landedCache.set(wt.path, { key, landed });
+  return landed;
+}
+
+// ------------------------------------------------------------- dev -> main
+
+let lastFetch = { at: 0, error: null };
+async function fetchOrigin() {
+  try {
+    await run("git", ["-C", repoRoot, "fetch", "-q", "--prune", "origin", "main", "dev"]);
+    lastFetch = { at: Date.now(), error: null };
+    // "main" in the hub is the latest main: follow GitHub by itself.
+    if (fs.existsSync(LATEST) && Number((await git(LATEST, "rev-list", "--count", "HEAD..origin/main")).trim()) > 0) {
+      await updateLatest();
+      log("main: moved to the newest origin/main");
+    }
+  } catch (e) {
+    lastFetch = { at: lastFetch.at, error: String(e.stderr || e.message).trim().split("\n").pop() };
+  }
+}
+
+let promotePrCache = { at: 0, pr: null };
+/** The newest dev -> main PR, with its checks summed up. */
+async function promotePr() {
+  if (Date.now() - promotePrCache.at < 60_000) return promotePrCache.pr;
+  promotePrCache.at = Date.now();
+  try {
+    const { stdout } = await run("gh", ["pr", "list", "--head", "dev", "--base", "main", "--state", "all", "--limit", "1",
+      "--json", "number,title,url,state,createdAt,mergedAt,closedAt,autoMergeRequest,statusCheckRollup,mergeStateStatus"], { cwd: repoRoot });
+    const pr = JSON.parse(stdout)[0] ?? null;
+    if (pr) {
+      const checks = pr.statusCheckRollup || [];
+      const state = (c) => (c.status && c.status !== "COMPLETED" ? "pending" : ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion ?? c.state) ? "pass" : c.state === "PENDING" ? "pending" : "fail");
+      pr.checks = { pass: 0, fail: 0, pending: 0 };
+      for (const c of checks) pr.checks[state(c)]++;
+      pr.failing = checks.filter((c) => state(c) === "fail").map((c) => ({ name: c.name || c.context, url: c.detailsUrl || c.targetUrl }));
+      pr.autoMerge = !!pr.autoMergeRequest;
+      delete pr.statusCheckRollup; delete pr.autoMergeRequest;
+    }
+    promotePrCache.pr = pr;
+  } catch { /* gh missing or offline: keep the last answer */ }
+  return promotePrCache.pr;
+}
+
+const commitRows = (out) => out.split("\n").filter(Boolean).map((l) => {
+  const [hash, subject, when, ts] = l.split("\t");
+  return { hash, subject, when, at: Number(ts) * 1000, issues: issuesIn(subject) };
+});
+
+/** Everything the dev -> main strip on top of the hub page shows. */
+async function pipeline() {
+  const g = (...a) => git(repoRoot, ...a).then((s) => s.trim(), () => "");
+  const fmt = "--format=%h%x09%s%x09%cr%x09%ct";
+  const hasDev = !!(await g("rev-parse", "--verify", "-q", "dev"));
+  const [mainHead, tag, latestHead, devCommits, devBehind, unpushed, pushedOnly, lastDevCommit, pr] = await Promise.all([
+    g("log", "-1", fmt, "origin/main"),
+    g("describe", "--tags", "--abbrev=0", "--match", "v*", "origin/main"),
+    fs.existsSync(LATEST) ? git(LATEST, "rev-parse", "--short", "HEAD").then((s) => s.trim(), () => null) : null,
+    hasDev ? g("log", "--no-merges", fmt, "origin/main..dev") : "",
+    hasDev ? g("rev-list", "--count", "dev..origin/main") : "0",
+    hasDev ? g("rev-list", "--count", "origin/dev..dev") : "0",
+    hasDev ? g("rev-list", "--count", "dev..origin/dev") : "0",
+    hasDev ? g("log", "-1", fmt, "dev") : "",
+    promotePr(),
+  ]);
+  const [tagWhen, sinceTag, latestBehind] = await Promise.all([
+    tag ? g("log", "-1", "--format=%cr", tag) : "",
+    tag ? g("rev-list", "--count", `${tag}..origin/main`) : "",
+    latestHead ? git(LATEST, "rev-list", "--count", "HEAD..origin/main").then((s) => Number(s.trim()), () => 0) : 0,
+  ]);
+  const devWt = worktrees.find((w) => w.branch === "dev");
+  const commonDir = (await g("rev-parse", "--git-common-dir")) || ".git";
+  return {
+    fetched: lastFetch,
+    main: {
+      ...commitRows(mainHead)[0],
+      release: tag ? { tag, when: tagWhen, since: Number(sinceTag) || 0 } : null,
+      hub: latestHead ? { head: latestHead, behind: latestBehind } : null,
+    },
+    dev: hasDev ? {
+      worktree: devWt?.name ?? null,
+      commits: commitRows(devCommits),
+      behind: Number(devBehind) || 0,
+      unpushed: Number(unpushed) || 0,
+      notLocal: Number(pushedOnly) || 0,
+      last: commitRows(lastDevCommit)[0] ?? null,
+      promoting: fs.existsSync(path.resolve(repoRoot, commonDir, "dev-promoted")),
+    } : null,
+    pr,
+  };
+}
+
 // ------------------------------------------------------------- http
 
 function send(res, code, body, type = "application/json") {
@@ -655,6 +809,10 @@ async function hubApi(req, res, url) {
   const parts = url.pathname.split("/").filter(Boolean); // ["api", "worktrees", name, action]
   if (req.method !== "GET" && !originAllowed(req.headers.origin, HUB_PORT)) return send(res, 403, { error: "origin" });
   if (parts[1] === "worktrees" && parts.length === 2) return send(res, 200, await worktreeList());
+  if (parts[1] === "pipeline") {
+    if (req.method === "POST") { await fetchOrigin(); promotePrCache.at = 0; }
+    return send(res, 200, await pipeline());
+  }
   if (parts[1] === "engine") {
     if (req.method === "POST") { await stopProc(engine.proc); engine.status = "stopped"; ensureEngine(); }
     return send(res, 200, { status: engine.status, error: engine.error, port: ENGINE_PORT, source: "latest main" });
@@ -818,8 +976,9 @@ function upgrade(req, socket, head) {
 reapLeftovers();
 await ensureLatestCheckout().catch((e) => log(`couldn't make the latest-main checkout: ${e.message}`));
 await refreshWorktrees();
-// Keeps "behind main" counts current.
-setInterval(() => run("git", ["-C", repoRoot, "fetch", "-q", "origin", "main"]).catch(() => {}), 120_000);
+// Keeps "behind main" counts and the dev -> main strip current.
+fetchOrigin();
+setInterval(fetchOrigin, 120_000);
 const servers = [];
 for (const host of ["127.0.0.1", "::1"]) {
   const s = http.createServer(handle);

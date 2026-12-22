@@ -156,29 +156,52 @@ export function testState(brief) {
 
 const MIN = 60_000;
 export const WORKING_MS = 15 * MIN;
-export const PARKED_MS = 2 * 24 * 60 * MIN;
 
 /** Whether a worktree is one of the two the maintainer uses most: latest
  * main, and the local `dev` integration branch (CLAUDE.md "Getting changes
- * into main"). They're pinned at the top and never parked. */
+ * into main"). They're shown above the list, always. */
 export const isPinned = (w) => w.name === "main" || w.branch === "dev";
 
-/** Whose move a worktree is, for the hub's groups, from the maintainer's
- * side: "pinned" (dev and latest main, always on top), "you" (a brief to
- * test), "agent" (you said needs work), "working" (its agent is active
- * now), "good" (you said looks good), "idle", or "parked" (nothing for two
- * days, or its PR is merged or closed). */
+/** The issue numbers a commit subject names as "(#N)". */
+export function issuesIn(subject) {
+  return [...String(subject || "").matchAll(/\(#(\d+)\)/g)].map((m) => Number(m[1]));
+}
+
+/** A subject without its trailing "(#N)" parts, to match a branch's commit
+ * with the one a land or a squash merge made from it. */
+export const bareSubject = (s) => String(s || "").replace(/(\s*\(#\d+\))+\s*$/, "").trim();
+
+/** Where a worktree's own work is:
+ *   "uncommitted"  files changed and not committed (whatever else)
+ *   "landed"       its commits are on dev or main already (w.landed says which)
+ *   "unlanded"     commits of its own that are on neither
+ *   "none"         nothing of its own */
+export function workState(w) {
+  if (w.dirty > 0) return "uncommitted";
+  if (w.landed) return "landed";
+  if (w.ahead > 0) return w.pr?.state === "MERGED" ? "landed" : "unlanded";
+  return "none";
+}
+
+/** Which group a worktree is in on the hub page, from the maintainer's
+ * side, in this order:
+ *   "pinned"   dev and latest main (shown above the list)
+ *   "you"      a brief to test
+ *   "agent"    you said needs work
+ *   "working"  its agent is active now
+ *   "good"     you said looks good, not landed yet
+ *   "open"     work that isn't landed, nobody on it right now
+ *   "done"     everything it did is on dev or main: it can go
+ *   "empty"    nothing of its own */
 export function whoseMove(w, now = Date.now()) {
   if (isPinned(w)) return "pinned";
   const active = w.session ? now - w.session.modified : Infinity;
-  const prDone = w.pr && w.pr.state !== "OPEN";
+  const work = workState(w);
   if (w.testState === "ready") return "you";
   if (w.testState === "needs-work") return "agent";
   if (active < WORKING_MS) return "working";
-  if (prDone && w.status !== "running") return "parked";
+  if (work === "landed") return "done";
   if (w.testState === "good") return "good";
-  const briefAt = w.brief?.updatedAt ?? 0;
-  const lastSign = Math.max(w.session?.modified ?? 0, briefAt);
-  if (w.status !== "running" && now - lastSign > PARKED_MS) return "parked";
-  return "idle";
+  if (work === "unlanded" || work === "uncommitted") return "open";
+  return "empty";
 }

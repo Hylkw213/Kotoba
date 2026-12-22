@@ -88,22 +88,40 @@ test("testState", () => {
   assert.equal(testState({ updatedAt: 5, feedback: { verdict: "needs-work", at: 6 } }), "needs-work");
 });
 
-import { whoseMove } from "./lib.mjs";
+import { whoseMove, workState, issuesIn, bareSubject } from "./lib.mjs";
+
+test("workState", () => {
+  assert.equal(workState({ dirty: 2, ahead: 1, landed: { where: "dev" } }), "uncommitted");
+  assert.equal(workState({ dirty: 0, ahead: 3, landed: { where: "dev" } }), "landed");
+  assert.equal(workState({ dirty: 0, ahead: 1, pr: { state: "MERGED" } }), "landed");
+  assert.equal(workState({ dirty: 0, ahead: 1, pr: { state: "CLOSED" } }), "unlanded");
+  assert.equal(workState({ dirty: 0, ahead: 0 }), "none");
+});
+
+test("issuesIn and bareSubject", () => {
+  assert.deepEqual(issuesIn("Player bar: toggle (#313)"), [313]);
+  assert.deepEqual(issuesIn("Phone: Continue card (#246) (#250)"), [246, 250]);
+  assert.deepEqual(issuesIn("dev-promote: reflow a comment"), []);
+  assert.equal(bareSubject("Phone: Continue card (#246) (#250)"), "Phone: Continue card");
+  assert.equal(bareSubject("No issue"), "No issue");
+});
 
 test("whoseMove", () => {
   const now = 10 * 86400_000;
   const s = (minsAgo) => ({ modified: now - minsAgo * 60_000 });
+  const own = { dirty: 0, ahead: 2 };
   assert.equal(whoseMove({ testState: "ready", session: s(5000) }, now), "you");
   assert.equal(whoseMove({ testState: "needs-work" }, now), "agent");
-  assert.equal(whoseMove({ testState: "none", session: s(3) }, now), "working");
-  assert.equal(whoseMove({ testState: "none", session: s(60) }, now), "idle");
-  assert.equal(whoseMove({ testState: "none", session: s(4000) }, now), "parked");
-  assert.equal(whoseMove({ testState: "none", session: s(4000), status: "running" }, now), "idle");
-  assert.equal(whoseMove({ testState: "none", session: s(60), pr: { state: "MERGED" } }, now), "parked");
-  assert.equal(whoseMove({ testState: "good", session: s(60), pr: { state: "OPEN" } }, now), "good");
-  assert.equal(whoseMove({ testState: "none" }, now), "parked");
+  assert.equal(whoseMove({ testState: "none", session: s(3), ...own, landed: { where: "dev" } }, now), "working");
+  assert.equal(whoseMove({ testState: "none", session: s(60), ...own }, now), "open");
+  assert.equal(whoseMove({ testState: "none", session: s(60), dirty: 4, ahead: 0 }, now), "open");
+  assert.equal(whoseMove({ testState: "none", session: s(60), ...own, landed: { where: "dev" } }, now), "done");
+  assert.equal(whoseMove({ testState: "good", session: s(60), ...own, landed: { where: "main" } }, now), "done");
+  assert.equal(whoseMove({ testState: "good", session: s(60), ...own }, now), "good");
+  assert.equal(whoseMove({ testState: "none", session: s(60), ...own, pr: { state: "MERGED" } }, now), "done");
+  assert.equal(whoseMove({ testState: "none", dirty: 0, ahead: 0 }, now), "empty");
   assert.equal(whoseMove({ name: "main", testState: "none" }, now), "pinned");
   assert.equal(whoseMove({ name: "dev", branch: "dev", testState: "none" }, now), "pinned");
   assert.equal(whoseMove({ name: "kotoba-dev-2", branch: "dev", testState: "none", session: s(4000) }, now), "pinned");
-  assert.equal(whoseMove({ name: "dev", branch: "dev-tools", testState: "none" }, now), "parked");
+  assert.equal(whoseMove({ name: "dev", branch: "dev-tools", testState: "none", dirty: 0, ahead: 0 }, now), "empty");
 });
