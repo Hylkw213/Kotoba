@@ -3,11 +3,17 @@ import type { DocumentText } from "../api/types";
 import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
 import { usePlayer } from "../player/PlayerContext";
-import { IconLocate } from "./icons";
+import { IconArrowDown16, IconArrowUp16, IconNowPlaying } from "./icons";
 
-const EXIT_MS = 180;
+/** Matches the exit transition in `.recenter-btn` (styles.css). */
+const EXIT_MS = 160;
 
-/** Floating "Back to current" pill (matches the phone app). Shown when the
+/** Where the current sentence is relative to what's on screen. */
+type Where = "above" | "below" | "unknown";
+
+/** Floating "Back to current" pill (matches the phone app). Its icon points
+ * toward the sentence being read: up or down when it's scrolled out of view
+ * or in an earlier or later chapter, a now-playing mark otherwise. Shown when the
  * reader isn't following playback (manual scroll) while a sentence is
  * current, or when browsing a chapter other than the one being read; hidden
  * while following with the current sentence on screen. */
@@ -25,8 +31,20 @@ export function RecenterButton({ text, chapterId }: { text: DocumentText; chapte
   const playingChapter = currentSentenceId ? chapterForSentence.get(currentSentenceId) : undefined;
   const browsingElsewhere = !!playingChapter && !!chapterId && playingChapter !== chapterId;
 
+  // Browsing another chapter: the playing one is earlier or later in the book.
+  const chapterWhere = useMemo<Where>(() => {
+    if (!browsingElsewhere) return "unknown";
+    const order: string[] = [];
+    for (const b of text.blocks) if (order[order.length - 1] !== b.chapter_id) order.push(b.chapter_id);
+    const playing = order.indexOf(playingChapter!);
+    const shown = order.indexOf(chapterId!);
+    if (playing < 0 || shown < 0) return "unknown";
+    return playing < shown ? "above" : "below";
+  }, [text, browsingElsewhere, playingChapter, chapterId]);
+
   // Is the current sentence on screen? Only matters while following.
   const [inView, setInView] = useState(true);
+  const [scrollWhere, setScrollWhere] = useState<Where>("unknown");
   useEffect(() => {
     if (!currentSentenceId) {
       setInView(true);
@@ -36,10 +54,15 @@ export function RecenterButton({ text, chapterId }: { text: DocumentText; chapte
       // Looked up each time: Text and Pages each have their own.
       const wrap = document.querySelector<HTMLElement>(".reader-column-wrap");
       const el = document.querySelector<HTMLElement>(`[data-sentence-id="${currentSentenceId}"]`);
-      if (!el || !wrap) return setInView(false);
+      if (!el || !wrap) {
+        setInView(false);
+        setScrollWhere("unknown");
+        return;
+      }
       const r = el.getBoundingClientRect();
       const w = wrap.getBoundingClientRect();
       setInView(r.bottom > w.top && r.top < w.bottom);
+      setScrollWhere(r.bottom <= w.top ? "above" : r.top >= w.bottom ? "below" : "unknown");
     }
     check();
     // `capture`: scroll events don't bubble.
@@ -65,19 +88,28 @@ export function RecenterButton({ text, chapterId }: { text: DocumentText; chapte
     return () => clearTimeout(t);
   }, [wanted]);
 
+  const where = browsingElsewhere ? chapterWhere : scrollWhere;
+
   if (!mounted) return null;
   return (
     <button
       type="button"
       className={`recenter-btn${visible ? " is-visible" : ""}`}
+      data-where={where}
       aria-label="Back to current position"
       onClick={() => {
         setFollowing(true);
         player.recenter();
       }}
     >
-      <IconLocate />
-      Back to current
+      {where === "above" ? (
+        <IconArrowUp16 className="recenter-icon" />
+      ) : where === "below" ? (
+        <IconArrowDown16 className="recenter-icon" />
+      ) : (
+        <IconNowPlaying className="recenter-icon" />
+      )}
+      <span>Back to current</span>
     </button>
   );
 }

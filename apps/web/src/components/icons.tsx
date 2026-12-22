@@ -560,23 +560,30 @@ export function IconChevronRight({ className }: IconProps): React.ReactElement {
   );
 }
 
-/** 16px crosshair ("locate") for the Back to current button. */
-export function IconLocate({ className }: IconProps): React.ReactElement {
+/** Back to current: the sentence being read is above the view. */
+export function IconArrowUp16({ className }: IconProps): React.ReactElement {
   return (
-    <svg
-      className={className}
-      width={16}
-      height={16}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="12" r="6" />
-      <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
-    </svg>
+    <Svg16 className={className}>
+      <path d="M8 13V3.5M3.75 7.75L8 3.5l4.25 4.25" />
+    </Svg16>
+  );
+}
+
+/** Back to current: the sentence being read is below the view. */
+export function IconArrowDown16({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M8 3v9.5M3.75 8.25L8 12.5l4.25-4.25" />
+    </Svg16>
+  );
+}
+
+/** Back to current, direction unknown: a "now playing" level meter, the
+ * mark music apps use for what's playing. */
+export function IconNowPlaying({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M3.5 10v2.5M8 4v8.5M12.5 7v5.5" />
+    </Svg16>
   );
 }
