@@ -316,6 +316,8 @@ async function startWorktree(name) {
     if (r.status !== "starting") return;
     if (!apiOk) throw new Error("the api didn't start: see the api log");
     if (!viteOk) throw new Error("Vite didn't start: see the vite log");
+    r.step = "test book";
+    await seedTestBook(wt).catch((e) => log(`${name}: no test book: ${e.message}`));
     r.status = "running";
     r.step = "";
     log(`${name} running: http://${name}.localhost:${HUB_PORT}`);
@@ -334,6 +336,40 @@ async function startWorktree(name) {
     r.procs = {};
     savePids();
   }
+}
+
+// ---- the test book
+
+// Every worktree starts with a book in its library, so there is always
+// something to try: samples/book.pdf (Dr Jekyll and Mr Hyde, public domain,
+// 50 pages). The first start makes <state>/<name>/library/ with the book in
+// it, sets it as the library folder through the worktree's own api and has
+// the api read it in. `seeded` (next to the data folder, so a data copy
+// doesn't carry it) says it was done: a book you removed isn't put back,
+// but "Reset to the test book" removes it, so the next start does it again.
+const TEST_BOOK = "samples/book.pdf";
+const TEST_BOOK_NAME = "Dr Jekyll and Mr Hyde.pdf";
+const seededFile = (name) => path.join(STATE, name, "seeded");
+
+async function seedTestBook(wt) {
+  if (fs.existsSync(seededFile(wt.name))) return;
+  const api = `http://127.0.0.1:${wt.ports.api}/api`;
+  const json = async (res) => { if (!res.ok) throw new Error(`${res.url}: ${res.status} ${await res.text()}`); return res.json(); };
+  const settings = await json(await fetch(`${api}/settings`));
+  const docs = await json(await fetch(`${api}/docs`));
+  if (settings.library_folder_path || (Array.isArray(docs) && docs.length)) {
+    fs.writeFileSync(seededFile(wt.name), "already had a library\n");
+    return;
+  }
+  const src = [wt.path, mainPath].map((p) => path.join(p, TEST_BOOK)).find((f) => fs.existsSync(f));
+  if (!src) throw new Error(`no ${TEST_BOOK}`);
+  const lib = path.join(STATE, wt.name, "library");
+  fs.mkdirSync(lib, { recursive: true });
+  fs.copyFileSync(src, path.join(lib, TEST_BOOK_NAME));
+  await json(await fetch(`${api}/settings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ library_folder_path: lib }) }));
+  await json(await fetch(`${api}/library/sync`, { method: "POST" }));
+  fs.writeFileSync(seededFile(wt.name), `library ${lib}\n`);
+  log(`${wt.name}: added the test book`);
 }
 
 async function stopWorktree(name) {
@@ -361,8 +397,12 @@ async function dataAction(name, action, from) {
   if (action === "reset") {
     await fsp.rm(data, { recursive: true, force: true });
     await fsp.mkdir(data, { recursive: true });
+    await fsp.rm(seededFile(name), { force: true });
+    await fsp.rm(path.join(STATE, name, "library"), { recursive: true, force: true });
     return;
   }
+  // A copied library has its own books: no test book added on top.
+  fs.writeFileSync(seededFile(name), `copied (${action})\n`);
   let src;
   if (action === "copy-real") src = REAL_DATA;
   else if (action === "copy-from" && byName(from)) src = path.join(STATE, from, "data");

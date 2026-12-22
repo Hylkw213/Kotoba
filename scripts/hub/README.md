@@ -63,8 +63,11 @@ main checkout's `engines/`, serves every worktree.
 
 Briefs and verdicts are in `~/.local/state/kotoba-hub/<name>/brief.json`.
 Each worktree's data (library, settings) is its own, in
-`~/.local/state/kotoba-hub/<name>/data/`, and starts empty. The Data tab
-can copy in your real library (`~/.local/share/kotoba/data`, a cheap
+`~/.local/state/kotoba-hub/<name>/data/`. It starts with one test book:
+the first start puts `samples/book.pdf` (*Dr Jekyll and Mr Hyde*) in
+`~/.local/state/kotoba-hub/<name>/library/` and makes that the worktree's
+library folder, once. The Data tab's "Reset to the test book" empties it
+and the next start adds the book again; it can also copy in your real library (`~/.local/share/kotoba/data`, a cheap
 reflink copy on btrfs) or another worktree's. Logs and the generated Vite
 config live next to it.
 

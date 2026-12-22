@@ -460,13 +460,13 @@ async function renderTab(w) {
     if (name !== selected || !t.isConnected) return;
     const others = list.filter((x) => x.name !== name && x.hasData);
     const stopped = w.status === "stopped" || w.status === "failed";
-    t.innerHTML = `<p class="muted" style="max-width:68ch">This worktree's own library and settings, in <code>${esc(info.path)}</code> (${esc(info.size || "empty")}). It starts empty.${stopped ? "" : " Stop the worktree to change it."}</p>
+    t.innerHTML = `<p class="muted" style="max-width:68ch">This worktree's own library and settings, in <code>${esc(info.path)}</code> (${esc(info.size || "empty")}). It starts with one test book, <i>Dr Jekyll and Mr Hyde</i>.${stopped ? "" : " Stop the worktree to change it."}</p>
       <div class="datarow"><button data-d="copy-real" ${stopped ? "" : "disabled"}>Copy my real library</button><span class="muted">from ~/.local/share/kotoba/data. A cheap copy on btrfs.</span></div>
       <div class="datarow"><button data-d="copy-from" ${stopped && others.length ? "" : "disabled"}>Copy from</button>
         <select id="from" aria-label="Worktree to copy from" ${others.length ? "" : "disabled"}>${others.length ? others.map((x) => `<option>${esc(x.name)}</option>`).join("") : "<option>no other worktree has data</option>"}</select></div>
-      <div class="datarow"><button class="bad" data-d="reset" ${stopped ? "" : "disabled"}>Empty it</button></div><p id="dmsg" class="muted" role="status"></p>`;
+      <div class="datarow"><button class="bad" data-d="reset" ${stopped ? "" : "disabled"}>Reset to the test book</button><span class="muted">Everything else in it is deleted; the book is added on the next start.</span></div><p id="dmsg" class="muted" role="status"></p>`;
     t.querySelectorAll("[data-d]").forEach((b) => b.onclick = async () => {
-      if (b.dataset.d === "reset" && !confirm(`Delete ${name}'s library and settings? Your real library isn't touched.`)) return;
+      if (b.dataset.d === "reset" && !confirm(`Delete ${name}'s library and settings and start again from the test book? Your real library isn't touched.`)) return;
       $("#dmsg").textContent = "Working…";
       try { await post(`/api/worktrees/${name}/data`, { action: b.dataset.d, from: $("#from")?.value }); lastDetailKey = ""; renderDetail(); }
       catch (e) { $("#dmsg").textContent = e.message; }
