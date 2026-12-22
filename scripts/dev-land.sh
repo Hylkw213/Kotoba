@@ -18,8 +18,8 @@
 #   never slips into a promote. `dev` is protected on GitHub: only repo
 #   admins can push it, and PRs into main must come from it.
 # - The commit message is -m, or BRANCH's own message when it has one
-#   commit. Name the issue as "(#N)": scripts/dev-promote.sh closes it when
-#   `dev` reaches main.
+#   commit. Name the issue as "(#N)": .github/workflows/close-on-dev.yml
+#   closes it once `dev` is pushed.
 set -euo pipefail
 
 branch=""

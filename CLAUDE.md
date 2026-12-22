@@ -53,8 +53,9 @@ force-push or delete `dev`.
   (`git rebase dev` in your worktree, fix, land again). Lands queue on a
   lock, so sessions can land at the same time. A land pushes `dev` to
   GitHub. Never commit in the `dev` worktree by hand.
-- **Name the issue** as `(#N)` in the message: issues close when `dev`
-  reaches main, not when you land. Set the issue to "In review" once landed.
+- **Name the issue** as `(#N)` in the message: the issue closes as soon as
+  the land reaches GitHub (`.github/workflows/close-on-dev.yml`; GitHub
+  itself only closes issues from the default branch).
 - **Try it**: the hub (`just hub`) shows the `dev` worktree like any other,
   with everything landed so far.
 - **To main** (only when the maintainer asks): `just promote` rebases `dev`

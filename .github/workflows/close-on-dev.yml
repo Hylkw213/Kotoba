@@ -1,0 +1,60 @@
+name: Close issues on dev
+
+# Changes land on `dev` (scripts/dev-land.sh), not on main, and GitHub
+# only closes an issue named in a commit when it reaches the default
+# branch. So this closes every open issue that a commit newly pushed to
+# `dev` names as "(#N)", as soon as it lands. Numbers that are PRs, and
+# issues already closed, are left alone. The dev -> main PR still lists
+# `Closes #N`; for these that changes nothing.
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: close-on-dev
+  cancel-in-progress: false
+
+jobs:
+  close:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          # A plain land is a fast-forward: look at what it added. After a
+          # force-push (promote, --sync) the old tip isn't an ancestor, so
+          # look at everything on dev that main doesn't have.
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+              && git merge-base --is-ancestor "$BEFORE" "$AFTER" 2>/dev/null; then
+            range="$BEFORE..$AFTER"
+          else
+            git fetch -q origin main
+            range="origin/main..$AFTER"
+          fi
+          echo "commits in $range:"
+          git log --format='  %h %s' "$range"
+
+          git log --format='%H %s' "$range" | while read -r sha subject; do
+            for n in $(grep -oE '\(#[0-9]+\)' <<<"$subject" | tr -d '(#)'); do
+              info=$(gh api "repos/$GITHUB_REPOSITORY/issues/$n" \
+                --jq '[.state, (.pull_request != null)] | @tsv' 2>/dev/null) || continue
+              state=${info%%$'\t'*}
+              is_pr=${info##*$'\t'}
+              if [ "$is_pr" = true ] || [ "$state" != open ]; then
+                continue
+              fi
+              echo "closing #$n (${sha:0:7})"
+              gh issue close "$n" --repo "$GITHUB_REPOSITORY" --reason completed \
+                --comment "Landed on \`dev\` in $sha."
+            done
+          done
