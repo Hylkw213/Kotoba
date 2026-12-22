@@ -733,36 +733,16 @@ body:has(.voice-panel) :is(.main, .library-view) { margin-right: var(--voice-pan
   border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); border-radius: 14px; background: transparent; color: var(--text);
   font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer;
 }
-.prepare-listen svg, .prepare-voice-play svg { width: 12px; height: 12px; }
+.prepare-listen svg { width: 12px; height: 12px; }
 .prepare-listen:hover { border-color: var(--text-muted); }
 
-/* Voice list (Prepare dialog): every voice of the chosen model, each with
-   its shipped sample. */
+/* Voice list (Prepare dialog): the voice panel's search, chips and rows
+   (#338); only the rows scroll. */
 .prepare-voice-list {
-  list-style: none; margin: 0; padding: 4px; max-height: min(15.5rem, 34vh); overflow-y: auto;
-  border: 1px solid var(--border); border-radius: 10px;
+  display: flex; flex-direction: column; gap: 2px;
+  max-height: min(15.5rem, 34vh); overflow-y: auto;
 }
-.prepare-voice-group ul { list-style: none; margin: 0; padding: 0; }
-.prepare-voice-group + .prepare-voice-group { margin-top: 6px; }
-.prepare-voice-group-name { padding: 6px 10px 4px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
-.prepare-voice-row { display: flex; align-items: center; gap: 10px; padding: 4px 10px 4px 6px; border-radius: 7px; }
-.prepare-voice-row:not(.selected):hover { background: color-mix(in srgb, var(--bg-selected) 55%, transparent); }
-.prepare-voice-row.selected { background: var(--bg-selected); }
-.prepare-voice-check { flex: none; width: 14px; height: 14px; color: var(--text); }
-.prepare-voice-play {
-  flex: none; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); border-radius: 50%; background: transparent; color: var(--text);
-  cursor: pointer; padding: 0;
-}
-.prepare-voice-play:hover:not(:disabled) { border-color: var(--text); }
-.prepare-voice-play.playing { background: var(--text); border-color: var(--text); color: var(--bg-raised); }
-.prepare-voice-play:disabled { opacity: 0.4; cursor: default; }
-.prepare-voice-main { display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; cursor: pointer; padding: 4px 0; }
-.prepare-voice-main input { position: absolute; opacity: 0; pointer-events: none; }
-.prepare-voice-name { font-size: 13.5px; color: var(--text); white-space: nowrap; }
-.prepare-voice-row.selected .prepare-voice-name { font-weight: 600; }
-.prepare-voice-desc { font-size: 12.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prepare-voice-main input:focus-visible + .prepare-voice-name { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+.prepare-favourite-list { display: flex; flex-direction: column; gap: 2px; }
 
 /* Settings > General: the new version, with its release notes (plain text). */
 .settings-update {

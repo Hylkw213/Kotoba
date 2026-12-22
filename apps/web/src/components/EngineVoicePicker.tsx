@@ -703,7 +703,7 @@ function modelActionLabel({ model, modelName }: ResolvedVoice): string {
   return `Download ${modelName}${size ? ` \u00b7 ${size}` : ""}`;
 }
 
-function VoiceGroup({ title, children }: { title: string; children: ReactNode }) {
+export function VoiceGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="voice-picker-section voice-picker-group" role="group" aria-label={title}>
       <div className="voice-picker-section-name" aria-hidden="true">{title}</div>
@@ -714,8 +714,9 @@ function VoiceGroup({ title, children }: { title: string; children: ReactNode })
 
 /** One voice: ▶ sample (if there is one), the voice itself, its favourite
  * star and, when it can't be used yet, what to do about that. While
- * blending (`ticked` set) the row is a checkbox instead. */
-function VoiceRow({
+ * blending (`ticked` set) the row is a checkbox instead. Also the Prepare
+ * dialog's rows (#338). */
+export function VoiceRow({
   voice,
   selected,
   state,
@@ -757,7 +758,7 @@ function VoiceRow({
   const blending = ticked !== undefined;
   const highlighted = blending ? ticked : selected;
   return (
-    <div ref={rowRef} className={`voice-row${highlighted ? " selected" : ""}${ready ? "" : " not-installed"}`}>
+    <div ref={rowRef} className={`voice-row${highlighted ? " selected" : ""}${ready ? "" : " not-installed"}`} data-voice={voice.id}>
       {hasPreview ? (
         <button
           type="button"
@@ -824,8 +825,97 @@ function VoiceRow({
   );
 }
 
-/** Search box, language chips and the voice rows for one engine. A
- * search looks through every language at once, under section headings. */
+/** The chip a voice is listed under: its language, or My voices. */
+export function sectionLabelOf(voice: Voice): string {
+  return isOwnVoice(voice) ? MINE : languageLabelOf(voice);
+}
+
+/** The search box, one chip per section (language, My voices) and the rows
+ * of the chosen section; a search looks through every section at once,
+ * under headings. The voice panel's list and the Prepare dialog's (#338)
+ * are both this. */
+export function VoiceBrowser({
+  sections,
+  initialChip,
+  renderRow,
+  jumpTo,
+  rowsClassName,
+}: {
+  /** From `sectionsOf`: the chips, in order. */
+  sections: [string, Engine["voices"]][];
+  /** The chip that starts selected (the first when null or gone). */
+  initialChip: string | null;
+  renderRow: (voice: Voice) => ReactNode;
+  /** Clears the search and shows `chip` whenever `key` is set or changes
+   * (0 = never). */
+  jumpTo?: { chip: string; key: number };
+  /** Wraps the rows (not the search or chips) in a box with this class, so
+   * a dialog can scroll the rows alone. */
+  rowsClassName?: string;
+}) {
+  const labels = sections.map(([l]) => l);
+  const count = sections.reduce((n, [, vs]) => n + vs.length, 0);
+  const [query, setQuery] = useState("");
+  const [chip, setChip] = useState<string | null>(initialChip ?? labels[0] ?? null);
+  const activeChip = chip && labels.includes(chip) ? chip : labels[0] ?? null;
+  const searching = query.trim() !== "";
+
+  const jumpKey = jumpTo?.key ?? 0;
+  const jumpChip = jumpTo?.chip ?? null;
+  useEffect(() => {
+    if (jumpKey === 0) return;
+    setQuery("");
+    setChip(jumpChip);
+  }, [jumpKey, jumpChip]);
+
+  const shown: [string, Engine["voices"]][] = searching
+    ? sections.map(([l, vs]) => [l, vs.filter((v) => matchesQuery(v, query))] as [string, Engine["voices"]]).filter(([, vs]) => vs.length > 0)
+    : sections.filter(([l]) => labels.length <= 1 || l === activeChip);
+
+  const rows = shown.map(([label, vs]) => (
+    <div key={label} className="voice-picker-section">
+      {searching && labels.length > 1 && <div className="voice-picker-section-name">{label}</div>}
+      {vs.map(renderRow)}
+    </div>
+  ));
+
+  return (
+    <div className="voice-picker-voices">
+      {count > 6 && (
+        <input
+          type="search"
+          className="voice-picker-search"
+          placeholder="Search voices"
+          aria-label="Search voices"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      )}
+      {labels.length > 1 && !searching && (
+        <div className="voice-picker-chips" role="group" aria-label="Language">
+          {sections.map(([label, vs]) => (
+            <button
+              key={label}
+              type="button"
+              className="voice-picker-chip"
+              aria-pressed={label === activeChip}
+              onClick={() => setChip(label)}
+            >
+              {label}
+              <span className="voice-picker-chip-count">{vs.length}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {count === 0 && <p className="voice-picker-empty">No voices yet.</p>}
+      {searching && shown.length === 0 && <p className="voice-picker-empty">No voices match “{query.trim()}”.</p>}
+      {rowsClassName ? <div className={rowsClassName}>{rows}</div> : rows}
+    </div>
+  );
+}
+
+/** The voice panel's list for one engine: `VoiceBrowser` over its voices,
+ * starting on the open book's language or the current voice's. */
 function VoiceList({
   engine,
   currentVoiceId,
@@ -853,34 +943,18 @@ function VoiceList({
   // A blend is made of the engine's own voices, not of other blends.
   const voices = pickableVoices(engine.voices, currentVoiceId).filter((v) => !blend || !v.blend);
   const currentVoice = currentVoiceId != null ? voices.find((v) => v.id === currentVoiceId) : undefined;
-  const currentLabel = currentVoice ? (isOwnVoice(currentVoice) ? MINE : languageLabelOf(currentVoice)) : null;
+  const currentLabel = currentVoice ? sectionLabelOf(currentVoice) : null;
   const bookVoice = bookLanguage
     ? voices.find((v) => !isOwnVoice(v) && sameLanguage(voiceLanguage(v), bookLanguage))
     : undefined;
   const bookLabel = bookVoice ? languageLabelOf(bookVoice) : null;
   const sections = sectionsOf(voices, currentLabel === MINE ? null : currentLabel, bookLabel);
-  const labels = sections.map(([l]) => l);
-
-  const [query, setQuery] = useState("");
-  const [chip, setChip] = useState<string | null>(bookLabel ?? currentLabel ?? labels[0] ?? null);
-  const activeChip = chip && labels.includes(chip) ? chip : labels[0] ?? null;
-  const searching = query.trim() !== "";
-
-  useEffect(() => {
-    if (voicesMade === 0) return;
-    setQuery("");
-    setChip(MINE);
-  }, [voicesMade]);
 
   const selectedRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (scrollToCurrent) selectedRef.current?.scrollIntoView?.({ block: "nearest" });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on open only
   }, []);
-
-  const shown: [string, Engine["voices"]][] = searching
-    ? sections.map(([l, vs]) => [l, vs.filter((v) => matchesQuery(v, query))] as [string, Engine["voices"]]).filter(([, vs]) => vs.length > 0)
-    : sections.filter(([l]) => labels.length <= 1 || l === activeChip);
 
   function row(voice: Voice) {
     const isSelected = voice.id === currentVoiceId;
@@ -901,43 +975,11 @@ function VoiceList({
   }
 
   return (
-    <div className="voice-picker-voices">
-      {voices.length > 6 && (
-        <input
-          type="search"
-          className="voice-picker-search"
-          placeholder="Search voices"
-          aria-label="Search voices"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      )}
-      {labels.length > 1 && !searching && (
-        <div className="voice-picker-chips" role="group" aria-label="Language">
-          {sections.map(([label, vs]) => (
-            <button
-              key={label}
-              type="button"
-              className="voice-picker-chip"
-              aria-pressed={label === activeChip}
-              onClick={() => setChip(label)}
-            >
-              {label}
-              <span className="voice-picker-chip-count">{vs.length}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {voices.length === 0 && <p className="voice-picker-empty">No voices yet.</p>}
-      {searching && shown.length === 0 && <p className="voice-picker-empty">No voices match “{query.trim()}”.</p>}
-      {shown.map(([label, vs]) => (
-        <div key={label} className="voice-picker-section">
-          {searching && labels.length > 1 && (
-            <div className="voice-picker-section-name">{label}</div>
-          )}
-          {vs.map(row)}
-        </div>
-      ))}
-    </div>
+    <VoiceBrowser
+      sections={sections}
+      initialChip={bookLabel ?? currentLabel}
+      renderRow={row}
+      jumpTo={{ chip: MINE, key: voicesMade }}
+    />
   );
 }
