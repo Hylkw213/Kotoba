@@ -26,6 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
@@ -38,7 +39,7 @@ jobs:
               && git merge-base --is-ancestor "$BEFORE" "$AFTER" 2>/dev/null; then
             range="$BEFORE..$AFTER"
           else
-            git fetch -q origin main
+            # fetch-depth: 0 fetched every branch, main included.
             range="origin/main..$AFTER"
           fi
           echo "commits in $range:"
