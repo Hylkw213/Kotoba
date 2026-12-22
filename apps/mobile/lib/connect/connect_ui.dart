@@ -207,6 +207,12 @@ class _RemoteSheet extends StatefulWidget {
 class _RemoteSheetState extends State<_RemoteSheet> {
   double? _drag;
 
+  /// The speed slider while it is dragged: sent when let go, not each step.
+  double? _speedDrag;
+
+  void _sendSpeed(double v) =>
+      _c.sendToDesktop({'action': 'speed', 'speed': snapSpeed(v)});
+
   ConnectService get _c => widget.connect;
 
   @override
@@ -242,6 +248,15 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    // As the phone's own player shows the book.
+                    CoverImage.id(
+                      d.docId,
+                      key: const Key('remote-cover'),
+                      width: 96,
+                      height: 96,
+                      title: d.title,
+                    ),
+                    const SizedBox(height: 12),
                     Text(
                       d.title ?? 'Book',
                       key: const Key('remote-title'),
@@ -346,46 +361,61 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                       ],
                     ),
                     const SizedBox(height: 8),
+                    // The phone player's speed control: −, slider, +, presets.
+                    Text(
+                      _speedText(_speedDrag ?? d.speed),
+                      key: const Key('remote-speed'),
+                      style: tt.titleMedium,
+                    ),
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         IconButton.outlined(
                           key: const Key('remote-speed-down'),
                           tooltip: 'Slower',
                           icon: const Icon(Icons.remove_rounded),
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                          ),
                           onPressed: d.speed <= _remoteMinSpeed + 0.001
                               ? null
-                              : () => _c.sendToDesktop({
-                                  'action': 'speed',
-                                  'speed': _stepSpeed(d.speed, -1),
-                                }),
+                              : () => _sendSpeed(_stepSpeed(d.speed, -1)),
                         ),
-                        SizedBox(
-                          width: 72,
-                          child: Text(
-                            _speedText(d.speed),
-                            key: const Key('remote-speed'),
-                            textAlign: TextAlign.center,
-                            style: tt.titleMedium,
+                        Expanded(
+                          child: Slider(
+                            key: const Key('remote-speed-slider'),
+                            min: speedMin,
+                            max: speedMax,
+                            divisions: speedDivisions,
+                            value: snapSpeed(_speedDrag ?? d.speed),
+                            label: _speedText(_speedDrag ?? d.speed),
+                            semanticFormatterCallback: (v) =>
+                                _speedText(snapSpeed(v)),
+                            onChanged: (v) =>
+                                setState(() => _speedDrag = snapSpeed(v)),
+                            onChangeEnd: (v) {
+                              setState(() => _speedDrag = null);
+                              _sendSpeed(v);
+                            },
                           ),
                         ),
                         IconButton.outlined(
                           key: const Key('remote-speed-up'),
                           tooltip: 'Faster',
                           icon: const Icon(Icons.add_rounded),
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                          ),
                           onPressed: d.speed >= _remoteMaxSpeed - 0.001
                               ? null
-                              : () => _c.sendToDesktop({
-                                  'action': 'speed',
-                                  'speed': _stepSpeed(d.speed, 1),
-                                }),
+                              : () => _sendSpeed(_stepSpeed(d.speed, 1)),
                         ),
+                      ],
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final v in speedPresets)
+                          ChoiceChip(
+                            key: Key('remote-speed-$v'),
+                            label: Text(_speedText(v)),
+                            selected: (d.speed - v).abs() < 1e-6,
+                            onSelected: (_) => _sendSpeed(v),
+                          ),
                       ],
                     ),
                     const SizedBox(height: 16),
@@ -398,7 +428,8 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                             minimumSize: const Size(48, 48),
                           ),
                           onPressed: () => _c.sendToDesktop({'action': 'stop'}),
-                          child: const Text('Stop'),
+                          // Which one stops: this sheet is about the computer.
+                          child: Text('Stop on ${_c.desktopLabel}'),
                         ),
                         FilledButton.tonalIcon(
                           key: const Key('remote-play-here'),

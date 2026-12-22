@@ -271,6 +271,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       onSelected: (v) async {
                         if (v is BookAction) {
                           await runBookAction(context, c, v);
+                        } else if (v == 'save') {
+                          await showSaveSheet(
+                            context,
+                            c,
+                            bookActionsFor(
+                              context,
+                              c,
+                            ).where(isSaveAction).toList(),
+                          );
                         } else if (v == 'text') {
                           setState(() => _showText = !_showText);
                         } else if (v == 'stop') {
@@ -281,7 +290,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         }
                       },
                       itemBuilder: (context) {
-                        final actions = bookActionsFor(context, c);
+                        final all = bookActionsFor(context, c);
+                        final actions = [
+                          for (final a in all)
+                            if (!isSaveAction(a)) a,
+                        ];
+                        final saves = all.where(isSaveAction).toList();
+                        // None can be done (no computer): say why, here.
+                        final savesBlocked =
+                            saves.isNotEmpty &&
+                                saves.every(
+                                  (a) => bookActionBlocked(context, a) != null,
+                                )
+                            ? bookActionBlocked(context, saves.first)
+                            : null;
                         return [
                           if (c.readAlong != null) ...[
                             PopupMenuItem<Object>(
@@ -319,7 +341,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                   ],
                                 ),
                               ),
-                          if (actions.isNotEmpty) const PopupMenuDivider(),
+                          if (saves.isNotEmpty)
+                            PopupMenuItem<Object>(
+                              key: const Key('more-saveAudio'),
+                              value: 'save',
+                              enabled: savesBlocked == null,
+                              child: savesBlocked == null
+                                  ? const Text('Save as audio file…')
+                                  : Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Text('Save as audio file…'),
+                                        Text(
+                                          savesBlocked,
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.bodySmall,
+                                        ),
+                                      ],
+                                    ),
+                            ),
+                          if (actions.isNotEmpty || saves.isNotEmpty)
+                            const PopupMenuDivider(),
                           const PopupMenuItem<Object>(
                             key: Key('more-stop'),
                             value: 'stop',
@@ -880,17 +925,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     onPressed: c.forward,
   );
 
-  /// Unfolds ([more]) or folds the rest of the controls. No label: it is
-  /// not about any one of them.
-  Widget _foldButton(ColorScheme cs, {required bool more}) => IconButton(
+  /// Unfolds ([more]) or folds the rest of the controls (chapters, sleep,
+  /// bookmark): labelled like Speed beside it, since an arrow alone did not
+  /// say that Chapters and Sleep are behind it.
+  Widget _foldButton(ColorScheme cs, {required bool more}) => PlayerAction(
     key: Key(more ? 'more-controls' : 'fewer-controls'),
-    tooltip: more ? 'More controls' : 'Fewer controls',
-    color: cs.onSurfaceVariant,
     icon: Icon(
       more
           ? Icons.keyboard_arrow_up_rounded
           : Icons.keyboard_arrow_down_rounded,
     ),
+    label: more ? 'More' : 'Less',
+    semanticsLabel: more
+        ? 'More controls: chapters, sleep timer, bookmark'
+        : 'Fewer controls',
     onPressed: () => setState(() => _moreControls = more),
   );
 
@@ -1092,41 +1140,66 @@ class _PlayerScreenState extends State<PlayerScreen> {
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.7,
-        builder: (ctx, scroll) => _ScrollToCurrent(
-          controller: scroll,
-          index: cur,
-          extent: chapterRowExtent(ctx),
-          child: ListView.builder(
-            controller: scroll,
-            itemExtent: chapterRowExtent(ctx),
-            itemCount: c.chapters.length,
-            itemBuilder: (ctx, i) {
-              final ch = c.chapters[i];
-              final selected = i == cur;
-              return ListTile(
-                key: Key('chapter-$i'),
-                selected: selected,
-                selectedTileColor: Theme.of(ctx).colorScheme.secondaryContainer,
-                leading: selected ? const Icon(Icons.graphic_eq_rounded) : null,
-                title: Text(
-                  ch.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+        builder: (ctx, scroll) => Column(
+          children: [
+            _sheetTitle(ctx, 'Chapters'),
+            Expanded(
+              child: _ScrollToCurrent(
+                controller: scroll,
+                index: cur,
+                extent: chapterRowExtent(ctx),
+                child: ListView.builder(
+                  controller: scroll,
+                  // The last chapter clear of the system navigation bar.
+                  padding: EdgeInsets.only(
+                    bottom: MediaQuery.paddingOf(ctx).bottom + 8,
+                  ),
+                  itemExtent: chapterRowExtent(ctx),
+                  itemCount: c.chapters.length,
+                  itemBuilder: (ctx, i) {
+                    final ch = c.chapters[i];
+                    final selected = i == cur;
+                    return ListTile(
+                      key: Key('chapter-$i'),
+                      selected: selected,
+                      selectedTileColor: Theme.of(
+                        ctx,
+                      ).colorScheme.secondaryContainer,
+                      leading: selected
+                          ? const Icon(Icons.graphic_eq_rounded)
+                          : null,
+                      title: Text(
+                        ch.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: Text(formatHms(ch.startMs)),
+                      onTap: () {
+                        c.jumpToChapter(i);
+                        Navigator.pop(ctx);
+                      },
+                    );
+                  },
                 ),
-                trailing: Text(formatHms(ch.startMs)),
-                onTap: () {
-                  c.jumpToChapter(i);
-                  Navigator.pop(ctx);
-                },
-              );
-            },
-          ),
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 
+  /// A sheet's title, as the voice and save sheets have one.
+  static Widget _sheetTitle(BuildContext context, String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: Text(text, style: Theme.of(context).textTheme.titleLarge),
+    ),
+  );
+
   void _sleepSheet(BuildContext context) {
+    final left = c.sleepRemaining;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1135,7 +1208,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              _sheetTitle(ctx, 'Sleep timer'),
+              // What runs now, before the choices that replace it.
+              if (c.sleep.active)
+                Padding(
+                  key: const Key('sleep-running'),
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                  child: Text(
+                    left == null
+                        ? 'Stops at the end of this chapter'
+                        : 'Stops in ${formatHms(left.inMilliseconds)}',
+                    style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
               for (final m in const [5, 10, 15, 30, 45, 60, 90])
                 ListTile(
                   key: Key('sleep-$m'),
