@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Document, Engine, GenerationState, SynthesisProgress } from "../api/types";
 import { Library } from "./Library";
 import { useModelsStore } from "../store/models";
+import { LONG_PRESS_MS } from "../lib/longPress";
 
 // The dialog has its own tests; here it only shows which books it got.
 vi.mock("./PrepareDialog", () => ({
@@ -1285,7 +1286,7 @@ describe("Library selection mode", () => {
     });
   }
   const onSelect = vi.fn();
-  const check = (id: string) => container.querySelector<HTMLInputElement>(`[data-doc-id="${id}"] .library-item-check`)!;
+  const check = (id: string) => container.querySelector<HTMLInputElement>(`[data-doc-id="${id}"] .library-item-check:not(.library-item-check-start)`)!;
   const card = (id: string) => container.querySelector<HTMLElement>(`[data-doc-id="${id}"]`)!;
   const click = (el: Element, init: MouseEventInit = {}) =>
     act(() => {
@@ -1332,11 +1333,68 @@ describe("Library selection mode", () => {
     expect(check("b00")).toBeNull();
   });
 
-  it("works controlled: the Done button reports the change", () => {
+  // jsdom has no PointerEvent; React listens by event name, so a MouseEvent does.
+  const pointer = (el: Element, type: string, init: MouseEventInit = {}) =>
+    act(() => void el.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, ...init })));
+
+  it("press and hold on a book starts selecting with it, and the release doesn't open it (#337)", () => {
+    setDocs(3);
+    render();
+    pointer(card("b01"), "pointerdown");
+    act(() => void vi.advanceTimersByTime(LONG_PRESS_MS));
+    expect(bar()).not.toBeNull();
+    expect(check("b01").checked).toBe(true);
+    pointer(card("b01"), "pointerup");
+    click(card("b01"));
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(check("b01").checked).toBe(true);
+    // In select mode a later hold toggles another book.
+    pointer(card("b02"), "pointerdown");
+    act(() => void vi.advanceTimersByTime(LONG_PRESS_MS));
+    click(card("b02"));
+    expect(check("b02").checked).toBe(true);
+  });
+
+  it("a short press, a drag or a hold on the ⋯ button doesn't start selecting (#337)", () => {
+    setDocs(2);
+    render();
+    pointer(card("b00"), "pointerdown");
+    act(() => void vi.advanceTimersByTime(LONG_PRESS_MS - 100));
+    pointer(card("b00"), "pointerup");
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(bar()).toBeNull();
+    click(card("b00"));
+    expect(onSelect).toHaveBeenCalledWith("b00");
+    pointer(card("b00"), "pointerdown", { clientX: 0, clientY: 0 });
+    pointer(card("b00"), "pointermove", { clientX: 30, clientY: 0 });
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(bar()).toBeNull();
+    pointer(card("b00").querySelector(".library-item-menu-button")!, "pointerdown");
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(bar()).toBeNull();
+  });
+
+  it("the circle on a cover and Shift-click start selecting (#337)", () => {
+    setDocs(3);
+    render();
+    click(card("b00").querySelector(".library-item-check-start")!);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(check("b00").checked).toBe(true);
+    key("Escape");
+    click(card("b02"), { shiftKey: true });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(check("b02").checked).toBe(true);
+    expect(check("b00").checked).toBe(false);
+  });
+
+  it("works controlled: Escape reports the change; the bar has no Done, Prepare next or ⋯ (#337)", () => {
     setDocs(2);
     const onChange = vi.fn();
     render({ selecting: true, onSelectingChange: onChange });
-    click(btn("Done"));
+    expect(btn("Done")).toBeUndefined();
+    expect(btn("Prepare next")).toBeUndefined();
+    expect(container.querySelector(".selection-bar [aria-label='More actions']")).toBeNull();
+    key("Escape");
     expect(onChange).toHaveBeenCalledWith(false);
   });
 
@@ -1349,9 +1407,14 @@ describe("Library selection mode", () => {
     expect(check("b01").checked).toBe(true);
     expect(card("b01").classList.contains("selected")).toBe(true);
     expect(container.querySelector(".selection-bar-count")!.textContent).toContain("1 selected");
+    click(card("b00"));
     click(check("b01"));
     expect(check("b01").checked).toBe(false);
-    expect(btn("Prepare").disabled).toBe(true);
+    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("1 selected");
+    // Unticking the last book ends selecting (#337).
+    click(card("b00"));
+    expect(bar()).toBeNull();
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it("Ctrl/Cmd-click on a card starts selecting with that book", () => {
@@ -1392,6 +1455,7 @@ describe("Library selection mode", () => {
     expect(head().dataset.selecting).toBe("true");
     expect(head().dataset.selected).toBe("true");
     expect(check("b02").checked).toBe(true);
+    click(card("b00"));
     click(head());
     expect(head().dataset.selected).toBe("false");
     expect(check("b02").checked).toBe(false);
@@ -1412,7 +1476,7 @@ describe("Library selection mode", () => {
     enter();
     key("a", { ctrlKey: true });
     expect(container.querySelector(".selection-bar-count")!.textContent).toContain("4 selected");
-    click(btn("Done"));
+    key("Escape");
     enter();
     const input = document.createElement("input");
     input.type = "text";
@@ -1489,32 +1553,6 @@ describe("Library selection mode", () => {
     } finally {
       useModelsStore.setState({ models: [] });
     }
-  });
-
-  it("Prepare next sends every unprepared selected book (queued too) to the front", async () => {
-    setDocs(4);
-    synthesisProgress = { b03: { fraction: 1, ready: 5, degraded: 0, total: 5 } as SynthesisProgress };
-    generation = generationWith({ doc_id: "b02", position: 0, state: "queued" });
-    render();
-    enter();
-    key("a", { ctrlKey: true });
-    expect(container.querySelector(".selection-bar-note")!.textContent).toContain("2 already prepared or queued");
-    expect(btn("Prepare 2")).toBeTruthy();
-    await act(async () => {
-      btn("Prepare next").click();
-    });
-    expect(enqueueGenerationBatch).toHaveBeenCalledWith(["b00", "b01", "b02"], 0);
-  });
-
-  it("Prepare next puts them first", async () => {
-    setDocs(2);
-    render();
-    enter();
-    key("a", { ctrlKey: true });
-    await act(async () => {
-      btn("Prepare next").click();
-    });
-    expect(enqueueGenerationBatch).toHaveBeenCalledWith(["b00", "b01"], 0);
   });
 
   it("asks first when more than 20 books would be prepared", async () => {

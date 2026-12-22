@@ -5,6 +5,7 @@ import { formatRelativeDate } from "../lib/relativeDate";
 import { CoverThumb } from "./CoverThumb";
 import { NowPlayingBadge, type HeaderSelection } from "./Library";
 import { IconChevronLeft, IconChevronRight } from "./icons";
+import { useLongPress } from "../lib/longPress";
 
 /** Max cards in the "Continue listening" row. */
 export const CONTINUE_LIMIT = 12;
@@ -100,6 +101,7 @@ export function ContinueRow({
 }) {
   const selecting = selection?.selecting ?? false;
   const items = hidden ? [] : selectContinueItems(docs);
+  const longPress = useLongPress();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [arrows, setArrows] = useState({ left: false, right: false });
   const itemCount = items.length;
@@ -168,9 +170,21 @@ export function ContinueRow({
             data-doc-id={doc.id}
             aria-pressed={selecting ? selected : undefined}
             aria-label={selecting ? `Select ${doc.title}` : undefined}
+            {...longPress.bind(() => {
+              if (!selection) return;
+              if (selecting) selection.toggle(doc, false);
+              else selection.start(doc);
+            })}
+            onContextMenu={(e) => {
+              if (longPress.fired()) e.preventDefault();
+            }}
+            onMouseDown={(e) => {
+              if (e.shiftKey) e.preventDefault();
+            }}
             onClick={(e) => {
+              if (longPress.takeFired()) return;
               if (selection && selecting) selection.toggle(doc, e.shiftKey);
-              else if (selection && (e.ctrlKey || e.metaKey)) selection.start(doc);
+              else if (selection && (e.ctrlKey || e.metaKey || e.shiftKey)) selection.start(doc);
               else onSelect(doc.id);
             }}
           >
@@ -178,6 +192,17 @@ export function ContinueRow({
               <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} title={doc.title} />
               <NowPlayingBadge docId={doc.id} />
               {/* Not an <input>: the whole card is the button. */}
+              {!selecting && selection && (
+                // Not a <button>: the card is one. Its click starts selecting.
+                <span
+                  className="library-item-check library-item-check-start"
+                  aria-hidden="true"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    selection.start(doc);
+                  }}
+                />
+              )}
               {selecting && <span className={`library-item-check${selected ? " is-checked" : ""}`} aria-hidden="true" />}
             </div>
             <ReadingBar fraction={doc.reading_progress ?? null} />

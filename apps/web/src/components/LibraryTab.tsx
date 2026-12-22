@@ -57,7 +57,6 @@ export function LibraryTab({
   const [sort, setSort] = useState<LibrarySort>(loadStoredSort);
   const [shelf, setShelf] = useState<ShelfSelection>(loadStoredShelf);
   const collections = useCollectionsStore((s) => s.collections);
-  const [selecting, setSelecting] = useState(false);
   // Set while the library folder doesn't answer (a network share that hangs
   // or dropped); the api syncs it again by itself once it does (#251).
   const [unreachable, setUnreachable] = useState<string | null>(null);
@@ -164,17 +163,6 @@ export function LibraryTab({
     </select>
   );
 
-  const selectButton = (
-    <button
-      type="button"
-      className="library-tab-select"
-      aria-pressed={selecting}
-      onClick={() => setSelecting(!selecting)}
-    >
-      {selecting ? "Done" : "Select"}
-    </button>
-  );
-
   return (
     <div className="library-panel">
       {fullPage ? (
@@ -183,7 +171,6 @@ export function LibraryTab({
           <h1 className="page-title">Library</h1>
           <div className="page-header-tools">
             {sortSelect}
-            {selectButton}
             <SearchField value={query} onChange={setQuery} label="Search library" />
           </div>
         </div>
@@ -200,7 +187,6 @@ export function LibraryTab({
             aria-label="Search library"
           />
           {sortSelect}
-          {selectButton}
         </div>
       )}
       {unreachable ? (
@@ -233,8 +219,6 @@ export function LibraryTab({
         )}
         heading={fullPage ? "All books" : undefined}
         sort={sort}
-        selecting={selecting}
-        onSelectingChange={setSelecting}
       />
     </div>
   );
