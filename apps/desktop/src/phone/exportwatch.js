@@ -21,8 +21,10 @@ const { ensureDir, writePrivate } = require("./identity");
 const TERMINAL_BAD = new Set(["failed", "cancelled"]);
 
 // apiGet(pathname) -> Promise<{status, json}>; onDone(deviceId, jobId) ->
-// Promise (rejects with .code like sendToPhone does); emit(evt).
-function createExportWatcher({ phoneDir, fs = nodeFs, apiGet, onDone, deviceIds = null, emit = /** @type {(event: Record<string, any>) => void} */ (() => {}), intervalMs = 10000, setTimer = setInterval, clearTimer = clearInterval }) {
+// Promise (rejects with .code like sendToPhone does); emit(evt); afterTick()
+// -> Promise, run at the end of every poll round (the service withdraws
+// inbox items whose export was deleted).
+function createExportWatcher({ phoneDir, fs = nodeFs, apiGet, onDone, afterTick = null, deviceIds = null, emit = /** @type {(event: Record<string, any>) => void} */ (() => {}), intervalMs = 10000, setTimer = setInterval, clearTimer = clearInterval }) {
   const file = path.join(phoneDir, "watched-exports.json");
   let items = null; // [{deviceId, jobId, docId, title, format, status, progress, stage, message}]
   let timer = null;
@@ -164,6 +166,7 @@ function createExportWatcher({ phoneDir, fs = nodeFs, apiGet, onDone, deviceIds 
           if (!load().includes(w)) continue; // revoked meanwhile
           await check(w, listCache);
         }
+        if (afterTick && !stopped) await afterTick().catch(() => {});
       } finally {
         if (load().length || fs.existsSync(file)) save();
         ticking = null;
