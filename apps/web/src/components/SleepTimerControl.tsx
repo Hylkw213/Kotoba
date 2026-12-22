@@ -18,11 +18,10 @@ import { TimerGlyph } from "./playerIcons";
  * you stop after a chapter or a block of time, not as you fall asleep. */
 export const STOP_TIMER_MINUTES: readonly number[] = [15, 30, 45, 60, 90, 120];
 
-/** "15 min", "1 hr", "1½ hr", "2 hr". */
+/** "15 min", "60 min", "120 min": every length in minutes, so the list
+ * reads as one scale. */
 export function formatPreset(minutes: number): string {
-  if (minutes < 60) return `${minutes} min`;
-  const h = Math.floor(minutes / 60);
-  return `${h}${minutes % 60 === 30 ? "½" : ""} hr`;
+  return `${minutes} min`;
 }
 
 /** How often an active timer is evaluated. */

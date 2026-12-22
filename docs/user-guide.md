@@ -190,7 +190,7 @@ synthesized audio or exports.
 
 **Stop timer (desktop)**: the stopwatch button in the player bar (next to
 the speed and voice buttons) stops playback for you: at the end of the
-chapter you're in, or after 15, 30 or 45 minutes, 1, 1½ or 2 hours. While it
+chapter you're in, or after 15, 30, 45, 60, 90 or 120 minutes. While it
 runs the stopwatch lights up and a ring around it empties as the time runs
 out; hover it for the exact time left, which "Cancel timer" also shows. The
 last 10 seconds fade the
