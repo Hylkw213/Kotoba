@@ -317,6 +317,37 @@ void main() {
       },
     );
 
+    test('doc.position from the computer reloads the library, throttled; '
+        "the phone's own pushes are skipped (#246)", () async {
+      var reloads = 0;
+      svc = ConnectService(
+        api: () => api,
+        isConnected: () => true,
+        player: player,
+        ownDeviceId: () => 'me',
+        onPositionChanged: () => reloads++,
+        positionThrottle: const Duration(milliseconds: 40),
+        delay: (d) async => delays.add(d),
+      );
+      addTearDown(svc.dispose);
+      svc.start();
+      await settle();
+      api.send('doc.position', {'doc_id': 'd1', 'device_id': 'me'});
+      await settle();
+      expect(reloads, 0); // this phone's own place
+      api.send('doc.position', {'doc_id': 'd1', 'device_id': null});
+      await settle();
+      expect(reloads, 1); // the first one at once
+      api.send('doc.position', {'doc_id': 'd1'});
+      api.send('doc.position', {'doc_id': 'd1', 'device_id': 'other-phone'});
+      await settle();
+      expect(reloads, 1); // a burst waits for the throttle
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(reloads, 2); // then once for all of it
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(reloads, 2);
+    });
+
     test('a dropped stream reconnects and clears the stale state', () async {
       await up();
       api.send('desktop_now_playing', {'doc_id': 'd1', 'playing': true});

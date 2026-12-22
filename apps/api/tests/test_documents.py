@@ -842,6 +842,33 @@ async def test_put_position_publishes_doc_position_on_global_topic(client):
     assert data["last_active_at"] == r.json()["last_active_at"]
 
 
+async def test_put_position_reaches_the_phone_stream_with_its_device(client):
+    """#246: the phone's Continue card follows the computer's place, and a
+    phone can tell its own pushes (proxied with X-Kotoba-Device-Id) apart."""
+    from app.routers.phone import REMOTE_TOPIC
+
+    db = client.app.state.db
+    await write(
+        db,
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES ('doc-rp', 't', 't.pdf', 'ready', '2024-01-01T00:00:00Z')"
+    )
+    sub = await client.app.state.bus.subscribe(REMOTE_TOPIC)
+
+    body = {"position_sentence_id": "b1:s0", "position_offset_s": 0.0}
+    assert (await client.put("/api/docs/doc-rp/position", json=body)).status_code == 200
+    assert (
+        await client.put("/api/docs/doc-rp/position", json=body, headers={"x-kotoba-device-id": "phone-1"})
+    ).status_code == 200
+
+    events = []
+    while not sub.queue.empty():
+        events.append(sub.queue.get_nowait())
+    got = [(name, d["doc_id"], d["device_id"]) for name, d in events]
+    assert got == [("doc.position", "doc-rp", None), ("doc.position", "doc-rp", "phone-1")]
+    assert "reading_progress" in events[0][1]
+
+
 def test_upload_names_are_read_the_same_on_every_os():
     # Windows' Path would read "a:b.pdf" as drive "a:" + "b.pdf".
     from app.services.extraction import filename_name
