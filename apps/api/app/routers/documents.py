@@ -200,7 +200,9 @@ async def upload_document(
             raise HTTPException(400, "not a valid EPUB")
         if ext in _UPLOAD_CHECKED and (problem := await asyncio.to_thread(_file_problem, stored_source_path)):
             raise HTTPException(415, problem)
-    except HTTPException:
+    except (HTTPException, OSError):
+        # An OSError is most often a full disk (#243), which the api turns
+        # into a 507 saying so (`app/main.py`): no half-written book is kept.
         delete_doc_dir(doc_dir)
         raise
     finally:

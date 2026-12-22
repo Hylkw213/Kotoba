@@ -126,6 +126,12 @@ TRANSIENT_ERROR_PREFIX = "[transient] "
 ENGINE_BACKOFF_BASE_S = 2.0
 ENGINE_BACKOFF_CAP_S = 30.0
 
+# How long every instance waits before trying again after a part's audio
+# couldn't be saved (a full or read-only disk, #243). Not the engine's
+# fault, so not its backoff: a fixed, short wait, so preparing goes on soon
+# after space is freed.
+STORAGE_RETRY_S = 10.0
+
 # Per-chunk re-arm of `[transient]`-failed chunks (capped exponential) and
 # the number of rounds before giving up for good. Covers `/health` staying
 # fine while `/synthesize` keeps failing, which no health transition would

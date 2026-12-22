@@ -666,6 +666,35 @@ class PlayerController extends ChangeNotifier {
     _choicePhone = c == null ? null : saved;
   }
 
+  /// The book is opened again while it is still loaded (its screen was
+  /// closed, the book kept in the mini player), so [init] doesn't run: asks
+  /// the question again when the computer was active after the phone last
+  /// saved its place and the two are far apart (#215). Not while playing,
+  /// and not when the phone's place is the newer one: that was already
+  /// asked, or chosen, when the book was loaded.
+  Future<void> recheckDesktop() async {
+    if (_closed || playing || choice != null || fetchDoc == null) return;
+    DocSummary? doc;
+    try {
+      doc = await fetchDoc!().timeout(const Duration(seconds: 4));
+    } catch (_) {}
+    if (_closed || playing || choice != null || doc == null) return;
+    knownDoc = doc;
+    final saved = store.position(download.exportId);
+    final c = positionChoice(
+      map: map,
+      doc: doc,
+      phoneMs: positionMs,
+      phoneUpdatedAt: saved?.updatedAt,
+      startedMs: positionMs,
+    );
+    if (c == null || !c.desktopNewer) return;
+    choice = c;
+    _choiceDoc = doc;
+    _choicePhone = saved;
+    notifyListeners();
+  }
+
   /// Continue from the phone's position ([desktop] false) or the desktop's.
   /// A streamed book's timeline firms up as it plays, so the spot is mapped
   /// again now rather than taken from when the question was asked.
