@@ -576,9 +576,20 @@ class _PrepareSheetState extends State<PrepareSheet> {
         '$n ${n == 1 ? 'voice' : 'voices'}'
             '${language != null ? ' in ${languageName(language)}' : ''}',
       ),
-      for (final v in voices) _voiceTile(context, modelId, v, voices),
+      // The book's own voice first: in a list of 29 it was out of sight.
+      for (final v in [
+        ...voices.where((v) => _isCurrent(modelId, v)),
+        ...voices.where((v) => !_isCurrent(modelId, v)),
+      ])
+        _voiceTile(context, modelId, v, voices),
     ];
   }
+
+  /// The voice every book in the sheet has now.
+  bool _isCurrent(String modelId, EngineVoice v) =>
+      _sameModel &&
+      modelId == _first.engineId &&
+      _docs.every((d) => d.voiceId == v.id);
 
   Widget _voiceTile(
     BuildContext context,
@@ -614,9 +625,7 @@ class _PrepareSheetState extends State<PrepareSheet> {
       title: Row(
         children: [
           Flexible(child: Text(name)),
-          if (_sameModel &&
-              modelId == _first.engineId &&
-              _docs.every((d) => d.voiceId == v.id)) ...[
+          if (_isCurrent(modelId, v)) ...[
             const SizedBox(width: 8),
             const _Tag('current'),
           ],

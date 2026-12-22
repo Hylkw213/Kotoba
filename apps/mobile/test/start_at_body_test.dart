@@ -174,7 +174,10 @@ void main() {
       await t.pump();
       expect(tile(t).value, isTrue);
       expect(app.pendingSettings, {'start_at_body'});
-      expect(find.textContaining('your computer gets it'), findsOneWidget);
+      expect(
+        find.textContaining('sent to your computer when in reach'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a failed save says so', (t) async {

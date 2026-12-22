@@ -106,8 +106,7 @@ class SettingsScreen extends StatelessWidget {
                       leading: const Icon(Icons.computer_rounded),
                       title: const Text('Pair with your computer'),
                       subtitle: const Text(
-                        "For Kotoba's own voices, and for PDF, Word and other "
-                        'files. The books on this phone stay.',
+                        "For Kotoba's voices, and PDF, Word and other files",
                       ),
                       onTap: () => openPairScreen(context),
                     )
@@ -185,8 +184,7 @@ class SettingsScreen extends StatelessWidget {
                       subtitle: Text(
                         deps.downloads.backgroundAllowed
                             ? 'Allowed'
-                            : 'Android may pause downloads when the screen is off. '
-                                  'Tap to allow.',
+                            : "Tap so Android doesn't pause them",
                       ),
                       onTap: deps.downloads.backgroundAllowed
                           ? null
@@ -202,7 +200,7 @@ class SettingsScreen extends StatelessWidget {
                       leading: const Icon(Icons.qr_code_scanner_rounded),
                       title: const Text('Re-pair'),
                       subtitle: const Text(
-                        'Scan a new code, e.g. if Kotoba was reset on your computer',
+                        'Scan a new code from your computer',
                       ),
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -260,6 +258,15 @@ class SettingsScreen extends StatelessWidget {
                     key: const Key('app-version'),
                     title: const Text('Kotoba for Android'),
                     subtitle: const Text('Version $appVersion'),
+                  ),
+                  // From "Check for updates", where it took four lines.
+                  const ListTile(
+                    key: Key('privacy-note'),
+                    title: Text('Privacy'),
+                    subtitle: Text(
+                      'Update checks ask GitHub for the newest version only; '
+                      'like any website, it sees your IP address',
+                    ),
                   ),
                 ],
               ),
@@ -350,20 +357,14 @@ class _UpdatesTilesState extends State<UpdatesTiles> {
               ListTile(
                 key: const Key('update-available'),
                 title: Text('Kotoba $available is available'),
-                subtitle: const Text(
-                  'Download it from GitHub and install it over this one. '
-                  'Update Kotoba on your computer too.',
-                ),
+                subtitle: const Text('From GitHub; update your computer too'),
                 trailing: const Icon(Icons.open_in_new_rounded),
                 onTap: () => _open(UpdateChecker.releaseUrl(available)),
               ),
             ListTile(
               title: const Text('Check for updates'),
               subtitle: Text(
-                '${_error ?? _status(context)}\n'
-                'Asks GitHub, where Kotoba is published, for the latest '
-                'version. Nothing about you, your phone or your books is '
-                'sent; like any website, GitHub sees your IP address.',
+                _error ?? _status(context),
                 key: const Key('update-status'),
               ),
               trailing: TextButton(
@@ -376,9 +377,7 @@ class _UpdatesTilesState extends State<UpdatesTiles> {
               key: const Key('update-weekly'),
               title: const Text('Check once a week'),
               subtitle: const Text(
-                "Kotoba checks by itself while it's open, and puts a dot on "
-                "Settings when there's a new version. Off: it only checks "
-                'when you press the button.',
+                "A dot on Settings when there's a new version",
               ),
               value: u.weekly,
               onChanged: (v) => _saveSetting(context, () => u.setWeekly(v)),
@@ -395,13 +394,13 @@ class _UpdatesTilesState extends State<UpdatesTiles> {
 String? desktopSettingNote(AppState app, String key) {
   if (!app.isPaired) return null;
   if (app.pendingSettings.contains(key)) {
-    return 'Changed on this phone; your computer gets it when it is in reach.';
+    return 'sent to your computer when in reach';
   }
-  return app.isConnected ? 'Synced with your computer.' : null;
+  return app.isConnected ? 'synced' : null;
 }
 
 String _withNote(String text, String? note) =>
-    note == null ? text : '$text $note';
+    note == null ? text : '$text · $note';
 
 /// Runs a settings change, with a snackbar if it could not even be saved
 /// on the phone.
@@ -438,7 +437,7 @@ class StartAtBodyTile extends StatelessWidget {
         title: const Text('Start books at the first chapter'),
         subtitle: Text(
           _withNote(
-            'Skip the cover, copyright, contents and similar pages.',
+            'Skip the cover, copyright and contents',
             desktopSettingNote(app, 'start_at_body'),
           ),
         ),
@@ -463,9 +462,7 @@ class ShakeToExtendTile extends StatelessWidget {
       builder: (context, _) => SwitchListTile(
         key: const Key('shake-to-extend'),
         title: const Text('Shake to extend'),
-        subtitle: const Text(
-          'While a sleep timer runs, shake the phone to start it over.',
-        ),
+        subtitle: const Text('Shake to restart a running sleep timer'),
         value: app.shakeToExtend,
         onChanged: (v) => unawaited(app.setShakeToExtend(v)),
       ),
@@ -491,8 +488,7 @@ class AutoRewindTile extends StatelessWidget {
         title: const Text('Rewind a little when resuming'),
         subtitle: Text(
           _withNote(
-            'After a pause, jump back to the start of the sentence a few '
-            'seconds earlier.',
+            'After a pause, start the sentence again',
             desktopSettingNote(app, 'auto_rewind'),
           ),
         ),
