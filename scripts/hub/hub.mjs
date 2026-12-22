@@ -24,6 +24,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn, execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import {
@@ -76,11 +77,33 @@ function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fallback; }
 }
 
+// "main" in the hub is the latest main from GitHub, in a checkout of the
+// hub's own (the repo's main checkout is often behind, and other sessions
+// work in it). Brought up to origin/main whenever it starts, and with the
+// Update button.
+const LATEST = path.join(STATE, "checkouts", "main");
+
+async function ensureLatestCheckout() {
+  if (fs.existsSync(path.join(LATEST, ".git"))) return;
+  await run("git", ["-C", repoRoot, "fetch", "-q", "origin", "main"]);
+  await run("git", ["-C", repoRoot, "worktree", "prune"]);
+  fs.mkdirSync(path.dirname(LATEST), { recursive: true });
+  await run("git", ["-C", repoRoot, "worktree", "add", "-q", "--detach", LATEST, "origin/main"]);
+  log(`made the latest-main checkout in ${LATEST}`);
+}
+
+/** Moves the hub's main checkout to the newest origin/main. Its servers
+ * pick the change up themselves (Vite HMR, uvicorn --reload). */
+async function updateLatest() {
+  await run("git", ["-C", LATEST, "fetch", "-q", "origin", "main"]);
+  await run("git", ["-C", LATEST, "checkout", "-q", "-f", "--detach", "origin/main"]);
+}
+
 async function refreshWorktrees() {
   const { stdout } = await run("git", ["-C", repoRoot, "worktree", "list", "--porcelain"]);
   const list = parseWorktrees(stdout).filter((w) => !SKIP_PREFIXES.some((p) => w.path.startsWith(p)));
   mainPath = list[0]?.path ?? repoRoot;
-  const names = uniqueNames(list.map((w) => nameFor(w.path, mainPath)));
+  const names = uniqueNames(list.map((w) => nameFor(w.path, mainPath, LATEST)));
   slots = assignSlots(names, slots);
   fs.writeFileSync(slotsFile, JSON.stringify(slots, null, 2));
   worktrees = list.map((w, i) => ({ ...w, name: names[i], ports: portsFor(slots[names[i]], PORT_BASE) }));
@@ -188,7 +211,7 @@ async function ensureEngine() {
     engine.status = "starting";
     engine.error = null;
     const py = path.join(STATE, "_engine", "py");
-    linkPythonSource(py, mainPath, { common: "engines/common", engine_kokoro: "engines/kokoro" });
+    linkPythonSource(py, LATEST, { common: "engines/common", engine_kokoro: "engines/kokoro" });
     engine.proc = startProc("_engine", "engine", PYTHON, ["-m", "common.run"], {
       cwd: path.join(STATE, "_engine"),
       env: {
@@ -258,14 +281,23 @@ async function startWorktree(name) {
   fs.mkdirSync(path.join(dir, "data"), { recursive: true });
   try {
     const web = path.join(wt.path, "apps/web");
-    if (!fs.existsSync(path.join(web, "node_modules/vite"))) {
-      r.step = "npm ci (first start of this worktree)";
+    if (wt.path === LATEST) { r.step = "updating to the latest main"; await updateLatest(); }
+    // npm ci when there are no packages yet, or package-lock.json changed
+    // since the hub last installed them (latest main moves).
+    const lockHashFile = path.join(STATE, name, "npm-lock");
+    const lockHash = (() => { try { return createHash("sha1").update(fs.readFileSync(path.join(web, "package-lock.json"))).digest("hex"); } catch { return ""; } })();
+    const hasModules = fs.existsSync(path.join(web, "node_modules/vite"));
+    const known = fs.existsSync(lockHashFile) ? fs.readFileSync(lockHashFile, "utf8") : null;
+    if (hasModules && known === null) fs.writeFileSync(lockHashFile, lockHash);
+    if (!hasModules || (known !== null && known !== lockHash)) {
+      r.step = hasModules ? "npm ci (its packages changed)" : "npm ci (first start of this worktree)";
       const npm = startProc(name, "setup", "npm", ["ci", "--no-audit", "--no-fund"], { cwd: web, env: {} });
       r.procs.setup = npm;
       const { code } = await npm.exited;
       delete r.procs.setup;
       if (r.status !== "starting") return; // stopped meanwhile
       if (code !== 0) throw new Error(`npm ci failed: see the setup log`);
+      fs.writeFileSync(lockHashFile, lockHash);
     }
     r.step = "engine";
     await ensureEngine();
@@ -361,7 +393,7 @@ async function seedTestBook(wt) {
     fs.writeFileSync(seededFile(wt.name), "already had a library\n");
     return;
   }
-  const src = [wt.path, mainPath].map((p) => path.join(p, TEST_BOOK)).find((f) => fs.existsSync(f));
+  const src = [wt.path, LATEST].map((p) => path.join(p, TEST_BOOK)).find((f) => fs.existsSync(f));
   if (!src) throw new Error(`no ${TEST_BOOK}`);
   const lib = path.join(STATE, wt.name, "library");
   fs.mkdirSync(lib, { recursive: true });
@@ -609,7 +641,7 @@ async function hubApi(req, res, url) {
   if (parts[1] === "worktrees" && parts.length === 2) return send(res, 200, await worktreeList());
   if (parts[1] === "engine") {
     if (req.method === "POST") { await stopProc(engine.proc); engine.status = "stopped"; ensureEngine(); }
-    return send(res, 200, { status: engine.status, error: engine.error, port: ENGINE_PORT, source: mainPath });
+    return send(res, 200, { status: engine.status, error: engine.error, port: ENGINE_PORT, source: "latest main" });
   }
   if (parts[1] === "register" && req.method === "POST") {
     // `scripts/hub/hub up` / `note`: the worktree by its folder.
@@ -637,6 +669,11 @@ async function hubApi(req, res, url) {
       if (action === "stop") { await stopWorktree(wt.name); return send(res, 200, { ok: true }); }
       if (action === "restart") { await stopWorktree(wt.name); startWorktree(wt.name); return send(res, 202, { ok: true }); }
       if (action === "feedback") return send(res, 200, writeFeedback(wt.name, await readBody(req)));
+      if (action === "update") {
+        if (wt.path !== LATEST) return send(res, 400, { error: "only main is updated by the hub" });
+        await updateLatest();
+        return send(res, 200, { ok: true });
+      }
       if (action === "data") {
         const body = await readBody(req);
         await dataAction(wt.name, body.action, body.from);
@@ -763,7 +800,10 @@ function upgrade(req, socket, head) {
 // ------------------------------------------------------------- main
 
 reapLeftovers();
+await ensureLatestCheckout().catch((e) => log(`couldn't make the latest-main checkout: ${e.message}`));
 await refreshWorktrees();
+// Keeps "behind main" counts current.
+setInterval(() => run("git", ["-C", repoRoot, "fetch", "-q", "origin", "main"]).catch(() => {}), 120_000);
 const servers = [];
 for (const host of ["127.0.0.1", "::1"]) {
   const s = http.createServer(handle);

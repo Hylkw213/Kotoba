@@ -205,16 +205,17 @@ function activity(w) {
   const working = Date.now() - w.session.modified < 15 * 60_000;
   return `<span class="act ${working ? "working" : ""}" title="Last activity of its Claude Code session${w.session.title ? ": " + esc(w.session.title) : ""}">${working ? "agent working" : "agent " + ago(w.session.modified)}</span>`;
 }
-const branchLabel = (w) => (w.branch ? (w.branch === w.name ? "" : w.branch) : "no branch");
+const branchLabel = (w) => (w.name === "main" ? `origin/main @ ${w.head}` : w.branch ? (w.branch === w.name ? "" : w.branch) : "no branch");
 /** What the worktree is, and where that came from: the agent's brief is
  * trusted, anything else is a guess and is marked so. */
 function headline(w) {
+  if (w.name === "main") return { text: w.behind ? `Latest main from GitHub, ${w.behind} commit${w.behind > 1 ? "s" : ""} behind: update it` : "Latest main from GitHub", src: null };
+  if (w.name === "main-checkout") return { text: `Your own main checkout${w.behind ? `, ${w.behind} commits behind GitHub` : ""}`, src: null };
   if (w.brief) return { text: w.brief.title, src: null };
   if (w.pr && w.pr.state === "OPEN") return { text: w.pr.title, src: "PR" };
   if (w.ahead > 0 && w.lastCommit) return { text: w.lastCommit, src: "commit" };
   if (w.session?.title) return { text: w.session.title, src: "session" };
   if (w.pr) return { text: w.pr.title, src: "PR" };
-  if (w.name === "main") return { text: "The main checkout", src: null };
   return { text: w.dirty ? "Uncommitted work, no commits of its own yet" : "Nothing of its own yet: same as main", src: "git" };
 }
 const matches = (w) => !filter || [w.name, w.branch, w.brief?.title, w.session?.title, w.pr?.title, w.pr && "#" + w.pr.number].some((x) => x && String(x).toLowerCase().includes(filter));
@@ -240,7 +241,8 @@ function renderList() {
   const shown = list.filter(matches);
   const recent = (a, b) => (b.brief?.updatedAt ?? b.session?.modified ?? 0) - (a.brief?.updatedAt ?? a.session?.modified ?? 0);
   const html = GROUPS.map(([key, title, why]) => {
-    const items = shown.filter((w) => w.move === key).sort(recent);
+    // Latest main first in its group: the thing to compare against.
+    const items = shown.filter((w) => w.move === key).sort(recent).sort((a, b) => (b.name === "main") - (a.name === "main"));
     if (!items.length) return "";
     if (key === "parked" && !filter) return `<details class="group folded" ${localStorage.hubParkedOpen === "1" ? "open" : ""}><summary>${icon.chevron} ${title} <span class="n" style="color:var(--faint);font-weight:500">${items.length}</span></summary><p class="why">${why}</p>${items.map(row).join("")}</details>`;
     return `<section class="group" aria-label="${title}"><h2>${title} <span class="n">${items.length}</span></h2><p class="why">${why}</p>${items.map(row).join("")}</section>`;
@@ -322,7 +324,8 @@ async function act(name, what, btn) {
 }
 
 function controls(w) {
-  if (w.status === "running") return `<button class="primary" data-act="open" title="Open its app in a new tab (o)">${icon.open} Open app</button><button data-act="restart" aria-label="Restart its api and Vite" title="Restart its api and Vite">${icon.restart}</button><button data-act="stop">${icon.stop} Stop</button>`;
+  const update = w.name === "main" && w.behind ? `<button data-act="update" title="Bring it to the newest main from GitHub; the open app reloads by itself">${icon.restart} Update to latest</button>` : "";
+  if (w.status === "running") return update + `<button class="primary" data-act="open" title="Open its app in a new tab (o)">${icon.open} Open app</button><button data-act="restart" aria-label="Restart its api and Vite" title="Restart its api and Vite">${icon.restart}</button><button data-act="stop">${icon.stop} Stop</button>`;
   const busy = w.status === "starting" || w.status === "stopping";
   return `<button class="primary" data-act="open" title="Start it and open its app (o)" ${busy ? "disabled" : ""}>${busy ? esc(w.step || w.status) + "…" : `${icon.play} Start and open`}</button>`;
 }
@@ -337,6 +340,8 @@ function goodLabel(w) {
 
 function briefHtml(w) {
   const b = w.brief;
+  if (w.name === "main") return `<div class="nobrief"><p><b>The version to compare with.</b> The hub keeps its own checkout of main and brings it to GitHub's newest every time it starts${w.behind ? `. It's ${w.behind} commit${w.behind > 1 ? "s" : ""} behind now: Update to latest` : ""}. Its data, with the test book, is its own.</p></div>`;
+  if (w.name === "main-checkout") return `<div class="nobrief"><p><b>Your own checkout of the repo</b> (<code>${esc(w.path)}</code>), as it is on disk${w.behind ? `: ${w.behind} commits behind GitHub's main` : ""}. To see what main looks like now, use <b>main</b> instead.</p></div>`;
   if (!b) {
     const ask = `Put this worktree in the hub for me to test: from inside it, run scripts/hub/hub up --title "…" --summary "…" --test "…" (one --test per thing to try). See scripts/hub/README.md.`;
     return `<div class="nobrief"><p><b>No brief from its agent yet</b>, so the title above is a guess${headline(w).src ? ` from the ${headline(w).src}` : ""}. What changed is below.</p>

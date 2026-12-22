@@ -45,6 +45,16 @@ puts the worktree back under Ready to test.
 Also: `hub status`, `hub down`, `hub list`, `hub serve` (the hub in the
 foreground, as `just hub` does).
 
+## main
+
+**main** in the hub is the latest main from GitHub: the hub keeps its own
+checkout of `origin/main` in `~/.local/state/kotoba-hub/checkouts/main` (a
+git worktree, detached) and brings it to the newest commit every time it
+starts, or with **Update to latest** while it runs (the open app reloads
+by itself). The shared engine runs its code too. The repo's own main
+checkout is listed as **main-checkout**, as it is on disk, which can be
+behind.
+
 ## What runs
 
 For each started worktree:

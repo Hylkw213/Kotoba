@@ -27,10 +27,13 @@ export function parseWorktrees(porcelain) {
 }
 
 /** The subdomain for a worktree: lower case, the `kotoba-` prefix dropped,
- * only [a-z0-9-]. The main checkout is "main". A checkout in a folder
- * called `src` takes its parent's name (kotoba-chaos-3/src -> chaos-3). */
-export function nameFor(wtPath, mainPath) {
-  if (path.resolve(wtPath) === path.resolve(mainPath)) return "main";
+ * only [a-z0-9-]. "main" is the hub's own checkout of origin/main
+ * (`latestPath`); the repo's main checkout, which can be behind, is
+ * "main-checkout". A checkout in a folder called `src` takes its parent's
+ * name (kotoba-chaos-3/src -> chaos-3). */
+export function nameFor(wtPath, mainPath, latestPath = null) {
+  if (latestPath && path.resolve(wtPath) === path.resolve(latestPath)) return "main";
+  if (path.resolve(wtPath) === path.resolve(mainPath)) return "main-checkout";
   let base = path.basename(wtPath);
   if (base === "src") base = path.basename(path.dirname(wtPath));
   const name = base
@@ -160,6 +163,8 @@ export const PARKED_MS = 2 * 24 * 60 * MIN;
  * (its agent is active now), "good" (you said looks good), "idle", or
  * "parked" (nothing for two days, or its PR is merged or closed). */
 export function whoseMove(w, now = Date.now()) {
+  // Latest main is always there to compare with, never parked.
+  if (w.name === "main" && w.testState === "none") return w.session && now - w.session.modified < WORKING_MS ? "working" : "idle";
   const active = w.session ? now - w.session.modified : Infinity;
   const prDone = w.pr && w.pr.state !== "OPEN";
   if (w.testState === "ready") return "you";

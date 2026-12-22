@@ -19,7 +19,8 @@ test("parseWorktrees reads branches and detached heads, skips prunable", () => {
 });
 
 test("nameFor", () => {
-  assert.equal(nameFor("/w/Kotoba", "/w/Kotoba"), "main");
+  assert.equal(nameFor("/w/Kotoba", "/w/Kotoba"), "main-checkout");
+  assert.equal(nameFor("/s/checkouts/main", "/w/Kotoba", "/s/checkouts/main"), "main");
   assert.equal(nameFor("/w/Kotoba-player-bar-regroup", "/w/Kotoba"), "player-bar-regroup");
   assert.equal(nameFor("/w/kotoba-chaos-3/src", "/w/Kotoba"), "chaos-3");
   assert.equal(nameFor("/w/My_Thing", "/w/Kotoba"), "my-thing");
@@ -101,4 +102,5 @@ test("whoseMove", () => {
   assert.equal(whoseMove({ testState: "none", session: s(60), pr: { state: "MERGED" } }, now), "parked");
   assert.equal(whoseMove({ testState: "good", session: s(60), pr: { state: "OPEN" } }, now), "good");
   assert.equal(whoseMove({ testState: "none" }, now), "parked");
+  assert.equal(whoseMove({ name: "main", testState: "none" }, now), "idle");
 });
