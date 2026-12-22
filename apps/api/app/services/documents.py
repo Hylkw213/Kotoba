@@ -98,7 +98,7 @@ def row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document:
         format=_format_from_filename(row["filename"]),
         page_count=row["page_count"],
         status=row["status"],
-        readable=row["status"] == "ready" or early_text.is_open(row["id"]),
+        readable=row["status"] == "ready" or early_text.shows_open(row),
         error=row["error"],
         created_at=row["created_at"],
         engine_id=row["engine_id"],

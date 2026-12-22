@@ -110,6 +110,33 @@ async def test_a_long_book_opens_before_it_is_complete(client, hold_rest):
     assert len(order) == 2 and "extract.readable" in order[0]
 
 
+async def test_a_row_read_before_the_book_opened_does_not_show_it_open(client, hold_rest, monkeypatch):
+    """#260: the row was read just before the first chapters were written into
+    it, and the book was opened while the request went on."""
+    from app.routers import documents as documents_router
+
+    real = documents_router.fetch_doc_row
+    stale = {}
+
+    async def fetch_doc_row(db, doc_id, **kw):
+        row = await real(db, doc_id, **kw)
+        if not stale and row["language_version"] is None:
+            async with asyncio.timeout(60):
+                while not early_text.is_open(doc_id):
+                    await asyncio.sleep(0.01)
+            stale["row"] = row
+        return row
+
+    monkeypatch.setattr(documents_router, "fetch_doc_row", fetch_doc_row)
+    r = await client.post("/api/docs", files={"file": ("lamp.epub", _epub(), "application/epub+zip")})
+    doc_id = r.json()["id"]
+    doc = (await client.get(f"/api/docs/{doc_id}")).json()
+    assert stale and early_text.is_open(doc_id)
+    assert doc["readable"] is False and doc["language"] is None
+    doc = (await client.get(f"/api/docs/{doc_id}")).json()
+    assert doc["readable"] and doc["language"] == "en"
+
+
 async def test_a_download_is_not_complete_while_text_is_missing(client, hold_rest):
     doc = await _open_early(client)
     doc_id = doc["id"]
