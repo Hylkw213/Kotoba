@@ -56,6 +56,18 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
       ipcRenderer.on("kotoba:updates:found", handler);
       return () => ipcRenderer.removeListener("kotoba:updates:found", handler);
     },
+    // Installing (src/updateinstall.js, only on a click): install(version)
+    // downloads and checks it, resolving to the install state or {error};
+    // restart() starts the new version; onInstall(cb) gets the state as it
+    // changes (progress) and returns an unsubscribe function.
+    install: (version) => ipcRenderer.invoke("kotoba:updates:install", version),
+    cancelInstall: () => ipcRenderer.invoke("kotoba:updates:cancelInstall"),
+    restart: () => ipcRenderer.invoke("kotoba:updates:restart"),
+    onInstall: (cb) => {
+      const handler = (_event, state) => cb(state);
+      ipcRenderer.on("kotoba:updates:install", handler);
+      return () => ipcRenderer.removeListener("kotoba:updates:install", handler);
+    },
   },
   // Settings -> "Backup" (src/backup.js): each resolves to {value} or
   // {error}. create(options) and choose() open a native file dialog;

@@ -46,6 +46,7 @@ const schemeMod = require("./src/scheme");
 const securityMod = require("./src/security");
 const themeMod = require("./src/theme");
 const updatesMod = require("./src/updates");
+const updateInstallMod = require("./src/updateinstall");
 const { PhoneService, parseExtraHosts, afterApiDelete } = require("./src/phone");
 
 // Lets users skip `--ozone-platform-hint=auto` on the command line; Electron
@@ -127,6 +128,8 @@ let schemeCtx = null; // { socketPath, distDir }
 // known and runs until the app quits.
 let phone = null;
 let updates = null; // src/updates.js: "Check for updates", weekly only if turned on (ADR 0039)
+let updateInstaller = null; // src/updateinstall.js: "Install", only on a click (ADR 0047)
+let restartIntoInstaller = false; // Windows: "Restart to update" was pressed
 let activeFlavor = null; // the runtime flavor this launch runs on (src/gpu.js), once detected
 // First-run setup (building the Python runtime, fetching models) happens
 // with the app window already open and a progress popup over it, not on the
@@ -841,6 +844,16 @@ async function shutdown() {
       console.error("[kotoba] procs.down() failed:", err);
     }
   }
+  // Windows: a checked installer that waits runs now that nothing of
+  // Kotoba's is running: started by "Restart to update", or by quitting
+  // after "Later" (src/updateinstall.js).
+  if (updateInstaller) {
+    try {
+      updateInstaller.runInstaller({ restart: restartIntoInstaller });
+    } catch (err) {
+      console.error("[kotoba] running the update installer failed:", err);
+    }
+  }
   // A macrotask first: when nothing needed stopping (quit during setup's
   // downloads, or from an error screen) we get here within the same turn as
   // the before-quit we cancelled, and Electron then closes the windows but
@@ -1053,6 +1066,7 @@ function updateChecker() {
       writeSettings,
       currentVersion: app.getVersion(),
       packageManager: updatesMod.installedBy(process.resourcesPath),
+      installer: installer(),
       onFound: (release) => {
         if (appWin && !appWin.isDestroyed()) appWin.webContents.send("kotoba:updates:found", release);
       },
@@ -1062,12 +1076,42 @@ function updateChecker() {
   return updates;
 }
 
+function installer() {
+  if (!updateInstaller) {
+    updateInstaller = updateInstallMod.createInstaller({
+      fetch: (url, opts) => net.fetch(url, opts),
+      kind: updateInstallMod.installKind({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath }),
+      appImagePath: process.env.APPIMAGE || "",
+      tempDir: app.getPath("temp"),
+      onChange: (state) => {
+        if (appWin && !appWin.isDestroyed()) appWin.webContents.send("kotoba:updates:install", state);
+      },
+      log: (m) => console.log(`[kotoba] ${m}`),
+    });
+  }
+  return updateInstaller;
+}
+
 // check() answers { error } instead of throwing: Electron puts "Error
-// invoking remote method" in front of a thrown message.
+// invoking remote method" in front of a thrown message. install() answers
+// the installer's state, with any failure in it.
 const UPDATE_HANDLERS = {
   get: () => updateChecker().state(),
   check: () => updateChecker().check().catch((err) => ({ error: err.message })),
   setWeekly: (on) => updateChecker().setWeekly(on === true),
+  install: (version) => installer().install(version).catch((err) => ({ error: err.message })),
+  cancelInstall: () => installer().cancel(),
+  // AppImage: the new file is already in place, so start it. Windows: run
+  // the installer once Kotoba has stopped; it starts the new version.
+  restart: () => {
+    const inst = installer();
+    if (!inst.pending()) return false;
+    const args = [...process.argv.slice(1, process.argv.length - OWN_ARGS.length), ...openFilesMod.argsWithoutFiles(OWN_ARGS, process.cwd())];
+    if (inst.state().kind === "appimage") app.relaunch({ execPath: process.env.APPIMAGE, args });
+    else restartIntoInstaller = true;
+    shutdown();
+    return true;
+  },
 };
 for (const [name, fn] of Object.entries(UPDATE_HANDLERS)) {
   ipcMain.handle(`kotoba:updates:${name}`, async (event, arg) => {

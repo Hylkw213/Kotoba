@@ -6,6 +6,8 @@ Date: 2026-12-19
 
 Accepted. Adds one exception to "no network use after setup" (ADR 28);
 keeps ADR 30's rule that the window itself can't reach the network.
+Amended by ADR 47: on the AppImage and on Windows the user can now install
+the new version from inside the app, still only on a click.
 
 ## Context
 
