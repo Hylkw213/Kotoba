@@ -3,6 +3,7 @@
  * grid (`Library.tsx`) just renders what this returns. */
 
 import type { Document } from "../api/types";
+import { normalizeForSearch } from "./bookSearch";
 
 export type LibrarySort = "recent" | "title" | "author" | "series";
 
@@ -98,6 +99,16 @@ export function sectionsFor(docs: Document[], sort: LibrarySort): LibrarySection
     default:
       return [{ key: "all", heading: null, docs }];
   }
+}
+
+/** Whether the library search `query` (already `normalizeForSearch`ed)
+ * finds the book: in its title, author or series, ignoring case and
+ * accents, the same way the in-book search and the phone do (#283). */
+export function matchesLibraryQuery(
+  doc: Pick<Document, "title"> & { author?: string | null; series?: string | null },
+  query: string,
+): boolean {
+  return [doc.title, doc.author, doc.series].some((v) => v != null && normalizeForSearch(v).includes(query));
 }
 
 const SORT_KEY = "library.sort";
