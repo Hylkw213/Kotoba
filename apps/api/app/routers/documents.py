@@ -384,10 +384,10 @@ async def delete_document(doc_id: str, request: Request) -> Response:
     async with db.transaction() as tx:
         if row["library_book_id"]:
             # Remember the user threw this book out so a sync doesn't
-            # re-import it while it's in the trash -- and, unlike the trashed
-            # document row itself, this is never cleaned up by the purge (see
-            # schema.sql's comment on library_ignored), so it stays ignored
-            # even after the source file is gone for good.
+            # re-import it while it's in the trash. A sync still imports
+            # another book saved under the name, and the purge drops the
+            # entry once the file is dealt with (see schema.sql's comment on
+            # library_ignored).
             await tx.execute(
                 "INSERT OR REPLACE INTO library_ignored (library_book_id, ignored_at) VALUES (?, ?)",
                 (row["library_book_id"], now_iso()),

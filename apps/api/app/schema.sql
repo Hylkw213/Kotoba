@@ -234,15 +234,20 @@ CREATE INDEX IF NOT EXISTS idx_chunk_audio_doc_engine_voice_speed
 CREATE INDEX IF NOT EXISTS idx_documents_library_book_id ON documents (library_book_id);
 
 -- Library books the user deleted from the app -- a later sync must not
--- re-import them, even once app/services/trash.py has purged the
--- document row and (for a library import) the source file itself, so
--- this is never cleaned up by the purge. `DELETE /api/docs/{id}` on a
--- library-imported document adds its library_book_id here; `POST
--- /api/docs/{id}/restore` removes it again. See app/services/
--- library_sync.py.
+-- re-import them while they are in the trash. `DELETE /api/docs/{id}` on
+-- a library-imported document adds its library_book_id here; `POST
+-- /api/docs/{id}/restore` removes it again. It ignores that file, not the
+-- name (#263): a sync imports a different file saved under the name and
+-- drops the entry (app/services/library_sync.py::_still_ignored), and
+-- app/services/trash.py drops it once the purge has dealt with the file.
+-- `size`/`sha256` are the book's, kept when the purge couldn't reach the
+-- folder (the document's own copy is gone then); NULL otherwise, when the
+-- trashed document's stored copy says what the book is. SCHEMA_VERSION 45.
 CREATE TABLE IF NOT EXISTS library_ignored (
     library_book_id TEXT PRIMARY KEY,
-    ignored_at TEXT NOT NULL
+    ignored_at TEXT NOT NULL,
+    size INTEGER,
+    sha256 TEXT
 );
 
 -- App-level defaults applied to NEWLY uploaded documents (see

@@ -14,15 +14,19 @@ per-row failure is logged and skipped rather than raised.
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 
 import aiosqlite
 from fastapi import FastAPI
 
-from app.db import Database, Reads
+from app.config import get_docs_dir
+from app.db import Database
 from app.services import doc_files, library_io, library_scan, library_sync
+from app.services.extraction import source_path
 
 _log = logging.getLogger(__name__)
 
@@ -48,11 +52,8 @@ async def purge_expired(app: FastAPI) -> PurgeResult:
     `EPHEMERAL_IDLE_HOURS` (see `purge_document`): the `documents`/`jobs`/
     `chunk_audio` rows, the `docs/{id}` dir, and -- for a library import
     -- the source file itself, off the (now read-write, see
-    docker-compose.yml) library folder.
-
-    `library_ignored` is deliberately left alone: it's what keeps a
-    purged library book from being re-imported by a later sync, and that
-    must outlive the purge (see schema.sql's comment on the table)."""
+    docker-compose.yml) library folder, if it is still the book that was
+    imported (see `_delete_library_source`)."""
     db: Database = app.state.db
     result = PurgeResult()
     cur = await db.execute(
@@ -84,11 +85,11 @@ async def purge_expired(app: FastAPI) -> PurgeResult:
     return result
 
 
-async def _sweep_leftovers(db: Reads) -> None:
+async def _sweep_leftovers(db: Database) -> None:
     for marker in await doc_files.leftovers(db):
         library_book_id = doc_files.marked_library_book(marker)
         if library_book_id:
-            await _delete_library_source(db, library_book_id)
+            await _delete_library_source(db, library_book_id, marker.parent)
         doc_files.remove_doc_dir(marker.parent.name)
 
 
@@ -111,29 +112,65 @@ async def purge_document(db: Database, row: aiosqlite.Row) -> bool:
         doc_files.unmark(doc_id)
         return False
     if row["library_book_id"]:
-        await _delete_library_source(db, row["library_book_id"])
+        await _delete_library_source(db, row["library_book_id"], get_docs_dir() / doc_id)
     doc_files.remove_doc_dir(doc_id)
     return True
 
 
-async def _delete_library_source(db: Reads, library_book_id: str) -> None:
+def _unlink_if_same(path: Path, stored: Path) -> None:
+    """Deletes the library file only if it still is the book that was
+    imported: the user may have saved another book under its name while it
+    was in the trash (#263). Raises `OSError` when that can't be told."""
+    if not path.exists():
+        return
+    if library_sync.same_content(path, stored):
+        path.unlink(missing_ok=True)
+    else:
+        _log.info("trash purge: %s is another book now; leaving it", path)
+
+
+async def _delete_library_source(db: Database, library_book_id: str, doc_dir: Path) -> None:
     """Best-effort: the configured library folder may have changed, or the
     file may already be gone, since this document was soft-deleted --
     either way that's not a reason to fail the whole purge, just this
     document's source-file removal (the doc row/dir are still purged by
-    the caller)."""
+    the caller). The file is only deleted when it has the same content as
+    the copy in `doc_dir`.
+
+    Once the file is dealt with (deleted, gone, or another book now) its
+    `library_ignored` entry goes, so the name is free again. When the
+    folder can't be reached the entry stays, with the book's size and
+    SHA-256 (the copy in `doc_dir` is about to go), so a later sync still
+    knows that file from another."""
     cur = await db.execute("SELECT 1 FROM documents WHERE library_book_id = ?", (library_book_id,))
     if await cur.fetchone() is not None:
         return  # another document was made from the same file
     try:
-        library_path = await library_sync.resolve_configured_library(db)
-        source_path = await library_io.run(
-            library_path, library_scan.resolve_book_path, library_path, library_book_id
-        )
-    except library_scan.LibraryScanError:
-        _log.warning("trash purge: could not resolve library source for %r", library_book_id, exc_info=True)
+        stored = source_path(doc_dir)
+    except OSError:
+        _log.warning("trash purge: no stored copy of %r to compare; leaving the library file", library_book_id)
         return
     try:
-        await library_io.run(library_path, source_path.unlink, True)
+        library_path = await library_sync.resolve_configured_library(db)
+        library_file = await library_io.run(
+            library_path, library_scan.resolve_book_path, library_path, library_book_id
+        )
+        await library_io.run(library_path, _unlink_if_same, library_file, stored)
     except (OSError, library_scan.LibraryScanError):
-        _log.warning("trash purge: could not delete library source %s", source_path, exc_info=True)
+        _log.warning("trash purge: could not delete library source %r", library_book_id, exc_info=True)
+        await _keep_ignoring(db, library_book_id, stored)
+        return
+    async with db.transaction() as tx:
+        await tx.execute("DELETE FROM library_ignored WHERE library_book_id = ?", (library_book_id,))
+
+
+async def _keep_ignoring(db: Database, library_book_id: str, stored: Path) -> None:
+    try:
+        size, sha256 = await asyncio.to_thread(library_sync.stored_identity, stored)
+    except OSError:
+        return
+    async with db.transaction() as tx:
+        await tx.execute(
+            "UPDATE library_ignored SET size = ?, sha256 = ? WHERE library_book_id = ?",
+            (size, sha256, library_book_id),
+        )
