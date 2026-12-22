@@ -16,6 +16,13 @@ After importing, every already-`ready` library book's KOReader `.sdr`
 sidecar (if one sits next to it in the folder) is checked and applied
 when new/changed -- `services/koreader_sidecar.py`.
 
+Every filesystem call on the library folder runs through
+`services/library_io.py`: off the event loop, with a timeout. A network
+share that stops answering then fails the sync with `LibraryUnreachable`
+instead of freezing the api (#251); the folder's state is kept for the
+library page (`library_status`), and a sync is tried again every
+`RETRY_INTERVAL_S` until the folder answers.
+
 Importing a book copies the file straight off the library folder into
 `data/docs/<new id>/source.<ext>` and hands off to `services/documents.py::
 create_document_from_source` -- the exact same "make a documents row + kick
@@ -29,8 +36,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import shutil
+import os
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 import aiosqlite
@@ -40,11 +48,17 @@ from pydantic import BaseModel
 from app import config
 from app.config import get_docs_dir
 from app.db import Database, Reads
-from app.services import doc_files, koreader_sidecar, library_scan
+from app.services import doc_files, koreader_sidecar, library_io, library_scan
 from app.services.documents import create_document_from_source
+from app.services.events import GLOBAL_TOPIC
 from app.services.extraction import delete_doc_dir, sniff_format, source_extension, source_path
 
 _log = logging.getLogger(__name__)
+
+# After a sync found the folder not answering, how often it is tried again.
+RETRY_INTERVAL_S = 30.0
+# Read and written a piece at a time, so a long copy shows it is getting on.
+_COPY_CHUNK = 1 << 20
 
 
 class LibrarySyncResult(BaseModel):
@@ -61,6 +75,14 @@ class LibrarySyncResult(BaseModel):
     # Books renamed or moved inside the folder, matched to their new file
     # by content and kept as they were (see `_move_renamed_books`).
     moved: int = 0
+
+
+class LibraryStatus(BaseModel):
+    """`GET /api/library/status`: whether the last sync could reach the
+    library folder. `detail` says what is wrong when it couldn't."""
+
+    reachable: bool
+    detail: str | None = None
 
 
 def _sync_lock(app: FastAPI) -> asyncio.Lock:
@@ -89,33 +111,48 @@ async def resolve_configured_library(db: Reads) -> Path:
         raise library_scan.LibraryScanError(
             "Library folder path is not configured -- set it in Settings first"
         )
-    return library_scan.resolve_library_path(configured_path, config.get_host_home_dir())
+    return await library_io.run(
+        configured_path, library_scan.resolve_library_path, configured_path, config.get_host_home_dir()
+    )
 
 
-async def _import_one(app: FastAPI, library_path: Path, rel_id: str) -> None:
+def _copy_book(src: Path, dst: Path, progress: Callable[[], None]) -> None:
+    with src.open("rb") as fin, dst.open("wb") as fout:
+        while chunk := fin.read(_COPY_CHUNK):
+            fout.write(chunk)
+            progress()
+
+
+def _read_in_book(library_path: Path, rel_id: str, doc_dir: Path, *, progress: Callable[[], None]) -> tuple[str, str]:
+    """Copies the book into `doc_dir` as `source.<ext>`; returns `(ext,
+    filename)`. Every call on the library folder for one import, in one
+    `library_io.run`."""
     source_file_path = library_scan.resolve_book_path(library_path, rel_id)
     # By its content: an EPUB called `.pdf` is read as an EPUB (#204).
     named = source_extension(source_file_path.name) or "epub"
-    ext = await asyncio.to_thread(sniff_format, source_file_path) or named
+    ext = sniff_format(source_file_path) or named
     filename = source_file_path.name
     if ext != named:
         filename = f"{source_file_path.stem}.{ext}"
+    # Not re-validated (magic bytes / zip structure) the way a plain
+    # upload is -- this is a real file already sitting on the scanned
+    # library folder's disk, not untrusted user input off the wire.
+    _copy_book(source_file_path, doc_dir / f"source.{ext}", progress)
+    return ext, filename
+
+
+async def _import_one(app: FastAPI, library_path: Path, rel_id: str) -> None:
     doc_id = f"doc-{uuid.uuid4().hex[:12]}"
     doc_dir = get_docs_dir() / doc_id
     doc_dir.mkdir(parents=True, exist_ok=True)
-    stored_source_path = doc_dir / f"source.{ext}"
     try:
-        # Not re-validated (magic bytes / zip structure) the way a plain
-        # upload is -- this is a real file already sitting on the scanned
-        # library folder's disk, not untrusted user input off the wire.
-        # Off the event loop: a large PDF/EPUB copy is real, blocking I/O
-        # that would otherwise stall every other request for its duration
-        # (and repeatedly so during a startup sync of a big folder).
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, shutil.copyfile, source_file_path, stored_source_path)
-    except OSError:
+        ext, filename = await library_io.run(
+            library_path, _read_in_book, library_path, rel_id, doc_dir, progress=True
+        )
+    except BaseException:
         delete_doc_dir(doc_dir)
         raise
+    stored_source_path = doc_dir / f"source.{ext}"
 
     await create_document_from_source(
         app,
@@ -132,7 +169,9 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def _match_moved(library_path: Path, gone: list[str], new: list[str]) -> list[tuple[str, str, str]]:
+def _match_moved(
+    library_path: Path, gone: list[str], new: list[str], *, progress: Callable[[], None]
+) -> list[tuple[str, str, str]]:
     """`(doc id, new library_book_id, filename)` for every document in
     `gone` (whose file left the folder) that has the same content as one of
     the `new` files: the same size, then the same SHA-256 as the copy stored
@@ -151,6 +190,7 @@ def _match_moved(library_path: Path, gone: list[str], new: list[str]) -> list[tu
     digests: dict[Path, str] = {}
     moved: list[tuple[str, str, str]] = []
     for rel_id in new:
+        progress()
         try:
             path = library_scan.resolve_book_path(library_path, rel_id)
             candidates = by_size.get(path.stat().st_size)
@@ -167,7 +207,11 @@ def _match_moved(library_path: Path, gone: list[str], new: list[str]) -> list[tu
                     filename = path.name if source_extension(path.name) == ext else f"{path.stem}.{ext}"
                     moved.append((doc_id, rel_id, filename))
                     break
-        except (OSError, library_scan.LibraryScanError):
+        except OSError as exc:
+            if library_io.is_unreachable_error(exc):
+                raise  # the share, not this file: `library_io.run` says so
+            continue
+        except library_scan.LibraryScanError:
             continue
     return moved
 
@@ -189,7 +233,7 @@ async def _move_renamed_books(
     new = [rel_id for rel_id in book_ids if rel_id not in existing_ids]
     if not gone or not new:
         return set()
-    moved = await asyncio.to_thread(_match_moved, library_path, gone, new)
+    moved = await library_io.run(library_path, _match_moved, library_path, gone, new, progress=True)
     if not moved:
         return set()
     async with db.transaction() as tx:
@@ -252,9 +296,77 @@ async def sync_library(app: FastAPI) -> LibrarySyncResult:
     Syncs are serialized per app (`_sync_lock`): a second caller waits for
     the running one and then does its own (cheap -- everything just
     imported is skipped), so a book is imported exactly once no matter
-    how many Rescan/Settings/startup syncs overlap."""
+    how many Rescan/Settings/startup syncs overlap.
+
+    A folder that doesn't answer raises `LibraryUnreachable`; it is
+    remembered for `library_status` and a sync is tried again every
+    `RETRY_INTERVAL_S` until one gets through."""
     async with _sync_lock(app):
-        return await _sync_library_locked(app)
+        try:
+            result = await _sync_library_locked(app)
+        except library_scan.LibraryUnreachable as exc:
+            await _set_status(app, LibraryStatus(reachable=False, detail=exc.detail))
+            _start_retry(app)
+            raise
+        except library_scan.LibraryScanError:
+            # Not configured, or not a folder: that is the answer, not a
+            # folder that doesn't answer.
+            await _set_status(app, LibraryStatus(reachable=True))
+            raise
+    await _set_status(app, LibraryStatus(reachable=True))
+    return result
+
+
+def library_status(app: FastAPI) -> LibraryStatus:
+    """Whether the last sync could reach the folder (yes before any)."""
+    return getattr(app.state, "library_status", None) or LibraryStatus(reachable=True)
+
+
+async def _set_status(app: FastAPI, status: LibraryStatus) -> None:
+    if status == library_status(app):
+        return
+    app.state.library_status = status
+    if status.reachable:
+        _log.info("the library folder answers again")
+    else:
+        _log.warning("%s -- syncing it again every %.0f s until it answers", status.detail, RETRY_INTERVAL_S)
+    bus = getattr(app.state, "bus", None)
+    if bus is not None:
+        await bus.publish(GLOBAL_TOPIC, "library.status", status.model_dump())
+
+
+def _start_retry(app: FastAPI) -> None:
+    task: asyncio.Task[None] | None = getattr(app.state, "library_retry_task", None)
+    if task is not None and not task.done():
+        return
+    app.state.library_retry_task = asyncio.create_task(_retry_until_reachable(app))
+
+
+async def stop_retry(app: FastAPI) -> None:
+    """Cancels the retry of a folder that didn't answer (app shutdown)."""
+    task: asyncio.Task[None] | None = getattr(app.state, "library_retry_task", None)
+    if task is not None:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def _retry_until_reachable(app: FastAPI) -> None:
+    while True:
+        await asyncio.sleep(RETRY_INTERVAL_S)
+        try:
+            result = await sync_library(app)
+        except library_scan.LibraryUnreachable:
+            continue
+        except Exception:
+            _log.warning("library sync after the folder answered again failed", exc_info=True)
+            return
+        _log.info("library sync resumed: imported=%d (total=%d)", result.imported, result.total)
+        return
+
+
+async def _check_folder(library_path: Path) -> None:
+    """Raises `LibraryUnreachable` unless the folder itself answers."""
+    await library_io.run(library_path, os.stat, library_path)
 
 
 async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
@@ -262,10 +374,7 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
     library_path = await resolve_configured_library(db)
     deduplicated = await _remove_duplicate_imports(app, db)
 
-    # A folder with many thousands of files is worth keeping off the event
-    # loop even though this is just a rglob + stat, no parsing.
-    loop = asyncio.get_running_loop()
-    book_ids = await loop.run_in_executor(None, library_scan.scan_library, library_path)
+    book_ids = await library_io.run(library_path, library_scan.scan_library, library_path, progress=True)
 
     existing_cur = await db.execute(
         "SELECT library_book_id FROM documents WHERE library_book_id IS NOT NULL"
@@ -291,6 +400,12 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
             await _import_one(app, library_path, rel_id)
             imported += 1
             existing_ids.add(rel_id)
+        except library_scan.LibraryUnreachable:
+            # One bad file (EIO on a bad sector) or the whole share? The
+            # folder tells: if it doesn't answer either, stop the sync.
+            await _check_folder(library_path)
+            _log.warning("failed to auto-import library book %r", rel_id, exc_info=True)
+            errors += 1
         except Exception:
             _log.warning("failed to auto-import library book %r", rel_id, exc_info=True)
             errors += 1

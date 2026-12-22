@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import * as api from "../api/client";
+import type { LibraryStatus } from "../api/types";
 import { useReaderStore } from "../store/reader";
 import { ContinueRow } from "./ContinueRow";
 import { Library } from "./Library";
@@ -57,6 +58,9 @@ export function LibraryTab({
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  // Set while the library folder doesn't answer (a network share that hangs
+  // or dropped); the api syncs it again by itself once it does (#251).
+  const [unreachable, setUnreachable] = useState<string | null>(null);
 
   useEffect(() => {
     if (!settings) void loadSettings();
@@ -74,6 +78,20 @@ export function LibraryTab({
     });
     return () => sub.close();
   }, []);
+
+  useEffect(() => {
+    const show = (status: LibraryStatus) =>
+      setUnreachable(status.reachable ? null : (status.detail ?? "The library folder isn't answering"));
+    const sub = subscribeToEvents(globalEventsUrl(), {
+      "library.status": (status: LibraryStatus) => {
+        show(status);
+        // The sync that got through has imported what was new meanwhile.
+        if (status.reachable) void loadLibrary();
+      },
+    });
+    api.getLibraryStatus().then(show, () => {});
+    return () => sub.close();
+  }, [loadLibrary]);
 
   async function handleRescan(): Promise<void> {
     if (syncing) return;
@@ -218,7 +236,11 @@ export function LibraryTab({
           {rescan}
         </div>
       )}
-      {syncError ? (
+      {unreachable ? (
+        <p className="library-tab-sync-error" role="status">
+          {unreachable}. Kotoba syncs it again as soon as it answers.
+        </p>
+      ) : syncError ? (
         <p className="library-tab-sync-error">{syncError}</p>
       ) : syncMessage ? (
         <p className="library-tab-sync-message">{syncMessage}</p>

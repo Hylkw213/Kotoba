@@ -22,7 +22,7 @@ import aiosqlite
 from fastapi import FastAPI
 
 from app.db import Database, Reads
-from app.services import doc_files, library_scan, library_sync
+from app.services import doc_files, library_io, library_scan, library_sync
 
 _log = logging.getLogger(__name__)
 
@@ -127,11 +127,13 @@ async def _delete_library_source(db: Reads, library_book_id: str) -> None:
         return  # another document was made from the same file
     try:
         library_path = await library_sync.resolve_configured_library(db)
-        source_path = library_scan.resolve_book_path(library_path, library_book_id)
+        source_path = await library_io.run(
+            library_path, library_scan.resolve_book_path, library_path, library_book_id
+        )
     except library_scan.LibraryScanError:
         _log.warning("trash purge: could not resolve library source for %r", library_book_id, exc_info=True)
         return
     try:
-        source_path.unlink(missing_ok=True)
-    except OSError:
+        await library_io.run(library_path, source_path.unlink, True)
+    except (OSError, library_scan.LibraryScanError):
         _log.warning("trash purge: could not delete library source %s", source_path, exc_info=True)
