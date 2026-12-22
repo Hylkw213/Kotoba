@@ -47,6 +47,22 @@ name: Package
 #
 # Every package gets a build provenance attestation: check a download with
 #   gh attestation verify <file> --repo <repo>
+#
+# Both kinds of release also get a release.json (#318), which the app reads
+# before it installs anything (apps/desktop/src/updateinstall.js, ADR 0047):
+#   {"version": "1.0.0", "schema": 46, "files": [
+#     {"name": "Kotoba-1.0.0-x86_64.AppImage", "kind": "appimage",
+#      "size": 123, "sha256": "<64 hex>"}, ...]}
+# `schema` is SCHEMA_VERSION from apps/api/app/db.py; a file's kind is one of
+# appimage, nsis, deb, pacman, tar.gz (from its name). A version release lists
+# all five; it goes into the draft with the packages, so it is there before
+# publishing makes the release immutable. latest-build's lists its fixed
+# names, with a pre-release version: the next minor after package.json's,
+# -dev.<run number> (0.2.0 -> 0.3.0-dev.57), which the linux and windows jobs
+# also stamp into the app they build on main (app.getVersion(), About), so a
+# test build knows it is one. scripts/release-manifest.py writes both, and
+# a manual release runs the same:
+#   scripts/release-manifest.py dist --version <version> > release.json
 
 on:
   push:
@@ -101,6 +117,15 @@ jobs:
       # bsdtar: electron-builder's pacman target (fpm) needs it.
       - name: Host programs
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libarchive-tools
+
+      # A run on main builds the latest-build test build: give it its
+      # pre-release version (see the top of this file).
+      - name: Test-build version
+        if: github.ref == 'refs/heads/main'
+        run: |
+          version="$(scripts/release-manifest.py --dev-version "$GITHUB_RUN_NUMBER")"
+          (cd apps/desktop && npm version "$version" --no-git-tag-version --allow-same-version)
+          echo "::notice::test build $version"
 
       - name: Build packages
         run: scripts/release-app.sh
@@ -173,6 +198,15 @@ jobs:
       # cabextract: the C++ runtime from vc_redist (scripts/extract-vcredist.py).
       - name: Host programs
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wine64 wine unzip msitools p7zip-full cabextract
+
+      # A run on main builds the latest-build test build: give it its
+      # pre-release version (see the top of this file).
+      - name: Test-build version
+        if: github.ref == 'refs/heads/main'
+        run: |
+          version="$(scripts/release-manifest.py --dev-version "$GITHUB_RUN_NUMBER")"
+          (cd apps/desktop && npm version "$version" --no-git-tag-version --allow-same-version)
+          echo "::notice::test build $version"
 
       - name: Build installer
         run: scripts/build-windows-app.sh
@@ -323,6 +357,13 @@ jobs:
           pattern: Kotoba-*
           path: dist
           merge-multiple: true
+      # Before the attestation and SHA256SUMS.txt, so both cover it too.
+      - name: release.json
+        run: |
+          scripts/release-manifest.py dist --version "${GITHUB_REF_NAME#v}" \
+            --require appimage,nsis,deb,pacman,tar.gz > release.json
+          mv release.json dist/
+          cat dist/release.json
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*
@@ -351,6 +392,7 @@ jobs:
             --draft \
             --notes-file notes.md \
             dist/SHA256SUMS.txt \
+            dist/release.json \
             dist/*.AppImage \
             dist/*.deb \
             dist/*.pacman \
@@ -379,6 +421,10 @@ jobs:
       id-token: write # attestations: sign with the run's OIDC identity
       attestations: write
     steps:
+      # For scripts/release-manifest.py and the schema version it reads.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: Kotoba-*
@@ -394,6 +440,14 @@ jobs:
           cp dist/*.deb out/Kotoba-x86_64.deb
           if ls dist/*.apk >/dev/null 2>&1; then cp dist/*.apk out/Kotoba.apk; fi
           ls -l out
+
+      # The same version the linux and windows jobs stamped into the app.
+      - name: release.json
+        run: |
+          version="$(scripts/release-manifest.py --dev-version "$GITHUB_RUN_NUMBER")"
+          scripts/release-manifest.py out --version "$version" --require appimage,nsis,deb > release.json
+          mv release.json out/
+          cat out/release.json
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -426,7 +480,12 @@ jobs:
           gh release edit "$TAG" --repo "$REPO" \
             --title "Latest build ($short)" --notes "$notes" \
             --prerelease --latest=false
-          gh release upload "$TAG" --repo "$REPO" --clobber out/*
+          # release.json last: until it is replaced, the app still sees the
+          # old build's list, and a download of a file replaced meanwhile
+          # fails its check (it then says to try again) instead of installing.
+          pkgs=(); for f in out/*; do [ "$f" = out/release.json ] || pkgs+=("$f"); done
+          gh release upload "$TAG" --repo "$REPO" --clobber "${pkgs[@]}"
+          gh release upload "$TAG" --repo "$REPO" --clobber out/release.json
           # An APK from an older build would claim to be this one.
           if [ ! -f out/Kotoba.apk ]; then
             gh release delete-asset "$TAG" Kotoba.apk --repo "$REPO" -y 2>/dev/null || true
