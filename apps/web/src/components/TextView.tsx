@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Block, Chunk, DocumentText, Sentence, WordTiming } from "../api/types";
 import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
@@ -18,8 +18,13 @@ const readerWrap = () => document.querySelector<HTMLElement>(".reader-column-wra
 /** How long the reading place is held after the text is laid out again. */
 const LAYOUT_SETTLE_MS = 300;
 
-/** Renders ONLY the given chapter's blocks, one `<span data-sentence-id>`
- * per sentence. The ACTIVE sentence (per the audio store) additionally
+/** Renders the WHOLE book as one continuous text, one
+ * `<span data-sentence-id>` per sentence, with a thin rule where a chapter
+ * starts (the book's own chapter headings are blocks of the text). Scrolling
+ * runs from one chapter into the next; `currentChapterId` follows the
+ * chapter in the middle of the screen (`setVisibleChapter`), and a request
+ * to go to a chapter (`setCurrentChapter`, which bumps `chapterNavNonce`)
+ * scrolls there. The ACTIVE sentence (per the audio store) additionally
  * renders one `<span>` per word (so the current word can be highlighted)
  * — every other sentence stays a single span, keeping the DOM small per
  * the plan. Skippable blocks are muted; a block currently skipped by a
@@ -41,21 +46,22 @@ export function TextView({
   startAt = null,
 }: {
   text: DocumentText;
+  /** The reader's chapter (`currentChapterId`): where the view opens when
+   * nothing is being read, and the target of a chapter navigation. */
   chapterId: string;
   docId?: string;
   /** Show this sentence first instead of the one being read. */
   startAt?: string | null;
 }) {
-  const blocks = useMemo(
-    () => text.blocks.filter((b) => b.chapter_id === chapterId),
-    [text, chapterId],
-  );
+  const blocks = text.blocks;
   const chunks = useReaderStore((s) => s.chunks);
   // Subscribe so toggling the global skip_credits setting re-evaluates
   // `player.isBlockSkipped` below without a reload.
   useReaderStore((s) => s.settings?.skip_credits);
   const focusMode = useReaderStore((s) => s.focusMode);
   const recenterNonce = useReaderStore((s) => s.recenterNonce);
+  const chapterNavNonce = useReaderStore((s) => s.chapterNavNonce);
+  const setVisibleChapter = useReaderStore((s) => s.setVisibleChapter);
   const following = useReaderStore((s) => s.followingPlayback);
   const setFollowingPlayback = useReaderStore((s) => s.setFollowingPlayback);
   const currentSentenceId = useAudioStore((s) => s.currentSentenceId);
@@ -102,12 +108,13 @@ export function TextView({
   const activeBlockIndex = currentSentenceId ? blockIndexForSentence.get(currentSentenceId) : undefined;
   const activeBlockId = activeBlockIndex !== undefined ? blocks[activeBlockIndex].id : undefined;
 
+  // A chapter navigation's target block, kept mounted so it can be
+  // scrolled to (see the chapter-navigation effect below).
+  const [jump, setJump] = useState<{ index: number; n: number } | null>(null);
   const { intervals, offsets, inViewportWindow, leadFor } = useBlockWindow(
     blocks,
-    [activeBlockIndex, startAt ? blockIndexForSentence.get(startAt) : undefined],
+    [activeBlockIndex, startAt ? blockIndexForSentence.get(startAt) : undefined, jump?.index],
     columnRef,
-    chapterId,
-    activeBlockIndex !== undefined,
     { key: layoutKey(reading), textScale: reading.size / 100, lineHeight: LINE_HEIGHT[reading.spacing] },
   );
   const activeBlockIndexRef = useRef(activeBlockIndex);
@@ -126,9 +133,9 @@ export function TextView({
 
   // ---- auto-scroll-to-follow-playback (Spotify synced-lyrics style) ----
   // Keeps the active sentence roughly centered as playback advances.
-  // `didInitialScrollRef` remembers the chapter we've already landed on,
-  // so this only fires the (instant, unconditional) "land on my saved
-  // position" jump once per chapter open; every later `currentSentenceId`
+  // `didInitialScrollRef` remembers the book we've already landed in
+  // (`landKey`), so this only fires the (instant, unconditional) "land on my
+  // saved position" jump once per book open; every later `currentSentenceId`
   // change during ordinary playback smooth-scrolls instead, and ONLY
   // while `followingRef` is true.
   //
@@ -138,7 +145,10 @@ export function TextView({
   // change. There is NO automatic resume: the reader shows a "Back to
   // current" button (`RecenterButton`) and following resumes only when it
   // (or a sentence click, or `player.recenter()`) says so.
+  const landKey = `${docId ?? ""}|${blocks[0]?.id ?? ""}`;
   const didInitialScrollRef = useRef<string | null>(null);
+  const chapterIdRef = useRef(chapterId);
+  chapterIdRef.current = chapterId;
   const followingRef = useRef(following);
   followingRef.current = following;
   const currentSentenceIdRef = useRef(currentSentenceId);
@@ -162,29 +172,109 @@ export function TextView({
   useEffect(() => {
     const id = startAtRef.current;
     const el = id ? document.querySelector<HTMLElement>(`[data-sentence-id="${id}"]`) : null;
-    if (!el || didInitialScrollRef.current === chapterId) return;
-    didInitialScrollRef.current = chapterId;
+    if (!el || didInitialScrollRef.current === landKey) return;
+    didInitialScrollRef.current = landKey;
     setFollowing(false);
     el.scrollIntoView({ block: "start", behavior: "auto" });
-  }, [chapterId, setFollowing]);
+  }, [landKey, setFollowing]);
+
+  // Nothing being read yet: open at the reader's chapter (the saved place's
+  // chapter, or where the book's body starts) rather than the first page.
+  useEffect(() => {
+    if (currentSentenceIdRef.current || startAtRef.current) return;
+    const start = blocks.findIndex((b) => b.chapter_id === chapterIdRef.current);
+    if (start > 0) setJump((j) => ({ index: start, n: (j?.n ?? 0) + 1 }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [landKey]);
 
   useEffect(() => {
     if (!currentSentenceId) return;
     const el = document.querySelector<HTMLElement>(`[data-sentence-id="${currentSentenceId}"]`);
     if (!el) return; // sentence's span not rendered yet -- try again on the next update
 
-    const isInitialLand = didInitialScrollRef.current !== chapterId;
+    const isInitialLand = didInitialScrollRef.current !== landKey;
     if (isInitialLand) {
-      // Fresh chapter: always land, and don't carry a manual-scroll pause
-      // over from whatever chapter was open before.
+      // Fresh book: always land, and don't carry a manual-scroll pause
+      // over from whatever book was open before.
       setFollowing(true);
     } else if (!followingRef.current) {
-      return; // user is reading elsewhere in this chapter -- don't fight them
+      return; // user is reading elsewhere -- don't fight them
     }
 
     el.scrollIntoView({ block: "center", behavior: isInitialLand ? "auto" : behaviorFor("smooth") });
-    didInitialScrollRef.current = chapterId;
-  }, [chapterId, currentSentenceId, setFollowing]);
+    didInitialScrollRef.current = landKey;
+  }, [landKey, currentSentenceId, setFollowing]);
+
+  // ---- going to a chapter (chapter list, chapter nav, a seek elsewhere) ----
+  // While following the voice, the voice's sentence is the place to be: it
+  // is scrolled to here when it is already in that chapter, and otherwise
+  // by the follow effect above once the seek has moved it. Not following,
+  // the chapter opens at its first block.
+  const lastChapterNavNonceRef = useRef(chapterNavNonce);
+  useEffect(() => {
+    if (lastChapterNavNonceRef.current === chapterNavNonce) return; // mount, not a request
+    lastChapterNavNonceRef.current = chapterNavNonce;
+    if (followingRef.current) {
+      const idx = activeBlockIndexRef.current;
+      if (idx === undefined || blocks[idx]?.chapter_id !== chapterId) return;
+      const id = currentSentenceIdRef.current;
+      const raf = requestAnimationFrame(() => {
+        document
+          .querySelector<HTMLElement>(`[data-sentence-id="${id}"]`)
+          ?.scrollIntoView({ block: "center", behavior: behaviorFor("smooth") });
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+    const start = blocks.findIndex((b) => b.chapter_id === chapterId);
+    if (start >= 0) setJump((j) => ({ index: start, n: (j?.n ?? 0) + 1 }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chapterNavNonce]);
+
+  // The jump target is mounted by now (it is in the window's forced list).
+  // Measuring the blocks around it can still move it, so it is placed again
+  // on the next frame.
+  useLayoutEffect(() => {
+    if (!jump) return;
+    const place = () =>
+      columnRef.current
+        ?.querySelector<HTMLElement>(`[${BLOCK_INDEX_ATTR}="${jump.index}"]`)
+        ?.scrollIntoView({ block: "start", behavior: "auto" });
+    place();
+    const raf = requestAnimationFrame(place);
+    return () => cancelAnimationFrame(raf);
+  }, [jump]);
+
+  // ---- the chapter on screen ----
+  // The chapter at the middle of the reader is the reader's chapter: the
+  // chapter list highlights it, and Pages opens there.
+  const hasBlocks = blocks.length > 0;
+  useEffect(() => {
+    const wrap = readerWrap();
+    const column = columnRef.current;
+    if (!wrap || !column) return;
+    let raf = 0;
+    const check = () => {
+      raf = 0;
+      if (!wrap.clientHeight) return; // hidden (Listen mode)
+      const box = wrap.getBoundingClientRect();
+      const middle = box.top + box.height / 2;
+      let found: number | null = null;
+      for (const el of column.querySelectorAll<HTMLElement>(`[${BLOCK_INDEX_ATTR}]`)) {
+        if (el.getBoundingClientRect().top > middle) break;
+        found = Number(el.getAttribute(BLOCK_INDEX_ATTR));
+      }
+      const chapter = found !== null ? text.blocks[found]?.chapter_id : undefined;
+      if (chapter && chapter !== chapterIdRef.current) setVisibleChapter(chapter);
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(check);
+    };
+    wrap.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      wrap.removeEventListener("scroll", onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [text, hasBlocks, setVisibleChapter]);
 
   // Entering/leaving focus mode relays out the reader column (the chapter
   // list and library sidebar appear/disappear, so the text reflows to a
@@ -341,12 +431,11 @@ export function TextView({
       if (raf) cancelAnimationFrame(raf);
       clear();
     };
-  }, [chapterId, blocks.length === 0]);
+  }, [hasBlocks]);
 
   // ---- explicit "take me back to what's being read" (player-bar button) ----
-  // Takes the reader back on demand: the reader may have
-  // scrolled chapters away from the voice, and `player.recenter()` has
-  // already switched `chapterId` back if so. Following resumes, because
+  // Takes the reader back on demand, from wherever in the book they have
+  // scrolled to. Following resumes, because
   // pressing the button IS the user saying they're done reading elsewhere.
   const lastRecenterNonceRef = useRef(recenterNonce);
   useEffect(() => {
@@ -355,9 +444,9 @@ export function TextView({
     const id = currentSentenceIdRef.current;
     if (!id) return;
     setFollowing(true);
-    // One frame late, for the same reason the focus-mode effect is: when
-    // the press also changed chapters, the new chapter's blocks are
-    // committed in this render but not yet laid out.
+    // One frame late, for the same reason the focus-mode effect is: the
+    // blocks around the sentence may be committed in this render but not
+    // yet laid out.
     const raf = requestAnimationFrame(() => {
       document
         .querySelector<HTMLElement>(`[data-sentence-id="${id}"]`)
@@ -382,7 +471,7 @@ export function TextView({
   );
 
   if (blocks.length === 0) {
-    return <div className="reader-empty">This chapter has no readable text.</div>;
+    return <div className="reader-empty">This book has no readable text.</div>;
   }
 
   // Windowed render: [spacer] blocks [spacer] blocks ... [spacer]. Plain
@@ -409,8 +498,10 @@ export function TextView({
       // whole chapter (600+ sentence spans in a real book) re-rendered
       // on every spoken word.
       const isActiveBlock = activeBlockId === block.id;
+      const startsChapter = i > 0 && blocks[i - 1].chapter_id !== block.chapter_id;
       out.push(
-        <div key={block.id} {...{ [BLOCK_INDEX_ATTR]: i }}>
+        <div key={block.id} {...{ [BLOCK_INDEX_ATTR]: i }} data-chapter-id={block.chapter_id}>
+          {startsChapter && <hr className="chapter-break" aria-hidden />}
           <BlockView
             block={block}
             chunks={chunks}

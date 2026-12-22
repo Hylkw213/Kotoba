@@ -118,7 +118,7 @@ function performSeek(
   if (!rt.engine) return;
   markMoved(rt);
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
-  syncChapterForChunk(rt, chunk.id);
+  syncChapterForChunk(rt, chunk.id, true);
   const wasActive = isActivePlaybackState(rt.engine.getState());
   const sentence = getSentenceMap().get(sentenceId);
   let offset = 0;
@@ -219,7 +219,7 @@ export function seekByOffset(rt: PlayerRuntime, deltaS: number): void {
   if (!targetChunk) return;
   markMoved(rt);
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
-  syncChapterForChunk(rt, targetChunk.id);
+  syncChapterForChunk(rt, targetChunk.id, true);
   const wasActive = isActivePlaybackState(engine.getState());
   rt.prefetcher?.resetDeliveryAnchor(targetChunk.id);
   rt.lastPlayheadChunk = targetChunk.id;
@@ -253,6 +253,7 @@ export function chapterNav(rt: PlayerRuntime, dir: 1 | -1, opts: { keepPaused?: 
   const nextId = nextChapterIdForNav(text.chapters, playingChunkChapterId(), dir);
   if (!nextId) return;
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
+  useReaderStore.getState().setFollowingPlayback(true);
   useReaderStore.getState().setCurrentChapter(nextId);
   const firstBlock = text.blocks.find((b) => b.chapter_id === nextId);
   const firstSentence = firstBlock?.sentences[0];
@@ -264,6 +265,12 @@ export function chapterNav(rt: PlayerRuntime, dir: 1 | -1, opts: { keepPaused?: 
 export async function play(rt: PlayerRuntime): Promise<void> {
   const d = getDoc();
   if (!d) return;
+  // Playing again after browsing another chapter takes the reader back to
+  // the voice, as it did when the reader showed one chapter at a time.
+  if (rt.browsingChapter) {
+    useReaderStore.getState().setFollowingPlayback(true);
+    useReaderStore.getState().requestRecenter();
+  }
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "playFromStopped" });
   if (!d.engine_id || !d.voice_id) {
     const kokoro = useReaderStore.getState().engines.find((e) => e.id === "kokoro");
@@ -348,7 +355,7 @@ export function seekToChunkOffset(rt: PlayerRuntime, chunkId: string, offsetS: n
   if (!chunk || !rt.engine) return;
   markMoved(rt);
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
-  syncChapterForChunk(rt, chunk.id);
+  syncChapterForChunk(rt, chunk.id, true);
   const sentence = sentenceId ?? chunk.sentence_ids[0] ?? useAudioStore.getState().currentSentenceId;
   useAudioStore.getState().setPosition(chunk.id, sentence, null, offsetS);
   useAudioStore.getState().setPositionOffset(offsetS);

@@ -12,7 +12,7 @@ const state = vi.hoisted(() => ({
   currentWordIndex: null as number | null,
 }));
 const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false,
-  recenterNonce: 0,
+  recenterNonce: 0, chapterNavNonce: 0, setVisibleChapter: (_id: string) => {},
   followingPlayback: true,
   setFollowingPlayback: (on: boolean) => {
     readerState.followingPlayback = on;
@@ -79,6 +79,7 @@ describe("TextView auto-scroll-to-follow (Spotify synced-lyrics style)", () => {
     state.currentWordIndex = null;
     readerState.focusMode = false;
     readerState.recenterNonce = 0;
+    readerState.chapterNavNonce = 0;
     readerState.followingPlayback = true;
     // TextView locates its scroll container via `document.querySelector(
     // ".reader-column-wrap")` (the real one is a Reader.tsx-owned parent
@@ -168,37 +169,22 @@ describe("TextView auto-scroll-to-follow (Spotify synced-lyrics style)", () => {
     expect(readerState.followingPlayback).toBe(false);
   });
 
-  it("resets following on a fresh chapter even if the previous chapter was paused", async () => {
+  it("lands again, following, when another book opens even if the previous one was paused", async () => {
     state.currentSentenceId = "s1";
     await act(async () => {
-      root.render(<TextView text={makeText()} chapterId="c1" />);
+      root.render(<TextView text={makeText()} chapterId="c1" docId="d1" />);
     });
     act(() => {
       container.dispatchEvent(new Event("wheel", { bubbles: true }));
     });
     scrollSpy.mockClear();
 
-    // A different chapter opens (e.g. the user clicked ahead in the
-    // sidebar) -- the new chapter's initial land must not be suppressed
-    // by the old chapter's manual-scroll pause.
-    const text = makeText();
-    text.chapters.push({ id: "c2", index: 1, title: "Chapter 2", level: 1, start_page: 2, block_ids: ["b3"] });
-    text.blocks.push({
-      id: "b3",
-      chapter_id: "c2",
-      kind: "text",
-      page: 2,
-      skippable: false,
-      text: "Third sentence here.",
-      char_start: 43,
-      char_end: 64,
-      sentences: [{ id: "s3", block_id: "b3", char_start: 43, char_end: 64 }],
-    });
-    state.currentSentenceId = "s3";
+    state.currentSentenceId = "s2";
     await act(async () => {
-      root.render(<TextView text={text} chapterId="c2" />);
+      root.render(<TextView text={makeText()} chapterId="c1" docId="d2" />);
     });
 
+    expect(readerState.followingPlayback).toBe(true);
     expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ block: "center", behavior: "auto" }));
   });
 

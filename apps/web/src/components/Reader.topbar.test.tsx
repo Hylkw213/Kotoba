@@ -242,7 +242,7 @@ describe("Reader top bar and chapter list", () => {
     render();
     openChapters();
     act(() => container.querySelectorAll<HTMLElement>(".chapters-menu-item")[0].click());
-    expect(browseChapter).toHaveBeenCalledWith("c-front");
+    expect(browseChapter).toHaveBeenCalledWith("c-front", { follow: true });
     expect(container.querySelector(".chapters-menu-popover")).toBeNull();
     openChapters();
     expect(container.querySelector(".chapters-menu-popover")).not.toBeNull();

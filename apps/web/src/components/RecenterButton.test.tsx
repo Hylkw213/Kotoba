@@ -73,6 +73,7 @@ describe("RecenterButton", () => {
   });
 
   it("appears while browsing a chapter other than the one being played", async () => {
+    wrap.querySelector("[data-sentence-id]")!.remove(); // not on screen
     await render("c2");
     expect(btn()).not.toBeNull();
   });
@@ -90,7 +91,13 @@ describe("RecenterButton", () => {
     expect(btn()?.dataset.where).toBe("below");
   });
 
+  it("is hidden while following with the sentence in view, whichever chapter is reported", async () => {
+    await render("c2");
+    expect(btn()).toBeNull();
+  });
+
   it("points toward the playing chapter while browsing another one", async () => {
+    wrap.querySelector("[data-sentence-id]")!.remove(); // not on screen
     await render("c2");
     expect(btn()?.dataset.where).toBe("above");
     useAudioStore.setState({ currentSentenceId: "s2" });

@@ -29,7 +29,7 @@ function createPlayerMethods(rt: PlayerRuntime): PlayerMethods {
     toggleBookmarkHere: () => void toggleBookmarkAtCurrentSpot(rt),
     nextChapter: () => chapterNav(rt, 1),
     prevChapter: () => chapterNav(rt, -1),
-    browseChapter: (id) => browseChapter(rt, id),
+    browseChapter: (id, opts) => browseChapter(rt, id, opts),
     recenter: () => recenter(rt),
     setSpeed: (speed) => useReaderStore.getState().updateSettings({ speed }),
     setEngineVoice: (engineId, voiceId, fromChunkId) =>

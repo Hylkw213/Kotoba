@@ -46,8 +46,10 @@ export interface PlayerApi {
   nextChapter: () => void;
   prevChapter: () => void;
   /** Sidebar chapter click (`Reader.tsx`) — browses to `chapterId` without
-   * seeking; see `chapterBrowsing.ts`. */
-  browseChapter: (chapterId: string) => void;
+   * seeking; see `chapterBrowsing.ts`. `follow`: a pick in the chapter
+   * list, which also decides whether the reader follows the voice (see
+   * `chapterSync.ts`). */
+  browseChapter: (chapterId: string, opts?: { follow?: boolean }) => void;
   /** "Take me back to what's being read" (the player bar's re-centre
    * button): opens the chapter the highlighted sentence is in (ending any
    * browsing) and asks `TextView` to scroll it back to the middle. Never

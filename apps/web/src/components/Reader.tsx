@@ -320,7 +320,7 @@ function ChaptersMenu({
                 className={`chapters-menu-item${current ? " active" : ""}${skipped ? " skipped" : ""}`}
                 aria-current={current ? "true" : undefined}
                 onClick={() => {
-                  player.browseChapter(ch.id);
+                  player.browseChapter(ch.id, { follow: true });
                   setOpen(false);
                   triggerRef.current?.focus();
                 }}
@@ -610,7 +610,7 @@ export function Reader({
                 {chapterId && (
                   <TextView text={text} chapterId={chapterId} docId={docId ?? undefined} startAt={pdfView.startAt} />
                 )}
-                {textPartial && chapterId === text.chapters[text.chapters.length - 1]?.id && (
+                {textPartial && (
                   <p className="reader-more-coming" role="status">
                     The rest of this book is still being prepared
                     {extraction?.stage === "blocks" && extraction.pct != null ? ` (${Math.round(extraction.pct)}%)` : ""}. It
