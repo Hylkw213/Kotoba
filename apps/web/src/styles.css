@@ -1509,7 +1509,6 @@ body.is-resizing * {
   font-size: 13px;
 }
 
-.library-tab-select,
 .library-tab-open-settings,
 .trash-item-restore,
 .downloads-delete,
@@ -1524,7 +1523,6 @@ body.is-resizing * {
   white-space: nowrap;
 }
 
-.library-tab-select:hover,
 .library-tab-open-settings:hover,
 .trash-item-restore:hover,
 .downloads-delete:hover,
@@ -3827,6 +3825,35 @@ body.is-resizing * {
   transition: background-color 120ms ease-out;
 }
 
+/* Outside select mode the circle waits on hover/focus; clicking it starts
+   selecting with that book (#337). Touch has press and hold instead. */
+.library-item-check-start {
+  padding: 0;
+  opacity: 0;
+  transition: opacity 120ms ease-out, background-color 120ms ease-out;
+}
+
+.library-item:hover .library-item-check-start,
+.library-item:focus-within .library-item-check-start {
+  opacity: 1;
+}
+
+.library-item-check-start:hover {
+  background-color: rgba(0, 0, 0, 0.55);
+}
+
+@media (hover: none) {
+  .library-item-check-start {
+    display: none;
+  }
+}
+
+/* Press and hold selects: no text selection or callout on the way. */
+.library-item {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
 .library-item-check:checked,
 .library-item-check.is-checked {
   border-color: var(--play-bg);
@@ -3863,10 +3890,6 @@ body.is-resizing * {
 .library-item-check:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-}
-
-.library-tab-select[aria-pressed="true"] {
-  background: var(--bg-selected);
 }
 
 /* The pane's own bottom padding would leave a gap under the sticky bar (covers
@@ -3909,14 +3932,6 @@ body.is-resizing * {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.selection-extra {
-  display: contents;
-}
-
-.selection-more {
-  display: none;
 }
 
 .selection-primary,
@@ -3966,31 +3981,13 @@ body.is-resizing * {
   text-wrap: pretty;
 }
 
-/* Narrow: secondary actions collapse behind a ⋯ toggle. */
+/* Narrow: the bar runs edge to edge; its buttons wrap. */
 @media (max-width: 720px) {
   .selection-bar {
     margin-left: -16px;
     margin-right: -16px;
     padding-left: 16px;
     padding-right: 16px;
-  }
-
-  .selection-more {
-    display: inline-flex;
-    width: 36px;
-    padding: 0;
-  }
-
-  .selection-extra {
-    display: none;
-    flex-basis: 100%;
-    order: 3;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-
-  .selection-extra.open {
-    display: flex;
   }
 }
 

@@ -1,23 +1,18 @@
-import { useState } from "react";
-import { IconEllipsis } from "./icons";
-
 /** The Library's selection-mode action bar: sticks to the bottom of the
  * library pane (so it sits above the docked player), says what is selected
- * and offers the one verb, Prepare, plus a few neighbours. */
+ * and offers the one verb, Prepare, plus a few neighbours. No Done button:
+ * selecting ends when the last book is unticked or on Escape (#337). */
 export function SelectionBar({
   selected,
   skipped,
   preparable,
-  nextable,
   confirming,
   confirmCount,
   onPrepare,
-  onPrepareNext,
   onConfirm,
   onCancelConfirm,
   onAddToCollection,
   onMarkFinished,
-  onDone,
 }: {
   /** Books selected. */
   selected: number;
@@ -25,22 +20,16 @@ export function SelectionBar({
   skipped: number;
   /** Books Prepare would add to the queue. */
   preparable: number;
-  /** Books Prepare next would move to the front: everything not yet prepared,
-   * including books that are already queued. */
-  nextable: number;
   /** A large batch awaits confirmation. */
   confirming: boolean;
   /** How many books the awaited action covers. */
   confirmCount: number;
   onPrepare: () => void;
-  onPrepareNext: () => void;
   onConfirm: () => void;
   onCancelConfirm: () => void;
   onAddToCollection: () => void;
   onMarkFinished: () => void;
-  onDone: () => void;
 }) {
-  const [moreOpen, setMoreOpen] = useState(false);
   const none = selected === 0;
 
   if (confirming) {
@@ -83,28 +72,11 @@ export function SelectionBar({
         >
           {skipped > 0 && preparable > 0 ? `Prepare ${preparable}` : "Prepare"}
         </button>
-        <div className={`selection-extra${moreOpen ? " open" : ""}`}>
-          <button type="button" className="selection-secondary" disabled={nextable === 0} onClick={onPrepareNext}>
-            Prepare next
-          </button>
-          <button type="button" className="selection-secondary" disabled={none} onClick={onAddToCollection}>
-            Add to collection…
-          </button>
-          <button type="button" className="selection-secondary" disabled={none} onClick={onMarkFinished}>
-            Mark as finished
-          </button>
-        </div>
-        <button
-          type="button"
-          className="selection-secondary selection-more"
-          aria-label="More actions"
-          aria-expanded={moreOpen}
-          onClick={() => setMoreOpen((o) => !o)}
-        >
-          <IconEllipsis />
+        <button type="button" className="selection-secondary" disabled={none} onClick={onAddToCollection}>
+          Add to collection…
         </button>
-        <button type="button" className="selection-secondary selection-done" onClick={onDone}>
-          Done
+        <button type="button" className="selection-secondary" disabled={none} onClick={onMarkFinished}>
+          Mark as finished
         </button>
       </div>
     </div>

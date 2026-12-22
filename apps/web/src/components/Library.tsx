@@ -16,6 +16,7 @@ import { PrepareDialog } from "./PrepareDialog";
 import { useModelsStore } from "../store/models";
 import { sectionsFor, seriesLabel, type LibrarySort } from "../lib/libraryGrouping";
 import { useAudioStore } from "../store/audio";
+import { useLongPress } from "../lib/longPress";
 import {
   IconCheck,
   IconClose,
@@ -330,8 +331,8 @@ export function Library({
    * "author" and "series" add section headers (`lib/libraryGrouping.ts`). */
   sort?: LibrarySort;
   /** Selection mode (multi-select + bulk actions). Controlled when both
-   * props are given (the Library page's toolbar owns the "Select" button);
-   * otherwise the grid keeps the state itself. Either way the window event
+   * props are given; otherwise the grid keeps the state itself (the
+   * Library page does: a book is pressed, held or Ctrl/Shift-clicked). Either way the window event
    * `kotoba:select-books` turns it on. */
   selecting?: boolean;
   onSelectingChange?: (selecting: boolean) => void;
@@ -360,7 +361,7 @@ export function Library({
     [onSelectingChange],
   );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [confirmingLarge, setConfirmingLarge] = useState<"prepare" | "next" | null>(null);
+  const [confirmingLarge, setConfirmingLarge] = useState(false);
   const [bulkCollecting, setBulkCollecting] = useState(false);
   // The selection bar's Prepare opens the Prepare dialog for these books
   // when there is a model or voice to choose (as the card menu's does).
@@ -380,16 +381,15 @@ export function Library({
   const visibleIds = new Set(orderedReady.map((d) => d.id));
   const selectedList = orderedReady.filter((d) => selectedIds.has(d.id));
   // Fully prepared = the audio is complete. Queued books are not prepared yet,
-  // but Prepare skips them (already in line); Prepare next moves them forward.
+  // but Prepare skips them (already in line).
   const isPreparedDoc = (d: Document) => (synthesisProgress[d.id]?.fraction ?? 0) >= 1;
   const isQueuedDoc = (d: Document) => generationQueueItem(generation, d.id) != null;
   const toPrepare = selectedList.filter((d) => !isPreparedDoc(d) && !isQueuedDoc(d));
-  const toPrepareNext = selectedList.filter((d) => !isPreparedDoc(d));
 
   function exitSelection(): void {
     setSelecting(false);
     setSelectedIds(new Set());
-    setConfirmingLarge(null);
+    setConfirmingLarge(false);
     setBulkCollecting(false);
     setPreparingSelection(null);
     anchorIdRef.current = null;
@@ -412,7 +412,7 @@ export function Library({
   useEffect(() => {
     if (!selecting) {
       setSelectedIds((s) => (s.size ? new Set() : s));
-      setConfirmingLarge(null);
+      setConfirmingLarge(false);
       anchorIdRef.current = null;
     }
   }, [selecting]);
@@ -423,7 +423,7 @@ export function Library({
       if (e.key === "Escape") {
         const st = stateRef.current;
         if (st.bulkCollecting || st.preparingSelection) return; // the dialog handles its own Escape
-        if (st.confirmingLarge) setConfirmingLarge(null);
+        if (st.confirmingLarge) setConfirmingLarge(false);
         else exitSelectionRef.current();
         return;
       }
@@ -444,6 +444,13 @@ export function Library({
     if (doc.status !== "ready") return;
     const order = orderedReady;
     const anchor = anchorIdRef.current;
+    // Unticking the last book ends selecting: there is no Done button (#337).
+    const current = [...selectedIds].filter((id) => visibleIds.has(id));
+    const ranged = shift && anchor != null && order.some((d) => d.id === anchor);
+    if (!ranged && current.length === 1 && current[0] === doc.id) {
+      exitSelection();
+      return;
+    }
     setSelectedIds((prev) => {
       const next = new Set([...prev].filter((id) => visibleIds.has(id)));
       const ai = shift && anchor ? order.findIndex((d) => d.id === anchor) : -1;
@@ -458,8 +465,11 @@ export function Library({
     anchorIdRef.current = doc.id;
   }
 
-  /** Ctrl/Cmd-click (or ⋯ > Select) outside select mode: turn it on with
-   * this book selected. */
+  // Press and hold a book to start selecting with it (#337).
+  const longPress = useLongPress();
+
+  /** Ctrl/Cmd/Shift-click, a hold, the cover circle (or ⋯ > Select) outside
+   * select mode: turn it on with this book selected. */
   function startSelecting(doc: Document): void {
     setOpenMenuDocId(null);
     setSelecting(true);
@@ -471,6 +481,12 @@ export function Library({
   /** "Select all" / "Clear" for a heading: the ready books in `docs`. */
   function toggleGroup(docs: Document[]): void {
     const ids = docs.filter((d) => d.status === "ready").map((d) => d.id);
+    // "Clear" that leaves nothing ticked ends selecting, as unticking does.
+    const current = [...selectedIds].filter((id) => visibleIds.has(id));
+    if (ids.length > 0 && ids.every((id) => selectedIds.has(id)) && current.every((id) => ids.includes(id))) {
+      exitSelection();
+      return;
+    }
     setSelectedIds((prev) => {
       const next = new Set([...prev].filter((id) => visibleIds.has(id)));
       if (ids.every((id) => next.has(id))) ids.forEach((id) => next.delete(id));
@@ -496,13 +512,12 @@ export function Library({
   }
 
   const LARGE_PREPARE = 20;
-  async function runPrepare(position: number | null): Promise<void> {
-    // Prepare next sends the whole selection (grid order) to the front.
-    const ids = (position === 0 ? toPrepareNext : toPrepare).map((d) => d.id);
+  async function runPrepare(): Promise<void> {
+    const ids = toPrepare.map((d) => d.id);
     if (ids.length === 0) return;
-    setConfirmingLarge(null);
+    setConfirmingLarge(false);
     try {
-      await enqueueGenerationBatch(ids, position);
+      await enqueueGenerationBatch(ids, null);
     } catch {
       setToast({ text: "Couldn't add those books to the queue. Try again." });
       return;
@@ -519,15 +534,14 @@ export function Library({
       },
     });
   }
-  function requestPrepare(kind: "prepare" | "next"): void {
+  function requestPrepare(): void {
     // The dialog shows how many books it prepares: no separate confirm.
-    if (kind === "prepare" && hasPrepareChoice) {
+    if (hasPrepareChoice) {
       if (toPrepare.length > 0) setPreparingSelection(toPrepare);
       return;
     }
-    const count = kind === "next" ? toPrepareNext.length : toPrepare.length;
-    if (count > LARGE_PREPARE) setConfirmingLarge(kind);
-    else void runPrepare(kind === "next" ? 0 : null);
+    if (toPrepare.length > LARGE_PREPARE) setConfirmingLarge(true);
+    else void runPrepare();
   }
 
   async function markSelectedFinished(): Promise<void> {
@@ -679,13 +693,28 @@ export function Library({
           className={`library-item${doc.id === currentDocId ? " active" : ""}${selecting ? " selecting" : ""}${selecting && selectedIds.has(doc.id) ? " selected" : ""}`}
           data-doc-id={doc.id}
           tabIndex={selecting ? -1 : 0}
+          {...longPress.bind(() => {
+            if (selecting) toggleDoc(doc, false);
+            else startSelecting(doc);
+          })}
+          // Shift-click selects books, not the page's text.
+          onMouseDown={(e) => {
+            if (e.shiftKey) e.preventDefault();
+          }}
           onClick={(e) => {
+            // The click that ends a press and hold doesn't open the book.
+            if (longPress.takeFired()) return;
             if (selecting) toggleDoc(doc, e.shiftKey);
-            else if (e.ctrlKey || e.metaKey) startSelecting(doc);
+            else if (e.ctrlKey || e.metaKey || e.shiftKey) startSelecting(doc);
             else onSelect(doc.id);
           }}
           // Right-click (or the Menu key) opens the same menu as the ⋯ button.
           onContextMenu={(e) => {
+            // A long touch raises contextmenu too: it already started selecting.
+            if (longPress.fired()) {
+              e.preventDefault();
+              return;
+            }
             if (selecting) return;
             e.preventDefault();
             setOpenMenuDocId(doc.id);
@@ -714,6 +743,18 @@ export function Library({
               <span className="cover-status queued">Up next · #{queueItem.position + 1}</span>
             )}
             <NowPlayingBadge docId={doc.id} />
+            {!selecting && doc.status === "ready" && (
+              // Shown on hover/focus: one click starts selecting with this book.
+              <button
+                type="button"
+                className="library-item-check library-item-check-start"
+                aria-label={`Select ${doc.title}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  startSelecting(doc);
+                }}
+              />
+            )}
             {selecting && (
               <input
                 type="checkbox"
@@ -965,16 +1006,13 @@ export function Library({
           selected={selectedList.length}
           skipped={selectedList.length - toPrepare.length}
           preparable={toPrepare.length}
-          nextable={toPrepareNext.length}
-          confirmCount={confirmingLarge === "next" ? toPrepareNext.length : toPrepare.length}
-          confirming={confirmingLarge != null}
-          onPrepare={() => requestPrepare("prepare")}
-          onPrepareNext={() => requestPrepare("next")}
-          onConfirm={() => void runPrepare(confirmingLarge === "next" ? 0 : null)}
-          onCancelConfirm={() => setConfirmingLarge(null)}
+          confirmCount={toPrepare.length}
+          confirming={confirmingLarge}
+          onPrepare={requestPrepare}
+          onConfirm={() => void runPrepare()}
+          onCancelConfirm={() => setConfirmingLarge(false)}
           onAddToCollection={() => setBulkCollecting(true)}
           onMarkFinished={() => void markSelectedFinished()}
-          onDone={exitSelection}
         />
       )}
       {bulkCollecting && (
