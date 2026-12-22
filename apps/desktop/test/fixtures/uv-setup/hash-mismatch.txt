@@ -1,0 +1,9 @@
+Resolved 112 packages in 39ms
+error: Failed to download `numpy==2.3.4`
+  Caused by: Hash mismatch for `numpy==2.3.4`
+
+Expected:
+  sha256:1f1b9e...
+
+Computed:
+  sha256:9d2a40...

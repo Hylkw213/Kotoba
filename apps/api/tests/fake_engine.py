@@ -79,6 +79,7 @@ class FakeEngine:
         slow_synthesize: bool = False,
         vram_used_mb: float = 0.0,
         device: str = "cuda",
+        ram_private_mb: float | None = None,
     ) -> None:
         self.device = device
         self.engine_id = engine_id
@@ -108,6 +109,9 @@ class FakeEngine:
         # per-engine numbers and the "refine expected VRAM from what was
         # actually observed after load" behavior without a real engine.
         self.vram_used_mb = vram_used_mb
+        # `/health`'s `ram_private_mb` while loaded (None: an engine that
+        # doesn't say, like one older than #247).
+        self.ram_private_mb = ram_private_mb
 
         self.loaded = False
         self.warm = False
@@ -129,6 +133,7 @@ class FakeEngine:
             "engine_id": self.engine_id, "status": self.status, "loaded": self.loaded,
             "warm": self.warm, "device": self.device,
             "vram_used_mb": self.vram_used_mb if self.loaded else 0.0,
+            **({"ram_private_mb": self.ram_private_mb if self.loaded else None} if self.ram_private_mb is not None else {}),
             "progress": None, "error": None,
         }
 

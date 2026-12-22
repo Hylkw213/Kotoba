@@ -1,4 +1,6 @@
 "use strict";
+// A disk with room for any runtime, so these tests don't depend on the machine's free space (#253).
+const plentyOfSpace = () => ({ bavail: 1e6, bsize: 1e6 });
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -47,13 +49,13 @@ test("runtime: key depends on flavor and lock file contents", () => {
 
 test("runtime: rejects an unknown flavor", () => {
   const { lockDir, baseDir } = setup();
-  assert.throws(() => createRuntime({ baseDir, flavor: "rocm-no-access", lockDir, uv: "uv", run: recordingRun() }));
+  assert.throws(() => createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "rocm-no-access", lockDir, uv: "uv", run: recordingRun() }));
 });
 
 test("runtime: install runs venv, sync with the flavor's torch backend, nodeps, smoke import, then marks ready", async () => {
   const { lockDir, baseDir } = setup();
   const run = recordingRun();
-  const rt = createRuntime({ baseDir, flavor: "rocm", lockDir, uv: "/res/bin/uv", run });
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "rocm", lockDir, uv: "/res/bin/uv", run });
   assert.equal(rt.isReady(), false);
   await rt.install();
   assert.equal(rt.isReady(), true);
@@ -78,7 +80,7 @@ test("runtime: install runs venv, sync with the flavor's torch backend, nodeps, 
 test("runtime: cpu flavor uses the cpu torch backend and lock file", async () => {
   const { lockDir, baseDir } = setup();
   const run = recordingRun();
-  await createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run }).install();
+  await createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run }).install();
   const sync = run.calls[1];
   assert.equal(sync.args[sync.args.indexOf("--torch-backend") + 1], "cpu");
   assert.equal(sync.args.at(-1), path.join(lockDir, "requirements-cpu.txt"));
@@ -87,18 +89,18 @@ test("runtime: cpu flavor uses the cpu torch backend and lock file", async () =>
 test("runtime: the cpu flavor has no PyTorch and no kokoro package, the gpu flavors check for both", async () => {
   const { lockDir, baseDir } = setup();
   const cpu = recordingRun();
-  await createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: cpu }).install();
+  await createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run: cpu }).install();
   assert.deepEqual(cpu.calls.map((c) => c.args[0]), ["venv", "pip", "-c"], "no --no-deps step");
   assert.doesNotMatch(cpu.calls.at(-1).args[1], /torch|kokoro/);
   const rocm = recordingRun();
-  await createRuntime({ baseDir, flavor: "rocm", lockDir, uv: "uv", run: rocm }).install();
+  await createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "rocm", lockDir, uv: "uv", run: rocm }).install();
   assert.match(rocm.calls.at(-1).args[1], /torch.*kokoro/);
 });
 
 test("model packages: installed next to the venv with the locked hashes, then kept by gc until their lock changes", async () => {
   const { lockDir, baseDir } = setup();
   const run = recordingRun();
-  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run });
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run });
   await rt.install();
   const opts = { baseDir, lockDir, uv: "uv", run, python: rt.python, log: () => {} };
   const pk = createModelPackages(opts);
@@ -122,10 +124,10 @@ test("model packages: installed next to the venv with the locked hashes, then ke
 
   // Another base (an app update) keeps them; another lock of theirs doesn't.
   fs.writeFileSync(path.join(lockDir, "requirements-cpu.txt"), "onnxruntime==2.0\n");
-  createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run }).gc();
+  createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run }).gc();
   assert.equal(pk.isReady(), true);
   fs.writeFileSync(path.join(lockDir, "requirements-cpu-models.txt"), "torch==3\n");
-  createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run }).gc();
+  createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run }).gc();
   assert.equal(fs.existsSync(pk.dir), false);
 });
 
@@ -140,14 +142,14 @@ test("model packages: a failed install isn't ready, and keeps what was downloade
 test("model packages: gc on a gpu flavor removes the cpu's", () => {
   const { lockDir, baseDir } = setup();
   fs.mkdirSync(path.join(baseDir, "models-cpu-0123456789ab"), { recursive: true });
-  createRuntime({ baseDir, flavor: "rocm", lockDir, uv: "uv", run: recordingRun() }).gc();
+  createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "rocm", lockDir, uv: "uv", run: recordingRun() }).gc();
   assert.deepEqual(fs.readdirSync(baseDir), []);
 });
 
 test("runtime: a failed step throws with its output and leaves the venv not ready", async () => {
   const { lockDir, baseDir } = setup();
   const run = recordingRun(({ args }) => args[1] === "sync");
-  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run });
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run });
   await assert.rejects(rt.install(), /Installing Python packages failed \(exit 2\):\nboom/);
   assert.equal(rt.isReady(), false);
 });
@@ -155,14 +157,14 @@ test("runtime: a failed step throws with its output and leaves the venv not read
 test("runtime: a failed smoke import throws and leaves the venv not ready", async () => {
   const { lockDir, baseDir } = setup();
   const run = recordingRun(({ args }) => args[0] === "-c");
-  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run });
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run });
   await assert.rejects(rt.install(), /doesn't work/);
   assert.equal(rt.isReady(), false);
 });
 
 test("runtime: install wipes a venv dir that has no python yet (interrupted before uv venv finished)", async () => {
   const { lockDir, baseDir } = setup();
-  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });
   fs.mkdirSync(rt.venvDir, { recursive: true });
   fs.writeFileSync(path.join(rt.venvDir, "leftover"), "x");
   await rt.install();
@@ -171,17 +173,17 @@ test("runtime: install wipes a venv dir that has no python yet (interrupted befo
 
 test("runtime: changed lock files mean a new venv dir, so the old one isn't ready", async () => {
   const a = setup();
-  const rt1 = createRuntime({ baseDir: a.baseDir, flavor: "cpu", lockDir: a.lockDir, uv: "uv", run: recordingRun() });
+  const rt1 = createRuntime({ statfs: plentyOfSpace, baseDir: a.baseDir, flavor: "cpu", lockDir: a.lockDir, uv: "uv", run: recordingRun() });
   await rt1.install();
   fs.writeFileSync(path.join(a.lockDir, "requirements-cpu.txt"), "torch==2.9.2+cpu\n");
-  const rt2 = createRuntime({ baseDir: a.baseDir, flavor: "cpu", lockDir: a.lockDir, uv: "uv", run: recordingRun() });
+  const rt2 = createRuntime({ statfs: plentyOfSpace, baseDir: a.baseDir, flavor: "cpu", lockDir: a.lockDir, uv: "uv", run: recordingRun() });
   assert.notEqual(rt2.venvDir, rt1.venvDir);
   assert.equal(rt2.isReady(), false);
 });
 
 test("runtime: gc removes other venvs and uv's cache, keeps the current venv and python", async () => {
   const { lockDir, baseDir } = setup();
-  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });
   await rt.install();
   for (const d of ["venv-rocm-0123456789ab", "cache", "python"]) fs.mkdirSync(path.join(baseDir, d), { recursive: true });
   assert.deepEqual(rt.gc(), []);
@@ -190,11 +192,11 @@ test("runtime: gc removes other venvs and uv's cache, keeps the current venv and
 
 test("runtime: gc keeps the last other flavor's ready runtime, so switching back downloads nothing (#201)", async () => {
   const { lockDir, baseDir } = setup();
-  const cpu = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });
+  const cpu = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });
   await cpu.install();
   const models = createModelPackages({ baseDir, lockDir, uv: "uv", run: recordingRun(), python: cpu.python, log: () => {} });
   fs.mkdirSync(models.dir, { recursive: true });
-  const rocm = createRuntime({ baseDir, flavor: "rocm", lockDir, uv: "uv", run: recordingRun() });
+  const rocm = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "rocm", lockDir, uv: "uv", run: recordingRun() });
   await rocm.install();
   // An unfinished or out-of-date runtime of another flavor still goes.
   fs.mkdirSync(path.join(baseDir, "venv-cuda-0123456789ab"), { recursive: true });
@@ -220,7 +222,7 @@ test("runtime: gc keeps the last other flavor's ready runtime, so switching back
 
 test("runtime: gc never throws when a removal fails (Windows EPERM on a locked file)", async () => {
   const { lockDir, baseDir } = setup();
-  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });
   await rt.install();
   for (const d of ["venv-rocm-0123456789ab", "cache"]) fs.mkdirSync(path.join(baseDir, d), { recursive: true });
   const rm = (p, opts) => {
@@ -235,7 +237,7 @@ test("runtime: gc never throws when a removal fails (Windows EPERM on a locked f
 test("runtime: an interrupted install's venv is reused (synced in place), not wiped", async () => {
   const { lockDir, baseDir } = setup();
   const run = recordingRun();
-  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run });
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run });
   // What a run closed during `uv pip sync` leaves: a venv with python and
   // some packages, no ready marker.
   fs.mkdirSync(path.dirname(rt.python), { recursive: true });
@@ -253,7 +255,7 @@ test("runtime: a reused venv that fails the smoke import is rebuilt from scratch
   const { lockDir, baseDir } = setup();
   let smokes = 0;
   const run = recordingRun(({ args }) => args[0] === "-c" && ++smokes === 1);
-  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run });
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run });
   fs.mkdirSync(path.dirname(rt.python), { recursive: true });
   fs.writeFileSync(rt.python, "");
   fs.writeFileSync(path.join(rt.venvDir, "broken"), "x");
@@ -266,7 +268,7 @@ test("runtime: a reused venv that fails the smoke import is rebuilt from scratch
 test("runtime: a fresh venv that fails the smoke import isn't retried", async () => {
   const { lockDir, baseDir } = setup();
   const run = recordingRun(({ args }) => args[0] === "-c");
-  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run });
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run });
   await assert.rejects(rt.install(), /doesn't work/);
   assert.equal(run.calls.filter((c) => c.args[0] === "-c").length, 1);
 });
@@ -317,7 +319,7 @@ test("runtime: big wheels are downloaded first and given to uv as hashed local f
   const { lockDir, baseDir } = setup({ cpu: LOCK });
   const run = recordingRun();
   const fetchImpl = fakeIndex();
-  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run, fetchImpl, log: () => {} });
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run, fetchImpl, log: () => {} });
   const seen = [];
   await rt.install({ onProgress: (p) => seen.push(p) });
   assert.equal(rt.isReady(), true);
@@ -346,7 +348,7 @@ test("runtime: big wheels are downloaded first and given to uv as hashed local f
 test("runtime: a big wheel the app was closed halfway through resumes from its .part", async () => {
   const { lockDir, baseDir } = setup({ cpu: LOCK });
   const fetchImpl = fakeIndex();
-  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun(), fetchImpl, log: () => {} });
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun(), fetchImpl, log: () => {} });
   fs.mkdirSync(path.join(baseDir, "downloads"), { recursive: true });
   fs.writeFileSync(path.join(baseDir, "downloads", `${WHEEL_NAME}.part`), WHEEL.subarray(0, 700));
   const seen = [];
@@ -362,7 +364,7 @@ test("runtime: when the index can't be reached, uv gets the plain lock file", as
   const { lockDir, baseDir } = setup({ cpu: LOCK });
   const run = recordingRun();
   const logs = [];
-  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run, fetchImpl: fakeIndex({ failIndex: true }), log: (m) => logs.push(m) });
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run, fetchImpl: fakeIndex({ failIndex: true }), log: (m) => logs.push(m) });
   await rt.install();
   const sync = run.calls.find((c) => c.args[1] === "sync");
   assert.equal(sync.args.at(-1), path.join(lockDir, "requirements-cpu.txt"));
@@ -388,7 +390,7 @@ test("runtime: aborting stops a big download and keeps the .part", async () => {
     }
     return res;
   };
-  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun(), fetchImpl, log: () => {} });
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun(), fetchImpl, log: () => {} });
   await assert.rejects(rt.install({ signal: ac.signal }));
   assert.equal(rt.isReady(), false);
   assert.equal(fs.statSync(path.join(baseDir, "downloads", `${WHEEL_NAME}.part`)).size, 500);
