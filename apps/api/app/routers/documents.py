@@ -30,7 +30,7 @@ from app.models import (
     PositionUpdate,
     SentencePositions,
 )
-from app.services import audio_store, book_details, chunk_store, doc_language, generation, mixed_voices, reading_progress, trash
+from app.services import audio_store, book_details, chunk_store, doc_language, export, generation, mixed_voices, reading_progress, trash
 from app.services.background import track_acquire, track_background
 from app.services.documents import (
     DOC_COLS,
@@ -378,23 +378,34 @@ async def delete_document(doc_id: str, request: Request) -> Response:
     # Stop the document's synthesis work immediately so in-flight jobs will
     # discard their results instead of recreating the directory
     request.app.state.scheduler.stop_document(doc_id)
+    await export.cancel_document_exports(db, doc_id)  # #265
     if row["ephemeral"]:
         if await trash.purge_document(db, row):
+            await _publish_doc_removed(request, "doc.deleted", doc_id)
             return Response(status_code=204)
         # "Keep this book" got in first: it goes to the trash like any other.
     async with db.transaction() as tx:
         if row["library_book_id"]:
             # Remember the user threw this book out so a sync doesn't
-            # re-import it while it's in the trash -- and, unlike the trashed
-            # document row itself, this is never cleaned up by the purge (see
-            # schema.sql's comment on library_ignored), so it stays ignored
-            # even after the source file is gone for good.
+            # re-import it while it's in the trash. A sync still imports
+            # another book saved under the name, and the purge drops the
+            # entry once the file is dealt with (see schema.sql's comment on
+            # library_ignored).
             await tx.execute(
                 "INSERT OR REPLACE INTO library_ignored (library_book_id, ignored_at) VALUES (?, ?)",
                 (row["library_book_id"], now_iso()),
             )
         await tx.execute("UPDATE documents SET deleted_at = ? WHERE id = ?", (now_iso(), doc_id))
+    await _publish_doc_removed(request, "doc.deleted", doc_id)
     return Response(status_code=204)
+
+
+async def _publish_doc_removed(request: Request, event: str, doc_id: str) -> None:
+    """`doc.deleted` / `doc.restored` on the global topic, so every other
+    client (the desktop window when the phone trashed a book, a second
+    window) drops or re-adds the card -- and stops the book if it is the
+    one playing -- without a reload (#264)."""
+    await request.app.state.bus.publish(GLOBAL_TOPIC, event, {"doc_id": doc_id})
 
 
 @router.post("/{doc_id}/restore", response_model=Document)
@@ -415,7 +426,9 @@ async def restore_document(doc_id: str, request: Request) -> Document:
     # job for it would be discarded.
     request.app.state.scheduler.resume_document(doc_id)
     mixed_voices.start_making(request.app, doc_id)
-    return row_to_document(await fetch_doc_row(db, doc_id), await starts_at_body(db))
+    doc = row_to_document(await fetch_doc_row(db, doc_id), await starts_at_body(db))
+    await _publish_doc_removed(request, "doc.restored", doc_id)
+    return doc
 
 
 @router.get("/{doc_id}/text")

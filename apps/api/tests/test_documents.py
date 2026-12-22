@@ -164,6 +164,56 @@ async def test_delete_is_soft_and_restorable(client):
     assert all(d["id"] != doc_id for d in r.json())
 
 
+def _drain(sub) -> list[tuple[str, dict]]:
+    events = []
+    while not sub.queue.empty():
+        events.append(sub.queue.get_nowait())
+    return events
+
+
+async def test_delete_and_restore_publish_on_the_global_topic(client):
+    """A delete or restore from any client (the phone, through the desktop
+    proxy) reaches every other one, so the desktop drops or re-adds the
+    card and stops the book if it is playing it (#264)."""
+    from app.services.events import GLOBAL_TOPIC
+
+    db = client.app.state.db
+    await write(
+        db,
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES ('doc-gone', 't', 't.pdf', 'ready', '2024-01-01T00:00:00Z')",
+    )
+    sub = await client.app.state.bus.subscribe(GLOBAL_TOPIC)
+
+    assert (await client.delete("/api/docs/doc-gone")).status_code == 204
+    assert ("doc.deleted", {"doc_id": "doc-gone"}) in _drain(sub)
+
+    assert (await client.post("/api/docs/doc-gone/restore")).status_code == 200
+    assert ("doc.restored", {"doc_id": "doc-gone"}) in _drain(sub)
+
+    # A failed restore (not in the trash) tells nobody anything.
+    assert (await client.post("/api/docs/doc-gone/restore")).status_code == 400
+    assert not [e for e in _drain(sub) if e[0].startswith("doc.")]
+
+
+async def test_deleting_a_listen_only_book_publishes_doc_deleted(client):
+    """An ephemeral book is purged at once instead of trashed: it is gone
+    from the other clients' libraries just the same."""
+    from app.services.events import GLOBAL_TOPIC
+
+    db = client.app.state.db
+    await write(
+        db,
+        "INSERT INTO documents (id, title, filename, status, created_at, ephemeral) "
+        "VALUES ('doc-eph', 't', 't.pdf', 'ready', '2024-01-01T00:00:00Z', 1)",
+    )
+    sub = await client.app.state.bus.subscribe(GLOBAL_TOPIC)
+
+    assert (await client.delete("/api/docs/doc-eph")).status_code == 204
+    assert ("doc.deleted", {"doc_id": "doc-eph"}) in _drain(sub)
+    assert (await client.get("/api/docs/trash")).json() == []
+
+
 async def test_restore_404s_for_unknown_doc_and_400s_for_non_deleted(client):
     r = await client.post("/api/docs/doc-does-not-exist/restore")
     assert r.status_code == 404

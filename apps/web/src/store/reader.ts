@@ -78,6 +78,27 @@ export function chapterIdForSentence(text: DocumentText, sentenceId: string | nu
  * document that no longer exists. */
 const discardedIds = new Set<string>();
 
+/** Books THIS client is deleting: their `doc.deleted` echo (which can come
+ * before the DELETE's own answer) is not "moved on another device". */
+const ownDeletes = new Set<string>();
+const OWN_DELETE_MEMORY_MS = 30_000;
+
+/** Whether `doc.deleted` for `id` is the echo of this client's own delete. */
+export function isOwnDelete(id: string): boolean {
+  return ownDeletes.has(id) || discardedIds.has(id);
+}
+
+/** What the window says when the open or playing book was trashed elsewhere. */
+export function goneElsewhereMessage(title: string | null | undefined): string {
+  return title
+    ? `“${title}” was moved to the Trash on another device.`
+    : "This book was moved to the Trash on another device.";
+}
+
+/** The open-error text for a book the api no longer has (404). */
+export const BOOK_GONE_MESSAGE =
+  "This book isn't in the library any more. It may have been moved to the Trash on another device.";
+
 /** The last position THIS client wrote. The api broadcasts `doc.position`
  * for every save including ours, so an event equal to this is our own echo
  * and must never move the playhead. */
@@ -256,6 +277,19 @@ export interface ReaderState {
    * engine from that (skipping this client's own echoes, see
    * `isOwnPositionWrite`). */
   onDocPosition: (evt: DocPositionEvent) => void;
+  /** `doc.deleted` -- a book went to the Trash, here or on another client
+   * (the phone). Drops its card and, if it is the open document, closes it
+   * and, unless this client deleted it, sets `notice`. Returns whether it
+   * was the open document. Safe to call twice (own delete + its echo). The
+   * player side (stopping playback) is `useDocRemovedSync`. */
+  onDocDeleted: (docId: string) => boolean;
+  /** `doc.restored` -- a book came back from the Trash: refetch the
+   * library (the card comes back) and the Trash list. */
+  onDocRestored: (docId: string) => Promise<void>;
+  /** A one-off message for the window's toast (e.g. "moved to the Trash on
+   * another device"); `null` once shown. */
+  notice: string | null;
+  setNotice: (notice: string | null) => void;
   /** The latest `doc.position` event (identity changes per event). */
   lastDocPositionEvent: DocPositionEvent | null;
   loadEngines: () => Promise<void>;
@@ -317,6 +351,8 @@ const OPEN_TIMEOUT_MS = 30_000;
 let openStartedAt = 0;
 
 function openErrorMessage(err: unknown): string {
+  // Not the api's raw "document 'doc-…' not found".
+  if (err instanceof api.ApiError && err.status === 404) return BOOK_GONE_MESSAGE;
   if (err instanceof Error && err.message) return err.message;
   return "Something went wrong while loading it.";
 }
@@ -453,7 +489,14 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   },
 
   removeDocument: async (id: string) => {
-    await api.deleteDocument(id);
+    ownDeletes.add(id);
+    setTimeout(() => ownDeletes.delete(id), OWN_DELETE_MEMORY_MS);
+    try {
+      await api.deleteDocument(id);
+    } catch (err) {
+      ownDeletes.delete(id);
+      throw err;
+    }
     set((s) => {
       const synthesisProgress = { ...s.synthesisProgress };
       delete synthesisProgress[id];
@@ -732,6 +775,42 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   },
 
   lastDocPositionEvent: null,
+
+  notice: null,
+  setNotice: (notice) => set({ notice }),
+
+  onDocDeleted: (docId: string) => {
+    const s = get();
+    const wasOpen = s.currentDocId === docId;
+    const known = s.documents.find((d) => d.id === docId) ?? (wasOpen ? s.currentDoc : null);
+    const synthesisProgress = { ...s.synthesisProgress };
+    delete synthesisProgress[docId];
+    set({
+      documents: s.documents.filter((d) => d.id !== docId),
+      synthesisProgress,
+      ...(wasOpen
+        ? {
+            currentDocId: null,
+            currentDoc: null,
+            openError: null,
+            docLoading: false,
+            text: null,
+            chunks: [],
+            readiness: {},
+            currentChapterId: null,
+            extraction: null,
+          }
+        : {}),
+      ...(wasOpen && !isOwnDelete(docId) ? { notice: goneElsewhereMessage(known?.title) } : {}),
+    });
+    // The Trash tab, if it is showing, gains the book.
+    void get().loadTrash();
+    return wasOpen;
+  },
+
+  onDocRestored: async (_docId: string) => {
+    await Promise.all([get().loadLibrary(), get().loadTrash()]);
+  },
 
   onDocPosition: (evt: DocPositionEvent) => {
     set((s) => ({

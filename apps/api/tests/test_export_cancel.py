@@ -225,3 +225,102 @@ async def test_resubmitting_after_cancel_resumes_from_cache(data_dir, tmp_path, 
     statuses = {i["job_id"]: i["status"] for i in r.json()}
     assert statuses[job_id] == "cancelled"
     assert statuses[job_id2] == "done"
+
+
+async def test_trashing_a_book_cancels_its_running_export(data_dir, tmp_path, client):
+    """#265: moving a book to the Trash stops its export, so no engine keeps
+    preparing the whole book for a book in the Trash."""
+    doc_id = "doc-export-trash-1"
+    await _wire_fake_engine(client, doc_id, slow_synthesize=True)
+    db = client.app.state.db
+
+    r = await client.post(f"/api/docs/{doc_id}/exports", json={"format": "m4b"})
+    assert r.status_code == 202, r.text
+    job_id = r.json()["job_id"]
+    await _poll_job_row(db, job_id, _partial_progress)
+
+    r = await client.delete(f"/api/docs/{doc_id}")
+    assert r.status_code in (200, 204), r.text
+
+    row = await _poll_job_row(db, job_id, lambda r: r["status"] in ("cancelled", "done", "failed"))
+    assert row["status"] == "cancelled", row
+    assert row["finished_at"] is not None
+
+
+async def test_trashing_a_book_stops_its_interrupted_export_from_resuming(data_dir, tmp_path, client):
+    """#265: an export a shutdown left `pending` is marked cancelled when its
+    book is trashed, so the next start doesn't resume it. Finished exports
+    of the book are left alone."""
+    from app.services import export
+
+    doc_id = "doc-export-trash-2"
+    await _wire_fake_engine(client, doc_id)
+    db = client.app.state.db
+    params = json.dumps({"format": "mp3", "engine_id": "kokoro", "voice_id": "v1"})
+    await write(
+        db,
+        "INSERT INTO jobs (id, doc_id, kind, status, progress, params_json, created_at) "
+        "VALUES ('job-pending', ?, 'export', 'pending', 0, ?, 'now'), "
+        "('job-done', ?, 'export', 'done', 1, ?, 'now')",
+        (doc_id, params, doc_id, params),
+    )
+
+    r = await client.delete(f"/api/docs/{doc_id}")
+    assert r.status_code in (200, 204), r.text
+
+    cur = await db.execute("SELECT id, status, finished_at FROM jobs WHERE doc_id = ? ORDER BY id", (doc_id,))
+    rows = {row["id"]: dict(row) for row in await cur.fetchall()}
+    assert rows["job-pending"]["status"] == "cancelled"
+    assert rows["job-pending"]["finished_at"] is not None
+    assert rows["job-done"]["status"] == "done"
+
+    app = client.app
+    n = await export.resume_interrupted_exports(
+        db=db, bus=app.state.bus, engines=app.state.engines, background_tasks=set()
+    )
+    assert n == 0
+
+
+# -- moving the book to the Trash (#265) -------------------------------------
+
+
+async def test_trashing_the_book_cancels_its_running_export(data_dir, tmp_path, client):
+    doc_id = "doc-export-trash-1"
+    kokoro = await _wire_fake_engine(client, doc_id, slow_synthesize=True)
+    db = client.app.state.db
+    r = await client.post(f"/api/docs/{doc_id}/exports", json={"format": "m4b"})
+    job_id = r.json()["job_id"]
+    await _poll_job_row(db, job_id, _partial_progress)
+
+    assert (await client.delete(f"/api/docs/{doc_id}")).status_code == 204
+    row = await _poll_job_row(db, job_id, lambda r: r["status"] in ("cancelled", "done", "failed"))
+    assert row["status"] == "cancelled", row
+    # No engine keeps making the book's audio: at most the part in flight.
+    calls = len(kokoro.synth_calls)
+    await asyncio.sleep(0.6)
+    assert len(kokoro.synth_calls) <= calls + 1
+    assert len(kokoro.synth_calls) < len(INCLUDED_CHUNKS)
+
+
+async def test_trashing_the_book_cancels_an_interrupted_export_for_good(data_dir, tmp_path, client):
+    from app.services import export
+
+    doc_id = "doc-export-trash-2"
+    await _wire_fake_engine(client, doc_id)
+    db = client.app.state.db
+    params = json.dumps({"format": "m4b", "engine_id": "kokoro", "voice_id": "v1", "speed": 1.0})
+    for job_id, status in (("job-left", "pending"), ("job-done", "done")):
+        await write(
+            db,
+            "INSERT INTO jobs (id, doc_id, kind, status, progress, params_json, created_at) "
+            "VALUES (?, ?, 'export', ?, 0, ?, 'now')", (job_id, doc_id, status, params),
+        )
+
+    assert (await client.delete(f"/api/docs/{doc_id}")).status_code == 204
+    statuses = {r["id"]: r["status"] for r in await (await db.execute("SELECT id, status FROM jobs")).fetchall()}
+    assert statuses["job-left"] == "cancelled" and statuses["job-done"] == "done"
+    app = client.app
+    resumed = await export.resume_interrupted_exports(
+        db=db, bus=app.state.bus, engines=app.state.engines, background_tasks=set()
+    )
+    assert resumed == 0
