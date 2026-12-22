@@ -1,0 +1,56 @@
+# Worktree hub
+
+`just hub` puts every Kotoba worktree's version of the app in the browser,
+so you can click through what an agent changed without opening a desktop
+window per worktree (issue #300).
+
+- **http://localhost:7000** lists the worktrees: branch, PR or issue,
+  commits ahead of / behind main, uncommitted files, and the Claude Code
+  session last working in it. **Start & open** starts one and opens it in
+  a new tab. The right-hand side shows what it changed compared with main
+  (click a file for its diff), its logs, and its data.
+- **http://\<name\>.localhost:7000** is that worktree's app. Browsers send
+  `*.localhost` to your own machine, so nothing needs setting up. The tab
+  shows the worktree's name and its own coloured icon, and the pill in
+  the bottom-left corner switches to another worktree.
+
+Ctrl-C stops the hub and everything it started.
+
+## What runs
+
+For each started worktree:
+
+- its **api**, `uvicorn --reload` on its own `apps/api` and `textpipe`
+  source, using the desktop app's Python runtime in
+  `~/.local/share/kotoba/runtime/` (open the desktop app once to get it, or
+  set `KOTOBA_HUB_PYTHON`);
+- its **Vite** dev server, with HMR, from its own `apps/web` (the first
+  start runs `npm ci` there if needed). The hub wraps the worktree's
+  `vite.config.ts` with its own port and HMR address.
+
+The hub proxies `<name>.localhost:7000` to them: `/api/*` to the api, the
+rest (and the HMR websocket) to Vite. One **Kokoro engine**, run from the
+main checkout's `engines/`, serves every worktree.
+
+Each worktree's data (library, settings) is its own, in
+`~/.local/state/kotoba-hub/<name>/data/`, and starts empty. The Data tab
+can copy in your real library (`~/.local/share/kotoba/data`, a cheap
+reflink copy on btrfs) or another worktree's. Logs and the generated Vite
+config live next to it.
+
+Ports: the hub 7000, the engine 7099, then two per worktree from 7100 (kept
+the same between runs, in `slots.json`). `KOTOBA_HUB_PORT`,
+`KOTOBA_HUB_PORT_BASE` and `KOTOBA_HUB_ENGINE_PORT` change them.
+
+## What it doesn't do
+
+- The phone app.
+- What only the Electron shell offers (`window.kotobaDesktop`): folder
+  picker, phone pairing, updates, the overlay, first-run setup. The web app
+  falls back as in any browser; for those, use the real app.
+- An engine change in a worktree: the shared engine runs main's code.
+  Use `just dev-app` in that worktree.
+- A worktree whose api needs Python packages the runtime doesn't have yet
+  (a new dependency) won't start: see its api log.
+
+Helpers are tested with `node --test scripts/hub/`.

@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kotoba worktree hub</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{--bg:#121316;--panel:#1b1d21;--line:#2c2f36;--text:#e6e6e6;--dim:#9a9ca3;--accent:#57c48d;--warn:#e0b44f;--bad:#e46a6a;--link:#86b6ff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,sans-serif}
+  header{display:flex;align-items:center;gap:16px;padding:14px 22px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
+  header h1{font-size:16px;margin:0;font-weight:650}
+  header .engine{color:var(--dim);font-size:13px}
+  header .grow{flex:1}
+  a{color:var(--link);text-decoration:none} a:hover{text-decoration:underline}
+  button{font:inherit;font-size:13px;padding:4px 11px;border-radius:6px;border:1px solid #3d414a;background:#262930;color:var(--text);cursor:pointer}
+  button:hover{border-color:#5b606b} button:disabled{opacity:.45;cursor:default}
+  button.go{background:#1f4d36;border-color:#2e6b4c} button.go:hover{border-color:var(--accent)}
+  main{display:grid;grid-template-columns:minmax(420px,1fr) minmax(420px,1.25fr);gap:0;height:calc(100vh - 53px)}
+  #list{overflow:auto;border-right:1px solid var(--line)}
+  #detail{overflow:auto;padding:18px 22px}
+  .wt{display:grid;grid-template-columns:12px 1fr auto;gap:4px 12px;padding:12px 22px;border-bottom:1px solid var(--line);cursor:pointer}
+  .wt:hover{background:#17191d} .wt.sel{background:#1c2420}
+  .st{width:10px;height:10px;border-radius:50%;margin-top:5px;background:#4a4d55}
+  .st.running{background:var(--accent)} .st.starting,.st.stopping{background:var(--warn);animation:p 1s infinite alternate} .st.failed{background:var(--bad)}
+  @keyframes p{to{opacity:.35}}
+  .nm{font-weight:650} .br{color:var(--dim);font-size:13px;margin-left:6px}
+  .meta{grid-column:2/4;color:var(--dim);font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 12px}
+  .meta .agent{color:#c9b6ff} .meta .live{color:var(--accent)}
+  .acts{display:flex;gap:6px;align-items:start}
+  .err{grid-column:2/4;color:var(--bad);font-size:12.5px}
+  .tag{font-size:11.5px;padding:0 6px;border-radius:4px;background:#2a2d34;color:var(--dim)}
+  .tag.dirty{background:#3d3420;color:var(--warn)}
+  .tag.open{background:#1f3b2c;color:var(--accent)} .tag.merged{background:#2f2645;color:#c9b6ff} .tag.closed{background:#3b2222;color:var(--bad)}
+  h2{font-size:17px;margin:0 0 4px} h3{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--dim);margin:22px 0 8px}
+  .sub{color:var(--dim);font-size:13px}
+  .tabs{display:flex;gap:4px;margin:16px 0 4px;border-bottom:1px solid var(--line)}
+  .tabs button{border:none;background:none;border-bottom:2px solid transparent;border-radius:0;padding:6px 10px;color:var(--dim)}
+  .tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  td{padding:3px 6px;border-bottom:1px solid #22252b;vertical-align:top}
+  td.n{text-align:right;font-variant-numeric:tabular-nums;width:1%;white-space:nowrap}
+  .add{color:var(--accent)} .del{color:var(--bad)}
+  tr.f{cursor:pointer} tr.f:hover td{background:#1d2026}
+  pre{background:#0d0e10;border:1px solid var(--line);border-radius:6px;padding:10px;overflow:auto;font:12px/1.45 ui-monospace,monospace;max-height:60vh;margin:6px 0 0}
+  pre .a{color:#7fd6a2} pre .d{color:#ef8a8a} pre .h{color:#86b6ff}
+  .empty{color:var(--dim);padding:40px 22px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+  select{font:inherit;font-size:13px;background:#262930;color:var(--text);border:1px solid #3d414a;border-radius:6px;padding:3px 6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Kotoba worktree hub</h1>
+  <span class="engine" id="engine"></span>
+  <span class="grow"></span>
+  <span class="sub" id="count"></span>
+</header>
+<main>
+  <section id="list"></section>
+  <section id="detail"><div class="empty">Pick a worktree on the left to see what it changed. <b>Open</b> starts it if needed and opens its app in a new tab.</div></section>
+</main>
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const api = async (p, opts) => { const r = await fetch(p, opts); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j; };
+const post = (p, body) => api(p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+let list = [], selected = location.hash.slice(1) || null, tab = "changes", pendingOpen = new Set();
+
+function ago(ms) {
+  const s = (Date.now() - ms) / 1000;
+  if (s < 90) return "just now"; if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`; return `${Math.round(s / 86400)} d ago`;
+}
+
+function row(w) {
+  const busy = w.status === "starting" || w.status === "stopping";
+  const pr = w.pr ? `<a href="${esc(w.pr.url)}" target="_blank" onclick="event.stopPropagation()">#${w.pr.number}</a> <span class="tag ${w.pr.state.toLowerCase()}">${w.pr.state.toLowerCase()}</span>`
+    : w.issue ? `<a href="https://github.com/Hylkw213/Kotoba/issues/${w.issue}" target="_blank" onclick="event.stopPropagation()">issue #${w.issue}</a>` : "";
+  const agent = w.session ? `<span class="${Date.now() - w.session.modified < 120000 ? "live" : "agent"}" title="Claude Code session ${esc(w.session.id)}">● ${esc(w.session.title || "agent session")} · ${ago(w.session.modified)}</span>` : "";
+  return `<div class="wt ${w.name === selected ? "sel" : ""}" data-name="${esc(w.name)}">
+    <span class="st ${esc(w.status)}" title="${esc(w.status)}"></span>
+    <div><span class="nm">${esc(w.name)}</span><span class="br">${esc(w.branch || "detached @ " + w.head)}</span></div>
+    <div class="acts">
+      ${w.status === "running"
+        ? `<button class="go" data-act="open">Open</button><button data-act="stop">Stop</button>`
+        : `<button class="go" data-act="open" ${busy ? "disabled" : ""}>${busy ? esc(w.step || w.status) + "…" : "Start & open"}</button>`}
+    </div>
+    <div class="meta">
+      ${agent} ${pr}
+      ${w.ahead ? `<span>${w.ahead} commit${w.ahead > 1 ? "s" : ""} ahead</span>` : ""}
+      ${w.behind ? `<span>${w.behind} behind main</span>` : ""}
+      ${w.dirty ? `<span class="tag dirty">${w.dirty} uncommitted</span>` : ""}
+      ${!w.ahead && w.lastCommit ? `<span title="last commit">${esc(w.lastCommit)} · ${esc(w.lastWhen)}</span>` : ""}
+    </div>
+    ${w.error ? `<div class="err">${esc(w.error)}</div>` : ""}
+  </div>`;
+}
+
+async function refresh() {
+  try {
+    list = await api("/api/worktrees");
+    const engine = await api("/api/engine");
+    $("#engine").textContent = `Kokoro engine: ${engine.status} (shared, port ${engine.port})${engine.error ? " — " + engine.error : ""}`;
+  } catch (e) { $("#engine").textContent = "hub not answering: " + e.message; return; }
+  $("#list").innerHTML = list.map(row).join("");
+  $("#count").textContent = `${list.filter((w) => w.status === "running").length} of ${list.length} running`;
+  for (const name of [...pendingOpen]) {
+    const w = list.find((x) => x.name === name);
+    if (w?.status === "running") { pendingOpen.delete(name); window.open(w.url, "_blank"); }
+    else if (!w || w.status === "failed" || w.status === "stopped") pendingOpen.delete(name);
+  }
+  if (selected) renderHeader();
+}
+
+$("#list").addEventListener("click", async (e) => {
+  const el = e.target.closest(".wt"); if (!el) return;
+  const name = el.dataset.name, act = e.target.dataset?.act;
+  const w = list.find((x) => x.name === name);
+  if (act === "open") {
+    if (w.status === "running") window.open(w.url, "_blank");
+    else { pendingOpen.add(name); await post(`/api/worktrees/${name}/start`); }
+  } else if (act === "stop") {
+    e.target.disabled = true; await post(`/api/worktrees/${name}/stop`);
+  } else { select(name); return; }
+  refresh();
+});
+
+function select(name) { selected = name; location.hash = name; tab = tab || "changes"; renderDetail(); refresh(); }
+
+function renderHeader() {
+  const w = list.find((x) => x.name === selected); const h = $("#dh"); if (!w || !h) return;
+  h.innerHTML = `<h2>${esc(w.name)} <span class="br">${esc(w.branch || "detached @ " + w.head)}</span></h2>
+    <div class="sub">${esc(w.path)} · ${w.status === "running" ? `<a href="${esc(w.url)}" target="_blank">${esc(w.url)}</a>` : esc(w.status)}
+    ${w.status === "running" ? ` · <a href="#" id="restart">restart</a>` : ""}</div>`;
+  const r = $("#restart"); if (r) r.onclick = async (e) => { e.preventDefault(); await post(`/api/worktrees/${w.name}/restart`); refresh(); };
+}
+
+async function renderDetail() {
+  const d = $("#detail");
+  d.innerHTML = `<div id="dh"></div><div class="tabs">
+    ${["changes", "logs", "data"].map((t) => `<button data-tab="${t}" class="${t === tab ? "on" : ""}">${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}
+    </div><div id="tab"></div>`;
+  d.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { tab = b.dataset.tab; renderDetail(); });
+  renderHeader();
+  const t = $("#tab"), name = selected;
+  if (tab === "changes") {
+    t.innerHTML = `<div class="sub">loading…</div>`;
+    const c = await api(`/api/worktrees/${name}/changes`);
+    if (name !== selected) return;
+    const files = (rows, which) => `<table>${rows.map((f) => `<tr class="f" data-file="${esc(f.file)}" data-which="${which}">
+      ${which === "committed" ? `<td class="n add">+${esc(f.add)}</td><td class="n del">−${esc(f.del)}</td>` : `<td class="n">${esc(f.code)}</td>`}
+      <td>${esc(f.file)}</td></tr><tr hidden><td colspan="3"><pre></pre></td></tr>`).join("")}</table>`;
+    t.innerHTML = `
+      <h3>Commits not on main (${c.commits.length})</h3>
+      ${c.commits.length ? `<table>${c.commits.map((x) => `<tr><td class="n"><code>${esc(x.hash)}</code></td><td>${esc(x.subject)}</td><td class="n sub">${esc(x.when)}</td></tr>`).join("")}</table>` : `<div class="sub">none</div>`}
+      <h3>Files changed compared with main (${c.files.length})</h3>
+      ${c.files.length ? files(c.files, "committed") : `<div class="sub">none</div>`}
+      <h3>Uncommitted (${c.uncommitted.length})</h3>
+      ${c.uncommitted.length ? files(c.uncommitted, "uncommitted") : `<div class="sub">none</div>`}
+      <p class="sub">Click a file to see its diff.</p>`;
+    t.querySelectorAll("tr.f").forEach((tr) => tr.onclick = async () => {
+      const next = tr.nextElementSibling; next.hidden = !next.hidden; if (next.hidden) return;
+      const pre = $("pre", next); pre.textContent = "loading…";
+      const { diff } = await api(`/api/worktrees/${name}/diff?file=${encodeURIComponent(tr.dataset.file)}&which=${tr.dataset.which}`);
+      pre.innerHTML = esc(diff || "(no diff)").split("\n").map((l) =>
+        l.startsWith("+") && !l.startsWith("+++") ? `<span class="a">${l}</span>` : l.startsWith("-") && !l.startsWith("---") ? `<span class="d">${l}</span>` : l.startsWith("@@") ? `<span class="h">${l}</span>` : l).join("\n");
+    });
+  } else if (tab === "logs") {
+    t.innerHTML = `<div class="row">${["api", "vite", "setup"].map((p) => `<button data-proc="${p}">${p}</button>`).join("")}<span class="sub">newest at the bottom</span></div><pre id="log" style="max-height:70vh"></pre>`;
+    const show = async (p) => { const { log } = await api(`/api/worktrees/${name}/logs?proc=${p}`); const pre = $("#log"); pre.textContent = log || "(empty)"; pre.scrollTop = pre.scrollHeight; };
+    t.querySelectorAll("[data-proc]").forEach((b) => b.onclick = () => show(b.dataset.proc));
+    show("api");
+  } else {
+    const info = await api(`/api/worktrees/${name}/data`);
+    const others = list.filter((w) => w.name !== name && w.hasData);
+    t.innerHTML = `<p class="sub">This worktree's library and settings: <code>${esc(info.path)}</code> (${esc(info.size || "empty")}).
+      It starts empty. The worktree must be stopped to change it.</p>
+      <div class="row"><button data-d="copy-real">Copy my real library</button><span class="sub">from ~/.local/share/kotoba/data (cheap copy on btrfs)</span></div>
+      <div class="row"><button data-d="copy-from" ${others.length ? "" : "disabled"}>Copy from</button>
+        <select id="from">${others.map((w) => `<option>${esc(w.name)}</option>`).join("")}</select></div>
+      <div class="row"><button data-d="reset">Empty it</button></div><p id="dmsg" class="sub"></p>`;
+    t.querySelectorAll("[data-d]").forEach((b) => b.onclick = async () => {
+      if (b.dataset.d === "reset" && !confirm(`Delete ${name}'s data?`)) return;
+      $("#dmsg").textContent = "working…";
+      try { await post(`/api/worktrees/${name}/data`, { action: b.dataset.d, from: $("#from")?.value }); $("#dmsg").textContent = "done"; renderDetail(); }
+      catch (e) { $("#dmsg").textContent = e.message; }
+    });
+  }
+}
+
+refresh();
+if (selected) renderDetail();
+setInterval(refresh, 2500);
+</script>
+</body>
+</html>

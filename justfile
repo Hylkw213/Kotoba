@@ -195,6 +195,13 @@ remote-shell:
 install-app *ARGS:
     ./scripts/install-app.sh {{ARGS}}
 
+# Every worktree's version of the app in the browser: http://localhost:7000
+# lists them (start, stop, what changed), http://<name>.localhost:7000 is one
+# worktree's app with live reload. Ctrl-C stops everything it started.
+# `just hub --start main foo` also starts those. See scripts/hub/README.md.
+hub *ARGS:
+    node scripts/hub/hub.mjs {{ARGS}}
+
 # Run the desktop app in dev mode with live reload: Vite HMR for the web app,
 # uvicorn --reload for the api/textpipe, electronmon for the Electron shell.
 dev-app:
