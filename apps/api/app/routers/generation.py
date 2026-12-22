@@ -19,8 +19,9 @@ from pydantic import BaseModel
 from app.models import GenerationState
 from app.services.documents import fetch_doc_row
 from app.services import generation
+from app.json_body import StrictJSONRoute
 
-router = APIRouter(prefix="/api/generation", tags=["generation"])
+router = APIRouter(route_class=StrictJSONRoute, prefix="/api/generation", tags=["generation"])
 
 
 class EnqueueRequest(BaseModel):

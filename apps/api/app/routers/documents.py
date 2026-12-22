@@ -17,6 +17,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
+from app.json_body import StrictJSONRoute
 from app.config import get_docs_dir, get_max_upload_bytes
 from app.db import Database
 from app.models import (
@@ -55,7 +56,7 @@ from app.services.extraction import (
     source_path,
 )
 
-router = APIRouter(prefix="/api/docs", tags=["documents"])
+router = APIRouter(route_class=StrictJSONRoute, prefix="/api/docs", tags=["documents"])
 
 UPLOAD_CHUNK_BYTES = 1024 * 1024
 

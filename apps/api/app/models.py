@@ -334,7 +334,8 @@ class SettingsUpdate(BaseModel):
 
 class PositionUpdate(BaseModel):
     position_sentence_id: str | None = None
-    position_offset_s: float = 0.0
+    # A NaN made the write fail, an Infinity was saved and read back as null (#262).
+    position_offset_s: float = Field(default=0.0, ge=0, allow_inf_nan=False)
 
 
 class Job(BaseModel):
@@ -559,7 +560,7 @@ class BookmarkCreate(BaseModel):
     id: str | None = Field(default=None, min_length=8, max_length=64)
     sentence_id: str
     end_sentence_id: str | None = None
-    offset_s: float = Field(default=0.0, ge=0)
+    offset_s: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     # Fallbacks for when the api can't read the book's text itself.
     quote: str | None = None
     chapter_title: str | None = None
@@ -570,7 +571,7 @@ class BookmarkCreate(BaseModel):
 
 class BookmarkUpdate(BaseModel):
     note: str | None = Field(default=None, max_length=10000)
-    offset_s: float | None = Field(default=None, ge=0)
+    offset_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     updated_at: str | None = None
 
 

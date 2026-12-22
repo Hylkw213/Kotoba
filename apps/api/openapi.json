@@ -2968,6 +2968,7 @@
         "properties": {
           "position_offset_s": {
             "default": 0.0,
+            "minimum": 0.0,
             "title": "Position Offset S",
             "type": "number"
           },
