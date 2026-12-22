@@ -69,3 +69,36 @@ test("worktreeForPath picks the deepest match", () => {
   assert.equal(worktreeForPath("/w/Kotoba/.claude/worktrees/x/apps", wts), "/w/Kotoba/.claude/worktrees/x");
   assert.equal(worktreeForPath("/w/Kotoba-hub", wts), null);
 });
+
+import { normalizeBrief, testState } from "./lib.mjs";
+
+test("normalizeBrief needs a title, summary and a step", () => {
+  assert.throws(() => normalizeBrief({ title: "x" }), /--summary, --test/);
+  assert.deepEqual(normalizeBrief({ title: " T ", summary: "S", test: ["a", "", "b"], issue: "12" }),
+    { title: "T", summary: "S", test: ["a", "b"], issue: 12 });
+  assert.deepEqual(normalizeBrief({ title: "T", summary: "S", test: "one" }).test, ["one"]);
+});
+
+test("testState", () => {
+  assert.equal(testState(null), "none");
+  assert.equal(testState({ updatedAt: 5 }), "ready");
+  assert.equal(testState({ updatedAt: 5, feedback: { verdict: "good", at: 6 } }), "good");
+  assert.equal(testState({ updatedAt: 7, feedback: { verdict: "good", at: 6 } }), "ready");
+  assert.equal(testState({ updatedAt: 5, feedback: { verdict: "needs-work", at: 6 } }), "needs-work");
+});
+
+import { whoseMove } from "./lib.mjs";
+
+test("whoseMove", () => {
+  const now = 10 * 86400_000;
+  const s = (minsAgo) => ({ modified: now - minsAgo * 60_000 });
+  assert.equal(whoseMove({ testState: "ready", session: s(5000) }, now), "you");
+  assert.equal(whoseMove({ testState: "needs-work" }, now), "agent");
+  assert.equal(whoseMove({ testState: "none", session: s(3) }, now), "working");
+  assert.equal(whoseMove({ testState: "none", session: s(60) }, now), "idle");
+  assert.equal(whoseMove({ testState: "none", session: s(4000) }, now), "parked");
+  assert.equal(whoseMove({ testState: "none", session: s(4000), status: "running" }, now), "idle");
+  assert.equal(whoseMove({ testState: "none", session: s(60), pr: { state: "MERGED" } }, now), "parked");
+  assert.equal(whoseMove({ testState: "good", session: s(60), pr: { state: "OPEN" } }, now), "good");
+  assert.equal(whoseMove({ testState: "none" }, now), "parked");
+});

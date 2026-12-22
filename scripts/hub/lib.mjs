@@ -122,3 +122,53 @@ export function worktreeForPath(p, wtPaths) {
   }
   return best;
 }
+
+/** Checks and tidies a brief an agent sends (`hub up`): a title, a summary
+ * of what changed, and the steps to try. Throws with a message for the
+ * agent when something is missing. */
+export function normalizeBrief(input) {
+  const str = (v, max) => String(v ?? "").trim().slice(0, max);
+  const title = str(input?.title, 120);
+  const summary = str(input?.summary, 2000);
+  const test = (Array.isArray(input?.test) ? input.test : [input?.test])
+    .map((t) => str(t, 400))
+    .filter(Boolean)
+    .slice(0, 20);
+  const missing = [!title && "--title", !summary && "--summary", !test.length && "--test"].filter(Boolean);
+  if (missing.length) throw new Error(`a brief needs ${missing.join(", ")}`);
+  const issue = Number.isInteger(Number(input?.issue)) && Number(input.issue) > 0 ? Number(input.issue) : null;
+  return { title, summary, test, issue };
+}
+
+/** Where a worktree stands for testing:
+ *   "ready"   a brief the maintainer hasn't given a verdict on since it changed
+ *   "good" / "needs-work"   their verdict on the current brief
+ *   "none"    no brief */
+export function testState(brief) {
+  if (!brief) return "none";
+  const fb = brief.feedback;
+  if (!fb || fb.at < brief.updatedAt) return "ready";
+  return fb.verdict === "good" ? "good" : "needs-work";
+}
+
+const MIN = 60_000;
+export const WORKING_MS = 15 * MIN;
+export const PARKED_MS = 2 * 24 * 60 * MIN;
+
+/** Whose move a worktree is, for the hub's groups, from the maintainer's
+ * side: "you" (a brief to test), "agent" (you said needs work), "working"
+ * (its agent is active now), "good" (you said looks good), "idle", or
+ * "parked" (nothing for two days, or its PR is merged or closed). */
+export function whoseMove(w, now = Date.now()) {
+  const active = w.session ? now - w.session.modified : Infinity;
+  const prDone = w.pr && w.pr.state !== "OPEN";
+  if (w.testState === "ready") return "you";
+  if (w.testState === "needs-work") return "agent";
+  if (active < WORKING_MS) return "working";
+  if (prDone && w.status !== "running") return "parked";
+  if (w.testState === "good") return "good";
+  const briefAt = w.brief?.updatedAt ?? 0;
+  const lastSign = Math.max(w.session?.modified ?? 0, briefAt);
+  if (w.status !== "running" && now - lastSign > PARKED_MS) return "parked";
+  return "idle";
+}

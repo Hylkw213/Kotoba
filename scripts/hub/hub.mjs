@@ -28,7 +28,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import {
   parseWorktrees, nameFor, uniqueNames, assignSlots, portsFor, routeHost,
-  originAllowed, issueFromBranch, sessionInfo, worktreeForPath,
+  originAllowed, issueFromBranch, sessionInfo, worktreeForPath, normalizeBrief, testState, whoseMove,
 } from "./lib.mjs";
 
 const run = promisify(execFile);
@@ -388,6 +388,39 @@ async function dataSize(name) {
   } catch { return null; }
 }
 
+// ------------------------------------------------------------- briefs
+
+// What an agent says its worktree is and how to test it (`scripts/hub/hub
+// up`), plus the maintainer's verdict on it, in <state>/<name>/brief.json.
+const briefFile = (name) => path.join(STATE, name, "brief.json");
+const readBrief = (name) => readJson(briefFile(name), null);
+
+function writeBrief(name, input) {
+  const prev = readBrief(name);
+  const brief = { ...normalizeBrief(input), updatedAt: Date.now(), feedback: prev?.feedback ?? null, history: prev?.feedback ? [...(prev.history || []), prev.feedback].slice(-20) : prev?.history || [] };
+  fs.mkdirSync(path.join(STATE, name), { recursive: true });
+  fs.writeFileSync(briefFile(name), JSON.stringify(brief, null, 2));
+  return brief;
+}
+
+function writeFeedback(name, input) {
+  const brief = readBrief(name);
+  if (!brief) throw new Error("this worktree has no brief to give a verdict on");
+  if (input?.verdict === null) {
+    // Withdrawn (given by mistake): back to the one before, if any.
+    brief.feedback = brief.prevFeedback ?? null;
+    delete brief.prevFeedback;
+    fs.writeFileSync(briefFile(name), JSON.stringify(brief, null, 2));
+    return brief.feedback;
+  }
+  if (!["good", "needs-work"].includes(input?.verdict)) throw new Error("verdict must be good or needs-work");
+  const tried = Array.isArray(input.tried) ? input.tried.filter((i) => Number.isInteger(i) && i >= 0 && i < brief.test.length) : null;
+  brief.prevFeedback = brief.feedback;
+  brief.feedback = { verdict: input.verdict, note: String(input.note ?? "").trim().slice(0, 4000), tried, at: Date.now() };
+  fs.writeFileSync(briefFile(name), JSON.stringify(brief, null, 2));
+  return brief.feedback;
+}
+
 // ------------------------------------------------------------- git info
 
 const git = async (wtPath, ...args) => (await run("git", ["-C", wtPath, ...args], { maxBuffer: 32 << 20 })).stdout;
@@ -477,7 +510,7 @@ async function sessions() {
 async function worktreeList() {
   await refreshWorktrees();
   const sess = await sessions();
-  return Promise.all(worktrees.map(async (wt) => {
+  const rows = await Promise.all(worktrees.map(async (wt) => {
     const r = running.get(wt.name);
     const [summary, pr] = await Promise.all([gitSummary(wt), prFor(wt.branch)]);
     return {
@@ -494,9 +527,13 @@ async function worktreeList() {
       pr,
       session: sess.get(wt.path) ?? null,
       hasData: fs.existsSync(path.join(STATE, wt.name, "data", "app.sqlite")),
+      brief: readBrief(wt.name),
+      testState: testState(readBrief(wt.name)),
       ...summary,
     };
   }));
+  for (const r of rows) r.move = whoseMove(r);
+  return rows;
 }
 
 // ------------------------------------------------------------- http
@@ -534,6 +571,21 @@ async function hubApi(req, res, url) {
     if (req.method === "POST") { await stopProc(engine.proc); engine.status = "stopped"; ensureEngine(); }
     return send(res, 200, { status: engine.status, error: engine.error, port: ENGINE_PORT, source: mainPath });
   }
+  if (parts[1] === "register" && req.method === "POST") {
+    // `scripts/hub/hub up` / `note`: the worktree by its folder.
+    const body = await readBody(req);
+    await refreshWorktrees();
+    const wtPath = worktreeForPath(path.resolve(String(body.path || "")), worktrees.map((w) => w.path));
+    const wt = wtPath && worktrees.find((w) => w.path === wtPath);
+    if (!wt) return send(res, 404, { error: `${body.path} isn't in a Kotoba worktree` });
+    try {
+      const brief = writeBrief(wt.name, body);
+      if (body.start) startWorktree(wt.name);
+      return send(res, 200, { name: wt.name, url: `http://${wt.name}.localhost:${HUB_PORT}/`, hub: `http://localhost:${HUB_PORT}/#${wt.name}`, brief });
+    } catch (e) {
+      return send(res, 400, { error: e.message });
+    }
+  }
   if (parts[1] !== "worktrees") return send(res, 404, { error: "not found" });
   await refreshWorktrees();
   const wt = byName(parts[2]);
@@ -544,6 +596,7 @@ async function hubApi(req, res, url) {
       if (action === "start") { startWorktree(wt.name); return send(res, 202, { ok: true }); }
       if (action === "stop") { await stopWorktree(wt.name); return send(res, 200, { ok: true }); }
       if (action === "restart") { await stopWorktree(wt.name); startWorktree(wt.name); return send(res, 202, { ok: true }); }
+      if (action === "feedback") return send(res, 200, writeFeedback(wt.name, await readBody(req)));
       if (action === "data") {
         const body = await readBody(req);
         await dataAction(wt.name, body.action, body.from);
@@ -551,6 +604,10 @@ async function hubApi(req, res, url) {
       }
     }
     if (action === "changes") return send(res, 200, await changes(wt));
+    if (action === "brief") {
+      const r = running.get(wt.name);
+      return send(res, 200, { name: wt.name, status: r?.status ?? "stopped", step: r?.step ?? null, error: r?.error ?? null, url: `http://${wt.name}.localhost:${HUB_PORT}/`, brief: readBrief(wt.name), testState: testState(readBrief(wt.name)) });
+    }
     if (action === "diff") return send(res, 200, { diff: await fileDiff(wt, url.searchParams.get("file"), url.searchParams.get("which")) });
     if (action === "logs") {
       const proc = ["api", "vite", "setup"].includes(url.searchParams.get("proc")) ? url.searchParams.get("proc") : "api";

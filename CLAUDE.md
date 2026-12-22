@@ -116,10 +116,23 @@ See ADR 25 and ADR 28, `docs/native-desktop-plan.md`, and
   for `apps/web`, `uvicorn --reload` for the api/textpipe, electronmon for
   the Electron main process (the engine isn't reloaded). Details in
   `apps/desktop/README.md`.
-- **Worktree hub**: `just hub` serves every worktree's app in the browser
-  at `http://<name>.localhost:7000` (list at `http://localhost:7000`), each
-  with its own api, Vite and data, one shared engine. For the maintainer to
-  click through what a worktree changed; see `scripts/hub/README.md`.
+- **Handing a change to the maintainer to test: always through the
+  worktree hub.** Don't open the Electron app, `just dev-app` or a dev
+  server for them. From inside your worktree run
+  `scripts/hub/hub up --title "…" --summary "…" --test "…" [--test "…"]`
+  (`--issue N` too when there is one). It starts the hub if needed, saves
+  your brief, starts your worktree at `http://<name>.localhost:7000` and
+  prints the address: give the maintainer that address. The title is one
+  line saying what this version is; the summary says what changed and
+  why, for someone who hasn't read the code; each `--test` is one thing
+  to try and what should happen. Rerun it (or `hub note`, which starts
+  nothing) when the change changes. Their verdict comes back through
+  `scripts/hub/hub feedback` (`--wait` blocks until there is one; exit 0
+  looks good, 3 needs work, with their note). If your branch predates the
+  hub, run the main checkout's `scripts/hub/hub` from your worktree. Not
+  covered, so the real app is still right for: Electron-only features
+  (folder picker, phone pairing, updates, overlay, setup), engine changes,
+  the phone app. Details: `scripts/hub/README.md`.
 - **Dev mode** (`cd apps/desktop && npm start`) runs this checkout's
   Python source (symlinked into the runtime dir's `dev-src/`) and
   `apps/web/dist` (build it first). It needs `uv` on PATH.

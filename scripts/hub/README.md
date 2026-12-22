@@ -16,6 +16,35 @@ window per worktree (issue #300).
 
 Ctrl-C stops the hub and everything it started.
 
+## Agents: `scripts/hub/hub`
+
+Agents put their worktree in front of the maintainer with one command, run
+from inside the worktree:
+
+```sh
+scripts/hub/hub up --issue 300 \
+  --title "Player bar: controls grouped, bookmark moved" \
+  --summary "The player bar's buttons are in three groups now ..." \
+  --test "Play a book: the bar shows ... in this order" \
+  --test "Set a sleep timer: the ring counts down ..."
+```
+
+It starts the hub in the background if it isn't running (log in
+`~/.local/state/kotoba-hub/hub.log`), saves the **brief** (title, summary,
+steps to try), starts the worktree and prints its address once it answers.
+A brief needs all three: the hub refuses one without them.
+
+On the hub page, worktrees are grouped by their brief: **Ready to test**
+(a brief without a verdict on it yet), **Needs work**, **Looks good**, and
+the rest. The maintainer ticks off the steps and gives a verdict with a
+note; the agent reads it with `scripts/hub/hub feedback` (`--wait` to block
+until there is one: exit 0 looks good, 3 needs work). Changing the brief
+(`hub up` again, or `hub note` to change it without starting anything)
+puts the worktree back under Ready to test.
+
+Also: `hub status`, `hub down`, `hub list`, `hub serve` (the hub in the
+foreground, as `just hub` does).
+
 ## What runs
 
 For each started worktree:
@@ -32,6 +61,7 @@ The hub proxies `<name>.localhost:7000` to them: `/api/*` to the api, the
 rest (and the HMR websocket) to Vite. One **Kokoro engine**, run from the
 main checkout's `engines/`, serves every worktree.
 
+Briefs and verdicts are in `~/.local/state/kotoba-hub/<name>/brief.json`.
 Each worktree's data (library, settings) is its own, in
 `~/.local/state/kotoba-hub/<name>/data/`, and starts empty. The Data tab
 can copy in your real library (`~/.local/share/kotoba/data`, a cheap

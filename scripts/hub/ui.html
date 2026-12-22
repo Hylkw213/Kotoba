@@ -4,193 +4,477 @@
 <meta charset="utf-8">
 <title>Kotoba worktree hub</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23262a31'/%3E%3Cpath d='M9 10h14M9 16h14M9 22h9' stroke='%2366c79a' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
-  :root{--bg:#121316;--panel:#1b1d21;--line:#2c2f36;--text:#e6e6e6;--dim:#9a9ca3;--accent:#57c48d;--warn:#e0b44f;--bad:#e46a6a;--link:#86b6ff}
+  :root{
+    --bg:#121417;--panel:#171a1e;--raise:#1d2126;--sel:#23282e;--line:#272b31;--line-strong:#363b43;
+    --text:#e7e9ec;--dim:#a8adb5;--faint:#8f959e;
+    /* green: running and "looks good" only */
+    --accent:#66c79a;--accent-ink:#0f2a1d;--accent-bg:#183326;
+    /* blue: waiting on you */
+    --you:#8fb9ff;--you-bg:#1d2b45;--you-ink:#b9d3ff;
+    --warn:#e3b65a;--bad:#ec7c7c;--bad-bg:#3a1e1f;--violet:#bba8f5;--violet-bg:#2a2340;
+    --link:#8fb9ff;--focus:#8fb9ff;
+    --r:7px;
+  }
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,sans-serif}
-  header{display:flex;align-items:center;gap:16px;padding:14px 22px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
-  header h1{font-size:16px;margin:0;font-weight:650}
-  header .engine{color:var(--dim);font-size:13px}
+  html{color-scheme:dark}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+  ::selection{background:#2f4a70}
+  *{scrollbar-color:#3a3f47 transparent;scrollbar-width:thin}
+  :focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:4px}
+  a{color:var(--link);text-decoration:none;text-underline-offset:3px} a:hover{text-decoration:underline}
+  code{font:12.5px/1.4 ui-monospace,"JetBrains Mono",monospace;background:var(--raise);padding:1px 5px;border-radius:4px}
+  svg{flex:none}
+  kbd{font:11.5px ui-monospace,monospace;border:1px solid var(--line-strong);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--dim)}
+
+  button{font:inherit;font-size:13px;line-height:1;padding:7px 12px;border-radius:var(--r);border:1px solid var(--line-strong);background:var(--raise);color:var(--text);cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:border-color .15s,background .15s}
+  button:hover:not(:disabled){border-color:#4b515b;background:#23282e}
+  button:disabled{opacity:.5;cursor:default}
+  button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+  button.primary:hover:not(:disabled){background:#7ad4aa;border-color:#7ad4aa}
+  button.good{border-color:#2f6a4e;background:var(--accent-bg);color:#bfeed6}
+  button.good:hover:not(:disabled){border-color:var(--accent)}
+  button.bad{border-color:#6a3536;background:var(--bad-bg);color:#f6c6c6}
+  button.bad:hover:not(:disabled){border-color:var(--bad)}
+  button.link{background:none;border:none;padding:0;color:var(--link);font-size:inherit}
+  button.link:hover:not(:disabled){background:none;text-decoration:underline}
+
+  header{display:flex;align-items:center;gap:14px;padding:0 20px;height:54px;border-bottom:1px solid var(--line);background:var(--panel)}
+  header h1{font-size:17px;margin:0;font-weight:650;letter-spacing:-.01em;white-space:nowrap}
+  .chip{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--dim);padding:3px 9px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}
   header .grow{flex:1}
-  a{color:var(--link);text-decoration:none} a:hover{text-decoration:underline}
-  button{font:inherit;font-size:13px;padding:4px 11px;border-radius:6px;border:1px solid #3d414a;background:#262930;color:var(--text);cursor:pointer}
-  button:hover{border-color:#5b606b} button:disabled{opacity:.45;cursor:default}
-  button.go{background:#1f4d36;border-color:#2e6b4c} button.go:hover{border-color:var(--accent)}
-  main{display:grid;grid-template-columns:minmax(420px,1fr) minmax(420px,1.25fr);gap:0;height:calc(100vh - 53px)}
-  #list{overflow:auto;border-right:1px solid var(--line)}
-  #detail{overflow:auto;padding:18px 22px}
-  .wt{display:grid;grid-template-columns:12px 1fr auto;gap:4px 12px;padding:12px 22px;border-bottom:1px solid var(--line);cursor:pointer}
-  .wt:hover{background:#17191d} .wt.sel{background:#1c2420}
-  .st{width:10px;height:10px;border-radius:50%;margin-top:5px;background:#4a4d55}
-  .st.running{background:var(--accent)} .st.starting,.st.stopping{background:var(--warn);animation:p 1s infinite alternate} .st.failed{background:var(--bad)}
-  @keyframes p{to{opacity:.35}}
-  .nm{font-weight:650} .br{color:var(--dim);font-size:13px;margin-left:6px}
-  .meta{grid-column:2/4;color:var(--dim);font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 12px}
-  .meta .agent{color:#c9b6ff} .meta .live{color:var(--accent)}
-  .acts{display:flex;gap:6px;align-items:start}
-  .err{grid-column:2/4;color:var(--bad);font-size:12.5px}
-  .tag{font-size:11.5px;padding:0 6px;border-radius:4px;background:#2a2d34;color:var(--dim)}
-  .tag.dirty{background:#3d3420;color:var(--warn)}
-  .tag.open{background:#1f3b2c;color:var(--accent)} .tag.merged{background:#2f2645;color:#c9b6ff} .tag.closed{background:#3b2222;color:var(--bad)}
-  h2{font-size:17px;margin:0 0 4px} h3{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--dim);margin:22px 0 8px}
-  .sub{color:var(--dim);font-size:13px}
-  .tabs{display:flex;gap:4px;margin:16px 0 4px;border-bottom:1px solid var(--line)}
-  .tabs button{border:none;background:none;border-bottom:2px solid transparent;border-radius:0;padding:6px 10px;color:var(--dim)}
-  .tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
+  #filter{font:inherit;font-size:13px;width:15rem;background:var(--bg);color:var(--text);border:1px solid var(--line-strong);border-radius:var(--r);padding:6px 10px}
+  #filter::placeholder{color:var(--faint)}
+
+  main{display:grid;grid-template-columns:minmax(380px,34rem) 1fr;height:calc(100vh - 54px)}
+  #list{overflow:auto;border-right:1px solid var(--line);background:var(--panel);padding-bottom:24px}
+  #detail{overflow:auto}
+
+  .group{padding:16px 10px 2px}
+  .group h2{display:flex;align-items:baseline;gap:8px;font-size:13px;font-weight:650;color:var(--text);margin:0 10px 2px}
+  .group h2 .n{color:var(--faint);font-weight:500}
+  .group .why{font-size:12.5px;color:var(--faint);margin:0 10px 6px}
+  .group.folded summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px;font-size:13px;font-weight:650;margin:0 10px 6px;padding:2px 0;color:var(--dim)}
+  .group.folded summary::-webkit-details-marker{display:none}
+  .group.folded summary svg{transition:transform .15s}
+  .group.folded[open] summary svg{transform:rotate(90deg)}
+
+  .wt{display:grid;grid-template-columns:10px 1fr;column-gap:12px;padding:9px 10px 10px;border-radius:9px;cursor:pointer;border:1px solid transparent}
+  .wt:hover{background:var(--raise)}
+  .wt.sel{background:var(--sel);border-color:#3b414a}
+  .dot{width:8px;height:8px;border-radius:50%;margin-top:7px;background:#3d424a}
+  .dot.running{background:var(--accent);box-shadow:0 0 0 3px #66c79a22}
+  .dot.starting,.dot.stopping{background:var(--warn);animation:pulse 1s ease-in-out infinite alternate}
+  .dot.failed{background:var(--bad)}
+  @keyframes pulse{to{opacity:.35}}
+  .wt .title{font-weight:600;line-height:1.35;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .wt .title.guess{font-weight:500;color:var(--dim)}
+  .src{font-size:11px;font-weight:500;color:var(--faint);border:1px solid var(--line-strong);border-radius:4px;padding:0 4px;margin-right:5px;vertical-align:1px}
+  .meta{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;font-size:12.5px;color:var(--faint);margin-top:4px}
+  .meta .nm{color:var(--dim);font-weight:600}
+  .act{display:inline-flex;align-items:center;gap:5px;color:var(--dim)}
+  .act::before{content:"";width:6px;height:6px;border-radius:50%;background:#4a4f57}
+  .act.working{color:#cbb9ff}.act.working::before{background:var(--violet);animation:pulse 1.2s ease-in-out infinite alternate}
+  .tag{font-size:11.5px;line-height:1;padding:4px 7px;border-radius:5px;background:var(--raise);color:var(--dim);white-space:nowrap}
+  .tag.you{background:var(--you-bg);color:var(--you-ink)}
+  .tag.agent{background:var(--bad-bg);color:#f3b9b9}
+  .tag.good{background:var(--accent-bg);color:#a9e6c7}
+  .tag.open{background:#1f262f;color:var(--dim)} .tag.merged{background:var(--violet-bg);color:var(--violet)} .tag.closed{background:var(--bad-bg);color:#f3b9b9}
+
+  .pane{max-width:56rem;padding:26px 32px 60px}
+  .head{display:flex;gap:16px;align-items:start}
+  .head h2{font-size:22px;line-height:1.3;margin:0;letter-spacing:-.015em;text-wrap:balance}
+  .head .sub{color:var(--dim);font-size:13px;margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
+  .head .acts{display:flex;gap:6px;margin-left:auto;flex:none}
+  .err{margin-top:12px;color:#f3b9b9;background:var(--bad-bg);border:1px solid #5a2e30;border-radius:var(--r);padding:8px 12px;font-size:13px}
+
+  .brief{margin-top:22px;display:grid;gap:24px}
+  .brief p.summary{margin:0;font-size:15px;line-height:1.6;max-width:68ch;white-space:pre-wrap}
+  h3{font-size:13px;font-weight:650;color:var(--text);margin:0 0 8px}
+  ol.steps{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+  ol.steps label{display:grid;grid-template-columns:22px 1fr;gap:10px;padding:8px 10px;border-radius:var(--r);cursor:pointer;max-width:72ch}
+  ol.steps label:hover{background:var(--raise)}
+  ol.steps input{appearance:none;width:18px;height:18px;margin:1px 0 0;border:1.5px solid #6b717b;border-radius:5px;display:grid;place-items:center;cursor:pointer}
+  ol.steps input:checked{background:var(--accent);border-color:var(--accent)}
+  ol.steps input:checked::after{content:"";width:9px;height:5px;border:2px solid var(--accent-ink);border-top:0;border-right:0;transform:translateY(-1px) rotate(-45deg)}
+  ol.steps input:checked + span{color:var(--faint);text-decoration:line-through;text-decoration-color:#5a5f66}
+  .verdict{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:14px;display:grid;gap:10px;max-width:46rem}
+  .verdict textarea{font:inherit;font-size:14px;width:100%;min-height:76px;resize:vertical;background:var(--bg);color:var(--text);border:1px solid var(--line-strong);border-radius:var(--r);padding:9px 11px}
+  .verdict textarea::placeholder{color:var(--faint)}
+  .verdict .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .verdict .given{font-size:13px;color:var(--dim)}
+  .verdict .given b{color:var(--text)}
+  .verdict .given .note{white-space:pre-wrap;color:var(--text);margin-top:4px}
+  .nobrief{margin-top:22px;border:1px dashed var(--line-strong);border-radius:10px;padding:16px 18px;color:var(--dim);max-width:46rem;display:grid;gap:10px}
+  .nobrief p{margin:0}
+  .nobrief .ask{display:flex;gap:8px;align-items:start}
+  .nobrief .ask code{flex:1;white-space:pre-wrap;padding:8px 10px;color:var(--text)}
+
+  .tabs{display:flex;gap:2px;margin:34px 0 14px;border-bottom:1px solid var(--line)}
+  .tabs button{border:none;background:none;border-radius:0;padding:9px 12px;color:var(--dim);border-bottom:2px solid transparent;margin-bottom:-1px}
+  .tabs button:hover:not(:disabled){background:none;color:var(--text)}
+  .tabs button[aria-selected="true"]{color:var(--text);border-bottom-color:var(--text)}
+  .seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:var(--r);overflow:hidden}
+  .seg button{border:none;border-radius:0;background:none;color:var(--dim)}
+  .seg button+button{border-left:1px solid var(--line-strong)}
+  .seg button[aria-pressed="true"]{background:var(--sel);color:var(--text)}
   table{border-collapse:collapse;width:100%;font-size:13px}
-  td{padding:3px 6px;border-bottom:1px solid #22252b;vertical-align:top}
-  td.n{text-align:right;font-variant-numeric:tabular-nums;width:1%;white-space:nowrap}
+  td{padding:5px 8px;border-bottom:1px solid #1f2328;vertical-align:top}
+  td.n{text-align:right;white-space:nowrap;width:1%}
   .add{color:var(--accent)} .del{color:var(--bad)}
-  tr.f{cursor:pointer} tr.f:hover td{background:#1d2026}
-  pre{background:#0d0e10;border:1px solid var(--line);border-radius:6px;padding:10px;overflow:auto;font:12px/1.45 ui-monospace,monospace;max-height:60vh;margin:6px 0 0}
-  pre .a{color:#7fd6a2} pre .d{color:#ef8a8a} pre .h{color:#86b6ff}
-  .empty{color:var(--dim);padding:40px 22px}
-  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
-  select{font:inherit;font-size:13px;background:#262930;color:var(--text);border:1px solid #3d414a;border-radius:6px;padding:3px 6px}
+  tr.f{cursor:pointer} tr.f:hover td{background:var(--raise)}
+  .section+.section{margin-top:22px}
+  pre{background:#0d0f11;border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;overflow:auto;font:12px/1.5 ui-monospace,"JetBrains Mono",monospace;max-height:60vh;margin:6px 0 4px}
+  pre .a{color:#86d9ab} pre .d{color:#f09a9a} pre .h{color:var(--link)}
+  .muted{color:var(--faint);font-size:13px}
+  .glance{padding:30px 32px;max-width:52rem}
+  .glance h2{font-size:22px;margin:0 0 4px;letter-spacing:-.015em}
+  .glance ul{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+  .glance li button{all:unset;cursor:pointer;display:block;padding:8px 10px;border-radius:var(--r);width:100%;box-sizing:border-box}
+  .glance li button:hover{background:var(--raise)} .glance li button:focus-visible{outline:2px solid var(--focus)}
+  .glance .keys{margin-top:30px;font-size:12.5px;color:var(--faint);display:flex;flex-wrap:wrap;gap:6px 16px}
+  .datarow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+  select{font:inherit;font-size:13px;background:var(--raise);color:var(--text);border:1px solid var(--line-strong);border-radius:var(--r);padding:6px 8px}
+  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  @media (max-width: 900px){
+    main{grid-template-columns:1fr;height:auto}
+    #list{border-right:none;border-bottom:1px solid var(--line)}
+    .pane,.glance{padding:20px}
+    .head{flex-direction:column}
+    .head .acts{margin-left:0}
+    header{height:auto;flex-wrap:wrap;padding:10px 16px;gap:8px 12px}
+    #filter{width:100%}
+    main{height:auto}
+  }
+  @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <header>
   <h1>Kotoba worktree hub</h1>
-  <span class="engine" id="engine"></span>
+  <span class="chip" id="engine">engine…</span>
   <span class="grow"></span>
-  <span class="sub" id="count"></span>
+  <span class="muted" id="count"></span>
+  <input id="filter" type="search" placeholder="Filter worktrees  ( / )" aria-label="Filter worktrees">
 </header>
 <main>
-  <section id="list"></section>
-  <section id="detail"><div class="empty">Pick a worktree on the left to see what it changed. <b>Open</b> starts it if needed and opens its app in a new tab.</div></section>
+  <nav id="list" aria-label="Worktrees"></nav>
+  <section id="detail"></section>
 </main>
+<div class="sr" aria-live="polite" id="announce"></div>
 <script>
 const $ = (s, el = document) => el.querySelector(s);
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const api = async (p, opts) => { const r = await fetch(p, opts); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j; };
 const post = (p, body) => api(p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
-let list = [], selected = location.hash.slice(1) || null, tab = "changes", pendingOpen = new Set();
+const say = (msg) => { $("#announce").textContent = msg; };
+const icon = {
+  open: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h4v4M13 3 7.5 8.5M11 9.5V13H3V5h3.5"/></svg>',
+  play: '<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9.5-5.5z"/></svg>',
+  stop: '<svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>',
+  restart: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3"/></svg>',
+  chevron: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>',
+  check: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8.5 3.2 3L13 4.5"/></svg>',
+  x: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>',
+  copy: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M10.5 5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5"/></svg>',
+};
+
+// The groups, in order: whose move it is (the server's `move`, lib.mjs whoseMove).
+const GROUPS = [
+  ["you", "Waiting on you", "Their agent wrote a brief: open it and try it."],
+  ["agent", "Back with the agent", "You said needs work; the agent has your note."],
+  ["working", "Agents working now", "Active in the last 15 minutes, no brief yet."],
+  ["good", "Looks good", "You tried these and were happy."],
+  ["idle", "Idle", "No agent activity for a while, no brief."],
+  ["parked", "Parked or done", "Untouched for two days, or the PR is merged or closed."],
+];
+const MOVE_TAG = { you: ["you", "Ready to test"], agent: ["agent", "Needs work"], good: ["good", "Looks good"] };
+
+let list = [], selected = decodeURIComponent(location.hash.slice(1)) || null, tab = "changes", pendingOpen = new Set();
+let lastListHtml = "", lastDetailKey = "", filter = "", autoPicked = false;
 
 function ago(ms) {
   const s = (Date.now() - ms) / 1000;
   if (s < 90) return "just now"; if (s < 3600) return `${Math.round(s / 60)} min ago`;
   if (s < 86400) return `${Math.round(s / 3600)} h ago`; return `${Math.round(s / 86400)} d ago`;
 }
+// Coarse, so the list's HTML only changes when the wording does.
+function activity(w) {
+  if (!w.session) return null;
+  const working = Date.now() - w.session.modified < 15 * 60_000;
+  return `<span class="act ${working ? "working" : ""}" title="Last activity of its Claude Code session${w.session.title ? ": " + esc(w.session.title) : ""}">${working ? "agent working" : "agent " + ago(w.session.modified)}</span>`;
+}
+const branchLabel = (w) => (w.branch ? (w.branch === w.name ? "" : w.branch) : "no branch");
+/** What the worktree is, and where that came from: the agent's brief is
+ * trusted, anything else is a guess and is marked so. */
+function headline(w) {
+  if (w.brief) return { text: w.brief.title, src: null };
+  if (w.pr && w.pr.state === "OPEN") return { text: w.pr.title, src: "PR" };
+  if (w.ahead > 0 && w.lastCommit) return { text: w.lastCommit, src: "commit" };
+  if (w.session?.title) return { text: w.session.title, src: "session" };
+  if (w.pr) return { text: w.pr.title, src: "PR" };
+  if (w.name === "main") return { text: "The main checkout", src: null };
+  return { text: w.dirty ? "Uncommitted work, no commits of its own yet" : "Nothing of its own yet: same as main", src: "git" };
+}
+const matches = (w) => !filter || [w.name, w.branch, w.brief?.title, w.session?.title, w.pr?.title, w.pr && "#" + w.pr.number].some((x) => x && String(x).toLowerCase().includes(filter));
 
 function row(w) {
-  const busy = w.status === "starting" || w.status === "stopping";
-  const pr = w.pr ? `<a href="${esc(w.pr.url)}" target="_blank" onclick="event.stopPropagation()">#${w.pr.number}</a> <span class="tag ${w.pr.state.toLowerCase()}">${w.pr.state.toLowerCase()}</span>`
-    : w.issue ? `<a href="https://github.com/Hylkw213/Kotoba/issues/${w.issue}" target="_blank" onclick="event.stopPropagation()">issue #${w.issue}</a>` : "";
-  const agent = w.session ? `<span class="${Date.now() - w.session.modified < 120000 ? "live" : "agent"}" title="Claude Code session ${esc(w.session.id)}">● ${esc(w.session.title || "agent session")} · ${ago(w.session.modified)}</span>` : "";
-  return `<div class="wt ${w.name === selected ? "sel" : ""}" data-name="${esc(w.name)}">
-    <span class="st ${esc(w.status)}" title="${esc(w.status)}"></span>
-    <div><span class="nm">${esc(w.name)}</span><span class="br">${esc(w.branch || "detached @ " + w.head)}</span></div>
-    <div class="acts">
-      ${w.status === "running"
-        ? `<button class="go" data-act="open">Open</button><button data-act="stop">Stop</button>`
-        : `<button class="go" data-act="open" ${busy ? "disabled" : ""}>${busy ? esc(w.step || w.status) + "…" : "Start & open"}</button>`}
+  const h = headline(w), t = MOVE_TAG[w.move];
+  const pr = w.pr ? `<span class="tag ${w.pr.state.toLowerCase()}">#${w.pr.number} ${w.pr.state.toLowerCase()}</span>` : "";
+  const run = w.status === "running" ? "app running" : w.status === "starting" ? (w.step || "starting") + "…" : w.status === "failed" ? "failed to start" : "";
+  const sel = w.name === selected;
+  return `<div class="wt ${sel ? "sel" : ""}" data-name="${esc(w.name)}" role="button" tabindex="0" ${sel ? 'aria-current="true"' : ""}>
+    <span class="dot ${esc(w.status)}" title="App ${esc(w.status)}"></span>
+    <div>
+      <div class="title ${h.src ? "guess" : ""}">${h.src ? `<span class="src" title="No brief: this is a guess from the ${h.src}">${h.src}</span>` : ""}${esc(h.text)}</div>
+      <div class="meta"><span class="nm">${esc(w.name)}</span>${branchLabel(w) ? `<span>${esc(branchLabel(w))}</span>` : ""}
+        ${t ? `<span class="tag ${t[0]}">${t[1]}</span>` : ""}${activity(w) || ""}${pr}
+        ${w.dirty ? `<span title="${w.dirty} uncommitted files">±${w.dirty}</span>` : ""}
+        ${run ? `<span>${esc(run)}</span>` : ""}</div>
     </div>
-    <div class="meta">
-      ${agent} ${pr}
-      ${w.ahead ? `<span>${w.ahead} commit${w.ahead > 1 ? "s" : ""} ahead</span>` : ""}
-      ${w.behind ? `<span>${w.behind} behind main</span>` : ""}
-      ${w.dirty ? `<span class="tag dirty">${w.dirty} uncommitted</span>` : ""}
-      ${!w.ahead && w.lastCommit ? `<span title="last commit">${esc(w.lastCommit)} · ${esc(w.lastWhen)}</span>` : ""}
-    </div>
-    ${w.error ? `<div class="err">${esc(w.error)}</div>` : ""}
   </div>`;
+}
+
+function renderList() {
+  const shown = list.filter(matches);
+  const recent = (a, b) => (b.brief?.updatedAt ?? b.session?.modified ?? 0) - (a.brief?.updatedAt ?? a.session?.modified ?? 0);
+  const html = GROUPS.map(([key, title, why]) => {
+    const items = shown.filter((w) => w.move === key).sort(recent);
+    if (!items.length) return "";
+    if (key === "parked" && !filter) return `<details class="group folded" ${localStorage.hubParkedOpen === "1" ? "open" : ""}><summary>${icon.chevron} ${title} <span class="n" style="color:var(--faint);font-weight:500">${items.length}</span></summary><p class="why">${why}</p>${items.map(row).join("")}</details>`;
+    return `<section class="group" aria-label="${title}"><h2>${title} <span class="n">${items.length}</span></h2><p class="why">${why}</p>${items.map(row).join("")}</section>`;
+  }).join("") || `<p class="muted" style="padding:20px">No worktree matches “${esc(filter)}”.</p>`;
+  if (html === lastListHtml) return;
+  const focused = document.activeElement?.closest?.(".wt")?.dataset.name;
+  $("#list").innerHTML = html;
+  lastListHtml = html;
+  if (focused) $(`.wt[data-name="${CSS.escape(focused)}"]`)?.focus();
 }
 
 async function refresh() {
   try {
     list = await api("/api/worktrees");
     const engine = await api("/api/engine");
-    $("#engine").textContent = `Kokoro engine: ${engine.status} (shared, port ${engine.port})${engine.error ? " — " + engine.error : ""}`;
-  } catch (e) { $("#engine").textContent = "hub not answering: " + e.message; return; }
-  $("#list").innerHTML = list.map(row).join("");
-  $("#count").textContent = `${list.filter((w) => w.status === "running").length} of ${list.length} running`;
+    $("#engine").innerHTML = `<span class="dot ${engine.status === "running" ? "running" : esc(engine.status)}" style="margin:0"></span> Kokoro engine ${esc(engine.status)}`;
+    $("#engine").title = `Shared by every worktree, port ${engine.port}, code from ${engine.source}${engine.error ? "\n" + engine.error : ""}`;
+  } catch (e) { $("#engine").textContent = "hub not answering"; return; }
+  if (!selected && !autoPicked && !location.hash) {
+    autoPicked = true;
+    const first = list.filter((w) => w.move === "you").sort((a, b) => b.brief.updatedAt - a.brief.updatedAt)[0];
+    if (first) selected = first.name;
+  }
+  renderList();
+  const you = list.filter((w) => w.move === "you").length;
+  $("#count").textContent = `${you} waiting on you · ${list.filter((w) => w.status === "running").length} of ${list.length} running`;
+  document.title = you ? `(${you}) Kotoba worktree hub` : "Kotoba worktree hub";
   for (const name of [...pendingOpen]) {
     const w = list.find((x) => x.name === name);
     if (w?.status === "running") { pendingOpen.delete(name); window.open(w.url, "_blank"); }
     else if (!w || w.status === "failed" || w.status === "stopped") pendingOpen.delete(name);
   }
-  if (selected) renderHeader();
+  renderDetail();
 }
 
-$("#list").addEventListener("click", async (e) => {
+document.addEventListener("toggle", (e) => { if (e.target.matches?.(".group.folded")) localStorage.hubParkedOpen = e.target.open ? "1" : "0"; }, true);
+$("#list").addEventListener("click", (e) => { const el = e.target.closest(".wt"); if (el) select(el.dataset.name); });
+$("#list").addEventListener("keydown", (e) => {
   const el = e.target.closest(".wt"); if (!el) return;
-  const name = el.dataset.name, act = e.target.dataset?.act;
-  const w = list.find((x) => x.name === name);
-  if (act === "open") {
-    if (w.status === "running") window.open(w.url, "_blank");
-    else { pendingOpen.add(name); await post(`/api/worktrees/${name}/start`); }
-  } else if (act === "stop") {
-    e.target.disabled = true; await post(`/api/worktrees/${name}/stop`);
-  } else { select(name); return; }
-  refresh();
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(el.dataset.name); }
+  if (["ArrowDown", "ArrowUp", "j", "k"].includes(e.key)) {
+    const all = [...document.querySelectorAll(".wt")].filter((x) => x.offsetParent);
+    const next = all[all.indexOf(el) + (e.key === "ArrowDown" || e.key === "j" ? 1 : -1)];
+    if (next) { e.preventDefault(); next.focus(); select(next.dataset.name, { keepFocus: true }); }
+  }
+});
+$("#filter").addEventListener("input", (e) => { filter = e.target.value.trim().toLowerCase(); renderList(); });
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, textarea, select") || e.ctrlKey || e.metaKey || e.altKey) {
+    if (e.key === "Escape" && e.target.id === "filter") { e.target.value = ""; filter = ""; renderList(); e.target.blur(); }
+    return;
+  }
+  const w = list.find((x) => x.name === selected);
+  if (e.key === "/") { e.preventDefault(); $("#filter").focus(); }
+  else if (e.key === "o" && w) act(w.name, "open");
+  else if (e.key === "n" && w) { const next = list.filter((x) => x.move === "you" && x.name !== w.name)[0]; if (next) select(next.name); }
+  else if (e.key === "Escape") { selected = null; history.replaceState(null, "", location.pathname + "#"); lastDetailKey = ""; lastListHtml = ""; renderList(); renderDetail(); }
 });
 
-function select(name) { selected = name; location.hash = name; tab = tab || "changes"; renderDetail(); refresh(); }
-
-function renderHeader() {
-  const w = list.find((x) => x.name === selected); const h = $("#dh"); if (!w || !h) return;
-  h.innerHTML = `<h2>${esc(w.name)} <span class="br">${esc(w.branch || "detached @ " + w.head)}</span></h2>
-    <div class="sub">${esc(w.path)} · ${w.status === "running" ? `<a href="${esc(w.url)}" target="_blank">${esc(w.url)}</a>` : esc(w.status)}
-    ${w.status === "running" ? ` · <a href="#" id="restart">restart</a>` : ""}</div>`;
-  const r = $("#restart"); if (r) r.onclick = async (e) => { e.preventDefault(); await post(`/api/worktrees/${w.name}/restart`); refresh(); };
+function select(name, { keepFocus } = {}) {
+  selected = name; history.replaceState(null, "", "#" + encodeURIComponent(name));
+  lastDetailKey = ""; lastListHtml = ""; renderList(); renderDetail();
+  if (keepFocus) $(`.wt[data-name="${CSS.escape(name)}"]`)?.focus();
 }
 
-async function renderDetail() {
+async function act(name, what, btn) {
+  const w = list.find((x) => x.name === name);
+  if (btn) btn.disabled = true;
+  try {
+    if (what === "open") {
+      if (w.status === "running") window.open(w.url, "_blank");
+      else { pendingOpen.add(name); await post(`/api/worktrees/${name}/start`); say(`Starting ${name}`); }
+    } else { await post(`/api/worktrees/${name}/${what}`); say(`${name}: ${what}`); }
+  } catch (e) {
+    const err = $("#acterr"); if (err) { err.hidden = false; err.textContent = `Couldn't ${what} ${name}: ${e.message}`; }
+    if (btn) btn.disabled = false;
+  }
+  refresh();
+}
+
+function controls(w) {
+  if (w.status === "running") return `<button class="primary" data-act="open" title="Open its app in a new tab (o)">${icon.open} Open app</button><button data-act="restart" aria-label="Restart its api and Vite" title="Restart its api and Vite">${icon.restart}</button><button data-act="stop">${icon.stop} Stop</button>`;
+  const busy = w.status === "starting" || w.status === "stopping";
+  return `<button class="primary" data-act="open" title="Start it and open its app (o)" ${busy ? "disabled" : ""}>${busy ? esc(w.step || w.status) + "…" : `${icon.play} Start and open`}</button>`;
+}
+
+const stepsKey = (w) => `hubSteps:${w.name}:${w.brief.updatedAt}`;
+const ticked = (w) => JSON.parse(localStorage[stepsKey(w)] || "[]");
+
+function goodLabel(w) {
+  const n = ticked(w).length, total = w.brief.test.length;
+  return n === total ? `${icon.check} Looks good` : `${icon.check} Looks good (${n} of ${total} tried)`;
+}
+
+function briefHtml(w) {
+  const b = w.brief;
+  if (!b) {
+    const ask = `Put this worktree in the hub for me to test: from inside it, run scripts/hub/hub up --title "…" --summary "…" --test "…" (one --test per thing to try). See scripts/hub/README.md.`;
+    return `<div class="nobrief"><p><b>No brief from its agent yet</b>, so the title above is a guess${headline(w).src ? ` from the ${headline(w).src}` : ""}. What changed is below.</p>
+      <p>To get one, ask its agent:</p>
+      <div class="ask"><code id="askText">${esc(ask)}</code><button data-copy aria-label="Copy the request">${icon.copy} Copy</button></div></div>`;
+  }
+  const done = ticked(w);
+  const fb = b.feedback, stale = fb && fb.at < b.updatedAt;
+  return `<div class="brief">
+    <p class="summary">${esc(b.summary)}</p>
+    <div><h3>What to try</h3><ol class="steps">${b.test.map((t, i) => `<li><label><input type="checkbox" data-step="${i}" ${done.includes(i) ? "checked" : ""}><span>${esc(t)}</span></label></li>`).join("")}</ol></div>
+    <div class="verdict">
+      <h3 style="margin:0">Your verdict${stale ? " · the brief changed since your last one" : ""}</h3>
+      ${fb ? `<div class="given">${stale ? "Last time" : "You said"}: <b>${fb.verdict === "good" ? "looks good" : "needs work"}</b> · ${ago(fb.at)}${fb.tried ? ` · ${fb.tried.length} of ${b.test.length} steps tried` : ""}
+        ${stale ? "" : ` · <button class="link" data-withdraw>withdraw</button>`}${fb.note ? `<div class="note">${esc(fb.note)}</div>` : ""}</div>` : ""}
+      <label class="sr" for="note">Note for the agent</label>
+      <textarea id="note" placeholder="What you saw, what's off, what to change. The agent reads it with: scripts/hub/hub feedback"></textarea>
+      <div class="row"><button class="good" data-verdict="good">${goodLabel(w)}</button><button class="bad" data-verdict="needs-work">${icon.x} Needs work</button><span class="muted" id="vmsg" role="status"></span></div>
+    </div>
+  </div>`;
+}
+
+function glance() {
+  const of = (k) => list.filter((w) => w.move === k);
+  const item = (w) => `<li><button data-pick="${esc(w.name)}"><b>${esc(w.name)}</b> <span class="muted">· ${esc(headline(w).text)}</span></button></li>`;
+  const block = (k, title) => of(k).length ? `<div class="section"><h3>${title} · ${of(k).length}</h3><ul>${of(k).map(item).join("")}</ul></div>` : "";
+  const you = of("you").length;
+  return `<div class="glance">
+    <h2>${you ? `${you} worktree${you > 1 ? "s" : ""} waiting on you` : "Nothing waiting on you"}</h2>
+    <p class="muted" style="margin:0 0 22px">${you ? "Pick one to read its brief, try it and give a verdict." : "When an agent runs <code>scripts/hub/hub up</code>, its worktree shows up here and first on the left, with a brief: what changed and what to try."}</p>
+    ${block("you", "Waiting on you")}${block("agent", "Back with the agent")}${block("working", "Agents working now")}
+    <div class="keys"><span><kbd>/</kbd> filter</span><span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>o</kbd> open the app</span><span><kbd>n</kbd> next waiting on you</span><span><kbd>Esc</kbd> back here</span></div>
+  </div>`;
+}
+
+function renderDetail() {
   const d = $("#detail");
-  d.innerHTML = `<div id="dh"></div><div class="tabs">
-    ${["changes", "logs", "data"].map((t) => `<button data-tab="${t}" class="${t === tab ? "on" : ""}">${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}
-    </div><div id="tab"></div>`;
-  d.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { tab = b.dataset.tab; renderDetail(); });
-  renderHeader();
-  const t = $("#tab"), name = selected;
+  const w = list.find((x) => x.name === selected);
+  if (!w) {
+    const key = "glance:" + list.map((x) => x.move + x.name).join();
+    if (lastDetailKey !== key) { d.innerHTML = glance(); lastDetailKey = key; d.querySelectorAll("[data-pick]").forEach((b) => b.onclick = () => select(b.dataset.pick)); }
+    return;
+  }
+  // Re-render only when something shown changed, and never under a note being typed.
+  const key = JSON.stringify([w.name, w.status, w.step, w.error, w.brief?.updatedAt, w.brief?.feedback?.at, w.pr?.state, w.issue, w.move, tab]);
+  if (key === lastDetailKey) return;
+  if (document.activeElement?.id === "note" && $("#note").value && lastDetailKey.startsWith(`["${w.name}"`)) { $("#acts").innerHTML = controls(w); return; }
+  lastDetailKey = key;
+  const h = headline(w);
+  const link = w.pr ? `<a href="${esc(w.pr.url)}" target="_blank">PR #${w.pr.number}</a> <span class="tag ${w.pr.state.toLowerCase()}">${w.pr.state.toLowerCase()}</span>`
+    : w.issue ? `<a href="https://github.com/Hylkw213/Kotoba/issues/${w.issue}" target="_blank">issue #${w.issue}</a>` : "";
+  d.innerHTML = `<div class="pane">
+    <div class="head">
+      <div><h2>${h.src ? `<span class="src" title="No brief: a guess from the ${h.src}">${h.src}</span>` : ""}${esc(h.text)}</h2>
+        <div class="sub"><b style="color:var(--text);font-weight:600">${esc(w.name)}</b>${branchLabel(w) ? `<span title="${esc(w.head)}">${esc(branchLabel(w))}</span>` : ""}${link}
+          ${w.ahead ? `<span>${w.ahead} commit${w.ahead > 1 ? "s" : ""} of its own</span>` : ""}${w.behind ? `<span>${w.behind} behind main</span>` : ""}
+          ${activity(w) || ""}
+          ${w.status === "running" ? `<a href="${esc(w.url)}" target="_blank">${esc(w.url.replace(/^http:\/\//, "").replace(/\/$/, ""))}</a>` : ""}</div></div>
+      <div class="acts" id="acts">${controls(w)}</div>
+    </div>
+    <div class="err" id="acterr" role="alert" ${w.error ? "" : "hidden"}>${w.error ? `${esc(w.error)}. The Logs tab below has the details.` : ""}</div>
+    ${briefHtml(w)}
+    <div class="tabs" role="tablist" aria-label="Details">${["changes", "logs", "data"].map((t) => `<button role="tab" id="tab-${t}" aria-controls="tabpanel" aria-selected="${t === tab}" tabindex="${t === tab ? 0 : -1}" data-tab="${t}">${{ changes: "What changed", logs: "Logs", data: "Data" }[t]}</button>`).join("")}</div>
+    <div id="tabpanel" role="tabpanel" aria-labelledby="tab-${tab}"><div class="muted">Loading…</div></div>
+  </div>`;
+  $("#acts").addEventListener("click", (e) => { const b = e.target.closest("[data-act]"); if (b) act(w.name, b.dataset.act, b); });
+  const tabs = [...d.querySelectorAll("[data-tab]")];
+  tabs.forEach((b, i) => {
+    b.onclick = () => { tab = b.dataset.tab; lastDetailKey = ""; renderDetail(); $(`#tab-${tab}`).focus(); };
+    b.onkeydown = (e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length].click(); } };
+  });
+  d.querySelectorAll("[data-step]").forEach((c) => c.onchange = () => {
+    localStorage[stepsKey(w)] = JSON.stringify([...d.querySelectorAll("[data-step]:checked")].map((x) => Number(x.dataset.step)));
+    const g = $("[data-verdict=good]"); if (g) g.innerHTML = goodLabel(w);
+  });
+  d.querySelectorAll("[data-verdict]").forEach((b) => b.onclick = async () => {
+    const note = $("#note").value;
+    if (b.dataset.verdict === "needs-work" && !note.trim()) { $("#vmsg").textContent = "Say what needs work, so the agent knows what to change."; $("#note").focus(); return; }
+    try { await post(`/api/worktrees/${w.name}/feedback`, { verdict: b.dataset.verdict, note, tried: ticked(w) }); $("#note").value = ""; say("Verdict sent"); lastDetailKey = ""; refresh(); }
+    catch (e) { $("#vmsg").textContent = e.message; }
+  });
+  const wd = $("[data-withdraw]"); if (wd) wd.onclick = async () => { await post(`/api/worktrees/${w.name}/feedback`, { verdict: null }); say("Verdict withdrawn"); lastDetailKey = ""; refresh(); };
+  const cp = $("[data-copy]"); if (cp) cp.onclick = async () => { await navigator.clipboard.writeText($("#askText").textContent); cp.innerHTML = `${icon.check} Copied`; };
+  renderTab(w);
+}
+
+async function renderTab(w) {
+  const t = $("#tabpanel"), name = w.name;
   if (tab === "changes") {
-    t.innerHTML = `<div class="sub">loading…</div>`;
     const c = await api(`/api/worktrees/${name}/changes`);
-    if (name !== selected) return;
-    const files = (rows, which) => `<table>${rows.map((f) => `<tr class="f" data-file="${esc(f.file)}" data-which="${which}">
-      ${which === "committed" ? `<td class="n add">+${esc(f.add)}</td><td class="n del">−${esc(f.del)}</td>` : `<td class="n">${esc(f.code)}</td>`}
+    if (name !== selected || !t.isConnected) return;
+    const files = (rows, which) => `<table>${rows.map((f) => `<tr class="f" data-file="${esc(f.file)}" data-which="${which}" tabindex="0">
+      ${which === "committed" ? `<td class="n add">+${esc(f.add)}</td><td class="n del">−${esc(f.del)}</td>` : `<td class="n muted">${esc(f.code.trim())}</td><td class="n"></td>`}
       <td>${esc(f.file)}</td></tr><tr hidden><td colspan="3"><pre></pre></td></tr>`).join("")}</table>`;
     t.innerHTML = `
-      <h3>Commits not on main (${c.commits.length})</h3>
-      ${c.commits.length ? `<table>${c.commits.map((x) => `<tr><td class="n"><code>${esc(x.hash)}</code></td><td>${esc(x.subject)}</td><td class="n sub">${esc(x.when)}</td></tr>`).join("")}</table>` : `<div class="sub">none</div>`}
-      <h3>Files changed compared with main (${c.files.length})</h3>
-      ${c.files.length ? files(c.files, "committed") : `<div class="sub">none</div>`}
-      <h3>Uncommitted (${c.uncommitted.length})</h3>
-      ${c.uncommitted.length ? files(c.uncommitted, "uncommitted") : `<div class="sub">none</div>`}
-      <p class="sub">Click a file to see its diff.</p>`;
-    t.querySelectorAll("tr.f").forEach((tr) => tr.onclick = async () => {
+      <div class="section"><h3>Commits not on main · ${c.commits.length}</h3>
+      ${c.commits.length ? `<table>${c.commits.map((x) => `<tr><td class="n"><code>${esc(x.hash)}</code></td><td>${esc(x.subject)}</td><td class="n muted">${esc(x.when)}</td></tr>`).join("")}</table>` : `<div class="muted">None. This worktree is main, or its work isn't committed yet.</div>`}</div>
+      <div class="section"><h3>Files changed compared with main · ${c.files.length}</h3>
+      ${c.files.length ? files(c.files, "committed") : `<div class="muted">None.</div>`}</div>
+      <div class="section"><h3>Uncommitted · ${c.uncommitted.length}</h3>
+      ${c.uncommitted.length ? files(c.uncommitted, "uncommitted") : `<div class="muted">None.</div>`}</div>
+      ${c.files.length || c.uncommitted.length ? `<p class="muted">Click a file to see its diff.</p>` : ""}`;
+    const toggle = async (tr) => {
       const next = tr.nextElementSibling; next.hidden = !next.hidden; if (next.hidden) return;
-      const pre = $("pre", next); pre.textContent = "loading…";
+      const pre = $("pre", next); pre.textContent = "Loading…";
       const { diff } = await api(`/api/worktrees/${name}/diff?file=${encodeURIComponent(tr.dataset.file)}&which=${tr.dataset.which}`);
       pre.innerHTML = esc(diff || "(no diff)").split("\n").map((l) =>
         l.startsWith("+") && !l.startsWith("+++") ? `<span class="a">${l}</span>` : l.startsWith("-") && !l.startsWith("---") ? `<span class="d">${l}</span>` : l.startsWith("@@") ? `<span class="h">${l}</span>` : l).join("\n");
-    });
+    };
+    t.querySelectorAll("tr.f").forEach((tr) => { tr.onclick = () => toggle(tr); tr.onkeydown = (e) => { if (e.key === "Enter") toggle(tr); }; });
   } else if (tab === "logs") {
-    t.innerHTML = `<div class="row">${["api", "vite", "setup"].map((p) => `<button data-proc="${p}">${p}</button>`).join("")}<span class="sub">newest at the bottom</span></div><pre id="log" style="max-height:70vh"></pre>`;
-    const show = async (p) => { const { log } = await api(`/api/worktrees/${name}/logs?proc=${p}`); const pre = $("#log"); pre.textContent = log || "(empty)"; pre.scrollTop = pre.scrollHeight; };
+    t.innerHTML = `<div class="datarow"><div class="seg" role="group" aria-label="Which log">${["api", "vite", "setup"].map((p) => `<button data-proc="${p}" aria-pressed="false">${p}</button>`).join("")}</div><span class="muted">Newest at the bottom.</span></div><pre id="log" style="max-height:65vh"></pre>`;
+    const show = async (p) => {
+      t.querySelectorAll("[data-proc]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.proc === p)));
+      const { log } = await api(`/api/worktrees/${name}/logs?proc=${p}`); const pre = $("#log"); pre.textContent = log || "(empty)"; pre.scrollTop = pre.scrollHeight;
+    };
     t.querySelectorAll("[data-proc]").forEach((b) => b.onclick = () => show(b.dataset.proc));
     show("api");
   } else {
     const info = await api(`/api/worktrees/${name}/data`);
-    const others = list.filter((w) => w.name !== name && w.hasData);
-    t.innerHTML = `<p class="sub">This worktree's library and settings: <code>${esc(info.path)}</code> (${esc(info.size || "empty")}).
-      It starts empty. The worktree must be stopped to change it.</p>
-      <div class="row"><button data-d="copy-real">Copy my real library</button><span class="sub">from ~/.local/share/kotoba/data (cheap copy on btrfs)</span></div>
-      <div class="row"><button data-d="copy-from" ${others.length ? "" : "disabled"}>Copy from</button>
-        <select id="from">${others.map((w) => `<option>${esc(w.name)}</option>`).join("")}</select></div>
-      <div class="row"><button data-d="reset">Empty it</button></div><p id="dmsg" class="sub"></p>`;
+    if (name !== selected || !t.isConnected) return;
+    const others = list.filter((x) => x.name !== name && x.hasData);
+    const stopped = w.status === "stopped" || w.status === "failed";
+    t.innerHTML = `<p class="muted" style="max-width:68ch">This worktree's own library and settings, in <code>${esc(info.path)}</code> (${esc(info.size || "empty")}). It starts empty.${stopped ? "" : " Stop the worktree to change it."}</p>
+      <div class="datarow"><button data-d="copy-real" ${stopped ? "" : "disabled"}>Copy my real library</button><span class="muted">from ~/.local/share/kotoba/data. A cheap copy on btrfs.</span></div>
+      <div class="datarow"><button data-d="copy-from" ${stopped && others.length ? "" : "disabled"}>Copy from</button>
+        <select id="from" aria-label="Worktree to copy from" ${others.length ? "" : "disabled"}>${others.length ? others.map((x) => `<option>${esc(x.name)}</option>`).join("") : "<option>no other worktree has data</option>"}</select></div>
+      <div class="datarow"><button class="bad" data-d="reset" ${stopped ? "" : "disabled"}>Empty it</button></div><p id="dmsg" class="muted" role="status"></p>`;
     t.querySelectorAll("[data-d]").forEach((b) => b.onclick = async () => {
-      if (b.dataset.d === "reset" && !confirm(`Delete ${name}'s data?`)) return;
-      $("#dmsg").textContent = "working…";
-      try { await post(`/api/worktrees/${name}/data`, { action: b.dataset.d, from: $("#from")?.value }); $("#dmsg").textContent = "done"; renderDetail(); }
+      if (b.dataset.d === "reset" && !confirm(`Delete ${name}'s library and settings? Your real library isn't touched.`)) return;
+      $("#dmsg").textContent = "Working…";
+      try { await post(`/api/worktrees/${name}/data`, { action: b.dataset.d, from: $("#from")?.value }); lastDetailKey = ""; renderDetail(); }
       catch (e) { $("#dmsg").textContent = e.message; }
     });
   }
 }
 
 refresh();
-if (selected) renderDetail();
 setInterval(refresh, 2500);
 </script>
 </body>
