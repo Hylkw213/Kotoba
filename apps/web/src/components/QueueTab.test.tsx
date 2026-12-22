@@ -240,6 +240,32 @@ describe("QueueTab", () => {
     expect(container.querySelector(".dl-summary")!.textContent).not.toContain("at once");
   });
 
+  it("doesn't count the book open in the player as a second book at once (#335)", async () => {
+    h.pool = { running: 1, desired: 1, auto_available: false, reason: "busy", busy_with: "another program" };
+    setGen(
+      gen(
+        [
+          item({ doc_id: "big", title: "Big Short", position: 0, state: "generating", fraction: 0.99, ready: 99, total: 100 }),
+          item({ doc_id: "open", title: "Shattered Lands", position: 1, state: "generating" }),
+          item({ doc_id: "w1", title: "W", position: 2 }),
+        ],
+        { playing_doc_id: "open" },
+      ),
+    );
+    await mount();
+    expect(container.querySelector(".dl-summary")!.textContent).toBe(
+      "3 in the queue · 1 engine while another program uses the graphics card",
+    );
+    expect(container.querySelector(".dl-group-head")).toBeNull();
+    expect(container.querySelector(".dl-hero")!.getAttribute("data-doc-id")).toBe("big");
+    const upNext = container.querySelector('section[aria-label="Up next"]')!;
+    expect([...upNext.querySelectorAll(".dl-title")].map((e) => e.textContent)).toEqual(["Shattered Lands", "W"]);
+    // Alone, the open book is what's being prepared.
+    setGen(gen([item({ doc_id: "open", title: "Shattered Lands", state: "generating" })], { playing_doc_id: "open" }));
+    await rerender();
+    expect(container.querySelector(".dl-hero")!.getAttribute("data-doc-id")).toBe("open");
+  });
+
   it("shows how many engines are running while a book is being prepared, live from engines.pool", async () => {
     h.pool = { running: 3, desired: 3, auto_available: true, reason: "available" };
     setGen(gen([item({ doc_id: "g1", state: "generating" }), item({ doc_id: "w1", title: "W" })]));
