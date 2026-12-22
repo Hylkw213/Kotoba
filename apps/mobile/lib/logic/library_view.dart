@@ -2,6 +2,7 @@
 import '../player/logic/sync_decision.dart' show parseDesktopTime;
 import '../protocol/models.dart';
 import 'history.dart';
+import 'search_fold.dart';
 
 enum LibrarySort {
   recent('Recent'),
@@ -99,26 +100,28 @@ List<DocSummary> filterShelf(
           if (inShelf(d, shelf, onPhone: onPhone, queued: queued)) d,
       ];
 
-/// Books whose title or file name contains every word of [query].
+/// Books whose title, file name, author or series contains every word of
+/// [query], ignoring case and accents: "cafe" finds "Café" (#276).
 List<DocSummary> filterDocs(List<DocSummary> docs, String query) {
-  final words = query
-      .toLowerCase()
+  final words = foldForSearch(query)
       .split(RegExp(r'\s+'))
       .where((w) => w.isNotEmpty)
       .toList();
   if (words.isEmpty) return docs;
   return [
     for (final d in docs)
-      if (words.every(
-        (w) =>
-            d.title.toLowerCase().contains(w) ||
-            d.filename.toLowerCase().contains(w) ||
-            (d.author ?? '').toLowerCase().contains(w) ||
-            (d.series ?? '').toLowerCase().contains(w),
+      if (_matchesAll(
+        foldForSearch(
+          [d.title, d.filename, d.author ?? '', d.series ?? ''].join('\n'),
+        ),
+        words,
       ))
         d,
   ];
 }
+
+bool _matchesAll(String folded, List<String> words) =>
+    words.every(folded.contains);
 
 /// Orders [docs] (given in the api's newest-added-first order); books that
 /// are still being prepared always come last.
