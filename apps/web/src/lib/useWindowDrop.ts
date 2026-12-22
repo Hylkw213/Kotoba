@@ -1,7 +1,22 @@
 import { useEffect, useRef } from "react";
 
+// A drag that started inside the app: the browser hands a dragged image (a
+// book's cover) over as a file too, which then read as a dropped book and
+// opened Uploads with an unsupported-file error (#336). Only files from
+// outside the window count.
+let fromPage = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("dragstart", () => (fromPage = true), true);
+  window.addEventListener("dragend", () => (fromPage = false), true);
+}
+
+/** Whether the drag going on started inside the app rather than outside it. */
+export function isDragFromPage(): boolean {
+  return fromPage;
+}
+
 function hasFiles(e: DragEvent): boolean {
-  return !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  return !fromPage && !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
 }
 
 /** Files dropped anywhere in the window, outside a drop area of its own (one

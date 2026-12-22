@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useReaderStore } from "../store/reader";
 import { addAndOpen, EXTENSIONS, MIME_TYPES, runSummary, useUploadsStore } from "../store/uploads";
+import { isDragFromPage } from "../lib/useWindowDrop";
 
 export { uploadErrorMessage } from "../store/uploads";
 
@@ -34,6 +35,7 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
     <div
       className={`upload-drop${dragging ? " dragging" : ""}`}
       onDragOver={(e) => {
+        if (isDragFromPage()) return;
         e.preventDefault();
         setDragging(true);
       }}
@@ -42,6 +44,7 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
         // Also tells the window-wide drop (`App.tsx`) that this one is handled.
         e.preventDefault();
         setDragging(false);
+        if (isDragFromPage()) return;
         void handleFiles(e.dataTransfer.files);
       }}
     >

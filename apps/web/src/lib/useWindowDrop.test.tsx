@@ -39,3 +39,16 @@ it("takes files dropped anywhere, and lets a drop area of its own keep its drop"
   fire(host.querySelector("#area")!, "drop", books);
   expect(onFiles).not.toHaveBeenCalled();
 });
+
+it("leaves alone a drag that started in the app, like a book's cover (#336)", async () => {
+  const onFiles = vi.fn();
+  await act(async () => root.render(<Probe onFiles={onFiles} />));
+  const cover = [new File(["c"], "cover.jpg")];
+  fire(host, "dragstart", cover);
+  expect(fire(document.body, "dragover", cover).defaultPrevented).toBe(false);
+  fire(document.body, "drop", cover);
+  expect(onFiles).not.toHaveBeenCalled();
+  fire(host, "dragend", cover);
+  fire(document.body, "drop", cover);
+  expect(onFiles).toHaveBeenCalledWith(cover);
+});
