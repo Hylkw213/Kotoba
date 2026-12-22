@@ -7,8 +7,8 @@ import { useModelsStore } from "../store/models";
 
 // The dialog has its own tests; here it only shows which books it got.
 vi.mock("./PrepareDialog", () => ({
-  PrepareDialog: ({ docs, onPrepared }: { docs?: Document[]; onPrepared?: () => void }) => (
-    <div className="prepare-dialog" data-ids={(docs ?? []).map((d) => d.id).join(",")}>
+  PrepareDialog: ({ doc, docs, onPrepared }: { doc?: Document; docs?: Document[]; onPrepared?: () => void }) => (
+    <div className="prepare-dialog" data-ids={(docs ?? (doc ? [doc] : [])).map((d) => d.id).join(",")}>
       <button type="button" className="test-prepare-confirm" onClick={() => onPrepared?.()} />
     </div>
   ),
@@ -548,6 +548,21 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
     expect(btn.textContent).toContain("Prepare");
     act(() => btn.click());
     expect(enqueueGeneration).toHaveBeenCalledWith("doc-a");
+  });
+
+  it("Prepare opens the dialog with one model that has more than one voice", () => {
+    documents = [testDoc({ id: "doc-a", status: "ready" })];
+    synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
+    generation = generationWith(null);
+    engines = [{ ...testEngine(), voices: [{ id: "af_heart", name: "Heart" }, { id: "af_bella", name: "Bella" }] } as Engine];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    const menu = openMenu(container, "doc-a");
+    act(() => menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!.click());
+    expect(enqueueGeneration).not.toHaveBeenCalled();
+    expect(container.querySelector<HTMLElement>(".prepare-dialog")!.dataset.ids).toBe("doc-a");
+    engines = [];
   });
 
   it('queued behind others (position > 0): shows "#N queued" and offers "Prepare next" + "Remove from queue"', () => {
@@ -1435,6 +1450,21 @@ describe("Library selection mode", () => {
     expect(toast.textContent).toContain("View queue");
     act(() => void vi.advanceTimersByTime(6100));
     expect(container.querySelector(".toast")).toBeNull();
+  });
+
+  it("Prepare opens the Prepare dialog with one model that has more than one voice", () => {
+    engines = [{ ...testEngine(), voices: [{ id: "af_heart", name: "Heart" }, { id: "af_bella", name: "Bella" }] } as Engine];
+    try {
+      setDocs(2);
+      render();
+      enter();
+      key("a", { ctrlKey: true });
+      click(btn("Prepare"));
+      expect(enqueueGenerationBatch).not.toHaveBeenCalled();
+      expect(container.querySelector<HTMLElement>(".prepare-dialog")!.dataset.ids).toBe("b00,b01");
+    } finally {
+      engines = [];
+    }
   });
 
   it("Prepare opens the Prepare dialog for the books to prepare when there is a model to choose", () => {

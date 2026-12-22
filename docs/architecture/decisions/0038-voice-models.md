@@ -56,8 +56,9 @@ the time in front of you, before preparing starts.
   catalog's guess before that. A model that isn't downloaded can be
   downloaded right there. Confirming switches the book's engine and voice.
   Audio already prepared with another voice is redone, and the dialog says
-  so first. With only Kokoro available, Prepare queues the book directly, as
-  before.
+  so first. Prepare queues the book directly only when there is nothing to
+  choose: one model with one voice. (At first it did so whenever only Kokoro
+  was available; since #315 the dialog opens for Kokoro's voices too.)
 - **A word aligner for the three new engines** (`timing_source: "aligned"`,
   a new value in the wire schema). `engines/common/align.py` runs
   faster-whisper `base` (int8, CPU, 148 MB) on each take and lines the

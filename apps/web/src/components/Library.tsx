@@ -363,7 +363,7 @@ export function Library({
   const [confirmingLarge, setConfirmingLarge] = useState<"prepare" | "next" | null>(null);
   const [bulkCollecting, setBulkCollecting] = useState(false);
   // The selection bar's Prepare opens the Prepare dialog for these books
-  // when there is a voice model to choose (as the card menu's does).
+  // when there is a model or voice to choose (as the card menu's does).
   const [preparingSelection, setPreparingSelection] = useState<Document[] | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const anchorIdRef = useRef<string | null>(null);
@@ -521,7 +521,7 @@ export function Library({
   }
   function requestPrepare(kind: "prepare" | "next"): void {
     // The dialog shows how many books it prepares: no separate confirm.
-    if (kind === "prepare" && hasModelChoice) {
+    if (kind === "prepare" && hasPrepareChoice) {
       if (toPrepare.length > 0) setPreparingSelection(toPrepare);
       return;
     }
@@ -553,10 +553,12 @@ export function Library({
   // Per-card hamburger menu (prepare/re-extract/mark finished/delete) --
   // at most one open at a time, closed on an outside click or Escape.
   const [openMenuDocId, setOpenMenuDocId] = useState<string | null>(null);
-  // "Prepare" asks which voice model to use when there is more than one
-  // (ADR 0038); with only Kokoro it queues the book straight away.
+  // "Prepare" (⋯ menu and selection bar) opens the Prepare dialog whenever
+  // there is something to choose there: another voice model (ADR 0038) or
+  // another voice. Only with one model of one voice does it queue at once.
   const [preparingDocId, setPreparingDocId] = useState<string | null>(null);
-  const hasModelChoice = useModelsStore((s) => s.models.some((m) => m.optional));
+  const hasOtherModel = useModelsStore((s) => s.models.some((m) => m.optional));
+  const hasPrepareChoice = hasOtherModel || engines.some((e) => e.voices.length > 1);
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
   const [collectingDocId, setCollectingDocId] = useState<string | null>(null);
   const openMenuRef = useRef<HTMLDivElement | null>(null);
@@ -777,7 +779,7 @@ export function Library({
                       title="Prepare this book's full audio"
                       onClick={() => {
                         setOpenMenuDocId(null);
-                        if (hasModelChoice) setPreparingDocId(doc.id);
+                        if (hasPrepareChoice) setPreparingDocId(doc.id);
                         else void enqueueGeneration(doc.id);
                       }}
                     >
