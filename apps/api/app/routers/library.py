@@ -7,7 +7,7 @@ at API startup -- see `app/main.py`'s lifespan -- when a library folder is
 already configured).
 
 This router is just the HTTP surface: `POST /api/library/sync` runs a
-sync on demand (the frontend's "Rescan folder" button, and right after
+sync on demand (Settings' "Rescan now" button, and right after
 Settings saves a new `library_folder_path`) and returns a summary;
 `LibraryScanError` (not configured / not resolvable) becomes a 400 the
 same way it always has, and a folder that doesn't answer (a network share

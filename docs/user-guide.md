@@ -44,8 +44,8 @@ only the best one is taken: EPUB, then MOBI, Word, Markdown and text; a PDF is
 always taken, and then Word, Markdown and text are not. Those three are also
 ignored in hidden folders. Other formats and KOReader's `.sdr` sidecar folders
 are ignored) and imports each as a Library document. It runs once
-at api startup and on the Library tab's **Rescan folder** button; there is
-no file watcher. Syncs are serialized and a book is imported exactly once
+at api startup, when the folder is saved, and on **Rescan now** under
+Settings > Library folder; there is no file watcher. Syncs are serialized and a book is imported exactly once
 per `library_book_id` (a sync also removes any duplicate imports it finds).
 Extraction results live in `data/docs/<id>/` and are never redone unless
 you press a book's re-extract button; at most 4 books extract at a time,
@@ -80,7 +80,7 @@ Kotoba reads each book's author and series from the file: an EPUB's author
 and Calibre series (or EPUB3 collection) with the book's number in it, a
 PDF's author field. Books added before this feature get the same details
 filled in once at startup, without re-extracting. In the Library tab, the
-select next to **Rescan folder** switches between **Sort: Recently added**,
+select next to **Select** switches between **Sort: Recently added**,
 **Group: Title / Author / Series**. Author grouping gives each author a
 header with their series in book order and then their standalone books;
 books with no author go under **Unknown author**. A book in a series shows

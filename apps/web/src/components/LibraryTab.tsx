@@ -23,9 +23,10 @@ import { normalizeForSearch } from "../lib/bookSearch";
  * configured in Settings (`settings.library_folder_path`) -- every
  * document whose `library_book_id` is set (see `App.tsx`'s "Documents"
  * tab for the inverse). There is no manual per-book import step anymore
- * (see the old `PROGRESS.md` in git history): saving a library folder path in Settings, and the
- * "Rescan folder" button here, both call `POST /api/library/sync`, which
- * pulls in every book under the folder that isn't already a document.
+ * (see the old `PROGRESS.md` in git history): saving a library folder path in Settings, and
+ * Settings' "Rescan now", both call `POST /api/library/sync`, which pulls
+ * in every book under the folder that isn't already a document (the api
+ * also syncs once at startup).
  *
  * A folder can hold hundreds of books, so this keeps the old tab's
  * client-side title search (no server round trip -- filters the store's
@@ -57,9 +58,6 @@ export function LibraryTab({
   const [shelf, setShelf] = useState<ShelfSelection>(loadStoredShelf);
   const collections = useCollectionsStore((s) => s.collections);
   const [selecting, setSelecting] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const [syncError, setSyncError] = useState<string | null>(null);
   // Set while the library folder doesn't answer (a network share that hangs
   // or dropped); the api syncs it again by itself once it does (#251).
   const [unreachable, setUnreachable] = useState<string | null>(null);
@@ -94,26 +92,6 @@ export function LibraryTab({
     api.getLibraryStatus().then(show, () => {});
     return () => sub.close();
   }, [loadLibrary]);
-
-  async function handleRescan(): Promise<void> {
-    if (syncing) return;
-    setSyncing(true);
-    setSyncError(null);
-    setSyncMessage(null);
-    try {
-      const result = await api.syncLibrary();
-      await loadLibrary();
-      setSyncMessage(
-        result.imported > 0
-          ? `Imported ${result.imported} new book${result.imported === 1 ? "" : "s"}`
-          : "Up to date",
-      );
-    } catch (err) {
-      setSyncError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSyncing(false);
-    }
-  }
 
   const title = fullPage ? (
     <div className="page-header">
@@ -164,7 +142,7 @@ export function LibraryTab({
     ? "No books match your search."
     : activeShelf
       ? "No books on this shelf."
-      : `No books found in ${libraryFolderPath} — add books there (PDF, EPUB, MOBI, Word, text or Markdown) and Rescan.`;
+      : `No books found in ${libraryFolderPath} — add books there (PDF, EPUB, MOBI, Word, text or Markdown), then Rescan now in Settings.`;
 
   const sortSelect = (
     <select
@@ -184,17 +162,6 @@ export function LibraryTab({
         </option>
       ))}
     </select>
-  );
-
-  const rescan = (
-    <button
-      type="button"
-      className="library-tab-rescan"
-      disabled={syncing}
-      onClick={() => void handleRescan()}
-    >
-      {syncing ? "Rescanning…" : "Rescan folder"}
-    </button>
   );
 
   const selectButton = (
@@ -217,7 +184,6 @@ export function LibraryTab({
           <div className="page-header-tools">
             {sortSelect}
             {selectButton}
-            {rescan}
             <SearchField value={query} onChange={setQuery} label="Search library" />
           </div>
         </div>
@@ -235,17 +201,12 @@ export function LibraryTab({
           />
           {sortSelect}
           {selectButton}
-          {rescan}
         </div>
       )}
       {unreachable ? (
         <p className="library-tab-sync-error" role="status">
           {unreachable}. Kotoba syncs it again as soon as it answers.
         </p>
-      ) : syncError ? (
-        <p className="library-tab-sync-error">{syncError}</p>
-      ) : syncMessage ? (
-        <p className="library-tab-sync-message">{syncMessage}</p>
       ) : null}
       <CollectionChips
         context={shelfContext}

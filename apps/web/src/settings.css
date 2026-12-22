@@ -360,6 +360,7 @@ button:focus-visible,
 .settings-library-caption code { font-size: 12px; }
 .settings-library-path-input { width: 100%; }
 .settings-library-path-desktop { display: flex; align-items: center; gap: 8px; }
+.settings-library-rescan { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
 .settings-library-path-display {
   flex: 1;
   min-width: 0;

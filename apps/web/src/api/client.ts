@@ -581,8 +581,8 @@ export function removeModelDownload(id: string): Promise<VoiceModel[]> {
 // ---- Library folder auto-import ("sync") ----
 
 /** `POST /api/library/sync` -- scans the configured library folder and
- * imports every not-yet-imported PDF/EPUB it finds (see `LibraryTab.tsx`'s
- * "Rescan folder" button and `SettingsDialog.tsx`'s post-save sync). A 400
+ * imports every not-yet-imported PDF/EPUB it finds (Settings' "Rescan now"
+ * button and its post-save sync, both in `SettingsDialog.tsx`). A 400
  * (library not configured/not resolvable) surfaces via the thrown
  * `ApiError`'s `.message` (the server's `detail`), same as every other
  * endpoint here. */

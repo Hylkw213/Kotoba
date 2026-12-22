@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   engines: [] as Engine[],
   loadSettings: vi.fn(),
   saveSettings: vi.fn(),
+  loadLibrary: vi.fn(async () => {}),
 }));
 
 vi.mock("../store/reader", () => ({
@@ -48,6 +49,7 @@ const sse = vi.hoisted(() => ({
   handlers: {} as Record<string, (d: unknown) => void>,
 }));
 const getEnginePool = vi.fn<() => Promise<EnginePool>>();
+const syncLibrary = vi.fn(async () => ({ imported: 2, skipped: 0, total: 2, errors: 0 }));
 vi.mock("../api/sse", () => ({
   globalEventsUrl: () => "/api/events",
   subscribeToEvents: (
@@ -64,6 +66,7 @@ vi.mock("../api/client", async (importOriginal) => {
     ...actual,
     getGpuStatus: () => getGpuStatus(),
     getEnginePool: () => getEnginePool(),
+    syncLibrary: () => syncLibrary(),
     getStorageAudio: async () => ({
       total_bytes: 0,
       docs: [],
@@ -696,6 +699,40 @@ describe("SettingsDialog", () => {
       "#settings-library-path",
     )!;
     expect(input.value).toBe("/home/user/Books");
+  });
+
+  it("Rescan now syncs the library folder and says what it found", async () => {
+    state.settings = {
+      ...baseSettings(),
+      library_folder_path: "/home/user/Books",
+    };
+    syncLibrary.mockClear();
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Library");
+
+    const button = container.querySelector<HTMLButtonElement>(
+      ".settings-library-rescan-button",
+    )!;
+    expect(button.textContent).toBe("Rescan now");
+    await act(async () => {
+      button.click();
+    });
+    expect(syncLibrary).toHaveBeenCalledTimes(1);
+    expect(state.loadLibrary).toHaveBeenCalled();
+    expect(
+      container.querySelector(".settings-library-rescan [role=status]")
+        ?.textContent,
+    ).toBe("Imported 2 new books");
+  });
+
+  it("offers no Rescan now without a library folder", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Library");
+    expect(container.querySelector(".settings-library-rescan-button")).toBeNull();
   });
 
   it("blurring the library folder path input commits it via saveSettings", async () => {

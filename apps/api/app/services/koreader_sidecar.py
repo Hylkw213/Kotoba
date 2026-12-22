@@ -41,7 +41,7 @@ actually in `chunks.json` (skippable front-matter blocks have sentences
 but no chunks, and the player can only resume from a chunk).
 
 When it runs: `services/library_sync.py` checks every ready library doc's
-sidecar on each sync (startup, "Rescan folder", Settings save) and
+sidecar on each sync (startup, "Rescan now", Settings save) and
 re-applies it when its mtime changed since last applied
 (`documents.koreader_sidecar_mtime`), or when `RESOLVER_VERSION` is newer
 than the one that produced the stored position -- so re-copying a

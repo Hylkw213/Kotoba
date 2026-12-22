@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import * as api from "../api/client";
 import { useReaderStore } from "../store/reader";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useModalFocus } from "../lib/useModalFocus";
@@ -92,6 +93,30 @@ function LibrarySetting({ saver }: { saver: SettingsSaver }) {
   const [libraryPathDraft, setLibraryPathDraft] = useState(settings?.library_folder_path ?? "");
   const [librarySaving, setLibrarySaving] = useState(false);
   const [libraryError, setLibraryError] = useState<string | null>(null);
+  // "Rescan now": books are imported by themselves at startup and when the
+  // folder is saved; this picks up ones added while Kotoba runs.
+  const [rescanning, setRescanning] = useState(false);
+  const [rescanMessage, setRescanMessage] = useState<string | null>(null);
+
+  async function handleRescan(): Promise<void> {
+    if (rescanning) return;
+    setRescanning(true);
+    setLibraryError(null);
+    setRescanMessage(null);
+    try {
+      const result = await api.syncLibrary();
+      await loadLibrary();
+      setRescanMessage(
+        result.imported > 0
+          ? `Imported ${result.imported} new book${result.imported === 1 ? "" : "s"}`
+          : "Up to date",
+      );
+    } catch (err) {
+      setLibraryError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRescanning(false);
+    }
+  }
 
   async function handleLibraryPathCommit(value: string): Promise<void> {
     if (!settings || librarySaving) return;
@@ -124,6 +149,23 @@ function LibrarySetting({ saver }: { saver: SettingsSaver }) {
     setLibraryPathDraft("");
     void handleLibraryPathCommit("");
   }
+
+  // Inside each folder block: a direct child of the group gets a divider.
+  const rescanRow = settings?.library_folder_path ? (
+    <div className="settings-library-rescan">
+      <button
+        type="button"
+        className="settings-voice-button settings-library-rescan-button"
+        disabled={rescanning || librarySaving}
+        onClick={() => void handleRescan()}
+      >
+        {rescanning ? "Rescanning…" : "Rescan now"}
+      </button>
+      <span className="settings-library-caption" role="status">
+        {rescanMessage ?? "Looks for books added since Kotoba started."}
+      </span>
+    </div>
+  ) : null;
 
   const formats = "PDF, EPUB, MOBI, Word, text and Markdown";
   return (
@@ -158,6 +200,7 @@ function LibrarySetting({ saver }: { saver: SettingsSaver }) {
               Books in this folder ({formats}) are added to your library by themselves. It has to be inside your home
               folder.
             </p>
+            {rescanRow}
           </div>
         ) : (
           <div className="settings-library-block">
@@ -182,6 +225,7 @@ function LibrarySetting({ saver }: { saver: SettingsSaver }) {
               has to be inside that machine&apos;s home directory (mounted automatically; <code>~/</code> works), see the
               README.
             </p>
+            {rescanRow}
           </div>
         )}
         {libraryError && (

@@ -23,10 +23,7 @@ def docs() -> list[dict]:
 
 with sync_playwright() as p:
     browser = p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
-    page = browser.new_page(viewport={"width": 1440, "height": 900})
-    page.goto(BASE)
-    page.get_by_role("button", name="Rescan folder").click()
-    page.close()
+    urllib.request.urlopen(urllib.request.Request(BASE + "api/library/sync", method="POST"))
     for _ in range(300):  # until every book is extracted
         found = docs()
         if len(found) >= 6 and all(d["status"] == "ready" for d in found):

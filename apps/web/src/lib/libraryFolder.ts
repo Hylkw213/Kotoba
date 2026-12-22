@@ -3,7 +3,7 @@ import type { SettingsUpdate } from "../api/types";
 
 /** Saves the library folder and imports its books right away ("" clears the
  * folder). The import is best effort: if it fails the folder is still saved,
- * and the Library page's "Rescan folder" retries. */
+ * and Settings' "Rescan now" retries. */
 export async function saveLibraryFolder(
   path: string,
   store: { saveSettings: (update: SettingsUpdate) => Promise<void>; loadLibrary: () => Promise<void> },
