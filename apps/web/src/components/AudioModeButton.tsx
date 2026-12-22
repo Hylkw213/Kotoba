@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AudioMode } from "../api/types";
 import { useReaderStore } from "../store/reader";
-import { Menu, MenuItem, useDropdown } from "../ui";
+import { IconButton, Menu, MenuItem, useDropdown } from "../ui";
 import { IconAudioFull, IconAudioSave, IconAudioStream } from "./icons";
 
 /** Per-book audio mode (ADR 0033): the reader top-bar icon opens a menu with
@@ -90,17 +90,16 @@ export function AudioModeButton({ toggle }: { toggle: AudioModeToggle }) {
 
   return (
     <span className="reader-audio-mode" ref={menu.wrapRef}>
-      <button
+      <IconButton
         ref={menu.triggerRef}
-        type="button"
         className="reader-icon-button reader-audio-mode-button"
         data-audio-mode={toggle.mode}
-        aria-label={label}
+        label={label}
         title={label}
         {...menu.triggerProps}
       >
         <Icon />
-      </button>
+      </IconButton>
       {menu.open && (
         <Menu className="reader-audio-mode-menu" label="Audio mode" onClose={menu.close}>
           {MODES.map((m) => {

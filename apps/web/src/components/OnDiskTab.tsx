@@ -28,6 +28,7 @@ import { CoverThumb } from "./CoverThumb";
 import { IconNavTrash } from "./icons";
 import { PrepareDialog } from "./PrepareDialog";
 import { formatBytes } from "../lib/format";
+import { Button } from "../ui";
 
 const REFRESH_MS = 30_000;
 const THROTTLE_MS = 1_500;
@@ -423,15 +424,18 @@ export function OnDiskTab({
             {confirmingUnused
               ? `Delete ${formatBytes(unused)} in voices this book doesn't play now?`
               : `Delete ${formatBytes(b.doc.audio_bytes)} of audio?`}
-            <button
-              type="button"
+            <Button
+              variant="danger"
+              size="sm"
+              pill
               className="disk-confirm-delete"
               onClick={() => void (confirmingUnused ? deleteUnused : deleteAudio)(b.doc.doc_id)}
             >
               Delete
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              size="sm"
+              pill
               className="disk-confirm-cancel"
               onClick={() => {
                 setConfirmId(null);
@@ -439,7 +443,7 @@ export function OnDiskTab({
               }}
             >
               Cancel
-            </button>
+            </Button>
           </span>
         )}
       </li>
@@ -549,16 +553,18 @@ export function OnDiskTab({
                         {picked.length === 1 ? "1 book" : `${picked.length} books`}? The books stay in the library.
                       </span>
                       <span className="disk-selbar-actions">
-                        <button
-                          type="button"
+                        <Button
+                          variant="destructive"
+                          size="lg"
+                          pill
                           className="selection-primary disk-selbar-danger"
                           onClick={() => void deleteSelected(picked.map((b) => b.doc.doc_id))}
                         >
                           Delete
-                        </button>
-                        <button type="button" className="selection-secondary" onClick={() => setBulk(null)}>
+                        </Button>
+                        <Button size="lg" pill className="selection-secondary" onClick={() => setBulk(null)}>
                           Cancel
-                        </button>
+                        </Button>
                       </span>
                     </div>
                   ) : (
@@ -569,19 +575,22 @@ export function OnDiskTab({
                         {bulkError && <span className="disk-selbar-error"> · {bulkError}</span>}
                       </span>
                       <span className="disk-selbar-actions">
-                        <button
-                          type="button"
+                        <Button
+                          variant="primary"
+                          size="lg"
+                          pill
                           className="selection-primary"
                           disabled={pickedDocs.length === 0}
                           onClick={() => setBulk("prepare")}
                         >
                           Prepare…
-                        </button>
-                        <button type="button" className="selection-secondary" onClick={() => setBulk("confirm-delete")}>
+                        </Button>
+                        <Button size="lg" pill className="selection-secondary" onClick={() => setBulk("confirm-delete")}>
                           Delete audio
-                        </button>
-                        <button
-                          type="button"
+                        </Button>
+                        <Button
+                          size="lg"
+                          pill
                           className="selection-secondary"
                           onClick={() => {
                             setSelected(new Set());
@@ -589,7 +598,7 @@ export function OnDiskTab({
                           }}
                         >
                           Clear
-                        </button>
+                        </Button>
                       </span>
                     </div>
                   ))}
@@ -621,16 +630,18 @@ export function OnDiskTab({
                         <span className="disk-size">{formatBytes(exp.bytes)}</span>
                         {confirmExport === exp.job_id ? (
                           <span className="disk-export-confirm" role="group" aria-label={`Delete the export of ${doc.title}`}>
-                            <button
-                              type="button"
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              pill
                               className="disk-confirm-delete"
                               onClick={() => void deleteExportFile(exp.job_id)}
                             >
                               Delete
-                            </button>
-                            <button type="button" className="disk-confirm-cancel" onClick={() => setConfirmExport(null)}>
+                            </Button>
+                            <Button size="sm" pill className="disk-confirm-cancel" onClick={() => setConfirmExport(null)}>
                               Cancel
-                            </button>
+                            </Button>
                           </span>
                         ) : (
                           <button

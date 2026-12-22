@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { VolumeGlyph, VolumeMutedGlyph } from "./playerIcons";
+import { IconButton } from "../ui";
 
 /** Mute button + volume slider, extracted from the player bar.
  * Muting drives the volume to 0 and unmuting restores the last non-zero
@@ -48,14 +49,14 @@ export function VolumeControl({
     <div
       className={["player-bar-volume", className, dragging && "is-dragging"].filter(Boolean).join(" ")}
     >
-      <button
-        type="button"
+      <IconButton
+        variant="quiet"
         className="player-bar-icon player-bar-mute"
-        aria-label={volume === 0 ? "Unmute" : "Mute"}
+        label={volume === 0 ? "Unmute" : "Mute"}
         onClick={toggleMute}
       >
         {volume === 0 ? <VolumeMutedGlyph /> : <VolumeGlyph />}
-      </button>
+      </IconButton>
       <div className="player-bar-volume-pop">
         <div
           className="player-bar-scrub player-bar-volume-track"

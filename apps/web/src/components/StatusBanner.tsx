@@ -4,6 +4,7 @@ import type { Engine, GpuStatus } from "../api/types";
 import { availabilityReason, bannerEngines, detailedReason, shortReason } from "./engineAvailability";
 import { useReaderStore } from "../store/reader";
 import { formatMemory } from "../lib/format";
+import { IconButton } from "../ui";
 
 // How often the banner polls `GET /api/gpu` for `pressure` while mounted
 // (i.e. always -- see the module docstring below) -- `pressure` isn't part
@@ -116,14 +117,14 @@ export function StatusBanner({
       {showPressureNotice && (
         <span className="engine gpu-pressure-notice">
           <span className="status-banner-text gpu-paused-text">{pressureText}</span>
-          <button
-            type="button"
+          <IconButton
+            size="xs"
             className="status-banner-dismiss"
-            aria-label="Dismiss VRAM-pressure notice"
+            label="Dismiss VRAM-pressure notice"
             onClick={() => setPressureNoticeDismissed(true)}
           >
             <DismissIcon />
-          </button>
+          </IconButton>
         </span>
       )}
       {notable.map((e) => {
@@ -136,14 +137,14 @@ export function StatusBanner({
               {e.display_name}
               {reason && <span className="engine-progress"> — {shortReason(reason, 120)}</span>}
             </span>
-            <button
-              type="button"
+            <IconButton
+              size="xs"
               className="status-banner-dismiss"
-              aria-label={`Dismiss ${e.display_name} status`}
+              label={`Dismiss ${e.display_name} status`}
               onClick={() => setDismissed((d) => ({ ...d, [e.id]: reason ?? "" }))}
             >
               <DismissIcon />
-            </button>
+            </IconButton>
           </span>
         );
       })}

@@ -35,8 +35,8 @@ const COUNTED: Record<string, RegExp> = {
   dialog: /role="dialog"/g,
 };
 
-/** Old feature button classes whose look is now <Button>'s. On a raw
- * <button> they mean a copy of the button style is back. */
+/** Old feature button classes whose look is now <Button>'s or
+ * <IconButton>'s. On a raw <button> they mean a copy of the style is back. */
 const RETIRED_BUTTON_CLASSES = [
   "settings-save",
   "settings-voice-button",
@@ -50,6 +50,47 @@ const RETIRED_BUTTON_CLASSES = [
   "dl-ghost",
   "dl-action",
   "modal-close",
+  // Icon buttons: <IconButton>.
+  "player-bar-icon",
+  "reader-icon-button",
+  "nav-hide-button",
+  "generation-queue-btn",
+  "dl-menu-button",
+  "dl-cog",
+  "np-btn",
+  "exports-icon-btn",
+  "library-item-menu-button",
+  "book-search-close",
+  "voice-row-icon",
+  "voice-row-preview",
+  "status-banner-dismiss",
+  // More text buttons: <Button variant size pill>.
+  "selection-primary",
+  "selection-secondary",
+  "export-start",
+  "export-cancel",
+  "exports-item-confirm-yes",
+  "exports-item-confirm-no",
+  "exports-item-retry",
+  "trash-item-restore",
+  "library-tab-open-settings",
+  "reader-open-error-primary",
+  "reader-open-error-secondary",
+  "bookmark-cancel",
+  "bookmark-delete",
+  "bookmarks-export",
+  "setup-hide",
+  "prepare-listen",
+  "reading-settings-reset",
+  "progress-bar-cancel",
+  "player-bar-retry",
+  "export-existing-override",
+  "dl-link",
+  "downloads-confirm-yes",
+  "downloads-confirm-no",
+  "downloads-delete",
+  "disk-confirm-delete",
+  "disk-confirm-cancel",
 ];
 
 /** Not dialogs, so they may use the dialog hooks themselves: the docked
@@ -80,7 +121,11 @@ describe("atomic design guard", () => {
   });
 
   it("CSS outside ui/ never styles a part's own .ui- classes", () => {
-    const bad = css.filter((p) => /\.ui-[a-z]/.test(read(p))).map(rel);
+    // `:not(.ui-button, …)` is allowed: it keeps a rule for raw elements off
+    // the parts (see "How the web CSS is layered" in the guide).
+    const bad = css
+      .filter((p) => /\.ui-[a-z]/.test(read(p).replace(/:not\([^)]*\)/g, "")))
+      .map(rel);
     expect(bad, "change the part in ui/, or add a variant").toEqual([]);
   });
 
@@ -93,7 +138,7 @@ describe("atomic design guard", () => {
         if (hit) bad.push(`${rel(p)}: <button className="${hit}">`);
       }
     }
-    expect(bad, "use <Button> (or <CloseButton>) from ../ui").toEqual([]);
+    expect(bad, "use <Button>, <IconButton> or <CloseButton> from ../ui").toEqual([]);
   });
 
   it("raw controls only ever go down (ui/atomic-baseline.json)", () => {

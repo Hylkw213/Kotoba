@@ -13,7 +13,7 @@ import { CloneForm } from "./CloneForm";
 import { DesignForm } from "./DesignForm";
 import { MixedVoices } from "./MixedVoices";
 import { PaceForm } from "./PaceForm";
-import { Button, Modal, ModalHeader } from "../ui";
+import { Button, IconButton, Modal, ModalHeader } from "../ui";
 import { IconCheck, IconPlay, IconStar, IconStop, IconTrash } from "./modalIcons";
 import { formatSize } from "../lib/prepareEstimate";
 import { useFavouriteVoices } from "../lib/useFavouriteVoices";
@@ -754,14 +754,14 @@ export function VoiceRow({
   return (
     <div ref={rowRef} className={`voice-row${highlighted ? " selected" : ""}${ready ? "" : " not-installed"}`} data-voice={voice.id}>
       {hasPreview ? (
-        <button
-          type="button"
+        <IconButton
+          round
           className="voice-row-preview"
-          aria-label={previewing ? `Stop preview of ${voice.name}` : `Preview ${voice.name}`}
+          label={previewing ? `Stop preview of ${voice.name}` : `Preview ${voice.name}`}
           onClick={onTogglePreview}
         >
           {previewing ? <IconStop /> : <IconPlay />}
-        </button>
+        </IconButton>
       ) : (
         <span className="voice-row-preview" aria-hidden="true" />
       )}
@@ -795,26 +795,28 @@ export function VoiceRow({
       {state === "waiting" && <span className="voice-row-state">Not ready yet</span>}
       {state === "unavailable" && <span className="voice-row-state">Not available</span>}
       {onDelete && !blending && (
-        <button
-          type="button"
+        <IconButton
+          size="sm"
+          round
           className="voice-row-icon"
-          aria-label={`Delete ${voice.name}`}
+          label={`Delete ${voice.name}`}
           title="Delete this voice"
           onClick={onDelete}
         >
           <IconTrash />
-        </button>
+        </IconButton>
       )}
-      <button
-        type="button"
+      <IconButton
+        size="sm"
+        round
         className="voice-row-icon voice-row-favourite"
-        aria-label={`Favourite ${voice.name}`}
+        label={`Favourite ${voice.name}`}
         aria-pressed={favourite}
         title={favourite ? "Remove from favourites" : "Add to favourites"}
         onClick={onToggleFavourite}
       >
         <IconStar on={favourite} />
-      </button>
+      </IconButton>
     </div>
   );
 }

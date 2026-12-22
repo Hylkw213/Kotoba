@@ -1,4 +1,4 @@
-import { Menu, MenuItem, MenuSeparator, useOutsidePress } from "../ui";
+import { IconButton, Menu, MenuItem, MenuSeparator, useOutsidePress } from "../ui";
 import { prefetchCovers } from "../lib/coverCache";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "../store/reader";
@@ -756,10 +756,11 @@ export function Library({
             className="library-item-menu"
             ref={doc.id === openMenuDocId ? openMenuRef : undefined}
           >
-            <button
-              type="button"
+            <IconButton
+              variant="overlay"
+              size="sm"
               className="library-item-menu-button"
-              aria-label={`More options for ${doc.title}`}
+              label={`More options for ${doc.title}`}
               aria-haspopup="true"
               aria-expanded={doc.id === openMenuDocId}
               onClick={(e) => {
@@ -768,7 +769,7 @@ export function Library({
               }}
             >
               <IconEllipsis />
-            </button>
+            </IconButton>
             {doc.id === openMenuDocId && (
               <Menu
                 className="library-item-menu-dropdown"

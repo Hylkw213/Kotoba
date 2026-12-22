@@ -1,3 +1,4 @@
+import { Button } from "../ui";
 /**
  * Reusable progress bar component for displaying long-running tasks.
  * Shows a horizontal bar with fill proportional to `fraction`, with optional
@@ -65,13 +66,14 @@ export function ProgressBar({
           {rateLabel && <span className="progress-bar-rate">{rateLabel}</span>}
           {etaText && <span className="progress-bar-eta">{etaText}</span>}
           {onCancel && (
-            <button
+            <Button
+              size="sm"
               className="progress-bar-cancel"
               onClick={onCancel}
               aria-label="Cancel operation"
             >
               Cancel
-            </button>
+            </Button>
           )}
         </div>
       )}

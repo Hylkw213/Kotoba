@@ -1,20 +1,51 @@
-/* A round, borderless button holding only an icon (<IconButton>, the
- * dialogs' ✕). Tokens come from the top of styles.css. */
+/* Icon-only buttons (<IconButton>, <CloseButton>). Tokens come from the top
+ * of styles.css. */
 @layer ui {
   .ui-icon-button {
     display: inline-flex;
+    flex: none;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 32px;
+    height: 32px;
     padding: 0;
     border: none;
-    border-radius: 50%;
+    border-radius: 8px;
     background: transparent;
     color: var(--text-muted);
     line-height: 1;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background-color 120ms ease-out, color 120ms ease-out;
   }
-  .ui-icon-button svg { width: 14px; height: 14px; }
-  .ui-icon-button:hover:not(:disabled) { color: var(--text); background: var(--bg-selected); }
+  .ui-icon-button:hover:not(:disabled),
+  .ui-icon-button--active,
+  .ui-icon-button[aria-pressed="true"] {
+    color: var(--text);
+    background: var(--bg-selected);
+  }
   .ui-icon-button:disabled { opacity: 0.4; cursor: default; }
+  .ui-icon-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  .ui-icon-button--sm { width: 28px; height: 28px; }
+  .ui-icon-button--sm svg { width: 14px; height: 14px; }
+  .ui-icon-button--xs { width: 20px; height: 18px; border-radius: 4px; }
+  .ui-icon-button--xs:hover:not(:disabled) { background: transparent; }
+  .ui-icon-button--round { border-radius: 50%; }
+
+  .ui-icon-button--quiet { border-radius: 50%; color: inherit; }
+  .ui-icon-button--quiet:hover:not(:disabled),
+  .ui-icon-button--quiet.ui-icon-button--active,
+  .ui-icon-button--quiet[aria-pressed="true"] {
+    color: var(--text);
+    background: transparent;
+  }
+
+  .ui-icon-button--overlay {
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--bg-raised) 85%, transparent);
+    color: var(--text);
+  }
+  .ui-icon-button--overlay:hover:not(:disabled),
+  .ui-icon-button--overlay.ui-icon-button--active { background: var(--bg-raised); }
 }

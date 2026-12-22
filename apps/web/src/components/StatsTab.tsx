@@ -15,6 +15,7 @@ import {
 import { formatDuration } from "../lib/format";
 import { CoverThumb } from "./CoverThumb";
 import "../stats.css";
+import { Button } from "../ui";
 
 const REFRESH_MS = 60_000;
 const PERIODS: { value: StatsPeriod; label: string }[] = [
@@ -226,17 +227,17 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
         {confirmClear ? (
           <div className="downloads-confirm">
             Clear all listening history?{" "}
-            <button type="button" className="downloads-confirm-yes" disabled={clearing} onClick={() => void clearHistory()}>
+            <Button variant="danger" size="sm" className="downloads-confirm-yes" disabled={clearing} onClick={() => void clearHistory()}>
               Yes
-            </button>
-            <button type="button" className="downloads-confirm-no" onClick={() => setConfirmClear(false)}>
+            </Button>
+            <Button size="sm" className="downloads-confirm-no" onClick={() => setConfirmClear(false)}>
               No
-            </button>
+            </Button>
           </div>
         ) : (
-          <button type="button" className="downloads-delete" onClick={() => setConfirmClear(true)}>
+          <Button size="sm" className="downloads-delete" onClick={() => setConfirmClear(true)}>
             Clear listening history
-          </button>
+          </Button>
         )}
       </div>
     </div>

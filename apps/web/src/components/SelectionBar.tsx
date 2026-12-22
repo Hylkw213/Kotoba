@@ -1,3 +1,4 @@
+import { Button } from "../ui";
 /** The Library's selection-mode action bar: sticks to the bottom of the
  * library pane (so it sits above the docked player), says what is selected
  * and offers the one verb, Prepare, plus a few neighbours. No Done button:
@@ -39,12 +40,12 @@ export function SelectionBar({
           Preparing {confirmCount} books can take hours on this computer. Prepare them?
         </p>
         <div className="selection-bar-actions">
-          <button type="button" className="selection-primary" onClick={onConfirm}>
+          <Button variant="primary" size="lg" pill className="selection-primary" onClick={onConfirm}>
             Prepare
-          </button>
-          <button type="button" className="selection-secondary" onClick={onCancelConfirm}>
+          </Button>
+          <Button size="lg" pill className="selection-secondary" onClick={onCancelConfirm}>
             Cancel
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -57,8 +58,10 @@ export function SelectionBar({
         {skipped > 0 && <span className="selection-bar-note"> · {skipped} already prepared or queued</span>}
       </span>
       <div className="selection-bar-actions">
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          size="lg"
+          pill
           className="selection-primary"
           disabled={preparable === 0}
           onClick={onPrepare}
@@ -71,13 +74,13 @@ export function SelectionBar({
           }
         >
           {skipped > 0 && preparable > 0 ? `Prepare ${preparable}` : "Prepare"}
-        </button>
-        <button type="button" className="selection-secondary" disabled={none} onClick={onAddToCollection}>
+        </Button>
+        <Button size="lg" pill className="selection-secondary" disabled={none} onClick={onAddToCollection}>
           Add to collection…
-        </button>
-        <button type="button" className="selection-secondary" disabled={none} onClick={onMarkFinished}>
+        </Button>
+        <Button size="lg" pill className="selection-secondary" disabled={none} onClick={onMarkFinished}>
           Mark as finished
-        </button>
+        </Button>
       </div>
     </div>
   );

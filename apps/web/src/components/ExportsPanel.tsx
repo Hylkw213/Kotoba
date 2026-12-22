@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Menu, MenuItem, useDropdown } from "../ui";
+import { Button, IconButton, IconLink, Menu, MenuItem, useDropdown } from "../ui";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
@@ -205,10 +205,10 @@ function SendToPhone({ exportId, phones }: { exportId: string; phones: PhoneDevi
 
   return (
     <span className="exports-item-phone" ref={menu.wrapRef}>
-      <button
+      <IconButton
         ref={menu.triggerRef}
-        type="button"
         className="exports-icon-btn"
+        label="Send to phone"
         title="Send to phone"
         disabled={busy}
         aria-haspopup={phones.length > 1 ? "menu" : undefined}
@@ -217,7 +217,7 @@ function SendToPhone({ exportId, phones }: { exportId: string; phones: PhoneDevi
       >
         <IconPhone />
         <span className="exports-sr">Send to phone</span>
-      </button>
+      </IconButton>
       {menu.open && (
         <Menu className="exports-item-phone-menu" label="Send to phone" onClose={menu.close}>
           {phones.map((p) => (
@@ -526,43 +526,37 @@ function ExportItemRow({
         </div>
         <div className="exports-item-actions">
           {canDownload && (
-            <a
-              className="exports-icon-btn"
-              href={item.download_url ?? undefined}
-              download
-              title="Download"
-              aria-label="Download"
-            >
+            <IconLink className="exports-icon-btn" href={item.download_url ?? undefined} download title="Download" label="Download">
               <IconDownload />
               <span className="exports-sr">Download</span>
-            </a>
+            </IconLink>
           )}
           {canDownload && phones.length > 0 && <SendToPhone exportId={item.job_id} phones={phones} />}
           {confirmingId === item.job_id ? (
             <span className="exports-item-confirm">
               Delete?
-              <button
-                type="button"
+              <Button
+                variant="danger"
+                size="sm"
                 className="exports-item-confirm-yes"
                 disabled={deletingId === item.job_id}
                 onClick={onDeleteConfirm}
               >
                 Yes
-              </button>
-              <button type="button" className="exports-item-confirm-no" onClick={onDeleteCancel}>
+              </Button>
+              <Button size="sm" className="exports-item-confirm-no" onClick={onDeleteCancel}>
                 No
-              </button>
+              </Button>
             </span>
           ) : (
-            <button
-              type="button"
+            <IconButton
               className="exports-icon-btn exports-item-delete"
-              aria-label="Delete export"
+              label="Delete export"
               title="Delete export"
               onClick={onDeleteClick}
             >
               <IconTrash />
-            </button>
+            </IconButton>
           )}
         </div>
       </div>
@@ -587,8 +581,9 @@ function ExportItemRow({
                   : ""}
                 finished parts are kept.
               </span>{" "}
-              <button
-                type="button"
+              <Button
+                variant="danger"
+                size="sm"
                 className="exports-item-confirm-yes"
                 onClick={() => {
                   setConfirmingCancel(false);
@@ -596,14 +591,14 @@ function ExportItemRow({
                 }}
               >
                 Stop export
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                size="sm"
                 className="exports-item-confirm-no"
                 onClick={() => setConfirmingCancel(false)}
               >
                 Keep going
-              </button>
+              </Button>
             </div>
           )}
         </div>
@@ -624,14 +619,14 @@ function ExportItemRow({
       {item.status === "failed" && (
         <div className="exports-item-error-row">
           <span className="export-error">{item.message || "Export failed"}</span>
-          <button
-            type="button"
+          <Button
+            size="sm"
             className="exports-item-retry"
             disabled={retryingId === item.job_id}
             onClick={onRetry}
           >
             {retryingId === item.job_id ? "Retrying…" : "Retry"}
-          </button>
+          </Button>
         </div>
       )}
 
@@ -640,15 +635,15 @@ function ExportItemRow({
           <span className="export-error">
             {cancelledStageLabel(jobProgress ?? item.progress_snapshot, item.progress)} —
           </span>
-          <button
-            type="button"
+          <Button
+            size="sm"
             className="exports-item-retry"
             disabled={retryingId === item.job_id}
             title="Re-runs decode/encode; synthesized audio is reused"
             onClick={onRetry}
           >
             {retryingId === item.job_id ? "Resuming…" : "Resume"}
-          </button>
+          </Button>
         </div>
       )}
     </li>

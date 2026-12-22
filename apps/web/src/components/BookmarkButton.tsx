@@ -9,6 +9,7 @@ import { sentenceBookmark } from "../player/bookmarkActions";
 import { useAudioStore } from "../store/audio";
 import { useBookmarksStore } from "../store/bookmarks";
 import { BookmarkAddGlyph, BookmarkGlyph } from "./BookmarkIcons";
+import { IconButton } from "../ui";
 
 export function BookmarkButton() {
   const player = usePlayer();
@@ -32,15 +33,16 @@ export function BookmarkButton() {
   const saved = flash && bookmarked;
 
   return (
-    <button
-      type="button"
-      className={`player-bar-icon${bookmarked ? " active" : ""}`}
-      aria-label={saved ? "Bookmark saved" : bookmarked ? "Remove bookmark" : "Bookmark this sentence"}
+    <IconButton
+      variant="quiet"
+      className="player-bar-icon"
+      active={bookmarked}
+      label={saved ? "Bookmark saved" : bookmarked ? "Remove bookmark" : "Bookmark this sentence"}
       aria-pressed={bookmarked}
       title={bookmarked ? "Remove this sentence's bookmark (B)" : "Bookmark this sentence (B)"}
       onClick={() => player.toggleBookmarkHere()}
     >
       {bookmarked ? <BookmarkGlyph filled /> : <BookmarkAddGlyph />}
-    </button>
+    </IconButton>
   );
 }

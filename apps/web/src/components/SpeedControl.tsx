@@ -6,7 +6,7 @@ import {
   clampSpeed,
   formatSpeedValue,
 } from "../player/constants";
-import { Popover, useDropdown } from "../ui";
+import { IconButton, Popover, useDropdown } from "../ui";
 import { MinusGlyph, PlusGlyph } from "./playerIcons";
 
 /** The player bar's speed control: a "1.25×" button opening a popover with a
@@ -39,15 +39,15 @@ export function SpeedControl({ speed, onChange }: { speed: number; onChange: (sp
             {formatSpeedValue(speed)}×
           </div>
           <div className="player-bar-speed-row">
-            <button
-              type="button"
+            <IconButton
+              variant="quiet"
               className="player-bar-icon player-bar-speed-nudge"
-              aria-label="Slower"
+              label="Slower"
               disabled={atMin}
               onClick={() => set(speed - SPEED_STEP)}
             >
               <MinusGlyph />
-            </button>
+            </IconButton>
             <div
               className="player-bar-scrub player-bar-speed-track"
               style={{ "--pct": `${((speed - SPEED_MIN) / (SPEED_MAX - SPEED_MIN)) * 100}%` } as React.CSSProperties}
@@ -66,15 +66,15 @@ export function SpeedControl({ speed, onChange }: { speed: number; onChange: (sp
                 onChange={(e) => set(Number(e.target.value))}
               />
             </div>
-            <button
-              type="button"
+            <IconButton
+              variant="quiet"
               className="player-bar-icon player-bar-speed-nudge"
-              aria-label="Faster"
+              label="Faster"
               disabled={atMax}
               onClick={() => set(speed + SPEED_STEP)}
             >
               <PlusGlyph />
-            </button>
+            </IconButton>
           </div>
           <div className="player-bar-speed-presets">
             {SPEED_PRESETS.map((p) => (

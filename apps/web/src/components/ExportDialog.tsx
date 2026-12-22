@@ -15,7 +15,7 @@ import type {
   Job,
 } from "../api/types";
 import "../exports.css";
-import { Modal } from "../ui";
+import { Button, ButtonLink, Modal } from "../ui";
 
 /** Finds a past/running export among `items` (the doc's `ExportsPanel`
  * list) that matches the top form's current settings -- so "Start a new
@@ -363,9 +363,9 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               <p>You have a cancelled export with these settings below — Resume it to pick up where it left off.</p>
             )}
             {matchingExport.status !== "running" && matchingExport.status !== "pending" && (
-              <button type="button" className="export-existing-override" onClick={() => setForceNew(true)}>
+              <Button variant="link" className="export-existing-override" onClick={() => setForceNew(true)}>
                 Start a new export anyway
-              </button>
+              </Button>
             )}
           </div>
         )}
@@ -390,22 +390,23 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       </div>
 
       <div className="export-footer">
-        <button type="button" className="export-cancel" onClick={onClose}>
+        <Button size="lg" className="export-cancel" onClick={onClose}>
           Cancel
-        </button>
+        </Button>
         {!job && matchingExport && !forceNew && matchingExport.status === "done" && matchingExport.download_url ? (
-          <a className="export-start" href={matchingExport.download_url} download>
+          <ButtonLink variant="primary" size="lg" className="export-start" href={matchingExport.download_url} download>
             Export
-          </a>
+          </ButtonLink>
         ) : (
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="lg"
             className="export-start"
             onClick={() => void startExport()}
             disabled={starting || !showExportButton || nothingSelected}
           >
             {starting ? "Starting…" : "Export"}
-          </button>
+          </Button>
         )}
       </div>
     </Modal>

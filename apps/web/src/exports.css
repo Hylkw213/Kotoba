@@ -255,16 +255,6 @@ never by colour alone. */
   margin-bottom: 0;
 }
 
-.export-dialog .export-existing-override {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--text);
-  font-size: 13px;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-
 .export-error {
   margin-top: 8px;
   font-size: 13px;
@@ -277,44 +267,6 @@ never by colour alone. */
   gap: 8px;
   padding: 14px 24px;
   border-top: 1px solid var(--border);
-}
-
-.export-dialog .export-cancel,
-.export-dialog .export-start {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 36px;
-  padding: 0 18px;
-  border-radius: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.export-dialog .export-cancel {
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text);
-}
-
-.export-dialog .export-cancel:hover {
-  background: var(--bg-selected);
-}
-
-.export-dialog .export-start {
-  border: 0;
-  background: var(--play-bg);
-  color: var(--play-fg);
-}
-
-.export-dialog .export-start:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
-.export-dialog .export-start:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 
 /* ---- exports list ------------------------------------------------------ */
@@ -409,31 +361,6 @@ never by colour alone. */
   gap: 2px;
 }
 
-.export-dialog .exports-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--text-muted);
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.export-dialog .exports-icon-btn:hover:not(:disabled) {
-  background: var(--bg-selected);
-  color: var(--text);
-}
-
-.export-dialog .exports-icon-btn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
 .exports-sr {
   position: absolute;
   width: 1px;
@@ -449,29 +376,6 @@ never by colour alone. */
   gap: 6px;
   font-size: 13px;
   color: var(--text-muted);
-}
-
-.export-dialog .exports-item-confirm-yes,
-.export-dialog .exports-item-confirm-no,
-.export-dialog .exports-item-retry {
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-.export-dialog .exports-item-confirm-yes {
-  color: var(--danger);
-}
-
-.export-dialog .exports-item-confirm-yes:hover:not(:disabled),
-.export-dialog .exports-item-confirm-no:hover,
-.export-dialog .exports-item-retry:hover:not(:disabled) {
-  background: var(--bg-selected);
 }
 
 .exports-item-progress,
@@ -616,18 +520,6 @@ never by colour alone. */
 
 .export-dialog .progress-bar-cancel {
   flex-shrink: 0;
-  height: 28px;
-  padding: 0 12px;
-  background: none;
-  border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: 8px;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.export-dialog .progress-bar-cancel:hover {
-  background: var(--bg-selected);
 }
 
 /* ---- keyboard shortcuts overlay ---------------------------------------- */

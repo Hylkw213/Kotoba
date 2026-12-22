@@ -24,6 +24,7 @@ import { skipBackS, skipForwardS } from "../player/skipIntervals";
 import "../player.css";
 import "./nowPlaying.css";
 import { formatClock } from "../lib/format";
+import { IconButton } from "../ui";
 
 export { STALE_PLAYING_MS, isStale };
 export type { NowPlayingReceived };
@@ -234,19 +235,19 @@ export function NowPlayingBar({
 
       <div className="now-playing-center">
         <div className="now-playing-transport">
-          <button type="button" className="np-btn" aria-label="Previous chapter" title="Previous chapter" onClick={() => void send({ action: "chapter", delta: -1 })}>
+          <IconButton variant="quiet" className="np-btn" label="Previous chapter" title="Previous chapter" onClick={() => void send({ action: "chapter", delta: -1 })}>
             <PrevChapterGlyph />
-          </button>
-          <button type="button" className="np-btn" aria-label={`Back ${skipBack} seconds`} title={`Back ${skipBack} seconds`} onClick={() => void send({ action: "skip", delta_ms: -skipBack * 1000 })}>
+          </IconButton>
+          <IconButton variant="quiet" className="np-btn" label={`Back ${skipBack} seconds`} title={`Back ${skipBack} seconds`} onClick={() => void send({ action: "skip", delta_ms: -skipBack * 1000 })}>
             <SkipBackGlyph seconds={skipBack} />
-          </button>
+          </IconButton>
           {toggle}
-          <button type="button" className="np-btn" aria-label={`Forward ${skipForward} seconds`} title={`Forward ${skipForward} seconds`} onClick={() => void send({ action: "skip", delta_ms: skipForward * 1000 })}>
+          <IconButton variant="quiet" className="np-btn" label={`Forward ${skipForward} seconds`} title={`Forward ${skipForward} seconds`} onClick={() => void send({ action: "skip", delta_ms: skipForward * 1000 })}>
             <SkipForwardGlyph seconds={skipForward} />
-          </button>
-          <button type="button" className="np-btn" aria-label="Next chapter" title="Next chapter" onClick={() => void send({ action: "chapter", delta: 1 })}>
+          </IconButton>
+          <IconButton variant="quiet" className="np-btn" label="Next chapter" title="Next chapter" onClick={() => void send({ action: "chapter", delta: 1 })}>
             <NextChapterGlyph />
-          </button>
+          </IconButton>
         </div>
         <div className="now-playing-progress">
           <span className="now-playing-time">{formatClock(shownMs / 1000)}</span>

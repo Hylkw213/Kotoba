@@ -12,7 +12,7 @@ import {
 } from "../store/reading";
 import { Segmented } from "./Segmented";
 import { Switch } from "./settingsUi";
-import { Popover, useDropdown } from "../ui";
+import { Button, IconButton, Popover, useDropdown } from "../ui";
 
 /** `pages`: a PDF's own pages are shown, so only the sentence highlight
  * applies; what is about the text is left out. */
@@ -44,18 +44,17 @@ export function ReadingSettingsMenu({ pages = false }: { pages?: boolean }) {
 
   return (
     <div className="chapters-menu" ref={menu.wrapRef}>
-      <button
+      <IconButton
         ref={menu.triggerRef}
-        type="button"
         className="reader-icon-button reading-settings-button"
-        aria-label="Reading settings"
+        label="Reading settings"
         title="Text and highlighting"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={menu.toggle}
       >
         <span aria-hidden="true">Aa</span>
-      </button>
+      </IconButton>
       {open && (
         <Popover className="chapters-menu-popover reading-settings" label="Reading settings" onClose={menu.close}>
           {!pages && (
@@ -135,14 +134,14 @@ export function ReadingSettingsMenu({ pages = false }: { pages?: boolean }) {
             !reading.highlightSentence && (pages || !reading.highlightWord),
           )}
           <hr />
-          <button
-            type="button"
+          <Button
+            size="sm"
             className="reading-settings-reset"
             disabled={isDefaultReading(reading)}
             onClick={resetReading}
           >
             Reset
-          </button>
+          </Button>
         </Popover>
       )}
     </div>

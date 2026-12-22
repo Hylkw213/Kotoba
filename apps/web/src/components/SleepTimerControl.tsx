@@ -1,4 +1,4 @@
-import { Menu, MenuItem, MenuLabel, useOutsidePress } from "../ui";
+import { IconButton, Menu, MenuItem, MenuLabel, useOutsidePress } from "../ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePlayer } from "../player/PlayerContext";
 import { useAudioStore } from "../store/audio";
@@ -224,10 +224,11 @@ export function SleepTimerControl() {
 
   return (
     <div className="player-bar-speed-wrap" ref={rootRef}>
-      <button
-        type="button"
-        className={`player-bar-icon player-bar-sleep${active ? " active" : ""}`}
-        aria-label={status ? `Stop timer: ${status}` : "Stop timer"}
+      <IconButton
+        variant="quiet"
+        className="player-bar-icon player-bar-sleep"
+        active={active}
+        label={status ? `Stop timer: ${status}` : "Stop timer"}
         title={status ?? "Stop playing after…"}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -253,7 +254,7 @@ export function SleepTimerControl() {
           </svg>
         )}
         <TimerGlyph />
-      </button>
+      </IconButton>
       {open && (
         <Menu
           className="player-bar-popover player-bar-sleep-popover"

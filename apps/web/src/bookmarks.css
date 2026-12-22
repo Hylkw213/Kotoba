@@ -71,20 +71,6 @@
 .bookmark-error { margin: 0; color: var(--danger); font-size: 13px; }
 .bookmark-dialog-actions { display: flex; align-items: center; gap: 8px; }
 .bookmark-dialog-spacer { flex: 1; }
-.bookmark-cancel,
-.bookmark-delete {
-  min-height: 32px;
-  padding: 0 14px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-}
-.bookmark-delete { color: var(--danger); }
-.bookmark-cancel:hover,
-.bookmark-delete:hover { background: var(--bg-selected); }
 
 /* ---- panel (top bar) ---- */
 .reader-bookmarks-button { position: relative; }
@@ -109,18 +95,7 @@
   justify-content: space-between;
   padding: 6px 8px 8px;
 }
-.bookmarks-export {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  padding: 4px 10px;
-  cursor: pointer;
-}
-.bookmarks-export:disabled { opacity: 0.5; cursor: default; }
-.bookmarks-export:hover:not(:disabled) { background: var(--bg-selected); }
+
 .bookmarks-empty { margin: 0; padding: 4px 8px 10px; color: var(--text-muted); font-size: 13px; }
 .bookmarks-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .bookmark-row { display: flex; flex-direction: column; border-radius: 8px; }

@@ -304,15 +304,16 @@ export function PrepareDialog({
                 </span>
               </label>
               {speaks && listenUrl && (
-                <button
-                  type="button"
+                <Button
+                  size="sm"
+                  pill
                   className="prepare-listen"
                   aria-label={`${playing === `m:${m.id}` ? "Stop" : "Listen to"} ${m.display_name}`}
                   onClick={() => play(`m:${m.id}`, listenUrl)}
                 >
                   {playing === `m:${m.id}` ? <IconStop aria-hidden="true" /> : <IconPlay aria-hidden="true" />}
                   {playing === `m:${m.id}` ? "Stop" : "Listen"}
-                </button>
+                </Button>
               )}
               {speaks && !usable && (
                 <span className="prepare-model-state">
@@ -321,9 +322,9 @@ export function PrepareDialog({
                   ) : m.state === "error" ? (
                     <span className="voice-model-error" title={m.error ?? undefined}>
                       Couldn't start{" "}
-                      <button type="button" className="dl-link" onClick={() => void retry(m.id)}>
+                      <Button variant="link" className="dl-link" onClick={() => void retry(m.id)}>
                         Try again
-                      </button>
+                      </Button>
                     </span>
                   ) : (
                     <span role="status">{stateText(m)}</span>

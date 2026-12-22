@@ -243,25 +243,6 @@ body.is-resizing * {
   overflow-wrap: anywhere;
 }
 
-.status-banner-dismiss {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 20px;
-  height: 18px;
-  background: none;
-  border: none;
-  border-radius: 4px;
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 0;
-}
-
-.status-banner-dismiss:hover {
-  color: var(--text);
-}
-
 .status-dot {
   flex-shrink: 0;
   width: 0.5rem;
@@ -431,30 +412,6 @@ body.is-resizing * {
   align-items: center;
   justify-self: end;
   gap: 4px;
-}
-
-/* 32px icon buttons: muted until hovered, like the nav icons. */
-.reader-icon-button,
-.nav-hide-button {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--text-muted);
-  transition: background-color 120ms ease-out, color 120ms ease-out;
-}
-
-.reader-icon-button:hover,
-.reader-icon-button[aria-pressed="true"],
-.nav-hide-button:hover {
-  background: var(--bg-selected);
-  color: var(--text);
 }
 
 .reader-icon-button svg,
@@ -1199,8 +1156,6 @@ body.is-resizing * {
   }
 }
 
-
-
 /* =====================================================================
  * Library shell (pass 1 redesign): nav sidebar + library page, covers,
  * reader view. Tokens live in :root above; the player bar's own
@@ -1446,27 +1401,6 @@ body.is-resizing * {
   background: transparent;
   color: var(--text);
   font-size: 13px;
-}
-
-.library-tab-open-settings,
-.trash-item-restore,
-.downloads-delete,
-.downloads-confirm button {
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-.library-tab-open-settings:hover,
-.trash-item-restore:hover,
-.downloads-delete:hover,
-.downloads-confirm button:hover {
-  background: var(--bg-raised);
 }
 
 .library-tab-sync-error,
@@ -1880,17 +1814,8 @@ body.is-resizing * {
 }
 
 .library-item-menu-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--bg-raised) 85%, transparent);
-  color: var(--text);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  /* Hidden until the card is hovered or focused (visibility, not look). */
   opacity: 0;
   transition: opacity 120ms ease-out;
 }
@@ -2032,14 +1957,6 @@ body.is-resizing * {
   margin-top: 8px;
   font-size: 13px;
   color: var(--text-muted);
-}
-
-.downloads-confirm button {
-  height: 28px;
-}
-
-.downloads-confirm-yes {
-  color: var(--danger) !important;
 }
 
 /* ---- Downloads page ---- */
@@ -2269,20 +2186,6 @@ body.is-resizing * {
   font-variant-numeric: tabular-nums;
 }
 
-.dl-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font-size: 12px;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-
-.dl-link:hover {
-  color: var(--text-muted);
-}
-
 .dl-failed {
   display: flex;
   align-items: baseline;
@@ -2471,7 +2374,6 @@ body.is-resizing * {
   margin-left: 2px;
 }
 
-
 .dl-hero-list .dl-row {
   --row-inset: 8px;
 }
@@ -2623,33 +2525,13 @@ body.is-resizing * {
   text-wrap: pretty;
 }
 
-.dl-cog {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
 .dl-cog:focus-visible,
 .dl-ghost:focus-visible,
-.dl-link:focus-visible,
 .dl-title:focus-visible,
 .dl-menu-button:focus-visible,
 .dl-hero-pause:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-}
-
-.dl-cog:hover {
-  background: var(--bg-selected);
-  color: var(--text);
 }
 
 .dl-cog svg {
@@ -2725,23 +2607,6 @@ body.is-resizing * {
   flex: none;
 }
 
-.dl-menu-button {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--text-muted);
-}
-
-.dl-menu-button:hover,
-.dl-menu-button[aria-expanded="true"] {
-  background: var(--bg-selected);
-  color: var(--text);
-}
-
 .dl-menu {
   top: 100%;
   right: 0;
@@ -2797,7 +2662,6 @@ body.is-resizing * {
 
 .trash-item-restore {
   align-self: flex-start;
-  height: 28px;
   margin-top: 6px;
 }
 
@@ -2887,7 +2751,6 @@ body.is-resizing * {
   }
 }
 
-
 /* ---- Chapters popover (reader top bar) ---- */
 
 .chapters-menu {
@@ -2948,8 +2811,7 @@ body.is-resizing * {
   font-size: 13px;
 }
 
-.reading-settings-size button,
-.reading-settings-reset {
+.reading-settings-size button {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: none;
@@ -2966,15 +2828,14 @@ body.is-resizing * {
 
 .reading-settings-reset {
   align-self: flex-end;
-  padding: 5px 14px;
-  font-size: 13px;
 }
 
-.reading-settings button:hover:not(:disabled) {
+/* Raw buttons only (the size steppers): a ui part inside keeps its own look. */
+.reading-settings button:where(:not(.ui-button, .ui-icon-button)):hover:not(:disabled) {
   background: var(--bg-selected);
 }
 
-.reading-settings button:disabled {
+.reading-settings button:where(:not(.ui-button, .ui-icon-button)):disabled {
   opacity: 0.4;
   cursor: default;
 }
@@ -3088,25 +2949,6 @@ body.is-resizing * {
 
 .book-search-input:focus {
   border-color: var(--accent);
-}
-
-.book-search-close {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border: none;
-  border-radius: 6px;
-  background: none;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.book-search-close:hover {
-  background: var(--bg-selected);
-  color: var(--text);
 }
 
 .book-search-body {
@@ -3355,22 +3197,6 @@ body.is-resizing * {
   display: flex;
   gap: 10px;
   margin-top: 12px;
-}
-.reader-open-error-primary,
-.reader-open-error-secondary {
-  font: inherit;
-  font-size: 14px;
-  padding: 8px 16px;
-  border-radius: 8px;
-  cursor: pointer;
-  border: 1px solid var(--border, currentColor);
-  background: transparent;
-  color: var(--text);
-}
-.reader-open-error-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast, #fff);
 }
 
 /* Per-book audio mode (ADR 0033): transient caption under the top bar. */
@@ -3669,45 +3495,6 @@ body.is-resizing * {
   gap: 8px;
 }
 
-.selection-primary,
-.selection-secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.selection-primary {
-  border: 0;
-  background: var(--play-bg);
-  color: var(--play-fg);
-}
-
-.selection-secondary {
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text);
-}
-
-.selection-secondary:hover:not(:disabled) {
-  background: var(--bg-selected);
-}
-
-.selection-primary:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
-.selection-primary:disabled,
-.selection-secondary:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
 .selection-bar-confirm-text {
   flex: 1;
   min-width: 14rem;
@@ -3913,7 +3700,6 @@ body.is-resizing * {
 .disk-export .disk-title { justify-self: start; }
 .disk-export-format { font-size: 12px; color: var(--text-muted); letter-spacing: 0.04em; }
 .disk-export-confirm { display: inline-flex; gap: 8px; }
-.disk-export-confirm button { height: 28px; padding: 0 12px; border-radius: 14px; font: inherit; font-size: 13px; cursor: pointer; }
 .disk-export .disk-error { grid-column: 1 / -1; }
 
 /* One grid for the header and every row (subgrid), so columns line up. */
@@ -3960,7 +3746,6 @@ body.is-resizing * {
 .disk-selbar-note { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .disk-selbar-error { color: var(--danger); }
 .disk-selbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.selection-primary.disk-selbar-danger { background: var(--danger); color: var(--bg); }
 .disk-cover .library-item-cover, .disk-cover .library-item-cover-placeholder {
   width: 40px; height: auto; aspect-ratio: 2 / 3; border-radius: 3px; display: block;
   box-shadow: 0 0 0 1px var(--border), 0 1px 3px rgba(0, 0, 0, 0.18);
@@ -4000,12 +3785,10 @@ body.is-resizing * {
   padding-left: 24px; font-size: 13px; color: var(--text);
   background: linear-gradient(to right, transparent, var(--bg-selected) 24px);
 }
-.disk-confirm button { height: 28px; padding: 0 12px; border-radius: 14px; font: inherit; font-size: 13px; cursor: pointer; }
 .disk-voice.mixed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 .disk-unused { align-self: flex-start; padding: 2px 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .disk-unused:hover { color: var(--text); }
-.disk-confirm-delete { border: 0; background: var(--danger); color: var(--bg); font-weight: 600; }
-.disk-confirm-cancel { border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); background: transparent; color: var(--text); }
+
 @media (max-width: 760px) {
   .disk-table { grid-template-columns: 20px 40px minmax(0, 1fr) auto 4.5rem 32px; }
   .disk-voice, .disk-head > span:nth-child(3) { display: none; }
