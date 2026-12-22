@@ -13,9 +13,11 @@ import { loadStoredShelf, matchesShelf, storeShelf, type ShelfContext, type Shel
 import {
   LIBRARY_SORT_LABELS,
   loadStoredSort,
+  matchesLibraryQuery,
   storeSort,
   type LibrarySort,
 } from "../lib/libraryGrouping";
+import { normalizeForSearch } from "../lib/bookSearch";
 
 /** "Library" sidebar tab: the auto-imported contents of the folder
  * configured in Settings (`settings.library_folder_path`) -- every
@@ -157,7 +159,7 @@ export function LibraryTab({
   const activeShelf: ShelfSelection =
     shelf?.startsWith("c:") && !collections.some((c) => `c:${c.id}` === shelf) ? null : shelf;
   const libraryFolderPath = settings.library_folder_path;
-  const ql = query.trim().toLowerCase();
+  const ql = normalizeForSearch(query.trim());
   const emptyMessage = ql
     ? "No books match your search."
     : activeShelf
@@ -257,7 +259,7 @@ export function LibraryTab({
       <Library
         currentDocId={currentDocId}
         onSelect={onSelect}
-        filter={(d) => d.library_book_id != null && matchesShelf(d, activeShelf, shelfContext) && (!ql || matchesQuery(d, ql))}
+        filter={(d) => d.library_book_id != null && matchesShelf(d, activeShelf, shelfContext) && (!ql || matchesLibraryQuery(d, ql))}
         emptyMessage={emptyMessage}
         header={<ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} hidden={ql !== "" || activeShelf != null} />}
         heading={fullPage ? "All books" : undefined}
@@ -269,6 +271,3 @@ export function LibraryTab({
   );
 }
 
-function matchesQuery(d: { title: string; author?: string | null; series?: string | null }, ql: string): boolean {
-  return [d.title, d.author, d.series].some((v) => v?.toLowerCase().includes(ql));
-}
