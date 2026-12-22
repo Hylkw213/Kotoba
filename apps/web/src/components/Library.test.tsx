@@ -722,6 +722,22 @@ describe("Library hamburger menu open/close", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
+  it("opens the same menu on right-click, without selecting the book", () => {
+    const onSelect = vi.fn();
+    documents = [testDoc({ id: "doc-a" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={onSelect} />);
+    });
+    const card = container.querySelector('[data-doc-id="doc-a"]')!;
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    act(() => {
+      card.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(true);
+    expect(container.querySelector(".library-item-menu-dropdown")).toBeTruthy();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it("closes on an outside click", () => {
     documents = [testDoc({ id: "doc-a" })];
     act(() => {

@@ -564,18 +564,42 @@ body.is-resizing * {
 
 .reader-topbar-centre {
   display: flex;
+  align-items: center;
   gap: 12px;
 }
 
-/* A PDF has a second switch: below the first where the window is narrow. */
+/* A narrow window keeps the header one row: "Read & Listen" becomes "Read",
+   and the title gives way (ellipsis) before the switches do. */
 @media (max-width: 940px) {
-  .reader-topbar:has(.reader-topbar-centre > :nth-child(2)) {
-    height: 88px;
+  .reader-topbar {
+    gap: 10px;
+    padding-left: 16px;
   }
 
   .reader-topbar-centre {
-    flex-direction: column;
     gap: 6px;
+  }
+
+  .listen-mode-tab {
+    padding: 0 10px;
+  }
+
+  .listen-mode-tab-tail {
+    display: none;
+  }
+}
+
+.reader-topbar-centre .pdf-view-toggle {
+  display: none;
+}
+
+@media (max-width: 820px) {
+  .reader-topbar-centre .pdf-view-tabs {
+    display: none;
+  }
+
+  .reader-topbar-centre .pdf-view-toggle {
+    display: inline-flex;
   }
 }
 
@@ -1542,11 +1566,12 @@ body.is-resizing * {
   overflow-x: hidden;
 }
 
-/* The library page: fixed ~140px covers, left-aligned, so the Continue
- * row above and the grid share one cover size. */
+/* The library page: the columns share the row's whole width, so no empty
+ * strip is left on the right; a cover is never more than 12px smaller than
+ * the Continue row's above (--cover-w), and only a little bigger. */
 .library-view .library {
   flex: none;
-  grid-template-columns: repeat(auto-fill, var(--cover-w));
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--cover-w) - 12px), 1fr));
   gap: 28px;
   padding: 0;
   overflow: visible;
@@ -4087,7 +4112,7 @@ body.is-resizing * {
 .disk-legend li { display: inline-flex; align-items: center; gap: 7px; }
 .disk-swatch { width: 8px; height: 8px; border-radius: 50%; }
 .disk-legend-value { color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.disk-legend-none { color: var(--text-muted); margin-left: auto; }
+.disk-legend-none { color: var(--text-muted); }
 .disk-filter { padding-bottom: 6px; }
 .disk-hint { margin: 0 0 8px; font-size: 13px; color: var(--text-muted); }
 

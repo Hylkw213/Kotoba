@@ -474,7 +474,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.player-bar-menu-voice {
+/* Two classes: the later `.player-bar-menu-item { display: flex }` must not
+ * bring it back while the bar has its own voice button. */
+.player-bar-menu-item.player-bar-menu-voice {
   display: none;
 }
 
@@ -742,7 +744,7 @@
   .player-bar-voice {
     display: none;
   }
-  .player-bar-menu-voice {
+  .player-bar-menu-item.player-bar-menu-voice {
     display: flex;
   }
 }
