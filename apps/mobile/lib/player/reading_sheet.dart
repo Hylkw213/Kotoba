@@ -76,7 +76,9 @@ class ReadingSheet extends StatelessWidget {
                   ),
                 ),
                 _Choice(
-                  'Line spacing',
+                  // "Line spacing" with three chips wrapped on a phone; the
+                  // rows beside it don't (#295).
+                  'Spacing',
                   const {
                     LineSpacing.compact: 'Compact',
                     LineSpacing.normal: 'Normal',

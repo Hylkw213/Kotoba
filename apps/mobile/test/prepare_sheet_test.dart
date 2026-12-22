@@ -241,6 +241,17 @@ void main() {
       return (tile.subtitle as Text?)?.data;
     }
 
+    testWidgets("the book's voice comes first in the list (#295)", (t) async {
+      await open(t, [book('a', title: 'Alpha', voice: 'bf_emma')]);
+      await selectAndPrepare(t, ['Alpha']);
+      expect(
+        t.getTopLeft(find.byKey(const Key('prepare-voice-bf_emma'))).dy,
+        lessThan(
+          t.getTopLeft(find.byKey(const Key('prepare-voice-af_heart'))).dy,
+        ),
+      );
+    });
+
     testWidgets('lists the ready models with times; switches and queues', (
       t,
     ) async {
