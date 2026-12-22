@@ -1,0 +1,111 @@
+# Worktree hub
+
+`just hub` puts every Kotoba worktree's version of the app in the browser,
+so you can click through what an agent changed without opening a desktop
+window per worktree (issue #300).
+
+- **http://localhost:7000** lists the worktrees: **dev** and **main**
+  pinned at the top, then the rest by whose move it is. For each: branch,
+  PR or issue, commits ahead of / behind what it's compared with,
+  uncommitted files, and the Claude Code session last working in it.
+  **Start & open** starts one and opens it in a new tab. The right-hand
+  side shows what it changed (click a file for its diff), its logs, and
+  its data. A worktree branched off `dev` is compared with `dev`, so it
+  shows only its own change; anything else is compared with main.
+- **http://\<name\>.localhost:7000** is that worktree's app. Browsers send
+  `*.localhost` to your own machine, so nothing needs setting up. The tab
+  shows the worktree's name and its own coloured icon, and the pill in
+  the bottom-left corner switches to another worktree.
+
+Ctrl-C stops the hub and everything it started.
+
+## Agents: `scripts/hub/hub`
+
+Agents put their worktree in front of the maintainer with one command, run
+from inside the worktree:
+
+```sh
+scripts/hub/hub up --issue 300 \
+  --title "Player bar: controls grouped, bookmark moved" \
+  --summary "The player bar's buttons are in three groups now ..." \
+  --test "Play a book: the bar shows ... in this order" \
+  --test "Set a sleep timer: the ring counts down ..."
+```
+
+It starts the hub in the background if it isn't running (log in
+`~/.local/state/kotoba-hub/hub.log`), saves the **brief** (title, summary,
+steps to try), starts the worktree and prints its address once it answers.
+A brief needs all three: the hub refuses one without them.
+
+On the hub page, worktrees are grouped by their brief: **Ready to test**
+(a brief without a verdict on it yet), **Needs work**, **Looks good**, and
+the rest. The maintainer ticks off the steps and gives a verdict with a
+note; the agent reads it with `scripts/hub/hub feedback` (`--wait` to block
+until there is one: exit 0 looks good, 3 needs work). Changing the brief
+(`hub up` again, or `hub note` to change it without starting anything)
+puts the worktree back under Ready to test.
+
+Also: `hub status`, `hub down`, `hub list`, `hub serve` (the hub in the
+foreground, as `just hub` does).
+
+## main
+
+**main** in the hub is the latest main from GitHub: the hub keeps its own
+checkout of `origin/main` in `~/.local/state/kotoba-hub/checkouts/main` (a
+git worktree, detached) and brings it to the newest commit every time it
+starts, or with **Update to latest** while it runs (the open app reloads
+by itself). The shared engine runs its code too. The repo's own main
+checkout is listed as **main-checkout**, as it is on disk, which can be
+behind.
+
+## dev
+
+**dev** is the worktree that has the local `dev` integration branch checked
+out (CLAUDE.md "Getting changes into main"): everything sessions have
+landed with `scripts/dev-land.sh`, not on main yet. It's pinned at the top
+with main and never parked, and it's compared with main. A land commits in
+that worktree, so a running dev app picks the change up by itself (Vite
+HMR, `uvicorn --reload`).
+
+## What runs
+
+For each started worktree:
+
+- its **api**, `uvicorn --reload` on its own `apps/api` and `textpipe`
+  source, using the desktop app's Python runtime in
+  `~/.local/share/kotoba/runtime/` (open the desktop app once to get it, or
+  set `KOTOBA_HUB_PYTHON`);
+- its **Vite** dev server, with HMR, from its own `apps/web` (the first
+  start runs `npm ci` there if needed). The hub wraps the worktree's
+  `vite.config.ts` with its own port and HMR address.
+
+The hub proxies `<name>.localhost:7000` to them: `/api/*` to the api, the
+rest (and the HMR websocket) to Vite. One **Kokoro engine**, run from the
+main checkout's `engines/`, serves every worktree.
+
+Briefs and verdicts are in `~/.local/state/kotoba-hub/<name>/brief.json`.
+Each worktree's data (library, settings) is its own, in
+`~/.local/state/kotoba-hub/<name>/data/`. It starts with one test book:
+the first start puts `samples/book.pdf` (*Dr Jekyll and Mr Hyde*) in
+`~/.local/state/kotoba-hub/<name>/library/` and makes that the worktree's
+library folder, once. The Data tab's "Reset to the test book" empties it
+and the next start adds the book again; it can also copy in your real library (`~/.local/share/kotoba/data`, a cheap
+reflink copy on btrfs) or another worktree's. Logs and the generated Vite
+config live next to it.
+
+Ports: the hub 7000, the engine 7099, then two per worktree from 7100 (kept
+the same between runs, in `slots.json`). `KOTOBA_HUB_PORT`,
+`KOTOBA_HUB_PORT_BASE` and `KOTOBA_HUB_ENGINE_PORT` change them.
+
+## What it doesn't do
+
+- The phone app.
+- What only the Electron shell offers (`window.kotobaDesktop`): folder
+  picker, phone pairing, updates, the overlay, first-run setup. The web app
+  falls back as in any browser; for those, use the real app.
+- An engine change in a worktree: the shared engine runs main's code.
+  Use `just dev-app` in that worktree.
+- A worktree whose api needs Python packages the runtime doesn't have yet
+  (a new dependency) won't start: see its api log.
+
+Helpers are tested with `node --test scripts/hub/`.
