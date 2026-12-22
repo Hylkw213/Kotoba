@@ -4,10 +4,18 @@
 /// "Mr. Smith" and `"What?" he said` stay whole.
 library;
 
-final _end = RegExp(r'''(?:[.!?…]+["'”’»)\]]*(?=\s)|[。！？]+[」』）”’]*)''');
+// French sets a (no-break) space before a closing guillemet: « Oui. » (#274).
+// ؟ and ۔ are the Arabic question mark and the Urdu full stop.
+final _end = RegExp(
+  r'''(?:[.!?…؟۔]+(?:[ \u00a0\u202f\u2009]?[»›]|["'”’)\]])*(?=\s)|[。！？]+[」』）”’]*)''',
+);
+final _space = RegExp(r'\s');
 final _opening = RegExp(r'''[\s"'“‘„«‹(\[¿¡—–-]''');
 final _lower = RegExp(r'\p{Ll}', unicode: true);
 final _initial = RegExp(r'^\p{Lu}$', unicode: true);
+final _letter = RegExp(r'^\p{L}$', unicode: true);
+// "z. B.", "d. h.", "u. a.": a letter and a dot, a space, another one.
+final _nextAbbreviation = RegExp(r'\p{L}\.', unicode: true);
 final _digits = RegExp(r'^\d+$');
 
 /// Words that come before a name or number: their dot ends no sentence.
@@ -30,10 +38,10 @@ final _digit = RegExp(r'\d');
 List<(int, int)> bookSentences(String text, {String? language}) {
   final out = <(int, int)>[];
   void add(int a, int b) {
-    while (a < b && text.codeUnitAt(a) <= 0x20) {
+    while (a < b && _space.hasMatch(text[a])) {
       a++;
     }
-    while (b > a && text.codeUnitAt(b - 1) <= 0x20) {
+    while (b > a && _space.hasMatch(text[b - 1])) {
       b--;
     }
     if (b > a) out.add((a, b));
@@ -67,6 +75,10 @@ bool _ends(String text, int from, Match m, bool ordinals) {
       next < text.length &&
       _digit.hasMatch(text[next])) {
     return false;
+  }
+  if (_letter.hasMatch(word) &&
+      _nextAbbreviation.matchAsPrefix(text, next) != null) {
+    return false; // z. B. (#274)
   }
   if (_initial.hasMatch(word) && word != 'I') return false; // J. Smith
   return !(ordinals && _digits.hasMatch(word)); // am 3. Oktober

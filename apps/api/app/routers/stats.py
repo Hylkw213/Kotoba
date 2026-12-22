@@ -45,8 +45,8 @@ async def upsert_session(body: ListeningSession, request: Request, response: Res
     ended = svc.normalize_ts(body.ended_at)
     if started is None or ended is None:
         raise HTTPException(422, "started_at and ended_at must be ISO timestamps")
-    if ended < started:
-        ended = started
+    if problem := svc.session_problem(started, ended):
+        raise HTTPException(422, problem)
     async with db.transaction() as tx:
         # Atomic first-post: a concurrent duplicate loses the INSERT (DO NOTHING)
         # and takes the update path instead of hitting the primary key.
