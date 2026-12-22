@@ -21,8 +21,9 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 
 from app.services import library_scan, library_sync
+from app.json_body import StrictJSONRoute
 
-router = APIRouter(prefix="/api/library", tags=["library"])
+router = APIRouter(route_class=StrictJSONRoute, prefix="/api/library", tags=["library"])
 
 
 @router.post("/sync", response_model=library_sync.LibrarySyncResult)

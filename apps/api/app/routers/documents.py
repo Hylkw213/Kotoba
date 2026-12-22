@@ -17,6 +17,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
+from app.json_body import StrictJSONRoute
 from app.config import get_docs_dir, get_max_upload_bytes
 from app.db import Database
 from app.models import (
@@ -29,7 +30,7 @@ from app.models import (
     PositionUpdate,
     SentencePositions,
 )
-from app.services import audio_store, book_details, chunk_store, doc_language, generation, mixed_voices, reading_progress, trash
+from app.services import audio_store, book_details, chunk_store, doc_language, export, generation, mixed_voices, reading_progress, trash
 from app.services.background import track_acquire, track_background
 from app.services.documents import (
     DOC_COLS,
@@ -55,7 +56,7 @@ from app.services.extraction import (
     source_path,
 )
 
-router = APIRouter(prefix="/api/docs", tags=["documents"])
+router = APIRouter(route_class=StrictJSONRoute, prefix="/api/docs", tags=["documents"])
 
 UPLOAD_CHUNK_BYTES = 1024 * 1024
 
@@ -377,6 +378,7 @@ async def delete_document(doc_id: str, request: Request) -> Response:
     # Stop the document's synthesis work immediately so in-flight jobs will
     # discard their results instead of recreating the directory
     request.app.state.scheduler.stop_document(doc_id)
+    await export.cancel_document_exports(db, doc_id)  # #265
     if row["ephemeral"]:
         if await trash.purge_document(db, row):
             await _publish_doc_removed(request, "doc.deleted", doc_id)
@@ -385,10 +387,10 @@ async def delete_document(doc_id: str, request: Request) -> Response:
     async with db.transaction() as tx:
         if row["library_book_id"]:
             # Remember the user threw this book out so a sync doesn't
-            # re-import it while it's in the trash -- and, unlike the trashed
-            # document row itself, this is never cleaned up by the purge (see
-            # schema.sql's comment on library_ignored), so it stays ignored
-            # even after the source file is gone for good.
+            # re-import it while it's in the trash. A sync still imports
+            # another book saved under the name, and the purge drops the
+            # entry once the file is dealt with (see schema.sql's comment on
+            # library_ignored).
             await tx.execute(
                 "INSERT OR REPLACE INTO library_ignored (library_book_id, ignored_at) VALUES (?, ?)",
                 (row["library_book_id"], now_iso()),

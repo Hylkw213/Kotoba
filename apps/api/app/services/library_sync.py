@@ -169,6 +169,22 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def same_content(path: Path, other: Path | tuple[int, str]) -> bool:
+    """Whether `path` holds exactly the bytes of `other`: a document's stored
+    copy of the book, or the `(size, SHA-256)` of one (`stored_identity`).
+    Sizes first, so a different file is mostly told apart without reading it.
+    Raises `OSError` when either file can't be read."""
+    size = path.stat().st_size
+    if isinstance(other, Path):
+        return other.stat().st_size == size and _digest(path) == _digest(other)
+    return other[0] == size and _digest(path) == other[1]
+
+
+def stored_identity(stored: Path) -> tuple[int, str]:
+    """`(size, SHA-256)` of a document's stored copy, for `library_ignored`."""
+    return stored.stat().st_size, _digest(stored)
+
+
 def _match_moved(
     library_path: Path, gone: list[str], new: list[str], *, progress: Callable[[], None]
 ) -> list[tuple[str, str, str]]:
@@ -243,6 +259,69 @@ async def _move_renamed_books(
                 "UPDATE documents SET library_book_id = ?, filename = ? WHERE id = ?", (rel_id, filename, doc_id)
             )
     return {rel_id for _doc_id, rel_id, _filename in moved}
+
+
+def _is_ignored_book(library_path: Path, rel_id: str, book: Path | tuple[int, str]) -> bool:
+    try:
+        return same_content(library_scan.resolve_book_path(library_path, rel_id), book)
+    except OSError as exc:
+        if library_io.is_unreachable_error(exc):
+            raise
+        return True  # can't tell: leave it ignored, as before
+
+
+async def _still_ignored(db: Database, library_path: Path, present: set[str]) -> set[str]:
+    """The `library_ignored` ids whose file is still the book the user threw
+    out (#263). The entry ignores that file, not its name: a different book
+    saved under the name (a re-download, another `book.pdf`) is imported.
+    Then the entry is dropped, and a trashed document of that name lets go
+    of it, so the trash purge doesn't delete the new file and the two aren't
+    taken for duplicate imports. The book is known by the `(size, sha256)`
+    kept in the entry or else by the copy its trashed document stored; an
+    entry with neither is left from a purge before #263 and is dropped too."""
+    cur = await db.execute("SELECT library_book_id, size, sha256 FROM library_ignored")
+    ignored: set[str] = set()
+    freed: list[str] = []
+    for row in await cur.fetchall():
+        rel_id = row["library_book_id"]
+        if rel_id not in present:
+            ignored.add(rel_id)
+            continue
+        book: Path | tuple[int, str] | None = None
+        if row["sha256"] is not None:
+            book = (row["size"], row["sha256"])
+        else:
+            docs = await db.execute(
+                "SELECT id FROM documents WHERE library_book_id = ? AND deleted_at IS NOT NULL", (rel_id,)
+            )
+            for doc in await docs.fetchall():
+                try:
+                    book = source_path(get_docs_dir() / doc["id"])
+                    break
+                except OSError:
+                    continue
+        try:
+            if book is not None and await library_io.run(
+                library_path, _is_ignored_book, library_path, rel_id, book
+            ):
+                ignored.add(rel_id)
+                continue
+        except library_scan.LibraryUnreachable:
+            raise
+        except library_scan.LibraryScanError:
+            ignored.add(rel_id)
+            continue
+        freed.append(rel_id)
+    if freed:
+        async with db.transaction() as tx:
+            for rel_id in freed:
+                _log.info("library file %r is not the book that was deleted; importing it", rel_id)
+                await tx.execute("DELETE FROM library_ignored WHERE library_book_id = ?", (rel_id,))
+                await tx.execute(
+                    "UPDATE documents SET library_book_id = NULL WHERE library_book_id = ? AND deleted_at IS NOT NULL",
+                    (rel_id,),
+                )
+    return ignored
 
 
 async def _remove_duplicate_imports(app: FastAPI, db: Database) -> int:
@@ -376,14 +455,15 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
 
     book_ids = await library_io.run(library_path, library_scan.scan_library, library_path, progress=True)
 
+    # Books the user deleted from the app stay ignored (counted as skipped)
+    # -- see `DELETE /api/docs/{id}` in routers/documents.py -- as long as
+    # the file is still that book. First: a trashed document of a name that
+    # is free again lets go of it here.
+    ignored_ids = await _still_ignored(db, library_path, set(book_ids))
     existing_cur = await db.execute(
         "SELECT library_book_id FROM documents WHERE library_book_id IS NOT NULL"
     )
-    existing_ids = {row["library_book_id"] for row in await existing_cur.fetchall()}
-    # Books the user deleted from the app stay ignored (counted as skipped)
-    # -- see `DELETE /api/docs/{id}` in routers/documents.py.
-    ignored_cur = await db.execute("SELECT library_book_id FROM library_ignored")
-    existing_ids |= {row["library_book_id"] for row in await ignored_cur.fetchall()}
+    existing_ids = {row["library_book_id"] for row in await existing_cur.fetchall()} | ignored_ids
 
     moved = await _move_renamed_books(db, library_path, book_ids, existing_ids)
 

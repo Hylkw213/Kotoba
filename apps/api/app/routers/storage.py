@@ -8,8 +8,9 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.services.documents import fetch_doc_row
 from app.services import audio_retention
+from app.json_body import StrictJSONRoute
 
-router = APIRouter(tags=["storage"])
+router = APIRouter(route_class=StrictJSONRoute, tags=["storage"])
 
 
 @router.get("/api/storage/audio")

@@ -200,6 +200,24 @@ def cancel_export(job_id: str) -> bool:
     return True
 
 
+async def cancel_document_exports(db: Database, doc_id: str) -> None:
+    """A book moved to the Trash (#265): its unfinished exports are cancelled,
+    as if Cancel had been pressed, so no engine keeps making a whole book's
+    audio for it. A running one goes through `cancel_export`; one left
+    `pending` by a shutdown (not running in this process) is marked
+    cancelled here, so `resume_interrupted_exports` won't start it again.
+    Finished exports stay: they may already be on the phone."""
+    cur = await db.execute(
+        "SELECT id FROM jobs WHERE kind = 'export' AND doc_id = ? AND status IN ('pending', 'running')", (doc_id,)
+    )
+    for row in await cur.fetchall():
+        if not cancel_export(row["id"]):
+            await _update_job(
+                db, row["id"], status="cancelled", message="cancelled: the book was moved to the Trash",
+                finished_at=_now_iso(),
+            )
+
+
 def _now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
