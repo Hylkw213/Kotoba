@@ -41,6 +41,11 @@ String speedSemantics(double s) {
 }
 
 /// What TalkBack says for the sleep chip: "Sleep timer, 12 minutes left".
+/// "≈ " before the times while the phone voice reads: they are worked out
+/// from the text, so they differ from the prepared audio's for the same
+/// place (and a switch of voice must not look like a jump).
+String approxTime(PlayerController c) => c.phoneVoice.inUse ? '≈ ' : '';
+
 String sleepSemantics({required bool active, Duration? remaining}) {
   if (remaining != null) {
     final m = (remaining.inSeconds / 60).ceil();
@@ -724,12 +729,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      formatHms(pos.round()),
+                      '${approxTime(c)}${formatHms(pos.round())}',
                       key: const Key('elapsed'),
                       style: timeStyle,
                     ),
                     Text(
-                      '-${formatHms(dur - pos.round())}',
+                      '${approxTime(c)}-${formatHms(dur - pos.round())}',
                       key: const Key('remaining'),
                       style: timeStyle,
                     ),
@@ -825,7 +830,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ),
                 const SizedBox(width: 12),
                 Text(
-                  '-${formatHms(dur - pos)}',
+                  '${approxTime(c)}-${formatHms(dur - pos)}',
                   key: const Key('remaining'),
                   style: style,
                 ),

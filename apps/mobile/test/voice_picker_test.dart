@@ -7,6 +7,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/app.dart';
+import 'package:kotoba_companion/player/voice_sheet.dart'
+    show androidVoiceRegion;
 import 'package:kotoba_companion/player/audio_backend.dart';
 import 'package:kotoba_companion/player/player_controller.dart';
 import 'package:kotoba_companion/player/player_host.dart';
@@ -346,6 +348,11 @@ Future<void> _computerVoices(WidgetTester t) async {
 }
 
 void main() {
+  test('phone voices are named by their region (#292)', () {
+    expect(androidVoiceRegion('English (United Kingdom)'), 'United Kingdom');
+    expect(androidVoiceRegion('Nederlands'), 'Nederlands');
+  });
+
   group('requests', () {
     test('wait for the computer, also across a restart', () async {
       final r = await _rig();
@@ -598,6 +605,26 @@ void main() {
     expect(r.pc.places.last, ('b1:s1', 0.0)); // seconds differ per voice
     expect(r.c.positionMs, closeTo(5000 + 5000 / 3, 250));
     expect(find.text('Emma'), findsOneWidget);
+    await t.runAsync(r.host.close);
+  });
+
+  testWidgets('streamed, not saved: the voice playing is shown on top (#292)', (
+    t,
+  ) async {
+    final r = await t.runAsync(_rig) as _Rig;
+    r.connect();
+    await t.runAsync(r.choices.refresh);
+    await _open(t, r);
+    await t.runAsync(r.c.play);
+    await _until(t, 'sound', () => r.players.last.list.isNotEmpty);
+    await _sheet(t);
+    expect(find.text('Playing now'), findsOneWidget);
+    expect(find.text('From your computer'), findsOneWidget);
+    // Folded away below too, but this one is in sight.
+    expect(
+      find.byKey(const Key('voice-saved-kokoro/af_heart')),
+      findsOneWidget,
+    );
     await t.runAsync(r.host.close);
   });
 
