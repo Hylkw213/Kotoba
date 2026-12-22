@@ -362,6 +362,9 @@ export function Library({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmingLarge, setConfirmingLarge] = useState<"prepare" | "next" | null>(null);
   const [bulkCollecting, setBulkCollecting] = useState(false);
+  // The selection bar's Prepare opens the Prepare dialog for these books
+  // when there is a voice model to choose (as the card menu's does).
+  const [preparingSelection, setPreparingSelection] = useState<Document[] | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const anchorIdRef = useRef<string | null>(null);
   const closeToast = useCallback(() => setToast(null), []);
@@ -388,12 +391,13 @@ export function Library({
     setSelectedIds(new Set());
     setConfirmingLarge(null);
     setBulkCollecting(false);
+    setPreparingSelection(null);
     anchorIdRef.current = null;
   }
   const exitSelectionRef = useRef(exitSelection);
   exitSelectionRef.current = exitSelection;
-  const stateRef = useRef({ confirmingLarge, bulkCollecting });
-  stateRef.current = { confirmingLarge, bulkCollecting };
+  const stateRef = useRef({ confirmingLarge, bulkCollecting, preparingSelection });
+  stateRef.current = { confirmingLarge, bulkCollecting, preparingSelection };
 
   // Leaving the grid (unmount) isn't "exit": only the toolbar/Done/Escape are.
   useEffect(() => {
@@ -418,7 +422,7 @@ export function Library({
     function onKey(e: KeyboardEvent): void {
       if (e.key === "Escape") {
         const st = stateRef.current;
-        if (st.bulkCollecting) return; // the dialog handles its own Escape
+        if (st.bulkCollecting || st.preparingSelection) return; // the dialog handles its own Escape
         if (st.confirmingLarge) setConfirmingLarge(null);
         else exitSelectionRef.current();
         return;
@@ -504,9 +508,11 @@ export function Library({
       return;
     }
     exitSelection();
-    const noun = ids.length === 1 ? "1 book" : `${ids.length} books`;
+    preparedToast(ids.length);
+  }
+  function preparedToast(n: number): void {
     setToast({
-      text: `Preparing ${noun}`,
+      text: `Preparing ${n === 1 ? "1 book" : `${n} books`}`,
       action: {
         label: "View queue",
         onClick: () => window.dispatchEvent(new CustomEvent("kotoba:goto-tab", { detail: "queue" })),
@@ -514,6 +520,11 @@ export function Library({
     });
   }
   function requestPrepare(kind: "prepare" | "next"): void {
+    // The dialog shows how many books it prepares: no separate confirm.
+    if (kind === "prepare" && hasModelChoice) {
+      if (toPrepare.length > 0) setPreparingSelection(toPrepare);
+      return;
+    }
     const count = kind === "next" ? toPrepareNext.length : toPrepare.length;
     if (count > LARGE_PREPARE) setConfirmingLarge(kind);
     else void runPrepare(kind === "next" ? 0 : null);
@@ -972,6 +983,17 @@ export function Library({
             const n = selectedList.length;
             exitSelection();
             setToast({ text: `${n === 1 ? "1 book" : `${n} books`} added to ${name}` });
+          }}
+        />
+      )}
+      {preparingSelection && (
+        <PrepareDialog
+          docs={preparingSelection}
+          onClose={() => setPreparingSelection(null)}
+          onPrepared={() => {
+            const n = preparingSelection.length;
+            exitSelection();
+            preparedToast(n);
           }}
         />
       )}
