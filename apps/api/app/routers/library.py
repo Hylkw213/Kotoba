@@ -10,7 +10,10 @@ This router is just the HTTP surface: `POST /api/library/sync` runs a
 sync on demand (the frontend's "Rescan folder" button, and right after
 Settings saves a new `library_folder_path`) and returns a summary;
 `LibraryScanError` (not configured / not resolvable) becomes a 400 the
-same way it always has.
+same way it always has, and a folder that doesn't answer (a network share
+that hangs or dropped, `LibraryUnreachable`) a 503 (#251). `GET
+/api/library/status` says whether the last sync could reach the folder;
+the `library.status` event says when that changes.
 """
 
 from __future__ import annotations
@@ -26,5 +29,12 @@ router = APIRouter(prefix="/api/library", tags=["library"])
 async def sync_library(request: Request) -> library_sync.LibrarySyncResult:
     try:
         return await library_sync.sync_library(request.app)
+    except library_scan.LibraryUnreachable as exc:
+        raise HTTPException(503, exc.detail) from None
     except library_scan.LibraryScanError as exc:
         raise HTTPException(400, exc.detail) from None
+
+
+@router.get("/status", response_model=library_sync.LibraryStatus)
+async def library_status(request: Request) -> library_sync.LibraryStatus:
+    return library_sync.library_status(request.app)

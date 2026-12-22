@@ -29,7 +29,7 @@ from fastapi import APIRouter, HTTPException, Request
 from app import config
 from app.db import Database
 from app.models import Settings, SettingsUpdate, VoiceRef
-from app.services import audio_store, doc_language, generation, library_scan
+from app.services import audio_store, doc_language, generation, library_io, library_scan
 from app.services.events import GLOBAL_TOPIC
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -231,7 +231,14 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
             fields["library_folder_path"] = None
         else:
             try:
-                library_scan.resolve_library_path(update.library_folder_path, config.get_host_home_dir())
+                await library_io.run(
+                    update.library_folder_path,
+                    library_scan.resolve_library_path,
+                    update.library_folder_path,
+                    config.get_host_home_dir(),
+                )
+            except library_scan.LibraryUnreachable as exc:
+                raise HTTPException(503, exc.detail) from None
             except library_scan.LibraryScanError as exc:
                 raise HTTPException(400, exc.detail) from None
             fields["library_folder_path"] = update.library_folder_path
