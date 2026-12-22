@@ -182,7 +182,8 @@ class UploadItem {
   }
 }
 
-/// Persistent list of books waiting for / finished with upload.
+/// Persistent list of books waiting to be sent (and, until the next start,
+/// the ones sent since).
 class UploadQueue {
   UploadQueue(this._prefs) {
     final raw = _prefs.getString(_key);
@@ -193,6 +194,8 @@ class UploadQueue {
             UploadItem.fromJson(j as Map<String, dynamic>),
         ]);
       } catch (_) {}
+      // Sent files live on as the computer's books: nothing to keep.
+      items.removeWhere((i) => i.status == UploadStatus.done);
     }
   }
   final SharedPreferences _prefs;
@@ -220,11 +223,6 @@ class UploadQueue {
 
   Future<void> remove(String id) async {
     items.removeWhere((i) => i.id == id);
-    await save();
-  }
-
-  Future<void> clearFinished() async {
-    items.removeWhere((i) => i.status == UploadStatus.done);
     await save();
   }
 }

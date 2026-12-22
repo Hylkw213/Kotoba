@@ -381,7 +381,9 @@ void main() {
     testWidgets('choose chapters: the computer makes only those', (t) async {
       final (d, api) = await open(t, files: [file('w')]);
       await menu(t);
-      await t.tap(find.byKey(const Key('more-saveChapters')));
+      await t.tap(find.byKey(const Key('more-saveAudio')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('save-saveChapters')));
       await settle(t);
       expect(find.text('Choose chapters'), findsOneWidget);
       expect(find.text('3 m · already made'), findsOneWidget);
@@ -400,7 +402,9 @@ void main() {
     testWidgets('every chapter is the whole book', (t) async {
       final (d, api) = await open(t, files: [file('w')]);
       await menu(t);
-      await t.tap(find.byKey(const Key('more-saveChapters')));
+      await t.tap(find.byKey(const Key('more-saveAudio')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('save-saveChapters')));
       await settle(t);
       await t.tap(find.byKey(const Key('chapters-all')));
       await t.pump();
@@ -429,7 +433,9 @@ void main() {
         ),
       ];
       await menu(t);
-      await t.tap(find.byKey(const Key('more-saveChapters')));
+      await t.tap(find.byKey(const Key('more-saveAudio')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('save-saveChapters')));
       await settle(t);
       await t.tap(find.byKey(const Key('chapter-b')));
       await t.pump();
@@ -443,7 +449,9 @@ void main() {
       final (_, api) = await open(t, files: [file('w')]);
       api.textError = const SocketException('gone');
       await menu(t);
-      await t.tap(find.byKey(const Key('more-saveChapters')));
+      await t.tap(find.byKey(const Key('more-saveAudio')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('save-saveChapters')));
       await settle(t);
       await t.tap(find.text('Try again'));
       await settle(t);
@@ -453,8 +461,11 @@ void main() {
     testWidgets('an older computer: says to update it', (t) async {
       final (_, api) = await open(t, version: '', files: [file('w')]);
       await menu(t);
+      await t.tap(find.byKey(const Key('more-saveAudio')));
+      await settle(t);
+      // Said on the row in the save sheet, which is off.
       expect(find.text('Update Kotoba on your computer first'), findsOneWidget);
-      await t.tap(find.byKey(const Key('more-saveChapters')));
+      await t.tap(find.byKey(const Key('save-saveChapters')));
       await settle(t);
       expect(find.byKey(const Key('chapters-save')), findsNothing);
       expect(api.started, isEmpty);
@@ -473,7 +484,13 @@ void main() {
       await settle(t);
       expect(find.byKey(const Key('book-b')), findsOneWidget);
       expect(find.byKey(const Key('book-p')), findsOneWidget);
-      expect(find.textContaining('Chapters 3-4 · '), findsOneWidget);
+      // Under the book, named by its chapters, not the title again (#294).
+      expect(find.text('Chapters 3-4'), findsOneWidget);
+      expect(find.text('Beta'), findsOneWidget);
+      expect(
+        t.getTopLeft(find.byKey(const Key('book-p'))).dy,
+        greaterThan(t.getTopLeft(find.byKey(const Key('book-b'))).dy),
+      );
       expect(find.textContaining('1 book · '), findsOneWidget);
       await t.tap(find.byKey(const Key('book-p')));
       await settle(t);
@@ -488,8 +505,10 @@ void main() {
       await settle(t);
       await t.tap(find.byKey(const Key('more')));
       await settle(t);
-      expect(find.byKey(const Key('more-saveM4b')), findsOneWidget);
       expect(find.byKey(const Key('more-download')), findsOneWidget);
+      await t.tap(find.byKey(const Key('more-saveAudio')));
+      await settle(t);
+      expect(find.byKey(const Key('save-saveM4b')), findsOneWidget);
       expect(d.player!.current!.reaches('elsewhere'), isFalse);
     });
 

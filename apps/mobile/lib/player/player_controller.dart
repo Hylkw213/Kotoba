@@ -423,6 +423,12 @@ class PlayerController extends ChangeNotifier {
         pb.phoneVoiceStream.listen((s) {
           if (_closed) return;
           phoneVoice = s;
+          // The phone voice only stood in while the book opened (the
+          // computer was slow to answer): nothing has been heard yet, so
+          // go back without asking.
+          if (s.preparedAgain && !hasPlayed) {
+            unawaited(switchVoice(phone: false));
+          }
           notifyListeners();
         }),
       );

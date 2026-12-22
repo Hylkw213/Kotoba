@@ -635,6 +635,12 @@ export function Library({
           data-doc-id={doc.id}
           tabIndex={selecting ? -1 : 0}
           onClick={(e) => (selecting ? toggleDoc(doc, e.shiftKey) : onSelect(doc.id))}
+          // Right-click (or the Menu key) opens the same menu as the ⋯ button.
+          onContextMenu={(e) => {
+            if (selecting) return;
+            e.preventDefault();
+            setOpenMenuDocId(doc.id);
+          }}
           onKeyDown={(e) => {
             if (!selecting && e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
               e.preventDefault();

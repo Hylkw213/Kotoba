@@ -18,7 +18,7 @@ import { BookSearch } from "./BookSearch";
 import { ReadingSettingsMenu } from "./ReadingSettings";
 import { usePlayer } from "../player/PlayerContext";
 import { CoverThumb } from "./CoverThumb";
-import { IconChapters, IconClose, IconCollapse, IconExpand } from "./icons";
+import { IconChapters, IconClose, IconCollapse, IconExpand, IconPages, IconTextLines } from "./icons";
 import { useAudioStore } from "../store/audio";
 import { chapterLengthsS, formatChapterLength } from "./chapterLengths";
 import { docCoverUrl } from "../api/client";
@@ -33,10 +33,10 @@ function ListenModeTabs({ mode, onChange }: { mode: ListenMode; onChange: (mode:
     <div className="listen-mode-tabs" role="tablist" aria-label="How to listen">
       {(
         [
-          ["listen", "Listen"],
-          ["read", "Read & Listen"],
+          ["listen", "Listen", ""],
+          ["read", "Read", " & Listen"],
         ] as const
-      ).map(([value, label]) => (
+      ).map(([value, label, tail]) => (
         <button
           key={value}
           type="button"
@@ -46,6 +46,9 @@ function ListenModeTabs({ mode, onChange }: { mode: ListenMode; onChange: (mode:
           onClick={() => onChange(value)}
         >
           {label}
+          {/* Left out in a narrow window (styles.css), so the header stays
+              one row. */}
+          {tail && <span className="listen-mode-tab-tail">{tail}</span>}
         </button>
       ))}
     </div>
@@ -55,28 +58,42 @@ function ListenModeTabs({ mode, onChange }: { mode: ListenMode; onChange: (mode:
 // Only PDFs need it.
 const PageView = lazy(() => import("./PageView").then((m) => ({ default: m.PageView })));
 
-/** For a PDF: its text, or its pages as they were printed. */
+/** For a PDF: its text, or its pages as they were printed. A narrow window
+ * shows one icon button that switches to the other view instead of the two
+ * tabs (styles.css), so the top bar stays one row. */
 function PdfViewTabs({ view, onChange }: { view: PdfView; onChange: (view: PdfView) => void }) {
+  const other: PdfView = view === "text" ? "pages" : "text";
   return (
-    <div className="listen-mode-tabs" role="tablist" aria-label="How to show the book">
-      {(
-        [
-          ["text", "Text"],
-          ["pages", "Pages"],
-        ] as const
-      ).map(([value, label]) => (
-        <button
-          key={value}
-          type="button"
-          role="tab"
-          aria-selected={view === value}
-          className={`listen-mode-tab${view === value ? " active" : ""}`}
-          onClick={() => view !== value && onChange(value)}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
+    <>
+      <div className="listen-mode-tabs pdf-view-tabs" role="tablist" aria-label="How to show the book">
+        {(
+          [
+            ["text", "Text"],
+            ["pages", "Pages"],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            aria-selected={view === value}
+            className={`listen-mode-tab${view === value ? " active" : ""}`}
+            onClick={() => view !== value && onChange(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="reader-icon-button pdf-view-toggle"
+        aria-label={other === "pages" ? "Show the pages" : "Show the text"}
+        title={other === "pages" ? "Show the pages" : "Show the text"}
+        onClick={() => onChange(other)}
+      >
+        {other === "pages" ? <IconPages /> : <IconTextLines />}
+      </button>
+    </>
   );
 }
 

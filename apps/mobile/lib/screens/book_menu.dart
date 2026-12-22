@@ -86,6 +86,7 @@ String? _hint(BookMenuAction a) => switch (a) {
   BookMenuAction.unprepare => 'Clears the mark; the audio is kept',
   BookMenuAction.prepare => 'On your computer, and download to this phone',
   BookMenuAction.prepareNext => 'Moves it to the front of the queue',
+  BookMenuAction.reextract => "Reads the book's file again, for new chapters",
   _ => null,
 };
 
@@ -188,6 +189,71 @@ Future<LocalBookAction?> showLocalBookMenu(
               Icons.delete_outline_rounded,
               'Remove from this phone',
             ),
+          ],
+        ),
+      ),
+    );
+  },
+);
+
+enum UploadAction { retry, readHere, cancel }
+
+/// The menu of a file on its way to the computer: [detail] says where it
+/// stands, then whichever of [actions] apply.
+Future<UploadAction?> showUploadMenu(
+  BuildContext context,
+  DocSummary doc, {
+  required String detail,
+  required List<UploadAction> actions,
+}) => showModalBottomSheet<UploadAction>(
+  context: context,
+  showDragHandle: true,
+  isScrollControlled: true,
+  builder: (ctx) {
+    final theme = Theme.of(ctx);
+    final muted = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return SafeArea(
+      child: SingleChildScrollView(
+        key: const Key('upload-menu'),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    doc.filename,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(detail, key: const Key('upload-detail'), style: muted),
+                ],
+              ),
+            ),
+            if (actions.isNotEmpty) const Divider(height: 1),
+            for (final a in actions)
+              ListTile(
+                key: Key('upload-${a.name}'),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                leading: Icon(switch (a) {
+                  UploadAction.retry => Icons.refresh_rounded,
+                  UploadAction.readHere => Icons.menu_book_rounded,
+                  UploadAction.cancel => Icons.close_rounded,
+                }),
+                title: Text(switch (a) {
+                  UploadAction.retry => 'Try sending again',
+                  UploadAction.readHere => 'Read on this phone',
+                  UploadAction.cancel => "Don't send",
+                }),
+                onTap: () => Navigator.pop(ctx, a),
+              ),
           ],
         ),
       ),

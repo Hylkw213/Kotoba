@@ -129,8 +129,8 @@ void main() {
       await t.pump();
     }
     expect(find.byKey(const Key('continue-read-a')), findsOneWidget);
-    expect(find.text('25% read'), findsOneWidget);
-    expect(find.text('25%'), findsOneWidget); // the grid caption
+    // Under the Continue cover and in the grid, the same words.
+    expect(find.text('25% read'), findsNWidgets(2));
     await t.runAsync(() => d.player!.close());
   });
 

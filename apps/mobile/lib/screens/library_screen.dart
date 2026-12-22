@@ -72,6 +72,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// The books the grid shows right now, for Select all.
   List<DocSummary> _shown = const [];
   final _scroll = ScrollController();
+
+  /// The large title has folded into the bar: no room left there for the
+  /// computer's name beside the actions ("Lib…").
+  final _collapsed = ValueNotifier(false);
+
+  @override
+  void initState() {
+    super.initState();
+    // 152dp large bar, 64dp folded.
+    _scroll.addListener(
+      () => _collapsed.value = _scroll.hasClients && _scroll.offset > 88,
+    );
+  }
+
   final _searchCtl = TextEditingController();
 
   @override
@@ -79,6 +93,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     librarySelecting.value = false;
     _queueTimer?.cancel();
     _scroll.dispose();
+    _collapsed.dispose();
     _searchCtl.dispose();
     super.dispose();
   }
@@ -445,6 +460,66 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ? () => _startSelecting(d.id)
         : null,
   );
+
+  /// A file on its way to the computer, as a book: its name on a plain
+  /// cover, and on the meta line what is happening to it.
+  Widget _sendingTile(Deps deps, UploadItem i) {
+    final dot = i.name.lastIndexOf('.');
+    final doc = DocSummary(
+      id: 'sending:${i.id}',
+      title: dot > 0 ? i.name.substring(0, dot) : i.name,
+      filename: i.name,
+      format: bookFormat(i.name)?.name ?? '',
+      status: 'ready',
+      hasCover: false,
+    );
+    final reading = _reading[i.id];
+    void menu() => unawaited(_sendingMenu(deps, i, doc));
+    return DocCard(
+      key: Key('sending-${i.id}'),
+      doc: doc,
+      status: reading != null
+          ? 'Reading… ${(reading * 100).round()}%'
+          : deps.uploads.shortStatus(i),
+      onMore: _selecting ? null : menu,
+      onTap: _selecting
+          ? () => _say('This file is still on its way to your computer')
+          : menu,
+      longPressHint: 'show the menu',
+      onLongPress: _selecting ? null : menu,
+    );
+  }
+
+  Future<void> _sendingMenu(Deps deps, UploadItem i, DocSummary doc) async {
+    final uploads = deps.uploads;
+    final waits =
+        i.status == UploadStatus.queued || i.status == UploadStatus.failed;
+    final a = await showUploadMenu(
+      context,
+      doc,
+      detail: uploads.longStatus(i),
+      actions: [
+        if (i.status == UploadStatus.failed) UploadAction.retry,
+        // Read here what the computer can't take now (EPUBs only).
+        if (waits &&
+            deps.player?.phoneVoices != null &&
+            !uploads.app.isConnected &&
+            !_reading.containsKey(i.id) &&
+            bookFormat(i.name) == BookFormat.epub)
+          UploadAction.readHere,
+        if (waits) UploadAction.cancel,
+      ],
+    );
+    if (a == null || !mounted) return;
+    switch (a) {
+      case UploadAction.retry:
+        await uploads.retry(i);
+      case UploadAction.readHere:
+        await _readHere(deps, i);
+      case UploadAction.cancel:
+        await uploads.remove(i);
+    }
+  }
 
   /// Offline with nothing loaded yet: the library as last seen, else the
   /// books saved on this phone.
@@ -1015,10 +1090,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
       for (final d in shown)
         if (!LocalBooks.owns(d.id)) d,
     ];
+    // Files on their way to the computer lead "All" (not a shelf: the
+    // computer hasn't read them yet), and a search finds them by name.
+    final q = _query.trim().toLowerCase();
+    final sending = shelf != null
+        ? const <UploadItem>[]
+        : [
+            for (final i in deps.uploads.waiting)
+              if (q.isEmpty || i.name.toLowerCase().contains(q)) i,
+          ];
     final cont = searching || shelf != null || _selecting
         ? const <DocSummary>[]
         : continueDocs(docs, phoneTimes: phone, limit: 10);
-    if (searching && shown.isEmpty) {
+    if (searching && shown.isEmpty && sending.isEmpty) {
       return [
         SliverToBoxAdapter(
           child: Padding(
@@ -1081,6 +1165,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
           child: _SectionHeader('All books', trailing: '${docs.length}'),
         ),
       ],
+      if (_grouped && sending.isNotEmpty)
+        _grid(
+          context,
+          sending.length,
+          (i, _) => _sendingTile(deps, sending[i]),
+        ),
       if (_grouped)
         for (final g in groupDocs(shown, _sort)) ...[
           SliverToBoxAdapter(
@@ -1093,7 +1183,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         ]
       else
-        _grid(context, shown.length, (i, _) => _tile(shown[i])),
+        _grid(
+          context,
+          sending.length + shown.length,
+          (i, _) => i < sending.length
+              ? _sendingTile(deps, sending[i])
+              : _tile(shown[i - sending.length]),
+        ),
     ];
   }
 
@@ -1154,13 +1250,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
           });
         }
         _wasConnected = app.isConnected;
-        final uploads = deps.uploads.items;
+        final sending = deps.uploads.waiting;
         final docs = _allDocs(deps);
         final cs = Theme.of(context).colorScheme;
         final size = MediaQuery.sizeOf(context);
         final actions = <Widget>[
           // Below 360dp the computer's name would push the actions off.
-          if (!_searching) ConnectionDot(showName: size.width >= 360),
+          if (!_searching)
+            ValueListenableBuilder(
+              valueListenable: _collapsed,
+              builder: (_, collapsed, _) =>
+                  ConnectionDot(showName: size.width >= 360 && !collapsed),
+            ),
           // Selecting is for downloading, which needs the computer.
           if (!_searching && app.isConnected && (docs?.isNotEmpty ?? false))
             IconButton(
@@ -1273,6 +1374,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 !docs.any(
                   (d) => _playsOffline(deps, d.id) || _phoneCanRead(deps, d.id),
                 ));
+        final showsBooks = !unreachable && docs != null && docs.isNotEmpty;
         return PopScope(
           // Back leaves selection mode, then closes search, then the app.
           canPop: !_selecting && !_searching,
@@ -1301,15 +1403,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
                   bar,
-                  if (uploads.isNotEmpty)
-                    SliverToBoxAdapter(
-                      child: _UploadsCard(
-                        deps.uploads,
-                        reading: _reading,
-                        onRead: deps.player?.phoneVoices == null
-                            ? null
-                            : (i) => unawaited(_readHere(deps, i)),
-                      ),
+                  // With no books to list, the files on their way are the
+                  // library for now (with books, they lead its grid).
+                  if (sending.isNotEmpty && !showsBooks)
+                    _grid(
+                      context,
+                      sending.length,
+                      (i, _) => _sendingTile(deps, sending[i]),
                     ),
                   if (_error != null && docs != null)
                     SliverToBoxAdapter(
@@ -1343,7 +1443,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               ),
                       ),
                     ),
-                  if (unreachable && !app.isPaired)
+                  if (unreachable && !app.isPaired && sending.isNotEmpty)
+                    const SliverToBoxAdapter()
+                  else if (unreachable && !app.isPaired)
                     SliverFillRemaining(
                       hasScrollBody: false,
                       child: ErrorState(
@@ -1388,6 +1490,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     )
                   else if (docs == null)
                     _skeleton()
+                  else if (docs.isEmpty && sending.isNotEmpty)
+                    const SliverToBoxAdapter()
                   else if (docs.isEmpty)
                     SliverFillRemaining(
                       hasScrollBody: false,
@@ -1481,7 +1585,10 @@ class _ShelfChips extends StatelessWidget {
         children: [
           chip(null, 'All'),
           if (onPhone.isNotEmpty) chip(shelfOnPhone, 'On this phone'),
-          for (final (key, label) in smartShelves) chip(key, label),
+          // An empty smart shelf ("Prepared 0") is only noise; a
+          // collection, made by hand, stays.
+          for (final (key, label) in smartShelves)
+            if ((counts[key] ?? 0) > 0 || value == key) chip(key, label),
           for (final c in collections) chip(collectionShelf(c.id), c.name),
           if (onManage != null)
             Padding(
@@ -1611,123 +1718,6 @@ class _ContinueRail extends StatelessWidget {
             ),
           );
         },
-      ),
-    );
-  }
-}
-
-class _UploadsCard extends StatelessWidget {
-  const _UploadsCard(this.uploads, {this.reading = const {}, this.onRead});
-  final UploadManager uploads;
-
-  /// Files being read on this phone, and how far that is.
-  final Map<String, double> reading;
-
-  /// "Read on this phone"; null where nothing can read a book aloud.
-  final void Function(UploadItem)? onRead;
-
-  bool _canRead(UploadItem i) =>
-      onRead != null &&
-      !uploads.app.isConnected &&
-      (i.status == UploadStatus.queued || i.status == UploadStatus.failed) &&
-      bookFormat(i.name) == BookFormat.epub;
-  @override
-  Widget build(BuildContext context) {
-    final items = uploads.items;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      uploads.app.isPaired
-                          ? 'Sending to your computer'
-                          : 'Waiting for a computer',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                  ),
-                ),
-                if (items.any((i) => i.status == UploadStatus.done))
-                  TextButton(
-                    onPressed: uploads.clearFinished,
-                    child: const Text('Clear done'),
-                  ),
-              ],
-            ),
-            for (final i in items) ...[
-              ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  i.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: switch (i.status) {
-                  UploadStatus.queued when uploads.isHeld(i) => const Text(
-                    'Waiting: Kotoba on your computer is too old for this '
-                    'kind of file. Update it there, and it is sent.',
-                  ),
-                  UploadStatus.queued when !uploads.app.isPaired => const Text(
-                    'Sent once you pair with your computer',
-                  ),
-                  UploadStatus.queued => Text(i.error ?? 'Waiting to send'),
-                  UploadStatus.uploading => LinearProgressIndicator(
-                    value: i.progress,
-                  ),
-                  UploadStatus.done => const Text('Sent'),
-                  UploadStatus.failed => Text(
-                    i.error ?? "Couldn't send. Try again",
-                  ),
-                },
-                trailing: i.status == UploadStatus.failed
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: 'Try sending again',
-                            icon: const Icon(Icons.refresh_rounded),
-                            onPressed: () => uploads.retry(i),
-                          ),
-                          IconButton(
-                            tooltip: 'Remove from list',
-                            icon: const Icon(Icons.close_rounded),
-                            onPressed: () => uploads.remove(i),
-                          ),
-                        ],
-                      )
-                    : i.status == UploadStatus.queued
-                    ? IconButton(
-                        tooltip: 'Cancel sending',
-                        icon: const Icon(Icons.close_rounded),
-                        onPressed: () => uploads.remove(i),
-                      )
-                    : null,
-              ),
-              if (reading[i.id] case final v?)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: LinearProgressIndicator(
-                    value: v == 0 ? null : v,
-                    semanticsLabel: 'Reading the book',
-                  ),
-                )
-              else if (_canRead(i))
-                TextButton.icon(
-                  key: Key('read-here-${i.id}'),
-                  icon: const Icon(Icons.menu_book_rounded, size: 18),
-                  label: const Text('Read on this phone'),
-                  onPressed: () => onRead!(i),
-                ),
-            ],
-          ],
-        ),
       ),
     );
   }

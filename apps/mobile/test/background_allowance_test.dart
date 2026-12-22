@@ -111,7 +111,10 @@ void main() {
       find.byKey(const Key('background-allowance')),
       200,
     );
-    expect(find.textContaining('Tap to allow'), findsOneWidget);
+    expect(
+      find.textContaining("Tap so Android doesn't pause them"),
+      findsOneWidget,
+    );
     await tester.ensureVisible(find.byKey(const Key('background-allowance')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('background-allowance')));
