@@ -156,6 +156,10 @@ async def lifespan(app: FastAPI):
         _log.exception("the restored library couldn't be opened; went back to the previous one")
         restored = False
         app.state.db = await open_db(get_db_path(), allow_newer=allow_newer_schema())
+    # The library's format, for /api/health: the desktop's version picker
+    # compares it with a release's (#320). Above SCHEMA_VERSION only when a
+    # downgrade was forced (#317).
+    app.state.library_schema = int((await app.state.db.execute_fetchall("PRAGMA user_version"))[0][0])
     # Before the engines are asked for their voices, so they list these too.
     await asyncio.to_thread(backup.install_voices, get_data_dir())
     app.state.backup = backup_router.BackupJobs(restored)

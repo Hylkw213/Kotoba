@@ -176,6 +176,15 @@ describe("UpdatesSetting", () => {
     expect(container.querySelector("details.settings-advanced")).toBeNull();
   });
 
+  it("All versions only where Kotoba can install itself", async () => {
+    const versions = vi.fn(async () => ({ versions: [], librarySchema: 44 }));
+    await show(<UpdatesSetting bridge={bridge({ get: async () => ({ ...BASE, install: IDLE }), versions })} />);
+    expect(container.querySelector("#settings-all-versions")).not.toBeNull();
+    expect(versions).not.toHaveBeenCalled();
+    await show(<UpdatesSetting key="deb" bridge={bridge({ get: async () => ({ ...BASE, install: { ...IDLE, kind: "deb", self: false } }), versions })} />);
+    expect(container.querySelector("#settings-all-versions")).toBeNull();
+  });
+
   it("turns the weekly check on", async () => {
     const b = bridge();
     await show(<UpdatesSetting bridge={b} />);

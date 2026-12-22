@@ -113,12 +113,32 @@ export interface UpdatesState {
   install?: InstallState | null;
 }
 
+/** One release in Settings > Updates > All versions (#320). */
+export interface VersionEntry {
+  version: string;
+  url: string;
+  notes: string;
+  /** The library format its release.json gives, or null. */
+  schema: number | null;
+  /** How that format fits the library: "older" and "unknown" can only be forced. */
+  fit: "same" | "newer" | "older" | "unknown";
+  needsForce: boolean;
+  installed: boolean;
+}
+
+export interface VersionList {
+  /** Newest first. */
+  versions: VersionEntry[];
+  librarySchema: number | null;
+}
+
 /** How this copy was installed; only "appimage" and "nsis" install updates themselves. */
 export type InstallKind = "appimage" | "nsis" | "aur" | "deb" | "pacman" | "tar.gz";
 
 /** Where an in-app install is (`apps/desktop/src/updateinstall.js`). */
 export interface InstallState {
-  phase: "idle" | "downloading" | "ready" | "error";
+  /** "backup": the library backup made before every install (#320). */
+  phase: "idle" | "backup" | "downloading" | "ready" | "error";
   /** The version being (or that was) downloaded. */
   version: string | null;
   /** Bytes so far, of `total`. */
@@ -143,7 +163,9 @@ export interface UpdatesBridge {
   /** A weekly check found a new version. Returns an unsubscribe function. */
   onFound(cb: (update: AvailableUpdate) => void): () => void;
   /** Download and check `version` (only on a click). Optional: an older desktop has none. */
-  install?(version: string): Promise<InstallState | { error: string }>;
+  install?(version: string, confirm?: string | null): Promise<InstallState | { error: string }>;
+  /** Every release from 1.0 on (#320). Asks GitHub. */
+  versions?(): Promise<VersionList | { error: string }>;
   cancelInstall?(): Promise<InstallState>;
   /** Start the downloaded version (Windows: run its installer). */
   restart?(): Promise<boolean>;

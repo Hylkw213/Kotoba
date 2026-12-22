@@ -43,6 +43,19 @@ conventions.
 - **.deb, .pacman, tar.gz and AUR installs don't update themselves**: the
   package manager (or the user) owns those files. They keep ADR 39's link.
   `installKind()` tells them apart.
+- **Any version, going back included** (#320, `apps/desktop/src/versions.js`):
+  Settings > Updates > All versions lists, when asked, the published
+  `vX.Y.Z` releases from 1.0 on that carry a `release.json`, newest first,
+  with their notes; the installed one is marked. Each release's `schema` is
+  compared with the open library's (`/api/health` `library.schema`). The same
+  or a newer format installs normally. An older one (or none given) is greyed
+  out; **Force install** shows what it may break and needs the version number
+  typed, which the main process checks too. Every install from Settings makes
+  a library backup first (Documents/Kotoba backups, without audio). A forced
+  downgrade sets `allowNewerLibrary` in settings.json, so the older version's
+  api opens the newer library (#317); it is cleared at the first start of a
+  version that knows the library's format again. Versions from before #317
+  have no such guard, and the warning says so.
 - **Test builds** (#321): a **Show test builds** switch under a collapsed
   Advanced part of Settings > Updates, off by default and turned on only
   after a warning (less tested; may change the library format before a

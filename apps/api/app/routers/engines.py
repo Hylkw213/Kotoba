@@ -31,6 +31,7 @@ from app.json_body import StrictJSONRoute
 from app.text_input import MESSAGE as CONTROL_MESSAGE
 from app.text_input import PlainText, has_control
 from app.config import get_previews_dir
+from app.db import SCHEMA_VERSION
 from app.engine_schemas import Pace, SynthesizeResponse
 from app.services import audio_store, mixed_voices, voice_levels
 from app.services.background import track_acquire
@@ -103,7 +104,14 @@ async def get_engines(request: Request) -> list[dict]:
 async def get_health(request: Request) -> dict:
     mgr: EngineManager = request.app.state.engines
     entries = await mgr.catalog()
-    return {"status": "ok", "engines": {e["id"]: e["availability"] for e in entries}}
+    # `library`: the open library's format and the newest this version knows
+    # (the desktop's version picker, #320). Read once at startup.
+    schema = getattr(request.app.state, "library_schema", None)
+    return {
+        "status": "ok",
+        "engines": {e["id"]: e["availability"] for e in entries},
+        "library": {"schema": schema, "known": SCHEMA_VERSION},
+    }
 
 
 @router.get("/api/logs/location")

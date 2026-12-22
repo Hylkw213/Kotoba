@@ -779,6 +779,20 @@ body:has(.voice-panel) :is(.main, .library-view) { margin-right: var(--voice-pan
 .settings-advanced > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
 .settings-confirm { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 12px; }
 .settings-confirm .settings-desc { margin: 0; }
+/* Settings > Updates > All versions (#320). */
+.settings-versions { list-style: none; margin: 0; padding: 0; align-self: stretch; }
+.settings-version { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 0; border-top: 1px solid color-mix(in srgb, var(--text) 9%, transparent); }
+.settings-version-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.settings-version-name { font-size: 13.5px; font-weight: 600; }
+.settings-version-tag { font-size: 12px; color: var(--text-muted); border: 1px solid var(--border); border-radius: 999px; padding: 0 8px; }
+.settings-version-note { font-size: 12.5px; color: var(--text-muted); }
+.settings-version-notes { align-self: stretch; }
+.settings-version-notes > summary { cursor: pointer; font-size: 12.5px; color: var(--text-muted); width: fit-content; }
+.settings-force { align-self: stretch; }
+.settings-force-title { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--danger); }
+.settings-force ul { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; }
+.settings-force-input { width: 10rem; font: inherit; font-size: 13.5px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
+.settings-force-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .settings-update-notes {
   align-self: stretch;
   max-height: 14rem;

@@ -88,3 +88,24 @@ async def test_api_refuses_to_start_on_a_newer_library(tmp_path, monkeypatch):
     with pytest.raises(NewerLibraryError):
         with TestClient(app):
             pass
+
+
+def test_health_reports_the_library_format(tmp_path, monkeypatch):
+    """The desktop's version picker (#320) compares a release's format with this."""
+    from app.main import app
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("KOTOBA_ALLOW_NEWER_SCHEMA", raising=False)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert client.get("/api/health").json()["library"] == {"schema": SCHEMA_VERSION, "known": SCHEMA_VERSION}
+
+
+async def test_health_reports_a_forced_newer_library(tmp_path, monkeypatch):
+    from app.config import get_db_path
+    from app.main import app
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("KOTOBA_ALLOW_NEWER_SCHEMA", "1")
+    await _make(get_db_path(), NEWER)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert client.get("/api/health").json()["library"] == {"schema": NEWER, "known": SCHEMA_VERSION}

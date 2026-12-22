@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AvailableUpdate, InstallState, UpdatesBridge, UpdatesState } from "../lib/desktop";
 import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
+import { VersionList } from "./VersionList";
 
 function statusText(state: UpdatesState): string {
   const yours = state.isTestBuild ? `${state.currentVersion}, a test build` : state.currentVersion;
@@ -15,7 +16,18 @@ const pct = (s: InstallState) => (s.total > 0 ? Math.min(100, Math.round((s.rece
 
 /** Install, its progress, then "Restart to update" / "Later" (ADR 0047): an
  * AppImage or Windows install updating itself from GitHub, on a click only. */
-function InstallUpdate({ bridge, available, install }: { bridge: UpdatesBridge; available: AvailableUpdate; install: InstallState }) {
+export function InstallUpdate({
+  bridge,
+  available,
+  install,
+  compact = false,
+}: {
+  bridge: UpdatesBridge;
+  available: Pick<AvailableUpdate, "version">;
+  install: InstallState;
+  /** In the version list: no explanation, a short button. */
+  compact?: boolean;
+}) {
   const [later, setLater] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const forThis = install.version === available.version;
@@ -30,6 +42,15 @@ function InstallUpdate({ bridge, available, install }: { bridge: UpdatesBridge; 
       setError(e instanceof Error ? e.message : String(e));
     }
   }
+
+  if (phase === "backup")
+    return (
+      <div className="settings-update-install">
+        <p className="settings-desc" role="status">
+          Backing up your library before installing Kotoba {available.version}…
+        </p>
+      </div>
+    );
 
   if (phase === "downloading")
     return (
@@ -78,19 +99,21 @@ function InstallUpdate({ bridge, available, install }: { bridge: UpdatesBridge; 
   const failed = forThis && phase === "error" ? install.error : error;
   return (
     <div className="settings-update-install">
-      <p className="settings-desc">
-        Kotoba downloads the new version from GitHub, checks it against the release&apos;s list of files, and installs it
-        over this one. Your library and settings stay as they are.
-        {install.kind === "nsis" &&
-          " Windows may warn that the installer is from an unknown publisher: Kotoba's installer isn't signed yet."}
-      </p>
+      {!compact && (
+        <p className="settings-desc">
+          Kotoba backs up your library, downloads the new version from GitHub, checks it against the release&apos;s list
+          of files, and installs it over this one. Your library and settings stay as they are.
+          {install.kind === "nsis" &&
+            " Windows may warn that the installer is from an unknown publisher: Kotoba's installer isn't signed yet."}
+        </p>
+      )}
       {failed && (
         <div className="settings-error" role="alert">
           {failed}
         </div>
       )}
       <button type="button" className="settings-voice-button" onClick={() => void start()}>
-        {failed ? "Try again" : `Install Kotoba ${available.version}`}
+        {failed ? "Try again" : compact ? "Install" : `Install Kotoba ${available.version}`}
       </button>
     </div>
   );
@@ -261,6 +284,7 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
           </div>
         </SettingsGroup>
       )}
+      {install?.self && bridge.versions && <VersionList bridge={bridge} install={install} currentVersion={state.currentVersion} />}
     </>
   );
 }
