@@ -36,8 +36,8 @@ from app.routers import lifecycle
 from app.routers import models as models_router
 from app.security import LocalGuardMiddleware, warn_if_no_token
 from app.services import (
-    audio_retention, audio_store, body_start, book_details, doc_language, extraction, generation, library_sync,
-    mixed_voices, trash,
+    audio_retention, audio_store, body_start, book_details, doc_language, extraction, generation, library_scan,
+    library_sync, mixed_voices, trash,
 )
 from app.services import backup, disk_space
 from app.services import shutdown as shutdown_state
@@ -70,7 +70,12 @@ async def _run_startup_library_sync(app: FastAPI) -> None:
     a slow scan/import of a large folder never blocks the app from coming
     up. Every failure (folder no longer resolvable, a per-file import
     error, anything else) is logged, never raised -- this must not be able
-    to crash the app it's just trying to keep in sync."""
+    to crash the app it's just trying to keep in sync.
+
+    A folder that doesn't answer (a network share that hangs or dropped)
+    fails it after `library_io.STALL_TIMEOUT_S` at most, without holding up
+    anything else; `library_sync` then tries again until it answers (#251).
+    """
     try:
         result = await library_sync.sync_library(app)
         _log.info(
@@ -80,6 +85,10 @@ async def _run_startup_library_sync(app: FastAPI) -> None:
             result.errors,
             result.total,
         )
+    except library_scan.LibraryUnreachable as exc:
+        _log.warning("library startup sync gave up: %s -- it is tried again until it answers", exc.detail)
+    except library_scan.LibraryScanError as exc:
+        _log.warning("library startup sync skipped: %s", exc.detail)
     except Exception:
         _log.warning("library startup sync failed", exc_info=True)
 
@@ -308,6 +317,7 @@ async def lifespan(app: FastAPI):
         if app.state.library_sync_task is not None:
             app.state.library_sync_task.cancel()
             await asyncio.gather(app.state.library_sync_task, return_exceptions=True)
+        await library_sync.stop_retry(app)
         app.state.body_start_task.cancel()
         await asyncio.gather(app.state.body_start_task, return_exceptions=True)
         app.state.language_task.cancel()

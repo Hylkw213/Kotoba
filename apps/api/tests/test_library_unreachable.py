@@ -282,3 +282,31 @@ async def test_startup_does_not_wait_for_a_hung_library_folder(
                     break
                 await asyncio.sleep(0.02)
             assert (await ac.get("/api/library/status")).json()["reachable"] is True
+
+
+async def test_startup_sync_says_it_gave_up_and_shutdown_stops_the_retry(
+    data_dir, monkeypatch, share, tmp_path, fast_timeouts, hang, caplog
+):
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+    monkeypatch.setattr(documents_service, "run_extraction", _fake_run_extraction)
+
+    from app.config import get_db_path
+    from app.db import open_db
+
+    seed_db = await open_db(get_db_path())
+    await write(seed_db, "UPDATE settings SET library_folder_path = ? WHERE id = 1", (str(share),))
+    await seed_db.close()
+    hang.drop(share)
+
+    from app.main import app
+
+    with caplog.at_level("WARNING", logger="app.main"):
+        async with app.router.lifespan_context(app):
+            await asyncio.wait_for(app.state.library_sync_task, timeout=5)
+            retry = app.state.library_retry_task
+            assert not retry.done()
+    assert retry.cancelled()
+    gave_up = [r for r in caplog.records if r.name == "app.main" and "gave up" in r.getMessage()]
+    assert len(gave_up) == 1
+    assert "isn't answering" in gave_up[0].getMessage()
+    assert gave_up[0].exc_info is None  # a plain line, no traceback
