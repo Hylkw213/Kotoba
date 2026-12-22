@@ -1,5 +1,7 @@
 // Wire models (docs/phone-companion-plan.md). Pure Dart.
 
+import 'visible_text.dart';
+
 class Credentials {
   const Credentials(this.deviceId, this.secret);
   final String deviceId;
@@ -199,7 +201,7 @@ class DocSummary {
 
   factory DocSummary.fromJson(Map<String, dynamic> j) => DocSummary(
     id: j['id'] as String,
-    title: (j['title'] as String?) ?? (j['filename'] as String? ?? ''),
+    title: bookTitle(j['title'] as String?, j['filename'] as String?),
     filename: (j['filename'] as String?) ?? '',
     format: (j['format'] as String?) ?? 'pdf',
     status: (j['status'] as String?) ?? 'unknown',

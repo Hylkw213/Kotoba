@@ -6,6 +6,7 @@ import 'package:html/parser.dart' as html;
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
+import '../protocol/visible_text.dart';
 import 'zip_file.dart';
 
 class EpubItem {
@@ -148,7 +149,8 @@ class EpubPackage {
   );
 
   void _readMetadata(XmlDocument opf) {
-    String clean(XmlElement e) => e.innerText.replaceAll(_ws, ' ').trim();
+    // Only zero-width spaces and the like counts as empty, too (#275).
+    String clean(XmlElement e) => visibleText(e.innerText.replaceAll(_ws, ' '));
     List<String> all(String name) => [
       for (final e in _named(opf, name))
         if (e.namespaceUri == 'http://purl.org/dc/elements/1.1/' &&
@@ -257,7 +259,7 @@ class EpubPackage {
     String base,
     String? href,
   ) {
-    final t = title.replaceAll(_ws, ' ').trim();
+    final t = visibleText(title.replaceAll(_ws, ' '));
     final to = resolveHref(base, href ?? '');
     if (t.isNotEmpty && to != null) out.add(TocEntry(t, level, to.$1, to.$2));
   }
