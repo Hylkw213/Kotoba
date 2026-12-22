@@ -140,7 +140,7 @@ class _Root extends StatelessWidget {
         final start =
             !app.isPaired &&
             downloads.local.docs.isEmpty &&
-            deps.uploads.items.isEmpty &&
+            deps.uploads.waiting.isEmpty &&
             downloads.downloads.isEmpty &&
             downloads.books.isEmpty;
         return start

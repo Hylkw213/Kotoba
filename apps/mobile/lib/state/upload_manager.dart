@@ -122,6 +122,39 @@ class UploadManager extends ChangeNotifier {
 
   List<UploadItem> get items => queue.items;
 
+  /// The files not sent yet: waiting, being sent, or refused. The Library
+  /// shows them as books; a sent one is the computer's book from then on.
+  List<UploadItem> get waiting => [
+    for (final i in queue.items)
+      if (i.status != UploadStatus.done) i,
+  ];
+
+  /// What is happening to [i], short enough for a book card's meta line.
+  String shortStatus(UploadItem i) => switch (i.status) {
+    UploadStatus.uploading => 'Sending… ${(i.progress * 100).round()}%',
+    UploadStatus.failed => "Couldn't send",
+    UploadStatus.done => 'Sent',
+    UploadStatus.queued when isHeld(i) => 'Update Kotoba on your computer',
+    UploadStatus.queued when !app.isPaired => 'Sent once you pair',
+    UploadStatus.queued when !app.isConnected => 'Waits for your computer',
+    UploadStatus.queued => 'Waiting to send',
+  };
+
+  /// The same in a sentence, for the file's menu.
+  String longStatus(UploadItem i) => switch (i.status) {
+    UploadStatus.uploading => 'Being sent to your computer.',
+    UploadStatus.failed => i.error ?? "Couldn't send it to your computer.",
+    UploadStatus.done => 'Sent to your computer.',
+    UploadStatus.queued when isHeld(i) =>
+      'Kotoba on your computer is too old for this kind of file. Update it '
+          'there, and it is sent.',
+    UploadStatus.queued when !app.isPaired =>
+      'It is sent to Kotoba on your computer once this phone is paired.',
+    UploadStatus.queued when !app.isConnected =>
+      'It is sent to Kotoba on your computer when it is in reach.',
+    UploadStatus.queued => 'About to be sent to your computer.',
+  };
+
   void _onApp() {
     final c = app.isConnected;
     final v = app.desktopVersion;
@@ -253,11 +286,6 @@ class UploadManager extends ChangeNotifier {
       await File(i.path).delete();
     } catch (_) {}
     await queue.remove(i.id);
-    notifyListeners();
-  }
-
-  Future<void> clearFinished() async {
-    await queue.clearFinished();
     notifyListeners();
   }
 

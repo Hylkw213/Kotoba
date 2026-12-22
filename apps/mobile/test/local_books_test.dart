@@ -15,6 +15,7 @@ import 'package:kotoba_companion/player/player_screen.dart';
 import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/protocol/book_text.dart';
 import 'package:kotoba_companion/protocol/listening_session.dart';
+import 'package:kotoba_companion/storage/stores.dart' show UploadStatus;
 import 'package:kotoba_companion/state/add_books.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/state/bookmark_repository.dart';
@@ -243,6 +244,11 @@ void main() {
         () => d.uploads.enqueue(_file(d, smallBook()), name: 'mill.epub'),
       );
       await openLibrary(t, d);
+      // A book in the library, not a list of uploads.
+      expect(find.text('Waits for your computer'), findsOneWidget);
+      expect(find.text('Sending to your computer'), findsNothing);
+      await t.tap(find.text('Waits for your computer'));
+      await t.pumpAndSettle();
       final read = find.text('Read on this phone');
       expect(read, findsOneWidget);
       await t.tap(read);
@@ -252,11 +258,44 @@ void main() {
       await t.runAsync(() => d.player!.close());
     });
 
+    testWidgets('a file that could not be sent says so on its book (#286)', (
+      t,
+    ) async {
+      final (d, _, _) = await _deps(ConnStatus.searching);
+      await t.runAsync(
+        () => d.uploads.enqueue(_file(d, smallBook()), name: 'mill.epub'),
+      );
+      final sent = await t.runAsync(
+        () => d.uploads.enqueue(_file(d, smallBook()), name: 'gone.epub'),
+      );
+      expect(sent, isNull);
+      d.uploads.items.last
+        ..status = UploadStatus.failed
+        ..error = 'This file is too big for your computer.';
+      d.uploads.items.first.status = UploadStatus.done;
+      await openLibrary(t, d);
+      // Sent: the computer's book from now on, nothing here.
+      expect(find.text('mill'), findsNothing);
+      await t.tap(find.text("Couldn't send"));
+      await t.pumpAndSettle();
+      expect(
+        find.text('This file is too big for your computer.'),
+        findsOneWidget,
+      );
+      await t.tap(find.text("Don't send"));
+      await _pass(t, () => d.uploads.waiting.isEmpty);
+      await t.pumpAndSettle();
+      expect(d.uploads.waiting, isEmpty);
+      expect(find.text("Couldn't send"), findsNothing);
+    });
+
     testWidgets('a damaged one says so', (t) async {
       final (d, _, _) = await _deps(ConnStatus.searching);
       final bad = smallBook().sublist(0, 900);
       await t.runAsync(() => d.uploads.enqueue(_file(d, bad), name: 'b.epub'));
       await openLibrary(t, d);
+      await t.tap(find.text('Waits for your computer'));
+      await t.pumpAndSettle();
       await t.tap(find.text('Read on this phone'));
       await _pass(
         t,
