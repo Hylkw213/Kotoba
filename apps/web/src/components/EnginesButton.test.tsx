@@ -36,6 +36,14 @@ describe("EnginesButton", () => {
       b.textContent!.startsWith(name),
     )!;
 
+  it("says Auto is one engine on a computer without a graphics card", async () => {
+    await act(async () =>
+      root.render(<EnginesButton saver={saver(null)} pool={{ ...pool, reason: "cpu" } as EnginePool} />),
+    );
+    await open();
+    expect(item("Auto").textContent).toContain("without a graphics card");
+  });
+
   it("maps the setting to a choice", () => {
     expect(choiceFor(null)).toBe("auto");
     expect(choiceFor(1)).toBe("one");
