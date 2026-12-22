@@ -94,10 +94,15 @@ export function StorageAudioList() {
   if (!data) return <p className="settings-loading">{loadError ?? "Loading…"}</p>;
 
   const docs = data.docs.filter((d) => d.audio_bytes > 0);
+  // The total counts exported files too, which this list doesn't show.
+  const exportsBytes = data.docs.reduce((n, d) => n + d.exports_bytes, 0);
 
   return (
     <div className="storage-audio">
-      <p className="storage-audio-total">{formatBytes(data.total_bytes)} on this computer</p>
+      <p className="storage-audio-total">
+        {formatBytes(data.total_bytes)} on this computer
+        {exportsBytes > 0 && ` (${formatBytes(exportsBytes)} of it exported audiobooks)`}
+      </p>
       {loadError && (
         <div className="settings-error" role="alert">
           {loadError}
