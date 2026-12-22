@@ -27,6 +27,7 @@ import httpx
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 
+from app.json_body import StrictJSONRoute
 from app.config import get_previews_dir
 from app.engine_schemas import Pace, SynthesizeResponse
 from app.services import audio_store, mixed_voices, voice_levels
@@ -40,7 +41,7 @@ from app.services.engines import (
 
 _log = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(route_class=StrictJSONRoute)
 
 # Language-specific preview texts for voice samples. Each voice's language
 # (from the engine's /voices response) determines which text is used.
