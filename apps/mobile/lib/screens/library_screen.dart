@@ -454,12 +454,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
     onTap: _selecting
         ? () => _toggle(d.id)
         : () => _resume(Deps.of(context), d),
-    onLongPress: _selecting
-        ? () => _toggle(d.id)
-        : _canSelect
-        ? () => _startSelecting(d.id)
-        : null,
+    onLongPress: _selecting ? () => _toggle(d.id) : () => _holdToSelect(d.id),
   );
+
+  /// A book pressed and held: selected when the computer is in reach (what
+  /// selected books are for happens there), else it says so. Never left to
+  /// the tap, which would open the book (#334).
+  void _holdToSelect(String docId) {
+    if (_canSelect) return _startSelecting(docId);
+    _say('Selecting books needs your computer. Connect to it first.');
+  }
 
   /// A file on its way to the computer, as a book: its name on a plain
   /// cover, and on the meta line what is happening to it.
@@ -1156,9 +1160,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onTap: (d) => _resume(deps, d),
             onLongPress: (d) => LocalBooks.owns(d.id)
                 ? unawaited(_localMenu(deps, d))
-                : _canSelect
-                ? _startSelecting(d.id)
-                : null,
+                : _holdToSelect(d.id),
           ),
         ),
         SliverToBoxAdapter(
