@@ -286,6 +286,17 @@ function alignMenuDropdown(el: HTMLDivElement | null): void {
   }
 }
 
+/** What `Library` hands a function `header` (the Continue row), so cards
+ * outside the grid take part in the same selection. */
+export type HeaderSelection = {
+  selecting: boolean;
+  isSelected: (docId: string) => boolean;
+  /** A click in select mode (shift extends the range, in grid order). */
+  toggle: (doc: Document, shift: boolean) => void;
+  /** Ctrl/Cmd-click outside select mode: start selecting with this book. */
+  start: (doc: Document) => void;
+};
+
 export function Library({
   currentDocId,
   onSelect,
@@ -309,8 +320,9 @@ export function Library({
   emptyMessage?: string;
   /** Optional node rendered inside the scrolling grid container, spanning
    * every column above the cards (the Library tab's "Continue listening"
-   * row), so it scrolls away with the grid. Not shown with the empty state. */
-  header?: ReactNode;
+   * row), so it scrolls away with the grid. Not shown with the empty state.
+   * A function gets the selection, so its cards can be selected too. */
+  header?: ReactNode | ((selection: HeaderSelection) => ReactNode);
   /** A section heading ("All books") rendered above the cards, after
    * `header`, spanning every column. */
   heading?: string;
@@ -350,6 +362,9 @@ export function Library({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmingLarge, setConfirmingLarge] = useState<"prepare" | "next" | null>(null);
   const [bulkCollecting, setBulkCollecting] = useState(false);
+  // The selection bar's Prepare opens the Prepare dialog for these books
+  // when there is a voice model to choose (as the card menu's does).
+  const [preparingSelection, setPreparingSelection] = useState<Document[] | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const anchorIdRef = useRef<string | null>(null);
   const closeToast = useCallback(() => setToast(null), []);
@@ -376,12 +391,13 @@ export function Library({
     setSelectedIds(new Set());
     setConfirmingLarge(null);
     setBulkCollecting(false);
+    setPreparingSelection(null);
     anchorIdRef.current = null;
   }
   const exitSelectionRef = useRef(exitSelection);
   exitSelectionRef.current = exitSelection;
-  const stateRef = useRef({ confirmingLarge, bulkCollecting });
-  stateRef.current = { confirmingLarge, bulkCollecting };
+  const stateRef = useRef({ confirmingLarge, bulkCollecting, preparingSelection });
+  stateRef.current = { confirmingLarge, bulkCollecting, preparingSelection };
 
   // Leaving the grid (unmount) isn't "exit": only the toolbar/Done/Escape are.
   useEffect(() => {
@@ -406,7 +422,7 @@ export function Library({
     function onKey(e: KeyboardEvent): void {
       if (e.key === "Escape") {
         const st = stateRef.current;
-        if (st.bulkCollecting) return; // the dialog handles its own Escape
+        if (st.bulkCollecting || st.preparingSelection) return; // the dialog handles its own Escape
         if (st.confirmingLarge) setConfirmingLarge(null);
         else exitSelectionRef.current();
         return;
@@ -439,6 +455,16 @@ export function Library({
       else next.add(doc.id);
       return next;
     });
+    anchorIdRef.current = doc.id;
+  }
+
+  /** Ctrl/Cmd-click (or ⋯ > Select) outside select mode: turn it on with
+   * this book selected. */
+  function startSelecting(doc: Document): void {
+    setOpenMenuDocId(null);
+    setSelecting(true);
+    if (doc.status !== "ready") return;
+    setSelectedIds(new Set([doc.id]));
     anchorIdRef.current = doc.id;
   }
 
@@ -482,9 +508,11 @@ export function Library({
       return;
     }
     exitSelection();
-    const noun = ids.length === 1 ? "1 book" : `${ids.length} books`;
+    preparedToast(ids.length);
+  }
+  function preparedToast(n: number): void {
     setToast({
-      text: `Preparing ${noun}`,
+      text: `Preparing ${n === 1 ? "1 book" : `${n} books`}`,
       action: {
         label: "View queue",
         onClick: () => window.dispatchEvent(new CustomEvent("kotoba:goto-tab", { detail: "queue" })),
@@ -492,6 +520,11 @@ export function Library({
     });
   }
   function requestPrepare(kind: "prepare" | "next"): void {
+    // The dialog shows how many books it prepares: no separate confirm.
+    if (kind === "prepare" && hasModelChoice) {
+      if (toPrepare.length > 0) setPreparingSelection(toPrepare);
+      return;
+    }
     const count = kind === "next" ? toPrepareNext.length : toPrepare.length;
     if (count > LARGE_PREPARE) setConfirmingLarge(kind);
     else void runPrepare(kind === "next" ? 0 : null);
@@ -583,6 +616,16 @@ export function Library({
     return <div className="library-empty">{emptyMessage}</div>;
   }
 
+  const headerNode =
+    typeof header === "function"
+      ? header({
+          selecting,
+          isSelected: (id) => selectedIds.has(id),
+          toggle: toggleDoc,
+          start: startSelecting,
+        })
+      : header;
+
   // One line for the whole library, gone once every book is ready.
   const importable = allDocuments.filter((d) => d.status !== "failed");
   const readyCount = importable.filter((d) => d.status === "ready").length;
@@ -595,7 +638,7 @@ export function Library({
         </div>
       )}
       <div className="library">
-      {header && <div className="library-header">{header}</div>}
+      {headerNode && <div className="library-header">{headerNode}</div>}
       {heading &&
         (selecting ? (
           <div className="library-select-head library-heading">
@@ -634,7 +677,11 @@ export function Library({
           className={`library-item${doc.id === currentDocId ? " active" : ""}${selecting ? " selecting" : ""}${selecting && selectedIds.has(doc.id) ? " selected" : ""}`}
           data-doc-id={doc.id}
           tabIndex={selecting ? -1 : 0}
-          onClick={(e) => (selecting ? toggleDoc(doc, e.shiftKey) : onSelect(doc.id))}
+          onClick={(e) => {
+            if (selecting) toggleDoc(doc, e.shiftKey);
+            else if (e.ctrlKey || e.metaKey) startSelecting(doc);
+            else onSelect(doc.id);
+          }}
           // Right-click (or the Menu key) opens the same menu as the ⋯ button.
           onContextMenu={(e) => {
             if (selecting) return;
@@ -793,6 +840,18 @@ export function Library({
                 <button
                   type="button"
                   className="library-item-menu-item"
+                  data-action="select"
+                  title="Select books to prepare, collect or mark several at once (or Ctrl-click a book)"
+                  onClick={() => startSelecting(doc)}
+                >
+                  <span className="library-item-menu-item-icon" aria-hidden="true">
+                    <IconCheck />
+                  </span>
+                  Select
+                </button>
+                <button
+                  type="button"
+                  className="library-item-menu-item"
                   data-action="edit-details"
                   onClick={() => {
                     setOpenMenuDocId(null);
@@ -924,6 +983,17 @@ export function Library({
             const n = selectedList.length;
             exitSelection();
             setToast({ text: `${n === 1 ? "1 book" : `${n} books`} added to ${name}` });
+          }}
+        />
+      )}
+      {preparingSelection && (
+        <PrepareDialog
+          docs={preparingSelection}
+          onClose={() => setPreparingSelection(null)}
+          onPrepared={() => {
+            const n = preparingSelection.length;
+            exitSelection();
+            preparedToast(n);
           }}
         />
       )}

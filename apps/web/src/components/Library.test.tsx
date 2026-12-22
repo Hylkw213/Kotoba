@@ -3,6 +3,16 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Document, Engine, GenerationState, SynthesisProgress } from "../api/types";
 import { Library } from "./Library";
+import { useModelsStore } from "../store/models";
+
+// The dialog has its own tests; here it only shows which books it got.
+vi.mock("./PrepareDialog", () => ({
+  PrepareDialog: ({ docs, onPrepared }: { docs?: Document[]; onPrepared?: () => void }) => (
+    <div className="prepare-dialog" data-ids={(docs ?? []).map((d) => d.id).join(",")}>
+      <button type="button" className="test-prepare-confirm" onClick={() => onPrepared?.()} />
+    </div>
+  ),
+}));
 
 let documents: Document[] = [];
 let engines: Engine[] = [];
@@ -1329,6 +1339,49 @@ describe("Library selection mode", () => {
     expect(btn("Prepare").disabled).toBe(true);
   });
 
+  it("Ctrl/Cmd-click on a card starts selecting with that book", () => {
+    setDocs(3);
+    render();
+    click(card("b01"), { ctrlKey: true });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(bar()).not.toBeNull();
+    expect(check("b01").checked).toBe(true);
+    expect(check("b00").checked).toBe(false);
+  });
+
+  it("the card menu's Select starts selecting with that book", () => {
+    setDocs(2);
+    render();
+    click(container.querySelector('[data-doc-id="b00"] .library-item-menu-button')!);
+    click(container.querySelector('[data-action="select"]')!);
+    expect(check("b00").checked).toBe(true);
+    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("1 selected");
+  });
+
+  it("a function header shares the selection (the Continue row)", () => {
+    setDocs(3);
+    render({
+      header: (sel) => (
+        <button
+          type="button"
+          className="test-header"
+          data-selecting={String(sel.selecting)}
+          data-selected={String(sel.isSelected("b02"))}
+          onClick={() => (sel.selecting ? sel.toggle(documents[2], false) : sel.start(documents[2]))}
+        />
+      ),
+    });
+    const head = () => container.querySelector<HTMLElement>(".test-header")!;
+    expect(head().dataset.selecting).toBe("false");
+    click(head());
+    expect(head().dataset.selecting).toBe("true");
+    expect(head().dataset.selected).toBe("true");
+    expect(check("b02").checked).toBe(true);
+    click(head());
+    expect(head().dataset.selected).toBe("false");
+    expect(check("b02").checked).toBe(false);
+  });
+
   it("shift-click selects the range from the last click", () => {
     setDocs(6);
     render();
@@ -1382,6 +1435,30 @@ describe("Library selection mode", () => {
     expect(toast.textContent).toContain("View queue");
     act(() => void vi.advanceTimersByTime(6100));
     expect(container.querySelector(".toast")).toBeNull();
+  });
+
+  it("Prepare opens the Prepare dialog for the books to prepare when there is a model to choose", () => {
+    useModelsStore.setState({ models: [{ id: "voxcpm", optional: true } as never] });
+    try {
+      setDocs(3);
+      synthesisProgress = { b01: { fraction: 1, ready: 5, degraded: 0, total: 5 } as SynthesisProgress };
+      render();
+      enter();
+      key("a", { ctrlKey: true });
+      click(btn("Prepare 2"));
+      expect(enqueueGenerationBatch).not.toHaveBeenCalled();
+      const dialog = container.querySelector<HTMLElement>(".prepare-dialog")!;
+      expect(dialog.dataset.ids).toBe("b00,b02");
+      // Escape belongs to the dialog: the selection stays.
+      key("Escape");
+      expect(bar()).not.toBeNull();
+      click(container.querySelector(".test-prepare-confirm")!);
+      expect(bar()).toBeNull();
+      expect(container.querySelector(".prepare-dialog")).toBeNull();
+      expect(container.querySelector(".toast-region")!.textContent).toContain("Preparing 2 books");
+    } finally {
+      useModelsStore.setState({ models: [] });
+    }
   });
 
   it("Prepare next sends every unprepared selected book (queued too) to the front", async () => {

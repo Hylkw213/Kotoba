@@ -3766,7 +3766,8 @@ body.is-resizing * {
   transition: background-color 120ms ease-out;
 }
 
-.library-item-check:checked {
+.library-item-check:checked,
+.library-item-check.is-checked {
   border-color: var(--play-bg);
   background-color: var(--play-bg);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.7 2.7L12 5.5' fill='none' stroke='%23808080' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -3776,13 +3777,15 @@ body.is-resizing * {
 }
 
 @media (prefers-color-scheme: light) {
-  .library-item-check:checked {
+  .library-item-check:checked,
+.library-item-check.is-checked {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.7 2.7L12 5.5' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
 }
 
 @media (prefers-color-scheme: dark) {
-  .library-item-check:checked {
+  .library-item-check:checked,
+.library-item-check.is-checked {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.7 2.7L12 5.5' fill='none' stroke='%23111111' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
 }

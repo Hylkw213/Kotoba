@@ -115,6 +115,40 @@ describe("ContinueRow", () => {
     act(() => card.click());
     expect(onSelect).toHaveBeenCalledWith("a");
   });
+
+  it("in select mode a click toggles the book and never opens it", () => {
+    const onSelect = vi.fn();
+    const toggle = vi.fn();
+    const start = vi.fn();
+    const book = doc({ id: "a", title: "Alpha", last_active_at: new Date().toISOString() });
+    const mountWith = (selecting: boolean, selected: boolean) =>
+      act(() =>
+        root.render(
+          <ContinueRow
+            docs={[book]}
+            currentDocId={null}
+            onSelect={onSelect}
+            selection={{ selecting, isSelected: () => selected, toggle, start }}
+          />,
+        ),
+      );
+    mountWith(true, false);
+    const card = () => container.querySelector<HTMLButtonElement>("button.continue-row-item")!;
+    expect(card().querySelector(".library-item-check")).not.toBeNull();
+    expect(card().getAttribute("aria-pressed")).toBe("false");
+    act(() => card().click());
+    expect(toggle).toHaveBeenCalledWith(book, false);
+    expect(onSelect).not.toHaveBeenCalled();
+    mountWith(true, true);
+    expect(card().classList.contains("selected")).toBe(true);
+    expect(card().querySelector(".library-item-check.is-checked")).not.toBeNull();
+    // Outside select mode: no check, a Ctrl-click starts selecting.
+    mountWith(false, false);
+    expect(card().querySelector(".library-item-check")).toBeNull();
+    act(() => void card().dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })));
+    expect(start).toHaveBeenCalledWith(book);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
 });
 
 describe("ContinueRow edge strips", () => {
