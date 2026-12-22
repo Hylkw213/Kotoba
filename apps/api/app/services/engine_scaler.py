@@ -125,7 +125,7 @@ MIN_GAIN = 0.10
 CEILING_RETRY_S = 1800.0
 RATE_FRESH_S = 900.0
 HOST_SAMPLE_S = 10.0
-HOST_GPU_BUSY = 0.03  # a desktop compositor sits near 1%; EU4 measured 4-10%
+HOST_GPU_BUSY = 0.03  # EU4 measured 4-10%; the compositor (Hyprland ~4%) is left out, #332
 HOST_QUIET_S = 90.0
 # Available RAM to leave for everything else after one more engine, and
 # under which the pool gives an engine back (the gap keeps it from
