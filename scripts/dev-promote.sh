@@ -68,7 +68,9 @@ scripts/dev-check.sh --all
 git push -q --force-with-lease origin dev:dev
 git rev-parse dev >"$state"
 
-issues=$(git log --format=%B origin/main..dev | grep -oE '\(#[0-9]+\)' | tr -d '()' | sort -u -t'#' -k2n)
+# `|| true`: commits that name no issue (a "Release X.Y.Z") leave grep
+# with nothing, and under pipefail that would end the script here.
+issues=$(git log --format=%B origin/main..dev | { grep -oE '\(#[0-9]+\)' || true; } | tr -d '()' | sort -u -t'#' -k2n)
 body=$(
     echo "Promotes the \`dev\` integration branch: $ahead changes, each checked locally (\`scripts/dev-check.sh\`) when it landed, and all together before this push (\`--all\`)."
     echo
