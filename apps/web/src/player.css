@@ -352,8 +352,10 @@
   transform: scale(1);
 }
 
-/* the native input is the interaction layer: invisible, full size */
-.player-range {
+/* the native input is the interaction layer: invisible, full size.
+ * Scoped to the track so it outranks styles.css's thin `.player-range`
+ * (4px tall), whichever of the two files loads last (#339). */
+.player-bar-scrub > .player-range {
   position: absolute;
   inset: 0;
   width: 100%;
