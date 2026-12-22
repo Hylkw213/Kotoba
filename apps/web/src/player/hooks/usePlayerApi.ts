@@ -12,7 +12,7 @@ import { browseChapter, recenter } from "../chapterSync";
 import { chapterNav, pause, play, seekRelativeSentence, seekToSentence, skipByInterval, toggle } from "../playerActions";
 import { getSkipState, type PlayerRuntime } from "../playerRuntime";
 import { isBlockSkipped } from "../textIndex";
-import { bookmarkCurrentSpot } from "../bookmarkActions";
+import { toggleBookmarkAtCurrentSpot } from "../bookmarkActions";
 import { ensurePrefetcherForSettings, refreshChunkDurations } from "./usePrefetch";
 import { transferHere, transferToPhone } from "../../connect/transfer";
 
@@ -26,7 +26,7 @@ function createPlayerMethods(rt: PlayerRuntime): PlayerMethods {
     seekToSentence: (id, charOffset) => seekToSentence(rt, id, charOffset),
     seekRelativeSentence: (dir) => seekRelativeSentence(rt, dir),
     skip: (dir) => skipByInterval(rt, dir),
-    bookmarkHere: () => void bookmarkCurrentSpot(rt),
+    toggleBookmarkHere: () => void toggleBookmarkAtCurrentSpot(rt),
     nextChapter: () => chapterNav(rt, 1),
     prevChapter: () => chapterNav(rt, -1),
     browseChapter: (id) => browseChapter(rt, id),

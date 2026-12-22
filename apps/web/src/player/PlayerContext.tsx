@@ -40,8 +40,9 @@ export interface PlayerApi {
   /** Skip back (-1) / forward (+1) by the `skip_back_s` / `skip_forward_s`
    * setting (the player bar's skip buttons, J / L). */
   skip: (dir: 1 | -1) => void;
-  /** Bookmark the sentence being played (the `B` key, player bar button). */
-  bookmarkHere: () => void;
+  /** Bookmark the sentence being played, or remove its bookmark when it has
+   * one (the `B` key, player bar button). */
+  toggleBookmarkHere: () => void;
   nextChapter: () => void;
   prevChapter: () => void;
   /** Sidebar chapter click (`Reader.tsx`) — browses to `chapterId` without

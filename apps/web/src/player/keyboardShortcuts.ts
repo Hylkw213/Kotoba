@@ -9,7 +9,7 @@
  *   Space              play/pause
  *   ArrowLeft/Right    previous/next sentence
  *   j / l              skip back / forward by the skip setting (10-60 s)
- *   b                  bookmark the current sentence
+ *   b                  bookmark the current sentence, or remove its bookmark
  *   Shift+b            hide / show the sidebar
  *   Shift+Arrow(L/R)   previous/next chapter
  *   ArrowUp/Down       speed +/- 0.1, Shift 0.05 (clamped, see `constants.ts`)
