@@ -153,7 +153,10 @@ void main() {
     // Default back interval is 15 s: the remote shows the same skip icon.
     expect(find.byTooltip('Back 15 seconds'), findsOneWidget);
     expect(find.byKey(const Key('remote-stop')), findsOneWidget);
-    expect(find.byType(ChoiceChip), findsNothing);
+    // The phone player's speed presets, and a Stop that names the computer.
+    expect(find.byType(ChoiceChip), findsNWidgets(4));
+    expect(find.byKey(const Key('remote-cover')), findsOneWidget);
+    expect(find.textContaining('Stop on '), findsOneWidget);
     expect(
       t.widget<Text>(find.byKey(const Key('remote-speed'))).data,
       '1.0\u00d7',

@@ -102,6 +102,64 @@ String? bookActionBlocked(BuildContext context, BookAction a) {
   return null;
 }
 
+/// The three ways to save the book as a file: one "Save as audio file…"
+/// entry in the menu (they took three of its eight lines), a sheet behind it.
+bool isSaveAction(BookAction a) =>
+    a == BookAction.saveM4b ||
+    a == BookAction.saveMp3 ||
+    a == BookAction.saveChapters;
+
+/// The sheet behind "Save as audio file…": [saves], each with why it can't
+/// be done now when it can't.
+Future<void> showSaveSheet(
+  BuildContext context,
+  PlayerController c,
+  List<BookAction> saves,
+) async {
+  final pick = await showModalBottomSheet<BookAction>(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) => SafeArea(
+      child: Column(
+        key: const Key('save-sheet'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text(
+              'Save as audio file',
+              style: Theme.of(ctx).textTheme.titleLarge,
+            ),
+          ),
+          for (final a in saves)
+            ListTile(
+              key: Key('save-${a.name}'),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              leading: Icon(switch (a) {
+                BookAction.saveChapters => Icons.playlist_play_rounded,
+                _ => Icons.audio_file_outlined,
+              }),
+              title: Text(switch (a) {
+                BookAction.saveM4b => 'Audiobook file (M4B)',
+                BookAction.saveMp3 => 'MP3',
+                _ => 'Some chapters',
+              }),
+              subtitle: switch (bookActionBlocked(context, a)) {
+                final why? => Text(why),
+                null => null,
+              },
+              enabled: bookActionBlocked(context, a) == null,
+              onTap: () => Navigator.pop(ctx, a),
+            ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    ),
+  );
+  if (pick != null && context.mounted) await runBookAction(context, c, pick);
+}
+
 Future<void> runBookAction(
   BuildContext context,
   PlayerController c,

@@ -467,11 +467,16 @@ void main() {
       // (No bookmark store in this test host, so no Bookmarks entry.)
       expect(find.byKey(const Key('more-bookmarks')), findsNothing);
       // The M4B is already here; nothing to download part by part either.
-      expect(find.byKey(const Key('more-saveM4b')), findsNothing);
       expect(find.byKey(const Key('more-download')), findsNothing);
-      expect(find.byKey(const Key('more-saveMp3')), findsOneWidget);
-      await t.tap(find.byKey(const Key('more-saveMp3')));
-      await t.pump(const Duration(milliseconds: 400)); // menu closes, fires
+      // The three saves are one entry, with a sheet behind it (#293).
+      await t.tap(find.byKey(const Key('more-saveAudio')));
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(milliseconds: 300)); // sheet opens
+      }
+      expect(find.byKey(const Key('save-saveM4b')), findsNothing);
+      expect(find.byKey(const Key('save-saveMp3')), findsOneWidget);
+      await t.tap(find.byKey(const Key('save-saveMp3')));
+      await t.pump(const Duration(milliseconds: 400)); // sheet closes, fires
       await t.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
@@ -689,9 +694,9 @@ void main() {
     });
 
     test('app version matches pubspec', () {
-      final line = File('pubspec.yaml')
-          .readAsLinesSync()
-          .firstWhere((l) => l.startsWith('version:'));
+      final line = File(
+        'pubspec.yaml',
+      ).readAsLinesSync().firstWhere((l) => l.startsWith('version:'));
       expect(line.split(':')[1].trim().split('+').first, appVersion);
     });
   });
