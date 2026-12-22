@@ -47,7 +47,13 @@ Future<void> openStreamPlayer(
   final host = Deps.of(context).player;
   if (host == null) return;
   final fresh = host.current?.download.exportId != PlayerHost.streamId(doc.id);
-  final c = await host.openStream(doc, preview: !autoplay);
+  // The player opens at once and shows the book loading: on a slow
+  // connection that takes seconds, which a tap must not sit through.
+  final c = await host.openStream(
+    doc,
+    preview: !autoplay,
+    waitForLoad: autoplay,
+  );
   if (fresh && autoplay) unawaited(c.play());
   if (!context.mounted) return;
   return showPlayer(context, c);

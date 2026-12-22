@@ -47,8 +47,9 @@ Timeline _timelineFromJson(Object? j) =>
 /// None on the Linux dev build (the sensors plugin has no Linux side).
 Stream<AccelSample> _accelerometer() => Platform.isLinux
     ? const Stream.empty()
-    : accelerometerEventStream(samplingPeriod: SensorInterval.gameInterval)
-          .map((e) => AccelSample(e.x, e.y, e.z));
+    : accelerometerEventStream(
+        samplingPeriod: SensorInterval.gameInterval,
+      ).map((e) => AccelSample(e.x, e.y, e.z));
 
 /// Bridge to the OS media session (notification, lock screen, headset
 /// buttons). Implemented on audio_service; tests pass null.
@@ -458,10 +459,17 @@ class PlayerHost extends ChangeNotifier
 
   /// Streams [doc] from the desktop while it is still being synthesized (or
   /// returns the already-loaded controller for it). Needs a connection.
-  Future<PlayerController> openStream(DocSummary doc, {bool preview = false}) {
+  ///
+  /// With [waitForLoad] false it returns as soon as the player exists, while
+  /// the book still loads (the player shows that), so a tap answers at once.
+  Future<PlayerController> openStream(
+    DocSummary doc, {
+    bool preview = false,
+    bool waitForLoad = true,
+  }) {
     final have = _loaded(streamId(doc.id));
     if (have != null) return _again(have);
-    final r = _opening.then((_) => _openStream(doc, preview));
+    final r = _opening.then((_) => _openStream(doc, preview, waitForLoad));
     _opening = r.then<void>((_) {}, onError: (Object _) {});
     return r;
   }
@@ -483,7 +491,11 @@ class PlayerHost extends ChangeNotifier
     return n;
   }
 
-  Future<PlayerController> _openStream(DocSummary doc, bool asPreview) async {
+  Future<PlayerController> _openStream(
+    DocSummary doc,
+    bool asPreview, [
+    bool waitForLoad = true,
+  ]) async {
     final have = _loaded(streamId(doc.id));
     if (have != null) return have;
     final isPreview = await _makeRoom(asPreview);
@@ -594,7 +606,12 @@ class PlayerHost extends ChangeNotifier
       preparedVoice: () => parts?.voice ?? remote.voice,
     );
     _install(c, asPreview: isPreview);
-    await c.init();
+    if (waitForLoad) {
+      await c.init();
+    } else {
+      // Its failures end up on the player (c.error); nothing to rethrow.
+      unawaited(c.init().catchError((Object _) {}));
+    }
     return c;
   }
 

@@ -16,6 +16,11 @@ import 'player_entry.dart';
 import 'player_host.dart';
 import 'voice_sample_player.dart';
 
+/// The region of an Android voice's label ("English (United Kingdom)" ->
+/// "United Kingdom"), else the whole label.
+String androidVoiceRegion(String label) =>
+    RegExp(r'\(([^)]+)\)').firstMatch(label)?.group(1)?.trim() ?? label;
+
 /// The book's language, as far as the phone knows.
 String? bookLanguage(Deps deps, PlayerController c) =>
     c.knownDoc?.language ??
@@ -210,6 +215,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
           child: Text('Voice', style: Theme.of(context).textTheme.titleLarge),
         ),
         ..._news(),
+        ..._streaming(),
         _head('Ready on this phone'),
         if (_savedRead) ..._ready(),
         if (!_own) ...[const SizedBox(height: 8), _computer()],
@@ -286,6 +292,30 @@ class _VoiceSheetState extends State<VoiceSheet> {
                     'complete.',
         ),
       ),
+    ];
+  }
+
+  /// The computer's voice playing now, when nothing below would show it:
+  /// streamed, not saved here, so it is neither "ready on this phone" nor in
+  /// the folded list (where it would be out of sight).
+  List<Widget> _streaming() {
+    final playing = c.phoneVoice.inUse ? null : c.preparedVoice?.call();
+    final b = _book;
+    if (playing == null ||
+        !_savedRead ||
+        playing == _saved?.key ||
+        (b != null && b.newVoiceReady && b.newVoice == playing)) {
+      return const [];
+    }
+    return [
+      _head('Playing now'),
+      _prepared(
+        playing,
+        'From your computer',
+        selected: true,
+        onSelect: () async => Navigator.of(context).pop(),
+      ),
+      const SizedBox(height: 8),
     ];
   }
 
@@ -392,7 +422,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
           voices: voices,
           samples: _samples,
           name: _androidName(voices, v),
-          subtitle: v.label,
+          subtitle: 'Phone voice',
           selected: c.phoneVoice.inUse && v.id == now?.id,
           onSelect: () => unawaited(_useAndroid(v)),
           favourite: _choices.isFavourite(androidVoiceKey(v.id)),
@@ -409,10 +439,16 @@ class _VoiceSheetState extends State<VoiceSheet> {
     ];
   }
 
-  /// "Phone voice 2", numbered in the order Android gives them.
+  /// Android names no voice: "United Kingdom 2" says at least where it is
+  /// from (the list is the book's language already), numbered in the order
+  /// Android gives them when a region has several.
   String _androidName(PhoneVoices voices, AndroidVoice v) {
-    final all = voices.voicesFor(_language);
-    return all.length < 2 ? 'Phone voice' : 'Phone voice ${all.indexOf(v) + 1}';
+    final region = androidVoiceRegion(v.label);
+    final same = [
+      for (final o in voices.voicesFor(_language))
+        if (androidVoiceRegion(o.label) == region) o,
+    ];
+    return same.length < 2 ? region : '$region ${same.indexOf(v) + 1}';
   }
 
   Widget _computer() {
