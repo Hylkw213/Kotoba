@@ -91,6 +91,7 @@ describe("StatsTab", () => {
     h.getStats.mockResolvedValue(stats({ total_listened_s: 0, total_content_s: 0, books: [] }));
     await mount();
     expect(container.textContent).toContain("Nothing listened to in this period yet");
+    expect(container.querySelector(".stats-chart")).toBeNull();
   });
 
   it("clears the history only after a confirmation", async () => {

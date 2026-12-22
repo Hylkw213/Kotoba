@@ -23,6 +23,11 @@ function formatGb(mb: number): string {
   return `${(mb / 1024).toFixed(1)} GB`;
 }
 
+/** MB as GB for the "keep free" field, to two decimals (4096 -> 4). */
+function mbToGb(mb: number): number {
+  return Math.round((mb / 1024) * 100) / 100;
+}
+
 /** Who is using the video memory now, and the part Kotoba leaves free. */
 function VideoMemoryMeter({ gpu, totalMb, engines }: { gpu: GpuStatus; totalMb: number; engines: Engine[] }) {
   const usedMb = gpu.used_mb ?? 0;
@@ -125,6 +130,9 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
     };
   }, []);
 
+  // Less than the whole card: keeping it all free would prepare nothing.
+  const reserveMaxGb = gpu?.total_mb ? Math.max(0, Math.floor(((gpu.total_mb - 1) / 1024) * 100) / 100) : 24;
+
   return (
     <>
       {compute && <ComputeDeviceSetting bridge={compute} />}
@@ -223,14 +231,20 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
                     : null)
                 }
               >
+                {/* In GB, like the meter above; saved in MB. */}
                 <NumberField
                   id="settings-vram-reserve"
-                  value={settings.vram_reserve_mb}
-                  unit="MB"
+                  value={mbToGb(settings.vram_reserve_mb)}
+                  unit="GB"
                   min={0}
-                  max={gpu?.total_mb ? Math.max(0, Math.ceil(gpu.total_mb) - 1) : 24000}
-                  step={256}
-                  onCommit={(mb) => save({ vram_reserve_mb: mb ?? 0 })}
+                  max={reserveMaxGb}
+                  step={0.25}
+                  parse={(text) => {
+                    const gb = Number(text.trim().replace(",", "."));
+                    if (text.trim() === "" || !Number.isFinite(gb)) return undefined;
+                    return Math.min(reserveMaxGb, Math.max(0, gb));
+                  }}
+                  onCommit={(gb) => save({ vram_reserve_mb: Math.round((gb ?? 0) * 1024) })}
                 />
               </SettingItem>
             </>

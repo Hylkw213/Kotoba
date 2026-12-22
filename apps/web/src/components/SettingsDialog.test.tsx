@@ -608,7 +608,9 @@ describe("SettingsDialog", () => {
     const input = container.querySelector<HTMLInputElement>(
       "#settings-vram-reserve",
     )!;
-    expect(input.value).toBe("4096");
+    // Asked in GB, like the meter (#287); saved in MB.
+    expect(input.value).toBe("4");
+    expect(input.nextElementSibling?.textContent).toBe("GB");
 
     // React tracks a controlled input's value via a hidden property set by
     // the native `value` setter -- assigning `input.value = ...` directly
@@ -620,7 +622,7 @@ describe("SettingsDialog", () => {
       "value",
     )!.set!;
     await act(async () => {
-      nativeSetter.call(input, "2048");
+      nativeSetter.call(input, "2.5");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => {
@@ -628,7 +630,7 @@ describe("SettingsDialog", () => {
       await Promise.resolve();
     });
 
-    expect(state.saveSettings).toHaveBeenCalledWith({ vram_reserve_mb: 2048 });
+    expect(state.saveSettings).toHaveBeenCalledWith({ vram_reserve_mb: 2560 });
   });
 
   it("says so beside a reserve of more than the card has (#232)", async () => {
@@ -643,7 +645,7 @@ describe("SettingsDialog", () => {
     });
     expect(container.textContent).toContain("More than this card has (19.5 GB): nothing can be prepared.");
     const input = container.querySelector<HTMLInputElement>("#settings-vram-reserve")!;
-    expect(input.max).toBe("19999");
+    expect(input.max).toBe("19.53");
   });
 
   it("does not call saveSettings on blur when the reserve input is unchanged", async () => {

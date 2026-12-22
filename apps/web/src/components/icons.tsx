@@ -408,6 +408,25 @@ export function IconClose({ className }: IconProps): React.ReactElement {
 }
 
 /** Bulleted list (chapters). */
+/** A printed page (the PDF reader's "Pages" view). */
+export function IconPages({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M4 1.75h5.5l3 3v9.5H4z" />
+      <path d="M9.5 1.75v3h3" />
+    </Svg16>
+  );
+}
+
+/** Lines of text (the PDF reader's "Text" view). */
+export function IconTextLines({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M2.5 4h11M2.5 8h11M2.5 12h7" />
+    </Svg16>
+  );
+}
+
 export function IconChapters({ className }: IconProps): React.ReactElement {
   return (
     <Svg16 className={className}>

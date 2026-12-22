@@ -44,6 +44,13 @@ describe("computeClock", () => {
     expect(totalEstimateS).toBeCloseTo(oneXTotalS, 5);
   });
 
+  it("gives zero elapsed, not NaN, for chunkIndex -1 once durations are known (#287)", () => {
+    const clock = computeClock(totalWords, 1, -1, 3, 0, [10, null, 20]);
+    expect(clock.elapsedEstimateS).toBe(0);
+    expect(Number.isFinite(clock.totalEstimateS)).toBe(true);
+    expect(clock.hasUnknownDurations).toBe(true);
+  });
+
   it("falls back to speed 1 for a falsy/invalid speed (0 or NaN)", () => {
     expect(computeClock(totalWords, 0, -1, 10).totalEstimateS).toBeCloseTo(oneXTotalS, 5);
     expect(computeClock(totalWords, Number.NaN, -1, 10).totalEstimateS).toBeCloseTo(oneXTotalS, 5);

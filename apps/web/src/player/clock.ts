@@ -110,6 +110,16 @@ export function computeClock(
   const totalAtBaseSpeed = knownSum + unknownCount * unknownEstS;
   const totalAtSpeed = totalAtBaseSpeed / effectiveSpeed;
 
+  // Nothing playing yet (the book is just opening): no elapsed time. Below,
+  // `durations[-1]` would be `undefined` and make the elapsed time NaN.
+  if (chunkIndex < 0) {
+    return {
+      elapsedEstimateS: 0,
+      totalEstimateS: totalAtSpeed,
+      hasUnknownDurations: durations.some((d) => d === null),
+    };
+  }
+
   // Compute elapsed: sum known chunks before current + estimate for unknown + current chunk offset
   let elapsedAtBaseSpeed = 0;
 
