@@ -26,9 +26,9 @@ import { useVoicePreview } from "../lib/useVoicePreview";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useModelsStore } from "../store/models";
 import { useReaderStore } from "../store/reader";
-import { IconCheck, IconClose, IconPlay, IconStar, IconStop } from "./modalIcons";
+import { IconClose, IconPlay, IconStop } from "./modalIcons";
 import { isAvailable } from "../lib/voiceModels";
-import { sectionsOf } from "./EngineVoicePicker";
+import { sectionLabelOf, sectionsOf, VoiceBrowser, VoiceRow } from "./EngineVoicePicker";
 
 type Voice = Engine["voices"][number];
 
@@ -53,14 +53,6 @@ export function defaultVoice(voices: Voice[], engine: Engine | undefined, modelI
   return voices[0]?.id ?? null;
 }
 
-/** A voice's name, with its language when another voice in the list has
- * the same name (VoxCPM2's Clara speaks American and British English). */
-export function voiceName(v: Voice, all: Voice[]): string {
-  const twin = all.some((o) => o !== v && o.name === v.name);
-  return twin && v.language_label ? `${v.name} (${v.language_label})` : v.name;
-}
-
-/** What a model that is on is doing, until it is ready. */
 export function stateText(m: VoiceModel): string {
   if (m.state === "downloading") return `Downloading ${Math.round(m.progress?.pct ?? 0)}%`;
   if (m.state === "loading") return m.downloaded ? "Getting ready…" : "Downloading…";
@@ -148,7 +140,9 @@ export function PrepareDialog({
   }, [voices, voiceId, engine, modelId, doc]);
 
   // The voices by language (American English, British English, ...), the
-  // user's own last, as in the voice panel.
+  // user's own last: the voice panel's list, chips at the top (#338).
+  const chosen = voices.find((v) => v.id === voiceId);
+  const chosenLabel = chosen ? sectionLabelOf(chosen) : null;
   const sections = useMemo(() => sectionsOf(voices, null, null), [voices]);
 
   const selected = models.find((m) => m.id === modelId);
@@ -171,7 +165,7 @@ export function PrepareDialog({
     if (!models.some((m) => m.id === f.engine_id && isAvailable(m))) return [];
     const own = modelVoices(engines.find((e) => e.id === f.engine_id), index, f.engine_id, language);
     const voice = own.find((v) => v.id === f.voice_id);
-    return voice ? [{ engineId: f.engine_id, voice, name: voiceName(voice, own) }] : [];
+    return voice ? [{ engineId: f.engine_id, voice }] : [];
   });
   const switching = all.some((d) => modelId !== d.engine_id || voiceId !== d.voice_id);
   const sameModel = all.every((d) => d.engine_id === doc.engine_id);
@@ -214,48 +208,31 @@ export function PrepareDialog({
     }
   }
 
-  /** One voice to choose; `group` is the radio group it belongs to. */
-  function voiceRow(group: string, engineId: string, v: Voice, name: string, about: string | null | undefined) {
+  /** One voice to choose: the voice panel's row. Its ▶ also chooses it. */
+  function voiceRow(engineId: string, v: Voice, about?: string) {
     const url = voiceSample(engineId, v.id);
     const key = `v:${engineId}/${v.id}`;
-    const checked = engineId === modelId && v.id === voiceId;
     const choose = () => {
       setModelId(engineId);
       setVoiceId(v.id);
     };
-    const favourite = isFavourite(engineId, v.id);
     return (
-      <li key={key} className={`prepare-voice-row${checked ? " selected" : ""}`} data-voice={v.id}>
-        <button
-          type="button"
-          className={`prepare-voice-play${playing === key ? " playing" : ""}`}
-          aria-label={`${playing === key ? "Stop" : "Play"} ${v.name}`}
-          disabled={!url}
-          title={url ? undefined : "No sample for this voice yet"}
-          onClick={() => {
-            choose();
-            if (url) play(key, url);
-          }}
-        >
-          {playing === key ? <IconStop aria-hidden="true" /> : <IconPlay aria-hidden="true" />}
-        </button>
-        <label className="prepare-voice-main">
-          <input type="radio" name={group} value={v.id} checked={checked} onChange={choose} />
-          <span className="prepare-voice-name">{name}</span>
-          {about && <span className="prepare-voice-desc">{about}</span>}
-        </label>
-        {checked && <IconCheck className="prepare-voice-check" aria-hidden="true" />}
-        <button
-          type="button"
-          className="voice-row-favourite"
-          aria-label={`Favourite ${v.name}`}
-          aria-pressed={favourite}
-          title={favourite ? "Remove from favourites" : "Add to favourites"}
-          onClick={() => toggleFavourite(engineId, v.id)}
-        >
-          <IconStar on={favourite} />
-        </button>
-      </li>
+      <VoiceRow
+        key={key}
+        voice={v}
+        about={about}
+        selected={engineId === modelId && v.id === voiceId}
+        state="ready"
+        hasPreview={!!url}
+        previewing={playing === key}
+        onTogglePreview={() => {
+          choose();
+          if (url) play(key, url);
+        }}
+        favourite={isFavourite(engineId, v.id)}
+        onToggleFavourite={() => toggleFavourite(engineId, v.id)}
+        onChoose={choose}
+      />
     );
   }
 
@@ -377,11 +354,9 @@ export function PrepareDialog({
             <div className="prepare-section-head">
               <span>Favourites</span>
             </div>
-            <ul className="prepare-voice-list" role="radiogroup" aria-label="Favourites">
-              {favouriteVoices.map((f) =>
-                voiceRow("prepare-favourite", f.engineId, f.voice, f.name, models.find((m) => m.id === f.engineId)?.display_name),
-              )}
-            </ul>
+            <div className="prepare-favourite-list" role="group" aria-label="Favourites">
+              {favouriteVoices.map((f) => voiceRow(f.engineId, f.voice, models.find((m) => m.id === f.engineId)?.display_name))}
+            </div>
           </div>
         )}
 
@@ -394,14 +369,13 @@ export function PrepareDialog({
                 {language ? ` in ${languageName(language)}` : ""}
               </span>
             </div>
-            <div className="prepare-voice-list" role="radiogroup" aria-label="Voice">
-              {sections.map(([label, list]) => (
-                <div key={label} className="prepare-voice-group" role="group" aria-label={sections.length > 1 ? label : undefined}>
-                  {sections.length > 1 && <div className="prepare-voice-group-name">{label}</div>}
-                  <ul>{list.map((v) => voiceRow("prepare-voice", modelId, v, voiceName(v, voices), v.description))}</ul>
-                </div>
-              ))}
-            </div>
+            <VoiceBrowser
+              key={modelId}
+              sections={sections}
+              initialChip={chosenLabel}
+              renderRow={(v) => voiceRow(modelId, v)}
+              rowsClassName="prepare-voice-list"
+            />
           </div>
         )}
 

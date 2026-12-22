@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Document, Engine, VoiceModel } from "../api/types";
-import { PrepareDialog, defaultVoice, modelSpeaks, voiceName } from "./PrepareDialog";
+import { PrepareDialog, defaultVoice, modelSpeaks } from "./PrepareDialog";
 
 const reader = vi.hoisted(() => ({
   engines: [] as Engine[],
@@ -133,13 +133,13 @@ describe("PrepareDialog", () => {
   it("lists a model's voices before it is downloaded, plays each one's sample, and offers the download", async () => {
     await act(async () => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
     await act(async () => container.querySelector<HTMLInputElement>('input[value="zonos"]')!.click());
-    const list = container.querySelector('[aria-label="Voice"]')!;
+    const list = container.querySelector(".prepare-voices")!;
     expect([...list.querySelectorAll("[data-voice]")].map((r) => r.getAttribute("data-voice"))).toEqual([
       "nl_Savannah",
       "nl_Wyatt",
     ]);
     expect(container.textContent).toContain("2 voices in Dutch");
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Play Wyatt"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Preview Wyatt"]')!.click());
     expect(played.at(-1)).toMatch(/voice-samples\/zonos\/nl_Wyatt\.opus$/);
     // Playing a voice also chooses it.
     expect(container.querySelector('[data-voice="nl_Wyatt"]')!.className).toContain("selected");
@@ -149,7 +149,7 @@ describe("PrepareDialog", () => {
     expect(models.setEnabled).toHaveBeenCalledWith("zonos", true);
   });
 
-  it("lists the voices under a heading per language, and none when there is one", async () => {
+  it("shows the voice panel's list: a chip per language at the top, none when there is one (#338)", async () => {
     reader.engines = [
       engine("kokoro", [
         { id: "af_heart", name: "Heart", language: "en-US", language_label: "American English" },
@@ -159,13 +159,18 @@ describe("PrepareDialog", () => {
       kitten,
     ];
     await act(async () => root.render(<PrepareDialog doc={doc({ language: "en" })} onClose={() => {}} />));
-    const groups = [...container.querySelectorAll('[aria-label="Voice"] [role="group"]')];
-    expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual(["American English", "British English"]);
-    expect([...groups[0].querySelectorAll("[data-voice]")].map((r) => r.getAttribute("data-voice"))).toEqual(["af_heart", "am_adam"]);
+    const chips = () => [...container.querySelectorAll<HTMLButtonElement>(".prepare-voices .voice-picker-chip")];
+    const shown = () => [...container.querySelectorAll(".prepare-voices [data-voice]")].map((r) => r.getAttribute("data-voice"));
+    // The chips come before the rows; the chosen voice's language starts selected.
+    expect(chips().map((c) => c.firstChild?.textContent)).toEqual(["American English", "British English"]);
+    expect(chips()[0].getAttribute("aria-pressed")).toBe("true");
+    expect(shown()).toEqual(["af_heart", "am_adam"]);
     expect(container.textContent).toContain("3 voices in English");
-    // A Dutch book on Zonos: one language, so no heading.
+    await act(async () => chips()[1].click());
+    expect(shown()).toEqual(["bf_emma"]);
+    // A Dutch book on Zonos: one language, so no chips.
     await act(async () => root.render(<PrepareDialog doc={doc({ engine_id: "zonos", voice_id: "nl_Wyatt" })} onClose={() => {}} />));
-    expect(container.querySelector(".prepare-voice-group-name")).toBeNull();
+    expect(chips()).toEqual([]);
   });
 
   it("plays a model's default voice for the book's language from its row", async () => {
@@ -200,7 +205,7 @@ describe("PrepareDialog", () => {
     await act(async () => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
     const rows = [...container.querySelectorAll<HTMLElement>('[aria-label="Favourites"] [data-voice]')];
     expect(rows.map((r) => r.dataset.voice)).toEqual(["nl_Wyatt"]);
-    await act(async () => rows[0].querySelector<HTMLInputElement>("input")!.click());
+    await act(async () => rows[0].querySelector<HTMLButtonElement>(".voice-row-select")!.click());
     expect(container.querySelector('[data-model="zonos"]')!.className).toContain("selected");
     // Its model is off: the usual action is to download that first.
     expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Download Zonos · 2.5 GB")).toBe(true);
@@ -226,13 +231,3 @@ describe("PrepareDialog", () => {
   });
 });
 
-describe("voiceName", () => {
-  it("names the language of voices that share a name", () => {
-    const us = { id: "en-US_narrator_f", name: "Clara", language_label: "American English" };
-    const gb = { id: "en-GB_narrator_f", name: "Clara", language_label: "British English" };
-    const henry = { id: "en-US_narrator_m", name: "Henry", language_label: "American English" };
-    const all = [us, gb, henry] as never[];
-    expect(voiceName(us as never, all)).toBe("Clara (American English)");
-    expect(voiceName(henry as never, all)).toBe("Henry");
-  });
-});
