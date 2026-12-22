@@ -3,6 +3,7 @@
   "vram_pressure": true,
   "downloads_paused": true,
   "disk_full": {
+    "kind": "not_writable",
     "message": "message-441",
     "free_bytes": 952
   },

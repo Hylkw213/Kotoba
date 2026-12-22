@@ -402,8 +402,11 @@ class GenerationItem(BaseModel):
 
 
 class DiskFull(BaseModel):
-    """The disk holding the data folder is full (#243): preparing waits
-    until there is room, and goes on by itself. See `services/disk_space.py`."""
+    """The disk holding the data folder is full (#243), or the folder can't
+    be written to (#244, `kind="not_writable"`): preparing waits, and goes
+    on by itself once it can save again. See `services/disk_space.py`."""
+
+    kind: Literal["full", "not_writable"] = "full"
 
     # What to tell the user, e.g. "The disk is full: free some space for
     # Kotoba to go on preparing audio (12 MB free)."

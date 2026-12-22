@@ -399,7 +399,8 @@ export function QueueTab({
   const busy = items.length > 0;
   const pausedAll = generation?.downloads_paused ?? false;
   const gpuPaused = generation?.paused ?? false;
-  // The disk is full (#243): nothing new can be saved until there is room.
+  // The disk is full (#243), or the data folder can't be written (#244):
+  // nothing new can be saved until that changes.
   const diskFull = generation?.disk_full ?? null;
 
   useEffect(() => {
@@ -643,7 +644,7 @@ export function QueueTab({
   /** "Preparing" or why the queue is held, plus the reason line under the bar. */
   function heldState(): { label: string; reason: string | null } {
     if (pausedAll) return { label: "Paused", reason: null };
-    if (diskFull) return { label: "Disk full", reason: diskFull.message };
+    if (diskFull) return { label: diskFull.kind === "not_writable" ? "Can't save" : "Disk full", reason: diskFull.message };
     if (gpuPaused) return { label: "Paused", reason: "Waiting for another app to free up the graphics card." };
     return { label: "Preparing", reason: null };
   }

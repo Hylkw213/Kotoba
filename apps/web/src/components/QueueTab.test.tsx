@@ -340,7 +340,7 @@ describe("QueueTab", () => {
   });
 
   it("says the disk is full, with or without books in the queue (#243)", async () => {
-    const disk_full = { message: "The disk is full: free some space for Kotoba to go on preparing audio.", free_bytes: 0 };
+    const disk_full = { kind: "full" as const, message: "The disk is full: free some space for Kotoba to go on preparing audio.", free_bytes: 0 };
     setGen(gen([item({ fraction: 0.21 })], { disk_full }));
     await mount();
     expect(container.querySelector(".dl-hero-state")!.textContent).toBe("Disk full");
@@ -351,6 +351,14 @@ describe("QueueTab", () => {
     setGen(gen([]));
     await rerender();
     expect(container.querySelector(".dl-disk-full")).toBeNull();
+  });
+
+  it("says when the data folder can't be written to (#244)", async () => {
+    const disk_full = { kind: "not_writable" as const, message: "Kotoba can't write to its data folder (/d): check the disk.", free_bytes: null };
+    setGen(gen([item({ fraction: 0.4 })], { disk_full }));
+    await mount();
+    expect(container.querySelector(".dl-hero-state")!.textContent).toBe("Can't save");
+    expect(container.querySelector(".dl-hero-reason")!.textContent).toContain("can't write to its data folder");
   });
 
   it("up next row menu: prepare next, move up/down, open book, remove from queue", async () => {

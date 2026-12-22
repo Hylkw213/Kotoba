@@ -1,4 +1,5 @@
-"""A full disk, said in plain words (#243).
+"""A full disk, or a data folder Kotoba can't write to, said in plain words
+(#243, #244).
 
 When the disk holding Kotoba's data folder fills up, every write that needs
 room fails with ENOSPC (or EDQUOT, over a quota). That is nobody's fault in
@@ -12,6 +13,11 @@ Kotoba: not the engine's, not the part's. This module
   event (wired in `app/main.py`);
 - gives the text the user sees (`describe`), with the space that is free.
 
+A data folder Kotoba can't write to (a read-only mount, a disk Linux
+remounted read-only after an error, another user's folder: #244) goes the
+same way, as `kind="not_writable"`: `is_not_writable`, `report_not_writable`,
+and `check_writable` at start.
+
 Writes that fail are retried by whoever made them (the scheduler waits
 `STORAGE_RETRY_S` and tries again), so preparing goes on by itself once
 there is room. A disk-full state nobody has seen again for `STALE_S` reads
@@ -22,12 +28,20 @@ from __future__ import annotations
 import errno
 import logging
 import shutil
+import sqlite3
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal
 
-from app.config import get_docs_dir
+from app.config import get_data_dir, get_docs_dir
 from app.models import DiskFull
+
+if TYPE_CHECKING:
+    from app.db import Database
+
+Kind = Literal["full", "not_writable"]
 
 _log = logging.getLogger(__name__)
 
@@ -38,6 +52,11 @@ _STDERR_MARKERS = (
     "Disk quota exceeded",
     "Not enough space on the disk",  # Windows
 )
+
+NOT_WRITABLE_ERRNOS = frozenset({errno.EROFS, errno.EACCES, errno.EPERM})
+# SQLite's own words (`sqlite3.OperationalError` carries no errno).
+_SQLITE_FULL = ("database or disk is full",)
+_SQLITE_READONLY = ("attempt to write a readonly database",)
 
 MESSAGE = "The disk is full: free some space for Kotoba to go on preparing audio"
 
@@ -57,8 +76,31 @@ def is_disk_full(exc: BaseException | None) -> bool:
             return True
         if isinstance(exc, RuntimeError) and any(m in str(exc) for m in _STDERR_MARKERS):
             return True
+        if isinstance(exc, sqlite3.OperationalError) and any(m in str(exc) for m in _SQLITE_FULL):
+            return True
         exc = exc.__cause__ or exc.__context__
     return False
+
+
+def is_not_writable(exc: BaseException | None) -> bool:
+    """True when `exc`, or an exception it was raised from, is a write that
+    failed because the place can't be written to: a read-only disk or
+    database, or a folder that isn't Kotoba's to write."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, OSError) and exc.errno in NOT_WRITABLE_ERRNOS:
+            return True
+        if isinstance(exc, sqlite3.OperationalError) and any(m in str(exc) for m in _SQLITE_READONLY):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
+def is_storage_error(exc: BaseException | None) -> bool:
+    """A write that failed because of where it writes, not what: nobody's
+    fault in Kotoba, and every other write would fail the same way."""
+    return is_disk_full(exc) or is_not_writable(exc)
 
 
 def disk_full_error(stderr: str) -> OSError | None:
@@ -87,16 +129,22 @@ def _size(n: int) -> str:
     return f"{max(n // 1024**2, 0)} MB"
 
 
-def describe(free: int | None = None) -> str:
+def describe(free: int | None = None, kind: Kind = "full") -> str:
     """The text the user sees, with the free space when it is known."""
+    if kind == "not_writable":
+        return (
+            f"Kotoba can't write to its data folder ({get_data_dir()}): the disk may be read-only, "
+            "or the folder may belong to another user. Check the disk or the folder's owner."
+        )
     if free is None:
         free = free_bytes()
     return MESSAGE if free is None else f"{MESSAGE} ({_size(free)} free)."
 
 
 class _State:
-    since: float | None = None  # monotonic time it was first seen full
+    since: float | None = None  # monotonic time it was first seen
     last_seen: float = 0.0
+    kind: Kind = "full"
 
 
 _state = _State()
@@ -125,35 +173,93 @@ async def _notify() -> None:
 
 
 def is_full() -> bool:
+    """Whether a storage problem (either kind) is current."""
     return _state.since is not None and time.monotonic() - _state.last_seen <= STALE_S
+
+
+async def _report(kind: Kind) -> None:
+    was = is_full()
+    changed = not was or _state.kind != kind
+    now = time.monotonic()
+    if _state.since is None or changed:
+        _state.since = now
+    _state.last_seen = now
+    _state.kind = kind
+    if changed:
+        if kind == "full":
+            _log.warning("%s (%s free)", MESSAGE, _size(free_bytes() or 0))
+        else:
+            _log.error("%s", describe(kind=kind))
+        await _notify()
 
 
 async def report_full() -> None:
     """A write just failed for want of room."""
-    was_full = is_full()
-    now = time.monotonic()
-    if _state.since is None or not was_full:
-        _state.since = now
-    _state.last_seen = now
-    if not was_full:
-        _log.warning("%s (%s free)", MESSAGE, _size(free_bytes() or 0))
-        await _notify()
+    await _report("full")
+
+
+async def report_not_writable() -> None:
+    """A write just failed: the data folder (or the database) can't be
+    written to."""
+    await _report("not_writable")
+
+
+async def report_storage_error(exc: BaseException) -> bool:
+    """Reports `exc` if it is a storage error; says whether it was."""
+    if is_disk_full(exc):
+        await report_full()
+        return True
+    if is_not_writable(exc):
+        await report_not_writable()
+        return True
+    return False
 
 
 async def report_ok() -> None:
-    """Audio was saved: there is room again. Cheap when it was never full."""
+    """Audio was saved: there is room again, and the folder can be written.
+    Cheap when nothing was wrong."""
     if _state.since is None:
         return
-    was_full = is_full()
+    was = is_full()
     _state.since = None
-    if was_full:
-        _log.info("there is room on the disk again; preparing goes on")
+    if was:
+        _log.info("Kotoba can save audio again; preparing goes on")
         await _notify()
+
+
+class _Probe(Exception):
+    """Rolls the start check's test write back."""
+
+
+async def check_writable(db: Database, data_dir: Path | None = None) -> str | None:
+    """At start (#244): can Kotoba write to its data folder and its
+    database? A read-only folder used to go unnoticed until every write
+    failed. Returns what went wrong (and reports it), or None. Writes a
+    file (removed again) and the database's own `user_version`, unchanged
+    and rolled back."""
+    data_dir = data_dir or get_data_dir()
+    probe = data_dir / f".write-test-{uuid.uuid4().hex}"
+    try:
+        probe.write_bytes(b"")
+        probe.unlink()
+        async with db.transaction() as tx:
+            rows = await tx.execute_fetchall("PRAGMA user_version")
+            await tx.execute(f"PRAGMA user_version = {int(rows[0][0])}")
+            raise _Probe
+    except _Probe:
+        return None
+    except (OSError, sqlite3.Error) as exc:
+        if not is_storage_error(exc):
+            raise
+        await report_storage_error(exc)
+        return f"{describe(kind='full' if is_disk_full(exc) else 'not_writable')} ({exc})"
 
 
 def current() -> DiskFull | None:
     """`GenerationState.disk_full`: what to tell the user, or None."""
     if not is_full():
         return None
+    if _state.kind == "not_writable":
+        return DiskFull(kind="not_writable", message=describe(kind="not_writable"), free_bytes=None)
     free = free_bytes()
     return DiskFull(message=describe(free), free_bytes=free)

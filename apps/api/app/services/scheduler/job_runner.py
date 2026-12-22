@@ -445,7 +445,11 @@ class JobRunner:
             logger.warning("couldn't save audio for %s/%s: %s", doc_id, chunk_id, exc)
             await self.record_transient_failure(doc_id, chunk_id, instance_id, voice_id, speed, exc)
         except Exception as exc:  # noqa: BLE001
-            logger.exception("synthesis failed for %s/%s", doc_id, chunk_id)
+            if disk_space.is_storage_error(exc):
+                # A read-only database or folder (#244): no traceback per try.
+                logger.warning("couldn't record %s/%s: %s", doc_id, chunk_id, exc)
+            else:
+                logger.exception("synthesis failed for %s/%s", doc_id, chunk_id)
             await self.record_transient_failure(doc_id, chunk_id, instance_id, voice_id, speed, exc)
         finally:
             try:
@@ -587,18 +591,20 @@ class JobRunner:
         auto-resurrect just because the engine came back."""
         s = self._s
         engine_id = instance_id.split("#", 1)[0]
-        if isinstance(exc, audio_store.AudioWriteError):
+        if isinstance(exc, audio_store.AudioWriteError) or disk_space.is_storage_error(exc):
             # A full or read-only disk: every other part would fail the same
             # way, so the queue waits a while before the next one. Not the
             # engine's fault, so not its backoff (#243). Attempts untouched:
             # once there is room again the part gets its full
             # `MAX_ATTEMPTS` for real failures.
             s._note_storage_failure()
-            if disk_space.is_disk_full(exc):
-                await disk_space.report_full()
+            await disk_space.report_storage_error(exc)
+            reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+            # Can fail the same way (a read-only database, #244): then the
+            # loop's `job_escaped` waits and logs it once.
             await audio_store.set_status(
                 s.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending",
-                error=f"{tunables.TRANSIENT_ERROR_PREFIX}{exc.strerror}",
+                error=f"{tunables.TRANSIENT_ERROR_PREFIX}{reason}",
             )
             return
 
