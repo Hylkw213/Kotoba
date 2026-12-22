@@ -297,7 +297,24 @@ class Database:
 Reads = Database | Transaction
 
 
-async def open_db(db_path: Path) -> Database:
+class NewerLibraryError(RuntimeError):
+    """The library was written by a newer Kotoba (#317). Its database has
+    migrations this version doesn't know, so reading and writing it could
+    lose or mangle data. The desktop app recognises this message in the
+    api's log (apps/desktop/src/startfailure.js): keep its wording in step."""
+
+    def __init__(self, found: int, known: int = SCHEMA_VERSION) -> None:
+        self.found, self.known = found, known
+        super().__init__(
+            f"this library was written by a newer Kotoba (library format {found}; "
+            f"this version knows up to {known})"
+        )
+
+
+async def open_db(db_path: Path, *, allow_newer: bool = False) -> Database:
+    """`allow_newer`: open a library from a newer Kotoba anyway, only because
+    the user forced a downgrade (KOTOBA_ALLOW_NEWER_SCHEMA). Without it such
+    a library raises `NewerLibraryError`."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     reader = await aiosqlite.connect(db_path)
     writer: aiosqlite.Connection | None = None
@@ -305,7 +322,7 @@ async def open_db(db_path: Path) -> Database:
         reader.row_factory = aiosqlite.Row
         await reader.execute("PRAGMA journal_mode=WAL")
         await reader.execute("PRAGMA foreign_keys=ON")
-        await _migrate(reader)
+        await _migrate(reader, allow_newer=allow_newer)
         await reader.execute("PRAGMA query_only=ON")
         # isolation_level=None: Python must not start transactions itself.
         # busy_timeout: a backup may hold the file for a moment.
@@ -323,10 +340,26 @@ async def open_db(db_path: Path) -> Database:
     return Database(reader, writer)
 
 
-async def _migrate(conn: aiosqlite.Connection) -> None:
+async def _migrate(conn: aiosqlite.Connection, *, allow_newer: bool = False) -> None:
     cur = await conn.execute("PRAGMA user_version")
     row = await cur.fetchone()
     version = row[0] if row else 0
+
+    if version > SCHEMA_VERSION:
+        # Every migration below only moves upward, so nothing would stop an
+        # older Kotoba from running on a newer library and quietly damaging
+        # it (#317). Forced: leave user_version alone, so the newer version
+        # still sees its own format when it comes back.
+        if not allow_newer:
+            raise NewerLibraryError(version)
+        _log.warning(
+            "FORCED: opening a library written by a newer Kotoba (library format %d; this version "
+            "knows up to %d). Progress, bookmarks and other data may be lost or wrong, and errors are "
+            "likely. Install the newer version again, or restore the backup made before the downgrade.",
+            version,
+            SCHEMA_VERSION,
+        )
+        return
 
     if version < 1:
         # schema.sql always reflects the latest shape, so a fresh DB is

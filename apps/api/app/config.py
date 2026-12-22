@@ -31,6 +31,14 @@ def get_engine_uds() -> str | None:
     return os.environ.get("ENGINE_UDS") or None
 
 
+def allow_newer_schema() -> bool:
+    """`KOTOBA_ALLOW_NEWER_SCHEMA=1`: the desktop app sets it only after the
+    user forced a downgrade past a library format change (#317, #320). Then
+    a library from a newer Kotoba is opened anyway, with a loud warning,
+    instead of refused (db.NewerLibraryError)."""
+    return os.environ.get("KOTOBA_ALLOW_NEWER_SCHEMA") == "1"
+
+
 def get_max_upload_bytes() -> int:
     return int(os.environ.get("KOTOBA_MAX_UPLOAD_BYTES", str(1024**3)))
 

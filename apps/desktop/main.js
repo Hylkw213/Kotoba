@@ -42,6 +42,7 @@ const voiceModelsMod = require("./src/voicemodels");
 const runMod = require("./src/run");
 const runtimeMod = require("./src/runtime");
 const setupFailMod = require("./src/setupfailure");
+const startFailMod = require("./src/startfailure");
 const schemeMod = require("./src/scheme");
 const securityMod = require("./src/security");
 const themeMod = require("./src/theme");
@@ -261,7 +262,9 @@ let currentRegistryPath = "";
 let bundledTools = null;
 function childBaseEnv() {
   const env = { ...process.env };
-  for (const k of ["PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV", "PYTHONNOUSERSITE"]) delete env[k];
+  // KOTOBA_ALLOW_NEWER_SCHEMA only ever comes from settings.json (a forced
+  // downgrade, #317), never from the shell that started the app.
+  for (const k of ["PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV", "PYTHONNOUSERSITE", "KOTOBA_ALLOW_NEWER_SCHEMA"]) delete env[k];
   const hostPath = hostdepsMod.hostPath(process.env, process.platform, currentRegistryPath, bundledTools ? bundledTools.dirs : []);
   // Windows spells it "Path"; a copied env object is case-sensitive, so
   // drop every spelling before setting one (likewise for the tools' vars).
@@ -624,7 +627,7 @@ async function start() {
         appVersion: app.getVersion(),
         homeDir: os.homedir(),
         token: TOKEN,
-        baseEnv: childBaseEnv(),
+        baseEnv: { ...childBaseEnv(), ...startFailMod.forcedDowngradeEnv(readSettings()) },
         reload: DEV_SERVER
           ? { apiDirs: [path.join(REPO_DIR, "apps", "api", "app"), path.join(REPO_DIR, "packages", "textpipe", "textpipe")] }
           : null,
@@ -691,7 +694,11 @@ async function start() {
     progress("Waiting for Kotoba to answer…", { fraction: setupMode ? 1 : null });
     if (!(await p.waitHealthy(120_000))) {
       if (bail()) return;
-      return fail("Kotoba didn't start", p.logs());
+      const logs = p.logs();
+      const known = startFailMod.explainStartFailure(logs);
+      return known
+        ? fail(known.title, "", { advice: known.advice, details: logs })
+        : fail("Kotoba didn't start", logs);
     }
     if (bail()) return;
 
