@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createUpdates, isNewer, parseRelease, plainNotes, installedBy, LATEST_URL, WEEK_MS } = require("../src/updates");
+const { createUpdates, isNewer, isTestVersion, parseRelease, plainNotes, installedBy, LATEST_URL, TEST_MANIFEST_URL, WEEK_MS } = require("../src/updates");
 
 const release = (tag, extra = {}) => ({ tag_name: tag, draft: false, prerelease: false, body: "- **New** thing", ...extra });
 
@@ -161,4 +161,85 @@ test("installedBy: only the AUR package's marker counts", (t) => {
   assert.equal(installedBy(dir), null);
   fs.writeFileSync(path.join(dir, "package-type"), "aur\n");
   assert.equal(installedBy(dir), "aur");
+});
+
+// ---- test builds (#321) ----
+const TEST_MANIFEST = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/latest-build/release.json"), "utf8"));
+
+// A fake GitHub answering both the latest release and latest-build's release.json.
+function withTestBuilds({ settings = {}, version = "1.2.0", stable = release("v1.2.0"), test = TEST_MANIFEST } = {}) {
+  const s = { settings, requests: [] };
+  const updates = createUpdates({
+    fetch: async (url, opts) => {
+      s.requests.push({ url, opts });
+      if (url === LATEST_URL) return { ok: true, status: 200, json: async () => stable };
+      if (url === TEST_MANIFEST_URL) return test ? { ok: true, status: 200, json: async () => test } : { ok: false, status: 404 };
+      return { ok: false, status: 404 };
+    },
+    readSettings: () => s.settings,
+    writeSettings: (patch) => (s.settings = { ...s.settings, ...patch }),
+    currentVersion: version,
+  });
+  return { s, updates };
+}
+
+test("test builds are hidden by default, and nothing asks for them", async () => {
+  const { s, updates } = withTestBuilds();
+  assert.equal(updates.state().testBuilds, false);
+  const st = await updates.check();
+  assert.equal(st.available, null);
+  assert.deepEqual(
+    s.requests.map((r) => r.url),
+    [LATEST_URL],
+  );
+});
+
+test("shown, the newer test build is offered, marked as one", async () => {
+  const { s, updates } = withTestBuilds();
+  updates.setTestBuilds(true);
+  const st = await updates.check();
+  assert.deepEqual(
+    s.requests.map((r) => r.url),
+    [LATEST_URL, TEST_MANIFEST_URL],
+  );
+  assert.equal(st.available.version, "1.3.0-dev.7");
+  assert.equal(st.available.testBuild, true);
+  assert.equal(st.available.url, "https://github.com/Hylkw213/Kotoba/releases/tag/latest-build");
+  for (const { opts } of s.requests) assert.equal(opts.headers["User-Agent"], "Kotoba");
+});
+
+test("a release newer than the test build wins; no test build is fine", async () => {
+  let { updates } = withTestBuilds({ version: "1.2.0", stable: release("v1.3.0"), settings: { updates: { testBuilds: true } } });
+  assert.equal((await updates.check()).available.version, "1.3.0");
+  ({ updates } = withTestBuilds({ test: null, settings: { updates: { testBuilds: true } } }));
+  assert.equal((await updates.check()).available, null);
+  ({ updates } = withTestBuilds({ test: { ...TEST_MANIFEST, version: "1.3.0" }, settings: { updates: { testBuilds: true } } }));
+  assert.equal((await updates.check()).available, null); // not a test build's version
+});
+
+test("turned off, test builds are hidden again and nothing is downgraded", async () => {
+  const { s, updates } = withTestBuilds({ version: "1.3.0-dev.7", stable: release("v1.2.0") });
+  updates.setTestBuilds(true);
+  await updates.check();
+  let st = updates.setTestBuilds(false);
+  assert.equal(st.testBuilds, false);
+  assert.equal(st.available, null); // 1.2.0 is older than the test build in use
+  assert.equal(st.isTestBuild, true);
+  s.requests.length = 0;
+  await updates.check();
+  assert.ok(!s.requests.some((r) => r.url === TEST_MANIFEST_URL));
+  // A release after the test build is offered as normal.
+  st = await withTestBuilds({ version: "1.3.0-dev.7", stable: release("v1.3.0") }).updates.check();
+  assert.equal(st.available.version, "1.3.0");
+});
+
+test("pre-release ordering: 1.0.0 < 1.1.0-dev.5 < 1.1.0-dev.6 < 1.1.0", () => {
+  assert.ok(isNewer("1.1.0-dev.5", "1.0.0"));
+  assert.ok(!isNewer("1.1.0-dev.5", "1.1.0"));
+  assert.ok(isNewer("1.1.0", "1.1.0-dev.5"));
+  assert.ok(isNewer("1.1.0-dev.6", "1.1.0-dev.5"));
+  assert.ok(isNewer("1.1.0-dev.10", "1.1.0-dev.9"));
+  assert.ok(!isNewer("1.1.0-dev.5", "1.1.0-dev.5"));
+  assert.ok(!isNewer("1.1.0-rc.1", "1.0.0"));
+  assert.ok(isTestVersion("1.1.0-dev.5") && !isTestVersion("1.1.0"));
 });

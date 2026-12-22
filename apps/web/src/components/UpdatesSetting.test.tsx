@@ -35,6 +35,7 @@ function bridge(over: Partial<UpdatesBridge> = {}): UpdatesBridge {
     install: vi.fn(async (version: string) => ({ ...IDLE, phase: "downloading" as const, version })),
     cancelInstall: vi.fn(async () => IDLE),
     restart: vi.fn(async () => true),
+    setTestBuilds: vi.fn(async (on: boolean) => ({ ...BASE, testBuilds: on })),
     ...over,
   };
 }
@@ -134,6 +135,45 @@ describe("UpdatesSetting", () => {
   it("says that Windows may warn about the unsigned installer", async () => {
     await show(<UpdatesSetting bridge={bridge({ get: async () => ({ ...SELF, install: { ...IDLE, kind: "nsis" } }) })} />);
     expect(container.textContent).toContain("isn't signed yet");
+  });
+
+  it("test builds: hidden under Advanced, off, and turned on only after confirming", async () => {
+    const b = bridge();
+    await show(<UpdatesSetting bridge={b} />);
+    const details = container.querySelector<HTMLDetailsElement>("details.settings-advanced")!;
+    expect(details.open).toBe(false);
+    const sw = () => container.querySelector<HTMLInputElement>("#settings-updates-test-builds")!;
+    expect(sw().checked).toBe(false);
+
+    await act(async () => sw().click());
+    expect(b.setTestBuilds).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("can change your library's format");
+    await act(async () => buttonNamed("Cancel")!.click());
+    expect(b.setTestBuilds).not.toHaveBeenCalled();
+    expect(sw().checked).toBe(false);
+
+    await act(async () => sw().click());
+    await act(async () => buttonNamed("Show test builds")!.click());
+    expect(b.setTestBuilds).toHaveBeenCalledWith(true);
+    expect(sw().checked).toBe(true);
+
+    // Off needs no confirming: it only hides them again.
+    await act(async () => sw().click());
+    expect(b.setTestBuilds).toHaveBeenLastCalledWith(false);
+  });
+
+  it("marks a test build: the one offered and the one in use", async () => {
+    const test: AvailableUpdate = { ...NEW, version: "0.3.0-dev.7", testBuild: true };
+    await show(<UpdatesSetting bridge={bridge({ get: async () => ({ ...BASE, testBuilds: true, available: test }) })} />);
+    expect(container.textContent).toContain("Test build 0.3.0-dev.7 is available");
+    expect(container.textContent).toContain("Test build 0.3.0-dev.7"); // the group's title
+    await show(<UpdatesSetting key="b" bridge={bridge({ get: async () => ({ ...BASE, currentVersion: "0.3.0-dev.7", isTestBuild: true }) })} />);
+    expect(container.textContent).toContain("You have Kotoba 0.3.0-dev.7, a test build.");
+  });
+
+  it("an older desktop without test builds shows no Advanced part", async () => {
+    await show(<UpdatesSetting bridge={bridge({ setTestBuilds: undefined })} />);
+    expect(container.querySelector("details.settings-advanced")).toBeNull();
   });
 
   it("turns the weekly check on", async () => {

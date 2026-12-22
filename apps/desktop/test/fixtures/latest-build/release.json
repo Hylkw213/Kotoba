@@ -1,0 +1,36 @@
+{
+  "version": "1.3.0-dev.7",
+  "schema": 44,
+  "files": [
+    {
+      "name": "Kotoba-latest-x86_64.AppImage",
+      "kind": "appimage",
+      "size": 11,
+      "sha256": "30e4af48343ed4e5b11ac1d072de79d7b02107894975ceda841cce472a63ab33"
+    },
+    {
+      "name": "Kotoba-latest-windows-x64-setup.exe",
+      "kind": "nsis",
+      "size": 11,
+      "sha256": "30e4af48343ed4e5b11ac1d072de79d7b02107894975ceda841cce472a63ab33"
+    },
+    {
+      "name": "kotoba-audiobooks_latest_amd64.deb",
+      "kind": "deb",
+      "size": 11,
+      "sha256": "30e4af48343ed4e5b11ac1d072de79d7b02107894975ceda841cce472a63ab33"
+    },
+    {
+      "name": "kotoba-audiobooks-latest.pacman",
+      "kind": "pacman",
+      "size": 11,
+      "sha256": "30e4af48343ed4e5b11ac1d072de79d7b02107894975ceda841cce472a63ab33"
+    },
+    {
+      "name": "Kotoba-latest-x86_64.tar.gz",
+      "kind": "tar.gz",
+      "size": 11,
+      "sha256": "30e4af48343ed4e5b11ac1d072de79d7b02107894975ceda841cce472a63ab33"
+    }
+  ]
+}

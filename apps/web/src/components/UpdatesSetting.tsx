@@ -3,8 +3,10 @@ import type { AvailableUpdate, InstallState, UpdatesBridge, UpdatesState } from 
 import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
 
 function statusText(state: UpdatesState): string {
-  if (state.available) return `Kotoba ${state.available.version} is available. You have ${state.currentVersion}.`;
-  const have = `You have Kotoba ${state.currentVersion}.`;
+  const yours = state.isTestBuild ? `${state.currentVersion}, a test build` : state.currentVersion;
+  if (state.available)
+    return `${state.available.testBuild ? "Test build" : "Kotoba"} ${state.available.version} is available. You have ${yours}.`;
+  const have = `You have Kotoba ${yours}.`;
   if (state.checkedAt == null) return have;
   return `${have} No newer version on ${new Date(state.checkedAt).toLocaleDateString()}.`;
 }
@@ -100,6 +102,7 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
   const [state, setState] = useState<UpdatesState | null>(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmTest, setConfirmTest] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -131,6 +134,16 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setChecking(false);
+    }
+  }
+
+  async function setTestBuilds(on: boolean) {
+    setError(null);
+    setConfirmTest(false);
+    try {
+      setState(await bridge.setTestBuilds!(on));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -177,9 +190,44 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
         >
           <Switch id="settings-updates-weekly" checked={state.weekly} onChange={(on) => void setWeekly(on)} />
         </SettingItem>
+        {bridge.setTestBuilds && (
+          <details className="settings-advanced">
+            <summary>Advanced</summary>
+            <SettingItem
+              label="Show test builds"
+              description="Also offers the newest test build: what's coming next, before it is released."
+              htmlFor="settings-updates-test-builds"
+            >
+              <Switch
+                id="settings-updates-test-builds"
+                checked={!!state.testBuilds || confirmTest}
+                onChange={(on) => (on ? setConfirmTest(true) : void setTestBuilds(false))}
+              />
+            </SettingItem>
+            {confirmTest && (
+              <div className="settings-confirm" role="alertdialog" aria-label="Show test builds?">
+                <p className="settings-desc">
+                  Test builds are less tested than releases, and can change your library&apos;s format before a release
+                  does. Going back to a release may then need a forced downgrade or restoring a backup.
+                </p>
+                <div className="settings-update-actions">
+                  <button type="button" className="settings-voice-button" onClick={() => void setTestBuilds(true)}>
+                    Show test builds
+                  </button>
+                  <button type="button" className="settings-voice-button" onClick={() => setConfirmTest(false)}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </details>
+        )}
       </SettingsGroup>
       {available && (
-        <SettingsGroup title={`New in ${available.version}`} id="settings-update-available">
+        <SettingsGroup
+          title={available.testBuild ? `Test build ${available.version}` : `New in ${available.version}`}
+          id="settings-update-available"
+        >
           <div className="settings-update">
             {packageManager === "aur" ? (
               <p className="settings-desc">

@@ -276,3 +276,22 @@ test("only plain versions are installed", async () => {
   for (const v of ["latest-build", "../1.2.0", "1.2", 3]) await assert.rejects(inst.install(/** @type {any} */ (v)));
   assert.equal(g.requests.length, 0);
 });
+
+test("a test build comes from latest-build; a newer one since the check is said plainly", async () => {
+  const TEST = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/latest-build/release.json"), "utf8"));
+  const base = "https://github.com/Hylkw213/Kotoba/releases/download/latest-build";
+  assert.equal(downloadBase("1.3.0-dev.7"), base);
+  const requests = [];
+  const fetch = async (url) => {
+    requests.push(url);
+    if (url === `${base}/release.json`) return { ok: true, status: 200, json: async () => TEST };
+    return { ok: true, status: 200, body: (async function* () { yield new Uint8Array(PAYLOAD); })() };
+  };
+  const { file } = appImage();
+  let st = await createInstaller({ fetch, kind: "appimage", appImagePath: file, tempDir: tmp() }).install("1.3.0-dev.7");
+  assert.equal(st.phase, "ready");
+  assert.deepEqual(requests, [`${base}/release.json`, `${base}/Kotoba-latest-x86_64.AppImage`]);
+  st = await createInstaller({ fetch, kind: "appimage", appImagePath: appImage().file, tempDir: tmp() }).install("1.3.0-dev.6");
+  assert.equal(st.code, "changed");
+  assert.match(st.error, /newer test build/);
+});

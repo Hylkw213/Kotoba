@@ -18,6 +18,12 @@ const path = require("node:path");
 const REPO = "Hylkw213/Kotoba";
 // GitHub leaves drafts and pre-releases (our `latest-build`) out of this one.
 const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
+// The test builds channel (#321, off by default and hidden under Advanced):
+// the `latest-build` pre-release, rebuilt from main, versioned
+// X.Y.Z-dev.N in its release.json (#318). Only asked for while it is on.
+const TEST_TAG = "latest-build";
+const TEST_MANIFEST_URL = `https://github.com/${REPO}/releases/download/${TEST_TAG}/release.json`;
+const TEST_NOTES = "A test build of what's coming next, made from the newest changes. Less tested than a release: it can change the library's format before a release does.";
 const WEEK_MS = 7 * 24 * 3600 * 1000;
 // How often an open app looks whether a week has passed (no network), and so
 // also how soon a weekly check that found no connection is tried again.
@@ -36,12 +42,37 @@ function parseVersion(text) {
   return m ? m.slice(1).map(Number) : null;
 }
 
+// [major, minor, patch, dev] for a release ("1.2.0", dev null) or a test
+// build ("1.2.0-dev.5"); null for anything else.
+function parseAnyVersion(text) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?$/.exec(String(text || ""));
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? null : Number(m[4])] : null;
+}
+
+const isTestVersion = (text) => !!parseAnyVersion(text) && parseAnyVersion(text)[3] !== null;
+
+// A test build comes before its release: 1.0.0 < 1.1.0-dev.5 < 1.1.0-dev.6 < 1.1.0.
 function isNewer(candidate, current) {
-  const a = parseVersion(candidate);
-  const b = parseVersion(current);
+  const a = parseAnyVersion(candidate);
+  const b = parseAnyVersion(current);
   if (!a || !b) return false;
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
-  return false;
+  if (a[3] === b[3]) return false;
+  if (a[3] === null) return true;
+  if (b[3] === null) return false;
+  return a[3] > b[3];
+}
+
+// latest-build's release.json as a found version, or null when it isn't a
+// test build's. The link is built here.
+function parseTestBuild(json) {
+  if (!json || typeof json !== "object" || !isTestVersion(json.version)) return null;
+  return {
+    version: json.version,
+    url: `https://github.com/${REPO}/releases/tag/${TEST_TAG}`,
+    notes: TEST_NOTES,
+    testBuild: true,
+  };
 }
 
 // CHANGELOG.md's markdown as readable plain text: no checksums (the release
@@ -89,7 +120,8 @@ function installedBy(resourcesPath) {
 }
 
 // `onFound(release)`: a weekly check (never the button) found a new version.
-// settings.json keeps { updates: { weekly, checkedAt, latest } }.
+// settings.json keeps { updates: { weekly, checkedAt, latest, testBuilds,
+// latestTest } }.
 function createUpdates({
   fetch,
   readSettings,
@@ -114,25 +146,33 @@ function createUpdates({
   }
   const save = (patch) => writeSettings({ updates: { ...saved(), ...patch } });
   const weekly = () => saved().weekly === true;
+  const testBuilds = () => saved().testBuilds === true;
 
   function state() {
-    const { checkedAt, latest } = saved();
+    const { checkedAt, latest, latestTest } = saved();
+    // Gone by itself once that version is installed. A test build only
+    // while the switch is on, and only when it is newer than the release.
+    let available = latest && isNewer(latest.version, currentVersion) ? latest : null;
+    if (testBuilds() && latestTest && isNewer(latestTest.version, currentVersion) && (!available || isNewer(latestTest.version, available.version)))
+      available = latestTest;
     return {
       currentVersion,
+      isTestBuild: isTestVersion(currentVersion),
       weekly: weekly(),
+      testBuilds: testBuilds(),
       checkedAt: typeof checkedAt === "number" ? checkedAt : null,
-      // Gone by itself once that version is installed.
-      available: latest && isNewer(latest.version, currentVersion) ? latest : null,
+      available,
       packageManager,
       install: installer ? installer.state() : null,
     };
   }
 
-  async function request() {
+  // `missingOk`: a 404 is an answer (no such file), not a failure.
+  async function getJson(url, accept, missingOk = false) {
     let res;
     try {
-      res = await fetch(LATEST_URL, {
-        headers: { Accept: "application/vnd.github+json", "User-Agent": "Kotoba", "Accept-Language": "en" },
+      res = await fetch(url, {
+        headers: { Accept: accept, "User-Agent": "Kotoba", "Accept-Language": "en" },
         credentials: "omit",
         cache: "no-store",
         signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -141,13 +181,21 @@ function createUpdates({
       log(`update check failed: ${err && err.message}`);
       throw new Error(OFFLINE);
     }
+    if (missingOk && res.status === 404) return null;
     let json = null;
     if (res.ok) json = await res.json().catch(() => null);
     if (!json) {
       log(`update check: unusable answer (HTTP ${res.status})`);
       throw new Error(BUSY);
     }
-    save({ checkedAt: now(), latest: parseRelease(json) });
+    return json;
+  }
+
+  async function request() {
+    const latest = parseRelease(await getJson(LATEST_URL, "application/vnd.github+json"));
+    // The test build only while the switch is on: off, no request is made.
+    const latestTest = testBuilds() ? parseTestBuild(await getJson(TEST_MANIFEST_URL, "application/json", true)) : null;
+    save({ checkedAt: now(), latest, latestTest });
     return state();
   }
 
@@ -195,6 +243,11 @@ function createUpdates({
       schedule(0);
       return state();
     },
+    // Off only hides test builds again: nothing is downgraded.
+    setTestBuilds(on) {
+      save({ testBuilds: on === true, ...(on === true ? {} : { latestTest: null }) });
+      return state();
+    },
     start() {
       running = true;
       schedule(FIRST_TICK_MS);
@@ -206,4 +259,18 @@ function createUpdates({
   };
 }
 
-module.exports = { createUpdates, parseVersion, isNewer, plainNotes, parseRelease, installedBy, LATEST_URL, WEEK_MS };
+module.exports = {
+  createUpdates,
+  parseVersion,
+  parseAnyVersion,
+  isNewer,
+  isTestVersion,
+  plainNotes,
+  parseRelease,
+  parseTestBuild,
+  installedBy,
+  LATEST_URL,
+  TEST_MANIFEST_URL,
+  TEST_TAG,
+  WEEK_MS,
+};

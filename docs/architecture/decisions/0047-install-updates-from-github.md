@@ -43,6 +43,16 @@ conventions.
 - **.deb, .pacman, tar.gz and AUR installs don't update themselves**: the
   package manager (or the user) owns those files. They keep ADR 39's link.
   `installKind()` tells them apart.
+- **Test builds** (#321): a **Show test builds** switch under a collapsed
+  Advanced part of Settings > Updates, off by default and turned on only
+  after a warning (less tested; may change the library format before a
+  release does; going back may need a forced downgrade or a backup). While it
+  is on, the check also reads the `latest-build` pre-release's `release.json`
+  (version `X.Y.Z-dev.N`) and offers it, marked **Test build**, when it is
+  newer than both this copy and the latest release (`1.0.0 < 1.1.0-dev.5 <
+  1.1.0`). While it is off no request is made for it, and the main process
+  refuses to install one. Turning it off downgrades nothing. A copy that is a
+  test build says so in Settings > Updates.
 - **Trust**: GitHub's TLS and the hashes in `release.json`, which the release
   job writes into the draft before it is published (releases are immutable
   after). Signing comes later (#64) and doesn't change this flow.
