@@ -120,7 +120,10 @@ export function splitDetail(detail: string | undefined): [string, string] {
 
 function SetupError({ status, onAction }: { status: SetupStatus; onAction: (id: string, payload?: string) => void }) {
   const buttons = status.buttons ?? [{ id: "retry", label: "Retry" }];
-  const [lead, rest] = splitDetail(status.detail);
+  const [lead, rest] =
+    status.advice != null || status.details != null
+      ? [status.advice ?? "", status.details ?? ""]
+      : splitDetail(status.detail);
   return (
     <>
       {lead && <p className="setup-intro">{lead}</p>}
