@@ -401,6 +401,16 @@ class GenerationItem(BaseModel):
     eta_s: float | None
 
 
+class DiskFull(BaseModel):
+    """The disk holding the data folder is full (#243): preparing waits
+    until there is room, and goes on by itself. See `services/disk_space.py`."""
+
+    # What to tell the user, e.g. "The disk is full: free some space for
+    # Kotoba to go on preparing audio (12 MB free)."
+    message: str
+    free_bytes: int | None = None
+
+
 class GenerationState(BaseModel):
     """`GET /api/generation`'s payload, and the body of every
     `generation.queue` SSE event (published on the global topic, see
@@ -417,6 +427,10 @@ class GenerationState(BaseModel):
     # not being synthesized in the background; only the playing doc is.
     # Independent of `paused`, which stops everything.
     downloads_paused: bool = False
+    # The disk is full (#243): no audio can be saved until there is room.
+    # Preparing goes on by itself then; the player and the Queue page say so
+    # meanwhile, rather than waiting without a word.
+    disk_full: DiskFull | None = None
     # A SINGLE primary doc, for a caller that only looks at one field
     # (kept for backward compat / simple readers -- prefer `items[*].state`
     # plus `playing_item` for the full, honest, possibly-multi-engine
