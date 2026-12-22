@@ -588,6 +588,7 @@
 }
 
 .player-bar-volume {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -602,6 +603,11 @@
 .player-bar-volume-track {
   width: 90px;
   flex: none;
+}
+
+/* wide bar: the popover wrapper is layout-neutral, the track sits inline */
+.player-bar-volume-pop {
+  display: contents;
 }
 
 /* ---------- More popover ---------- */
@@ -740,8 +746,51 @@
 /* ---------- responsive ---------- */
 
 @media (max-width: 960px) {
+  /* narrow bar: no room for the inline track, so hovering (or focusing)
+   * the speaker opens it as a vertical slider above it, up for louder */
+  .player-bar-volume-pop {
+    display: block;
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 8px);
+    z-index: 30;
+    width: 36px;
+    height: 132px;
+    border-radius: 10px;
+    background: var(--pb-raised);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.2);
+    visibility: hidden;
+    opacity: 0;
+    transform: translateX(-50%);
+    transition: opacity 0.12s ease-out, visibility 0s linear 0.12s;
+  }
+  /* bridges the gap to the speaker, so the pointer can move up into it */
+  .player-bar-volume-pop::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    height: 8px;
+  }
+  .player-bar-volume:hover .player-bar-volume-pop,
+  .player-bar-volume:has(:focus-visible) .player-bar-volume-pop,
+  .player-bar-volume.is-dragging .player-bar-volume-pop {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity 0.12s ease-out, visibility 0s;
+  }
+  /* the horizontal track, turned so its start is at the bottom */
   .player-bar-volume-track {
-    display: none;
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 108px;
+    transform: translate(-50%, -50%) rotate(-90deg);
+  }
+  .player-bar-volume-track .player-bar-knob {
+    opacity: 1;
+    transform: scale(1);
   }
   .player-bar-voice {
     flex: none;

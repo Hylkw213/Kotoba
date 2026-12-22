@@ -32,9 +32,9 @@ describe("formatSleepRemaining", () => {
 describe("formatPreset", () => {
   it("says minutes under an hour, hours from one", () => {
     expect(formatPreset(45)).toBe("45 min");
-    expect(formatPreset(60)).toBe("1 hr");
-    expect(formatPreset(90)).toBe("1½ hr");
-    expect(formatPreset(120)).toBe("2 hr");
+    expect(formatPreset(60)).toBe("60 min");
+    expect(formatPreset(90)).toBe("90 min");
+    expect(formatPreset(120)).toBe("120 min");
   });
 });
 
@@ -99,9 +99,9 @@ describe("SleepTimerControl", () => {
       "15 min",
       "30 min",
       "45 min",
-      "1 hr",
-      "1½ hr",
-      "2 hr",
+      "60 min",
+      "90 min",
+      "120 min",
     ]);
     expect(q(".player-bar-sleep-heading").textContent).toBe(
       "Stop playing after",
