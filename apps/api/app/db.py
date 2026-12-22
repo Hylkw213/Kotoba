@@ -30,6 +30,7 @@ No ORM: `schema.sql` is hand-written and versioned via `PRAGMA user_version`.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator, Iterable, Sequence
 from contextlib import asynccontextmanager
@@ -45,7 +46,31 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 45
+SCHEMA_VERSION = 46
+
+# Zonos voices renamed in schema 46: languages without a Zonos preset of their
+# own were read with the English presets, which read them with an English
+# accent, often past understanding. They have native voices now
+# (engines/zonos/engine.py NATIVE); an old voice id becomes the native voice of
+# the same gender.
+_ZONOS_NATIVE = {
+    "cs": ("Tereza", "Jakub"),
+    "da": ("Freja", "Mads"),
+    "fi": ("Aino", "Eero"),
+    "nl": ("Femke", "Joris"),
+    "no": ("Ingrid", "Lars"),
+    "pl": ("Zofia", "Piotr"),
+    "ro": ("Ioana", "Andrei"),
+    "ru": ("Natalia", "Dmitri"),
+    "sv": ("Astrid", "Erik"),
+    "tr": ("Elif", "Emre"),
+    "uk": ("Oksana", "Taras"),
+}
+ZONOS_RENAMED = {
+    f"{code}_{old}": f"{code}_{names[0] if old in ('Savannah', 'Imogen') else names[1]}"
+    for code, names in _ZONOS_NATIVE.items()
+    for old in ("Savannah", "Imogen", "Wyatt", "Rupert")
+}
 
 
 # Same statements as the bookmarks block in schema.sql (kept here so a
@@ -898,6 +923,37 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         if "sha256" not in cols:
             await conn.execute("ALTER TABLE library_ignored ADD COLUMN sha256 TEXT")
         await conn.execute("PRAGMA user_version = 45")
+        await conn.commit()
+
+    if version < 46:
+        # Zonos voices of languages without a preset: the English presets they
+        # were read with gave way to native voices (`ZONOS_RENAMED`). Only the
+        # settings move to them. A book keeps its voice id: its audio lives in
+        # that voice's folder (services/mixed_voices.py), and the engine reads
+        # the old id with the native voice of the same gender from now on.
+        for old, new in ZONOS_RENAMED.items():
+            await conn.execute(
+                "UPDATE settings SET default_voice_id = ? WHERE default_engine_id = 'zonos' AND default_voice_id = ?",
+                (new, old),
+            )
+        cur = await conn.execute("SELECT preferred_voices_json, favourite_voices_json FROM settings WHERE id = 1")
+        row = await cur.fetchone()
+        if row is not None:
+            preferred, favourites = json.loads(row[0] or "{}"), json.loads(row[1] or "[]")
+            zonos = preferred.get("zonos")
+            if isinstance(zonos, dict):
+                preferred["zonos"] = {lang: ZONOS_RENAMED.get(v, v) for lang, v in zonos.items()}
+            kept: list = []
+            for fav in favourites:
+                if isinstance(fav, dict) and fav.get("engine_id") == "zonos" and fav.get("voice_id") in ZONOS_RENAMED:
+                    fav = {**fav, "voice_id": ZONOS_RENAMED[fav["voice_id"]]}
+                if fav not in kept:
+                    kept.append(fav)
+            await conn.execute(
+                "UPDATE settings SET preferred_voices_json = ?, favourite_voices_json = ? WHERE id = 1",
+                (json.dumps(preferred), json.dumps(kept)),
+            )
+        await conn.execute("PRAGMA user_version = 46")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

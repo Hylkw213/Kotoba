@@ -4,6 +4,8 @@ index set as a fresh one."""
 
 from __future__ import annotations
 
+import json
+
 from app.db import SCHEMA_VERSION, open_db
 from tests.dbwrite import write
 
@@ -352,5 +354,50 @@ async def test_v41_gets_no_favourite_voices(tmp_path):
     try:
         cur = await migrated.execute("SELECT favourite_voices_json FROM settings WHERE id = 1")
         assert (await cur.fetchone())[0] == "[]"
+    finally:
+        await migrated.close()
+
+
+async def test_v45_zonos_english_voices_become_native(tmp_path):
+    """Schema 46: in the settings, Zonos voices that read a language with an
+    English preset (`uk_Savannah`) become that language's native voice of the
+    same gender. Books keep their voice id (their audio is filed under it)."""
+    db_path = tmp_path / "v45.db"
+    migrated = await open_db(db_path)
+    await write(
+        migrated,
+        "INSERT INTO documents (id, title, filename, created_at, engine_id, voice_id)"
+        " VALUES ('a', 'A', 'a', 'now', 'zonos', 'uk_Savannah'), ('b', 'B', 'b', 'now', 'zonos', 'tr_Wyatt'),"
+        " ('c', 'C', 'c', 'now', 'zonos', 'de_Liesel'), ('d', 'D', 'd', 'now', 'kokoro', 'uk_Savannah')",
+    )
+    await write(
+        migrated,
+        "UPDATE settings SET default_engine_id = 'zonos', default_voice_id = 'nl_Rupert',"
+        """ preferred_voices_json = '{"zonos": {"uk": "uk_Imogen", "de": "de_Wolfgang"}, "kokoro": {"en": "af_heart"}}',"""
+        """ favourite_voices_json = '[{"engine_id": "zonos", "voice_id": "sv_Savannah"},"""
+        """ {"engine_id": "zonos", "voice_id": "sv_Imogen"}, {"engine_id": "kokoro", "voice_id": "af_heart"}]'"""
+        " WHERE id = 1",
+    )
+    await write(migrated, "PRAGMA user_version = 45")
+    await migrated.close()
+    migrated = await open_db(db_path)
+    try:
+        cur = await migrated.execute("SELECT id, voice_id FROM documents ORDER BY id")
+        assert [tuple(r) for r in await cur.fetchall()] == [
+            ("a", "uk_Savannah"),
+            ("b", "tr_Wyatt"),
+            ("c", "de_Liesel"),
+            ("d", "uk_Savannah"),
+        ]
+        cur = await migrated.execute(
+            "SELECT default_voice_id, preferred_voices_json, favourite_voices_json FROM settings WHERE id = 1"
+        )
+        default, preferred, favourites = await cur.fetchone()
+        assert default == "nl_Joris"
+        assert json.loads(preferred) == {"zonos": {"uk": "uk_Oksana", "de": "de_Wolfgang"}, "kokoro": {"en": "af_heart"}}
+        assert json.loads(favourites) == [
+            {"engine_id": "zonos", "voice_id": "sv_Astrid"},
+            {"engine_id": "kokoro", "voice_id": "af_heart"},
+        ]
     finally:
         await migrated.close()
