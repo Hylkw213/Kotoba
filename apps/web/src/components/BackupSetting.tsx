@@ -6,6 +6,7 @@ import { applyWindowSettings, collectWindowSettings } from "../lib/windowSetting
 import { ProgressBar } from "./ProgressBar";
 import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
 import { formatBytes } from "../lib/format";
+import { Button } from "../ui";
 
 const POLL_MS = 500;
 
@@ -161,12 +162,12 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
             It replaces your library when Kotoba restarts. What you do before that is not kept.
           </p>
           <div className="settings-backup-actions">
-            <button type="button" className="settings-voice-button" onClick={() => void restart(status)}>
+            <Button className="settings-voice-button" onClick={() => void restart(status)}>
               Restart now
-            </button>
-            <button type="button" className="settings-voice-button" onClick={() => void cancel()}>
+            </Button>
+            <Button className="settings-voice-button" onClick={() => void cancel()}>
               Keep my current library
-            </button>
+            </Button>
           </div>
           {error && <div className="settings-error" role="alert">{error}</div>}
         </div>
@@ -214,9 +215,9 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
               : undefined
           }
         >
-          <button type="button" className="settings-voice-button" disabled={busy} onClick={() => void backUp()}>
+          <Button className="settings-voice-button" disabled={busy} onClick={() => void backUp()}>
             Back up…
-          </button>
+          </Button>
         </SettingItem>
         <SettingItem
           label="Include prepared audio"
@@ -242,9 +243,9 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
             label="Restore a backup"
             description="Shows what is in the file first. Restoring replaces everything in Kotoba; it doesn't add to it. Only the voices you made here stay."
           >
-            <button type="button" className="settings-voice-button" disabled={busy} onClick={() => void choose()}>
+            <Button className="settings-voice-button" disabled={busy} onClick={() => void choose()}>
               Restore…
-            </button>
+            </Button>
           </SettingItem>
         ) : (
           <div className="settings-backup">
@@ -257,9 +258,9 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
               <p className="settings-desc">
                 Library folder: {folder ?? "none"}
                 {chosen.library_files > 0 && folder ? ` (${chosen.library_files} files; files already there are kept)` : ""}{" "}
-                <button type="button" className="settings-library-choose-button" disabled={busy} onClick={() => void chooseFolder()}>
+                <Button className="settings-library-choose-button" disabled={busy} onClick={() => void chooseFolder()}>
                   Choose…
-                </button>
+                </Button>
               </p>
             )}
             <p className="settings-desc">
@@ -273,12 +274,12 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
               </p>
             )}
             <div className="settings-backup-actions">
-              <button type="button" className="settings-voice-button" disabled={busy} onClick={() => void restore()}>
+              <Button className="settings-voice-button" disabled={busy} onClick={() => void restore()}>
                 Replace my library
-              </button>
-              <button type="button" className="settings-voice-button" disabled={busy} onClick={() => setChosen(null)}>
+              </Button>
+              <Button className="settings-voice-button" disabled={busy} onClick={() => setChosen(null)}>
                 Cancel
-              </button>
+              </Button>
             </div>
           </div>
         )}

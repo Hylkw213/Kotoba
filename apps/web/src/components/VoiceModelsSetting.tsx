@@ -8,6 +8,7 @@ import type { VoiceModel } from "../api/types";
 import { unavailableText } from "../lib/voiceModels";
 import { formatSize, speedLabel } from "../lib/prepareEstimate";
 import { useModelsStore } from "../store/models";
+import { Button } from "../ui";
 
 function statusText(m: VoiceModel): string {
   switch (m.state) {
@@ -93,43 +94,39 @@ export function VoiceModelRow({ model }: { model: VoiceModel }) {
           {confirmRemove ? (
             <>
               <span className="voice-model-confirm">Delete the download?</span>
-              <button
-                type="button"
+              <Button
                 className="settings-voice-button"
                 disabled={busy}
                 onClick={() => void run(() => removeDownload(m.id)).then(() => setConfirmRemove(false))}
               >
                 Delete
-              </button>
-              <button type="button" className="settings-voice-button" onClick={() => setConfirmRemove(false)}>
+              </Button>
+              <Button className="settings-voice-button" onClick={() => setConfirmRemove(false)}>
                 Keep
-              </button>
+              </Button>
             </>
           ) : (
             <>
               {!m.enabled && (
-                <button
-                  type="button"
+                <Button
                   className="settings-voice-button"
                   disabled={busy}
                   onClick={() => void run(() => setEnabled(m.id, true))}
                 >
                   {m.downloaded ? "Turn on" : "Download"}
-                </button>
+                </Button>
               )}
               {m.enabled && (
-                <button
-                  type="button"
+                <Button
                   className="settings-voice-button"
                   disabled={busy}
                   onClick={() => void run(() => setEnabled(m.id, false))}
                 >
                   {working && !m.downloaded ? "Cancel" : "Turn off"}
-                </button>
+                </Button>
               )}
               {m.state === "error" && (
-                <button
-                  type="button"
+                <Button
                   className="settings-voice-button"
                   disabled={busy}
                   onClick={() =>
@@ -140,17 +137,16 @@ export function VoiceModelRow({ model }: { model: VoiceModel }) {
                   }
                 >
                   Try again
-                </button>
+                </Button>
               )}
               {m.downloaded && !working && (
-                <button
-                  type="button"
+                <Button
                   className="settings-voice-button"
                   disabled={busy}
                   onClick={() => setConfirmRemove(true)}
                 >
                   Remove download
-                </button>
+                </Button>
               )}
             </>
           )}

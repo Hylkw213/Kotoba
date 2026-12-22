@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as api from "../api/client";
 import type { FailedPart, GenerationItem, LogsLocation } from "../api/types";
 import { getDesktopBridge } from "../lib/desktop";
-import { useEscapeToClose } from "../lib/useEscapeToClose";
-import { IconClose } from "./modalIcons";
+import { Button, Modal } from "../ui";
 
 /** The plain-text report "Copy report" puts on the clipboard: enough to
  * file an issue without opening the log folder first. */
@@ -55,7 +54,6 @@ async function writeClipboard(text: string): Promise<void> {
 /** "Details" for a book under "Couldn't finish": every failed part with its
  * error, a copyable report, and a way to reach the log files. */
 export function FailedPartsDialog({ item, onClose }: { item: GenerationItem; onClose: () => void }) {
-  useEscapeToClose(onClose);
   const [parts, setParts] = useState<FailedPart[] | null>(null);
   const [location, setLocation] = useState<LogsLocation | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -105,74 +103,60 @@ export function FailedPartsDialog({ item, onClose }: { item: GenerationItem; onC
   }
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div
-        className="modal failed-parts-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Parts that couldn't be prepared: ${item.title}`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-header">
-          <h2>Couldn’t prepare {item.failed === 1 ? "1 part" : `${item.failed} parts`}</h2>
-          <button type="button" className="modal-close" aria-label="Close" onClick={onClose}>
-            <IconClose />
-          </button>
-        </div>
-        <div className="failed-parts-body">
-          <p className="failed-parts-lead">
-            {item.title}: {item.ready.toLocaleString()} of {item.total.toLocaleString()} parts are prepared. The
-            rest failed every attempt.
+    <Modal title={`Couldn’t prepare ${item.failed === 1 ? "1 part" : `${item.failed} parts`}`} label={`Parts that couldn't be prepared: ${item.title}`} className="failed-parts-dialog" onClose={onClose}>
+      <div className="failed-parts-body">
+        <p className="failed-parts-lead">
+          {item.title}: {item.ready.toLocaleString()} of {item.total.toLocaleString()} parts are prepared. The
+          rest failed every attempt.
+        </p>
+        {loadError && (
+          <p className="dl-error" role="alert">
+            {loadError}
           </p>
-          {loadError && (
-            <p className="dl-error" role="alert">
-              {loadError}
-            </p>
-          )}
-          {!parts && !loadError && <p className="failed-parts-lead">Loading…</p>}
-          {parts && parts.length === 0 && <p className="failed-parts-lead">No failed parts are recorded any more.</p>}
-          {parts && parts.length > 0 && (
-            <ul className="failed-parts-list">
-              {parts.map((p) => (
-                <li key={p.chunk_id} className="failed-part">
-                  <div className="failed-part-head">
-                    <span className="failed-part-where">
-                      {p.chapter_title ? `${p.chapter_title}, ` : ""}part {p.index + 1}
-                    </span>
-                    <span className="failed-part-attempts">
-                      {p.attempts} {p.attempts === 1 ? "attempt" : "attempts"}
-                    </span>
-                  </div>
-                  <p className="failed-part-text">{p.text}</p>
-                  <p className="failed-part-error">{p.error ?? "No error was recorded."}</p>
-                </li>
-              ))}
-            </ul>
-          )}
-          {!canOpen && location?.dir && <p className="failed-parts-lead">Logs are in {location.dir}</p>}
-          <div className="visually-hidden" role="status" aria-live="polite">
+        )}
+        {!parts && !loadError && <p className="failed-parts-lead">Loading…</p>}
+        {parts && parts.length === 0 && <p className="failed-parts-lead">No failed parts are recorded any more.</p>}
+        {parts && parts.length > 0 && (
+          <ul className="failed-parts-list">
+            {parts.map((p) => (
+              <li key={p.chunk_id} className="failed-part">
+                <div className="failed-part-head">
+                  <span className="failed-part-where">
+                    {p.chapter_title ? `${p.chapter_title}, ` : ""}part {p.index + 1}
+                  </span>
+                  <span className="failed-part-attempts">
+                    {p.attempts} {p.attempts === 1 ? "attempt" : "attempts"}
+                  </span>
+                </div>
+                <p className="failed-part-text">{p.text}</p>
+                <p className="failed-part-error">{p.error ?? "No error was recorded."}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+        {!canOpen && location?.dir && <p className="failed-parts-lead">Logs are in {location.dir}</p>}
+        <div className="visually-hidden" role="status" aria-live="polite">
+          {status}
+        </div>
+        {status && (
+          <p className="failed-parts-status" aria-hidden="true">
             {status}
-          </div>
-          {status && (
-            <p className="failed-parts-status" aria-hidden="true">
-              {status}
-            </p>
-          )}
-        </div>
-        <div className="failed-parts-actions">
-          <button ref={copyRef} type="button" className="dl-ghost" onClick={() => void copy()} disabled={!parts && !loadError}>
-            Copy report
-          </button>
-          {canOpen && (
-            <button type="button" className="dl-ghost" onClick={() => void openLogs()}>
-              Open log folder
-            </button>
-          )}
-          <button type="button" className="dl-ghost" onClick={onClose}>
-            Close
-          </button>
-        </div>
+          </p>
+        )}
       </div>
-    </div>
+      <div className="failed-parts-actions">
+        <Button size="sm" ref={copyRef} className="dl-ghost" onClick={() => void copy()} disabled={!parts && !loadError}>
+          Copy report
+        </Button>
+        {canOpen && (
+          <Button size="sm" className="dl-ghost" onClick={() => void openLogs()}>
+            Open log folder
+          </Button>
+        )}
+        <Button size="sm" className="dl-ghost" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    </Modal>
   );
 }

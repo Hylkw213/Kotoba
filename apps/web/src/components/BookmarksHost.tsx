@@ -4,11 +4,10 @@
 import { useEffect, useState } from "react";
 import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import type { BookmarksChangedEvent } from "../api/types";
-import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useBookmarksStore } from "../store/bookmarks";
 import { useReaderStore } from "../store/reader";
 import { sentenceText } from "../lib/bookmarks";
-import { IconClose } from "./modalIcons";
+import { Button, Modal } from "../ui";
 
 export function BookmarksHost() {
   const docId = useReaderStore((s) => s.currentDoc?.id ?? null);
@@ -39,7 +38,6 @@ function NoteDialog() {
   const [note, setNote] = useState(existing?.note ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEscapeToClose(close);
 
   // The bookmark vanished (deleted on the phone) while the dialog was open.
   useEffect(() => {
@@ -69,50 +67,42 @@ function NoteDialog() {
   }
 
   return (
-    <div className="modal-overlay" onClick={close}>
-      <div className="modal bookmark-dialog" role="dialog" aria-label="Bookmark note" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h2>{editor.mode === "new" ? "Bookmark with note" : "Bookmark note"}</h2>
-          <button type="button" className="modal-close" aria-label="Close" onClick={close}>
-            <IconClose />
+    <Modal title={editor.mode === "new" ? "Bookmark with note" : "Bookmark note"} label="Bookmark note" className="bookmark-dialog" onClose={close}>
+      <div className="bookmark-dialog-body">
+        {quote && <blockquote className="bookmark-quote">{quote}</blockquote>}
+        <textarea
+          className="bookmark-note-input"
+          aria-label="Note"
+          placeholder="Add a note (optional)"
+          rows={4}
+          autoFocus
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void save();
+          }}
+        />
+        {error && <p className="bookmark-error" role="alert">{error}</p>}
+        <div className="bookmark-dialog-actions">
+          {editor.mode === "edit" && existing && (
+            <button
+              type="button"
+              className="bookmark-delete"
+              disabled={busy}
+              onClick={() => void useBookmarksStore.getState().remove(existing.id).then(close).catch((e) => setError(String(e)))}
+            >
+              Delete
+            </button>
+          )}
+          <span className="bookmark-dialog-spacer" />
+          <button type="button" className="bookmark-cancel" onClick={close}>
+            Cancel
           </button>
-        </div>
-        <div className="bookmark-dialog-body">
-          {quote && <blockquote className="bookmark-quote">{quote}</blockquote>}
-          <textarea
-            className="bookmark-note-input"
-            aria-label="Note"
-            placeholder="Add a note (optional)"
-            rows={4}
-            autoFocus
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void save();
-            }}
-          />
-          {error && <p className="bookmark-error" role="alert">{error}</p>}
-          <div className="bookmark-dialog-actions">
-            {editor.mode === "edit" && existing && (
-              <button
-                type="button"
-                className="bookmark-delete"
-                disabled={busy}
-                onClick={() => void useBookmarksStore.getState().remove(existing.id).then(close).catch((e) => setError(String(e)))}
-              >
-                Delete
-              </button>
-            )}
-            <span className="bookmark-dialog-spacer" />
-            <button type="button" className="bookmark-cancel" onClick={close}>
-              Cancel
-            </button>
-            <button type="button" className="settings-save" disabled={busy} onClick={() => void save()}>
-              Save
-            </button>
-          </div>
+          <Button variant="primary" className="settings-save" disabled={busy} onClick={() => void save()}>
+            Save
+          </Button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

@@ -7,14 +7,14 @@ import * as api from "../api/client";
 import type { Engine, VoiceRef } from "../api/types";
 import { AVAILABILITY_LABEL, availabilityReason, gpuHint, isEngineSelectable, shortReason } from "./engineAvailability";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
-import { useModalFocus } from "../lib/useModalFocus";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { BlendForm, MAX_BLEND, type BlendPart } from "./BlendForm";
 import { CloneForm } from "./CloneForm";
 import { DesignForm } from "./DesignForm";
 import { MixedVoices } from "./MixedVoices";
 import { PaceForm } from "./PaceForm";
-import { IconClose, IconCheck, IconPlay, IconStar, IconStop, IconTrash } from "./modalIcons";
+import { Button, Modal, ModalHeader } from "../ui";
+import { IconCheck, IconPlay, IconStar, IconStop, IconTrash } from "./modalIcons";
 import { formatSize } from "../lib/prepareEstimate";
 import { useFavouriteVoices } from "../lib/useFavouriteVoices";
 import { useVoicePreview } from "../lib/useVoicePreview";
@@ -252,8 +252,9 @@ export function EngineVoicePicker({
   const docId = selected ? null : doc?.id ?? null;
   const isCurrent = (engineId: string, voiceId: string) => engineId === currentEngineId && voiceId === currentVoiceId;
 
-  useEscapeToClose(() => (deleting ? setDeleting(null) : blend ? stopBlending() : making ? stopMaking() : onClose()), { modal: !panel });
-  const modalRef = useModalFocus<HTMLDivElement>(".voice-row.selected .voice-row-select", !panel);
+  const stepBack = () => (deleting ? setDeleting(null) : blend ? stopBlending() : making ? stopMaking() : onClose());
+  // As a dialog, <Modal> handles Escape; the docked panel isn't one.
+  useEscapeToClose(stepBack, { modal: false, enabled: panel });
 
   // The panel is the next stop for the keyboard, but it doesn't trap it.
   const panelRef = useRef<HTMLElement | null>(null);
@@ -424,10 +425,7 @@ export function EngineVoicePicker({
 
   const content = (
     <>
-        <div className="modal-header">
-          <h2>Voice</h2>
-          <button className="modal-close" aria-label="Close" onClick={onClose}><IconClose /></button>
-        </div>
+        <ModalHeader title="Voice" onClose={onClose} />
 
         {error && <div className="settings-error voice-picker-error" role="alert">{error}</div>}
         <div className="voice-picker-body">
@@ -527,16 +525,16 @@ export function EngineVoicePicker({
                 : "This can't be undone."}
             </p>
             <div className="voice-picker-confirm-actions">
-              <button type="button" className="voice-picker-manage" autoFocus onClick={() => setDeleting(null)}>
+              <Button className="voice-picker-manage" autoFocus onClick={() => setDeleting(null)}>
                 Keep
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="primary"
                 className="settings-save"
                 onClick={() => void deleteOwnVoice(deleting.engineId, deleting.voice.id)}
               >
                 Delete
-              </button>
+              </Button>
             </div>
           </div>
         ) : confirm ? (
@@ -558,16 +556,16 @@ export function EngineVoicePicker({
               )}
             </p>
             <div className="voice-picker-confirm-actions">
-              <button type="button" className="voice-picker-manage" onClick={() => setConfirm(null)}>
+              <Button className="voice-picker-manage" onClick={() => setConfirm(null)}>
                 Cancel
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="primary"
                 className="settings-save"
                 onClick={() => void apply(confirm.engineId, confirm.voiceId)}
               >
                 Download in {voiceName(confirm.engineId, confirm.voiceId)}
-              </button>
+              </Button>
             </div>
           </div>
         ) : (
@@ -631,24 +629,24 @@ export function EngineVoicePicker({
               ) : (
                 <div className="voice-picker-make">
                   {engine.supports_blends && (
-                    <button type="button" className="voice-picker-manage" onClick={startBlend}>
+                    <Button className="voice-picker-manage" onClick={startBlend}>
                       Blend voices
-                    </button>
+                    </Button>
                   )}
                   {designLanguages.length > 0 && (
-                    <button type="button" className="voice-picker-manage" onClick={() => setMaking("design")}>
+                    <Button className="voice-picker-manage" onClick={() => setMaking("design")}>
                       Describe a voice
-                    </button>
+                    </Button>
                   )}
                   {cloneLanguages.length > 0 && (
-                    <button type="button" className="voice-picker-manage" onClick={() => setMaking("clone")}>
+                    <Button className="voice-picker-manage" onClick={() => setMaking("clone")}>
                       Clone a voice
-                    </button>
+                    </Button>
                   )}
                   {paceVoices.length > 0 && (
-                    <button type="button" className="voice-picker-manage" onClick={() => setMaking("pace")}>
+                    <Button className="voice-picker-manage" onClick={() => setMaking("pace")}>
                       Change the pace
-                    </button>
+                    </Button>
                   )}
                 </div>
               )}
@@ -678,19 +676,15 @@ export function EngineVoicePicker({
     );
   }
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div
-        ref={modalRef}
-        className="modal voice-picker"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Voice"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {content}
-      </div>
-    </div>
+    <Modal
+      label="Voice"
+      className="voice-picker"
+      onClose={onClose}
+      onEscape={stepBack}
+      initialFocus=".voice-row.selected .voice-row-select"
+    >
+      {content}
+    </Modal>
   );
 }
 
@@ -794,9 +788,9 @@ export function VoiceRow({
         )}
       </button>
       {modelAction && (
-        <button type="button" className="voice-manager-action voice-row-download" onClick={onModelAction}>
+        <Button className="voice-manager-action voice-row-download" onClick={onModelAction}>
           {modelAction}
-        </button>
+        </Button>
       )}
       {state === "waiting" && <span className="voice-row-state">Not ready yet</span>}
       {state === "unavailable" && <span className="voice-row-state">Not available</span>}

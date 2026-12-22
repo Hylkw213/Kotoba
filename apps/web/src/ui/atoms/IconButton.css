@@ -1,0 +1,20 @@
+/* A round, borderless button holding only an icon (<IconButton>, the
+ * dialogs' ✕). Tokens come from the top of styles.css. */
+@layer ui {
+  .ui-icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-muted);
+    line-height: 1;
+  }
+  .ui-icon-button svg { width: 14px; height: 14px; }
+  .ui-icon-button:hover:not(:disabled) { color: var(--text); background: var(--bg-selected); }
+  .ui-icon-button:disabled { opacity: 0.4; cursor: default; }
+}

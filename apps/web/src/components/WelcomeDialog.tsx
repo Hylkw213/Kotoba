@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import * as api from "../api/client";
 import { getDesktopBridge } from "../lib/desktop";
 import { saveLibraryFolder } from "../lib/libraryFolder";
-import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useReaderStore } from "../store/reader";
+import { Button, Modal } from "../ui";
 import { IconFolder } from "./icons";
 import "../settings.css";
 import "../setup.css";
@@ -46,10 +46,6 @@ function ChooseFolder() {
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useEffect(() => dialogRef.current?.focus(), []);
-  // Counts as an open modal (no playback shortcuts), but Escape stays put.
-  useEscapeToClose(() => {});
 
   async function pick(): Promise<void> {
     setBusy(true);
@@ -66,33 +62,21 @@ function ChooseFolder() {
   }
 
   return (
-    <div className="modal-overlay">
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        className="modal setup-dialog welcome-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="welcome-title"
-      >
-        <div className="modal-header">
-          <h2 id="welcome-title">Where are your books?</h2>
-        </div>
-        <div className="setup-body">
-          <p className="setup-intro">
-            Pick the folder with your books and they show up in Kotoba. No books yet? An empty folder is fine.
-          </p>
-          <button type="button" className="settings-save welcome-choose" disabled={busy} onClick={() => void pick()}>
-            <IconFolder />
-            Choose folder
-          </button>
-          {error && (
-            <div className="settings-error" role="alert">
-              {error}
-            </div>
-          )}
-        </div>
+    <Modal title="Where are your books?" titleId="welcome-title" className="setup-dialog welcome-dialog">
+      <div className="setup-body">
+        <p className="setup-intro">
+          Pick the folder with your books and they show up in Kotoba. No books yet? An empty folder is fine.
+        </p>
+        <Button variant="primary" className="settings-save welcome-choose" disabled={busy} onClick={() => void pick()}>
+          <IconFolder />
+          Choose folder
+        </Button>
+        {error && (
+          <div className="settings-error" role="alert">
+            {error}
+          </div>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }

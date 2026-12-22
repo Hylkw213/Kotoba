@@ -127,6 +127,17 @@ scripts/              justfile recipe bodies, CI checks, release and packaging
 samples/              public-domain PDFs used by textpipe/api tests
 ```
 
+## Web UI: shared building blocks (`apps/web/src/ui`)
+
+The web app follows atomic design: shared atoms (`Button`, `IconButton`)
+and molecules (`Modal`) live in `apps/web/src/ui/`, features in
+`components/` are built from them. **Anything that looks or behaves the
+same in more than one place is one part in `ui/`, changed there once** --
+never copied markup or CSS per feature. Every dialog is a `<Modal>`, every
+text button a `<Button>`. A feature's CSS on a shared part is for layout
+only; a new look is a new variant in `ui/`. Read `apps/web/src/ui/README.md`
+before adding a control.
+
 ## Desktop app (`apps/desktop`)
 
 The Electron app that packages Kotoba as a normal Linux app: install it,

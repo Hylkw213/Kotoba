@@ -12,6 +12,7 @@ import { useReaderStore } from "../store/reader";
 import { isEngineSelectable } from "./engineAvailability";
 import { formatChapterLength } from "./chapterLengths";
 import { formatClock } from "../lib/format";
+import { Button } from "../ui";
 
 const POLL_MS = 1500;
 const COLOURS = 5; // .mixed-voice-0 … -4 in settings.css
@@ -209,8 +210,7 @@ export function MixedVoices({
                     </span>
                   </span>
                   {!isBookVoice(s) && (
-                    <button
-                      type="button"
+                    <Button
                       className="voice-picker-manage"
                       aria-label={`Remove ${name} from ${when}`}
                       title={`Read this stretch in ${bookVoice}, like the rest of the book`}
@@ -218,16 +218,16 @@ export function MixedVoices({
                       onClick={() => void change(() => api.setVoiceRange(docId, s, null))}
                     >
                       Remove
-                    </button>
+                    </Button>
                   )}
                 </li>
               );
             })}
           </ul>
           {segments.length > rows && (
-            <button type="button" className="voice-picker-manage" onClick={() => setRows(rows + ROWS)}>
+            <Button className="voice-picker-manage" onClick={() => setRows(rows + ROWS)}>
               Show more ({segments.length - rows} left)
-            </button>
+            </Button>
           )}
         </details>
       )}
@@ -239,22 +239,21 @@ export function MixedVoices({
               {formatChapterLength(mix.remake_seconds)} of audio), once you go back to{" "}
               {mix.remake_parts === 1 ? "it" : "them"}.
             </p>
-            <button type="button" className="settings-save" disabled={busy} onClick={oneVoice}>
+            <Button variant="primary" className="settings-save" disabled={busy} onClick={oneVoice}>
               Use {bookVoice}
-            </button>
-            <button type="button" className="voice-picker-manage" onClick={() => setAsking(false)}>
+            </Button>
+            <Button className="voice-picker-manage" onClick={() => setAsking(false)}>
               Cancel
-            </button>
+            </Button>
           </div>
         ) : (
-          <button
-            type="button"
+          <Button
             className="voice-picker-manage"
             disabled={busy}
             onClick={() => (mix.remake_parts > 0 ? setAsking(true) : oneVoice())}
           >
             Use {bookVoice} for the whole book
-          </button>
+          </Button>
         ))}
       {(failed || mix.error) && (
         <p role="alert">

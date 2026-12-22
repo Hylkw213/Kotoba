@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getDesktopBridge, type SetupStatus } from "../lib/desktop";
+import { Button, Modal } from "../ui";
 import "../setup.css";
 
 /** The desktop app's first-run setup, as a popup over the app: on the first
@@ -63,47 +64,50 @@ export function SetupDialog() {
   const title = isError ? (status.text ?? "Setup couldn’t finish") : status.phase === "ready" ? "Kotoba is ready" : "Setting up Kotoba";
 
   return (
-    <div className="modal-overlay setup-overlay">
-      <div className="modal setup-dialog" role="dialog" aria-modal="true" aria-labelledby="setup-title">
-        <div className="modal-header">
-          <h2 id="setup-title">{title}</h2>
-          {!isError && status.phase === "progress" && (
-            <button type="button" className="setup-hide" onClick={() => setMinimized(true)}>
-              Hide
-            </button>
-          )}
-        </div>
-        <div className="setup-body">
-          {isError ? (
-            <SetupError status={status} onAction={(id, payload) => bridge.action(id, payload)} />
-          ) : (
-            <>
-              <p className="setup-intro">
-                {resumed
-                  ? "Continuing where the last setup stopped."
-                  : "Kotoba is downloading the speech engine it needs to read aloud. This only happens once."}{" "}
-                You can close Kotoba at any time: it picks up from here next time.
-              </p>
-              <div
-                className={`setup-bar${pct == null ? " setup-bar-indeterminate" : ""}`}
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={pct ?? undefined}
-                aria-label="Setup progress"
-              >
-                {pct != null && <div className="setup-bar-fill" style={{ width: `${fraction! * 100}%` }} />}
-              </div>
-              <div className="setup-step">
-                <span className="setup-step-text">{status.phase === "ready" ? "Done" : status.text}</span>
-                {pct != null && <span className="setup-pct">{pct}%</span>}
-              </div>
-              {status.detail && status.phase === "progress" && <div className="setup-detail">{status.detail}</div>}
-            </>
-          )}
-        </div>
+    <Modal
+      title={title}
+      titleId="setup-title"
+      className="setup-dialog"
+      overlayClassName="setup-overlay"
+      headerExtra={
+        !isError &&
+        status.phase === "progress" && (
+          <button type="button" className="setup-hide" onClick={() => setMinimized(true)}>
+            Hide
+          </button>
+        )
+      }
+    >
+      <div className="setup-body">
+        {isError ? (
+          <SetupError status={status} onAction={(id, payload) => bridge.action(id, payload)} />
+        ) : (
+          <>
+            <p className="setup-intro">
+              {resumed
+                ? "Continuing where the last setup stopped."
+                : "Kotoba is downloading the speech engine it needs to read aloud. This only happens once."}{" "}
+              You can close Kotoba at any time: it picks up from here next time.
+            </p>
+            <div
+              className={`setup-bar${pct == null ? " setup-bar-indeterminate" : ""}`}
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={pct ?? undefined}
+              aria-label="Setup progress"
+            >
+              {pct != null && <div className="setup-bar-fill" style={{ width: `${fraction! * 100}%` }} />}
+            </div>
+            <div className="setup-step">
+              <span className="setup-step-text">{status.phase === "ready" ? "Done" : status.text}</span>
+              {pct != null && <span className="setup-pct">{pct}%</span>}
+            </div>
+            {status.detail && status.phase === "progress" && <div className="setup-detail">{status.detail}</div>}
+          </>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -143,14 +147,14 @@ function SetupError({ status, onAction }: { status: SetupStatus; onAction: (id: 
       )}
       <div className="setup-actions">
         {buttons.map((b, i) => (
-          <button
+          <Button
             key={b.id}
-            type="button"
+            variant="primary"
             className={i === 0 ? "settings-save setup-primary" : "settings-save"}
             onClick={() => onAction(b.id)}
           >
             {b.label}
-          </button>
+          </Button>
         ))}
       </div>
     </>

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { InstallState, UpdatesBridge, VersionEntry, VersionList as Versions } from "../lib/desktop";
 import { InstallUpdate } from "./UpdatesSetting";
 import { SettingsGroup } from "./settingsUi";
+import { Button } from "../ui";
 
 /** Going back past a library format change (#320): only after reading what
  * it may break and typing the version number. */
@@ -67,17 +68,17 @@ function ForceInstall({
         </div>
       )}
       <div className="settings-update-actions">
-        <button
-          type="button"
+        <Button
+          variant="danger"
           className="settings-voice-button phone-danger"
           disabled={typed !== entry.version}
           onClick={() => void force()}
         >
           Force install {entry.version}
-        </button>
-        <button type="button" className="settings-voice-button" onClick={onCancel}>
+        </Button>
+        <Button className="settings-voice-button" onClick={onCancel}>
           Cancel
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -121,9 +122,9 @@ function VersionRow({
         <ForceInstall bridge={bridge} entry={entry} currentVersion={currentVersion} onCancel={() => setForcing(false)} />
       ) : (
         <div className="settings-update-actions">
-          <button type="button" className="settings-voice-button" disabled>
+          <Button className="settings-voice-button" disabled>
             Install
-          </button>
+          </Button>
           <button type="button" className="dl-link" onClick={() => setForcing(true)}>
             Force install…
           </button>
@@ -160,9 +161,9 @@ export function VersionList({ bridge, install, currentVersion }: { bridge: Updat
         <p className="settings-desc">
           Install any version from 1.0 on, an older one too. Your library is backed up before each install.
         </p>
-        <button type="button" className="settings-voice-button" disabled={loading} onClick={() => void load()}>
+        <Button className="settings-voice-button" disabled={loading} onClick={() => void load()}>
           {loading ? "Asking GitHub…" : list ? "Refresh the list" : "Show all versions"}
-        </button>
+        </Button>
         {error && (
           <div className="settings-error" role="alert">
             {error}

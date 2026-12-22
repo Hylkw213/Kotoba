@@ -3,6 +3,7 @@ import * as api from "../api/client";
 import type { DesignTake } from "../api/types";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { IconPlay, IconStop } from "./modalIcons";
+import { Button } from "../ui";
 
 /** Enough to choose from; the engine keeps the last 12. */
 const MAX_TAKES = 8;
@@ -99,14 +100,13 @@ export function DesignForm({
             <option key={l.code} value={l.code}>{l.label}</option>
           ))}
         </select>
-        <button
-          type="button"
+        <Button
           className="voice-picker-manage"
           disabled={!ready || busy !== null}
           onClick={() => void makeTake()}
         >
           {takes.length === 0 ? "Try it" : "Try again"}
-        </button>
+        </Button>
       </div>
       <p className="blend-form-hint" role="status">
         {busy === "take"
@@ -153,12 +153,12 @@ export function DesignForm({
         />
       )}
       <div className="voice-picker-confirm-actions">
-        <button type="button" className="voice-picker-manage" onClick={onCancel}>
+        <Button className="voice-picker-manage" onClick={onCancel}>
           Cancel
-        </button>
-        <button type="submit" className="settings-save" disabled={!chosen || !name.trim() || busy !== null}>
+        </Button>
+        <Button variant="primary" type="submit" className="settings-save" disabled={!chosen || !name.trim() || busy !== null}>
           {busy === "save" ? "Saving\u2026" : "Save and use"}
-        </button>
+        </Button>
       </div>
     </form>
   );

@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import * as api from "../api/client";
 import { useReaderStore } from "../store/reader";
-import { useEscapeToClose } from "../lib/useEscapeToClose";
-import { useModalFocus } from "../lib/useModalFocus";
 import { getDesktopBridge } from "../lib/desktop";
 import { saveLibraryFolder } from "../lib/libraryFolder";
 import { type SettingsSaver, useSettingsSaver } from "../lib/useSettingsSaver";
@@ -29,7 +27,7 @@ import { TextToSkipSetting } from "./TextToSkipSetting";
 import { VoicesSetting } from "./VoicesSetting";
 import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
 import "../settings.css";
-import { IconClose } from "./modalIcons";
+import { Button, CloseButton, Modal } from "../ui";
 
 export type CategoryId =
   | "voices"
@@ -153,14 +151,13 @@ function LibrarySetting({ saver }: { saver: SettingsSaver }) {
   // Inside each folder block: a direct child of the group gets a divider.
   const rescanRow = settings?.library_folder_path ? (
     <div className="settings-library-rescan">
-      <button
-        type="button"
+      <Button
         className="settings-voice-button settings-library-rescan-button"
         disabled={rescanning || librarySaving}
         onClick={() => void handleRescan()}
       >
         {rescanning ? "Rescanning…" : "Rescan now"}
-      </button>
+      </Button>
       <span className="settings-library-caption" role="status">
         {rescanMessage ?? "Looks for books added since Kotoba started."}
       </span>
@@ -178,23 +175,21 @@ function LibrarySetting({ saver }: { saver: SettingsSaver }) {
                 {libraryPathDraft || "Not set"}
               </span>
               {libraryPathDraft && (
-                <button
-                  type="button"
+                <Button
                   className="settings-library-clear-button"
                   disabled={librarySaving}
                   onClick={handleClearLibraryFolder}
                 >
                   Clear
-                </button>
+                </Button>
               )}
-              <button
-                type="button"
+              <Button
                 className="settings-library-choose-button"
                 disabled={librarySaving}
                 onClick={() => void handlePickLibraryFolder()}
               >
                 Choose folder…
-              </button>
+              </Button>
             </div>
             <p className="settings-library-caption">
               Books in this folder ({formats}) are added to your library by themselves. It has to be inside your home
@@ -283,8 +278,6 @@ export function SettingsDialog({
     setCategoryState(id);
   }
 
-  useEscapeToClose(onClose);
-  const dialogRef = useModalFocus<HTMLDivElement>('[role="tab"][aria-selected="true"]');
 
   // Fetch once on open if the store hasn't loaded settings yet.
   useEffect(() => {
@@ -363,71 +356,64 @@ export function SettingsDialog({
 
   return (
     <>
-      <div className="modal-overlay" onClick={onClose}>
-        <div
-          ref={dialogRef}
-          className="modal settings-dialog"
-          role="dialog"
-          aria-modal="true"
-          tabIndex={-1}
-          aria-label="Settings"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="settings-sidebar">
-            <h2 className="settings-title">Settings</h2>
-            <div
-              className="settings-nav"
-              role="tablist"
-              aria-orientation="vertical"
-              aria-label="Settings categories"
-              onKeyDown={onNavKeyDown}
-            >
-              {sections.map((section) => (
-                <div key={section.title} className="settings-nav-section" role="presentation">
-                  <span className="settings-nav-heading" aria-hidden="true">
-                    {section.title}
-                  </span>
-                  {section.categories.map(({ id, label, Icon }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      role="tab"
-                      id={`settings-tab-${id}`}
-                      aria-selected={active.id === id}
-                      tabIndex={active.id === id ? 0 : -1}
-                      aria-controls="settings-panel"
-                      className={`settings-nav-item${active.id === id ? " active" : ""}`}
-                      onClick={() => setCategory(id)}
-                    >
-                      <Icon className="settings-nav-icon" />
-                      <span>{label}</span>
-                    </button>
-                  ))}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="settings-main">
-            <div className="settings-main-header">
-              <h3 className="settings-pane-title">{active.label}</h3>
-              <button type="button" className="modal-close" aria-label="Close" onClick={onClose}>
-                <IconClose />
-              </button>
-            </div>
-            {/* Keyed, so every category opens scrolled to the top. */}
-            <div
-              key={active.id}
-              className="settings-pane"
-              role="tabpanel"
-              id="settings-panel"
-              aria-labelledby={`settings-tab-${active.id}`}
-            >
-              {pane()}
-            </div>
+      <Modal
+        label="Settings"
+        className="settings-dialog"
+        onClose={onClose}
+        initialFocus='[role="tab"][aria-selected="true"]'
+      >
+        <div className="settings-sidebar">
+          <h2 className="settings-title">Settings</h2>
+          <div
+            className="settings-nav"
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label="Settings categories"
+            onKeyDown={onNavKeyDown}
+          >
+            {sections.map((section) => (
+              <div key={section.title} className="settings-nav-section" role="presentation">
+                <span className="settings-nav-heading" aria-hidden="true">
+                  {section.title}
+                </span>
+                {section.categories.map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    id={`settings-tab-${id}`}
+                    aria-selected={active.id === id}
+                    tabIndex={active.id === id ? 0 : -1}
+                    aria-controls="settings-panel"
+                    className={`settings-nav-item${active.id === id ? " active" : ""}`}
+                    onClick={() => setCategory(id)}
+                  >
+                    <Icon className="settings-nav-icon" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
           </div>
         </div>
-      </div>
+
+        <div className="settings-main">
+          <div className="settings-main-header">
+            <h3 className="settings-pane-title">{active.label}</h3>
+            <CloseButton onClick={onClose} />
+          </div>
+          {/* Keyed, so every category opens scrolled to the top. */}
+          <div
+            key={active.id}
+            className="settings-pane"
+            role="tabpanel"
+            id="settings-panel"
+            aria-labelledby={`settings-tab-${active.id}`}
+          >
+            {pane()}
+          </div>
+        </div>
+      </Modal>
 
       {pickerOpen && saver && (
         <EngineVoicePicker

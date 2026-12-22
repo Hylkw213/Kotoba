@@ -4,6 +4,7 @@ import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import type { StorageAudio } from "../api/types";
 import { useReaderStore } from "../store/reader";
 import { formatBytes } from "../lib/format";
+import { Button } from "../ui";
 
 /** While a book is being prepared storage changes with no event, so it is
  * re-read on a slow safety net (`storage.changed` covers deletions at once). */
@@ -133,22 +134,21 @@ export function StorageAudioList() {
                 {confirmId === d.doc_id ? (
                   <span className="storage-audio-confirm" role="group" aria-label={`Delete audio for ${d.title}`}>
                     <span className="storage-audio-question">Delete audio? You can prepare it again later.</span>
-                    <button type="button" className="storage-audio-btn storage-audio-danger" onClick={() => void deleteAudio(d.doc_id)}>
+                    <Button variant="danger" className="storage-audio-btn storage-audio-danger" onClick={() => void deleteAudio(d.doc_id)}>
                       Delete
-                    </button>
-                    <button type="button" className="storage-audio-btn" onClick={() => setConfirmId(null)}>
+                    </Button>
+                    <Button className="storage-audio-btn" onClick={() => setConfirmId(null)}>
                       Cancel
-                    </button>
+                    </Button>
                   </span>
                 ) : (
-                  <button
-                    type="button"
+                  <Button
                     className="storage-audio-btn"
                     aria-label={`Delete audio for ${d.title}`}
                     onClick={() => setConfirmId(d.doc_id)}
                   >
                     Delete audio
-                  </button>
+                  </Button>
                 )}
               </li>
             );

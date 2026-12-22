@@ -4,6 +4,7 @@ import { useModelsStore } from "../store/models";
 import { useReaderStore } from "../store/reader";
 import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
 import { VoiceModelsSetting } from "./VoiceModelsSetting";
+import { Button } from "../ui";
 
 /** Settings > Voices: what new books are read with, and the voices and
  * voice models on this computer. The voice picker is a
@@ -41,9 +42,9 @@ export function VoicesSetting({
           description="New books start with this voice. Change a book's own voice from the player bar."
           error={errorFor("default_voice_id")}
         >
-          <button type="button" className="settings-voice-button" onClick={onChooseVoice}>
+          <Button className="settings-voice-button" onClick={onChooseVoice}>
             {engine?.display_name ?? engineId} · {voice?.name ?? voiceId}
-          </button>
+          </Button>
         </SettingItem>
         <SettingItem
           label="Keep earlier parts when changing voice"
