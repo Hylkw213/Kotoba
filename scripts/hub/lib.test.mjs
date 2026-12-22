@@ -73,8 +73,9 @@ test("worktreeForPath picks the deepest match", () => {
 
 import { normalizeBrief, testState } from "./lib.mjs";
 
-test("normalizeBrief needs a title, summary and a step", () => {
-  assert.throws(() => normalizeBrief({ title: "x" }), /--summary, --test/);
+test("normalizeBrief needs a title and a summary", () => {
+  assert.throws(() => normalizeBrief({ title: "x" }), /--summary$/);
+  assert.deepEqual(normalizeBrief({ title: "T", summary: "S" }).test, []);
   assert.deepEqual(normalizeBrief({ title: " T ", summary: "S", test: ["a", "", "b"], issue: "12" }),
     { title: "T", summary: "S", test: ["a", "b"], issue: 12 });
   assert.deepEqual(normalizeBrief({ title: "T", summary: "S", test: "one" }).test, ["one"]);

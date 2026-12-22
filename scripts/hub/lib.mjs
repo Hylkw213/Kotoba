@@ -126,8 +126,8 @@ export function worktreeForPath(p, wtPaths) {
   return best;
 }
 
-/** Checks and tidies a brief an agent sends (`hub up`): a title, a summary
- * of what changed, and the steps to try. Throws with a message for the
+/** Checks and tidies a brief an agent sends (`hub up`): a title and a
+ * summary of what changed (steps to try are optional and not shown). Throws with a message for the
  * agent when something is missing. */
 export function normalizeBrief(input) {
   const str = (v, max) => String(v ?? "").trim().slice(0, max);
@@ -137,7 +137,7 @@ export function normalizeBrief(input) {
     .map((t) => str(t, 400))
     .filter(Boolean)
     .slice(0, 20);
-  const missing = [!title && "--title", !summary && "--summary", !test.length && "--test"].filter(Boolean);
+  const missing = [!title && "--title", !summary && "--summary"].filter(Boolean);
   if (missing.length) throw new Error(`a brief needs ${missing.join(", ")}`);
   const issue = Number.isInteger(Number(input?.issue)) && Number(input.issue) > 0 ? Number(input.issue) : null;
   return { title, summary, test, issue };
