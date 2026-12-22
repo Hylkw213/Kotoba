@@ -60,7 +60,8 @@ ahead=$(git rev-list --count origin/main..dev)
 echo "promoting $ahead commits; running every check first"
 scripts/dev-check.sh --all
 
-# Only this script pushes `dev` (GitHub deletes it after each merge).
+# Only this script pushes `dev`. The `dev` ruleset lets only repo admins push,
+# force-push or delete it, so GitHub keeps it after the PR merges.
 git push -q --force origin dev:dev
 git rev-parse dev >"$state"
 
