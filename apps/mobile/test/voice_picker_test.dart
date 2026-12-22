@@ -49,6 +49,9 @@ class _Computer extends FakeApi {
   int? refuse;
   bool down = false;
 
+  /// The book's language as the computer gives it.
+  String? language = 'en';
+
   DocSummary get doc => DocSummary(
     id: 'd1',
     title: 'Book',
@@ -56,7 +59,7 @@ class _Computer extends FakeApi {
     format: 'epub',
     status: 'ready',
     hasCover: false,
-    language: 'en',
+    language: language,
     engineId: 'kokoro',
     voiceId: voice,
   );
@@ -169,6 +172,8 @@ class _Computer extends FakeApi {
         EngineVoice(id: 'af_bella', name: 'Bella'),
         EngineVoice(id: 'bf_emma', name: 'Emma', language: 'en-GB'),
         EngineVoice(id: 'ef_dora', name: 'Dora', language: 'es'),
+        // The user's own mix: the engine lists it after its own voices.
+        EngineVoice(id: 'af_blend_1', name: 'Heart+', made: 'blend'),
       ],
     ),
   ];
@@ -440,7 +445,15 @@ void main() {
     expect(again.canSample('kokoro/af_bella'), isTrue);
     expect(
       [for (final v in again.voicesFor('en')) again.nameOf(v.key)],
-      ['Heart', 'Bella', 'Emma'],
+      ['Heart', 'Bella', 'Emma', 'Heart+'],
+    );
+    // Still known as the user's own (#331).
+    expect(
+      [
+        for (final v in again.voicesFor('en'))
+          if (v.voice.isOwn) v.voice.id,
+      ],
+      ['af_blend_1'],
     );
     // Not seen yet: made from the id.
     expect(again.nameOf('kokoro/am_adam'), 'Adam');
@@ -625,6 +638,42 @@ void main() {
       find.byKey(const Key('voice-saved-kokoro/af_heart')),
       findsOneWidget,
     );
+    await t.runAsync(r.host.close);
+  });
+
+  testWidgets('a book the player knows no language of: the computer says it, '
+      'and the user\'s own voices come first (#331)', (t) async {
+    final r = await t.runAsync(_rig) as _Rig;
+    r.connect();
+    await t.runAsync(r.choices.refresh);
+    r.pc.language = null;
+    await _open(t, r);
+    expect(r.c.knownDoc?.language, isNull);
+    r.pc.language = 'en';
+    await _sheet(t);
+    await _computerVoices(t);
+    // Only the English voices, the Spanish one left out.
+    expect(find.byKey(const Key('voice-kokoro/ef_dora')), findsNothing);
+    double y(String k) => t.getTopLeft(find.byKey(Key(k))).dy;
+    expect(y('voice-kokoro/af_blend_1'), lessThan(y('voice-kokoro/af_bella')));
+    expect(find.textContaining('Your voice'), findsOneWidget);
+    await t.runAsync(r.host.close);
+  });
+
+  testWidgets('voices of several languages say which they speak (#331)', (
+    t,
+  ) async {
+    final r = await t.runAsync(_rig) as _Rig;
+    r.connect();
+    await t.runAsync(r.choices.refresh);
+    r.pc.language = null;
+    await _open(t, r);
+    r.disconnect(); // the computer can't be asked
+    await _sheet(t);
+    await _computerVoices(t);
+    expect(find.byKey(const Key('voice-kokoro/ef_dora')), findsOneWidget);
+    expect(find.text('Spanish'), findsOneWidget);
+    expect(find.text('English · Your voice'), findsOneWidget);
     await t.runAsync(r.host.close);
   });
 
