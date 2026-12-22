@@ -145,6 +145,22 @@ test("devices: setAddress records last ip/port, no-op when unchanged", () => {
   assert.equal(createDevices({ phoneDir: dir }).list()[0].last_ip, "192.168.1.9");
 });
 
+test("inbox: withdraw takes an export from every device, exportIds lists the waiting ones", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-inbox-"));
+  const inbox = createInbox({ phoneDir: dir });
+  const item = (exportId) => ({ exportId, docId: "d1", title: "T", format: "m4b", sizeBytes: 1 });
+  inbox.add("a", item("e1"));
+  inbox.add("a", item("e2"));
+  inbox.add("b", item("e1"));
+  assert.deepEqual(inbox.exportIds().sort(), ["e1", "e2"]);
+  assert.deepEqual(inbox.withdraw("e1").sort(), ["a", "b"]);
+  assert.deepEqual(inbox.withdraw("e1"), []);
+  assert.deepEqual(inbox.list("a").map((i) => i.export_id), ["e2"]);
+  assert.equal(inbox.pending("b"), 0);
+  // persisted: a fresh inbox reads the same
+  assert.deepEqual(createInbox({ phoneDir: dir }).exportIds(), ["e2"]);
+});
+
 test("inbox: persisted 0600, dedupes, ack removes, clear drops, wait wakes", async () => {
   const dir = path.join(tmp(), "phone");
   const inbox = createInbox({ phoneDir: dir });
