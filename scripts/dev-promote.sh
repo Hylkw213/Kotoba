@@ -7,6 +7,7 @@
 #                                   dev -> main PR and turn on auto-merge
 #   scripts/dev-promote.sh --sync   after that PR merged: put dev's commits
 #                                   that came after it on top of the new main
+#                                   and push dev again
 #
 # main takes only rebase/squash merges with a linear history, so GitHub
 # rewrites dev's commits when the PR merges; --sync is what puts `dev`
@@ -47,6 +48,7 @@ if [ "${1:-}" = --sync ]; then
     else
         git rebase -q origin/main dev
     fi
+    git push -q --force-with-lease origin dev:dev
     echo "dev is on main${pr:+ (after #$pr)}: $(git rev-list --count origin/main..dev) commits ahead"
     exit 0
 fi
@@ -60,14 +62,15 @@ ahead=$(git rev-list --count origin/main..dev)
 echo "promoting $ahead commits; running every check first"
 scripts/dev-check.sh --all
 
-# Only this script pushes `dev`. The `dev` ruleset lets only repo admins push,
+# Only this script and dev-land.sh push `dev`. The `dev` ruleset lets only
+# repo admins push,
 # force-push or delete it, so GitHub keeps it after the PR merges.
-git push -q --force origin dev:dev
+git push -q --force-with-lease origin dev:dev
 git rev-parse dev >"$state"
 
 issues=$(git log --format=%B origin/main..dev | grep -oE '\(#[0-9]+\)' | tr -d '()' | sort -u -t'#' -k2n)
 body=$(
-    echo "Promotes the local \`dev\` integration branch: $ahead changes, each checked locally (\`scripts/dev-check.sh\`) when it landed, and all together before this push (\`--all\`)."
+    echo "Promotes the \`dev\` integration branch: $ahead changes, each checked locally (\`scripts/dev-check.sh\`) when it landed, and all together before this push (\`--all\`)."
     echo
     git log --reverse --format='- %s' origin/main..dev
     if [ -n "$issues" ]; then
