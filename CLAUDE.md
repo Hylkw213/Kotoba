@@ -126,9 +126,9 @@ See ADR 25 and ADR 28, `docs/native-desktop-plan.md`, and
   line saying what this version is; the summary says what changed and
   why, for someone who hasn't read the code; each `--test` is one thing
   to try and what should happen. Each worktree's app starts with one test
-book in its library, *The Strange Case of Dr. Jekyll and Mr. Hyde*
-(`samples/book.pdf`): write the steps against it. Rerun it (or `hub note`, which starts
-  nothing) when the change changes. Their verdict comes back through
+  book in its library, *The Strange Case of Dr. Jekyll and Mr. Hyde*
+  (`samples/book.pdf`): write the steps against it. Rerun `hub up` (or
+  `hub note`, which starts nothing) when the change changes. Their verdict comes back through
   `scripts/hub/hub feedback` (`--wait` blocks until there is one; exit 0
   looks good, 3 needs work, with their note). If your branch predates the
   hub, run the main checkout's `scripts/hub/hub` from your worktree. Not
