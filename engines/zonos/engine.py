@@ -11,10 +11,17 @@ the October benchmark: 6x real time on an RX 7900 XT, 2x on 4 CPU cores
   (weights and code alike), so a changed repository can't change what
   runs here; the code at that commit was read before pinning (it imports
   only torch, transformers, safetensors and Zyphra's `zyphra-textnorm`).
-- **Voices**: the model's 27 preset voices. Any of them can read any
-  language; a language without a preset of its own (Dutch, Swedish, ...)
-  gets the neutral American and British presets, listed under that
-  language (`BORROWED`). Voice ids are `<language>_<preset>`.
+- **Voices**: the model's preset voices for the languages they were
+  recorded in. The model has no language token: it reads in the language of
+  the voice it is given, so an English preset reads Ukrainian or Danish as
+  an English speaker would, often past understanding. Languages without a
+  preset of their own (Dutch, Swedish, Ukrainian, ...) get `NATIVE` voices
+  instead: takes the model made with no voice at all, in that language,
+  kept as codec codes in `voices.npz` and given to the model as the voice
+  (`scripts/make-zonos-voices.py` picks them). Voice ids are
+  `<language>_<name>`. Those languages once read with the English presets:
+  their old ids (`uk_Savannah`) still work, as the native voice of the same
+  gender (`LEGACY`).
 - **Voices of the user's own** (`common/own_voices.py`): cloned from a
   recording, through the model's speaker encoder, or one of the voices here
   read slower or faster. The model takes a speaking rate in UTF-8 bytes per
@@ -31,6 +38,7 @@ from __future__ import annotations
 import gc
 import logging
 import os
+from pathlib import Path
 
 import numpy as np
 
@@ -101,41 +109,65 @@ PRESETS: dict[str, list[tuple[str, str, str | None]]] = {
     "ko": [("Seoyeon", "female", None), ("Minjun", "male", None)],
     "pt-BR": [("Leonor", "female", None), ("Thiago", "male", None)],
 }
-# Languages without a preset of their own read with these.
-BORROWED = [("Savannah", "female", None), ("Wyatt", "male", None), ("Imogen", "female", None), ("Rupert", "male", None)]
+# Voices for the languages without a preset, made by the model itself in that
+# language (see the module docstring). Their codes are `voices.npz`, under
+# `<language>_<name>`.
+NATIVE: dict[str, list[tuple[str, str, str | None]]] = {
+    "cs": [("Tereza", "female", None), ("Jakub", "male", None)],
+    "da": [("Freja", "female", None), ("Mads", "male", None)],
+    "fi": [("Aino", "female", None), ("Eero", "male", None)],
+    "nl": [("Femke", "female", None), ("Joris", "male", None)],
+    "no": [("Ingrid", "female", None), ("Lars", "male", None)],
+    "pl": [("Zofia", "female", None), ("Piotr", "male", None)],
+    "ro": [("Ioana", "female", None), ("Andrei", "male", None)],
+    "ru": [("Natalia", "female", None), ("Dmitri", "male", None)],
+    "sv": [("Astrid", "female", None), ("Erik", "male", None)],
+    "tr": [("Elif", "female", None), ("Emre", "male", None)],
+    "uk": [("Oksana", "female", None), ("Taras", "male", None)],
+}
+NATIVE_CODES = Path(__file__).parent / "voices.npz"
+# The English presets these languages were read with before: the old voice
+# ids now mean the native voice of the same gender.
+LEGACY = {"Savannah": "female", "Imogen": "female", "Wyatt": "male", "Rupert": "male"}
 DEFAULT_VOICE = "en-US_Savannah"
 
 
+def _voices_of(code: str) -> list[tuple[str, str, str | None]]:
+    return PRESETS.get(code) or NATIVE[code]
+
+
 def catalog() -> list[Voice]:
-    out: list[Voice] = []
-    for code in LANGUAGES:
-        presets = PRESETS.get(code)
-        borrowed = presets is None
-        for name, gender, style in presets or BORROWED:
-            desc = style
-            if borrowed:
-                desc = "Reads this language with an English voice"
-            out.append(
-                Voice(
-                    id=f"{code}_{name}",
-                    name=name,
-                    gender=gender,
-                    description=desc,
-                    language=code,
-                    language_label=label(code),
-                )
-            )
-    return out
+    return [
+        Voice(
+            id=f"{code}_{name}",
+            name=name,
+            gender=gender,
+            description=style,
+            language=code,
+            language_label=label(code),
+        )
+        for code in LANGUAGES
+        for name, gender, style in _voices_of(code)
+    ]
 
 
 def split_voice_id(voice_id: str) -> tuple[str, str]:
+    """(language, name) of a voice of the catalog, an old id resolved to its native voice."""
     code, _, name = voice_id.partition("_")
     if code not in LANGUAGES or not name:
         raise UnknownVoiceError(voice_id)
-    known = {n for n, _, _ in PRESETS.get(code) or BORROWED}
-    if name not in known:
+    voices = _voices_of(code)
+    if code in NATIVE and name in LEGACY:
+        name = next((n for n, g, _ in voices if g == LEGACY[name]), voices[0][0])
+    if name not in {n for n, _, _ in voices}:
         raise UnknownVoiceError(voice_id)
     return code, name
+
+
+def native_codes() -> dict[str, np.ndarray]:
+    """Codec codes ([frames, 10]) of every `NATIVE` voice, by voice id."""
+    with np.load(NATIVE_CODES, allow_pickle=False) as data:
+        return {key: data[key].astype(np.int32) for key in data.files}
 
 
 class Backend(EngineBackend):
@@ -147,6 +179,7 @@ class Backend(EngineBackend):
         self.device = "cpu"
         self._own = OwnVoiceStore(default_dir(self.engine_id))
         self._speakers: dict[str, object] = {}  # clip name -> speaker embedding
+        self._native: dict[str, np.ndarray] | None = None
 
     def info(self) -> InfoResponse:
         return InfoResponse(
@@ -194,7 +227,11 @@ class Backend(EngineBackend):
         own = self._own.get(voice_id)
         if own is None:
             code, name = split_voice_id(voice_id)
-            return code, {"voice": name}
+            if code not in NATIVE:
+                return code, {"voice": name}
+            if self._native is None:
+                self._native = native_codes()
+            return code, {"speaker_reference_codes": self._native[f"{code}_{name}"]}
         if own.base is not None:
             code, kwargs = self._speaker(own.base)
             return code, {**kwargs, "condition_values": {"speaking_rate": PACES[own.pace]}}

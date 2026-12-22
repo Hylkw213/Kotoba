@@ -84,7 +84,7 @@ Hugging Face, at a pinned revision, only when you turn it on.
 |---|---|---|
 | [Kitten TTS](https://github.com/KittenML/KittenTTS) (`kittenml` 0.9.9, installed without its dependencies) | Apache-2.0 | The Kitten TTS inference code. Its declared dependency `phonemizer` (GPL-3.0) is not installed: espeak-ng runs as a separate program, as for Kokoro. |
 | [kitten-tts-2-mini](https://huggingface.co/KittenML/kitten-tts-2-mini) model weights and voices | Apache-2.0 | |
-| [Zonos 3 Mini](https://huggingface.co/Zyphra/ZONOS3-Mini-hf) model weights and its model code (loaded with `trust_remote_code` from the pinned revision) | Apache-2.0 | |
+| [Zonos 3 Mini](https://huggingface.co/Zyphra/ZONOS3-Mini-hf) model weights and its model code (loaded with `trust_remote_code` from the pinned revision) | Apache-2.0 | The native voices in `engines/zonos/voices.npz` are Zonos 3's own output (`scripts/make-zonos-voices.py`). |
 | [zyphra-textnorm](https://pypi.org/project/zyphra-textnorm/) 0.3.2 | MIT AND Apache-2.0 AND Unicode-3.0 | Zonos's text normalizer. |
 | [VoxCPM](https://github.com/OpenBMB/VoxCPM) (`voxcpm` 2.0.3, installed without its dependencies) | Apache-2.0 | Only with a GPU. |
 | [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) model weights | Apache-2.0 | The two narrator reference clips in `engines/voxcpm/voices/` are VoxCPM2's own output; the two British ones (`*_gb.flac`) are Kokoro's (Apache-2.0) voices Emma and George. |

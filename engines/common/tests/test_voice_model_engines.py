@@ -67,19 +67,40 @@ def test_kitten_info_is_aligned():
     assert kitten.Backend().info().timing_source == "aligned"
 
 
-def test_zonos_catalog_borrows_english_presets_for_dutch():
+def test_zonos_languages_without_a_preset_get_native_voices():
     voices = zonos.catalog()
     dutch = [v for v in voices if v.language == "nl"]
-    assert [v.name for v in dutch] == ["Savannah", "Wyatt", "Imogen", "Rupert"]
-    assert all(v.id.startswith("nl_") for v in dutch)
+    assert [(v.name, v.gender) for v in dutch] == [("Femke", "female"), ("Joris", "male")]
     spanish = [v.name for v in voices if v.language == "es"]
     assert spanish == ["Ximena", "Rodrigo"]
     for v in voices:
         code, name = zonos.split_voice_id(v.id)
         assert code == v.language and name == v.name
+    # Every language has its own voices: no English preset reads another language.
+    english = {n for code in ("en-US", "en-GB") for n, _, _ in zonos.PRESETS[code]}
+    assert not [v.id for v in voices if not v.language.startswith("en") and v.name in english]
+    assert set(zonos.LANGUAGES) == set(zonos.PRESETS) | set(zonos.NATIVE)
     with pytest.raises(UnknownVoiceError):
-        zonos.split_voice_id("es_Savannah")  # Spanish has presets of its own
+        zonos.split_voice_id("es_Savannah")  # Spanish never had English voices
     assert zonos.DEFAULT_VOICE in {v.id for v in voices}
+
+
+def test_zonos_old_english_voice_ids_mean_the_native_voice():
+    assert zonos.split_voice_id("uk_Savannah") == ("uk", "Oksana")
+    assert zonos.split_voice_id("uk_Imogen") == ("uk", "Oksana")
+    assert zonos.split_voice_id("tr_Wyatt") == ("tr", "Emre")
+    assert zonos.split_voice_id("nl_Rupert") == ("nl", "Joris")
+    assert zonos.split_voice_id("en-US_Savannah") == ("en-US", "Savannah")
+
+
+def test_zonos_native_voices_have_codes():
+    codes = zonos.native_codes()
+    want = {f"{code}_{name}" for code, voices in zonos.NATIVE.items() for name, _, _ in voices}
+    assert set(codes) == want
+    for key, c in codes.items():
+        assert c.ndim == 2 and c.shape[1] == 10, key
+        assert 75 <= len(c) <= 900, key  # 5 to 60 s at 15 frames a second
+        assert 0 <= c.min() and c.max() < 4096, key
 
 
 def test_voxcpm_catalog_and_clips():

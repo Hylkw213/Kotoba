@@ -933,66 +933,34 @@
    "language_label": "British English"
   },
   {
-   "id": "cs_Savannah",
-   "name": "Savannah",
+   "id": "cs_Tereza",
+   "name": "Tereza",
    "gender": "female",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "cs",
    "language_label": "Czech"
   },
   {
-   "id": "cs_Wyatt",
-   "name": "Wyatt",
+   "id": "cs_Jakub",
+   "name": "Jakub",
    "gender": "male",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "cs",
    "language_label": "Czech"
   },
   {
-   "id": "cs_Imogen",
-   "name": "Imogen",
+   "id": "da_Freja",
+   "name": "Freja",
    "gender": "female",
-   "description": "Reads this language with an English voice",
-   "language": "cs",
-   "language_label": "Czech"
-  },
-  {
-   "id": "cs_Rupert",
-   "name": "Rupert",
-   "gender": "male",
-   "description": "Reads this language with an English voice",
-   "language": "cs",
-   "language_label": "Czech"
-  },
-  {
-   "id": "da_Savannah",
-   "name": "Savannah",
-   "gender": "female",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "da",
    "language_label": "Danish"
   },
   {
-   "id": "da_Wyatt",
-   "name": "Wyatt",
+   "id": "da_Mads",
+   "name": "Mads",
    "gender": "male",
-   "description": "Reads this language with an English voice",
-   "language": "da",
-   "language_label": "Danish"
-  },
-  {
-   "id": "da_Imogen",
-   "name": "Imogen",
-   "gender": "female",
-   "description": "Reads this language with an English voice",
-   "language": "da",
-   "language_label": "Danish"
-  },
-  {
-   "id": "da_Rupert",
-   "name": "Rupert",
-   "gender": "male",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "da",
    "language_label": "Danish"
   },
@@ -1029,34 +997,18 @@
    "language_label": "Spanish"
   },
   {
-   "id": "fi_Savannah",
-   "name": "Savannah",
+   "id": "fi_Aino",
+   "name": "Aino",
    "gender": "female",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "fi",
    "language_label": "Finnish"
   },
   {
-   "id": "fi_Wyatt",
-   "name": "Wyatt",
+   "id": "fi_Eero",
+   "name": "Eero",
    "gender": "male",
-   "description": "Reads this language with an English voice",
-   "language": "fi",
-   "language_label": "Finnish"
-  },
-  {
-   "id": "fi_Imogen",
-   "name": "Imogen",
-   "gender": "female",
-   "description": "Reads this language with an English voice",
-   "language": "fi",
-   "language_label": "Finnish"
-  },
-  {
-   "id": "fi_Rupert",
-   "name": "Rupert",
-   "gender": "male",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "fi",
    "language_label": "Finnish"
   },
@@ -1117,98 +1069,50 @@
    "language_label": "Korean"
   },
   {
-   "id": "nl_Savannah",
-   "name": "Savannah",
+   "id": "nl_Femke",
+   "name": "Femke",
    "gender": "female",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "nl",
    "language_label": "Dutch"
   },
   {
-   "id": "nl_Wyatt",
-   "name": "Wyatt",
+   "id": "nl_Joris",
+   "name": "Joris",
    "gender": "male",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "nl",
    "language_label": "Dutch"
   },
   {
-   "id": "nl_Imogen",
-   "name": "Imogen",
+   "id": "no_Ingrid",
+   "name": "Ingrid",
    "gender": "female",
-   "description": "Reads this language with an English voice",
-   "language": "nl",
-   "language_label": "Dutch"
+   "description": null,
+   "language": "no",
+   "language_label": "Norwegian"
   },
   {
-   "id": "nl_Rupert",
-   "name": "Rupert",
+   "id": "no_Lars",
+   "name": "Lars",
    "gender": "male",
-   "description": "Reads this language with an English voice",
-   "language": "nl",
-   "language_label": "Dutch"
+   "description": null,
+   "language": "no",
+   "language_label": "Norwegian"
   },
   {
-   "id": "no_Savannah",
-   "name": "Savannah",
+   "id": "pl_Zofia",
+   "name": "Zofia",
    "gender": "female",
-   "description": "Reads this language with an English voice",
-   "language": "no",
-   "language_label": "Norwegian"
-  },
-  {
-   "id": "no_Wyatt",
-   "name": "Wyatt",
-   "gender": "male",
-   "description": "Reads this language with an English voice",
-   "language": "no",
-   "language_label": "Norwegian"
-  },
-  {
-   "id": "no_Imogen",
-   "name": "Imogen",
-   "gender": "female",
-   "description": "Reads this language with an English voice",
-   "language": "no",
-   "language_label": "Norwegian"
-  },
-  {
-   "id": "no_Rupert",
-   "name": "Rupert",
-   "gender": "male",
-   "description": "Reads this language with an English voice",
-   "language": "no",
-   "language_label": "Norwegian"
-  },
-  {
-   "id": "pl_Savannah",
-   "name": "Savannah",
-   "gender": "female",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "pl",
    "language_label": "Polish"
   },
   {
-   "id": "pl_Wyatt",
-   "name": "Wyatt",
+   "id": "pl_Piotr",
+   "name": "Piotr",
    "gender": "male",
-   "description": "Reads this language with an English voice",
-   "language": "pl",
-   "language_label": "Polish"
-  },
-  {
-   "id": "pl_Imogen",
-   "name": "Imogen",
-   "gender": "female",
-   "description": "Reads this language with an English voice",
-   "language": "pl",
-   "language_label": "Polish"
-  },
-  {
-   "id": "pl_Rupert",
-   "name": "Rupert",
-   "gender": "male",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "pl",
    "language_label": "Polish"
   },
@@ -1229,162 +1133,82 @@
    "language_label": "Brazilian Portuguese"
   },
   {
-   "id": "ro_Savannah",
-   "name": "Savannah",
+   "id": "ro_Ioana",
+   "name": "Ioana",
    "gender": "female",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "ro",
    "language_label": "Romanian"
   },
   {
-   "id": "ro_Wyatt",
-   "name": "Wyatt",
+   "id": "ro_Andrei",
+   "name": "Andrei",
    "gender": "male",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "ro",
    "language_label": "Romanian"
   },
   {
-   "id": "ro_Imogen",
-   "name": "Imogen",
+   "id": "ru_Natalia",
+   "name": "Natalia",
    "gender": "female",
-   "description": "Reads this language with an English voice",
-   "language": "ro",
-   "language_label": "Romanian"
-  },
-  {
-   "id": "ro_Rupert",
-   "name": "Rupert",
-   "gender": "male",
-   "description": "Reads this language with an English voice",
-   "language": "ro",
-   "language_label": "Romanian"
-  },
-  {
-   "id": "ru_Savannah",
-   "name": "Savannah",
-   "gender": "female",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "ru",
    "language_label": "Russian"
   },
   {
-   "id": "ru_Wyatt",
-   "name": "Wyatt",
+   "id": "ru_Dmitri",
+   "name": "Dmitri",
    "gender": "male",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "ru",
    "language_label": "Russian"
   },
   {
-   "id": "ru_Imogen",
-   "name": "Imogen",
+   "id": "sv_Astrid",
+   "name": "Astrid",
    "gender": "female",
-   "description": "Reads this language with an English voice",
-   "language": "ru",
-   "language_label": "Russian"
-  },
-  {
-   "id": "ru_Rupert",
-   "name": "Rupert",
-   "gender": "male",
-   "description": "Reads this language with an English voice",
-   "language": "ru",
-   "language_label": "Russian"
-  },
-  {
-   "id": "sv_Savannah",
-   "name": "Savannah",
-   "gender": "female",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "sv",
    "language_label": "Swedish"
   },
   {
-   "id": "sv_Wyatt",
-   "name": "Wyatt",
+   "id": "sv_Erik",
+   "name": "Erik",
    "gender": "male",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "sv",
    "language_label": "Swedish"
   },
   {
-   "id": "sv_Imogen",
-   "name": "Imogen",
+   "id": "tr_Elif",
+   "name": "Elif",
    "gender": "female",
-   "description": "Reads this language with an English voice",
-   "language": "sv",
-   "language_label": "Swedish"
+   "description": null,
+   "language": "tr",
+   "language_label": "Turkish"
   },
   {
-   "id": "sv_Rupert",
-   "name": "Rupert",
+   "id": "tr_Emre",
+   "name": "Emre",
    "gender": "male",
-   "description": "Reads this language with an English voice",
-   "language": "sv",
-   "language_label": "Swedish"
+   "description": null,
+   "language": "tr",
+   "language_label": "Turkish"
   },
   {
-   "id": "tr_Savannah",
-   "name": "Savannah",
+   "id": "uk_Oksana",
+   "name": "Oksana",
    "gender": "female",
-   "description": "Reads this language with an English voice",
-   "language": "tr",
-   "language_label": "Turkish"
-  },
-  {
-   "id": "tr_Wyatt",
-   "name": "Wyatt",
-   "gender": "male",
-   "description": "Reads this language with an English voice",
-   "language": "tr",
-   "language_label": "Turkish"
-  },
-  {
-   "id": "tr_Imogen",
-   "name": "Imogen",
-   "gender": "female",
-   "description": "Reads this language with an English voice",
-   "language": "tr",
-   "language_label": "Turkish"
-  },
-  {
-   "id": "tr_Rupert",
-   "name": "Rupert",
-   "gender": "male",
-   "description": "Reads this language with an English voice",
-   "language": "tr",
-   "language_label": "Turkish"
-  },
-  {
-   "id": "uk_Savannah",
-   "name": "Savannah",
-   "gender": "female",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "uk",
    "language_label": "Ukrainian"
   },
   {
-   "id": "uk_Wyatt",
-   "name": "Wyatt",
+   "id": "uk_Taras",
+   "name": "Taras",
    "gender": "male",
-   "description": "Reads this language with an English voice",
-   "language": "uk",
-   "language_label": "Ukrainian"
-  },
-  {
-   "id": "uk_Imogen",
-   "name": "Imogen",
-   "gender": "female",
-   "description": "Reads this language with an English voice",
-   "language": "uk",
-   "language_label": "Ukrainian"
-  },
-  {
-   "id": "uk_Rupert",
-   "name": "Rupert",
-   "gender": "male",
-   "description": "Reads this language with an English voice",
+   "description": null,
    "language": "uk",
    "language_label": "Ukrainian"
   }
