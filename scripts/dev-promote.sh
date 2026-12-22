@@ -63,8 +63,8 @@ echo "promoting $ahead commits; running every check first"
 scripts/dev-check.sh --all
 
 # Only this script and dev-land.sh push `dev`. The `dev` ruleset lets only
-# repo admins push,
-# force-push or delete it, so GitHub keeps it after the PR merges.
+# repo admins push, force-push or delete it, so GitHub keeps it after the
+# PR merges.
 git push -q --force-with-lease origin dev:dev
 git rev-parse dev >"$state"
 
