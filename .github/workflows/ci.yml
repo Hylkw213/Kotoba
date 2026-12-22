@@ -251,11 +251,18 @@ jobs:
           deny-licenses: GPL-2.0-only, SSPL-1.0, BUSL-1.1
           # GitHub gives the licenses of Dart packages in lowercase ("mit"),
           # which the action refuses as invalid. These were checked by hand
-          # (2026-12-21): MIT, BSD-3-Clause or Apache-2.0. Only their license
-          # check is skipped, not the one for vulnerabilities.
+          # on pub.dev (2026-12-22): MIT, BSD-3-Clause or Apache-2.0. Only
+          # their license check is skipped, not the one for vulnerabilities.
+          # The action fixed this upstream (commit a090c681f8, "Normalize
+          # license ID casing before validation"), but no release has it yet:
+          # once one does, bump to it and drop this whole pkg:pub list.
           allow-dependencies-licenses: >-
-            pkg:pub/clock, pkg:pub/html, pkg:pub/listen, pkg:pub/stack_trace,
-            pkg:pub/test_api, pkg:pub/vector_math, pkg:pub/xml
+            pkg:pub/android_file_picker, pkg:pub/clock, pkg:pub/file_picker,
+            pkg:pub/file_picker_darwin, pkg:pub/file_picker_linux,
+            pkg:pub/file_picker_platform_interface, pkg:pub/file_picker_web,
+            pkg:pub/html, pkg:pub/listen, pkg:pub/mobile_scanner,
+            pkg:pub/petitparser, pkg:pub/stack_trace, pkg:pub/test_api,
+            pkg:pub/vector_math, pkg:pub/windows_file_picker, pkg:pub/xml
 
   # Security lint for the workflows themselves (template injection, token
   # leaks, unpinned actions, over-broad permissions, ...).
