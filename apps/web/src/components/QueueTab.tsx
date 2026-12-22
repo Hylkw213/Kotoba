@@ -835,9 +835,7 @@ export function QueueTab({
 
   const tools = (
     <div className="dl-toolbar-actions">
-      {saver && !(pool?.reason === "cpu" && saver.settings.parallel_prepare == null) && (
-        <EnginesButton saver={saver} pool={pool} />
-      )}
+      {saver && <EnginesButton saver={saver} pool={pool} />}
       <button type="button" className="dl-ghost" onClick={chooseBooks}>
         Choose books
       </button>

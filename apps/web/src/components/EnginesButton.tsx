@@ -124,7 +124,10 @@ export function EnginesButton({ saver, pool }: { saver: SettingsSaver; pool: Eng
   };
 
   const description: Record<EnginesChoice, string> = {
-    auto: `Fills the free video memory and keeps ${gb(saver.settings.vram_reserve_mb)} for other apps.`,
+    auto:
+      pool?.reason === "cpu"
+        ? "One engine: this computer prepares books without a graphics card."
+        : `Fills the free video memory and keeps ${gb(saver.settings.vram_reserve_mb)} for other apps.`,
     one: "Slowest. Leaves the graphics card nearly free.",
     custom: "Always this many while a book is prepared.",
   };
