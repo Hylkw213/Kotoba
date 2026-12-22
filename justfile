@@ -63,6 +63,19 @@ test:
         (cd apps/web && npm run test)
     fi
 
+# The local `dev` integration branch: see CLAUDE.md "Getting changes into main".
+# Land a finished branch on dev, after the local checks for what it changed.
+land branch msg="":
+    scripts/dev-land.sh {{branch}} {{ if msg != "" { "-m " + quote(msg) } else { "" } }}
+
+# Run the CI jobs for these changed files locally (--all for every job).
+dev-check *args:
+    scripts/dev-check.sh {{args}}
+
+# Open the dev -> main PR after every check; `just promote --sync` once it merged.
+promote *args:
+    scripts/dev-promote.sh {{args}}
+
 # Chaos tests (docs/chaos-testing-plan.md, findings in
 # docs/chaos-findings-2026-12-14.md), left out of `just test`: the api
 # (engine faults, races, a dead extraction worker), textpipe fuzzing, the

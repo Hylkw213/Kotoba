@@ -31,6 +31,34 @@ redirect and the `claude-guard.sh` hook are gone; ADR 21 is superseded).
   you have it). There is no always-on server instance: users run the
   desktop app.
 
+## Getting changes into main: the local `dev` branch
+
+Changes no longer go to main one PR at a time. They land on a local
+integration branch, `dev`, checked out in its own worktree
+(`~/Work/Kotoba-dev`; `git worktree add ../Kotoba-dev dev` if missing), and
+`dev` goes to main in one PR when the maintainer asks for it.
+
+- **Start work from `dev`**: `git worktree add -b <branch> ../Kotoba-<name> dev`.
+  `dev` is local only; don't push it yourself and don't open PRs for
+  single changes.
+- **Finish**: commit on your branch, then `just land <branch> "Title (#issue)"`
+  (`scripts/dev-land.sh`). It applies your branch's change on top of `dev`
+  as one commit, runs the CI jobs for the files it touched locally
+  (`scripts/dev-check.sh`, the same areas and commands as CI) and commits
+  only if they pass; on a conflict or a failure `dev` stays as it was
+  (`git rebase dev` in your worktree, fix, land again). Lands queue on a
+  lock, so sessions can land at the same time. Never commit in the `dev`
+  worktree by hand.
+- **Name the issue** as `(#N)` in the message: issues close when `dev`
+  reaches main, not when you land. Set the issue to "In review" once landed.
+- **Try it**: the hub (`just hub`) shows the `dev` worktree like any other,
+  with everything landed so far.
+- **To main** (only when the maintainer asks): `just promote` rebases `dev`
+  on main, runs every check (`dev-check.sh --all`), pushes `dev`, opens the
+  `dev` -> main PR with `Closes #N` for each issue and turns on auto-merge
+  (rebase). After it merges, `just promote --sync` puts `dev` back on top
+  of main (GitHub rewrites the commits).
+
 ## Python
 
 - **Python 3.12 inside every container** (`engines/*`, `apps/api`). All
