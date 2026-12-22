@@ -576,10 +576,12 @@ class _PrepareSheetState extends State<PrepareSheet> {
         '$n ${n == 1 ? 'voice' : 'voices'}'
             '${language != null ? ' in ${languageName(language)}' : ''}',
       ),
-      // The book's own voice first: in a list of 29 it was out of sight.
+      // The book's own voice first, then the user's own mixes and voices
+      // (#331): in a list of 29 they were out of sight at the end.
       for (final v in [
         ...voices.where((v) => _isCurrent(modelId, v)),
-        ...voices.where((v) => !_isCurrent(modelId, v)),
+        ...voices.where((v) => !_isCurrent(modelId, v) && v.isOwn),
+        ...voices.where((v) => !_isCurrent(modelId, v) && !v.isOwn),
       ])
         _voiceTile(context, modelId, v, voices),
     ];
