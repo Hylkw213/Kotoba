@@ -77,6 +77,27 @@ describe("RecenterButton", () => {
     expect(btn()).not.toBeNull();
   });
 
+  it("points up when the current sentence is scrolled above the view, down when below", async () => {
+    const sentence = wrap.querySelector<HTMLElement>("[data-sentence-id]")!;
+    sentence.getBoundingClientRect = () => rect(-200, -180);
+    useReaderStore.setState({ followingPlayback: false });
+    await render();
+    expect(btn()?.dataset.where).toBe("above");
+    sentence.getBoundingClientRect = () => rect(700, 720);
+    await act(async () => {
+      document.dispatchEvent(new Event("scroll"));
+    });
+    expect(btn()?.dataset.where).toBe("below");
+  });
+
+  it("points toward the playing chapter while browsing another one", async () => {
+    await render("c2");
+    expect(btn()?.dataset.where).toBe("above");
+    useAudioStore.setState({ currentSentenceId: "s2" });
+    await render("c1");
+    expect(btn()?.dataset.where).toBe("below");
+  });
+
   it("is hidden when nothing is playing", async () => {
     useAudioStore.setState({ currentSentenceId: null });
     useReaderStore.setState({ followingPlayback: false });

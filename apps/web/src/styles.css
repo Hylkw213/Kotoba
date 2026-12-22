@@ -847,52 +847,104 @@ body.is-resizing * {
 }
 
 /* "Back to current": floating pill over the reading column. The reader
- * already stops above the docked player (.has-library-player), so 16px
- * from its bottom is 16px above the player. */
+ * already stops above the docked player (.has-library-player), so 20px
+ * from its bottom is 20px above the player.
+ *
+ * It sits on top of body text, so it's filled like the play button (white
+ * on the dark theme, near-black on the light one) rather than --bg-raised,
+ * which is too close to the page to read as a control. The icon points to
+ * where the reading is (RecenterButton `data-where`).
+ *
+ * Motion: rises 10px and settles from 96% with an exponential ease-out;
+ * leaves faster than it came (EXIT_MS in RecenterButton is the exit time). */
 .recenter-btn {
+  --recenter-enter: 260ms cubic-bezier(0.16, 1, 0.3, 1);
+  --recenter-exit: 160ms cubic-bezier(0.4, 0, 1, 1);
   position: absolute;
   left: 50%;
-  bottom: 16px;
+  bottom: 20px;
   z-index: 5;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 14px;
-  border: 1px solid var(--border);
+  gap: 7px;
+  height: 34px;
+  padding: 0 15px 0 12px;
+  border: 0;
   border-radius: 999px;
-  background: var(--bg-raised);
-  color: var(--text);
+  background: var(--play-bg);
+  color: var(--play-fg);
   font: inherit;
   font-size: 13px;
   font-weight: 600;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18), 0 1px 3px rgba(0, 0, 0, 0.12);
   opacity: 0;
-  transform: translate(-50%, 8px);
-  transition: opacity 180ms ease-out, transform 180ms ease-out;
+  transform: translate(-50%, 10px) scale(0.96);
+  transition:
+    opacity var(--recenter-exit),
+    transform var(--recenter-exit),
+    background-color 120ms ease-out;
 }
 
 @media (prefers-color-scheme: dark) {
   .recenter-btn {
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.35);
   }
 }
 
 .recenter-btn.is-visible {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translate(-50%, 0) scale(1);
+  transition:
+    opacity var(--recenter-enter),
+    transform var(--recenter-enter),
+    background-color 120ms ease-out;
+}
+
+.recenter-btn:hover {
+  background: color-mix(in srgb, var(--play-bg) 88%, var(--play-fg));
+}
+
+.recenter-btn.is-visible:active {
+  transform: translate(-50%, 0) scale(0.97);
+  transition-duration: 80ms;
 }
 
 .recenter-btn:focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline-offset: 3px;
+}
+
+.recenter-icon {
+  flex: none;
+}
+
+/* A small nudge on hover toward where the reading is. */
+.recenter-btn .recenter-icon {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.recenter-btn[data-where="above"]:hover .recenter-icon {
+  transform: translateY(-1.5px);
+}
+
+.recenter-btn[data-where="below"]:hover .recenter-icon {
+  transform: translateY(1.5px);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .recenter-btn {
-    transition: none;
+  .recenter-btn,
+  .recenter-btn.is-visible,
+  .recenter-btn.is-visible:active {
     transform: translate(-50%, 0);
+    transition: opacity 120ms linear;
+  }
+
+  .recenter-btn .recenter-icon {
+    transition: none;
+    transform: none !important;
   }
 }
 
