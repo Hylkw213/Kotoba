@@ -967,6 +967,31 @@
         "title": "CommandIn",
         "type": "object"
       },
+      "DiskFull": {
+        "description": "The disk holding the data folder is full (#243): preparing waits\nuntil there is room, and goes on by itself. See `services/disk_space.py`.",
+        "properties": {
+          "free_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Bytes"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "DiskFull",
+        "type": "object"
+      },
       "Document": {
         "properties": {
           "audio_mode": {
@@ -2149,6 +2174,16 @@
               }
             ],
             "title": "Active Doc Id"
+          },
+          "disk_full": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiskFull"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "downloads_paused": {
             "default": false,

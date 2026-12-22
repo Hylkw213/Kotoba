@@ -188,6 +188,17 @@ class EngineConfig(BaseModel):
     # cpu_count / cpu_per_engine of it (engine_scaler.py). None: no CPU
     # limit (Kokoro: its CPU phase is small, VRAM decides).
     cpu_per_engine: float | None = None
+    # RAM (MB) one engine process holds once loaded, per device ("gpu"/
+    # "cpu"): the automatic pool's first guess of what one more engine
+    # costs in RAM, until a loaded engine reports its own `ram_private_mb`
+    # (engine_scaler.py, #247). Unset: DEFAULT_RAM_MB.
+    ram_mb: dict[str, int] = Field(default_factory=dict)
+
+
+# What one engine process holds in RAM when engines.yaml doesn't say
+# (`EngineConfig.ram_mb`). Kokoro on ROCm measured 1.5 GB private (2.45 GB
+# RSS) for 1 GB of VRAM (#247): the torch + GPU runtime, whatever the model.
+DEFAULT_RAM_MB = 1600
 
 
 # Why a catalog entry can't run on this installation (`unavailable_reason`).

@@ -76,7 +76,7 @@ import aiosqlite
 
 from app.config import get_docs_dir, get_opus_bitrate
 from app.db import Database, Reads, Transaction
-from app.services import chunk_store, ogg_opus, shutdown, voice_levels
+from app.services import chunk_store, disk_space, ogg_opus, shutdown, voice_levels
 from app.engine_schemas import SynthesizeMeta, SynthesizeResponse
 
 _log = logging.getLogger(__name__)
@@ -111,10 +111,10 @@ class AudioDecodeError(RuntimeError):
 
 class AudioWriteError(OSError):
     """Saving a part's audio failed: the disk is full, or the data folder
-    isn't writable. Not the part's fault, and every other part would fail
-    the same way, so the scheduler keeps it pending and backs off (see
-    `JobRunner.record_transient_failure`). `str()` is the message the user
-    sees."""
+    isn't writable. Not the part's fault, nor the engine's, and every other
+    part would fail the same way, so the scheduler keeps it pending and waits
+    a while (see `JobRunner.record_transient_failure`); a full disk is told
+    to the user through `disk_space`."""
 
     def __init__(self, exc: OSError) -> None:
         if exc.errno in (errno.ENOSPC, errno.EDQUOT):
@@ -348,7 +348,12 @@ async def pad_opus_to_file(opus_bytes: bytes, out_path: Path, pad_ms: int, conta
     finally:
         await shutdown.kill_and_reap(proc)
     if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')}")
+        text = stderr.decode(errors="replace")
+        # ffmpeg couldn't write `out_path`: the disk is full (#243). An
+        # `OSError`, like any other failed write, so the api says so (507).
+        if (full := disk_space.disk_full_error(text)) is not None:
+            raise full
+        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {text}")
 
 
 # Silence packets for `ogg_opus.pad`, per bitrate: encoded once per process

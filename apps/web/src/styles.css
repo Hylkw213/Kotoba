@@ -2201,6 +2201,14 @@ body.is-resizing * {
   background: var(--border);
 }
 
+/* The disk is full (#243), with nothing queued: the player's book waits. */
+.dl-disk-full {
+  margin: 0;
+  font-size: 13px;
+  color: var(--danger);
+  text-wrap: pretty;
+}
+
 .dl-none {
   margin: 0;
   padding: 14px 0;
