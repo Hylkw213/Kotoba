@@ -12,9 +12,11 @@ routing (`#/doc/<id>`) works on a hard reload too.
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 import math
 import os
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -209,6 +211,10 @@ async def lifespan(app: FastAPI):
     # the same way.
     disk_space.reset()
     disk_space.add_listener(lambda: generation.refresh_and_publish(app))
+    # A data folder Kotoba can't write to (#244) used to go unnoticed at
+    # start: say so now, once, rather than with every failed write later.
+    if (problem := await disk_space.check_writable(app.state.db)) is not None:
+        _log.error("at start: %s", problem)
 
     app.state.scheduler = Scheduler(app.state.db, app.state.bus, app.state.engines)
     await app.state.scheduler.start()
@@ -422,16 +428,32 @@ async def request_validation_error(_request: Request, exc: RequestValidationErro
     return JSONResponse(status_code=422, content={"detail": _json_safe(jsonable_encoder(exc.errors()))})
 
 
+def _storage_problem(exc: BaseException) -> disk_space.Kind | None:
+    """What an HTTP request's error says about where Kotoba writes: the disk
+    is full (#243), or the data folder or database is read-only (#244). Not
+    a bare EACCES: reading a file Kotoba isn't allowed to is no such thing."""
+    if disk_space.is_disk_full(exc):
+        return "full"
+    if isinstance(exc, sqlite3.OperationalError) and disk_space.is_not_writable(exc):
+        return "not_writable"
+    if isinstance(exc, OSError) and exc.errno == errno.EROFS:
+        return "not_writable"
+    return None
+
+
 @app.exception_handler(OSError)
-async def disk_full_error(_request: Request, exc: OSError) -> JSONResponse:
-    """A write that failed because the disk is full (#243) is a 507 with
-    plain words, not a bare 500 "Internal Server Error": an upload, the
-    player's padded audio, anything that saves a file. Every other OSError
-    goes on to be the 500 it always was."""
-    if not disk_space.is_disk_full(exc):
+@app.exception_handler(sqlite3.OperationalError)
+async def storage_error(_request: Request, exc: Exception) -> JSONResponse:
+    """A write that failed because the disk is full (#243) or the data
+    folder can't be written to (#244) is a 507 with plain words, not a bare
+    500 "Internal Server Error": an upload, the player's padded audio, a
+    setting, anything that saves. Every other error goes on to be the 500
+    it always was."""
+    kind = _storage_problem(exc)
+    if kind is None:
         raise exc
-    await disk_space.report_full()
-    return JSONResponse(status_code=507, content={"detail": disk_space.describe()})
+    await (disk_space.report_full() if kind == "full" else disk_space.report_not_writable())
+    return JSONResponse(status_code=507, content={"detail": disk_space.describe(kind=kind)})
 
 
 if STATIC_DIR.exists():

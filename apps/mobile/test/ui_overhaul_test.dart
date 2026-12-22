@@ -278,6 +278,41 @@ void main() {
       await t.pump(const Duration(seconds: 30));
     });
 
+    testWidgets('the Continue card follows the computer\'s place on a '
+        'library bump and on coming back to the foreground (#246)', (t) async {
+      final books = [
+        doc('a', title: 'Alpha', progress: .2, active: '2026-11-01T00:00:00Z'),
+      ];
+      final (d, _) = await deps(t, docs: books);
+      await open(t, d);
+      double bar() => t
+          .widget<LinearProgressIndicator>(
+            find.byKey(const Key('continue-progress-a')),
+          )
+          .value!;
+      expect(bar(), closeTo(.2, 1e-9));
+      // The computer moved the place on: its doc.position event bumps.
+      books[0] = doc(
+        'a',
+        title: 'Alpha',
+        progress: .89,
+        active: '2026-11-02T00:00:00Z',
+      );
+      d.app.bumpLibrary();
+      await t.pumpAndSettle();
+      expect(bar(), closeTo(.89, 1e-9));
+      // Back from the background: read again, no pull to refresh.
+      books[0] = doc(
+        'a',
+        title: 'Alpha',
+        progress: .95,
+        active: '2026-11-03T00:00:00Z',
+      );
+      d.app.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(bar(), closeTo(.95, 1e-9));
+    });
+
     testWidgets('offline: books not on the phone are not shown at all', (
       t,
     ) async {
@@ -654,9 +689,9 @@ void main() {
     });
 
     test('app version matches pubspec', () {
-      final line = File(
-        'pubspec.yaml',
-      ).readAsLinesSync().firstWhere((l) => l.startsWith('version:'));
+      final line = File('pubspec.yaml')
+          .readAsLinesSync()
+          .firstWhere((l) => l.startsWith('version:'));
       expect(line.split(':')[1].trim().split('+').first, appVersion);
     });
   });

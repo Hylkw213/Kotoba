@@ -127,6 +127,8 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     player: player,
     resendState: player.nowPlaying.onConnected,
     onBookmarksChanged: () => unawaited(player.bookmarks?.sync()),
+    // The computer moved a book's place: the Continue card follows (#246).
+    onPositionChanged: app.bumpLibrary,
   )..start();
   player.onStartedPlaying = connect.phoneStartedPlaying;
   final updates = UpdateChecker(prefs: prefs);
