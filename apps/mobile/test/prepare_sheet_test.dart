@@ -95,6 +95,7 @@ class _Api extends FakeApi {
   _Api(this.docs);
   final List<DocSummary> docs;
   bool oldDesktop = false;
+  List<EngineInfo> engines = _engines;
   final voiceSet = <(String, String, String)>[];
   final queued = <String>[];
   final samples = <String>[];
@@ -109,7 +110,7 @@ class _Api extends FakeApi {
   }
 
   @override
-  Future<List<EngineInfo>> listEngines() async => _engines;
+  Future<List<EngineInfo>> listEngines() async => engines;
   @override
   Future<SynthesisProgress> synthesisProgress(
     String docId, {
@@ -250,6 +251,36 @@ void main() {
           t.getTopLeft(find.byKey(const Key('prepare-voice-af_heart'))).dy,
         ),
       );
+    });
+
+    testWidgets('the user\'s own voices come next (#331)', (t) async {
+      final (_, api) = await open(t, [
+        book('a', title: 'Alpha', voice: 'bf_emma'),
+      ]);
+      // The user's own mix, last in the engine's list.
+      api.engines = [
+        const EngineInfo(
+          id: 'kokoro',
+          defaultVoice: 'af_heart',
+          voices: [
+            EngineVoice(id: 'af_heart', name: 'Heart'),
+            EngineVoice(id: 'bf_emma', name: 'Emma', language: 'en-GB'),
+            EngineVoice(id: 'af_blend_1', name: 'Heart+', made: 'blend'),
+          ],
+        ),
+      ];
+      await selectAndPrepare(t, ['Alpha']);
+      double y(String id) =>
+          t.getTopLeft(find.byKey(Key('prepare-voice-$id'))).dy;
+      expect(y('bf_emma'), lessThan(y('af_blend_1')));
+      // Heart, the engine's first voice, only after it.
+      expect(find.byKey(const Key('prepare-voice-af_heart')), findsNothing);
+      await t.scrollUntilVisible(
+        find.byKey(const Key('prepare-voice-af_heart')),
+        100,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(y('af_blend_1'), lessThan(y('af_heart')));
     });
 
     testWidgets('lists the ready models with times; switches and queues', (
