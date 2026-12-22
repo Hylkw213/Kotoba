@@ -28,6 +28,8 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, Response, Upl
 from pydantic import BaseModel, Field
 
 from app.json_body import StrictJSONRoute
+from app.text_input import MESSAGE as CONTROL_MESSAGE
+from app.text_input import PlainText, has_control
 from app.config import get_previews_dir
 from app.engine_schemas import Pace, SynthesizeResponse
 from app.services import audio_store, mixed_voices, voice_levels
@@ -238,7 +240,7 @@ class _BlendComponentIn(BaseModel):
 
 
 class _CreateBlendIn(BaseModel):
-    name: str = Field(min_length=1, max_length=60)
+    name: PlainText = Field(min_length=1, max_length=60)
     components: list[_BlendComponentIn]
 
 
@@ -320,13 +322,13 @@ async def create_blend(engine_id: str, body: _CreateBlendIn, request: Request) -
 
 
 class _DesignTakeIn(BaseModel):
-    description: str = Field(min_length=3, max_length=300)
+    description: PlainText = Field(min_length=3, max_length=300)
     language: str = Field(min_length=2, max_length=20)
 
 
 class _SaveDesignIn(BaseModel):
     take_id: str = Field(min_length=1, max_length=64)
-    name: str = Field(min_length=1, max_length=60)
+    name: PlainText = Field(min_length=1, max_length=60)
 
 
 # A take is ~10 s of speech, possibly retried twice and waiting behind the
@@ -435,6 +437,8 @@ async def clone_voice(
 ) -> dict:
     """A voice that sounds like the one in a recording (any audio or video
     file; its first 20 seconds of sound are used)."""
+    if has_control(name):
+        raise HTTPException(422, f"name {CONTROL_MESSAGE}")
     mgr = _engine_mgr(request, engine_id)
     body = {"name": name, "language": language, "audio_wav_b64": await _clip_b64(file)}
     r = await _call_engine(mgr, engine_id, "POST", "/voices/clones", body)
@@ -442,7 +446,7 @@ async def clone_voice(
 
 
 class _PaceVoiceIn(BaseModel):
-    name: str = Field(min_length=1, max_length=60)
+    name: PlainText = Field(min_length=1, max_length=60)
     voice: str = Field(min_length=1, max_length=128)
     pace: Pace
 

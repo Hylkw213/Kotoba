@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:html/dom.dart' as dom;
 
 import '../protocol/book_text.dart';
+import '../protocol/code_points.dart';
 import '../protocol/text_models.dart';
 import 'epub_package.dart';
 import 'sentences.dart';
@@ -25,7 +26,7 @@ class _Block {
   final int heading;
   bool skipped;
   final List<(int, int, bool)> styles; // start, end, bold
-  int start = 0; // in the book's text
+  int start = 0; // in the book's text, in code points (as the desktop)
 }
 
 class _Picture {
@@ -336,30 +337,42 @@ class _Reader {
     final emphasis = <BookEmphasis>[];
     final chunks = <TextChunk>[];
     final read = <int>{};
-    var words = 0, chapter = 0;
+    var words = 0, chapter = 0, points = 0;
     for (var i = 0; i < blocks.length; i++) {
       while (chapter + 1 < chapters.length && chapters[chapter + 1].$3 <= i) {
         chapter++;
       }
       final b = blocks[i];
       final skipped = b.skipped && !all;
-      if (text.isNotEmpty) text.write('\n\n');
-      final at = b.start = text.length;
+      if (text.isNotEmpty) {
+        text.write('\n\n');
+        points += 2;
+      }
+      // Offsets count code points, as the desktop's do (#272): `cp` turns
+      // the block's string indexes into those.
+      final at = b.start = points;
+      final cp = CodePoints(b.text);
       text.write(b.text);
+      points += cp.length;
       if (!skipped) {
         read.add(chapter);
         words += _space.allMatches(b.text).length + 1;
       }
       for (final (s, e, bold) in b.styles) {
         emphasis.add(
-          BookEmphasis(at + s, at + e, b.text.substring(s, e), bold: bold),
+          BookEmphasis(
+            at + cp.point(s),
+            at + cp.point(e),
+            b.text.substring(s, e),
+            bold: bold,
+          ),
         );
       }
       final parts = <(int, int, List<String>)>[];
       for (final (s, e) in bookSentences(b.text, language: book.language)) {
         // The shape of the desktop's ids, in reading order.
         final id = 'b0:s${sentences.length}';
-        sentences[id] = SentenceRange(at + s, at + e);
+        sentences[id] = SentenceRange(at + cp.point(s), at + cp.point(e));
         for (final (a, z) in _pieces(b.text, s, e)) {
           if (parts.isNotEmpty && z - parts.last.$1 <= _maxChunk) {
             final (from, _, ids) = parts.last;
@@ -379,8 +392,8 @@ class _Reader {
             sentenceIds: ids,
             isHeading: b.heading > 0,
             chapterId: 'ch$chapter',
-            charStart: at + a,
-            charEnd: at + z,
+            charStart: at + cp.point(a),
+            charEnd: at + cp.point(z),
             skipped: skipped,
           ),
         );
@@ -407,7 +420,7 @@ class _Reader {
               name: p.image.name,
               charStart: p.block < blocks.length
                   ? blocks[p.block].start
-                  : text.length,
+                  : points,
               alt: p.image.alt,
               width: p.image.width,
               height: p.image.height,
