@@ -33,6 +33,26 @@ void main() {
     );
   });
 
+  for (final damaged in {
+    'cut off mid-character': 'kotoba-pair:?v=2&name=%E0%A4',
+    'cut off mid-escape': 'kotoba-pair:?v=2&id=a&name=%E0%A&fp=$fp&code=c',
+    'not UTF-8': '${uri()}&extra=%FF',
+    'damaged version': 'kotoba-pair:?v=%E0',
+  }.entries) {
+    test('a link ${damaged.key} says it is damaged (#273)', () {
+      expect(
+        () => PairUri.parse(damaged.value),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            PairUri.damaged,
+          ),
+        ),
+      );
+    });
+  }
+
   for (final bad in {
     'wrong scheme': 'https://example.com/?v=2',
     'unknown version': uri(v: '3'),
