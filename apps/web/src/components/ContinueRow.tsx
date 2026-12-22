@@ -3,7 +3,7 @@ import * as api from "../api/client";
 import type { Document } from "../api/types";
 import { formatRelativeDate } from "../lib/relativeDate";
 import { CoverThumb } from "./CoverThumb";
-import { NowPlayingBadge } from "./Library";
+import { NowPlayingBadge, type HeaderSelection } from "./Library";
 import { IconChevronLeft, IconChevronRight } from "./icons";
 
 /** Max cards in the "Continue listening" row. */
@@ -82,18 +82,23 @@ function ReadingBar({ fraction }: { fraction: number | null }) {
 
 /** Horizontally scrolling row of in-progress books at the top of the Library tab.
  * Renders nothing when `hidden` (an active search) or there's nothing to
- * resume. Cards reuse the grid's `.library-item` styles. */
+ * resume. Cards reuse the grid's `.library-item` styles. With `selection`
+ * (the grid's own, see `Library`'s `header`) they select like grid cards:
+ * in select mode a click toggles the book and never opens it. */
 export function ContinueRow({
   docs,
   currentDocId,
   onSelect,
   hidden = false,
+  selection,
 }: {
   docs: Document[];
   currentDocId: string | null;
   onSelect: (docId: string) => void;
   hidden?: boolean;
+  selection?: HeaderSelection;
 }) {
+  const selecting = selection?.selecting ?? false;
   const items = hidden ? [] : selectContinueItems(docs);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [arrows, setArrows] = useState({ left: false, right: false });
@@ -153,17 +158,27 @@ export function ContinueRow({
         ref={scrollRef}
         onScroll={update}
       >
-        {items.map((doc) => (
+        {items.map((doc) => {
+          const selected = selecting && !!selection?.isSelected(doc.id);
+          return (
           <button
             key={doc.id}
             type="button"
-            className={`library-item continue-row-item${doc.id === currentDocId ? " active" : ""}`}
+            className={`library-item continue-row-item${doc.id === currentDocId ? " active" : ""}${selecting ? " selecting" : ""}${selected ? " selected" : ""}`}
             data-doc-id={doc.id}
-            onClick={() => onSelect(doc.id)}
+            aria-pressed={selecting ? selected : undefined}
+            aria-label={selecting ? `Select ${doc.title}` : undefined}
+            onClick={(e) => {
+              if (selection && selecting) selection.toggle(doc, e.shiftKey);
+              else if (selection && (e.ctrlKey || e.metaKey)) selection.start(doc);
+              else onSelect(doc.id);
+            }}
           >
             <div className="library-item-cover-wrap">
               <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} title={doc.title} />
               <NowPlayingBadge docId={doc.id} />
+              {/* Not an <input>: the whole card is the button. */}
+              {selecting && <span className={`library-item-check${selected ? " is-checked" : ""}`} aria-hidden="true" />}
             </div>
             <ReadingBar fraction={doc.reading_progress ?? null} />
             <div className="library-item-info">
@@ -177,7 +192,8 @@ export function ContinueRow({
               </div>
             </div>
           </button>
-        ))}
+          );
+        })}
       </div>
       </div>
     </section>

@@ -1339,6 +1339,49 @@ describe("Library selection mode", () => {
     expect(btn("Prepare").disabled).toBe(true);
   });
 
+  it("Ctrl/Cmd-click on a card starts selecting with that book", () => {
+    setDocs(3);
+    render();
+    click(card("b01"), { ctrlKey: true });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(bar()).not.toBeNull();
+    expect(check("b01").checked).toBe(true);
+    expect(check("b00").checked).toBe(false);
+  });
+
+  it("the card menu's Select starts selecting with that book", () => {
+    setDocs(2);
+    render();
+    click(container.querySelector('[data-doc-id="b00"] .library-item-menu-button')!);
+    click(container.querySelector('[data-action="select"]')!);
+    expect(check("b00").checked).toBe(true);
+    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("1 selected");
+  });
+
+  it("a function header shares the selection (the Continue row)", () => {
+    setDocs(3);
+    render({
+      header: (sel) => (
+        <button
+          type="button"
+          className="test-header"
+          data-selecting={String(sel.selecting)}
+          data-selected={String(sel.isSelected("b02"))}
+          onClick={() => (sel.selecting ? sel.toggle(documents[2], false) : sel.start(documents[2]))}
+        />
+      ),
+    });
+    const head = () => container.querySelector<HTMLElement>(".test-header")!;
+    expect(head().dataset.selecting).toBe("false");
+    click(head());
+    expect(head().dataset.selecting).toBe("true");
+    expect(head().dataset.selected).toBe("true");
+    expect(check("b02").checked).toBe(true);
+    click(head());
+    expect(head().dataset.selected).toBe("false");
+    expect(check("b02").checked).toBe(false);
+  });
+
   it("shift-click selects the range from the last click", () => {
     setDocs(6);
     render();
