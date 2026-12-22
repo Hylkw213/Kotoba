@@ -5,16 +5,25 @@ import { useReaderStore } from "../store/reader";
 import { endListeningSession } from "../player/hooks/useListeningSessions";
 import { chapterPosition } from "../player/sleepPosition";
 import {
-  SLEEP_PRESET_MINUTES,
   afterSleepTimer,
   endOfChapterTimer,
-  extendOnInteraction,
   isSleepActive,
   offSleepTimer,
   tickSleepTimer,
   type SleepTimerState,
 } from "../player/sleepTimer";
-import { MoonGlyph } from "./playerIcons";
+import { TimerGlyph } from "./playerIcons";
+
+/** Desktop presets, minutes. Not the phone's sleep-timer list: at a computer
+ * you stop after a chapter or a block of time, not as you fall asleep. */
+export const STOP_TIMER_MINUTES: readonly number[] = [15, 30, 45, 60, 90, 120];
+
+/** "15 min", "1 hr", "1½ hr", "2 hr". */
+export function formatPreset(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  return `${h}${minutes % 60 === 30 ? "½" : ""} hr`;
+}
 
 /** How often an active timer is evaluated. */
 export const SLEEP_TICK_MS = 250;
@@ -46,8 +55,10 @@ function readChapterPosition(chapterId: string | null) {
   );
 }
 
-/** The player bar's sleep timer: a moon button; the popover picks a preset,
- * "End of chapter" or Off. While active the button shows the time left. */
+/** The player bar's stop timer (the desktop's take on the phone's sleep
+ * timer): a stopwatch button; the popover picks "End of chapter", a length
+ * of time, or Cancel timer. While active the button shows the time left.
+ * Unlike the phone, using the app does not extend it: you set it to stop. */
 export function SleepTimerControl() {
   const player = usePlayer();
   const playerRef = useRef(player);
@@ -178,25 +189,6 @@ export function SleepTimerControl() {
     };
   }, [active, mode, apply, restoreVolume]);
 
-  // Any interaction extends a nearly-expired duration timer.
-  useEffect(() => {
-    if (!active) return;
-    const onInteract = () => {
-      const next = extendOnInteraction(timerRef.current, Date.now());
-      if (next !== timerRef.current) {
-        timerRef.current = next;
-        setTimer(next);
-        restoreVolume();
-      }
-    };
-    document.addEventListener("keydown", onInteract);
-    document.addEventListener("pointerdown", onInteract);
-    return () => {
-      document.removeEventListener("keydown", onInteract);
-      document.removeEventListener("pointerdown", onInteract);
-    };
-  }, [active, restoreVolume]);
-
   // Never leave the volume faded if the bar goes away.
   useEffect(() => restoreVolume, [restoreVolume]);
 
@@ -222,22 +214,31 @@ export function SleepTimerControl() {
       <button
         type="button"
         className={`player-bar-icon player-bar-sleep${active ? " active" : ""}`}
-        aria-label={active ? `Sleep timer, ${label ?? ""}` : "Sleep timer"}
-        title="Sleep timer"
+        aria-label={active ? `Stop timer, ${label ?? ""}` : "Stop timer"}
+        title="Stop playing after…"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
       >
-        <MoonGlyph />
+        <TimerGlyph />
         {active && <span className="player-bar-sleep-time">{label}</span>}
       </button>
       {open && (
         <div
           className="player-bar-popover player-bar-sleep-popover"
           role="dialog"
-          aria-label="Sleep timer"
+          aria-label="Stop playing after"
         >
-          {SLEEP_PRESET_MINUTES.map((m) => (
+          <div className="player-bar-sleep-heading">Stop playing after</div>
+          <button
+            type="button"
+            className="player-bar-menu-item"
+            aria-pressed={timer.mode === "endOfChapter"}
+            onClick={() => start("chapter")}
+          >
+            End of chapter
+          </button>
+          {STOP_TIMER_MINUTES.map((m) => (
             <button
               key={m}
               type="button"
@@ -247,24 +248,16 @@ export function SleepTimerControl() {
               }
               onClick={() => start(m)}
             >
-              {m} min
+              {formatPreset(m)}
             </button>
           ))}
-          <button
-            type="button"
-            className="player-bar-menu-item"
-            aria-pressed={timer.mode === "endOfChapter"}
-            onClick={() => start("chapter")}
-          >
-            End of chapter
-          </button>
           {active && (
             <button
               type="button"
               className="player-bar-menu-item"
               onClick={() => start("off")}
             >
-              Off
+              Cancel timer
             </button>
           )}
         </div>
