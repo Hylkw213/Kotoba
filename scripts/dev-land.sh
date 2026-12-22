@@ -12,6 +12,11 @@
 #   applies it on top of `dev` with a three-way merge.
 # - Runs scripts/dev-check.sh for the changed files. If anything conflicts
 #   or fails, `dev` is left exactly as it was.
+# - Pushes `dev` to GitHub afterwards (a fast-forward), except while a
+#   dev -> main PR is open: then the commit stays local and
+#   scripts/dev-promote.sh --sync pushes it after the PR merges, so a land
+#   never slips into a promote. `dev` is protected on GitHub: only repo
+#   admins can push it, and PRs into main must come from it.
 # - The commit message is -m, or BRANCH's own message when it has one
 #   commit. Name the issue as "(#N)": scripts/dev-promote.sh closes it when
 #   `dev` reaches main.
@@ -92,3 +97,9 @@ fi
 
 git commit -q -m "$msg"
 echo "landed: $(git log -1 --format='%h %s')"
+if [ -f "$(git rev-parse --git-common-dir)/dev-promoted" ]; then
+    echo "a dev -> main PR is open: not pushed; scripts/dev-promote.sh --sync pushes it after that PR merges"
+elif ! git push -q origin dev:dev; then
+    echo "landed locally, but pushing dev to GitHub failed; ask the maintainer" >&2
+    exit 1
+fi
