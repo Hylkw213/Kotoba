@@ -72,6 +72,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// The books the grid shows right now, for Select all.
   List<DocSummary> _shown = const [];
   final _scroll = ScrollController();
+
+  /// The large title has folded into the bar: no room left there for the
+  /// computer's name beside the actions ("Lib…").
+  final _collapsed = ValueNotifier(false);
+
+  @override
+  void initState() {
+    super.initState();
+    // 152dp large bar, 64dp folded.
+    _scroll.addListener(
+      () => _collapsed.value = _scroll.hasClients && _scroll.offset > 88,
+    );
+  }
+
   final _searchCtl = TextEditingController();
 
   @override
@@ -79,6 +93,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     librarySelecting.value = false;
     _queueTimer?.cancel();
     _scroll.dispose();
+    _collapsed.dispose();
     _searchCtl.dispose();
     super.dispose();
   }
@@ -1241,7 +1256,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final size = MediaQuery.sizeOf(context);
         final actions = <Widget>[
           // Below 360dp the computer's name would push the actions off.
-          if (!_searching) ConnectionDot(showName: size.width >= 360),
+          if (!_searching)
+            ValueListenableBuilder(
+              valueListenable: _collapsed,
+              builder: (_, collapsed, _) =>
+                  ConnectionDot(showName: size.width >= 360 && !collapsed),
+            ),
           // Selecting is for downloading, which needs the computer.
           if (!_searching && app.isConnected && (docs?.isNotEmpty ?? false))
             IconButton(
@@ -1565,7 +1585,10 @@ class _ShelfChips extends StatelessWidget {
         children: [
           chip(null, 'All'),
           if (onPhone.isNotEmpty) chip(shelfOnPhone, 'On this phone'),
-          for (final (key, label) in smartShelves) chip(key, label),
+          // An empty smart shelf ("Prepared 0") is only noise; a
+          // collection, made by hand, stays.
+          for (final (key, label) in smartShelves)
+            if ((counts[key] ?? 0) > 0 || value == key) chip(key, label),
           for (final c in collections) chip(collectionShelf(c.id), c.name),
           if (onManage != null)
             Padding(

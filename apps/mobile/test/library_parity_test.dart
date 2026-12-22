@@ -335,6 +335,12 @@ void main() {
       },
     );
 
+    testWidgets('an empty smart shelf is not shown (#294)', (t) async {
+      await open(t, _Api([book('a'), book('b')]));
+      expect(find.byKey(const Key('shelf-prepared')), findsNothing);
+      expect(find.byKey(const Key('shelf-all')), findsOneWidget);
+    });
+
     testWidgets('the shelves include Prepared and a Manage chip', (t) async {
       await open(
         t,
