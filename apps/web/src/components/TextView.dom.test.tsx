@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
   currentWordIndex: null as number | null,
   currentChunkId: null as string | null,
 }));
-const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false, recenterNonce: 0, followingPlayback: true, setFollowingPlayback: (on: boolean) => {
+const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false, recenterNonce: 0, chapterNavNonce: 0, setVisibleChapter: (_id: string) => {}, followingPlayback: true, setFollowingPlayback: (on: boolean) => {
     readerState.followingPlayback = on;
   } }));
 const player = vi.hoisted(() => ({
@@ -87,6 +87,7 @@ describe("TextView DOM behavior", () => {
     readerState.chunks = [];
     readerState.focusMode = false;
     readerState.recenterNonce = 0;
+    readerState.chapterNavNonce = 0;
     readerState.followingPlayback = true;
     player.seekToSentence.mockClear();
     player.wordsForChunk = () => undefined;
@@ -105,12 +106,14 @@ describe("TextView DOM behavior", () => {
     HTMLElement.prototype.scrollIntoView = original;
   });
 
-  it("renders only the chapter's blocks with one sentence span each", async () => {
+  it("renders the whole book with one sentence span each, and a break where a chapter starts", async () => {
     await render("c1");
-    expect(container.querySelectorAll("[data-sentence-id]").length).toBe(3);
+    expect(container.querySelectorAll("[data-sentence-id]").length).toBe(5);
+    const breaks = container.querySelectorAll(".chapter-break");
+    expect(breaks.length).toBe(1);
+    expect(breaks[0].nextElementSibling?.querySelector("[data-sentence-id]")?.getAttribute("data-sentence-id")).toBe("c2-b0-s");
     await render("c2");
-    const ids = [...container.querySelectorAll("[data-sentence-id]")].map((e) => e.getAttribute("data-sentence-id"));
-    expect(ids).toEqual(["c2-b0-s", "c2-b1-s"]);
+    expect(container.querySelectorAll("[data-sentence-id]").length).toBe(5);
   });
 
   it("clicking a sentence seeks to it", async () => {
@@ -275,23 +278,53 @@ describe("TextView DOM behavior", () => {
     expect(scrollSpy).not.toHaveBeenCalled();
   });
 
-  it("chapter navigation: switching chapter with its first sentence active lands on it", async () => {
+  it("follows the voice from one chapter into the next without a chapter switch", async () => {
     state.currentSentenceId = "c1-b2-s";
     await render("c1");
     scrollSpy.mockClear();
     state.currentSentenceId = "c2-b0-s";
-    await render("c2");
+    await render("c1");
     expect(scrolledSentenceIds()).toEqual(["c2-b0-s"]);
-    expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ behavior: "auto", block: "center" }));
+    expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ block: "center" }));
   });
 
-  it("browsing a chapter with no active sentence in it does not scroll to a sentence", async () => {
+  it("going to the voice's chapter while following scrolls to the sentence being read", async () => {
+    const raf = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+      (cb as FrameRequestCallback)(0);
+      return 0;
+    });
+    try {
+      state.currentSentenceId = "c2-b1-s";
+      await render("c1");
+      scrollSpy.mockClear();
+      readerState.chapterNavNonce = 1;
+      await render("c2");
+      expect(scrolledSentenceIds()).toEqual(["c2-b1-s"]);
+    } finally {
+      raf.mockRestore();
+    }
+  });
+
+  it("going to another chapter while not following opens it at its first block", async () => {
     state.currentSentenceId = "c1-b1-s";
     await render("c1");
+    readerState.followingPlayback = false;
     scrollSpy.mockClear();
+    readerState.chapterNavNonce = 1;
     await render("c2");
+    const targets = scrollSpy.mock.contexts as HTMLElement[];
+    expect(targets.length).toBeGreaterThan(0);
+    expect(targets.every((el) => el.getAttribute("data-bi") === "3")).toBe(true);
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "start", behavior: "auto" });
+  });
+
+  it("a reported chapter change (scrolling) does not scroll anything", async () => {
+    state.currentSentenceId = "c1-b1-s";
+    await render("c1");
+    readerState.followingPlayback = false;
+    scrollSpy.mockClear();
+    await render("c2"); // chapterNavNonce unchanged: setVisibleChapter
     expect(scrollSpy).not.toHaveBeenCalled();
-    expect(container.querySelectorAll("[data-sentence-id]").length).toBe(2);
   });
 
   it("keyboard shortcuts keep working while the view is mounted (document-level)", async () => {

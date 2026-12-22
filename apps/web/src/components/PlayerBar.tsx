@@ -591,11 +591,14 @@ export function PlayerBar({
     );
   }
 
-  const currentChapter = text?.chapters.find((c) => c.id === currentChapterId) ?? text?.chapters[0];
-
   const currentChunkIndex = currentChunkId
     ? chunks.findIndex((c) => c.id === currentChunkId)
     : -1;
+
+  // The chapter being read, not the one scrolled to (the text view scrolls
+  // through the whole book).
+  const voiceChapterId = currentChunkIndex >= 0 ? chunks[currentChunkIndex].chapter_id : currentChapterId;
+  const currentChapter = text?.chapters.find((c) => c.id === voiceChapterId) ?? text?.chapters[0];
 
   // Calculate elapsed time using real chunk durations where available
   const { elapsedEstimateS, totalEstimateS, hasUnknownDurations } = computeClock(

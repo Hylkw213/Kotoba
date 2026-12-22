@@ -23,7 +23,7 @@ const text: DocumentText = {
 };
 
 const readerState = vi.hoisted(() => ({
-  chunks: [] as unknown[], focusMode: false, recenterNonce: 0, followingPlayback: true,
+  chunks: [] as unknown[], focusMode: false, recenterNonce: 0, chapterNavNonce: 0, setVisibleChapter: (_id: string) => {}, followingPlayback: true,
   setFollowingPlayback: () => {}, text: null as unknown,
 }));
 vi.mock("../store/audio", () => ({

@@ -9,19 +9,24 @@ import { nextBrowsingState, shouldSyncChapterOnPlayback } from "./chapterBrowsin
 import { chapterIdForChunk } from "./textIndex";
 import { getBlockMap, getChunks, getSentenceMap, type PlayerRuntime } from "./playerRuntime";
 
-/** Keeps `currentChapterId` (and therefore which chapter `TextView`
- * renders) in sync with whatever chunk is actually playing. Without this,
- * playback crossing a chapter boundary -- by an explicit seek OR by plain
- * forward playback running past the last sentence of a chapter -- leaves
- * `TextView` showing the OLD chapter's blocks: the newly-active sentence
- * has no `[data-sentence-id]` element there to attach the highlight to, so
- * it silently disappears until the user manually switches chapters. */
-export function syncChapterForChunk(rt: PlayerRuntime, chunkId: string): void {
+/** Keeps `currentChapterId` in step with the chunk that is playing.
+ *
+ * The text view shows the whole book, so the sentence being read always has
+ * an element to highlight; this only decides which chapter the reader is in.
+ * Natural playback (`explicit` false) moves it only while the reader follows
+ * the voice, so someone reading elsewhere isn't pulled away when the voice
+ * crosses into the next chapter. An explicit seek (`explicit` true: a
+ * sentence seek, a skip, a remote seek) into another chapter than the one on
+ * screen goes there and follows the voice again, as opening that chapter did
+ * when the reader showed one chapter at a time. */
+export function syncChapterForChunk(rt: PlayerRuntime, chunkId: string, explicit = false): void {
   if (!shouldSyncChapterOnPlayback(rt.browsingChapter)) return;
+  const reader = useReaderStore.getState();
+  if (!explicit && !reader.followingPlayback) return;
   const chunk = getChunks().find((c) => c.id === chunkId);
   const chapterId = chapterIdForChunk(chunk, getBlockMap());
-  const reader = useReaderStore.getState();
   if (chapterId && chapterId !== reader.currentChapterId) {
+    if (explicit) reader.setFollowingPlayback(true);
     reader.setCurrentChapter(chapterId);
   }
 }
@@ -35,14 +40,20 @@ export function playingChunkChapterId(): string | null {
 
 /** The sidebar calls this instead of `setCurrentChapter` directly -- it
  * additionally starts/stops "browsing" depending on whether the clicked
- * chapter differs from whatever chapter is actually playing right now. */
-export function browseChapter(rt: PlayerRuntime, chapterId: string): void {
+ * chapter differs from whatever chapter is actually playing right now.
+ * With `follow` (a pick in the chapter list), picking the playing chapter
+ * goes back to the sentence being read (the reader follows the voice again)
+ * and any other chapter opens at its start without following. The Pages
+ * view reporting the chapter it scrolled to leaves following alone. */
+export function browseChapter(rt: PlayerRuntime, chapterId: string, opts: { follow?: boolean } = {}): void {
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, {
     type: "sidebarClick",
     clickedChapterId: chapterId,
     playingChapterId: playingChunkChapterId(),
   });
-  useReaderStore.getState().setCurrentChapter(chapterId);
+  const reader = useReaderStore.getState();
+  if (opts.follow) reader.setFollowingPlayback(!rt.browsingChapter && !!useAudioStore.getState().currentSentenceId);
+  reader.setCurrentChapter(chapterId);
 }
 
 /** The chapter the *voice* is in right now: the highlighted sentence's
@@ -57,13 +68,10 @@ function playingChapterId(): string | null {
   return playingChunkChapterId();
 }
 
-/** Re-centres the reader on the sentence being read (player bar button).
- * Two halves, because the user can be away from the live sentence in two
- * ways: browsing another chapter entirely (fixed by ending browsing and
- * switching `currentChapterId` back -- `TextView` only renders one
- * chapter's blocks), and simply having scrolled within the right chapter
- * (fixed by the nonce, which `TextView`'s scroll effect watches).
- * Deliberately NOT a seek: nothing about playback changes. */
+/** Re-centres the reader on the sentence being read (player bar button):
+ * ends browsing, puts `currentChapterId` back on the voice's chapter, and
+ * bumps the nonce `TextView`'s scroll effect watches. Deliberately NOT a
+ * seek: nothing about playback changes. */
 export function recenter(rt: PlayerRuntime): void {
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
   const chapterId = playingChapterId();

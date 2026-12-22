@@ -71,8 +71,8 @@ export function RecenterButton({ text, chapterId }: { text: DocumentText; chapte
     return () => document.removeEventListener("scroll", check, opts);
   }, [currentSentenceId, chapterId, following]);
 
-  const wanted =
-    !!currentSentenceId && (browsingElsewhere || !following || !inView);
+  // Another chapter on screen means the sentence isn't (`inView` false).
+  const wanted = !!currentSentenceId && (!following || !inView);
 
   // Keep mounted for the exit transition.
   const [mounted, setMounted] = useState(wanted);
@@ -88,7 +88,9 @@ export function RecenterButton({ text, chapterId }: { text: DocumentText; chapte
     return () => clearTimeout(t);
   }, [wanted]);
 
-  const where = browsingElsewhere ? chapterWhere : scrollWhere;
+  // The sentence's own place on screen when it has one (the text view shows
+  // the whole book), else the order of the chapters.
+  const where = scrollWhere !== "unknown" || !browsingElsewhere ? scrollWhere : chapterWhere;
 
   if (!mounted) return null;
   return (

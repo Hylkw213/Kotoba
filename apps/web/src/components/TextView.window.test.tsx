@@ -7,7 +7,7 @@ import { useReadingStore } from "../store/reading";
 import { buildOffsets, estimateBlockHeight, indexAtOffset, mergeIntervals, visibleRange } from "./virtualWindow";
 
 const state = vi.hoisted(() => ({ currentSentenceId: null as string | null, currentWordIndex: null as number | null }));
-const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false, recenterNonce: 0, followingPlayback: true, setFollowingPlayback: () => {} }));
+const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false, recenterNonce: 0, chapterNavNonce: 0, setVisibleChapter: (_id: string) => {}, followingPlayback: true, setFollowingPlayback: () => {} }));
 const player = vi.hoisted(() => ({
   seekToSentence: vi.fn(),
   isBlockSkipped: (_id: string) => false,
@@ -83,7 +83,9 @@ describe("TextView windowing", () => {
   beforeEach(() => {
     Object.assign(state, { currentSentenceId: null, currentWordIndex: null });
     readerState.focusMode = false;
+    readerState.followingPlayback = true;
     readerState.recenterNonce = 0;
+    readerState.chapterNavNonce = 0;
     container = document.createElement("div");
     container.className = "reader-column-wrap";
     Object.defineProperty(container, "clientHeight", { configurable: true, value: 800 });
@@ -127,7 +129,8 @@ describe("TextView windowing", () => {
     const spacerH = [...column.children]
       .filter((c) => !c.hasAttribute("data-bi"))
       .reduce((sum, c) => sum + parseFloat((c as HTMLElement).style.height), 0);
-    expect(spacerH).toBeCloseTo((N - m.length) * est, 0);
+    // The whole book: chapter 2's block follows chapter 1's.
+    expect(spacerH).toBeCloseTo((N + 1 - m.length) * est, 0);
   });
 
   it("always mounts the active block, even far outside the viewport, and scrolls to it", async () => {
@@ -197,11 +200,22 @@ describe("TextView windowing", () => {
     expect(container.scrollTop).toBeGreaterThan(before + 500);
   });
 
-  it("starts a browsed chapter at its first block", async () => {
+  it("going to a chapter while not following mounts its first block and scrolls it to the top", async () => {
     await render("c1");
-    container.scrollTop = 5000;
+    readerState.followingPlayback = false;
+    readerState.chapterNavNonce = 1;
     await render("c2");
-    expect(container.scrollTop).toBe(0);
-    expect(container.querySelectorAll("[data-sentence-id]").length).toBe(1);
+    expect(mounted()).toContain(N);
+    const target = container.querySelector(`[data-bi="${N}"]`);
+    expect(scrollSpy.mock.contexts).toContain(target);
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "start", behavior: "auto" });
+  });
+
+  it("puts a chapter break where the next chapter starts", async () => {
+    state.currentSentenceId = "sx0";
+    await render();
+    const breaks = container.querySelectorAll(".chapter-break");
+    expect(breaks.length).toBe(1);
+    expect(breaks[0].closest("[data-bi]")?.getAttribute("data-bi")).toBe(String(N));
   });
 });

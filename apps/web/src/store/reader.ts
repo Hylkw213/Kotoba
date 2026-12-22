@@ -126,7 +126,14 @@ export interface ReaderState {
   text: DocumentText | null;
   chunks: Chunk[];
   readiness: Record<string, ChunkAudioStatus>;
+  /** The chapter the reader is in: the one on screen in the text view (it
+   * scrolls through the whole book, see `TextView`), or the one opened. */
   currentChapterId: string | null;
+  /** Bumped by `setCurrentChapter`: a request to GO to a chapter (chapter
+   * list, chapter nav, a seek into another chapter), which `TextView`
+   * scrolls to. `setVisibleChapter` (the text view reporting what is on
+   * screen) leaves it alone. */
+  chapterNavNonce: number;
   /** Reader focus mode: hide the library sidebar and the chapter list so
    * only the text column + player bar remain (`f` / the ⛶ button, Esc to
    * leave). A display preference persisted via `lib/focusMode.ts`. */
@@ -195,7 +202,10 @@ export interface ReaderState {
   updateDocumentSettingsById: (id: string, update: DocumentSettingsUpdate) => Promise<void>;
   reextractDocument: (id: string) => Promise<void>;
   updateDocumentDetails: (id: string, update: DocumentDetailsUpdate) => Promise<void>;
+  /** Go to a chapter: the text view scrolls there. */
   setCurrentChapter: (chapterId: string) => void;
+  /** The text view's report of the chapter on screen: no scrolling. */
+  setVisibleChapter: (chapterId: string) => void;
   setFocusMode: (on: boolean) => void;
   setSidebarCollapsed: (on: boolean) => void;
   /** Ask `TextView` to scroll the sentence being read back into the
@@ -372,6 +382,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   chunks: [],
   readiness: {},
   currentChapterId: null,
+  chapterNavNonce: 0,
   focusMode: loadStoredFocusMode(),
   sidebarCollapsed: loadStoredSidebarCollapsed(),
   recenterNonce: 0,
@@ -557,7 +568,11 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     });
   },
 
-  setCurrentChapter: (chapterId: string) => set({ currentChapterId: chapterId }),
+  setCurrentChapter: (chapterId: string) =>
+    set((s) => ({ currentChapterId: chapterId, chapterNavNonce: s.chapterNavNonce + 1 })),
+
+  setVisibleChapter: (chapterId: string) =>
+    set((s) => (s.currentChapterId === chapterId ? s : { currentChapterId: chapterId })),
 
   setFocusMode: (on: boolean) => {
     storeFocusMode(on);

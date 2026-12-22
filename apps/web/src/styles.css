@@ -1135,6 +1135,15 @@ body.is-resizing * {
   color: var(--danger);
 }
 
+/* Where a chapter starts in the continuous text (the book's own heading
+ * follows it). */
+.chapter-break {
+  width: 4em;
+  margin: 3.5em auto 2.5em;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
 /* Embedded images (EPUB/PDF figures) -- placed in document order, never
  * chunked/spoken. Width/height come inline from block metadata so the
  * browser reserves space before the image loads. */
