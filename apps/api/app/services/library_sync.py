@@ -7,7 +7,7 @@ file into a `documents` row.
 Two call sites:
 
 - `app/routers/library.py`'s `POST /api/library/sync` -- runs a sync on
-  demand (the frontend's "Rescan folder" button, and right after Settings
+  demand (Settings' "Rescan now" button, and right after Settings
   saves a new `library_folder_path`).
 - `app/main.py`'s lifespan -- runs one sync automatically at startup, as a
   background task, when a library folder is already configured.
@@ -87,7 +87,7 @@ class LibraryStatus(BaseModel):
 
 def _sync_lock(app: FastAPI) -> asyncio.Lock:
     """One lock per app so syncs run strictly one at a time. Two syncs
-    overlapping (Settings save + "Rescan folder" + the startup sync, say)
+    overlapping (Settings save + "Rescan now" + the startup sync, say)
     used to each snapshot "already imported" before the others had
     inserted anything, and import the same books two or three times over.
     Created lazily on `app.state` rather than at module level so it's

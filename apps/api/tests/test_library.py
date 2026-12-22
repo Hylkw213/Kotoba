@@ -375,7 +375,7 @@ async def test_sync_library_idempotent(client, monkeypatch, library_root, tmp_pa
 async def test_sync_library_concurrent_calls_import_each_book_once(
     client, monkeypatch, library_root, tmp_path, fake_extraction
 ):
-    # Settings save + "Rescan folder" + startup sync used to overlap and
+    # Settings save + "Rescan now" + startup sync used to overlap and
     # each import the same books; syncs are now serialized per app.
     await _configure_library(client, monkeypatch, library_root, tmp_path)
 

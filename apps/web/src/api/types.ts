@@ -258,8 +258,8 @@ export type GenerationState = components["schemas"]["GenerationState"];
  *   saved position's `position_offset_s`. */
 export type NowPlaying = components["schemas"]["NowPlaying"];
 
-/** The summary `POST /api/library/sync` returns (see `LibraryTab.tsx`'s
- * "Rescan folder" button and `SettingsDialog.tsx`'s post-save sync). */
+/** The summary `POST /api/library/sync` returns (Settings' "Rescan now"
+ * button and its post-save sync, both in `SettingsDialog.tsx`). */
 export type LibrarySyncResult = components["schemas"]["LibrarySyncResult"];
 export type LibraryStatus = components["schemas"]["LibraryStatus"];
 

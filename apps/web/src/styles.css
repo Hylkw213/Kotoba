@@ -1448,7 +1448,6 @@ body.is-resizing * {
   font-size: 13px;
 }
 
-.library-tab-rescan,
 .library-tab-select,
 .library-tab-open-settings,
 .trash-item-restore,
@@ -1464,7 +1463,6 @@ body.is-resizing * {
   white-space: nowrap;
 }
 
-.library-tab-rescan:hover,
 .library-tab-select:hover,
 .library-tab-open-settings:hover,
 .trash-item-restore:hover,
@@ -1473,12 +1471,6 @@ body.is-resizing * {
   background: var(--bg-raised);
 }
 
-.library-tab-rescan:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.library-tab-sync-message,
 .library-tab-sync-error,
 .library-tab-message {
   margin: 0 0 16px;

@@ -20,7 +20,7 @@ import type { Document, GenerationState, Settings } from "./api/types";
  * passes it for each tab, without needing `Library.tsx`'s own rendering
  * logic (that's `Library.test.tsx`'s job). `LibraryTab` is left real
  * (only its own dependencies -- the store and `api.syncLibrary` -- are
- * mocked) since the "Rescan"/empty-state behavior this file is asked to
+ * mocked) since the empty-state behavior this file is asked to
  * cover IS that component's own logic.
  */
 
@@ -47,7 +47,7 @@ const mockSseSubscriptions = new Set<Record<string, (data: unknown) => void>>();
 // loadEngines])` would otherwise re-fire on every unrelated re-render
 // (e.g. switching sidebar tabs) if `loadEngines` were a fresh `vi.fn()`
 // each time, inflating `mockLoadLibrary`'s call count and making the
-// Rescan-button assertions below flaky.
+// loadLibrary assertions below flaky.
 const mockOpenDocument = vi.fn();
 const mockCloseDocument = vi.fn();
 const mockOnExtractProgress = vi.fn();
@@ -677,7 +677,7 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
     expect(container.querySelector('[data-testid="settings-dialog"]')).toBeTruthy();
   });
 
-  it("puts the Library title, rescan and search field in the page header, and an 'All books' heading on the grid", async () => {
+  it("puts the Library title and search field in the page header, and an 'All books' heading on the grid", async () => {
     mockSettings = { ...baseSettings(), library_folder_path: "/home/me/Books" };
     await act(async () => {
       root.render(<App />);
@@ -688,65 +688,19 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
     const header = container.querySelector(".page-header")!;
     expect(header.querySelector(".page-title")?.textContent).toBe("Library");
     expect(header.querySelector('input[aria-label="Search library"]')?.getAttribute("placeholder")).toBe("Search");
-    expect(header.querySelector(".library-tab-rescan")).toBeTruthy();
     expect(capturedLibraryProps && (capturedLibraryProps as { heading?: string }).heading).toBe("All books");
   });
 
-  it('clicking "Rescan folder" calls syncLibrary then loadLibrary', async () => {
+  it("has no Rescan button in the library toolbar (it is in Settings)", async () => {
     mockSettings = { ...baseSettings(), library_folder_path: "/home/me/Books" };
-    const callOrder: string[] = [];
-    mockSyncLibrary.mockImplementation(async () => {
-      callOrder.push("sync");
-      return { imported: 3, skipped: 1, total: 4, errors: 0 };
-    });
-    mockLoadLibrary.mockImplementation(async () => {
-      callOrder.push("load");
-    });
-
     await act(async () => {
       root.render(<App />);
     });
     await act(async () => {
       switchToLibraryTab();
     });
-
-    // `App.tsx`'s own mount effect (`loadLibrary()`/`loadEngines()`) also
-    // calls the same `loadLibrary` mock -- clear here so the assertions
-    // below are scoped to just the Rescan click.
-    mockSyncLibrary.mockClear();
-    mockLoadLibrary.mockClear();
-    callOrder.length = 0;
-
-    const rescanButton = container.querySelector<HTMLButtonElement>(".library-tab-rescan")!;
-    await act(async () => {
-      rescanButton.click();
-    });
-
-    expect(mockSyncLibrary).toHaveBeenCalledTimes(1);
-    expect(mockLoadLibrary).toHaveBeenCalledTimes(1);
-    expect(callOrder).toEqual(["sync", "load"]);
-    expect(container.querySelector(".library-tab-sync-message")?.textContent).toBe("Imported 3 new books");
-  });
-
-  it('shows an inline error when Rescan fails, without calling loadLibrary', async () => {
-    mockSettings = { ...baseSettings(), library_folder_path: "/home/me/Books" };
-    mockSyncLibrary.mockRejectedValue(new Error("disk error"));
-
-    await act(async () => {
-      root.render(<App />);
-    });
-    await act(async () => {
-      switchToLibraryTab();
-    });
-    mockLoadLibrary.mockClear(); // scope the assertion below to the Rescan click, not App's mount effect
-
-    const rescanButton = container.querySelector<HTMLButtonElement>(".library-tab-rescan")!;
-    await act(async () => {
-      rescanButton.click();
-    });
-
-    expect(container.querySelector(".library-tab-sync-error")?.textContent).toBe("disk error");
-    expect(mockLoadLibrary).not.toHaveBeenCalled();
+    const header = container.querySelector(".page-header")!;
+    expect(Array.from(header.querySelectorAll("button")).some((b) => /rescan/i.test(b.textContent ?? ""))).toBe(false);
   });
 
   it("says when the library folder isn't answering, and stops saying it when it does again", async () => {
@@ -788,7 +742,7 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
     });
 
     expect(capturedLibraryProps?.emptyMessage).toBe(
-      "No books found in /home/me/Books — add books there (PDF, EPUB, MOBI, Word, text or Markdown) and Rescan.",
+      "No books found in /home/me/Books — add books there (PDF, EPUB, MOBI, Word, text or Markdown), then Rescan now in Settings.",
     );
     expect(capturedLibraryProps?.filter?.(testDoc({ library_book_id: "x.epub" }))).toBe(true);
     expect(capturedLibraryProps?.filter?.(testDoc({ library_book_id: null }))).toBe(false);
