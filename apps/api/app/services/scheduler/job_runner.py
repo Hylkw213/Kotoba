@@ -460,6 +460,12 @@ class JobRunner:
                         s.forget_chunk(doc_id, chunk_id)
             finally:
                 reserved.discard(job["key"])
+                if landed is None:
+                    # The part is free again: a sibling replica that is
+                    # fine takes it now, not after its idle poll. Else a
+                    # replica that fails fast keeps grabbing it back before
+                    # the healthy one ever looks (#248's flaky test).
+                    s._dispatcher.wake_siblings(instance_id)
                 s._wake_instance(instance_id)
 
     async def _text_changed(

@@ -97,6 +97,13 @@ class InstanceDispatcher:
         for instance_id in self.instance_ids_for_engine(engine_id):
             self.wake_instance(instance_id)
 
+    def wake_siblings(self, instance_id: str) -> None:
+        """Wakes every other instance loop of `instance_id`'s engine."""
+        engine_id = instance_id.split("#", 1)[0]
+        for other in self.instance_ids_for_engine(engine_id):
+            if other != instance_id:
+                self.wake_instance(other)
+
     def wake_all(self) -> None:
         """Wakes every existing instance loop task, for every engine."""
         for instance_id in list(self._s._wake.keys()):
