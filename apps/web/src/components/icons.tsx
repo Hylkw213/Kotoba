@@ -587,3 +587,30 @@ export function IconNowPlaying({ className }: IconProps): React.ReactElement {
     </Svg16>
   );
 }
+
+/** Speedometer (engines per book: Auto, filling the free video memory). */
+export function IconEnginesAuto({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M2.6 11.5a5.6 5.6 0 1 1 10.8 0M8 9.6l2.6-3" />
+    </Svg16>
+  );
+}
+
+/** One block (engines per book: a single engine). */
+export function IconEnginesOne({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <rect x="5" y="3.5" width="6" height="9" rx="1.2" />
+    </Svg16>
+  );
+}
+
+/** A slider (engines per book: a number the user picks). */
+export function IconEnginesCustom({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M2.5 8h11M6 5.5v5" />
+    </Svg16>
+  );
+}

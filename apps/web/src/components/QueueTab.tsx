@@ -6,7 +6,9 @@ import { loadQueueSpeedStat, subscribeQueueSpeedStat } from "../lib/queueSpeedSt
 import { useEnginePool } from "../lib/useEnginePool";
 import { useReaderStore } from "../store/reader";
 import { CoverThumb } from "./CoverThumb";
+import { useSettingsSaver } from "../lib/useSettingsSaver";
 import { busyName, engines } from "./enginePool";
+import { EnginesButton } from "./EnginesButton";
 import { FailedPartsDialog } from "./FailedPartsDialog";
 import { IconEllipsis, IconNavSettings, IconPause, IconPlay } from "./icons";
 
@@ -479,6 +481,7 @@ export function QueueTab({
   // shrinks with free video memory; every one works on the book being
   // prepared). Shown only while something is being prepared.
   const pool = useEnginePool();
+  const saver = useSettingsSaver();
   const engineCount = atOnce > 0 && pool && pool.running > 0 ? pool.running : null;
   const group = atOnce > 1;
   const hero = preparing[0] ?? items[0] ?? null;
@@ -832,6 +835,9 @@ export function QueueTab({
 
   const tools = (
     <div className="dl-toolbar-actions">
+      {saver && !(pool?.reason === "cpu" && saver.settings.parallel_prepare == null) && (
+        <EnginesButton saver={saver} pool={pool} />
+      )}
       <button type="button" className="dl-ghost" onClick={chooseBooks}>
         Choose books
       </button>
