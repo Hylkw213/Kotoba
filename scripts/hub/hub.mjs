@@ -256,6 +256,18 @@ export default {
       { tag: "link", attrs: { rel: "icon", href: "/__hub/favicon.svg" }, injectTo: "head" },
       { tag: "script", attrs: { src: "/__hub/bar.js", defer: true }, injectTo: "body" },
     ],
+  }, {
+    // A plain module the page has loaded (a store, the player runtime, the
+    // API client) reloads the whole page instead of being hot-swapped: a
+    // swapped store starts over empty, and an open book then sits on
+    // "Opening…" for good. Components and CSS still update in place.
+    name: "kotoba-hub-reload-modules",
+    hotUpdate({ file, modules }) {
+      if (this.environment.name !== "client" || !modules.length) return;
+      if (!/\\.(ts|js|mjs)$/.test(file) || file.endsWith(".d.ts")) return;
+      this.environment.hot.send({ type: "full-reload", path: "*" });
+      return [];
+    },
   }],
   server: {
     ...(cfg.server || {}),

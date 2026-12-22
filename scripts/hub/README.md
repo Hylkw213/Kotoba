@@ -87,7 +87,10 @@ For each started worktree:
   set `KOTOBA_HUB_PYTHON`);
 - its **Vite** dev server, with HMR, from its own `apps/web` (the first
   start runs `npm ci` there if needed). The hub wraps the worktree's
-  `vite.config.ts` with its own port and HMR address.
+  `vite.config.ts` with its own port and HMR address. Components and CSS
+  update in place; a change to a plain `.ts`/`.js` module (a store, the
+  player runtime, the API client) reloads the page, because a hot-swapped
+  store starts over empty and an open book would hang on "Opening…".
 
 The hub proxies `<name>.localhost:7000` to them: `/api/*` to the api, the
 rest (and the HMR websocket) to Vite. One **Kokoro engine**, run from the
