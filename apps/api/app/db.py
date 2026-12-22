@@ -45,7 +45,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 44
+SCHEMA_VERSION = 45
 
 
 # Same statements as the bookmarks block in schema.sql (kept here so a
@@ -886,6 +886,18 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         if "keep_earlier_voices" not in {r[1] for r in await cur.fetchall()}:
             await conn.execute("ALTER TABLE settings ADD COLUMN keep_earlier_voices INTEGER NOT NULL DEFAULT 1")
         await conn.execute("PRAGMA user_version = 44")
+        await conn.commit()
+
+    if version < 45:
+        # `library_ignored.size`/`sha256`: the deleted book's identity, so the
+        # entry ignores that file rather than its name (#263, schema.sql).
+        cur = await conn.execute("PRAGMA table_info(library_ignored)")
+        cols = {r[1] for r in await cur.fetchall()}
+        if "size" not in cols:
+            await conn.execute("ALTER TABLE library_ignored ADD COLUMN size INTEGER")
+        if "sha256" not in cols:
+            await conn.execute("ALTER TABLE library_ignored ADD COLUMN sha256 TEXT")
+        await conn.execute("PRAGMA user_version = 45")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`
