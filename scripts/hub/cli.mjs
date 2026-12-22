@@ -1,15 +1,12 @@
 // `scripts/hub/hub`: how an agent puts its worktree in front of the
 // maintainer for testing. Run it from inside the worktree.
 //
-//   hub up --title "…" --summary "…" --test "step" [--test "step" …] [--issue N]
+//   hub up --title "…" --summary "…" [--issue N]
 //        Starts the hub if it isn't running, saves the brief (what this
-//        worktree is, what changed, what to try), starts the worktree and
+//        worktree is and what changed), starts the worktree and
 //        prints its address once it answers.
 //   hub note …same flags…    Updates the brief without starting anything.
-//   hub status               This worktree's state, brief and verdict.
-//   hub feedback [--wait]    The maintainer's verdict on the current brief;
-//                            --wait blocks until there is one (exit 0 = good,
-//                            3 = needs work).
+//   hub status               This worktree's state and brief.
 //   hub down                 Stops this worktree.
 //   hub list                 Every worktree, one line each.
 //   hub serve                Runs the hub in the foreground (what `just hub` does).
@@ -27,22 +24,18 @@ const STATE = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".
 
 const USAGE = `usage: scripts/hub/hub <command>, from inside a Kotoba worktree
 
-  up --title T --summary S --test STEP [--test STEP ...] [--issue N]
+  up --title T --summary S [--issue N]
                  start the hub if needed, save this worktree's brief, start it,
                  print its address
   note ...       the same flags: update the brief, start nothing
-  status         this worktree's state, brief and the maintainer's verdict
-  feedback [--wait]
-                 the verdict on the current brief (--wait: until there is one;
-                 exit 0 good, 3 needs work, 4 none yet)
+  status         this worktree's state and brief
   down           stop this worktree
   list           every worktree
   serve          run the hub in the foreground
 
 --title    one line: what this version is ("Player bar: grouped controls")
 --summary  what changed and why, in a few sentences, for someone who hasn't
-           read the code
---test     one thing to try and what should happen; repeat for each step`;
+           read the code`;
 
 function parseArgs(argv) {
   const out = { _: [], test: [] };
@@ -104,11 +97,10 @@ function printBrief(s) {
   const b = s.brief;
   console.log(`${s.name}: ${s.status}${s.step ? ` (${s.step})` : ""}${s.error ? ` — ${s.error}` : ""}`);
   console.log(`  ${s.url}`);
-  if (!b) { console.log("  no brief: run `scripts/hub/hub up --title … --summary … --test …`"); return; }
+  if (!b) { console.log("  no brief: run `scripts/hub/hub up --title … --summary …`"); return; }
   console.log(`  ${b.title}`);
   const fb = b.feedback;
-  if (s.testState === "ready") console.log("  waiting for the maintainer's verdict");
-  else if (fb) console.log(`  verdict: ${fb.verdict}${fb.note ? `\n  note: ${fb.note.replace(/\n/g, "\n        ")}` : ""}`);
+  if (fb && s.testState !== "ready") console.log(`  verdict: ${fb.verdict}${fb.note ? `\n  note: ${fb.note.replace(/\n/g, "\n        ")}` : ""}`);
 }
 
 async function main() {

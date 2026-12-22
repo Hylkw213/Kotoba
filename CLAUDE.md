@@ -151,19 +151,17 @@ See ADR 25 and ADR 28, `docs/native-desktop-plan.md`, and
 - **Handing a change to the maintainer to test: always through the
   worktree hub.** Don't open the Electron app, `just dev-app` or a dev
   server for them. From inside your worktree run
-  `scripts/hub/hub up --title "…" --summary "…" --test "…" [--test "…"]`
-  (`--issue N` too when there is one). It starts the hub if needed, saves
-  your brief, starts your worktree at `http://<name>.localhost:7000` and
-  prints the address: give the maintainer that address. The title is one
-  line saying what this version is; the summary says what changed and
-  why, for someone who hasn't read the code; each `--test` is one thing
-  to try and what should happen. Each worktree's app starts with one test
-  book in its library, *The Strange Case of Dr. Jekyll and Mr. Hyde*
-  (`samples/book.pdf`): write the steps against it. Rerun `hub up` (or
-  `hub note`, which starts nothing) when the change changes. Their verdict comes back through
-  `scripts/hub/hub feedback` (`--wait` blocks until there is one; exit 0
-  looks good, 3 needs work, with their note). If your branch predates the
-  hub, run the main checkout's `scripts/hub/hub` from your worktree. Not
+  `scripts/hub/hub up --title "…" --summary "…"` (`--issue N` too when
+  there is one). It starts the hub if needed, saves your brief, starts
+  your worktree at `http://<name>.localhost:7000` and prints the address:
+  give the maintainer that address. The title is one line saying what
+  this version is; the summary says what changed and why, for someone
+  who hasn't read the code. Each worktree's app starts with one test book
+  in its library, *The Strange Case of Dr. Jekyll and Mr. Hyde*
+  (`samples/book.pdf`). Rerun `hub up` (or `hub note`, which starts
+  nothing) when the change changes. The maintainer answers in the
+  conversation, not through the hub. If your branch predates the hub,
+  run the main checkout's `scripts/hub/hub` from your worktree. Not
   covered, so the real app is still right for: Electron-only features
   (folder picker, phone pairing, updates, overlay, setup), engine changes,
   the phone app. Details: `scripts/hub/README.md`.

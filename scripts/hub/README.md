@@ -17,7 +17,7 @@ window per worktree (issue #300).
   **Start & open** starts one and opens it in a new tab; for one that
   landed, **Open dev** (or main) comes first, since its work runs there.
   When the hub stops answering, a bar says so and the page dims. The right-hand
-  side shows what it changed (click a file for its diff), its logs, and
+  side shows what it changed (like a PR on GitHub), its logs, and
   its data. A worktree branched off `dev` is compared with `dev`, so it
   shows only its own change; anything else is compared with main.
 - **http://\<name\>.localhost:7000** is that worktree's app. Browsers send
@@ -35,23 +35,20 @@ from inside the worktree:
 ```sh
 scripts/hub/hub up --issue 300 \
   --title "Player bar: controls grouped, bookmark moved" \
-  --summary "The player bar's buttons are in three groups now ..." \
-  --test "Play a book: the bar shows ... in this order" \
-  --test "Set a sleep timer: the ring counts down ..."
+  --summary "The player bar's buttons are in three groups now ..."
 ```
 
 It starts the hub in the background if it isn't running (log in
-`~/.local/state/kotoba-hub/hub.log`), saves the **brief** (title, summary,
-steps to try), starts the worktree and prints its address once it answers.
-A brief needs all three: the hub refuses one without them.
+`~/.local/state/kotoba-hub/hub.log`), saves the **brief** (title and
+summary), starts the worktree and prints its address once it answers.
+A brief needs both: the hub refuses one without them.
 
 On the hub page, the list shows only **Waiting on you** (a brief from
 its agent; the page shows its summary) and **Agents working now**. A
 worktree leaves the list as soon as its work is on dev (or main), even
 while its agent is still working or its brief is still up. Everything else (work
 not landed with nobody on it, landed worktrees, ones with nothing of
-their own) is left out; the filter finds it. The page gives no verdict
-any more; `scripts/hub/hub feedback` only returns one given before.
+their own) is left out; the filter finds it.
 
 **What changed** looks like a pull request on GitHub: the commits, then
 each file as a card with its diff (line numbers, added and removed
@@ -99,7 +96,7 @@ The hub proxies `<name>.localhost:7000` to them: `/api/*` to the api, the
 rest (and the HMR websocket) to Vite. One **Kokoro engine**, run from the
 main checkout's `engines/`, serves every worktree.
 
-Briefs and verdicts are in `~/.local/state/kotoba-hub/<name>/brief.json`.
+Briefs are in `~/.local/state/kotoba-hub/<name>/brief.json`.
 Each worktree's data (library, settings) is its own, in
 `~/.local/state/kotoba-hub/<name>/data/`. It starts with one test book:
 the first start puts `samples/book.pdf` (*Dr Jekyll and Mr Hyde*) in
