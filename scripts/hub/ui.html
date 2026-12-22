@@ -524,7 +524,7 @@ function controls(w) {
 
 function briefHtml(w) {
   const b = w.brief;
-  if (w.name === "main") return `<div class="nobrief"><p><b>The version to compare with.</b> The hub keeps its own checkout of main and follows GitHub's newest by itself (every 2 minutes)${w.behind ? `. It's ${w.behind} commit${w.behind > 1 ? "s" : ""} behind now: Update to latest` : ""}. Its data, with the test book, is its own.</p></div>`;
+  if (w.name === "main") return `<div class="nobrief"><p><b>The version to compare with.</b> The hub keeps its own checkout of main and follows GitHub's newest by itself (every 2 minutes)${w.behind ? `. It's ${w.behind} commit${w.behind > 1 ? "s" : ""} behind now: Update to latest` : ""}. Its data, with the test books, is its own.</p></div>`;
   if (w.branch === "dev") return `<div class="nobrief"><p><b>Everything landed so far.</b> Sessions put their finished work here with <code>scripts/dev-land.sh</code>; it goes to main in one PR when you ask for it (<code>scripts/dev-promote.sh</code>)${w.ahead ? `. ${w.ahead} change${w.ahead > 1 ? "s" : ""} not on main yet` : ". Nothing that main doesn't have yet"}. A land changes its files, so an open app reloads by itself.</p></div>`;
   if (w.name === "main-checkout") return `<div class="nobrief"><p><b>Your own checkout of the repo</b> (<code>${esc(w.path)}</code>), as it is on disk${w.behind ? `: ${w.behind} commits behind GitHub's main` : ""}. To see what main looks like now, use <b>main</b> instead.</p></div>`;
   if (!b && (w.move === "done" || w.move === "empty")) return "";
@@ -708,13 +708,13 @@ async function renderTab(w) {
     if (name !== selected || !t.isConnected) return;
     const others = list.filter((x) => x.name !== name && x.hasData);
     const stopped = w.status === "stopped" || w.status === "failed";
-    t.innerHTML = `<p class="muted" style="max-width:68ch">This worktree's own library and settings, in <code>${esc(info.path)}</code> (${esc(info.size || "empty")}). It starts with one test book, <i>Dr Jekyll and Mr Hyde</i>.${stopped ? "" : " Stop the worktree to change it."}</p>
+    t.innerHTML = `<p class="muted" style="max-width:68ch">This worktree's own library and settings, in <code>${esc(info.path)}</code> (${esc(info.size || "empty")}). It starts with five test books: a novel PDF, a two-column paper, a scanned page (OCR) and two EPUBs.${stopped ? "" : " Stop the worktree to change it."}</p>
       <div class="datarow"><button data-d="copy-real" ${stopped ? "" : "disabled"}>Copy my real library</button><span class="muted">from ~/.local/share/kotoba/data. A cheap copy on btrfs.</span></div>
       <div class="datarow"><button data-d="copy-from" ${stopped && others.length ? "" : "disabled"}>Copy from</button>
         <select id="from" aria-label="Worktree to copy from" ${others.length ? "" : "disabled"}>${others.length ? others.map((x) => `<option>${esc(x.name)}</option>`).join("") : "<option>no other worktree has data</option>"}</select></div>
-      <div class="datarow"><button class="bad" data-d="reset" ${stopped ? "" : "disabled"}>Reset to the test book</button><span class="muted">Everything else in it is deleted; the book is added on the next start.</span></div><p id="dmsg" class="muted" role="status"></p>`;
+      <div class="datarow"><button class="bad" data-d="reset" ${stopped ? "" : "disabled"}>Reset to the test books</button><span class="muted">Everything else in it is deleted; the test books are added on the next start.</span></div><p id="dmsg" class="muted" role="status"></p>`;
     t.querySelectorAll("[data-d]").forEach((b) => b.onclick = async () => {
-      if (b.dataset.d === "reset" && !confirm(`Delete ${name}'s library and settings and start again from the test book? Your real library isn't touched.`)) return;
+      if (b.dataset.d === "reset" && !confirm(`Delete ${name}'s library and settings and start again from the test books? Your real library isn't touched.`)) return;
       $("#dmsg").textContent = "Working…";
       try { await post(`/api/worktrees/${name}/data`, { action: b.dataset.d, from: $("#from")?.value }); lastDetailKey = ""; renderDetail(); }
       catch (e) { $("#dmsg").textContent = e.message; }
