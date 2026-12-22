@@ -23,8 +23,9 @@ from app.models import ListeningSession, Stats, StatsBook, StatsDay, StatsFinish
 from app.services.documents import fetch_doc_row
 from app.services import stats as svc
 from app.services.events import GLOBAL_TOPIC
+from app.json_body import StrictJSONRoute
 
-router = APIRouter(tags=["stats"])
+router = APIRouter(route_class=StrictJSONRoute, tags=["stats"])
 
 _TITLE = "COALESCE(NULLIF(d.title_override, ''), d.title)"
 

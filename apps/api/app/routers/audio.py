@@ -35,6 +35,7 @@ from app.services import audio_store, chunk_pause, chunk_store, generation, mixe
 from app.services.background import track_acquire
 from app.services.engines import EngineManager
 from app.services.scheduler import TRANSIENT_ERROR_PREFIX
+from app.json_body import StrictJSONRoute
 
 # `e` (engine id) and `v` (voice id) end up as path segments under
 # data/docs/<doc>/audio/ (audio_store.chunk_audio_dir), so they are
@@ -64,7 +65,7 @@ def valid_voice(v: str = Query(...)) -> str:
     return v
 
 
-router = APIRouter(prefix="/api/docs/{doc_id}", tags=["audio"])
+router = APIRouter(route_class=StrictJSONRoute, prefix="/api/docs/{doc_id}", tags=["audio"])
 
 
 class ChunkDurationsResponse(BaseModel):

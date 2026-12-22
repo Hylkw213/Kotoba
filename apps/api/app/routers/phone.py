@@ -22,9 +22,10 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.services.events import GLOBAL_TOPIC, format_sse
+from app.json_body import StrictJSONRoute
 
-router = APIRouter(prefix="/api/phone", tags=["phone"])
-desktop_router = APIRouter(prefix="/api/desktop", tags=["phone"])
+router = APIRouter(route_class=StrictJSONRoute, prefix="/api/phone", tags=["phone"])
+desktop_router = APIRouter(route_class=StrictJSONRoute, prefix="/api/desktop", tags=["phone"])
 
 # Private topic: commands for the phone and desktop state, delivered live to
 # the open `GET /api/phone/remote` streams only (never queued).
@@ -45,7 +46,7 @@ class NowPlayingIn(BaseModel):
     duration_ms: int | None = Field(default=None, ge=0)
     speed: float = Field(default=1.0, gt=0, le=10)
     sentence_id: str | None = None
-    offset_s: float | None = Field(default=None, ge=0)
+    offset_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     # The phone's current name; wins over the proxy's X-Kotoba-Device-Name
     # (the name stored when it paired, possibly an older one).
     device_name: str | None = None
@@ -170,7 +171,7 @@ class CommandIn(BaseModel):
     speed: float | None = Field(default=None, gt=0, le=10)
     doc_id: str | None = None
     sentence_id: str | None = None
-    offset_s: float | None = Field(default=None, ge=0)
+    offset_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     autoplay: bool | None = None
 
 

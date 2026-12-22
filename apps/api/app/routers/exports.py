@@ -37,10 +37,11 @@ from pydantic import BaseModel, Field
 from app.models import ExportStarted, ExportTimeline, Job, VoiceId
 from app.services.documents import fetch_doc_row
 from app.services import audio_retention, chunk_store, export, mixed_voices
+from app.json_body import StrictJSONRoute
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["exports"])
+router = APIRouter(route_class=StrictJSONRoute, tags=["exports"])
 
 # What a file name can't contain on Windows (the strictest of the
 # platforms the file lands on): control characters and <>:"/\|?*. Every

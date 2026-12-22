@@ -20,8 +20,9 @@ from app.db import Database, Reads
 from app.models import Collection, CollectionCreate, CollectionUpdate, IdList
 from app.services.documents import fetch_doc_row
 from app.services.events import GLOBAL_TOPIC
+from app.json_body import StrictJSONRoute
 
-router = APIRouter(prefix="/api/collections", tags=["collections"])
+router = APIRouter(route_class=StrictJSONRoute, prefix="/api/collections", tags=["collections"])
 
 
 def _now() -> str:

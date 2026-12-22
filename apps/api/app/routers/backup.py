@@ -19,8 +19,9 @@ from pydantic import BaseModel, Field
 
 from app import config
 from app.services import backup
+from app.json_body import StrictJSONRoute
 
-router = APIRouter(prefix="/api/backup", tags=["backup"])
+router = APIRouter(route_class=StrictJSONRoute, prefix="/api/backup", tags=["backup"])
 _log = logging.getLogger(__name__)
 
 
