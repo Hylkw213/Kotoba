@@ -186,24 +186,24 @@ export function workState(w) {
 /** Which group a worktree is in on the hub page, from the maintainer's
  * side, in this order:
  *   "pinned"   dev and latest main (shown above the list)
+ *   "done"     everything it did is on dev or main: it can go (wins over
+ *              a brief and an active agent)
  *   "you"      a brief to test
  *   "agent"    you said needs work
  *   "working"  its agent is active now
  *   "good"     you said looks good, not landed yet
  *   "open"     work that isn't landed, nobody on it right now
- *   "done"     everything it did is on dev or main: it can go
  *   "empty"    nothing of its own */
 export function whoseMove(w, now = Date.now()) {
   if (isPinned(w)) return "pinned";
-  const active = w.session ? now - w.session.modified : Infinity;
   const work = workState(w);
-  // Landed wins over a brief: the page gives no verdict, so a brief would
-  // otherwise wait on you for good.
-  if (work === "landed" && active >= WORKING_MS) return "done";
+  // Landed wins over everything: once it's on dev (or main) the worktree
+  // leaves the list at once, even with a brief or its agent still active.
+  if (work === "landed") return "done";
+  const active = w.session ? now - w.session.modified : Infinity;
   if (w.testState === "ready") return "you";
   if (w.testState === "needs-work") return "agent";
   if (active < WORKING_MS) return "working";
-  if (work === "landed") return "done";
   if (w.testState === "good") return "good";
   if (work === "unlanded" || work === "uncommitted") return "open";
   return "empty";

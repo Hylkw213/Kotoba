@@ -44,7 +44,8 @@ A brief needs all three: the hub refuses one without them.
 
 On the hub page, the list shows only **Waiting on you** (a brief from
 its agent; the page shows its summary) and **Agents working now**. A
-landed worktree leaves Waiting on you by itself. Everything else (work
+worktree leaves the list as soon as its work is on dev (or main), even
+while its agent is still working or its brief is still up. Everything else (work
 not landed with nobody on it, landed worktrees, ones with nothing of
 their own) is left out; the filter finds it. The page gives no verdict
 any more; `scripts/hub/hub feedback` only returns one given before.
