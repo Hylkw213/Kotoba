@@ -339,6 +339,20 @@ describe("QueueTab", () => {
     expect(h.setPaused).toHaveBeenCalledWith(false);
   });
 
+  it("says the disk is full, with or without books in the queue (#243)", async () => {
+    const disk_full = { message: "The disk is full: free some space for Kotoba to go on preparing audio.", free_bytes: 0 };
+    setGen(gen([item({ fraction: 0.21 })], { disk_full }));
+    await mount();
+    expect(container.querySelector(".dl-hero-state")!.textContent).toBe("Disk full");
+    expect(container.querySelector(".dl-hero-reason")!.textContent).toContain("The disk is full");
+    setGen(gen([], { disk_full }));
+    await rerender();
+    expect(container.querySelector(".dl-disk-full")!.textContent).toContain("The disk is full");
+    setGen(gen([]));
+    await rerender();
+    expect(container.querySelector(".dl-disk-full")).toBeNull();
+  });
+
   it("up next row menu: prepare next, move up/down, open book, remove from queue", async () => {
     setGen(
       gen([

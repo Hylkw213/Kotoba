@@ -103,7 +103,10 @@ class FakeSched:
         return None  # these docs aren't in the db: the scaler stays on Kokoro
 
 
-async def _scaler(tmp_path, *, queued, usage, device="cuda", playing=False, limit=None, sockets=1, host_load=None):
+async def _scaler(
+    tmp_path, *, queued, usage, device="cuda", playing=False, limit=None, sockets=1, host_load=None,
+    available_memory=None, ram_mb=None,
+):
     db = await open_db(tmp_path / "s.sqlite")
     if limit is not None:
         await write(db, "UPDATE settings SET parallel_prepare = ?", (limit,))
@@ -111,12 +114,14 @@ async def _scaler(tmp_path, *, queued, usage, device="cuda", playing=False, limi
     cfg = EngineConfig(
         id="kokoro", display_name="K", url="http://kotoba", replica_urls=["http://kotoba"] * (sockets - 1),
         uds_paths=[f"/r/engine{'' if i == 0 else '-%d' % (i + 1)}.sock" for i in range(sockets)],
+        ram_mb=ram_mb or {},
     )
     mgr = EngineManager(EventBus(), [cfg], transport=make_transport([eng]), vram_reader=FakeVramReader(usage))
     mgr.vram_reserve_mb = 4096
     clock = {"t": 0.0}
     scaler = EngineScaler(
-        mgr, FakeSched(queued, playing), db, mgr.bus, up_hold_s=20.0, clock=lambda: clock["t"], host_load=host_load
+        mgr, FakeSched(queued, playing), db, mgr.bus, up_hold_s=20.0, clock=lambda: clock["t"], host_load=host_load,
+        available_memory=available_memory,
     )
     return db, mgr, scaler, clock
 
@@ -806,3 +811,155 @@ async def test_replica_removed_mid_synthesize_surfaces_the_real_error():
     release.set()
     with pytest.raises(httpx.ReadError):
         await task
+
+
+# -- RAM (#247) -----------------------------------------------------------------
+
+GB = 1024 * 1024 * 1024
+
+
+def test_growth_also_needs_ram_for_one_more_engine_plus_the_margin():
+    from app.services.engine_scaler import RAM_MARGIN_MB
+
+    # Lots of VRAM, but RAM for the margin and less than 1.5 engines: no growth.
+    assert step(1, 1, want=5, now=50.0, ram_free_mb=RAM_MARGIN_MB + 2000.0, ram_per_engine_mb=1600.0) == (1, None)
+    # Room for 1.5 engines past the margin: the hold starts.
+    assert step(1, 1, want=5, now=50.0, ram_free_mb=RAM_MARGIN_MB + 2400.0, ram_per_engine_mb=1600.0) == (1, 50.0)
+    # RAM unknown: VRAM alone decides, as before.
+    assert step(1, 1, want=5, now=50.0, ram_free_mb=None, ram_per_engine_mb=1600.0) == (1, 50.0)
+    # Fast growth to a learned size needs room for one engine, not 1.5.
+    assert step(1, 1, want=5, now=50.0, learned=3, ram_free_mb=RAM_MARGIN_MB + 1700.0, ram_per_engine_mb=1600.0) == (1, 50.0)
+
+
+def test_ram_fits_counts_the_running_engines_and_never_says_zero():
+    from app.services.engine_scaler import RAM_MARGIN_MB, ram_fits
+
+    assert ram_fits(1, RAM_MARGIN_MB + 3 * 1600.0 + 10, 1600.0) == 4
+    assert ram_fits(3, 100.0, 1600.0) == 3  # what runs is already in the figure
+    assert ram_fits(1, 0.0, 1600.0) == 1
+    assert ram_fits(1, None, 1600.0) is None
+
+
+async def test_low_ram_with_lots_of_vram_keeps_one_engine_and_says_why(tmp_path):
+    """A 24 GB card with 2 GB used and a 16 GB computer with 3 GB
+    available: VRAM has room for a dozen engines, RAM for none."""
+    db, mgr, scaler, clock = await _scaler(
+        tmp_path, queued=6, usage=VramUsage(used_mb=2000, total_mb=24000), available_memory=lambda: 3 * GB
+    )
+    try:
+        for t in (0.0, 30.0, 60.0, 120.0, 600.0):
+            clock["t"] = t
+            await scaler.tick()
+            assert scaler.desired == 1
+        snap = scaler.snapshot()
+        assert snap["reason"] == "low_ram" and snap["auto_available"]
+        assert snap["ram_free_mb"] == 3072 and snap["ram_per_engine_mb"] == 1600 and snap["ram_fits"] == 1
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_the_pool_grows_only_as_far_as_ram_allows(tmp_path):
+    from app.services.engine_scaler import RAM_MARGIN_MB
+
+    # RAM for 1.5 more engines past the margin: one more, then no further.
+    mem = {"mb": RAM_MARGIN_MB + 1.5 * 1600 + 50}
+    db, mgr, scaler, clock = await _scaler(
+        tmp_path, queued=6, usage=VramUsage(used_mb=2000, total_mb=24000),
+        available_memory=lambda: int(mem["mb"] * 1024 * 1024),
+    )
+    try:
+        await scaler.tick()
+        clock["t"] = 25.0
+        await scaler.tick()
+        assert scaler.desired == 2
+        await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock"])
+        mem["mb"] -= 1600  # the new engine took its RAM
+        for t in (30.0, 60.0, 90.0, 200.0):
+            clock["t"] = t
+            await scaler.tick()
+        assert scaler.desired == 2
+        assert scaler.snapshot()["reason"] == "low_ram"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_low_memory_gives_engines_back_one_per_tick_never_below_one(tmp_path):
+    from app.services.engine_scaler import RAM_LOW_MB
+
+    mem = {"mb": RAM_LOW_MB - 100}
+    db, mgr, scaler, clock = await _scaler(
+        tmp_path, queued=6, usage=VramUsage(used_mb=2000, total_mb=24000), sockets=3,
+        available_memory=lambda: int(mem["mb"] * 1024 * 1024),
+    )
+    try:
+        scaler.desired = 3
+        await scaler.tick()
+        assert scaler.desired == 2 and scaler.snapshot()["reason"] == "low_ram"
+        await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock"])
+        clock["t"] = 3.0
+        await scaler.tick()
+        assert scaler.desired == 1
+        await mgr.set_pool_sockets("kokoro", ["/r/engine.sock"])
+        for t in (6.0, 9.0, 12.0):
+            clock["t"] = t
+            await scaler.tick()
+            assert scaler.desired == 1  # never below one
+        # memory back: still the cool-down before growing again
+        mem["mb"] = 30_000
+        clock["t"] = 40.0
+        await scaler.tick()
+        assert scaler.desired == 1
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_ram_per_engine_is_what_loaded_engines_report_else_engines_yaml(tmp_path):
+    db, mgr, scaler, clock = await _scaler(
+        tmp_path, queued=1, usage=VramUsage(used_mb=2000, total_mb=24000), sockets=2, ram_mb={"gpu": 2100},
+    )
+    try:
+        assert scaler._ram_per_engine_mb() == 2100.0  # nothing loaded: engines.yaml
+        a, b = scaler._pool()
+        a.cache = {"loaded": True, "vram_used_mb": 1000.0, "ram_private_mb": 1500.0}
+        b.cache = {"loaded": True, "vram_used_mb": 1000.0, "ram_private_mb": 1750.0}
+        assert scaler._ram_per_engine_mb() == 1750.0  # the most a loaded one holds
+        b.cache = {"loaded": False, "ram_private_mb": 300.0}
+        assert scaler._ram_per_engine_mb() == 1500.0
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_engine_health_carries_ram_private_mb_into_the_instance_cache(tmp_path):
+    from app.services.engines import EngineManager as EM
+
+    eng = FakeEngine("kokoro", "http://kotoba", coresident=True, vram_used_mb=1000, ram_private_mb=1536.0)
+    eng.do_load()
+    cfg = EngineConfig(id="kokoro", display_name="K", url="http://kotoba")
+    mgr = EM(EventBus(), [cfg], transport=make_transport([eng]), vram_reader=FakeVramReader(VramUsage(used_mb=0, total_mb=8000)))
+    try:
+        inst = mgr._pool(cfg)[0]
+        cache = await mgr._refresh_instance(inst, cfg)
+        assert cache["ram_private_mb"] == 1536.0
+    finally:
+        await mgr.stop()
+
+
+async def test_a_fixed_count_is_not_limited_but_says_how_many_fit(tmp_path):
+    from app.services.engine_scaler import RAM_MARGIN_MB
+
+    db, mgr, scaler, clock = await _scaler(
+        tmp_path, queued=1, usage=VramUsage(used_mb=2000, total_mb=24000), limit=6,
+        available_memory=lambda: int((RAM_MARGIN_MB + 2 * 1600 + 10) * 1024 * 1024),
+    )
+    try:
+        await scaler.tick()
+        snap = scaler.snapshot()
+        assert snap["desired"] == 6 and snap["reason"] == "fixed"
+        assert snap["ram_fits"] == 3  # the one running + two more
+    finally:
+        await mgr.stop()
+        await db.close()

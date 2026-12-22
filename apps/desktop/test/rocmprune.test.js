@@ -1,4 +1,6 @@
 "use strict";
+// A disk with room for any runtime, so these tests don't depend on the machine's free space (#253).
+const plentyOfSpace = () => ({ bavail: 1e6, bsize: 1e6 });
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -183,7 +185,7 @@ function fakeRun() {
 }
 
 function rocmRuntime(ctx, gpuTargets, run = fakeRun()) {
-  return createRuntime({ ...ctx, flavor: "rocm", uv: "uv", run, platform: "linux", gpuTargets, log: () => {} });
+  return createRuntime({ statfs: plentyOfSpace, ...ctx, flavor: "rocm", uv: "uv", run, platform: "linux", gpuTargets, log: () => {} });
 }
 
 test("runtime: a rocm install is shrunk to the detected GPUs before the smoke import", async () => {
@@ -204,7 +206,7 @@ test("runtime: no detected GPU, or the cpu flavor, means no shrinking", async ()
   assert.equal(prunedInfo(rt.venvDir), null);
   assert.equal(fs.existsSync(path.join(rt.venvDir, "lib/python3.12/site-packages/triton")), true);
 
-  const cpu = createRuntime({ ...setupRuntime(), flavor: "cpu", uv: "uv", run: fakeRun(), platform: "linux", gpuTargets: ["gfx1100"] });
+  const cpu = createRuntime({ statfs: plentyOfSpace, ...setupRuntime(), flavor: "cpu", uv: "uv", run: fakeRun(), platform: "linux", gpuTargets: ["gfx1100"] });
   await cpu.install();
   assert.equal(prunedInfo(cpu.venvDir), null);
 });
@@ -222,7 +224,7 @@ test("runtime: a ready venv from before shrinking is shrunk in place by shrink()
 test("runtime: shrink() never throws (and leaves no marker) when pruning fails", async () => {
   const ctx = setupRuntime();
   await rocmRuntime(ctx, []).install();
-  const rt = createRuntime({
+  const rt = createRuntime({ statfs: plentyOfSpace, statfs: plentyOfSpace,
     ...ctx,
     flavor: "rocm",
     uv: "uv",

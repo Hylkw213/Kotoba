@@ -47,9 +47,8 @@ Timeline _timelineFromJson(Object? j) =>
 /// None on the Linux dev build (the sensors plugin has no Linux side).
 Stream<AccelSample> _accelerometer() => Platform.isLinux
     ? const Stream.empty()
-    : accelerometerEventStream(
-        samplingPeriod: SensorInterval.gameInterval,
-      ).map((e) => AccelSample(e.x, e.y, e.z));
+    : accelerometerEventStream(samplingPeriod: SensorInterval.gameInterval)
+          .map((e) => AccelSample(e.x, e.y, e.z));
 
 /// Bridge to the OS media session (notification, lock screen, headset
 /// buttons). Implemented on audio_service; tests pass null.
@@ -341,10 +340,17 @@ class PlayerHost extends ChangeNotifier
   /// playing stays loaded until this one is played (see [preview]).
   Future<PlayerController> open(Download d, {bool preview = false}) {
     final have = _loaded(d.exportId);
-    if (have != null) return Future.value(have);
+    if (have != null) return _again(have);
     final r = _opening.then((_) => _open(d, preview));
     _opening = r.then<void>((_) {}, onError: (Object _) {});
     return r;
+  }
+
+  /// A book opened again while still loaded: the computer may have moved on
+  /// since it was loaded, so the place question is checked again (#215).
+  Future<PlayerController> _again(PlayerController c) {
+    unawaited(c.recheckDesktop());
+    return Future.value(c);
   }
 
   /// Makes room for a new controller: the previous preview goes; [current]
@@ -454,7 +460,7 @@ class PlayerHost extends ChangeNotifier
   /// returns the already-loaded controller for it). Needs a connection.
   Future<PlayerController> openStream(DocSummary doc, {bool preview = false}) {
     final have = _loaded(streamId(doc.id));
-    if (have != null) return Future.value(have);
+    if (have != null) return _again(have);
     final r = _opening.then((_) => _openStream(doc, preview));
     _opening = r.then<void>((_) {}, onError: (Object _) {});
     return r;

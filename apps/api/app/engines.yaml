@@ -23,6 +23,11 @@ engines:
     languages: [en-US, en-GB, es, fr, hi, it, pt-BR]
     download_mb: {gpu: 330, cpu: 330}
     speed: {gpu: 30, cpu: 5}
+    # RAM one engine process holds once loaded (MB), the automatic pool's
+    # first guess until a loaded engine reports its own: measured 1.5 GB
+    # private on ROCm (2.45 GB RSS, 1.73 GB PSS) for 1 GB of VRAM (#247).
+    # Without it an engine gets config.py's DEFAULT_RAM_MB.
+    ram_mb: {gpu: 1600}
     weights:
       - {repo: hexgrad/Kokoro-82M, revision: f3ff3571791e39611d31c381e3a41a3af07b4987}
       # The model on a CPU (ADR 41); the voices come from the one above.

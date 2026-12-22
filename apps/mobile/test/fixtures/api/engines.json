@@ -11,6 +11,7 @@
     "warm": true,
     "device": "cpu",
     "vram_used_mb": 0.0,
+    "ram_private_mb": null,
     "progress": null,
     "max_chars": 300,
     "supports_speed": true,

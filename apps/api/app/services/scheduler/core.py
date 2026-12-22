@@ -89,6 +89,9 @@ class Scheduler:
         # Per-instance dispatch backoff (see `note_engine_unreachable`).
         self._engine_backoff_until: dict[str, float] = {}
         self._engine_backoff_delay: dict[str, float] = {}
+        # Until when no instance dispatches, after audio couldn't be saved
+        # (see `note_storage_failure`): the disk is shared by all of them.
+        self._storage_wait_until: float = 0.0
         # Per-chunk re-arm bookkeeping, keyed by (doc_id, chunk_id,
         # engine_id, voice_id, speed): rounds already spent, and the
         # `time.monotonic()` deadline of the next re-arm. In-memory only;
@@ -419,6 +422,9 @@ class Scheduler:
 
     def _note_engine_unreachable(self, instance_id: str) -> None:
         self._dispatcher.note_engine_unreachable(instance_id)
+
+    def _note_storage_failure(self) -> None:
+        self._dispatcher.note_storage_failure()
 
     async def _instance_loop(self, engine_id: str, instance_id: str) -> None:
         await self._dispatcher.run(engine_id, instance_id)
