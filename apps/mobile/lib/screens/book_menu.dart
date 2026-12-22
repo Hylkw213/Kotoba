@@ -86,6 +86,7 @@ String? _hint(BookMenuAction a) => switch (a) {
   BookMenuAction.unprepare => 'Clears the mark; the audio is kept',
   BookMenuAction.prepare => 'On your computer, and download to this phone',
   BookMenuAction.prepareNext => 'Moves it to the front of the queue',
+  BookMenuAction.reextract => "Reads the book's file again, for new chapters",
   _ => null,
 };
 

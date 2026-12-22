@@ -278,7 +278,7 @@ void main() {
       expect(style(t).fontSize, closeTo(19.2, 0.01));
       await tap('text-smaller');
       expect(style(t).fontSize, closeTo(17.6, 0.01));
-      await tap('Line spacing-open');
+      await tap('Spacing-open');
       expect(style(t).height, 2);
       await tap('Font-serif');
       expect(style(t).fontFamily, 'serif');
