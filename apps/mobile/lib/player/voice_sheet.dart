@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import '../logic/prepare_estimate.dart';
 import '../phone_speaker.dart';
 import '../screens/phone_voice_screen.dart';
 import '../state/chunk_downloader.dart';
@@ -79,7 +80,9 @@ class _VoiceSheetState extends State<VoiceSheet> {
   /// The phone's own book: the computer has no voices for it.
   bool get _own => LocalBooks.owns(_docId);
   BookDownloader? get _book => deps.downloads.books[_docId];
-  late final String? _language = bookLanguage(deps, c);
+
+  /// Null while the phone doesn't know it: then every voice is listed.
+  late String? _language = bookLanguage(deps, c);
 
   ({String key, String amount})? _saved;
   bool _savedRead = false;
@@ -95,6 +98,20 @@ class _VoiceSheetState extends State<VoiceSheet> {
     unawaited(_readSaved());
     unawaited(_voices?.load());
     unawaited(_choices.refresh());
+    if (_language == null) unawaited(_askLanguage());
+  }
+
+  /// A book the player knows no details of (opened from a download, before
+  /// its text is saved): the computer says which language it is in, so the
+  /// list holds only the voices that can read it.
+  Future<void> _askLanguage() async {
+    final api = deps.app.api;
+    if (_own || api == null || !deps.app.isConnected) return;
+    try {
+      final doc = await api.getDoc(_docId);
+      if (!mounted || doc.language == null || doc.language!.isEmpty) return;
+      setState(() => _language = doc.language);
+    } catch (_) {} // listed unfiltered, as before
   }
 
   @override
@@ -455,16 +472,23 @@ class _VoiceSheetState extends State<VoiceSheet> {
     final connected = deps.app.isConnected;
     final playing = c.phoneVoice.inUse ? null : c.preparedVoice?.call();
     final coming = _book?.newVoice;
+    final listed = _choices
+        .voicesFor(_language)
+        // Listed above, unless the computer has moved on from it.
+        .where(
+          (v) => v.key != coming && (v.key != _saved?.key || coming != null),
+        );
     final all = _choices.favouritesFirst(
-      _choices
-          .voicesFor(_language)
-          // Listed above, unless the computer has moved on from it.
-          .where(
-            (v) => v.key != coming && (v.key != _saved?.key || coming != null),
-          ),
+      // The user's own mixes and voices next: at the end of a model's
+      // voices they were out of sight.
+      [
+        ...listed.where((v) => v.voice.isOwn),
+        ...listed.where((v) => !v.voice.isOwn),
+      ],
       (v) => v.key,
     );
     final models = {for (final v in all) v.model.id};
+    final languages = {for (final v in all) primaryLanguage(v.voice.language)};
     return ExpansionTile(
       key: const Key('voice-computer'),
       tilePadding: const EdgeInsets.symmetric(horizontal: 24),
@@ -489,9 +513,11 @@ class _VoiceSheetState extends State<VoiceSheet> {
             key: Key('voice-${v.key}'),
             id: 'voice-${v.key}',
             name: _choices.nameOf(v.key),
-            subtitle: models.length > 1
-                ? v.model.displayName
-                : v.voice.description,
+            subtitle: _computerSubtitle(
+              v,
+              model: models.length > 1,
+              language: languages.length > 1,
+            ),
             samples: _samples,
             sampleKey: v.key,
             sample: _choices.canSample(v.key)
@@ -507,6 +533,21 @@ class _VoiceSheetState extends State<VoiceSheet> {
       ],
     );
   }
+}
+
+/// What tells a computer voice apart in the list: its model and its
+/// language when the list holds several, else its description.
+String? _computerSubtitle(
+  ComputerVoice v, {
+  required bool model,
+  required bool language,
+}) {
+  final parts = [
+    if (model) v.model.displayName,
+    if (language) v.voice.languageLabel ?? languageName(v.voice.language),
+    if (v.voice.isOwn) 'Your voice',
+  ];
+  return parts.isEmpty ? v.voice.description : parts.join(' · ');
 }
 
 /// Who reads the book, at the top of the player; opens the [VoiceSheet].

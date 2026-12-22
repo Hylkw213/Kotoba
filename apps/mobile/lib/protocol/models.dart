@@ -326,6 +326,7 @@ class EngineVoice {
     this.description,
     this.language = 'en-US',
     this.languageLabel,
+    this.made,
   });
   final String id;
   final String name;
@@ -333,12 +334,20 @@ class EngineVoice {
   final String language;
   final String? languageLabel;
 
+  /// How the user made it ("blend", "design", "clone", "pace"); null for a
+  /// voice that came with the model.
+  final String? made;
+
+  /// One the user made on the computer, not one of the model's own.
+  bool get isOwn => made != null;
+
   factory EngineVoice.fromJson(Map<String, dynamic> j) => EngineVoice(
     id: j['id'] as String,
     name: (j['name'] as String?) ?? j['id'] as String,
     description: j['description'] as String?,
     language: (j['language'] as String?) ?? 'en-US',
     languageLabel: j['language_label'] as String?,
+    made: j['made'] as String?,
   );
 
   Map<String, dynamic> toJson() => {
@@ -347,6 +356,7 @@ class EngineVoice {
     'description': ?description,
     'language': language,
     'language_label': ?languageLabel,
+    'made': ?made,
   };
 }
 
