@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { resolvePaths, baseDir, logDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, linkDevSource, firstNotOwned, firstNotWritable, notWritableMessage, PYTHON_PACKAGES, MAX_PARALLEL } = require("../src/paths");
+const { resolvePaths, baseDir, logDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, linkDevSource, firstNotOwned, firstNotWritable, folderProblem, PYTHON_PACKAGES, MAX_PARALLEL } = require("../src/paths");
 
 // Uses a real temp dir (not a mocked fs) -- resolvePaths' job is exactly
 // "create these real directories", so faking fs would test nothing.
@@ -172,8 +172,20 @@ test("firstNotWritable: a read-only disk, and what the start screen says (#244)"
   };
   const found = firstNotWritable(["/home/u/.local/share/kotoba/data"], fakeFs);
   assert.deepEqual(found, { path: "/home/u/.local/share/kotoba/data", code: "EROFS" });
-  const msg = notWritableMessage(found);
-  assert.equal(msg.text, "Kotoba can't write to its data folder");
-  assert.match(msg.detail, /\/home\/u\/\.local\/share\/kotoba\/data is on a disk that is read-only/);
-  assert.match(notWritableMessage({ path: "/x", code: "EACCES" }).detail, /owner and permissions/);
+  const problem = folderProblem(["/home/u/.local/share/kotoba/data"], { fsImpl: fakeFs });
+  assert.equal(problem.text, "Kotoba can't write to its data folder");
+  assert.match(problem.advice, /^\/home\/u\/\.local\/share\/kotoba\/data can't be written to\. The disk it is on is read-only/);
+  assert.match(problem.details, /Error: EROFS/);
+  assert.deepEqual(problem.buttons, [{ id: "retry", label: "Check again" }]);
+});
+
+test("folderProblem: null when all is well; another user's files come first (#244)", () => {
+  const home = tmpHome();
+  fs.mkdirSync(path.join(home, "data"));
+  assert.equal(folderProblem([path.join(home, "data")], { uid: process.getuid?.() ?? null }), null);
+  if (process.getuid) {
+    const p = folderProblem([path.join(home, "data")], { uid: process.getuid() + 1, user: "me" });
+    assert.equal(p.text, "Kotoba can't write to its own files");
+    assert.equal(p.command, `sudo chown -R me: ${home}`);
+  }
 });

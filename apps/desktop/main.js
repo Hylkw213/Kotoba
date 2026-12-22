@@ -184,10 +184,25 @@ function progress(text, extra = {}) {
 
 // Quit is always offered alongside whatever's retryable, so a stuck error
 // screen never leaves someone with no way out but to kill the process.
+// The start-error screen (splash.html), for any problem at start: `text` is
+// its title. `detail` is the plain-words advice, optionally followed by a
+// blank line and a log that is folded away. Or give them separately:
+// `opts.advice` (shown) and `opts.details` (folded under "Show details").
+// `opts.command` is a command to copy, `opts.buttons` the buttons before Quit
+// (default: Retry).
 function fail(text, detail, opts = {}) {
   const buttons = [...(opts.buttons || [{ id: "retry", label: "Retry" }]), { id: "quit", label: "Quit" }];
   console.error(`[kotoba] error: ${text}${opts.command ? ` (fix: ${opts.command})` : ""}`);
-  sendStatus({ phase: "error", text, detail: detail || "", command: opts.command, programs: opts.programs, buttons });
+  sendStatus({
+    phase: "error",
+    text,
+    detail: detail || "",
+    advice: opts.advice,
+    details: opts.details,
+    command: opts.command,
+    programs: opts.programs,
+    buttons,
+  });
 }
 
 // Best-effort distro detection for the "missing programs" screen (wording
@@ -495,23 +510,13 @@ async function start() {
     overlay = overlayMod.createOverlay({ dir: paths.socketDir, fs });
     // Linux only: the Docker version never ran on Windows (and Windows has
     // no getuid).
-    const notOwned = WIN ? null : pathsMod.firstNotOwned([paths.dataDir, paths.modelsDir], process.getuid());
-    if (notOwned) {
-      const base = path.dirname(paths.dataDir);
-      return fail(
-        "Kotoba can't write to its own files",
-        `${notOwned} belongs to another user. The Docker version of Kotoba ran as root and left files like this behind; the app now runs as you, so it needs them back.`,
-        { command: `sudo chown -R ${os.userInfo().username}: ${base}` },
-      );
-    }
-    // Read-only (a read-only mount, or a disk Linux remounted read-only
-    // after an error), or a mode without write: the api would start as if
-    // all were well and then fail every write (#244).
-    const notWritable = pathsMod.firstNotWritable([paths.dataDir, paths.modelsDir]);
-    if (notWritable) {
-      const msg = pathsMod.notWritableMessage(notWritable);
-      return fail(msg.text, msg.detail, { buttons: [{ id: "retry", label: "Check again" }] });
-    }
+    // Folders Kotoba can't write to: owned by another user, read-only, or
+    // a mode without write (#244). The api would start as if all were well.
+    const problem = pathsMod.folderProblem([paths.dataDir, paths.modelsDir], {
+      uid: WIN ? null : process.getuid(),
+      user: os.userInfo().username,
+    });
+    if (problem) return fail(problem.text, "", problem);
     let uv = paths.uv;
     if (DEV) {
       pathsMod.linkDevSource(paths.pythonPath, REPO_DIR);
