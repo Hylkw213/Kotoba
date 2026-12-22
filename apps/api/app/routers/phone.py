@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from app.services.events import GLOBAL_TOPIC, format_sse
 from app.json_body import StrictJSONRoute
+from app.text_input import PlainText, without_control
 
 router = APIRouter(route_class=StrictJSONRoute, prefix="/api/phone", tags=["phone"])
 desktop_router = APIRouter(route_class=StrictJSONRoute, prefix="/api/desktop", tags=["phone"])
@@ -39,8 +40,8 @@ STALE_PLAYING_S = 60.0
 class NowPlayingIn(BaseModel):
     doc_id: str | None = None
     export_id: str | None = None
-    title: str | None = None
-    chapter_title: str | None = None
+    title: PlainText | None = None
+    chapter_title: PlainText | None = None
     playing: bool = False
     position_ms: int = Field(default=0, ge=0)
     duration_ms: int | None = Field(default=None, ge=0)
@@ -49,7 +50,7 @@ class NowPlayingIn(BaseModel):
     offset_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     # The phone's current name; wins over the proxy's X-Kotoba-Device-Name
     # (the name stored when it paired, possibly an older one).
-    device_name: str | None = None
+    device_name: PlainText | None = None
 
 
 class NowPlaying(NowPlayingIn):
@@ -87,7 +88,7 @@ async def put_now_playing(
         request.app.state.now_playing = None
         await _publish(request, None)
         return None
-    name = (body.device_name or "").strip()[:100] or unquote(x_kotoba_device_name or "").strip()[:100] or None
+    name = (body.device_name or "").strip()[:100] or without_control(unquote(x_kotoba_device_name or "")).strip()[:100] or None
     data = body.model_dump()
     data["updated_at"] = datetime.now(timezone.utc).isoformat()
     data["device_name"] = name
@@ -225,7 +226,7 @@ async def phone_remote(
 ) -> StreamingResponse:
     app = request.app
     st = _remote(request)
-    name = (device_name or "").strip()[:100] or unquote(x_kotoba_device_name or "").strip()[:100] or None
+    name = without_control(device_name or "").strip()[:100] or without_control(unquote(x_kotoba_device_name or "")).strip()[:100] or None
     bus = app.state.bus
 
     async def gen() -> AsyncIterator[str]:
