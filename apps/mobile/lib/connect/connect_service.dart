@@ -27,6 +27,9 @@ class ConnectService extends ChangeNotifier {
     this.resendState,
     this.onBookmarksChanged,
     this.bookmarkDebounce = const Duration(milliseconds: 500),
+    this.ownDeviceId,
+    this.onPositionChanged,
+    this.positionThrottle = const Duration(seconds: 10),
     this.backoffMin = const Duration(seconds: 1),
     this.backoffMax = const Duration(seconds: 30),
     Future<void> Function(Duration)? delay,
@@ -42,6 +45,7 @@ class ConnectService extends ChangeNotifier {
     required ConnectPlayer player,
     void Function()? resendState,
     void Function()? onBookmarksChanged,
+    void Function()? onPositionChanged,
   }) => ConnectService(
     api: () => app.isConnected ? app.api : null,
     isConnected: () => app.isConnected,
@@ -51,6 +55,8 @@ class ConnectService extends ChangeNotifier {
     deviceName: () => app.deviceName,
     resendState: resendState,
     onBookmarksChanged: onBookmarksChanged,
+    ownDeviceId: () => app.credentials?.deviceId,
+    onPositionChanged: onPositionChanged,
   );
 
   final KotobaApi? Function() api;
@@ -73,6 +79,19 @@ class ConnectService extends ChangeNotifier {
   final void Function()? onBookmarksChanged;
   final Duration bookmarkDebounce;
   Timer? _bookmarkTimer;
+
+  /// This phone's device id: its own position pushes come back on the
+  /// stream too (`doc.position` with its `device_id`) and are skipped.
+  final String? Function()? ownDeviceId;
+
+  /// Called when another device (the computer) moved a book's place, at most
+  /// once per [positionThrottle]: the Library reloads, so its Continue card
+  /// follows (#246). A computer that is being listened to saves its place
+  /// every few seconds.
+  final void Function()? onPositionChanged;
+  final Duration positionThrottle;
+  Timer? _positionTimer;
+  bool _positionPending = false;
   final Duration backoffMin;
   final Duration backoffMax;
   final Future<void> Function(Duration) _delay;
@@ -267,7 +286,28 @@ class ConnectService extends ChangeNotifier {
         _bookmarkTimer = Timer(bookmarkDebounce, () {
           if (!_disposed) onBookmarksChanged?.call();
         });
+      case 'doc.position':
+        final from = j is Map ? j['device_id'] : null;
+        if (from != null && from == ownDeviceId?.call()) return;
+        _positionChanged();
     }
+  }
+
+  /// The first change reloads at once; more within [positionThrottle] make
+  /// one more reload when it is over.
+  void _positionChanged() {
+    if (_positionTimer != null) {
+      _positionPending = true;
+      return;
+    }
+    onPositionChanged?.call();
+    _positionTimer = Timer(positionThrottle, () {
+      _positionTimer = null;
+      if (_positionPending && !_disposed) {
+        _positionPending = false;
+        _positionChanged();
+      }
+    });
   }
 
   // ---- sending to the desktop --------------------------------------------
@@ -392,6 +432,7 @@ class ConnectService extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _bookmarkTimer?.cancel();
+    _positionTimer?.cancel();
     connectionChanges?.removeListener(_check);
     _stop();
     super.dispose();
