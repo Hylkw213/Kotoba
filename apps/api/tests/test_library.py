@@ -479,14 +479,14 @@ async def test_sync_library_skips_unreadable_entry_without_failing(
 ):
     await _configure_library(client, monkeypatch, library_root, tmp_path)
 
-    original_copyfile = shutil.copyfile
+    original_copy = library_sync._copy_book
 
-    def flaky_copyfile(src, dst):
+    def flaky_copy(src, dst, progress):
         if Path(src).name == "Foundation.epub":
             raise OSError("simulated unreadable file")
-        return original_copyfile(src, dst)
+        return original_copy(src, dst, progress)
 
-    monkeypatch.setattr(library_sync.shutil, "copyfile", flaky_copyfile)
+    monkeypatch.setattr(library_sync, "_copy_book", flaky_copy)
 
     r = await client.post("/api/library/sync")
     assert r.status_code == 200, r.text

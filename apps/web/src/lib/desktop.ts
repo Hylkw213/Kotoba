@@ -67,6 +67,11 @@ export interface SetupStatus {
   detail?: string;
   /** Picking up an install an earlier launch didn't finish. */
   resumed?: boolean;
+  /** On an error: what happened and what to do, in plain words (shown),
+   * and the technical details (folded under "Show details"). When set, they
+   * take the place of `detail` (main.js's fail(), #244 and #253). */
+  advice?: string;
+  details?: string;
   /** On an error: a command to fix it, shown with a Copy button. */
   command?: string;
   buttons?: SetupButton[];
