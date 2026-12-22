@@ -212,4 +212,55 @@ function firstNotOwned(dirs, uid) {
   return null;
 }
 
-module.exports = { MAX_PARALLEL, ENGINE_SOCKET_NAMES, VOICE_MODEL_IDS, baseDir, phoneParentDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };
+// The first of `dirs` (or a file right in one of them, such as the
+// database) that Kotoba can't write to, as { path, code }, or null (#244).
+// Owned by us isn't enough: a read-only mount (or a disk the kernel
+// remounted read-only after an error) or a mode without write leaves the
+// api starting as if all were well, then failing every write. Tries a real
+// write in each folder (removed again); missing folders are skipped.
+const NOT_WRITABLE_CODES = new Set(["EROFS", "EACCES", "EPERM"]);
+
+function firstNotWritable(dirs, fsImpl = fs) {
+  for (const dir of dirs) {
+    let entries;
+    try {
+      if (!fsImpl.statSync(dir).isDirectory()) continue;
+      entries = fsImpl.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue; // not there yet: created later, by something that says so
+    }
+    const probe = path.join(dir, `.kotoba-write-test-${process.pid}`);
+    try {
+      fsImpl.writeFileSync(probe, "");
+      fsImpl.unlinkSync(probe);
+    } catch (err) {
+      if (NOT_WRITABLE_CODES.has(err.code)) return { path: dir, code: err.code };
+    }
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const file = path.join(dir, entry.name);
+      try {
+        fsImpl.accessSync(file, fs.constants.W_OK);
+      } catch (err) {
+        if (NOT_WRITABLE_CODES.has(err.code)) return { path: file, code: err.code };
+      }
+    }
+  }
+  return null;
+}
+
+// What the start screen says about `firstNotWritable`'s answer.
+function notWritableMessage({ path: p, code }) {
+  if (code === "EROFS") {
+    return {
+      text: "Kotoba can't write to its data folder",
+      detail: `${p} is on a disk that is read-only. Check the disk: Linux makes a disk read-only after an error on it. Then press Check again.`,
+    };
+  }
+  return {
+    text: "Kotoba can't write to its data folder",
+    detail: `${p} can't be written to. Check the folder's owner and permissions, then press Check again.`,
+  };
+}
+
+module.exports = { MAX_PARALLEL, ENGINE_SOCKET_NAMES, VOICE_MODEL_IDS, baseDir, phoneParentDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, firstNotWritable, notWritableMessage, PYTHON_PACKAGES };

@@ -504,6 +504,14 @@ async function start() {
         { command: `sudo chown -R ${os.userInfo().username}: ${base}` },
       );
     }
+    // Read-only (a read-only mount, or a disk Linux remounted read-only
+    // after an error), or a mode without write: the api would start as if
+    // all were well and then fail every write (#244).
+    const notWritable = pathsMod.firstNotWritable([paths.dataDir, paths.modelsDir]);
+    if (notWritable) {
+      const msg = pathsMod.notWritableMessage(notWritable);
+      return fail(msg.text, msg.detail, { buttons: [{ id: "retry", label: "Check again" }] });
+    }
     let uv = paths.uv;
     if (DEV) {
       pathsMod.linkDevSource(paths.pythonPath, REPO_DIR);

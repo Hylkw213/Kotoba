@@ -16,6 +16,10 @@ const { isTcp, tcpUrl } = require("./endpoint");
 const { engineModule } = require("./voicemodels");
 
 const LOG_LINES = 200;
+// Each process's log is kept under this size (#244): past it, the log so
+// far becomes `<name>.log.1` (replacing the one before) and `<name>.log`
+// starts again. A loop that logs a traceback per try can't fill the disk.
+const LOG_MAX_BYTES = 20 * 1024 * 1024;
 
 // What a process listening on a port it picked itself prints first
 // (engines/common/listen.py, apps/api/app/serve.py; Windows, ADR 0037).
@@ -248,6 +252,7 @@ function createProcs({
   // Windows: asks the api to shut down cleanly (POST /api/shutdown), since
   // the only signal there is taskkill /F. Resolves { status } or rejects.
   requestApiShutdown = null,
+  logMaxBytes = LOG_MAX_BYTES,
 }) {
   const running = new Map(); // name -> { child, exited: Promise }
   const tails = new Map(); // name -> last LOG_LINES lines
@@ -345,19 +350,56 @@ function createProcs({
   function launch(spec) {
     tails.set(spec.name, []);
     reported.delete(spec.name);
-    const logStream = fs.createWriteStream(path.join(logDir, `${spec.name}.log`), { flags: "w" });
+    const logFile = path.join(logDir, `${spec.name}.log`);
+    // Don't let a log-file error (disk full, dir removed) become an
+    // uncaught exception in the main process.
+    const openLog = () => {
+      // Opened at once (not asynchronously by the stream), so the file is
+      // there to be renamed however soon the next rotation comes.
+      let fd = null;
+      try {
+        fd = fs.openSync(logFile, "w");
+      } catch {
+        // the stream reports it (below)
+      }
+      const stream = fd === null ? fs.createWriteStream(logFile, { flags: "w" }) : fs.createWriteStream(logFile, { fd });
+      stream.on("error", (err) => console.error(`[kotoba] ${spec.name} log: ${err.message}`));
+      return stream;
+    };
+    let logStream = openLog();
+    let logBytes = 0;
+    // Keeps the log under `logMaxBytes` (see LOG_MAX_BYTES). The open
+    // stream finishes writing into the renamed file.
+    const writeLog = (text) => {
+      if (logStream.writableEnded) return;
+      if (logBytes > 0 && logBytes + Buffer.byteLength(text) > logMaxBytes) {
+        try {
+          fs.renameSync(logFile, `${logFile}.1`);
+          logStream.end();
+          logStream = openLog();
+          logBytes = 0;
+          const note = `[kotoba] ${spec.name}.log reached ${Math.round(logMaxBytes / 1048576)} MB: the output before this is in ${spec.name}.log.1\n`;
+          logStream.write(note);
+          logBytes += Buffer.byteLength(note);
+        } catch (err) {
+          // Can't keep it small: stop writing rather than fill the disk.
+          console.error(`[kotoba] ${spec.name} log: couldn't start a new one: ${err.message}`);
+          logStream.end(`[kotoba] ${spec.name}.log reached its size limit; the output after this isn't kept\n`);
+          return;
+        }
+      }
+      logStream.write(text);
+      logBytes += Buffer.byteLength(text);
+    };
     // Function values are filled in now (a port another process reported).
     const env = Object.fromEntries(Object.entries(spec.env).map(([k, v]) => [k, typeof v === "function" ? v() : v]));
     const child = spawn(spec.cmd, spec.args, { env, detached: !win, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    // Don't let a log-file error (disk full, dir removed) become an
-    // uncaught exception in the main process.
-    logStream.on("error", (err) => console.error(`[kotoba] ${spec.name} log: ${err.message}`));
     // One partial-line buffer per stream, so a half line on stderr isn't
     // glued to the next chunk of stdout.
     const partials = { stdout: "", stderr: "" };
     const onData = (which) => (chunk) => {
       const text = chunk.toString();
-      if (!logStream.writableEnded) logStream.write(text);
+      writeLog(text);
       const lines = (partials[which] + text).split(/\r?\n/);
       partials[which] = lines.pop();
       for (const line of lines) {
