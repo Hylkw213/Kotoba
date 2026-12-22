@@ -48,7 +48,7 @@ from fastapi import FastAPI
 
 from app.db import Database, Transaction
 from app.models import GenerationItem, GenerationState
-from app.services import audio_store
+from app.services import audio_store, disk_space
 from app.services.events import GLOBAL_TOPIC
 
 
@@ -394,6 +394,7 @@ async def queue_state(app: FastAPI) -> GenerationState:
         paused=engines.vram_pressure,
         vram_pressure=engines.vram_pressure,
         downloads_paused=downloads_paused,
+        disk_full=disk_space.current(),
         active_doc_id=active_doc_id,
         playing_doc_id=playing_doc_id,
         items=items,

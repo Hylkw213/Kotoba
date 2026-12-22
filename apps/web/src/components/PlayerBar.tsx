@@ -640,7 +640,13 @@ export function PlayerBar({
         )
       : null;
 
-  if (stall && stall.kind !== "waiting") {
+  const diskFull = generation?.disk_full ?? null;
+  if (diskFull && !currentChunkFailed && (playbackState === "buffering" || playbackState === "loading")) {
+    // Nothing can be saved, so nothing new can play: say why rather than
+    // "Waiting for audio to be made" forever (#243). Goes on by itself.
+    notice = diskFull.message;
+    noticeTitle = "Playback goes on by itself once there is room";
+  } else if (stall && stall.kind !== "waiting") {
     // The server already has the audio the element needs, so nothing is
     // being synthesized for it -- the player is just loading it. Say so
     // plainly instead of blaming synthesis.

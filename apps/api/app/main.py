@@ -39,7 +39,7 @@ from app.services import (
     audio_retention, audio_store, body_start, book_details, doc_language, extraction, generation, library_sync,
     mixed_voices, trash,
 )
-from app.services import backup
+from app.services import backup, disk_space
 from app.services import shutdown as shutdown_state
 from app.services import voice_models
 from app.services import export as export_service
@@ -196,6 +196,10 @@ async def lifespan(app: FastAPI):
 
     # The Queue page's "waiting for another app" banner follows VRAM pressure.
     app.state.engines.on_pressure_change = lambda: generation.refresh_and_publish(app)
+    # A full disk (#243) and room again reach the player and the Queue page
+    # the same way.
+    disk_space.reset()
+    disk_space.add_listener(lambda: generation.refresh_and_publish(app))
 
     app.state.scheduler = Scheduler(app.state.db, app.state.bus, app.state.engines)
     await app.state.scheduler.start()
@@ -406,6 +410,18 @@ async def request_validation_error(_request: Request, exc: RequestValidationErro
     input back, and encoding that raised a ValueError, so the client got a
     500 and a reset connection instead of the 422 (#202)."""
     return JSONResponse(status_code=422, content={"detail": _json_safe(jsonable_encoder(exc.errors()))})
+
+
+@app.exception_handler(OSError)
+async def disk_full_error(_request: Request, exc: OSError) -> JSONResponse:
+    """A write that failed because the disk is full (#243) is a 507 with
+    plain words, not a bare 500 "Internal Server Error": an upload, the
+    player's padded audio, anything that saves a file. Every other OSError
+    goes on to be the 500 it always was."""
+    if not disk_space.is_disk_full(exc):
+        raise exc
+    await disk_space.report_full()
+    return JSONResponse(status_code=507, content={"detail": disk_space.describe()})
 
 
 if STATIC_DIR.exists():

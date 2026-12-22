@@ -97,6 +97,13 @@ class InstanceDispatcher:
         for instance_id in self.instance_ids_for_engine(engine_id):
             self.wake_instance(instance_id)
 
+    def wake_siblings(self, instance_id: str) -> None:
+        """Wakes every other instance loop of `instance_id`'s engine."""
+        engine_id = instance_id.split("#", 1)[0]
+        for other in self.instance_ids_for_engine(engine_id):
+            if other != instance_id:
+                self.wake_instance(other)
+
     def wake_all(self) -> None:
         """Wakes every existing instance loop task, for every engine."""
         for instance_id in list(self._s._wake.keys()):
@@ -172,6 +179,21 @@ class InstanceDispatcher:
             "instance %r unreachable/erroring; backing off its synthesis queue for %.1fs", instance_id, delay
         )
 
+    def note_storage_failure(self) -> None:
+        """A part's audio couldn't be saved (full or read-only disk, #243):
+        every instance waits `STORAGE_RETRY_S` before dispatching again. Not
+        the engine's fault, so its backoff is left alone; and a fixed wait,
+        so preparing goes on soon after space is freed."""
+        s = self._s
+        s._storage_wait_until = time.monotonic() + tunables.STORAGE_RETRY_S
+
+    def hold_remaining(self, instance_id: str) -> float:
+        """Seconds before `instance_id` may dispatch again: its own backoff,
+        or the wait after a failed save, whichever ends later."""
+        s = self._s
+        until = max(s._engine_backoff_until.get(instance_id, 0.0), s._storage_wait_until)
+        return until - time.monotonic()
+
     # -- the loop -----------------------------------------------------------------
 
     def _start_job(self, instance_id: str, job: dict, reserved: set[tuple]) -> asyncio.Task:
@@ -230,7 +252,7 @@ class InstanceDispatcher:
                 # While backed off, dispatch nothing new to this instance;
                 # wait out the delay (or an early wake, e.g. recovery
                 # clearing it). In-flight jobs are still awaited below.
-                backoff_remaining = s._engine_backoff_until.get(instance_id, 0.0) - time.monotonic()
+                backoff_remaining = self.hold_remaining(instance_id)
                 if backoff_remaining > 0 and not inflight:
                     release()
                     await _wait_for_wake(wake, min(tunables.IDLE_POLL_S, backoff_remaining))
@@ -261,7 +283,7 @@ class InstanceDispatcher:
 
                 while (
                     len(inflight) < self.concurrency(engine_id, instance_id)
-                    and s._engine_backoff_until.get(instance_id, 0.0) <= time.monotonic()
+                    and self.hold_remaining(instance_id) <= 0
                 ):
                     if is_reserved:
                         # Priority + position first, always. In a pool of 1,
