@@ -138,7 +138,7 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
           <>
             <SettingItem
               label="Engines per book"
-              description="Automatic adds engines while there's video memory to spare, so a book is ready sooner, and gives them back when another app needs it. Enter a number to always use exactly that many."
+              description="Automatic adds engines while there's video memory and RAM to spare, so a book is ready sooner, and gives them back when another app needs it. Enter a number to always use exactly that many."
               htmlFor="settings-parallel-prepare"
               status={{ id: "settings-pool-status", text: poolStatusLine(pool) }}
               error={

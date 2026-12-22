@@ -35,6 +35,10 @@ class HealthResponse(BaseModel):
     warm: bool
     device: str
     vram_used_mb: float | None = None
+    # The engine process's private RAM (common/ram.py): what one more engine
+    # costs in RAM, for the automatic pool (#247). None: unknown (not Linux,
+    # or an older engine).
+    ram_private_mb: float | None = None
     progress: Progress | None = None
     error: str | None = None
 
