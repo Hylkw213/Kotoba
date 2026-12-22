@@ -56,7 +56,9 @@ const ALLOWLIST = [
   ["DELETE", /^\/api\/phone\/now-playing$/],
   // Kotoba Connect: the desktop's playback state, commands to the desktop
   // player, and the long-lived SSE stream the phone reads its commands from
-  // (the api pings every 15 s, well inside STREAM_IDLE_MS).
+  // (the api pings every 15 s, well inside STREAM_IDLE_MS). Those pings also
+  // keep STREAM_IDLE_MS and TCP keepalive from noticing a vanished phone:
+  // the dialer's liveness check does (src/phone/liveness.js, #257).
   ["GET", /^\/api\/desktop\/now-playing$/],
   ["POST", /^\/api\/desktop\/command$/],
   ["GET", /^\/api\/phone\/remote$/],

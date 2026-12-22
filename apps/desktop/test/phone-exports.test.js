@@ -402,3 +402,26 @@ test("afterApiDelete: an export delete withdraws at once, a book delete reconcil
   afterApiDelete(svc, "not a url");
   assert.deepEqual(calls, [["withdraw", "job_1"], ["reconcile"]]);
 });
+
+test("a phone that goes silent is dropped after silentMs, every socket of it; one that keeps talking stays (#257)", async (t) => {
+  const quick = { liveCheckMs: 50, silentMs: 700, knownMs: 1e9 }; // knownMs: no redial during the test
+  const s = await setup(t, { serviceOpts: { options: quick } });
+  const { id, auth } = await pairedStart(s);
+  // talking: an authed request every 150 ms for 1.5 s, more than twice silentMs
+  const t0 = Date.now();
+  while (Date.now() - t0 < 1500) {
+    assert.equal((await s.phone.request({ path: "/phone/v1/inbox?wait=0", headers: auth })).status, 200);
+    await sleep(150);
+  }
+  assert.ok(s.svc.dialer.isConnected(id), "a talking phone stays connected");
+  assert.ok(!s.events.some((e) => e.type === "disconnected"));
+  // silent: one request left open (like the remote stream), then nothing
+  const hanging = s.phone.request({ path: "/phone/v1/inbox?wait=20", headers: auth }).catch(() => null);
+  const quietFrom = Date.now();
+  await until(() => s.events.some((e) => e.type === "disconnected" && e.deviceId === id), 4000, "dropped");
+  const took = Date.now() - quietFrom;
+  assert.ok(took >= 650, `not before silentMs (${took} ms)`);
+  assert.equal(s.svc.dialer.isConnected(id), false);
+  await until(() => s.phone.open() === 0, 2000, "every socket closed");
+  await hanging;
+});
