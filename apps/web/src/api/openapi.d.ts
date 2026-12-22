@@ -2349,12 +2349,19 @@ export interface components {
         };
         /**
          * DiskFull
-         * @description The disk holding the data folder is full (#243): preparing waits
-         *     until there is room, and goes on by itself. See `services/disk_space.py`.
+         * @description The disk holding the data folder is full (#243), or the folder can't
+         *     be written to (#244, `kind="not_writable"`): preparing waits, and goes
+         *     on by itself once it can save again. See `services/disk_space.py`.
          */
         DiskFull: {
             /** Free Bytes */
             free_bytes?: number | null;
+            /**
+             * Kind
+             * @default full
+             * @enum {string}
+             */
+            kind: "full" | "not_writable";
             /** Message */
             message: string;
         };

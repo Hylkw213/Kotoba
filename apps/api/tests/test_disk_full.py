@@ -172,7 +172,9 @@ async def test_a_read_only_folder_waits_too_but_isnt_called_a_full_disk(data_dir
         await sched._run_job("kokoro", job, set())
         assert "kokoro" not in sched._engine_backoff_until
         assert sched._dispatcher.hold_remaining("kokoro") > 0
-        assert disk_space.current() is None
+        # Said as what it is (#244), not as a full disk.
+        state = disk_space.current()
+        assert state is not None and state.kind == "not_writable", state
     finally:
         await sched.stop()
         await mgr.stop()

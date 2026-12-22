@@ -968,7 +968,7 @@
         "type": "object"
       },
       "DiskFull": {
-        "description": "The disk holding the data folder is full (#243): preparing waits\nuntil there is room, and goes on by itself. See `services/disk_space.py`.",
+        "description": "The disk holding the data folder is full (#243), or the folder can't\nbe written to (#244, `kind=\"not_writable\"`): preparing waits, and goes\non by itself once it can save again. See `services/disk_space.py`.",
         "properties": {
           "free_bytes": {
             "anyOf": [
@@ -980,6 +980,15 @@
               }
             ],
             "title": "Free Bytes"
+          },
+          "kind": {
+            "default": "full",
+            "enum": [
+              "full",
+              "not_writable"
+            ],
+            "title": "Kind",
+            "type": "string"
           },
           "message": {
             "title": "Message",

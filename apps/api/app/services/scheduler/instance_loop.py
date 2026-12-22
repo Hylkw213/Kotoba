@@ -15,6 +15,7 @@ import logging
 import time
 from typing import TYPE_CHECKING
 
+from app.services import disk_space
 from app.services import scheduler as tunables  # tunables are read at call time
 
 if TYPE_CHECKING:
@@ -32,9 +33,38 @@ async def _wait_for_wake(wake: asyncio.Event, timeout: float) -> None:
         pass
 
 
+class RepeatLog:
+    """Logs a job that failed: the first time with its traceback, then the
+    same failure at most once every `every_s`, as one line with a count
+    (#244: a failure that repeats hundreds of times a second used to log a
+    traceback each time, about 1 MB a second)."""
+
+    def __init__(self, every_s: float = 60.0) -> None:
+        self.every_s = every_s
+        self._seen: dict[str, tuple[float, int]] = {}  # key -> (last logged, repeats since)
+
+    def failed(self, exc: BaseException, now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
+        key = f"{type(exc).__name__}: {exc}"[:300]
+        last = self._seen.get(key)
+        if last is None:
+            logger.error("scheduler job failed", exc_info=exc)
+            self._seen[key] = (now, 0)
+        elif now - last[0] >= self.every_s:
+            logger.warning(
+                "scheduler job failed %d more times in the last %.0f s: %s", last[1] + 1, now - last[0], key
+            )
+            self._seen[key] = (now, 0)
+        else:
+            self._seen[key] = (last[0], last[1] + 1)
+        if len(self._seen) > 100:  # many different failures: forget the oldest
+            self._seen.pop(next(iter(self._seen)))
+
+
 class InstanceDispatcher:
     def __init__(self, sched: Scheduler) -> None:
         self._s = sched
+        self.repeat_log = RepeatLog()
 
     # -- tasks, pool shape, wake events --------------------------------------
 
@@ -186,6 +216,17 @@ class InstanceDispatcher:
         so preparing goes on soon after space is freed."""
         s = self._s
         s._storage_wait_until = time.monotonic() + tunables.STORAGE_RETRY_S
+
+    async def job_escaped(self, exc: BaseException) -> None:
+        """A job raised past its own handlers: most often because even
+        recording its failure failed, e.g. a read-only database (#244).
+        Without a wait the part was dispatched again at once, hundreds of
+        times a second. Every instance waits `STORAGE_RETRY_S`, the failure is
+        told to the user if it is a storage one, and it is logged once
+        (`RepeatLog`)."""
+        self.note_storage_failure()
+        self.repeat_log.failed(exc)
+        await disk_space.report_storage_error(exc)
 
     def hold_remaining(self, instance_id: str) -> float:
         """Seconds before `instance_id` may dispatch again: its own backoff,
@@ -373,7 +414,7 @@ class InstanceDispatcher:
                         continue  # its book switched voice (`cancel_outdated_jobs`)
                     exc = t.exception()
                     if exc:
-                        logger.exception("scheduler job failed", exc_info=exc)
+                        await self.job_escaped(exc)
         except asyncio.CancelledError:
             for t in inflight:
                 t.cancel()
