@@ -23,6 +23,7 @@ import { useScreenOverlay } from "./hooks/useScreenOverlay";
 import { useListeningSessions } from "./hooks/useListeningSessions";
 import { usePlayerApi } from "./hooks/usePlayerApi";
 import { useConnectSync } from "../connect/useConnectSync";
+import { useDocRemovedSync } from "./hooks/useDocRemovedSync";
 import { useDesktopReporter } from "../connect/useDesktopReporter";
 import type { TransferResult } from "../connect/transfer";
 
@@ -128,6 +129,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useScreenOverlay();
   useListeningSessions();
   useConnectSync(rt);
+  useDocRemovedSync(rt);
   useDesktopReporter(rt);
 
   const value = usePlayerApi(rt);
