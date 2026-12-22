@@ -127,14 +127,16 @@ class DocCard extends StatelessWidget {
                       decoration: const BoxDecoration(
                         shape: BoxShape.circle,
                         border: Border.fromBorderSide(
-                          BorderSide(color: Colors.black38),
+                          // Stronger than the cover's own edges, so the ring
+                          // still reads on a white cover.
+                          BorderSide(color: Colors.black54, width: 1.5),
                         ),
                       ),
                       child: Container(
                         key: Key('select-badge-${doc.id}'),
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: sel ? cs.primary : Colors.black12,
+                          color: sel ? cs.primary : Colors.black26,
                           border: Border.all(color: Colors.white, width: 2),
                         ),
                         padding: const EdgeInsets.all(2),

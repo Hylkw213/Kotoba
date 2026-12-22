@@ -473,7 +473,13 @@ void main() {
       await settle(t);
       expect(find.byKey(const Key('book-b')), findsOneWidget);
       expect(find.byKey(const Key('book-p')), findsOneWidget);
-      expect(find.textContaining('Chapters 3-4 · '), findsOneWidget);
+      // Under the book, named by its chapters, not the title again (#294).
+      expect(find.text('Chapters 3-4'), findsOneWidget);
+      expect(find.text('Beta'), findsOneWidget);
+      expect(
+        t.getTopLeft(find.byKey(const Key('book-p'))).dy,
+        greaterThan(t.getTopLeft(find.byKey(const Key('book-b'))).dy),
+      );
       expect(find.textContaining('1 book · '), findsOneWidget);
       await t.tap(find.byKey(const Key('book-p')));
       await settle(t);
