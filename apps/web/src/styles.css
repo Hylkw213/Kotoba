@@ -4279,3 +4279,107 @@ body.is-resizing * {
   .disk-voice, .disk-head > span:nth-child(3) { display: none; }
   .disk-head-size { grid-column: 5; }
 }
+
+/* Queue: engines per book (EnginesButton), the audio mode menu's look. */
+.queue-engines {
+  position: relative;
+  display: inline-flex;
+}
+
+.queue-engines-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.queue-engines-button svg {
+  color: var(--text-muted);
+}
+
+.queue-engines-pop {
+  left: auto;
+  right: 0;
+}
+
+.queue-engines-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.queue-engines-slider {
+  margin: 2px 0 2px;
+  padding: 8px 10px 6px 36px;
+}
+
+.queue-engines-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* A setting, not a scrubber: thin track filled to `--pct`, the thumb
+ * always showing where it is. */
+.queue-engines-range {
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  margin: 0;
+  border-radius: 999px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: linear-gradient(
+    to right,
+    var(--text) 0,
+    var(--text) var(--pct, 0%),
+    var(--border) var(--pct, 0%),
+    var(--border) 100%
+  );
+  cursor: pointer;
+}
+
+.queue-engines-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.queue-engines-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.queue-engines-range:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 6px;
+}
+
+.queue-engines-count {
+  flex: none;
+  min-width: 72px;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.queue-engines-note {
+  margin: 6px 0 0;
+  padding: 0 10px 0 36px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.queue-engines-note.error {
+  color: var(--danger, #ff6961);
+}
