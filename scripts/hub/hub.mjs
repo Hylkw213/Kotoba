@@ -540,14 +540,20 @@ async function changes(wt) {
   };
 }
 
+/** The diff of one file, or with no file every committed change at once
+ * (the hub page's files-changed view). */
 async function fileDiff(wt, file, which) {
   if (which === "uncommitted") {
     const d = await git(wt.path, "diff", "HEAD", "--", file).catch(() => "");
     if (d) return d;
-    // An untracked file: show it whole.
-    try { return (await fsp.readFile(path.join(wt.path, file), "utf8")).split("\n").map((l) => "+" + l).join("\n"); } catch { return ""; }
+    // An untracked file: show it whole, as git would a new file.
+    try {
+      const lines = (await fsp.readFile(path.join(wt.path, file), "utf8")).replace(/\n$/, "").split("\n");
+      return `diff --git a/${file} b/${file}\nnew file mode 100644\n--- /dev/null\n+++ b/${file}\n@@ -0,0 +1,${lines.length} @@\n` + lines.map((l) => "+" + l).join("\n");
+    } catch { return ""; }
   }
-  return git(wt.path, "diff", `${(await baseFor(wt)).ref}...HEAD`, "--", file).catch((e) => e.message);
+  const range = `${(await baseFor(wt)).ref}...HEAD`;
+  return git(wt.path, "diff", "--find-renames", range, ...(file ? ["--", file] : [])).catch((e) => e.message);
 }
 
 // PR per branch, from gh, cached.
