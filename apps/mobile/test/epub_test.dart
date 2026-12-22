@@ -225,6 +225,58 @@ void main() {
       expect(cut('Dhr. Jansen kwam. Hij zat.', 'nl'), hasLength(2));
       expect(cut('Am 3. Oktober kam er. Gut.', 'de'), hasLength(2));
     });
+
+    // The same boundaries as the desktop's splitter (#274).
+    test('German abbreviations with a space, Arabic, French guillemets', () {
+      expect(
+        cut('Er kauft Obst, z. B. Äpfel und Birnen. Dann geht er heim.', 'de'),
+        ['Er kauft Obst, z. B. Äpfel und Birnen.', 'Dann geht er heim.'],
+      );
+      expect(
+        cut('Wir trafen u. a. den Bürgermeister. Er war freundlich.', 'de'),
+        ['Wir trafen u. a. den Bürgermeister.', 'Er war freundlich.'],
+      );
+      expect(cut('Das ist gut, d. h. wir gehen. Morgen kommt sie.', 'de'), [
+        'Das ist gut, d. h. wir gehen.',
+        'Morgen kommt sie.',
+      ]);
+      expect(cut('Sie kam z. T. zu spät. Er nicht.', 'de'), hasLength(2));
+      expect(cut('هل أنت بخير؟ نعم، أنا بخير.', 'ar'), [
+        'هل أنت بخير؟',
+        'نعم، أنا بخير.',
+      ]);
+      expect(cut('ما اسمك؟ اسمي أحمد.', 'ar'), ['ما اسمك؟', 'اسمي أحمد.']);
+      expect(cut('Il a dit : « Je viens demain. » Puis il est parti.', 'fr'), [
+        'Il a dit : « Je viens demain. »',
+        'Puis il est parti.',
+      ]);
+      expect(cut('« Tu viens ? » demanda-t-il. Elle ne répondit pas.', 'fr'), [
+        '« Tu viens ? » demanda-t-il.',
+        'Elle ne répondit pas.',
+      ]);
+      expect(cut('Elle cria : « Au secours ! » Personne ne vint.', 'fr'), [
+        'Elle cria : « Au secours ! »',
+        'Personne ne vint.',
+      ]);
+      // With the no-break spaces French typesetting puts inside them.
+      expect(
+        cut(
+          'Il a dit\u00a0: «\u00a0Je viens demain.\u00a0» Puis il est parti.',
+          'fr',
+        ),
+        [
+          'Il a dit\u00a0: «\u00a0Je viens demain.\u00a0»',
+          'Puis il est parti.',
+        ],
+      );
+      expect(
+        cut(
+          'Tu viens\u202f? Oui\u202f! «\u202fBien.\u202f»\u00a0Il part.',
+          'fr',
+        ),
+        ['Tu viens\u202f?', 'Oui\u202f!', '«\u202fBien.\u202f»', 'Il part.'],
+      );
+    });
   });
 
   group('files that are refused', () {
