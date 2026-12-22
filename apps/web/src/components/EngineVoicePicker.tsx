@@ -140,8 +140,8 @@ function isOwnVoice(voice: Voice): boolean {
 }
 
 /** One section per language (the user's own voices in theirs, last), ordered by
- * `orderLanguageLabels`. */
-function sectionsOf(
+ * `orderLanguageLabels`. Also used by the Prepare dialog. */
+export function sectionsOf(
   voices: Engine["voices"],
   currentLabel: string | null,
   bookLabel: string | null,
