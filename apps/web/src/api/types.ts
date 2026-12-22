@@ -825,8 +825,9 @@ export interface EnginePool {
   reserve_mb: number;
   /** False on the CPU, while downloads are paused, or without VRAM info. */
   auto_available: boolean;
-  /** available | cpu | no_vram_info | downloads_paused | busy | low_vram | limit | saturated | fixed
-   * (`fixed`: "Engines per book" is set, so exactly that many run while a book is prepared) */
+  /** available | cpu | no_vram_info | downloads_paused | busy | low_vram | low_ram | limit | saturated | fixed
+   * (`fixed`: "Engines per book" is set, so exactly that many run while a book is prepared;
+   * `low_ram`: the computer's memory, not video memory, keeps the pool from growing, #247) */
   reason?: string;
   /** With reason `busy`: the other program using the graphics card (its
    * process name, e.g. "eu4"); the pool stays at one engine meanwhile. */
@@ -837,6 +838,12 @@ export interface EnginePool {
   /** Pool size that has held before with other apps using about as much
    * video memory as now (`pool_history.py`); growth to it is fast. */
   learned?: number | null;
+  /** The computer's available memory (RAM) in MB; null when unknown. */
+  ram_free_mb?: number | null;
+  /** RAM one more engine holds (what a loaded engine reports, else engines.yaml). */
+  ram_per_engine_mb?: number | null;
+  /** How many engines fit in RAM in all (the running ones included); null when unknown. */
+  ram_fits?: number | null;
 }
 
 /** `GET /api/logs/location`: where the desktop app keeps its logs. */

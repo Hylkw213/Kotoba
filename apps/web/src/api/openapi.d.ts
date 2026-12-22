@@ -2364,6 +2364,17 @@ export interface components {
             /** Speed */
             speed?: number | null;
         };
+        /**
+         * DiskFull
+         * @description The disk holding the data folder is full (#243): preparing waits
+         *     until there is room, and goes on by itself. See `services/disk_space.py`.
+         */
+        DiskFull: {
+            /** Free Bytes */
+            free_bytes?: number | null;
+            /** Message */
+            message: string;
+        };
         /** Document */
         Document: {
             /**
@@ -2779,6 +2790,7 @@ export interface components {
         GenerationState: {
             /** Active Doc Id */
             active_doc_id: string | null;
+            disk_full?: components["schemas"]["DiskFull"] | null;
             /**
              * Downloads Paused
              * @default false

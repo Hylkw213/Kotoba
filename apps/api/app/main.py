@@ -39,13 +39,13 @@ from app.services import (
     audio_retention, audio_store, body_start, book_details, doc_language, extraction, generation, library_sync,
     mixed_voices, trash,
 )
-from app.services import backup
+from app.services import backup, disk_space
 from app.services import shutdown as shutdown_state
 from app.services import voice_models
 from app.services import export as export_service
 from app.services.documents import requeue_interrupted_extractions
 from app.services.engine_scaler import EngineScaler
-from app.services.host_load import HostLoad
+from app.services.host_load import HostLoad, available_memory
 from app.services.engine_speed import EngineSpeed
 from app.services.engines import EngineManager
 from app.services.voice_models import VoiceModels
@@ -196,12 +196,17 @@ async def lifespan(app: FastAPI):
 
     # The Queue page's "waiting for another app" banner follows VRAM pressure.
     app.state.engines.on_pressure_change = lambda: generation.refresh_and_publish(app)
+    # A full disk (#243) and room again reach the player and the Queue page
+    # the same way.
+    disk_space.reset()
+    disk_space.add_listener(lambda: generation.refresh_and_publish(app))
 
     app.state.scheduler = Scheduler(app.state.db, app.state.bus, app.state.engines)
     await app.state.scheduler.start()
     # Automatic engine pool size (the desktop acts on it; see the module).
     app.state.scaler = EngineScaler(
-        app.state.engines, app.state.scheduler, app.state.db, app.state.bus, host_load=HostLoad()
+        app.state.engines, app.state.scheduler, app.state.db, app.state.bus, host_load=HostLoad(),
+        available_memory=available_memory,
     )
     app.state.scaler.start()
     # A3.4: a queued document that finishes generating on its own leaves
@@ -405,6 +410,18 @@ async def request_validation_error(_request: Request, exc: RequestValidationErro
     input back, and encoding that raised a ValueError, so the client got a
     500 and a reset connection instead of the 422 (#202)."""
     return JSONResponse(status_code=422, content={"detail": _json_safe(jsonable_encoder(exc.errors()))})
+
+
+@app.exception_handler(OSError)
+async def disk_full_error(_request: Request, exc: OSError) -> JSONResponse:
+    """A write that failed because the disk is full (#243) is a 507 with
+    plain words, not a bare 500 "Internal Server Error": an upload, the
+    player's padded audio, anything that saves a file. Every other OSError
+    goes on to be the 500 it always was."""
+    if not disk_space.is_disk_full(exc):
+        raise exc
+    await disk_space.report_full()
+    return JSONResponse(status_code=507, content={"detail": disk_space.describe()})
 
 
 if STATIC_DIR.exists():

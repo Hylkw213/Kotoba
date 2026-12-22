@@ -2,6 +2,10 @@
   "paused": true,
   "vram_pressure": true,
   "downloads_paused": true,
+  "disk_full": {
+    "message": "message-441",
+    "free_bytes": 952
+  },
   "active_doc_id": "active_doc_id-389",
   "playing_doc_id": "playing_doc_id-843",
   "items": [

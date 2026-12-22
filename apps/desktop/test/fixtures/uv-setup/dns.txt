@@ -1,0 +1,9 @@
+Resolved 112 packages in 38ms
+Downloading numpy (15.7MiB)
+  × Failed to download `numpy==2.3.4`
+  ├─▶ Failed to fetch: `https://files.pythonhosted.org/packages/0f/numpy-2.3.4-cp312-cp312-manylinux_2_27_x86_64.whl`
+  ├─▶ Request failed after 3 retries
+  ├─▶ error sending request for url (https://files.pythonhosted.org/packages/0f/numpy-2.3.4-cp312-cp312-manylinux_2_27_x86_64.whl)
+  ├─▶ client error (Connect)
+  ├─▶ dns error: failed to lookup address information: Temporary failure in name resolution
+  ╰─▶ failed to lookup address information: Temporary failure in name resolution

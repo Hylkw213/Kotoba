@@ -33,7 +33,7 @@ from typing import Callable
 from fastapi import FastAPI, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 
-from common import cpu_memory, guard, rocm, vram
+from common import cpu_memory, guard, ram, rocm, vram
 from common.audio import pcm16_to_wav_b64, trim_silence, wav_b64_to_pcm16
 from common.backend import EngineBackend, SynthResult, VoiceManagementError
 from common.guard import SynthAttempt
@@ -132,6 +132,7 @@ class _EngineState:
                 warm=self.warm,
                 device=self.backend.device,
                 vram_used_mb=_vram_used_mb(),
+                ram_private_mb=ram.ram_private_mb(),
                 progress=self.progress,
                 error=self.error,
             )
