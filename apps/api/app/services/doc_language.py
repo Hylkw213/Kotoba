@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any
 
 
+from app.atomic_write import temp_beside
 from app.db import Database, Transaction
 from app.models import LanguageImpact
 from app.services import audio_store, chunk_store, mixed_voices, pronunciation
@@ -112,12 +113,11 @@ def backfill_text_json(doc_dir: Path, stored_language: str | None, *, has_row_la
     if any(raw.get("language", "absent") != ch.language for raw, ch in zip(raw_chapters, text.chapters)):
         for raw, ch in zip(raw_chapters, text.chapters):
             raw["language"] = ch.language
-        tmp = path.with_suffix(".json.lang-tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        if path.stat().st_mtime_ns == mtime:
-            os.replace(tmp, path)
-        else:  # re-extracted while we worked: its text.json is newer and complete
-            tmp.unlink(missing_ok=True)
+        with temp_beside(path) as tmp:
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            # Not if it was re-extracted while we worked: that text.json is newer and complete.
+            if path.stat().st_mtime_ns == mtime:
+                os.replace(tmp, path)
 
     if has_row_language:
         language = stored_language
@@ -228,11 +228,8 @@ async def set_override(db: Database, doc_dir: Path, doc_id: str, override: str |
             chunks, changed = _retag(doc_dir, override, detected)
         except FileNotFoundError:  # not extracted yet: the extraction uses it
             return set()
-        tmp = doc_dir / "chunks.json.lang-tmp"
-        tmp.write_text(json.dumps(chunks, indent=2), encoding="utf-8")
-        with audio_store.AUDIO_DELETE_LOCK:  # not halfway through giving a part another voice
-            os.replace(tmp, doc_dir / "chunks.json")
-            chunk_store.invalidate_dir(doc_dir)
+        # The lock: not halfway through giving a part another voice.
+        chunk_store.write_dir_sync(doc_dir, chunks, lock=audio_store.AUDIO_DELETE_LOCK)
         return changed
 
     changed = await asyncio.to_thread(write)

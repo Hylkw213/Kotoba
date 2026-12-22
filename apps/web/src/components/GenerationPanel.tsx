@@ -4,6 +4,7 @@ import * as api from "../api/client";
 import type { Document, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
 import { CoverThumb } from "./CoverThumb";
 import { ProgressBar } from "./ProgressBar";
+import { formatDuration, formatTimeLeft } from "../lib/format";
 
 /** How often the panel re-fetches `GET /api/generation` while it's open.
  * The backend only PUBLISHES the `generation.queue` SSE event on queue
@@ -36,20 +37,6 @@ function Icon({ children }: { children: ReactNode }) {
 
 function formatCount(n: number): string {
   return n.toLocaleString("en-US");
-}
-
-/** "2h 40m" / "45m" / "30s" -- coarser than `ProgressBar`'s own ETA
- * formatting (which never needs hours: an export finishes in minutes, a
- * queued book can take hours), and never shows seconds once we're talking
- * minutes -- nobody needs "40m 12s left" for a number that's an estimate
- * to begin with. Exported for its own test coverage. */
-export function formatDuration(seconds: number): string {
-  const total = Math.max(0, Math.round(seconds));
-  if (total < 60) return `${total}s`;
-  const totalMinutes = Math.round(total / 60);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return hours === 0 ? `${minutes}m` : `${hours}h ${minutes}m`;
 }
 
 /** Same hash-routing `App.tsx`'s `navigateToDoc` uses -- duplicated rather
@@ -107,7 +94,8 @@ function NowGenerating({ item, note }: { item: GenerationItem; note?: string }) 
   // Only what the backend actually reports: counts always, an ETA only
   // when `eta_s` is present -- never invented.
   const parts = [`${formatCount(item.ready)} of ${formatCount(item.total)} chunks`];
-  if (item.eta_s != null) parts.push(`about ${formatDuration(item.eta_s)} left`);
+  const left = formatTimeLeft(item.eta_s);
+  if (left) parts.push(left);
   return (
     <button
       type="button"

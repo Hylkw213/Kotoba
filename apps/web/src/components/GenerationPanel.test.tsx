@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Document, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
-import { GenerationPanel, formatDuration } from "./GenerationPanel";
+import { GenerationPanel } from "./GenerationPanel";
 
 let generation: GenerationState | null = null;
 let documents: Document[] = [];
@@ -127,20 +127,6 @@ function testState(overrides: Partial<GenerationState> = {}): GenerationState {
   };
 }
 
-describe("formatDuration", () => {
-  it("shows plain seconds under a minute", () => {
-    expect(formatDuration(30)).toBe("30s");
-  });
-
-  it("shows minutes only under an hour", () => {
-    expect(formatDuration(150)).toBe("3m"); // 150s -> 2.5min, rounds to 3
-  });
-
-  it("shows hours and minutes past an hour", () => {
-    expect(formatDuration(9600)).toBe("2h 40m"); // matches the spec's own example
-  });
-});
-
 describe("GenerationPanel", () => {
   let root: Root;
   let container: HTMLDivElement;
@@ -202,7 +188,7 @@ describe("GenerationPanel", () => {
       });
       render();
       expect(container.querySelector(".generation-status-summary")?.textContent).toBe(
-        "2 books · 5,800 chunks left · ~2h 40m",
+        "2 books · 5,800 chunks left · ~2 h 40 min",
       );
     });
 
@@ -227,7 +213,7 @@ describe("GenerationPanel", () => {
       render();
       expect(container.querySelector(".generation-now-title")?.textContent).toBe("Book A");
       expect(container.querySelector(".progress-bar-label")?.textContent).toBe(
-        "1,203 of 6,941 chunks · about 2h 40m left",
+        "1,203 of 6,941 chunks · 2 h 40 min left",
       );
     });
 

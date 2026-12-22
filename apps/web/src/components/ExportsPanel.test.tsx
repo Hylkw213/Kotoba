@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../api/client";
 
-import { ExportsPanel, cancelledStageLabel, speedLabel, stageLabel } from "./ExportsPanel";
+import { ExportsPanel, cancelledStageLabel, playbackSpeedLabel, stageLabel } from "./ExportsPanel";
 import type { JobSnapshot } from "../player/useJobProgress";
 
 vi.mock("../api/client", () => ({ listExports: vi.fn(), cancelExport: vi.fn(), docCoverUrl: (id: string) => `/cover/${id}` }));
@@ -60,17 +60,17 @@ describe("stageLabel", () => {
   });
 });
 
-describe("speedLabel", () => {
+describe("playbackSpeedLabel", () => {
   it("omits the badge for 1.0x -- every export now runs at 1.0x, so it'd be on every row", () => {
-    expect(speedLabel(1.0)).toBeNull();
+    expect(playbackSpeedLabel(1.0)).toBeNull();
   });
 
   it("omits the badge when speed is unknown", () => {
-    expect(speedLabel(null)).toBeNull();
+    expect(playbackSpeedLabel(null)).toBeNull();
   });
 
   it("still shows a badge for an older job's non-1.0x recorded speed", () => {
-    expect(speedLabel(1.5)).toBe("1.5×");
+    expect(playbackSpeedLabel(1.5)).toBe("1.5×");
   });
 });
 

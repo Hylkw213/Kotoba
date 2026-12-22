@@ -23,6 +23,7 @@ import { useReaderStore } from "../store/reader";
 import { skipBackS, skipForwardS } from "../player/skipIntervals";
 import "../player.css";
 import "./nowPlaying.css";
+import { formatClock } from "../lib/format";
 
 export { STALE_PLAYING_MS, isStale };
 export type { NowPlayingReceived };
@@ -35,15 +36,6 @@ export function interpolatePositionMs(r: NowPlayingReceived, now: number): numbe
   if (state.playing) pos += Math.max(0, now - r.receivedAt) * (state.speed > 0 ? state.speed : 1);
   if (state.duration_ms != null) pos = Math.min(pos, state.duration_ms);
   return Math.max(0, pos);
-}
-
-export function formatClock(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const ss = String(s).padStart(2, "0");
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
 /** Live "what is the phone playing": the Connect store (GET once + SSE
@@ -257,7 +249,7 @@ export function NowPlayingBar({
           </button>
         </div>
         <div className="now-playing-progress">
-          <span className="now-playing-time">{formatClock(shownMs)}</span>
+          <span className="now-playing-time">{formatClock(shownMs / 1000)}</span>
           <div
             className={`player-bar-scrub now-playing-scrub${scrub !== null ? " dragging" : ""}`}
             style={{ "--pct": `${pct}%` } as React.CSSProperties}
@@ -268,7 +260,7 @@ export function NowPlayingBar({
               type="range"
               className="player-range"
               aria-label="Phone playback position"
-              aria-valuetext={`${formatClock(shownMs)}${dur != null ? ` of ${formatClock(dur)}` : ""}`}
+              aria-valuetext={`${formatClock(shownMs / 1000)}${dur != null ? ` of ${formatClock(dur / 1000)}` : ""}`}
               min={0}
               max={dur && dur > 0 ? dur : 1}
               step={1000}
@@ -280,7 +272,7 @@ export function NowPlayingBar({
               onBlur={commitScrub}
             />
           </div>
-          <span className="now-playing-time">{dur != null ? formatClock(dur) : ""}</span>
+          <span className="now-playing-time">{dur != null ? formatClock(dur / 1000) : ""}</span>
         </div>
       </div>
 

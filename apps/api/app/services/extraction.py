@@ -1434,10 +1434,7 @@ async def backfill_normalization_fixes(db: Database, docs_dir: Path) -> int:
                     changed += 1
             if not changed and not tagged:
                 continue
-            tmp = doc_dir / "chunks.json.tmp"
-            tmp.write_text(json.dumps(chunks, indent=2), encoding="utf-8")
-            tmp.replace(path)
-            chunk_store.invalidate_dir(doc_dir)
+            chunk_store.write_dir_sync(doc_dir, chunks)
             changed_total += changed
         except (OSError, ValueError, TypeError, AttributeError):
             continue

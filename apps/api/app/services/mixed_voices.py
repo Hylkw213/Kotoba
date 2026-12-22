@@ -37,7 +37,6 @@ import json
 import logging
 import os
 import shutil
-import uuid
 from collections import Counter, deque
 from collections.abc import Callable, Collection
 from pathlib import Path
@@ -46,6 +45,7 @@ from typing import Any
 import httpx
 from fastapi import FastAPI
 
+from app.atomic_write import write_atomic
 from app.config import get_docs_dir
 from app.services import audio_store, chunk_store
 from app.services.engines import EngineUnreachableError
@@ -114,12 +114,7 @@ def _save_state(doc_id: str, state: dict[str, Any]) -> None:
 
 def _save(path: Path, state: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"mix.json.{uuid.uuid4().hex}.tmp")
-    try:
-        tmp.write_text(json.dumps(state, separators=(",", ":")), encoding="utf-8")
-        tmp.replace(path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    write_atomic(path, json.dumps(state, separators=(",", ":")))
 
 
 def remap(

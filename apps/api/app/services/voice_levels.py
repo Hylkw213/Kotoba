@@ -18,12 +18,12 @@ import os
 import re
 import subprocess
 import threading
-import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from statistics import median
 from typing import TYPE_CHECKING
 
+from app.atomic_write import write_atomic
 from app.config import get_data_dir
 from app.services import audio_store, ogg_opus
 
@@ -61,14 +61,10 @@ def _load(path: Path) -> dict[str, list[float]]:
 
 
 def _save(path: Path, levels: dict[str, list[float]]) -> None:
-    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        tmp.write_text(json.dumps(levels))
-        tmp.replace(path)
+        write_atomic(path, json.dumps(levels))
     except OSError:
         _log.warning("couldn't save the voices' levels", exc_info=True)
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 def measure(audio: Path | bytes) -> tuple[float, float] | None:

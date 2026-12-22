@@ -1,18 +1,7 @@
 import { useState } from "react";
 import { chunkWeights } from "./bufferLayers";
 import type { Chunk } from "../api/types";
-
-export function formatClock(totalSeconds: number): string {
-  if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return "--:--";
-  const total = Math.floor(totalSeconds);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  if (h > 0) {
-    return `${h}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
-  }
-  return `${m}:${s.toString().padStart(2, "0")}`;
-}
+import { formatClock } from "../lib/format";
 
 /** Pure helper behind the player bar's scrubber: which chunk a drop at
  * `fraction` (0-1) of the way through the book lands in. Weighs chunks by

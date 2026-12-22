@@ -11,7 +11,7 @@ import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
 import { isEngineSelectable } from "./engineAvailability";
 import { formatChapterLength } from "./chapterLengths";
-import { formatClock } from "./SeekBar";
+import { formatClock } from "../lib/format";
 
 const POLL_MS = 1500;
 const COLOURS = 5; // .mixed-voice-0 … -4 in settings.css
