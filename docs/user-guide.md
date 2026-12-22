@@ -189,9 +189,11 @@ same controls. Speed is applied while playing and never changes the
 synthesized audio or exports.
 
 **Stop timer (desktop)**: the stopwatch button in the player bar (next to
-the speed button) stops playback for you: at the end of the chapter you're
-in, or after 15, 30 or 45 minutes, 1, 1½ or 2 hours. While it runs the button
-shows the time left ("12:04", or "End of ch."). The last 10 seconds fade the
+the speed and voice buttons) stops playback for you: at the end of the
+chapter you're in, or after 15, 30 or 45 minutes, 1, 1½ or 2 hours. While it
+runs the stopwatch lights up and a ring around it empties as the time runs
+out; hover it for the exact time left, which "Cancel timer" also shows. The
+last 10 seconds fade the
 volume out, then playback pauses and your volume setting comes back as it
 was. Using the app doesn't extend it; "Cancel timer" in the same list stops
 it. The timer is not kept when you close the window.
@@ -365,7 +367,8 @@ keeps the sentence's text, not just a time, so it still makes sense in the
 list.
 
 **On the desktop**
-- Press `B` (or the bookmark button in the player bar) to bookmark the
+- Press `B` (or the bookmark button beside the book's title in the player
+  bar) to bookmark the
   sentence being played. Right-click any sentence in the text for
   **Bookmark** or **Bookmark with note...**; select several sentences first
   and right-click inside the selection to bookmark them as one passage.

@@ -48,6 +48,17 @@
   min-width: 0;
   display: flex;
   align-items: center;
+  gap: 8px;
+}
+
+.player-bar-left > .player-bar-now {
+  flex: 0 1 auto;
+}
+
+/* Bookmark this sentence: at the end of the book zone. */
+.player-bar-left > .player-bar-icon {
+  flex: none;
+  margin-left: auto;
 }
 
 .player-bar-now {
@@ -127,7 +138,7 @@
 .player-bar-status {
   position: absolute;
   left: 68px;
-  right: 0;
+  right: 40px; /* clear of the bookmark button */
   top: 50%;
   display: flex;
   align-items: center;
@@ -413,12 +424,20 @@
   align-items: center;
   height: 36px;
   justify-content: flex-end;
-  gap: 12px;
+  /* between groups; the 32px hit areas inside a group sit close */
+  gap: 16px;
   min-width: 0;
   /* centre line = the transport row's: centre column is 58px tall in an
    * 88px bar, so its top row sits 15px down. */
   align-self: start;
   margin-top: 15px;
+}
+
+.player-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
 }
 
 .player-bar-speed {
@@ -777,7 +796,10 @@
     gap: 8px;
   }
   .player-bar-actions {
-    gap: 4px;
+    gap: 8px;
+  }
+  .player-bar-group {
+    gap: 0;
   }
   .player-bar-time-elapsed,
   .player-bar-time-remaining {
@@ -791,25 +813,37 @@
   }
   .player-bar-knob,
   .player-bar-toggle,
-  .player-bar-icon {
+  .player-bar-icon,
+  .player-bar-sleep-ring-left {
     transition: none;
   }
 }
 
-/* Stop timer (stopwatch button + remaining time) */
+/* Stop timer: stopwatch button; while it runs, a ring around it empties as
+ * the time runs out. The button keeps its 32px, so nothing shifts. */
 .player-bar-sleep {
-  width: auto;
-  border-radius: 16px;
-  gap: 4px;
-  padding: 0 6px;
+  position: relative;
 }
 .player-bar-sleep.active {
   color: var(--pb-accent);
 }
-.player-bar-sleep-time {
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+.player-bar-sleep-ring {
+  position: absolute;
+  inset: 0;
+  width: 32px;
+  height: 32px;
+  transform: rotate(-90deg);
+  fill: none;
+  stroke-width: 1.6;
+  pointer-events: none;
+}
+.player-bar-sleep-ring-track {
+  stroke: var(--pb-track);
+}
+.player-bar-sleep-ring-left {
+  stroke: currentColor;
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.25s linear;
 }
 .player-bar-sleep-popover {
   right: 50%;
