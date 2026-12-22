@@ -111,6 +111,7 @@ test("whoseMove", () => {
   const s = (minsAgo) => ({ modified: now - minsAgo * 60_000 });
   const own = { dirty: 0, ahead: 2 };
   assert.equal(whoseMove({ testState: "ready", session: s(5000) }, now), "you");
+  assert.equal(whoseMove({ testState: "ready", session: s(60), ...{ dirty: 0, ahead: 1, landed: { where: "dev" } } }, now), "done");
   assert.equal(whoseMove({ testState: "needs-work" }, now), "agent");
   assert.equal(whoseMove({ testState: "none", session: s(3), ...own, landed: { where: "dev" } }, now), "working");
   assert.equal(whoseMove({ testState: "none", session: s(60), ...own }, now), "open");

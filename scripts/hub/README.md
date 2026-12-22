@@ -43,14 +43,12 @@ steps to try), starts the worktree and prints its address once it answers.
 A brief needs all three: the hub refuses one without them.
 
 On the hub page, worktrees are grouped: **Waiting on you** (a brief
-without a verdict on it yet), **Back with the agent** (needs work),
-**Agents working now**, **Looks good, not landed yet**, **Work not
-landed**, and, folded, **Landed: can be removed** and **Nothing of its
-own**. The maintainer ticks off the steps and gives a verdict with a
-note; the agent reads it with `scripts/hub/hub feedback` (`--wait` to block
-until there is one: exit 0 looks good, 3 needs work). Changing the brief
-(`hub up` again, or `hub note` to change it without starting anything)
-puts the worktree back under Ready to test.
+from its agent; the page shows its summary), **Agents working now**,
+and, folded, **Landed: can be removed** and **Nothing of its own**. A
+landed worktree leaves Waiting on you by itself. Worktrees with work
+that isn't landed and no agent on it are left out; the filter finds
+them. The page gives no verdict any more; `scripts/hub/hub feedback`
+only returns one given before.
 
 Also: `hub status`, `hub down`, `hub list`, `hub serve` (the hub in the
 foreground, as `just hub` does).
