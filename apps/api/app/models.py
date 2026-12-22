@@ -13,6 +13,8 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field
 
+from app.text_input import PlainText
+
 DocumentStatus = Literal["uploaded", "extracting", "ready", "failed"]
 JobStatus = Literal["pending", "running", "done", "failed", "cancelled"]
 JobKind = Literal["extract", "export"]
@@ -190,9 +192,9 @@ class DocumentDetailsUpdate(BaseModel):
     blank/null author, series or series_index clears it, and a blank/null
     language means automatic."""
 
-    title: str | None = Field(default=None, max_length=500)
-    author: str | None = Field(default=None, max_length=500)
-    series: str | None = Field(default=None, max_length=500)
+    title: PlainText | None = Field(default=None, max_length=500)
+    author: PlainText | None = Field(default=None, max_length=500)
+    series: PlainText | None = Field(default=None, max_length=500)
     series_index: float | None = Field(default=None, ge=0, le=100000)
     language: str | None = Field(default=None, max_length=35)
 
@@ -562,15 +564,15 @@ class BookmarkCreate(BaseModel):
     end_sentence_id: str | None = None
     offset_s: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     # Fallbacks for when the api can't read the book's text itself.
-    quote: str | None = None
-    chapter_title: str | None = None
-    note: str | None = Field(default=None, max_length=10000)
+    quote: PlainText | None = None
+    chapter_title: PlainText | None = None
+    note: PlainText | None = Field(default=None, max_length=10000)
     created_at: str | None = None
     updated_at: str | None = None
 
 
 class BookmarkUpdate(BaseModel):
-    note: str | None = Field(default=None, max_length=10000)
+    note: PlainText | None = Field(default=None, max_length=10000)
     offset_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     updated_at: str | None = None
 
@@ -589,11 +591,11 @@ class Collection(BaseModel):
 
 
 class CollectionCreate(BaseModel):
-    name: str
+    name: PlainText
 
 
 class CollectionUpdate(BaseModel):
-    name: str
+    name: PlainText
 
 
 class IdList(BaseModel):

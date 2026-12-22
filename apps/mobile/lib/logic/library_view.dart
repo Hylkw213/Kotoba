@@ -231,7 +231,9 @@ int _byAuthorOrder(DocSummary a, DocSummary b) {
 
 /// Sections for the author / series sorts: by author (then series, then
 /// number) or by series (then number). Books with no author / series go in a
-/// last section; books still being prepared go there too, after the rest.
+/// last section. A book still being prepared stays in its own section, after
+/// the books there that are ready, as it comes last in the other sorts
+/// ([sortDocs]) (#277).
 List<DocGroup> groupDocs(List<DocSummary> docs, LibrarySort sort) {
   final byAuthor = sort == LibrarySort.author;
   String? keyOf(DocSummary d) {
@@ -249,15 +251,20 @@ List<DocGroup> groupDocs(List<DocSummary> docs, LibrarySort sort) {
       (groups[k] ??= []).add(d);
     }
   }
-  final order = byAuthor ? _byAuthorOrder : _bySeriesOrder;
+  Comparator<DocSummary> readyFirst(Comparator<DocSummary> order) =>
+      (a, b) => a.isReady != b.isReady ? (a.isReady ? -1 : 1) : order(a, b);
+  final order = readyFirst(byAuthor ? _byAuthorOrder : _bySeriesOrder);
   final keys = groups.keys.toList()..sort(_cmp);
   return [
     for (final k in keys) DocGroup(k, groups[k]!..sort(order)),
     if (unknown.isNotEmpty)
       DocGroup(
         byAuthor ? unknownAuthor : noSeries,
-        unknown
-          ..sort(byAuthor ? _byAuthorOrder : (a, b) => _cmp(a.title, b.title)),
+        unknown..sort(
+          readyFirst(
+            byAuthor ? _byAuthorOrder : (a, b) => _cmp(a.title, b.title),
+          ),
+        ),
       ),
   ];
 }

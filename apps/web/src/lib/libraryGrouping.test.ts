@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Document } from "../api/types";
-import { formatIndex, sectionsFor, seriesLabel } from "./libraryGrouping";
+import { normalizeForSearch } from "./bookSearch";
+import { formatIndex, matchesLibraryQuery, sectionsFor, seriesLabel } from "./libraryGrouping";
 
 const d = (id: string, o: Partial<Document> = {}) => ({ id, title: id, ...o }) as Document;
 
@@ -35,5 +36,25 @@ describe("libraryGrouping", () => {
     const docs = [d("b"), d("a")];
     expect(sectionsFor(docs, "recent")[0].docs.map((x) => x.id)).toEqual(["b", "a"]);
     expect(sectionsFor(docs, "title")[0].docs.map((x) => x.id)).toEqual(["a", "b"]);
+  });
+});
+
+// #283: the library search ignores accents, like the in-book search and the phone.
+describe("matchesLibraryQuery", () => {
+  const book = { title: "Le Café des Délices", author: "Ægir Straße", series: "Contes d'été" };
+  const finds = (q: string) => matchesLibraryQuery(book, normalizeForSearch(q.trim()));
+
+  it("ignores case and accents in title, author and series", () => {
+    expect(finds("cafe")).toBe(true);
+    expect(finds("CAFÉ des delices")).toBe(true);
+    expect(finds("aegir")).toBe(true);
+    expect(finds("strasse")).toBe(true);
+    expect(finds("contes d’ete")).toBe(true);
+    expect(finds("thé")).toBe(false);
+  });
+
+  it("copes with a book without author or series", () => {
+    expect(matchesLibraryQuery({ title: "Résumé" }, "resume")).toBe(true);
+    expect(matchesLibraryQuery({ title: "Résumé", author: null, series: null }, "x")).toBe(false);
   });
 });
