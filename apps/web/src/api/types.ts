@@ -261,6 +261,7 @@ export type NowPlaying = components["schemas"]["NowPlaying"];
 /** The summary `POST /api/library/sync` returns (see `LibraryTab.tsx`'s
  * "Rescan folder" button and `SettingsDialog.tsx`'s post-save sync). */
 export type LibrarySyncResult = components["schemas"]["LibrarySyncResult"];
+export type LibraryStatus = components["schemas"]["LibraryStatus"];
 
 /** A bookmark or note (`apps/api/app/routers/bookmarks.py`).
  * `end_sentence_id` makes it a range; `lost` = a re-extract couldn't find

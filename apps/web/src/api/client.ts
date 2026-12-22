@@ -27,6 +27,7 @@ import type {
   GpuStatus,
   Job,
   LanguageImpact,
+  LibraryStatus,
   LibrarySyncResult,
   Pace,
   PositionUpdate,
@@ -587,6 +588,13 @@ export function removeModelDownload(id: string): Promise<VoiceModel[]> {
  * endpoint here. */
 export function syncLibrary(): Promise<LibrarySyncResult> {
   return request<LibrarySyncResult>("/api/library/sync", { method: "POST" });
+}
+
+/** `GET /api/library/status` -- whether the last sync could reach the
+ * library folder (a network share that stopped answering can't, #251). The
+ * `library.status` event says when it changes. */
+export function getLibraryStatus(): Promise<LibraryStatus> {
+  return request<LibraryStatus>("/api/library/status");
 }
 
 // ---- Synthesis coverage ----
