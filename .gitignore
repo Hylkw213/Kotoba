@@ -38,3 +38,7 @@ PROGRESS.md
 # chaos test caches (hypothesis / schemathesis example databases)
 .hypothesis/
 .schemathesis/
+
+# Impeccable: per-developer settings and caches
+.impeccable/config.local.json
+.impeccable/hook.cache.json
