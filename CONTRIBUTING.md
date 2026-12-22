@@ -83,6 +83,11 @@ in `tests/e2e` against a running stack.
   the entry as it should read in `CHANGELOG.md` (see `changelog.d/README.md`).
   Don't edit `CHANGELOG.md` itself: every PR adding to the top of the same
   section conflicted with every other one. A release moves the files in.
+- **UI is built from shared parts.** Before changing anything on screen,
+  read [docs/ui-atomic-design.md](docs/ui-atomic-design.md) (ADR 48): use the
+  parts in `apps/web/src/ui/` (phone: `apps/mobile/lib/ui/`), never copy
+  their markup or CSS into a feature, and make anything you find twice into
+  one part. `apps/web/src/ui/atomic.guard.test.ts` enforces it.
 - **ADRs.** Architectural changes get a numbered decision record in
   `docs/architecture/decisions/`, following the existing format (Status,
   Context, Decision, Consequences). Read ADRs 29, 30 and 32 before touching
