@@ -45,7 +45,7 @@ from app.services import voice_models
 from app.services import export as export_service
 from app.services.documents import requeue_interrupted_extractions
 from app.services.engine_scaler import EngineScaler
-from app.services.host_load import HostLoad
+from app.services.host_load import HostLoad, available_memory
 from app.services.engine_speed import EngineSpeed
 from app.services.engines import EngineManager
 from app.services.voice_models import VoiceModels
@@ -201,7 +201,8 @@ async def lifespan(app: FastAPI):
     await app.state.scheduler.start()
     # Automatic engine pool size (the desktop acts on it; see the module).
     app.state.scaler = EngineScaler(
-        app.state.engines, app.state.scheduler, app.state.db, app.state.bus, host_load=HostLoad()
+        app.state.engines, app.state.scheduler, app.state.db, app.state.bus, host_load=HostLoad(),
+        available_memory=available_memory,
     )
     app.state.scaler.start()
     # A3.4: a queued document that finishes generating on its own leaves
