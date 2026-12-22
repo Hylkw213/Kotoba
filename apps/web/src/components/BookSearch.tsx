@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Popover, useOutsidePress } from "../ui";
 import { IconClose, IconSearch } from "./icons";
 import { usePlayer } from "../player/PlayerContext";
 import { useReaderStore } from "../store/reader";
@@ -169,17 +170,8 @@ export function BookSearch() {
     return () => document.removeEventListener("keydown", onKey, true);
   }, [open, hits, active, close, jumpTo]);
 
-  // Close on a click outside the component (the trigger button is inside
-  // `rootRef`, so clicking it while open just re-toggles via its own
-  // onClick, as in `BookmarksMenu`).
-  useEffect(() => {
-    if (!open) return;
-    const onClick = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) close(true);
-    };
-    document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
-  }, [open, close]);
+  // A click outside closes it (the trigger is inside `rootRef`).
+  useOutsidePress(rootRef, open, () => close(true));
 
   const countText = busy
     ? "Searching…"
@@ -201,7 +193,7 @@ export function BookSearch() {
         <IconSearch />
       </button>
       {open && (
-        <div className="book-search-popover" role="dialog" aria-label="Search this book">
+        <Popover className="book-search-popover" label="Search this book">
           <div className="book-search-input-row">
             <input
               ref={inputRef}
@@ -258,7 +250,7 @@ export function BookSearch() {
             )}
           </div>
           {query.trim().length > 0 && <div className="book-search-count">{countText}</div>}
-        </div>
+        </Popover>
       )}
     </div>
   );

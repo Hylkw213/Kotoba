@@ -8,8 +8,9 @@ The app is built from parts, smallest first (atomic design):
 
 | Level | Where | What | Examples |
 | --- | --- | --- | --- |
-| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton` |
-| molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader` |
+| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `MenuItem` |
+| molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu` |
+| hooks | `ui/hooks/` | shared behaviour without a look | `useDropdown`, `useOutsidePress` |
 | organisms | `components/` | a feature: a dialog, a panel, a list | `ExportDialog`, `QueueTab`, `PlayerBar` |
 | pages | `App.tsx` | where the organisms sit | |
 
@@ -41,12 +42,29 @@ copies the markup or CSS of a shared part.
   `useModalFocus` for a dialog yourself.
 - **`<ModalHeader>`**: the header bar alone, for a panel laid out like a
   dialog (the docked voice picker).
+- **`<Popover label onClose>`**: the floating card every popover sits on
+  (speed, reading settings, bookmarks, search). Escape closes it and gives
+  focus back. Your class places it (`top`/`right`/`width`), nothing else.
+- **`<Menu label onClose>`**: a list of actions on a popover: focus on the
+  checked or current item (else the first), arrows/Home/End, Escape, Tab.
+  `inline` for a list inside a bigger `<Popover>`.
+- **`<MenuItem onSelect icon description checked current trailing danger
+  muted twoLines>`**: one row. `checked` makes it a radio choice with a ✓.
+  **`<MenuSeparator>`**, **`<MenuLabel>`** for a line and a small heading.
+- **`useDropdown()`**: open state for a button that opens a menu or
+  popover: `wrapRef` (holds both), `triggerRef`, `triggerProps`,
+  `close(refocus)`; a press outside closes it.
+- **`useOutsidePress(ref, active, fn)`**: the press-outside rule alone, when
+  the open state lives elsewhere (one card menu open across the library).
 
 ## Still to bring in
 
-Copies that still live in features, to move here one at a time: menus and
-popovers (library card menu, player bar menus, queue menus), form fields
-and the settings rows, the icon sets (`components/icons.tsx`,
-`modalIcons.tsx`, `playerIcons.tsx`, `BookmarkIcons.tsx`), the keyboard
-shortcuts overlay (its own dialog look), the selection bar's pill buttons
-and the remaining one-off button classes in `styles.css`.
+Copies that still live in features, to move here one at a time: icon
+buttons (`reader-icon-button`, `player-bar-icon`, `dl-menu-button`,
+`exports-icon-btn`, ...), form fields and the settings rows, chips and
+segmented choices (speed presets, language chips, collection chips),
+range sliders (`player-range`, `queue-engines-range`), the icon sets
+(`components/icons.tsx`, `modalIcons.tsx`, `playerIcons.tsx`,
+`BookmarkIcons.tsx`), the selection bar's pill buttons and the remaining
+one-off button classes in `styles.css`. `atomic-baseline.json` shows which
+files still hold raw controls.

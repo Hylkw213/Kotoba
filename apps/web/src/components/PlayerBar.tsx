@@ -39,6 +39,7 @@ import { DevicesButton } from "./DevicesButton";
 import { activeDevice, isStale, phoneName, useConnectStore } from "../connect/connectStore";
 import { phoneBridge } from "../lib/desktop";
 import { useShellActions } from "../shellActions";
+import { Menu, MenuItem, Popover, useDropdown } from "../ui";
 import "../player.css";
 import { CoverThumb } from "./CoverThumb";
 import { docCoverUrl, postPhoneCommand } from "../api/client";
@@ -147,92 +148,59 @@ function MoreMenu({
   onVoice: () => void;
   onExport: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [view, setView] = useState<"menu" | "settings">("menu");
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-
-  function close(): void {
-    setOpen(false);
-    setView("menu");
-  }
-
-  useEffect(() => {
-    if (!open) return;
-    function onPointerDown(e: PointerEvent): void {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) close();
-    }
-    function onKeyDown(e: KeyboardEvent): void {
-      if (e.key !== "Escape") return;
-      if (view === "settings") setView("menu");
-      else {
-        close();
-        triggerRef.current?.focus();
-      }
-    }
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, view]);
+  const menu = useDropdown<HTMLDivElement>({ onOpenChange: (open) => !open && setView("menu") });
+  const { open } = menu;
 
   function pick(fn: () => void): void {
-    close();
+    menu.close();
     fn();
   }
 
   return (
-    <div className="player-bar-more" ref={rootRef}>
+    <div className="player-bar-more" ref={menu.wrapRef}>
       <button
-        ref={triggerRef}
+        ref={menu.triggerRef}
         type="button"
         className={`player-bar-icon${open ? " active" : ""}`}
         aria-label="More playback options"
-        aria-haspopup="menu"
-        aria-expanded={open}
         title="More playback options"
-        onClick={() => (open ? close() : setOpen(true))}
+        {...menu.triggerProps}
       >
         <MoreGlyph />
       </button>
       {open && view === "menu" && (
-        <div className="player-bar-popover" role="menu" aria-label="More playback options">
-          <button
-            type="button"
-            role="menuitem"
-            className="player-bar-menu-item player-bar-menu-voice"
-            onClick={() => pick(onVoice)}
+        <Menu className="player-bar-popover" label="More playback options" onClose={menu.close}>
+          <MenuItem
+            className="player-bar-menu-voice"
+            icon={<VoiceGlyph />}
+            trailing={<span className="player-bar-menu-hint" title={voiceLabel}>{voiceLabel}</span>}
+            onSelect={() => pick(onVoice)}
           >
-            <VoiceGlyph />
-            <span className="player-bar-menu-label">Voice</span>
-            <span className="player-bar-menu-hint" title={voiceLabel}>
-              {voiceLabel}
-            </span>
-          </button>
-          <button type="button" role="menuitem" className="player-bar-menu-item" onClick={() => setView("settings")}>
-            <SlidersGlyph />
-            <span className="player-bar-menu-label">Playback settings</span>
-          </button>
+            Voice
+          </MenuItem>
+          <MenuItem icon={<SlidersGlyph />} onSelect={() => setView("settings")}>
+            Playback settings
+          </MenuItem>
           {showRecenter && (
-            <button type="button" role="menuitem" className="player-bar-menu-item" onClick={() => pick(onRecenter)}>
-              <RecenterGlyph />
-              <span className="player-bar-menu-label">Scroll to current sentence</span>
-            </button>
+            <MenuItem icon={<RecenterGlyph />} onSelect={() => pick(onRecenter)}>
+              Scroll to current sentence
+            </MenuItem>
           )}
-          <button type="button" role="menuitem" className="player-bar-menu-item" onClick={() => pick(onExport)}>
-            <ExportGlyph />
-            <span className="player-bar-menu-label">Export audiobook</span>
-          </button>
-        </div>
+          <MenuItem icon={<ExportGlyph />} onSelect={() => pick(onExport)}>
+            Export audiobook
+          </MenuItem>
+        </Menu>
       )}
       {open && view === "settings" && (
-        <div className="player-bar-popover player-bar-popover-settings" role="dialog" aria-label="Playback settings">
-          <button type="button" className="player-bar-menu-item player-bar-menu-back" onClick={() => setView("menu")}>
-            <ChevronLeftGlyph />
-            <span className="player-bar-menu-label">Playback settings</span>
-          </button>
+        <Popover
+          className="player-bar-popover player-bar-popover-settings"
+          label="Playback settings"
+          onClose={() => setView("menu")}
+        >
+          <MenuItem role="button" className="player-bar-menu-back" icon={<ChevronLeftGlyph />} onSelect={() => setView("menu")}>
+            Playback settings
+          </MenuItem>
           <fieldset className="player-bar-skip">
             <legend>Skip while reading</legend>
             {SKIP_TOGGLES.map(({ field, label }) => (
@@ -247,7 +215,7 @@ function MoreMenu({
             ))}
           </fieldset>
           {skipError && <div className="settings-error">{skipError}</div>}
-        </div>
+        </Popover>
       )}
     </div>
   );

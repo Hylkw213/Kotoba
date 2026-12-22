@@ -106,7 +106,7 @@ describe("atomic design guard", () => {
         const h = have[k] ?? 0;
         const m = may[k] ?? 0;
         if (h > m) problems.push(`${rel(p)}: ${h} raw ${k} (baseline ${m}) -- use a part from ui/ instead`);
-        if (h < m) problems.push(`${rel(p)}: ${k} went down to ${h}: lower its baseline from ${m} to ${h}`);
+        if (h < m) problems.push(`${rel(p)}: ${k} went down to ${h} (baseline ${m}): run \`npm run ui:baseline\` to lower it`);
       }
     }
     for (const f of Object.keys(allowed)) {

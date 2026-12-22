@@ -19,6 +19,7 @@ import { ReadingSettingsMenu } from "./ReadingSettings";
 import { usePlayer } from "../player/PlayerContext";
 import { CoverThumb } from "./CoverThumb";
 import { IconChapters, IconClose, IconCollapse, IconExpand, IconPages, IconTextLines } from "./icons";
+import { Menu, MenuItem, useDropdown } from "../ui";
 import { useAudioStore } from "../store/audio";
 import { chapterLengthsS, formatChapterLength } from "./chapterLengths";
 import { docCoverUrl } from "../api/client";
@@ -241,70 +242,27 @@ function ChaptersMenu({
   const chunks = useReaderStore((s) => s.chunks);
   const doc = useReaderStore((s) => s.currentDoc);
   const durations = useAudioStore((s) => s.chunkDurationsS);
-  const [open, setOpen] = useState(false);
+  const menu = useDropdown<HTMLDivElement>();
+  const open = menu.open;
   // Full length at 1x (not speed-adjusted); only computed while open.
   const lengthsS = useMemo(
     () => (open ? chapterLengthsS(chunks, durations, doc?.total_words ?? 0) : {}),
     [open, chunks, durations, doc?.total_words],
   );
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-
-  // Escape and outside-click close it.
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
-
-  // On open: current chapter into view and focused.
-  useEffect(() => {
-    if (!open) return;
-    const cur = listRef.current?.querySelector<HTMLElement>(".chapters-menu-item.active");
-    cur?.scrollIntoView?.({ block: "center" });
-    (cur ?? listRef.current?.querySelector<HTMLElement>(".chapters-menu-item"))?.focus({ preventScroll: true });
-  }, [open]);
-
-  function onListKey(e: React.KeyboardEvent) {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const items = Array.from(listRef.current?.querySelectorAll<HTMLElement>(".chapters-menu-item") ?? []);
-    const i = items.indexOf(document.activeElement as HTMLElement);
-    const next = e.key === "ArrowDown" ? Math.min(items.length - 1, i + 1) : Math.max(0, i - 1);
-    e.preventDefault();
-    items[next]?.focus();
-  }
-
   return (
-    <div className="chapters-menu" ref={rootRef}>
+    <div className="chapters-menu" ref={menu.wrapRef}>
       <button
-        ref={triggerRef}
+        ref={menu.triggerRef}
         type="button"
         className="reader-icon-button reader-chapters-button"
         aria-label="Chapters"
         title="Chapters"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        {...menu.triggerProps}
       >
         <IconChapters />
       </button>
-      {open && (
-        <div className="chapters-menu-popover" role="menu" aria-label="Chapters" ref={listRef} onKeyDown={onListKey}>
+      {menu.open && (
+        <Menu className="chapters-menu-popover" label="Chapters" onClose={menu.close}>
           {chapters.map((ch) => {
             const lengthS = lengthsS[ch.id];
             // Front matter etc. that the skip settings jump over while playing.
@@ -313,30 +271,35 @@ function ChaptersMenu({
             const current = ch.id === activeChapterId;
             const otherLanguage = doc?.language_override ? null : otherChapterLanguage(ch.language, doc?.language);
             return (
-              <button
+              <MenuItem
                 key={ch.id}
-                type="button"
-                role="menuitem"
-                className={`chapters-menu-item${current ? " active" : ""}${skipped ? " skipped" : ""}`}
-                aria-current={current ? "true" : undefined}
-                onClick={() => {
+                className="chapters-menu-item"
+                current={current}
+                muted={skipped}
+                twoLines
+                onSelect={() => {
                   player.browseChapter(ch.id, { follow: true });
-                  setOpen(false);
-                  triggerRef.current?.focus();
+                  menu.close(true);
                 }}
                 title={otherLanguage ? `${ch.title} (${languageName(otherLanguage)})` : ch.title}
+                trailing={
+                  (otherLanguage || lengthS != null) && (
+                    <>
+                      {otherLanguage && (
+                        <span className="chapters-menu-language" aria-label={`in ${languageName(otherLanguage)}`}>
+                          {primaryLanguage(otherLanguage)}
+                        </span>
+                      )}
+                      {lengthS != null && <span className="chapters-menu-length">{formatChapterLength(lengthS)}</span>}
+                    </>
+                  )
+                }
               >
                 <span className="chapters-menu-item-title">{ch.title}</span>
-                {otherLanguage && (
-                  <span className="chapters-menu-language" aria-label={`in ${languageName(otherLanguage)}`}>
-                    {primaryLanguage(otherLanguage)}
-                  </span>
-                )}
-                {lengthS != null && <span className="chapters-menu-length">{formatChapterLength(lengthS)}</span>}
-              </button>
+              </MenuItem>
             );
           })}
-        </div>
+        </Menu>
       )}
     </div>
   );

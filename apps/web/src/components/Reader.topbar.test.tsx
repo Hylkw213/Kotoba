@@ -168,11 +168,11 @@ describe("Reader top bar and chapter list", () => {
     expect(btn.getAttribute("aria-expanded")).toBe("true");
     const items = Array.from(container.querySelectorAll<HTMLElement>(".chapters-menu-item"));
     expect(items.map((i) => i.querySelector(".chapters-menu-item-title")?.textContent)).toEqual(["Cover", "One"]);
-    expect(items[0].classList.contains("skipped")).toBe(true);
+    expect(items[0].classList.contains("ui-menu-item--muted")).toBe(true);
     expect(container.querySelector(".chapters-menu-badge")).toBeNull();
     expect(container.querySelector(".chapters-menu-item svg")).toBeNull();
     expect(container.querySelector(".chapters-menu-popover")?.textContent).not.toMatch(/%|Skipped/);
-    expect(items[1].classList.contains("active")).toBe(true);
+    expect(items[1].classList.contains("ui-menu-item--current")).toBe(true);
     expect(items[1].getAttribute("aria-current")).toBe("true");
   });
 

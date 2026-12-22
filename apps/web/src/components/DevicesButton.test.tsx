@@ -31,7 +31,7 @@ describe("DevicesButton", () => {
     expect(items.map((i) => i.getAttribute("aria-checked"))).toEqual(["true", "false"]);
     expect(items[0].textContent).toContain("Playing");
     expect(items[1].textContent).toContain("Connected");
-    expect(items[0].querySelector(".devices-item-check svg")).not.toBeNull();
+    expect(items[0].querySelector(".ui-menu-item-check svg")).not.toBeNull();
     await act(async () => items[1].click());
     expect(onPickPhone).toHaveBeenCalledTimes(1);
   });

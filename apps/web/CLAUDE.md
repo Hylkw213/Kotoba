@@ -9,7 +9,8 @@ The short version:
 
 - Every control comes from `src/ui/` (`import { Button, Modal } from "../ui"`).
   Every dialog is a `<Modal>`, every text button a `<Button>`, the ✕ a
-  `<CloseButton>`.
+  `<CloseButton>`, every popover a `<Popover>`, every menu a `<Menu>` of
+  `<MenuItem>`s opened with `useDropdown()`.
 - Never copy a part's markup or CSS into a feature. A feature's CSS on a
   part is layout only (margin, width, placement); a different look is a
   new variant on the part, in `src/ui/`.
@@ -21,4 +22,5 @@ The short version:
   one line in `src/ui/README.md`.
 - `src/ui/atomic.guard.test.ts` fails on copies. Its baseline
   (`src/ui/atomic-baseline.json`, raw `<button>`/`<input>`/... per file)
-  only goes down: lower it when you convert a file, never raise it.
+  only goes down: `npm run ui:baseline` lowers it after you convert a
+  file; never raise it by hand.

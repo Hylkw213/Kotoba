@@ -2,7 +2,6 @@
  * spacing and width of the text, and how the spoken text is highlighted.
  * Everything applies at once, to every book (see `store/reading.ts`). */
 
-import { useEffect, useRef, useState } from "react";
 import {
   isDefaultReading,
   SIZE_MAX,
@@ -13,6 +12,7 @@ import {
 } from "../store/reading";
 import { Segmented } from "./Segmented";
 import { Switch } from "./settingsUi";
+import { Popover, useDropdown } from "../ui";
 
 /** `pages`: a PDF's own pages are shown, so only the sentence highlight
  * applies; what is about the text is left out. */
@@ -20,29 +20,8 @@ export function ReadingSettingsMenu({ pages = false }: { pages?: boolean }) {
   const reading = useReadingStore((s) => s.reading);
   const setReading = useReadingStore((s) => s.setReading);
   const resetReading = useReadingStore((s) => s.resetReading);
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
+  const menu = useDropdown<HTMLDivElement>();
+  const { open } = menu;
 
   const choice = <K extends "font" | "spacing" | "width" | "strength">(
     key: K,
@@ -64,21 +43,21 @@ export function ReadingSettingsMenu({ pages = false }: { pages?: boolean }) {
   );
 
   return (
-    <div className="chapters-menu" ref={rootRef}>
+    <div className="chapters-menu" ref={menu.wrapRef}>
       <button
-        ref={triggerRef}
+        ref={menu.triggerRef}
         type="button"
         className="reader-icon-button reading-settings-button"
         aria-label="Reading settings"
         title="Text and highlighting"
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={menu.toggle}
       >
         <span aria-hidden="true">Aa</span>
       </button>
       {open && (
-        <div className="chapters-menu-popover reading-settings" role="dialog" aria-label="Reading settings">
+        <Popover className="chapters-menu-popover reading-settings" label="Reading settings" onClose={menu.close}>
           {!pages && (
             <>
               {choice("font", "Font", [
@@ -164,7 +143,7 @@ export function ReadingSettingsMenu({ pages = false }: { pages?: boolean }) {
           >
             Reset
           </button>
-        </div>
+        </Popover>
       )}
     </div>
   );
