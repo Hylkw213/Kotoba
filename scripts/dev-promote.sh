@@ -11,8 +11,8 @@
 #
 # main takes only rebase/squash merges with a linear history, so GitHub
 # rewrites dev's commits when the PR merges; --sync is what puts `dev`
-# back on top of main afterwards. The PR closes every issue the promoted
-# commits name as "(#N)".
+# back on top of main afterwards. The PR lists every issue the promoted
+# commits name as "(#N)"; close-on-dev.yml already closed them on landing.
 set -euo pipefail
 
 worktree_of() {
