@@ -36,12 +36,12 @@ describe("EnginesButton", () => {
       b.textContent!.startsWith(name),
     )!;
 
-  it("says Auto is one engine on a computer without a graphics card", async () => {
+  it("says Auto is one engine while the speech engine runs on the CPU", async () => {
     await act(async () =>
       root.render(<EnginesButton saver={saver(null)} pool={{ ...pool, reason: "cpu" } as EnginePool} />),
     );
     await open();
-    expect(item("Auto").textContent).toContain("without a graphics card");
+    expect(item("Auto").textContent).toContain("runs on the CPU now, so this is one engine");
   });
 
   it("maps the setting to a choice", () => {
