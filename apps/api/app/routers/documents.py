@@ -379,6 +379,7 @@ async def delete_document(doc_id: str, request: Request) -> Response:
     request.app.state.scheduler.stop_document(doc_id)
     if row["ephemeral"]:
         if await trash.purge_document(db, row):
+            await _publish_doc_removed(request, "doc.deleted", doc_id)
             return Response(status_code=204)
         # "Keep this book" got in first: it goes to the trash like any other.
     async with db.transaction() as tx:
@@ -393,7 +394,16 @@ async def delete_document(doc_id: str, request: Request) -> Response:
                 (row["library_book_id"], now_iso()),
             )
         await tx.execute("UPDATE documents SET deleted_at = ? WHERE id = ?", (now_iso(), doc_id))
+    await _publish_doc_removed(request, "doc.deleted", doc_id)
     return Response(status_code=204)
+
+
+async def _publish_doc_removed(request: Request, event: str, doc_id: str) -> None:
+    """`doc.deleted` / `doc.restored` on the global topic, so every other
+    client (the desktop window when the phone trashed a book, a second
+    window) drops or re-adds the card -- and stops the book if it is the
+    one playing -- without a reload (#264)."""
+    await request.app.state.bus.publish(GLOBAL_TOPIC, event, {"doc_id": doc_id})
 
 
 @router.post("/{doc_id}/restore", response_model=Document)
@@ -414,7 +424,9 @@ async def restore_document(doc_id: str, request: Request) -> Document:
     # job for it would be discarded.
     request.app.state.scheduler.resume_document(doc_id)
     mixed_voices.start_making(request.app, doc_id)
-    return row_to_document(await fetch_doc_row(db, doc_id), await starts_at_body(db))
+    doc = row_to_document(await fetch_doc_row(db, doc_id), await starts_at_body(db))
+    await _publish_doc_removed(request, "doc.restored", doc_id)
+    return doc
 
 
 @router.get("/{doc_id}/text")

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "./store/reader";
 import { useModelsStore } from "./store/models";
 import { useAudioStore } from "./store/audio";
@@ -47,6 +47,7 @@ import { PhonePanel } from "./components/PhonePanel";
 import { SetupDialog } from "./components/SetupDialog";
 import { WelcomeDialog } from "./components/WelcomeDialog";
 import { UpdateToast } from "./components/UpdateToast";
+import { Toast } from "./components/Toast";
 import { NowPlayingBar, useNowPlaying } from "./components/NowPlayingBar";
 import { activeDevice, showPhoneBar, useConnectStore } from "./connect/connectStore";
 import { isActivePlaybackState } from "./player/playerRuntime";
@@ -279,6 +280,10 @@ export default function App() {
   const sidebarCollapsed = useReaderStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = useReaderStore((s) => s.setSidebarCollapsed);
   const activeEngineId = useReaderStore((s) => s.currentDoc?.engine_id ?? null);
+  // "Moved to the Trash on another device" and the like (#264).
+  const notice = useReaderStore((s) => s.notice);
+  const noticeToast = useMemo(() => (notice ? { text: notice } : null), [notice]);
+  const closeNotice = useCallback(() => useReaderStore.getState().setNotice(null), []);
 
   useEffect(() => {
     void loadLibrary();
@@ -621,6 +626,7 @@ export default function App() {
       {phoneOpen && <PhonePanel onClose={() => setPhoneOpen(false)} />}
       <WelcomeDialog />
       <SetupDialog />
+      <Toast toast={noticeToast} onClose={closeNotice} />
       <UpdateToast
         onView={() => {
           setSettingsTarget({ category: "general" });

@@ -463,6 +463,13 @@ export interface DocPreviewEvent {
  * (the phone companion's, and the desktop's own -- which echoes back). The
  * library card patches these fields in place; see `onDocPosition` in
  * `store/reader.ts`. */
+/** SSE `doc.deleted` / `doc.restored` (global topic): a book went to the
+ * Trash (or, listen-only, was removed for good) or came back from it, here
+ * or on another client such as the phone (#264). */
+export interface DocRemovedEvent {
+  doc_id: string;
+}
+
 export interface DocPositionEvent {
   doc_id: string;
   position_sentence_id: string | null;
