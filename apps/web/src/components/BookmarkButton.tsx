@@ -1,14 +1,23 @@
-/** Player bar button: bookmark the sentence being played (same as the `B`
- * key). Flashes a check for a moment when a bookmark was saved. */
+/** Player bar button: bookmark the sentence being played, or remove its
+ * bookmark when it has one (same as the `B` key). Shows a filled ribbon
+ * while the sentence is bookmarked, and flashes "saved" for a moment when a
+ * bookmark is added from here or the keyboard. */
 
 import { useEffect, useState } from "react";
 import { usePlayer } from "../player/PlayerContext";
+import { sentenceBookmark } from "../player/bookmarkActions";
+import { useAudioStore } from "../store/audio";
 import { useBookmarksStore } from "../store/bookmarks";
 import { BookmarkAddGlyph, BookmarkGlyph } from "./BookmarkIcons";
 
 export function BookmarkButton() {
   const player = usePlayer();
   const addedNonce = useBookmarksStore((s) => s.addedNonce);
+  const items = useBookmarksStore((s) => s.items);
+  const bookmarksDocId = useBookmarksStore((s) => s.docId);
+  const audioDocId = useAudioStore((s) => s.docId);
+  const sentenceId = useAudioStore((s) => s.currentSentenceId);
+  const bookmarked = bookmarksDocId !== null && bookmarksDocId === audioDocId && sentenceBookmark(items, sentenceId) !== null;
   const [flash, setFlash] = useState(false);
 
   useEffect(() => {
@@ -18,15 +27,20 @@ export function BookmarkButton() {
     return () => clearTimeout(t);
   }, [addedNonce]);
 
+  // The "saved" flash only while the bookmark is still there: pressing again
+  // during it removes the bookmark, and the button must say so at once.
+  const saved = flash && bookmarked;
+
   return (
     <button
       type="button"
-      className={`player-bar-icon${flash ? " active" : ""}`}
-      aria-label={flash ? "Bookmark saved" : "Bookmark this sentence"}
-      title="Bookmark this sentence (B)"
-      onClick={() => player.bookmarkHere()}
+      className={`player-bar-icon${bookmarked ? " active" : ""}`}
+      aria-label={saved ? "Bookmark saved" : bookmarked ? "Remove bookmark" : "Bookmark this sentence"}
+      aria-pressed={bookmarked}
+      title={bookmarked ? "Remove this sentence's bookmark (B)" : "Bookmark this sentence (B)"}
+      onClick={() => player.toggleBookmarkHere()}
     >
-      {flash ? <BookmarkGlyph filled /> : <BookmarkAddGlyph />}
+      {bookmarked ? <BookmarkGlyph filled /> : <BookmarkAddGlyph />}
     </button>
   );
 }
