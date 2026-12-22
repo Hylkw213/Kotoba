@@ -157,4 +157,14 @@ function describeSetupFailure(err, { dir = "", needBytes = 0 } = {}) {
   }
 }
 
-module.exports = { classifySetupError, describeSetupFailure, errorLinesFirst };
+// What main.js's fail() gets for a failed setup: the headline, and the
+// advice and details both separately (the start-error screen, #244) and
+// together in `detail` ("advice\n\ndetails", which the setup popup and
+// older screens split at the first blank line).
+/** @param {any} err @param {{ dir?: string, needBytes?: number }} [where] */
+function setupFailScreen(err, where = {}) {
+  const d = describeSetupFailure(err, where);
+  return { text: d.title, detail: d.details ? `${d.advice}\n\n${d.details}` : d.advice, advice: d.advice, details: d.details, kind: d.kind };
+}
+
+module.exports = { classifySetupError, describeSetupFailure, errorLinesFirst, setupFailScreen };

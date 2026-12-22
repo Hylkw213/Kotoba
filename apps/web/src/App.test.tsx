@@ -35,8 +35,11 @@ const mockRefreshGeneration = vi.fn();
 const mockApplyGenerationState = vi.fn();
 const mockLoadSettings = vi.fn();
 const mockSyncLibrary = vi.fn();
+const mockGetLibraryStatus = vi.fn();
 // Handlers App passed to `subscribeToEvents`, by URL: the latest wins.
 const mockSseHandlers = new Map<string, Record<string, (data: unknown) => void>>();
+// Every open subscription, for an event more than one component listens to.
+const mockSseSubscriptions = new Set<Record<string, (data: unknown) => void>>();
 // Stable references (module-level, not re-created per selector call) --
 // same contract a real zustand store has (action identities don't change
 // across renders). Getting this wrong matters here specifically: App.tsx's
@@ -120,7 +123,8 @@ vi.mock("./store/reader", () => ({
 vi.mock("./api/sse", () => ({
   subscribeToEvents: (url: string, handlers: Record<string, (data: unknown) => void>) => {
     mockSseHandlers.set(url, handlers);
-    return { close: () => {} };
+    mockSseSubscriptions.add(handlers);
+    return { close: () => mockSseSubscriptions.delete(handlers) };
   },
   docEventsUrl: (id: string) => `/api/docs/${id}/events`,
   globalEventsUrl: () => "/api/events",
@@ -128,6 +132,7 @@ vi.mock("./api/sse", () => ({
 
 vi.mock("./api/client", () => ({
   syncLibrary: (...args: unknown[]) => mockSyncLibrary(...args),
+  getLibraryStatus: (...args: unknown[]) => mockGetLibraryStatus(...args),
 }));
 
 vi.mock("./components/NowPlayingBar", () => ({
@@ -258,6 +263,8 @@ describe("App library page nav (All books / Uploads / Queue)", () => {
     mockLoadLibrary.mockReset();
     mockLoadSettings.mockReset();
     mockSyncLibrary.mockReset();
+    mockGetLibraryStatus.mockReset();
+    mockGetLibraryStatus.mockResolvedValue({ reachable: true, detail: null });
     mockRefreshGeneration.mockReset();
     capturedLibraryProps = null;
     container = document.createElement("div");
@@ -636,6 +643,8 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
     mockLoadLibrary.mockReset();
     mockLoadSettings.mockReset();
     mockSyncLibrary.mockReset();
+    mockGetLibraryStatus.mockReset();
+    mockGetLibraryStatus.mockResolvedValue({ reachable: true, detail: null });
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -738,6 +747,30 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
 
     expect(container.querySelector(".library-tab-sync-error")?.textContent).toBe("disk error");
     expect(mockLoadLibrary).not.toHaveBeenCalled();
+  });
+
+  it("says when the library folder isn't answering, and stops saying it when it does again", async () => {
+    mockSettings = { ...baseSettings(), library_folder_path: "/mnt/nas/Books" };
+    const detail = "The library folder /mnt/nas/Books isn't answering (network share?)";
+    mockGetLibraryStatus.mockResolvedValue({ reachable: false, detail });
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      switchToLibraryTab();
+    });
+
+    expect(container.querySelector(".library-tab-sync-error")?.textContent).toBe(
+      `${detail}. Kotoba syncs it again as soon as it answers.`,
+    );
+
+    mockLoadLibrary.mockClear();
+    await act(async () => {
+      for (const handlers of mockSseSubscriptions) handlers["library.status"]?.({ reachable: true, detail: null });
+    });
+    expect(container.querySelector(".library-tab-sync-error")).toBeNull();
+    expect(mockLoadLibrary).toHaveBeenCalled();
   });
 
   it("passes the no-books-found emptyMessage down to Library when configured but no search text", async () => {

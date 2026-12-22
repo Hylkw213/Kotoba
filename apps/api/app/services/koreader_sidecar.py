@@ -65,7 +65,7 @@ from typing import Any
 
 from app.config import get_docs_dir
 from app.db import Database
-from app.services import chunk_store, library_scan, reading_progress
+from app.services import chunk_store, library_io, library_scan, reading_progress
 
 _log = logging.getLogger(__name__)
 
@@ -599,6 +599,23 @@ def _resolve_percent(percent: float, blocks: list[dict[str, Any]]) -> str | None
 # --------------------------------------------------------------------------
 
 
+def _locate_sidecar(library_path: Path, library_book_id: str) -> tuple[Path, float] | None:
+    """The book's sidecar and its mtime, if it has one."""
+    try:
+        book_path = library_scan.resolve_book_path(library_path, library_book_id)
+    except library_scan.LibraryScanError:
+        # The book has since been removed from the folder -- the doc keeps
+        # its position, there's just no sidecar to look at.
+        return None
+    sidecar_path = find_sidecar(book_path)
+    if sidecar_path is None:
+        return None
+    try:
+        return sidecar_path, sidecar_path.stat().st_mtime
+    except OSError:
+        return None
+
+
 async def apply_sidecar(
     db: Database,
     doc_id: str,
@@ -610,20 +627,13 @@ async def apply_sidecar(
     """Reads the sidecar for `library_book_id` (if any) and, when it's
     newer than the last one applied to this doc (or the doc has no
     position, or `force`), moves the doc's position to it. Returns True
-    if the position was changed."""
-    try:
-        book_path = library_scan.resolve_book_path(library_path, library_book_id)
-    except library_scan.LibraryScanError:
-        # The book has since been removed from the folder -- the doc keeps
-        # its position, there's just no sidecar to look at.
+    if the position was changed. Raises `LibraryUnreachable` when the
+    library folder doesn't answer (the calls on it go through
+    `services/library_io.py`)."""
+    found = await library_io.run(library_path, _locate_sidecar, library_path, library_book_id)
+    if found is None:
         return False
-    sidecar_path = find_sidecar(book_path)
-    if sidecar_path is None:
-        return False
-    try:
-        mtime = sidecar_path.stat().st_mtime
-    except OSError:
-        return False
+    sidecar_path, mtime = found
 
     cur = await db.execute(
         "SELECT status, position_sentence_id, koreader_sidecar_mtime, koreader_resolver_version "
@@ -645,7 +655,7 @@ async def apply_sidecar(
         return False
 
     loop = asyncio.get_running_loop()
-    pos = await loop.run_in_executor(None, read_sidecar, sidecar_path)
+    pos = await library_io.run(library_path, read_sidecar, sidecar_path)
     if pos is None:
         return False
     doc_dir = get_docs_dir() / doc_id
@@ -695,6 +705,8 @@ async def apply_all_sidecars(db: Database, library_path: Path) -> int:
         try:
             if await apply_sidecar(db, row["id"], row["library_book_id"], library_path):
                 updated += 1
+        except library_scan.LibraryUnreachable:
+            raise  # the folder, not this book: the sync stops
         except Exception:
             _log.warning("KOReader sidecar import failed for %s", row["id"], exc_info=True)
     return updated
