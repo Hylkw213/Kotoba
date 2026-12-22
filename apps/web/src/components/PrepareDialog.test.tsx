@@ -149,6 +149,25 @@ describe("PrepareDialog", () => {
     expect(models.setEnabled).toHaveBeenCalledWith("zonos", true);
   });
 
+  it("lists the voices under a heading per language, and none when there is one", async () => {
+    reader.engines = [
+      engine("kokoro", [
+        { id: "af_heart", name: "Heart", language: "en-US", language_label: "American English" },
+        { id: "bf_emma", name: "Emma", language: "en-GB", language_label: "British English" },
+        { id: "am_adam", name: "Adam", language: "en-US", language_label: "American English" },
+      ]),
+      kitten,
+    ];
+    await act(async () => root.render(<PrepareDialog doc={doc({ language: "en" })} onClose={() => {}} />));
+    const groups = [...container.querySelectorAll('[aria-label="Voice"] [role="group"]')];
+    expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual(["American English", "British English"]);
+    expect([...groups[0].querySelectorAll("[data-voice]")].map((r) => r.getAttribute("data-voice"))).toEqual(["af_heart", "am_adam"]);
+    expect(container.textContent).toContain("3 voices in English");
+    // A Dutch book on Zonos: one language, so no heading.
+    await act(async () => root.render(<PrepareDialog doc={doc({ engine_id: "zonos", voice_id: "nl_Wyatt" })} onClose={() => {}} />));
+    expect(container.querySelector(".prepare-voice-group-name")).toBeNull();
+  });
+
   it("plays a model's default voice for the book's language from its row", async () => {
     await act(async () => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Listen to Kitten"]')!.click());

@@ -28,6 +28,7 @@ import { useModelsStore } from "../store/models";
 import { useReaderStore } from "../store/reader";
 import { IconCheck, IconClose, IconPlay, IconStar, IconStop } from "./modalIcons";
 import { isAvailable } from "../lib/voiceModels";
+import { sectionsOf } from "./EngineVoicePicker";
 
 type Voice = Engine["voices"][number];
 
@@ -145,6 +146,10 @@ export function PrepareDialog({
   useEffect(() => {
     if (!voiceId || !voices.some((v) => v.id === voiceId)) setVoiceId(defaultVoice(voices, engine, modelId, doc));
   }, [voices, voiceId, engine, modelId, doc]);
+
+  // The voices by language (American English, British English, ...), the
+  // user's own last, as in the voice panel.
+  const sections = useMemo(() => sectionsOf(voices, null, null), [voices]);
 
   const selected = models.find((m) => m.id === modelId);
   // Any model can be chosen, to hear its voices. One that is on but still
@@ -389,9 +394,14 @@ export function PrepareDialog({
                 {language ? ` in ${languageName(language)}` : ""}
               </span>
             </div>
-            <ul className="prepare-voice-list" role="radiogroup" aria-label="Voice">
-              {voices.map((v) => voiceRow("prepare-voice", modelId, v, voiceName(v, voices), v.description))}
-            </ul>
+            <div className="prepare-voice-list" role="radiogroup" aria-label="Voice">
+              {sections.map(([label, list]) => (
+                <div key={label} className="prepare-voice-group" role="group" aria-label={sections.length > 1 ? label : undefined}>
+                  {sections.length > 1 && <div className="prepare-voice-group-name">{label}</div>}
+                  <ul>{list.map((v) => voiceRow("prepare-voice", modelId, v, voiceName(v, voices), v.description))}</ul>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

@@ -742,6 +742,9 @@ body:has(.voice-panel) :is(.main, .library-view) { margin-right: var(--voice-pan
   list-style: none; margin: 0; padding: 4px; max-height: min(15.5rem, 34vh); overflow-y: auto;
   border: 1px solid var(--border); border-radius: 10px;
 }
+.prepare-voice-group ul { list-style: none; margin: 0; padding: 0; }
+.prepare-voice-group + .prepare-voice-group { margin-top: 6px; }
+.prepare-voice-group-name { padding: 6px 10px 4px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
 .prepare-voice-row { display: flex; align-items: center; gap: 10px; padding: 4px 10px 4px 6px; border-radius: 7px; }
 .prepare-voice-row:not(.selected):hover { background: color-mix(in srgb, var(--bg-selected) 55%, transparent); }
 .prepare-voice-row.selected { background: var(--bg-selected); }
