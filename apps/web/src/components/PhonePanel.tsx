@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useEscapeToClose } from "../lib/useEscapeToClose";
 import {
   phoneBridge,
   type PhoneBridge,
@@ -7,7 +6,7 @@ import {
   type PhonePairing,
 } from "../lib/desktop";
 import "../settings.css";
-import { IconClose } from "./modalIcons";
+import { Button, Modal } from "../ui";
 
 /** "just now", "5 min ago", ... for a past epoch-ms timestamp. */
 export function relativeTime(ts: number | null, now: number): string {
@@ -33,7 +32,6 @@ function errorText(_code: string | undefined, message: string | undefined): stri
 }
 
 export function PhonePanel({ onClose }: { onClose: () => void }) {
-  useEscapeToClose(onClose);
   const bridgeRef = useRef<PhoneBridge | null>(phoneBridge());
   const [devices, setDevices] = useState<PhoneDeviceStatus[]>([]);
   const [searching, setSearching] = useState(false);
@@ -123,146 +121,132 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
   const expired = pairing !== null && remaining <= 0;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div
-        className="modal phone-panel"
-        role="dialog"
-        aria-label="Phone"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-header">
-          <h2>Phone</h2>
-          <button className="modal-close" aria-label="Close" onClick={onClose}><IconClose /></button>
-        </div>
-        <div className="phone-body">
-          {error && (
-            <p className="settings-error" role="alert">
-              {error}
-            </p>
-          )}
-          {notice && (
-            <p className="phone-notice" role="status">
-              {notice}
-            </p>
-          )}
-
-          {pairing ? (
-            <section className="phone-pairing" aria-label="Pair a new phone">
-              <img
-                className="phone-qr"
-                src={pairing.qrDataUrl}
-                alt="QR code to scan with the Kotoba phone app"
-                width={220}
-                height={220}
-              />
-              {expired ? (
-                <>
-                  <p className="settings-desc">This code has expired.</p>
-                  <button type="button" className="settings-voice-button" onClick={() => void startPairing()}>
-                    New code
-                  </button>
-                </>
-              ) : (
-                <>
-                  <ol className="phone-steps">
-                    <li>Open Kotoba on your phone.</li>
-                    <li>Make sure your phone and computer are on the same Wi-Fi.</li>
-                    <li>Scan this code.</li>
-                  </ol>
-                  <p className="settings-desc" aria-live="off">
-                    Expires in {formatCountdown(remaining)}.
-                  </p>
-                </>
-              )}
-              {!expired && searching && (
-                <p className="settings-desc phone-searching" role="status">
-                  Looking for your phone…
-                </p>
-              )}
-              <button type="button" className="settings-voice-button" onClick={cancelPairing}>
-                Cancel
-              </button>
-            </section>
-          ) : (
-            <section aria-label="Paired phones">
-              <h3 className="phone-heading">Paired phones</h3>
-              {devices.length === 0 ? (
-                <p className="settings-desc">No phones paired yet.</p>
-              ) : (
-                <ul className="phone-devices">
-                  {devices.map((d) => (
-                    <li key={d.id} className="phone-device">
-                      <span
-                        className={`phone-dot${d.connected ? " connected" : ""}`}
-                        role="img"
-                        aria-label={d.connected ? "Connected" : "Not connected"}
-                      />
-                      <span className="phone-device-text">
-                        <span className="settings-label">{d.name}</span>
-                        <span className="settings-desc">
-                          {d.connected
-                            ? "Connected"
-                            : `Not connected · last seen ${relativeTime(d.lastSeenAt, now)}`}
-                        </span>
-                        {d.lastIp && <span className="settings-desc phone-ip">{d.lastIp}</span>}
-                      </span>
-                      {confirmId === d.id ? (
-                        <span className="phone-confirm">
-                          <span>Revoke {d.name}?</span>
-                          <button
-                            type="button"
-                            className="settings-voice-button phone-danger"
-                            onClick={() => void revoke(d.id)}
-                          >
-                            Confirm revoke
-                          </button>
-                          <button
-                            type="button"
-                            className="settings-voice-button"
-                            onClick={() => setConfirmId(null)}
-                          >
-                            Keep
-                          </button>
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="settings-voice-button"
-                          aria-label={`Revoke ${d.name}`}
-                          onClick={() => setConfirmId(d.id)}
-                        >
-                          Revoke
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <button
-                type="button"
-                className="settings-voice-button phone-pair-button"
-                disabled={pairingBusy}
-                onClick={() => void startPairing()}
-              >
-                Pair a new phone
-              </button>
-            </section>
-          )}
-
-          <details className="phone-help">
-            <summary>Not connecting?</summary>
-            <ul className="settings-desc">
-              <li>Your phone and computer must be on the same Wi-Fi (not a guest network).</li>
-              <li>Kotoba must be open on your phone.</li>
-              <li>Guest or isolated Wi-Fi networks block device-to-device traffic.</li>
-            </ul>
-          </details>
-
-          <p className="settings-desc">
-            Get the Android app: build it with <code>just mobile-apk</code>
+    <Modal title="Phone" className="phone-panel" onClose={onClose}>
+      <div className="phone-body">
+        {error && (
+          <p className="settings-error" role="alert">
+            {error}
           </p>
-        </div>
+        )}
+        {notice && (
+          <p className="phone-notice" role="status">
+            {notice}
+          </p>
+        )}
+
+        {pairing ? (
+          <section className="phone-pairing" aria-label="Pair a new phone">
+            <img
+              className="phone-qr"
+              src={pairing.qrDataUrl}
+              alt="QR code to scan with the Kotoba phone app"
+              width={220}
+              height={220}
+            />
+            {expired ? (
+              <>
+                <p className="settings-desc">This code has expired.</p>
+                <Button className="settings-voice-button" onClick={() => void startPairing()}>
+                  New code
+                </Button>
+              </>
+            ) : (
+              <>
+                <ol className="phone-steps">
+                  <li>Open Kotoba on your phone.</li>
+                  <li>Make sure your phone and computer are on the same Wi-Fi.</li>
+                  <li>Scan this code.</li>
+                </ol>
+                <p className="settings-desc" aria-live="off">
+                  Expires in {formatCountdown(remaining)}.
+                </p>
+              </>
+            )}
+            {!expired && searching && (
+              <p className="settings-desc phone-searching" role="status">
+                Looking for your phone…
+              </p>
+            )}
+            <Button className="settings-voice-button" onClick={cancelPairing}>
+              Cancel
+            </Button>
+          </section>
+        ) : (
+          <section aria-label="Paired phones">
+            <h3 className="phone-heading">Paired phones</h3>
+            {devices.length === 0 ? (
+              <p className="settings-desc">No phones paired yet.</p>
+            ) : (
+              <ul className="phone-devices">
+                {devices.map((d) => (
+                  <li key={d.id} className="phone-device">
+                    <span
+                      className={`phone-dot${d.connected ? " connected" : ""}`}
+                      role="img"
+                      aria-label={d.connected ? "Connected" : "Not connected"}
+                    />
+                    <span className="phone-device-text">
+                      <span className="settings-label">{d.name}</span>
+                      <span className="settings-desc">
+                        {d.connected
+                          ? "Connected"
+                          : `Not connected · last seen ${relativeTime(d.lastSeenAt, now)}`}
+                      </span>
+                      {d.lastIp && <span className="settings-desc phone-ip">{d.lastIp}</span>}
+                    </span>
+                    {confirmId === d.id ? (
+                      <span className="phone-confirm">
+                        <span>Revoke {d.name}?</span>
+                        <Button
+                          variant="danger"
+                          className="settings-voice-button phone-danger"
+                          onClick={() => void revoke(d.id)}
+                        >
+                          Confirm revoke
+                        </Button>
+                        <Button
+                          className="settings-voice-button"
+                          onClick={() => setConfirmId(null)}
+                        >
+                          Keep
+                        </Button>
+                      </span>
+                    ) : (
+                      <Button
+                        className="settings-voice-button"
+                        aria-label={`Revoke ${d.name}`}
+                        onClick={() => setConfirmId(d.id)}
+                      >
+                        Revoke
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <Button
+              className="settings-voice-button phone-pair-button"
+              disabled={pairingBusy}
+              onClick={() => void startPairing()}
+            >
+              Pair a new phone
+            </Button>
+          </section>
+        )}
+
+        <details className="phone-help">
+          <summary>Not connecting?</summary>
+          <ul className="settings-desc">
+            <li>Your phone and computer must be on the same Wi-Fi (not a guest network).</li>
+            <li>Kotoba must be open on your phone.</li>
+            <li>Guest or isolated Wi-Fi networks block device-to-device traffic.</li>
+          </ul>
+        </details>
+
+        <p className="settings-desc">
+          Get the Android app: build it with <code>just mobile-apk</code>
+        </p>
       </div>
-    </div>
+    </Modal>
   );
 }

@@ -3,6 +3,7 @@ import type { EnginePool } from "../api/types";
 import type { SettingsSaver } from "../lib/useSettingsSaver";
 import { MAX_ENGINES, engines } from "./enginePool";
 import { IconCheck, IconEnginesAuto, IconEnginesCustom, IconEnginesOne } from "./icons";
+import { Button } from "../ui";
 
 /** The Queue page's engines-per-book choice (the `parallel_prepare`
  * setting, also in Settings > Performance): Auto fills the free video
@@ -143,9 +144,9 @@ export function EnginesButton({ saver, pool }: { saver: SettingsSaver; pool: Eng
 
   return (
     <span className="queue-engines" ref={wrapRef}>
-      <button
+      <Button
+        size="sm"
         ref={buttonRef}
-        type="button"
         className="dl-ghost queue-engines-button"
         aria-label={label}
         title={label}
@@ -155,7 +156,7 @@ export function EnginesButton({ saver, pool }: { saver: SettingsSaver; pool: Eng
       >
         <Icon />
         {shown}
-      </button>
+      </Button>
       {open && (
         <div className="reader-audio-mode-menu queue-engines-pop" onKeyDown={onKeyDown}>
           <div role="menu" aria-label="Engines per book" className="queue-engines-menu">

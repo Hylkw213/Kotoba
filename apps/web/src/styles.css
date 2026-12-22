@@ -123,10 +123,13 @@ body {
   flex-direction: column;
 }
 
-button {
-  font-family: inherit;
-  font-size: inherit;
-  cursor: pointer;
+/* Resets sit in the lowest layer, under ui/ and every feature's CSS. */
+@layer base {
+  button {
+    font-family: inherit;
+    font-size: inherit;
+    cursor: pointer;
+  }
 }
 
 a {
@@ -1882,31 +1885,6 @@ body.is-resizing * {
   border-top: 1px solid var(--border);
 }
 
-.edit-details-cancel,
-.edit-details-save {
-  height: 34px;
-  padding: 0 16px;
-  border-radius: 8px;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.edit-details-cancel {
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text);
-}
-
-.edit-details-save {
-  border: 0;
-  background: var(--play-bg);
-  color: var(--play-fg);
-}
-
-.edit-details-save:disabled {
-  opacity: 0.5;
-}
-
 .library-item-meta,
 .library-item-progress {
   min-width: 0;
@@ -2204,23 +2182,6 @@ body.is-resizing * {
 .dl-toolbar-actions {
   display: flex;
   gap: 8px;
-}
-
-.dl-ghost,
-.dl-action {
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: none;
-  color: var(--text);
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-.dl-ghost:hover,
-.dl-action:hover {
-  background: var(--bg-selected);
 }
 
 .dl-note {

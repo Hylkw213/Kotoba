@@ -1,118 +1,10 @@
-/* Shared modal base (Settings, Phone, Export, Voice) plus the
- * Settings dialog, Phone panel, and voice picker. Tokens come
+/* The Settings dialog, Phone panel, and voice picker. Tokens come
  * from the top of styles.css (--bg, --bg-raised, --bg-selected, --border,
  * --text, --text-muted, --accent, --track, --play-bg/--play-fg, --focus,
- * --danger). Buttons here: primary = .settings-save,
- * secondary = everything else, destructive = .is-danger / .phone-danger.
+ * --danger).
  */
 
-/* ---- shared modal ---- */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.25);
-  backdrop-filter: blur(2px);
-}
-@media (prefers-color-scheme: dark) {
-  .modal-overlay { background: rgba(0, 0, 0, 0.5); }
-}
-
-.modal {
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 0;
-  width: 24rem;
-  max-width: calc(100vw - 2rem);
-  max-height: 85vh;
-  overflow-y: auto;
-  font-family: var(--font-ui);
-  color: var(--text);
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex: none;
-  min-height: 52px;
-  margin: 0;
-  padding: 0 16px 0 24px;
-}
-
-.modal-header h2 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.modal-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-muted);
-  line-height: 1;
-}
-.modal-close svg { width: 14px; height: 14px; }
-.modal-close:hover { color: var(--text); background: var(--bg-selected); }
-
-/* Buttons and fields shared by the panels in this file. */
-.settings-voice-button,
-.voice-manager-action,
-.voice-picker-manage,
-.settings-library-choose-button,
-.settings-library-clear-button,
-.settings-save {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  min-height: 32px;
-  padding: 0 14px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.settings-voice-button:hover:not(:disabled),
-.voice-manager-action:hover:not(:disabled),
-.voice-picker-manage:hover:not(:disabled),
-.settings-library-choose-button:hover:not(:disabled),
-.settings-library-clear-button:hover:not(:disabled) {
-  background: var(--bg-selected);
-}
-.settings-voice-button:disabled,
-.voice-manager-action:disabled,
-.settings-save:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.settings-save {
-  width: auto;
-  min-width: 80px;
-  border-color: transparent;
-  background: var(--play-bg);
-  color: var(--play-fg);
-  font-size: 14px;
-  font-weight: 600;
-}
-.settings-save:hover:not(:disabled) { opacity: 0.88; }
-.settings-save:disabled { opacity: 1; background: var(--bg-selected); color: var(--text-muted); }
+/* The buttons are <Button> (ui/atoms/Button.css); these classes only lay them out. */
 .voice-manager-action svg { width: 12px; height: 12px; }
 button:focus-visible,
 .settings-switch input:focus-visible + .settings-switch-track {
@@ -281,7 +173,7 @@ button:focus-visible,
 .settings-voice-button { max-width: 15rem; overflow: hidden; text-overflow: ellipsis; }
 
 /* Controls sit on the card, so they are filled rather than outlined. */
-.settings-dialog :is(.settings-voice-button, .settings-library-choose-button, .settings-library-clear-button, .storage-audio-btn, .progress-bar-cancel) {
+.settings-dialog .progress-bar-cancel {
   min-height: 30px;
   padding: 0 12px;
   border: none;
@@ -290,7 +182,7 @@ button:focus-visible,
   font-size: 13px;
   font-weight: 500;
 }
-.settings-dialog :is(.settings-voice-button, .settings-library-choose-button, .settings-library-clear-button, .storage-audio-btn, .progress-bar-cancel):hover:not(:disabled) {
+.settings-dialog .progress-bar-cancel:hover:not(:disabled) {
   background: color-mix(in srgb, var(--text) 16%, transparent);
 }
 .settings-dialog select {
@@ -315,7 +207,6 @@ button:focus-visible,
 
 .settings-dialog .segmented-option span { padding-block: 5px; }
 .settings-dialog ::placeholder { color: var(--text-muted); opacity: 1; }
-.modal:focus { outline: none; }
 
 /* Number fields save on blur or Enter. */
 .settings-number { display: inline-flex; align-items: center; gap: 8px; }
@@ -398,7 +289,6 @@ button:focus-visible,
 .phone-confirm { display: flex; align-items: center; gap: 8px; font-size: 13px; flex-wrap: wrap; justify-content: flex-end; }
 .phone-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--track); flex-shrink: 0; }
 .phone-dot.connected { background: var(--badge-ready); }
-.settings-voice-button.phone-danger { color: var(--danger); }
 .phone-pairing { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
 .phone-qr { background: #fff; padding: 14px; border-radius: 12px; box-shadow: 0 0 0 1px var(--border); }
 .phone-pairing .settings-desc { max-width: 22rem; font-size: 14px; }
@@ -618,9 +508,6 @@ body:has(.voice-panel) :is(.main, .library-view) { margin-right: var(--voice-pan
 .storage-audio-confirm { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; max-width: 280px; }
 /* The question on its own line, so its buttons stay together. */
 .storage-audio-question { flex: 1 0 100%; font-size: 12.5px; text-align: right; }
-.storage-audio-btn { padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; }
-.storage-audio-btn:hover { background: var(--bg-hover, var(--bg-selected)); }
-.storage-audio-danger { color: var(--danger); }
 
 /* Video memory meter: one line of totals, a 6px bar, a legend with swatches.
  * Kotoba solid, other apps muted, the kept-free tail a tinted zone. */

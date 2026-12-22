@@ -23,12 +23,12 @@ import {
 } from "../lib/prepareEstimate";
 import { useFavouriteVoices } from "../lib/useFavouriteVoices";
 import { useVoicePreview } from "../lib/useVoicePreview";
-import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useModelsStore } from "../store/models";
 import { useReaderStore } from "../store/reader";
-import { IconClose, IconPlay, IconStop } from "./modalIcons";
+import { IconPlay, IconStop } from "./modalIcons";
 import { isAvailable } from "../lib/voiceModels";
 import { sectionLabelOf, sectionsOf, VoiceBrowser, VoiceRow } from "./EngineVoicePicker";
+import { Button, Modal } from "../ui";
 
 type Voice = Engine["voices"][number];
 
@@ -81,7 +81,6 @@ export function PrepareDialog({
   // The first book stands in for the others where one is needed (the
   // model/voice to start on, the "current" tag).
   const doc = all[0];
-  useEscapeToClose(onClose);
   const models = useModelsStore((s) => s.models);
   const loadModels = useModelsStore((s) => s.load);
   const modelsLoaded = useModelsStore((s) => s.loaded);
@@ -239,173 +238,160 @@ export function PrepareDialog({
   // A model this computer can't run isn't a choice here (Settings says why).
   const options = models.filter(isAvailable);
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div
-        className="modal prepare-dialog"
-        role="dialog"
-        aria-label={all.length === 1 ? `Prepare ${doc.title}` : `Prepare ${all.length} books`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-header">
-          <h2>Prepare</h2>
-          <button className="modal-close" aria-label="Close" onClick={onClose}>
-            <IconClose />
-          </button>
-        </div>
-        <div className="prepare-body">
-        <div className="prepare-book">
-        <p className="prepare-book-title" title={all.length > 1 ? all.map((d) => d.title).join("\n") : undefined}>
-          {all.length === 1 ? doc.title : `${all.length} books`}
-        </p>
-        <p className="prepare-summary">
-          {[
-            language ? languageName(language) : null,
-            fullS > 0
-              ? `${formatEstimate(fullS)} of audio${fractionDone > 0 ? `, ${Math.round(fractionDone * 100)}% already prepared` : ""}`
-              : null,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
-        </div>
-
-        <div className="prepare-section">
-        <div className="prepare-section-head">
-          <span>Voice model</span>
-          <span className="prepare-section-meta">Times for this computer</span>
-        </div>
-        <div className="prepare-models" role="radiogroup" aria-label="Voice model">
-          {!modelsLoaded && <p className="settings-loading">Loading…</p>}
-          {options.map((m) => {
-            const eng = engines.find((e) => e.id === m.id);
-            const speaks = modelSpeaks(m, eng, index, language);
-            const mVoices = modelVoices(eng, index, m.id, language);
-            const listenVoice = defaultVoice(mVoices, eng, m.id, doc);
-            const listenUrl = listenVoice ? voiceSample(m.id, listenVoice) : null;
-            const est = formatEstimate(prepareSeconds(audioFor(m.id), m));
-            const usable = speaks && m.state === "ready";
-            const checked = m.id === modelId;
-            return (
-              <div
-                key={m.id}
-                className={`prepare-model${checked ? " selected" : ""}${speaks ? "" : " unavailable"}`}
-                data-model={m.id}
-              >
-                <label className="prepare-model-main">
-                  <input
-                    type="radio"
-                    name="prepare-model"
-                    value={m.id}
-                    checked={checked}
-                    disabled={!speaks}
-                    onChange={() => setModelId(m.id)}
-                  />
-                  <span className="prepare-model-text">
-                    <span className="prepare-model-name">
-                      {m.display_name}
-                      {sameModel && m.id === doc.engine_id && <span className="prepare-model-tag">current</span>}
-                    </span>
-                    <span className="prepare-model-desc">
-                      {!speaks
-                        ? `Doesn't speak ${language ? languageName(language) : "this language"}`
-                        : est
-                          ? `Ready in ${est}`
-                          : audioFor(m.id) == null && all.every((d) => d.engine_id === m.id) && fullS > 0
-                            ? "Already prepared"
-                            : null}
-                    </span>
-                  </span>
-                </label>
-                {speaks && listenUrl && (
-                  <button
-                    type="button"
-                    className="prepare-listen"
-                    aria-label={`${playing === `m:${m.id}` ? "Stop" : "Listen to"} ${m.display_name}`}
-                    onClick={() => play(`m:${m.id}`, listenUrl)}
-                  >
-                    {playing === `m:${m.id}` ? <IconStop aria-hidden="true" /> : <IconPlay aria-hidden="true" />}
-                    {playing === `m:${m.id}` ? "Stop" : "Listen"}
-                  </button>
-                )}
-                {speaks && !usable && (
-                  <span className="prepare-model-state">
-                    {m.state === "off" ? (
-                      m.downloaded ? "Off" : `Not downloaded${formatSize(m.download_mb) ? ` · ${formatSize(m.download_mb)}` : ""}`
-                    ) : m.state === "error" ? (
-                      <span className="voice-model-error" title={m.error ?? undefined}>
-                        Couldn't start{" "}
-                        <button type="button" className="dl-link" onClick={() => void retry(m.id)}>
-                          Try again
-                        </button>
-                      </span>
-                    ) : (
-                      <span role="status">{stateText(m)}</span>
-                    )}
-                  </span>
-                )}
-              </div>
-            );
-          })}
-        </div>
-        </div>
-
-        {favouriteVoices.length > 0 && (
-          <div className="prepare-section prepare-favourites">
-            <div className="prepare-section-head">
-              <span>Favourites</span>
-            </div>
-            <div className="prepare-favourite-list" role="group" aria-label="Favourites">
-              {favouriteVoices.map((f) => voiceRow(f.engineId, f.voice, models.find((m) => m.id === f.engineId)?.display_name))}
-            </div>
-          </div>
-        )}
-
-        {selected && voices.length > 0 && (
-          <div className="prepare-section prepare-voices">
-            <div className="prepare-section-head">
-              <span>Voice</span>
-              <span className="prepare-section-meta">
-                {voices.length} {voices.length === 1 ? "voice" : "voices"}
-                {language ? ` in ${languageName(language)}` : ""}
-              </span>
-            </div>
-            <VoiceBrowser
-              key={modelId}
-              sections={sections}
-              initialChip={chosenLabel}
-              renderRow={(v) => voiceRow(modelId, v)}
-              rowsClassName="prepare-voice-list"
-            />
-          </div>
-        )}
-
-        {switching && fractionDone > 0 && ready && (
-          <p className="prepare-note">
-            {currentName
-              ? `The ${Math.round(fractionDone * 100)}% already prepared with ${currentName} will be prepared again with the new voice.`
-              : "Audio already prepared in another voice will be prepared again with the new voice."}
-          </p>
-        )}
-        {error && <p className="voice-model-error">{error}</p>}
-
-        <div className="modal-actions">
-          <button type="button" className="settings-voice-button" onClick={onClose}>
-            Cancel
-          </button>
-          {needsDownload ? (
-            <button type="button" className="settings-save" onClick={() => void download(modelId)}>
-              {selected?.downloaded
-                ? `Turn on ${selected.display_name}`
-                : `Download ${selected?.display_name}${formatSize(selected?.download_mb) ? ` · ${formatSize(selected?.download_mb)}` : ""}`}
-            </button>
-          ) : (
-            <button type="button" className="settings-save" disabled={!ready || busy} onClick={() => void prepare()}>
-              {busy ? "Preparing…" : "Prepare"}
-            </button>
-          )}
-        </div>
-        </div>
+    <Modal title="Prepare" label={all.length === 1 ? `Prepare ${doc.title}` : `Prepare ${all.length} books`} className="prepare-dialog" onClose={onClose}>
+      <div className="prepare-body">
+      <div className="prepare-book">
+      <p className="prepare-book-title" title={all.length > 1 ? all.map((d) => d.title).join("\n") : undefined}>
+        {all.length === 1 ? doc.title : `${all.length} books`}
+      </p>
+      <p className="prepare-summary">
+        {[
+          language ? languageName(language) : null,
+          fullS > 0
+            ? `${formatEstimate(fullS)} of audio${fractionDone > 0 ? `, ${Math.round(fractionDone * 100)}% already prepared` : ""}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
       </div>
-    </div>
+
+      <div className="prepare-section">
+      <div className="prepare-section-head">
+        <span>Voice model</span>
+        <span className="prepare-section-meta">Times for this computer</span>
+      </div>
+      <div className="prepare-models" role="radiogroup" aria-label="Voice model">
+        {!modelsLoaded && <p className="settings-loading">Loading…</p>}
+        {options.map((m) => {
+          const eng = engines.find((e) => e.id === m.id);
+          const speaks = modelSpeaks(m, eng, index, language);
+          const mVoices = modelVoices(eng, index, m.id, language);
+          const listenVoice = defaultVoice(mVoices, eng, m.id, doc);
+          const listenUrl = listenVoice ? voiceSample(m.id, listenVoice) : null;
+          const est = formatEstimate(prepareSeconds(audioFor(m.id), m));
+          const usable = speaks && m.state === "ready";
+          const checked = m.id === modelId;
+          return (
+            <div
+              key={m.id}
+              className={`prepare-model${checked ? " selected" : ""}${speaks ? "" : " unavailable"}`}
+              data-model={m.id}
+            >
+              <label className="prepare-model-main">
+                <input
+                  type="radio"
+                  name="prepare-model"
+                  value={m.id}
+                  checked={checked}
+                  disabled={!speaks}
+                  onChange={() => setModelId(m.id)}
+                />
+                <span className="prepare-model-text">
+                  <span className="prepare-model-name">
+                    {m.display_name}
+                    {sameModel && m.id === doc.engine_id && <span className="prepare-model-tag">current</span>}
+                  </span>
+                  <span className="prepare-model-desc">
+                    {!speaks
+                      ? `Doesn't speak ${language ? languageName(language) : "this language"}`
+                      : est
+                        ? `Ready in ${est}`
+                        : audioFor(m.id) == null && all.every((d) => d.engine_id === m.id) && fullS > 0
+                          ? "Already prepared"
+                          : null}
+                  </span>
+                </span>
+              </label>
+              {speaks && listenUrl && (
+                <button
+                  type="button"
+                  className="prepare-listen"
+                  aria-label={`${playing === `m:${m.id}` ? "Stop" : "Listen to"} ${m.display_name}`}
+                  onClick={() => play(`m:${m.id}`, listenUrl)}
+                >
+                  {playing === `m:${m.id}` ? <IconStop aria-hidden="true" /> : <IconPlay aria-hidden="true" />}
+                  {playing === `m:${m.id}` ? "Stop" : "Listen"}
+                </button>
+              )}
+              {speaks && !usable && (
+                <span className="prepare-model-state">
+                  {m.state === "off" ? (
+                    m.downloaded ? "Off" : `Not downloaded${formatSize(m.download_mb) ? ` · ${formatSize(m.download_mb)}` : ""}`
+                  ) : m.state === "error" ? (
+                    <span className="voice-model-error" title={m.error ?? undefined}>
+                      Couldn't start{" "}
+                      <button type="button" className="dl-link" onClick={() => void retry(m.id)}>
+                        Try again
+                      </button>
+                    </span>
+                  ) : (
+                    <span role="status">{stateText(m)}</span>
+                  )}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      </div>
+
+      {favouriteVoices.length > 0 && (
+        <div className="prepare-section prepare-favourites">
+          <div className="prepare-section-head">
+            <span>Favourites</span>
+          </div>
+          <div className="prepare-favourite-list" role="group" aria-label="Favourites">
+            {favouriteVoices.map((f) => voiceRow(f.engineId, f.voice, models.find((m) => m.id === f.engineId)?.display_name))}
+          </div>
+        </div>
+      )}
+
+      {selected && voices.length > 0 && (
+        <div className="prepare-section prepare-voices">
+          <div className="prepare-section-head">
+            <span>Voice</span>
+            <span className="prepare-section-meta">
+              {voices.length} {voices.length === 1 ? "voice" : "voices"}
+              {language ? ` in ${languageName(language)}` : ""}
+            </span>
+          </div>
+          <VoiceBrowser
+            key={modelId}
+            sections={sections}
+            initialChip={chosenLabel}
+            renderRow={(v) => voiceRow(modelId, v)}
+            rowsClassName="prepare-voice-list"
+          />
+        </div>
+      )}
+
+      {switching && fractionDone > 0 && ready && (
+        <p className="prepare-note">
+          {currentName
+            ? `The ${Math.round(fractionDone * 100)}% already prepared with ${currentName} will be prepared again with the new voice.`
+            : "Audio already prepared in another voice will be prepared again with the new voice."}
+        </p>
+      )}
+      {error && <p className="voice-model-error">{error}</p>}
+
+      <div className="modal-actions">
+        <Button className="settings-voice-button" onClick={onClose}>
+          Cancel
+        </Button>
+        {needsDownload ? (
+          <Button variant="primary" className="settings-save" onClick={() => void download(modelId)}>
+            {selected?.downloaded
+              ? `Turn on ${selected.display_name}`
+              : `Download ${selected?.display_name}${formatSize(selected?.download_mb) ? ` · ${formatSize(selected?.download_mb)}` : ""}`}
+          </Button>
+        ) : (
+          <Button variant="primary" className="settings-save" disabled={!ready || busy} onClick={() => void prepare()}>
+            {busy ? "Preparing…" : "Prepare"}
+          </Button>
+        )}
+      </div>
+      </div>
+    </Modal>
   );
 }

@@ -1,6 +1,6 @@
 /** Closes a modal on Escape and marks it open (via `modalState`) for as
  * long as it's mounted — see `modalState.ts` for why that flag exists.
- * Used by `EngineVoicePicker` and `ExportDialog`; mirrors the "latest
+ * Mirrors the "latest
  * value ref" pattern `useKeyboardShortcuts`/`PlayerContext` use elsewhere
  * so the listener (attached once, on mount) never sees a stale closure
  * over `onClose`.
@@ -11,6 +11,9 @@
  *
  * With one modal over another (the voice picker over Settings), Escape
  * closes only the top one.
+ *
+ * Dialogs get this from `<Modal>` (`ui/molecules/Modal.tsx`); call it
+ * yourself only for something that isn't one.
  */
 
 import { useEffect, useRef } from "react";
@@ -19,11 +22,15 @@ import { closeModal, isModalOpen, openModal } from "./modalState";
 /** The open modals, the top one last. */
 const stack: symbol[] = [];
 
-export function useEscapeToClose(onClose: () => void, { modal = true }: { modal?: boolean } = {}): void {
+export function useEscapeToClose(
+  onClose: () => void,
+  { modal = true, enabled = true }: { modal?: boolean; enabled?: boolean } = {},
+): void {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   useEffect(() => {
+    if (!enabled) return;
     const self = Symbol("modal");
     if (modal) {
       openModal();
@@ -46,5 +53,5 @@ export function useEscapeToClose(onClose: () => void, { modal = true }: { modal?
         stack.splice(stack.indexOf(self), 1);
       }
     };
-  }, [modal]);
+  }, [modal, enabled]);
 }

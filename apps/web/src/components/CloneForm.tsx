@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ListenButton, type Listen } from "./ListenButton";
+import { Button } from "../ui";
 
 /** The voice panel's footer while cloning a voice: a recording, the language
  * to read in and a name. */
@@ -75,12 +76,12 @@ export function CloneForm({
           make={() => onTry(file!, language)}
           disabled={!file || busy}
         />
-        <button type="button" className="voice-picker-manage" onClick={onCancel}>
+        <Button className="voice-picker-manage" onClick={onCancel}>
           Cancel
-        </button>
-        <button type="submit" className="settings-save" disabled={!ready}>
+        </Button>
+        <Button variant="primary" type="submit" className="settings-save" disabled={!ready}>
           {busy ? "Saving\u2026" : "Save and use"}
-        </button>
+        </Button>
       </div>
     </form>
   );

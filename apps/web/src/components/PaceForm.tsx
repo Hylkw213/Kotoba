@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Pace } from "../api/types";
 import { ListenButton, type Listen } from "./ListenButton";
 import type { Voice } from "../lib/voiceSamples";
+import { Button } from "../ui";
 
 const PACES: [Pace, string][] = [
   ["very-slow", "Very slow"],
@@ -90,12 +91,12 @@ export function PaceForm({
           make={() => onTry(voice, pace)}
           disabled={busy}
         />
-        <button type="button" className="voice-picker-manage" onClick={onCancel}>
+        <Button className="voice-picker-manage" onClick={onCancel}>
           Cancel
-        </button>
-        <button type="submit" className="settings-save" disabled={!ready}>
+        </Button>
+        <Button variant="primary" type="submit" className="settings-save" disabled={!ready}>
           {busy ? "Saving\u2026" : "Save and use"}
-        </button>
+        </Button>
       </div>
     </form>
   );

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { BlendComponent } from "../api/types";
 import { ListenButton, type Listen } from "./ListenButton";
 import { IconClose } from "./modalIcons";
+import { Button } from "../ui";
 
 export const MIN_BLEND = 2;
 export const MAX_BLEND = 4;
@@ -116,12 +117,12 @@ export function BlendForm({
           make={() => onTry(components)}
           disabled={!enough || busy}
         />
-        <button type="button" className="voice-picker-manage" onClick={onCancel}>
+        <Button className="voice-picker-manage" onClick={onCancel}>
           Cancel
-        </button>
-        <button type="submit" className="settings-save" disabled={!ready}>
+        </Button>
+        <Button variant="primary" type="submit" className="settings-save" disabled={!ready}>
           {busy ? "Creating…" : "Create and use"}
-        </button>
+        </Button>
       </div>
     </form>
   );

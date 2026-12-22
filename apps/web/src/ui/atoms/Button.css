@@ -1,0 +1,48 @@
+/* The app's text button (<Button>). Tokens come from the top of styles.css. */
+@layer ui {
+  .ui-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-height: 32px;
+    padding: 0 14px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .ui-button:hover:not(:disabled) { background: var(--bg-selected); }
+  .ui-button:disabled { opacity: 0.5; cursor: default; }
+  .ui-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  .ui-button--sm { min-height: 30px; padding: 0 12px; }
+
+  .ui-button--primary {
+    min-width: 80px;
+    border-color: transparent;
+    background: var(--play-bg);
+    color: var(--play-fg);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .ui-button--primary:hover:not(:disabled) { background: var(--play-bg); opacity: 0.88; }
+  .ui-button--primary:disabled { opacity: 1; background: var(--bg-selected); color: var(--text-muted); }
+
+  .ui-button--danger { color: var(--danger); }
+
+  /* On a settings card the secondary buttons are filled, not outlined. */
+  .settings-dialog .ui-button:is(.ui-button--secondary, .ui-button--danger) {
+    min-height: 30px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--text) 10%, transparent);
+  }
+  .settings-dialog .ui-button:is(.ui-button--secondary, .ui-button--danger):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--text) 16%, transparent);
+  }
+}

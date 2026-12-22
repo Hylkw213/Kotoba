@@ -1,0 +1,5 @@
+/* Cascade order, lowest first: element resets (styles.css), then the shared
+ * building blocks in ui/. A feature's own CSS stays unlayered, so it beats
+ * both whatever its specificity: it can lay a <Button> or <Modal> out
+ * without fighting it. Imported first thing in main.tsx. */
+@layer base, ui;

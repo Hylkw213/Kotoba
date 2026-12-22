@@ -1,0 +1,52 @@
+/* The one dialog look: overlay, panel, header bar, ✕. Every dialog uses
+ * these through <Modal>; a dialog's own class only sets its size and
+ * layout. Tokens come from the top of styles.css. */
+@layer ui {
+  .modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.25);
+    backdrop-filter: blur(2px);
+  }
+  @media (prefers-color-scheme: dark) {
+    .modal-overlay { background: rgba(0, 0, 0, 0.5); }
+  }
+
+  .modal {
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 0;
+    width: 24rem;
+    max-width: calc(100vw - 2rem);
+    max-height: 85vh;
+    overflow-y: auto;
+    font-family: var(--font-ui);
+    color: var(--text);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+  }
+
+  .modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+    min-height: 52px;
+    margin: 0;
+    padding: 0 16px 0 24px;
+  }
+
+  .modal-header h2 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+
+  .modal:focus { outline: none; }
+}

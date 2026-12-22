@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { AvailableUpdate, InstallState, UpdatesBridge, UpdatesState } from "../lib/desktop";
 import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
 import { VersionList } from "./VersionList";
+import { Button } from "../ui";
 
 function statusText(state: UpdatesState): string {
   const yours = state.isTestBuild ? `${state.currentVersion}, a test build` : state.currentVersion;
@@ -66,9 +67,9 @@ export function InstallUpdate({
           <div className="voice-model-progress-fill" style={{ width: `${pct(install)}%` }} />
         </div>
         <p className="settings-desc">Downloading Kotoba {available.version}… {pct(install)}%</p>
-        <button type="button" className="settings-voice-button" onClick={() => void bridge.cancelInstall?.()}>
+        <Button className="settings-voice-button" onClick={() => void bridge.cancelInstall?.()}>
           Cancel
-        </button>
+        </Button>
       </div>
     );
 
@@ -84,12 +85,12 @@ export function InstallUpdate({
         </p>
         {!later && (
           <div className="settings-update-actions">
-            <button type="button" className="settings-voice-button" onClick={() => void bridge.restart?.()}>
+            <Button className="settings-voice-button" onClick={() => void bridge.restart?.()}>
               Restart to update
-            </button>
-            <button type="button" className="settings-voice-button" onClick={() => setLater(true)}>
+            </Button>
+            <Button className="settings-voice-button" onClick={() => setLater(true)}>
               Later
-            </button>
+            </Button>
           </div>
         )}
       </div>
@@ -112,9 +113,9 @@ export function InstallUpdate({
           {failed}
         </div>
       )}
-      <button type="button" className="settings-voice-button" onClick={() => void start()}>
+      <Button className="settings-voice-button" onClick={() => void start()}>
         {failed ? "Try again" : compact ? "Install" : `Install Kotoba ${available.version}`}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -197,9 +198,9 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
           description="Asks GitHub, where Kotoba is published, for the latest version. Nothing about you, your computer or your books is sent; like any website, GitHub sees your IP address."
           status={{ id: "settings-updates-status", text: statusText(state) }}
         >
-          <button type="button" className="settings-voice-button" disabled={checking} onClick={() => void check()}>
+          <Button className="settings-voice-button" disabled={checking} onClick={() => void check()}>
             {checking ? "Checking…" : "Check now"}
-          </button>
+          </Button>
         </SettingItem>
         {error && (
           <div className="settings-error" role="alert">
@@ -234,12 +235,12 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
                   does. Going back to a release may then need a forced downgrade or restoring a backup.
                 </p>
                 <div className="settings-update-actions">
-                  <button type="button" className="settings-voice-button" onClick={() => void setTestBuilds(true)}>
+                  <Button className="settings-voice-button" onClick={() => void setTestBuilds(true)}>
                     Show test builds
-                  </button>
-                  <button type="button" className="settings-voice-button" onClick={() => setConfirmTest(false)}>
+                  </Button>
+                  <Button className="settings-voice-button" onClick={() => setConfirmTest(false)}>
                     Cancel
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}

@@ -12,6 +12,7 @@ import { EnginesButton } from "./EnginesButton";
 import { FailedPartsDialog } from "./FailedPartsDialog";
 import { IconEllipsis, IconNavSettings, IconPause, IconPlay } from "./icons";
 import { formatTimeLeft } from "../lib/format";
+import { Button } from "../ui";
 
 function percent(item: GenerationItem): number {
   return Math.max(0, Math.min(100, Math.floor(item.fraction * 100)));
@@ -578,12 +579,12 @@ export function QueueTab({
         error={rowError?.id === item.doc_id ? rowError.message : null}
         trailing={
           <div className="dl-row-actions">
-            <button type="button" className="dl-ghost" onClick={() => onSelect(item.doc_id)}>
+            <Button size="sm" className="dl-ghost" onClick={() => onSelect(item.doc_id)}>
               Listen anyway
-            </button>
-            <button type="button" className="dl-ghost" onClick={() => void run(item.doc_id, () => retry(item.doc_id))}>
+            </Button>
+            <Button size="sm" className="dl-ghost" onClick={() => void run(item.doc_id, () => retry(item.doc_id))}>
               Retry
-            </button>
+            </Button>
           </div>
         }
         menu={
@@ -832,9 +833,9 @@ export function QueueTab({
   const tools = (
     <div className="dl-toolbar-actions">
       {saver && <EnginesButton saver={saver} pool={pool} />}
-      <button type="button" className="dl-ghost" onClick={chooseBooks}>
+      <Button size="sm" className="dl-ghost" onClick={chooseBooks}>
         Choose books
-      </button>
+      </Button>
       {onOpenQueueSettings && (
         <button
           type="button"
@@ -904,9 +905,9 @@ export function QueueTab({
         <div className="dl-empty">
           <h2 className="dl-empty-title">Nothing in the queue</h2>
           <p className="dl-empty-text">Choose books to prepare them for listening, or to send them to your phone.</p>
-          <button type="button" className="dl-ghost" onClick={chooseBooks}>
+          <Button size="sm" className="dl-ghost" onClick={chooseBooks}>
             Choose books
-          </button>
+          </Button>
         </div>
       )}
 

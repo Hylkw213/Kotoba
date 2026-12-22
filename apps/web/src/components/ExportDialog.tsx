@@ -3,7 +3,6 @@ import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
-import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { exportChapters } from "../lib/exportChapters";
 import { formatChapterLength } from "./chapterLengths";
 import { ExportsPanel } from "./ExportsPanel";
@@ -15,8 +14,8 @@ import type {
   ExportFormat,
   Job,
 } from "../api/types";
-import { IconClose } from "./modalIcons";
 import "../exports.css";
+import { Modal } from "../ui";
 
 /** Finds a past/running export among `items` (the doc's `ExportsPanel`
  * list) that matches the top form's current settings -- so "Start a new
@@ -119,7 +118,6 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   }, [docId, doc?.voice_id, doc?.engine_id]);
   const mixed = !!mix?.mix_id;
 
-  useEscapeToClose(onClose);
 
   useEffect(() => {
     setForceNew(false);
@@ -231,199 +229,185 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     format === "m4b" ? "Chapters, best for audiobook apps" : "Widest compatibility";
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div
-        className="modal export-dialog export-dialog-wide"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Export audiobook"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-header">
-          <h2>Export audiobook</h2>
-          <button className="modal-close" aria-label="Close" onClick={onClose}>
-            <IconClose />
-          </button>
+    <Modal title="Export audiobook" label="Export audiobook" className="export-dialog export-dialog-wide" onClose={onClose}>
+
+      <div className="export-body">
+        <div className="export-option">
+          <div className="export-option-text">
+            <span className="export-option-label" id="export-format-label">
+              Format
+            </span>
+            <span className="export-option-desc">{formatNote}</span>
+          </div>
+          <fieldset className="export-segmented" disabled={!!job} aria-labelledby="export-format-label">
+            <label className={format === "m4b" ? "selected" : ""}>
+              <input
+                type="radio"
+                name="export-format"
+                value="m4b"
+                checked={format === "m4b"}
+                onChange={() => setFormat("m4b")}
+              />
+              M4B
+            </label>
+            <label className={format === "mp3" ? "selected" : ""}>
+              <input
+                type="radio"
+                name="export-format"
+                value="mp3"
+                checked={format === "mp3"}
+                onChange={() => setFormat("mp3")}
+              />
+              MP3
+            </label>
+          </fieldset>
         </div>
 
-        <div className="export-body">
-          <div className="export-option">
-            <div className="export-option-text">
-              <span className="export-option-label" id="export-format-label">
-                Format
-              </span>
-              <span className="export-option-desc">{formatNote}</span>
-            </div>
-            <fieldset className="export-segmented" disabled={!!job} aria-labelledby="export-format-label">
-              <label className={format === "m4b" ? "selected" : ""}>
-                <input
-                  type="radio"
-                  name="export-format"
-                  value="m4b"
-                  checked={format === "m4b"}
-                  onChange={() => setFormat("m4b")}
-                />
-                M4B
-              </label>
-              <label className={format === "mp3" ? "selected" : ""}>
-                <input
-                  type="radio"
-                  name="export-format"
-                  value="mp3"
-                  checked={format === "mp3"}
-                  onChange={() => setFormat("mp3")}
-                />
-                MP3
-              </label>
-            </fieldset>
+        <div className="export-option">
+          <div className="export-option-text">
+            <span className="export-option-label" id="export-voice-label">
+              Voice
+            </span>
+            <span className="export-option-desc">
+              {mixed && oneVoice && mix.remake_parts > 0
+                ? `${mix.remake_parts === 1 ? "1 part is" : `${mix.remake_parts} parts are`} made again for the file. The book keeps its voices.`
+                : "Speed 1.0× — adjust it in your audiobook app"}
+            </span>
           </div>
+          {mixed ? (
+            <fieldset className="export-segmented" disabled={!!job} aria-labelledby="export-voice-label">
+              {[
+                { one: false, label: "As you hear it" },
+                { one: true, label: `Only ${voice?.name ?? "one voice"}` },
+              ].map(({ one, label }) => (
+                <label key={label} className={oneVoice === one ? "selected" : ""}>
+                  <input type="radio" name="export-voice" checked={oneVoice === one} onChange={() => setOneVoice(one)} />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+          ) : (
+            <span className="export-option-value">
+              {engine?.display_name ?? doc.engine_id ?? "Default engine"}
+              {voice ? ` · ${voice.name}` : ""}
+            </span>
+          )}
+        </div>
 
-          <div className="export-option">
-            <div className="export-option-text">
-              <span className="export-option-label" id="export-voice-label">
-                Voice
+        <label className="export-option export-skippable">
+          <div className="export-option-text">
+            <span className="export-option-label">Captions, footnotes and tables</span>
+            <span className="export-option-desc">Read them aloud as part of the audio</span>
+          </div>
+          <input
+            type="checkbox"
+            checked={includeSkippable}
+            disabled={!!job}
+            onChange={(e) => setIncludeSkippable(e.target.checked)}
+          />
+        </label>
+
+        {chapters.length > 1 && (
+          <details className="export-chapters">
+            <summary className="export-option">
+              <span className="export-option-text">
+                <span className="export-option-label">Chapters</span>
+                <span className="export-option-desc">Choose which ones to export</span>
               </span>
-              <span className="export-option-desc">
-                {mixed && oneVoice && mix.remake_parts > 0
-                  ? `${mix.remake_parts === 1 ? "1 part is" : `${mix.remake_parts} parts are`} made again for the file. The book keeps its voices.`
-                  : "Speed 1.0× — adjust it in your audiobook app"}
-              </span>
-            </div>
-            {mixed ? (
-              <fieldset className="export-segmented" disabled={!!job} aria-labelledby="export-voice-label">
-                {[
-                  { one: false, label: "As you hear it" },
-                  { one: true, label: `Only ${voice?.name ?? "one voice"}` },
-                ].map(({ one, label }) => (
-                  <label key={label} className={oneVoice === one ? "selected" : ""}>
-                    <input type="radio" name="export-voice" checked={oneVoice === one} onChange={() => setOneVoice(one)} />
-                    {label}
-                  </label>
-                ))}
-              </fieldset>
-            ) : (
               <span className="export-option-value">
-                {engine?.display_name ?? doc.engine_id ?? "Default engine"}
-                {voice ? ` · ${voice.name}` : ""}
+                {allSelected ? "Whole book" : `${selected.length} of ${chapters.length}`}
               </span>
+            </summary>
+            <fieldset disabled={!!job} aria-label="Chapters to export">
+              <div className="export-chapters-all">
+                <button type="button" disabled={allSelected} onClick={() => setDeselected(new Set())}>
+                  Select all
+                </button>
+                <button
+                  type="button"
+                  disabled={nothingSelected}
+                  onClick={() => setDeselected(new Set(chapters.map((c) => c.id)))}
+                >
+                  Select none
+                </button>
+              </div>
+              <ul className="export-chapters-list">
+                {chapters.map((c) => (
+                  <li key={c.id}>
+                    <label>
+                      <input type="checkbox" checked={!deselected.has(c.id)} onChange={() => toggleChapter(c.id)} />
+                      <span className="export-chapters-title">
+                        {c.position}. {c.title || "Untitled"}
+                      </span>
+                      <span className="export-chapters-length">{formatChapterLength(c.seconds)}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </fieldset>
+          </details>
+        )}
+
+        {!job && matchingExport && !forceNew && (
+          <div className="export-existing-notice">
+            {matchingExport.status === "done" && (
+              <p>You already have a matching {format.toUpperCase()} export ready below.</p>
+            )}
+            {(matchingExport.status === "running" || matchingExport.status === "pending") && (
+              <p>
+                An export with these settings is already{" "}
+                {matchingExport.status === "running" ? "running" : "queued"} below.
+              </p>
+            )}
+            {matchingExport.status === "cancelled" && (
+              <p>You have a cancelled export with these settings below — Resume it to pick up where it left off.</p>
+            )}
+            {matchingExport.status !== "running" && matchingExport.status !== "pending" && (
+              <button type="button" className="export-existing-override" onClick={() => setForceNew(true)}>
+                Start a new export anyway
+              </button>
             )}
           </div>
+        )}
 
-          <label className="export-option export-skippable">
-            <div className="export-option-text">
-              <span className="export-option-label">Captions, footnotes and tables</span>
-              <span className="export-option-desc">Read them aloud as part of the audio</span>
-            </div>
-            <input
-              type="checkbox"
-              checked={includeSkippable}
-              disabled={!!job}
-              onChange={(e) => setIncludeSkippable(e.target.checked)}
-            />
-          </label>
+        {showExportButton && nothingSelected && <p className="export-estimate">Select at least one chapter</p>}
+        {showExportButton && lengthS > 0 && (
+          <p className="export-estimate">
+            {formatChapterLength(lengthS)} of audio · about {estimateMinutes} min to export
+          </p>
+        )}
 
-          {chapters.length > 1 && (
-            <details className="export-chapters">
-              <summary className="export-option">
-                <span className="export-option-text">
-                  <span className="export-option-label">Chapters</span>
-                  <span className="export-option-desc">Choose which ones to export</span>
-                </span>
-                <span className="export-option-value">
-                  {allSelected ? "Whole book" : `${selected.length} of ${chapters.length}`}
-                </span>
-              </summary>
-              <fieldset disabled={!!job} aria-label="Chapters to export">
-                <div className="export-chapters-all">
-                  <button type="button" disabled={allSelected} onClick={() => setDeselected(new Set())}>
-                    Select all
-                  </button>
-                  <button
-                    type="button"
-                    disabled={nothingSelected}
-                    onClick={() => setDeselected(new Set(chapters.map((c) => c.id)))}
-                  >
-                    Select none
-                  </button>
-                </div>
-                <ul className="export-chapters-list">
-                  {chapters.map((c) => (
-                    <li key={c.id}>
-                      <label>
-                        <input type="checkbox" checked={!deselected.has(c.id)} onChange={() => toggleChapter(c.id)} />
-                        <span className="export-chapters-title">
-                          {c.position}. {c.title || "Untitled"}
-                        </span>
-                        <span className="export-chapters-length">{formatChapterLength(c.seconds)}</span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              </fieldset>
-            </details>
-          )}
+        {job && !isSettled && <p className="export-estimate">Export started — progress below</p>}
 
-          {!job && matchingExport && !forceNew && (
-            <div className="export-existing-notice">
-              {matchingExport.status === "done" && (
-                <p>You already have a matching {format.toUpperCase()} export ready below.</p>
-              )}
-              {(matchingExport.status === "running" || matchingExport.status === "pending") && (
-                <p>
-                  An export with these settings is already{" "}
-                  {matchingExport.status === "running" ? "running" : "queued"} below.
-                </p>
-              )}
-              {matchingExport.status === "cancelled" && (
-                <p>You have a cancelled export with these settings below — Resume it to pick up where it left off.</p>
-              )}
-              {matchingExport.status !== "running" && matchingExport.status !== "pending" && (
-                <button type="button" className="export-existing-override" onClick={() => setForceNew(true)}>
-                  Start a new export anyway
-                </button>
-              )}
-            </div>
-          )}
+        {error && !job && <div className="export-error">{error}</div>}
 
-          {showExportButton && nothingSelected && <p className="export-estimate">Select at least one chapter</p>}
-          {showExportButton && lengthS > 0 && (
-            <p className="export-estimate">
-              {formatChapterLength(lengthS)} of audio · about {estimateMinutes} min to export
-            </p>
-          )}
-
-          {job && !isSettled && <p className="export-estimate">Export started — progress below</p>}
-
-          {error && !job && <div className="export-error">{error}</div>}
-
-          <ExportsPanel
-            docId={doc.id}
-            onStartedRetry={() => setJob(null)}
-            pendingJobId={job && !isSettled ? job.id : null}
-            onItemsChange={setExistingItems}
-          />
-        </div>
-
-        <div className="export-footer">
-          <button type="button" className="export-cancel" onClick={onClose}>
-            Cancel
-          </button>
-          {!job && matchingExport && !forceNew && matchingExport.status === "done" && matchingExport.download_url ? (
-            <a className="export-start" href={matchingExport.download_url} download>
-              Export
-            </a>
-          ) : (
-            <button
-              type="button"
-              className="export-start"
-              onClick={() => void startExport()}
-              disabled={starting || !showExportButton || nothingSelected}
-            >
-              {starting ? "Starting…" : "Export"}
-            </button>
-          )}
-        </div>
+        <ExportsPanel
+          docId={doc.id}
+          onStartedRetry={() => setJob(null)}
+          pendingJobId={job && !isSettled ? job.id : null}
+          onItemsChange={setExistingItems}
+        />
       </div>
-    </div>
+
+      <div className="export-footer">
+        <button type="button" className="export-cancel" onClick={onClose}>
+          Cancel
+        </button>
+        {!job && matchingExport && !forceNew && matchingExport.status === "done" && matchingExport.download_url ? (
+          <a className="export-start" href={matchingExport.download_url} download>
+            Export
+          </a>
+        ) : (
+          <button
+            type="button"
+            className="export-start"
+            onClick={() => void startExport()}
+            disabled={starting || !showExportButton || nothingSelected}
+          >
+            {starting ? "Starting…" : "Export"}
+          </button>
+        )}
+      </div>
+    </Modal>
   );
 }
