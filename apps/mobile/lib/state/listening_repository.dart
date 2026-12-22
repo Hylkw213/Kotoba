@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../logic/coalescing_runner.dart';
 import '../player/logic/listening_session.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/listening_session.dart';
@@ -56,29 +57,9 @@ class ListeningRepository extends ChangeNotifier {
 
   /// Pushes pending sessions. Does nothing offline; calls made while one
   /// runs fold into it.
-  Future<void> sync() {
-    if (_busy) {
-      _again = true;
-      return _running!;
-    }
-    _busy = true;
-    return _running = _syncLoop();
-  }
+  Future<void> sync() => _sync.run();
 
-  bool _busy = false;
-  bool _again = false;
-  Future<void>? _running;
-
-  Future<void> _syncLoop() async {
-    try {
-      do {
-        _again = false;
-        if (!await _push()) return;
-      } while (_again);
-    } finally {
-      _busy = false;
-    }
-  }
+  late final _sync = CoalescingRunner(_push);
 
   /// False when it should stop (offline or the desktop refused us).
   Future<bool> _push() async {

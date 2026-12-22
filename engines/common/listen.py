@@ -11,7 +11,7 @@ first thing, and reports the port the OS chose on stdout as
 socket, of any user, from binding the same port while we hold it.
 
 apps/api/app/serve.py has a copy of `bind_and_report` (the api doesn't
-import `engines`); keep them the same.
+import `engines`); keep them the same (scripts/check-schema-mirror.sh checks).
 """
 
 from __future__ import annotations

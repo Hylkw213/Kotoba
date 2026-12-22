@@ -13,6 +13,7 @@ import datetime
 import logging
 import math
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -26,6 +27,22 @@ if TYPE_CHECKING:
     from app.services.scheduler.core import Scheduler
 
 logger = logging.getLogger(__name__)
+
+
+def _chunk_index_lookup() -> Callable[[str], dict[str, dict[str, Any]]]:
+    """A lookup doc id -> its chunks by id that reads each book once (for
+    one pass over many rows); a book that can't be read has none."""
+    cache: dict[str, dict[str, dict[str, Any]]] = {}
+
+    def lookup(doc_id: str) -> dict[str, dict[str, Any]]:
+        if doc_id not in cache:
+            try:
+                cache[doc_id] = chunk_store.chunk_index_sync(doc_id)
+            except (OSError, ValueError):
+                cache[doc_id] = {}
+        return cache[doc_id]
+
+    return lookup
 
 
 def describe_exc(exc: BaseException) -> str:
@@ -101,15 +118,7 @@ async def reclassify_stale_degraded_chunks(db: Database) -> int:
     if not rows:
         return 0
 
-    chunk_cache: dict[str, dict[str, dict[str, Any]]] = {}
-
-    def _chunks_for(doc_id: str) -> dict[str, dict[str, Any]]:
-        if doc_id not in chunk_cache:
-            try:
-                chunk_cache[doc_id] = chunk_store.chunk_index_sync(doc_id)
-            except (OSError, ValueError):
-                chunk_cache[doc_id] = {}
-        return chunk_cache[doc_id]
+    _chunks_for = _chunk_index_lookup()
 
     fixed = 0
     for row in rows:
@@ -187,15 +196,7 @@ async def reconcile_stale_synthesizing(db: Database) -> tuple[int, int]:
     if not rows:
         return (0, 0)
 
-    chunk_cache: dict[str, dict[str, dict[str, Any]]] = {}
-
-    def _chunks_for(doc_id: str) -> dict[str, dict[str, Any]]:
-        if doc_id not in chunk_cache:
-            try:
-                chunk_cache[doc_id] = chunk_store.chunk_index_sync(doc_id)
-            except (OSError, ValueError):
-                chunk_cache[doc_id] = {}
-        return chunk_cache[doc_id]
+    _chunks_for = _chunk_index_lookup()
 
     landed = reset = 0
     for row in rows:

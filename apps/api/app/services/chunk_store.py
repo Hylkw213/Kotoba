@@ -23,11 +23,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import threading
 from collections import OrderedDict
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Any
 
+from app.atomic_write import temp_beside
 from app.config import get_docs_dir
 
 MAX_CACHED_DOCS = 16
@@ -161,6 +164,19 @@ def invalidate(doc_id: str) -> None:
 def invalidate_dir(doc_dir: Path) -> None:
     with _lock:
         _cache.pop(str(doc_dir / "chunks.json"), None)
+
+
+def write_dir_sync(doc_dir: Path, chunks: list[dict[str, Any]], *, lock: AbstractContextManager[Any] | None = None) -> None:
+    """Rewrites a book's chunks.json in one rename and drops the cached copy.
+    Blocking. `lock` is held only around the rename (the file is written
+    before), e.g. `audio_store.AUDIO_DELETE_LOCK` so the swap can't land
+    halfway through an audio delete."""
+    path = doc_dir / "chunks.json"
+    with temp_beside(path) as tmp:
+        tmp.write_text(json.dumps(chunks, indent=2), encoding="utf-8")
+        with lock or nullcontext():
+            os.replace(tmp, path)
+            invalidate_dir(doc_dir)
 
 
 def clear() -> None:

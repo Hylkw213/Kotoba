@@ -18,9 +18,10 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import time
 from pathlib import Path
+
+from app.atomic_write import write_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -91,9 +92,7 @@ class EngineSpeed:
         if self._path is None or not self._dirty:
             return
         try:
-            tmp = self._path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._data), encoding="utf-8")
-            os.replace(tmp, self._path)
+            write_atomic(self._path, json.dumps(self._data))
             self._dirty = False
         except OSError:
             logger.debug("couldn't save %s", self._path, exc_info=True)

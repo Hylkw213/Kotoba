@@ -5,14 +5,9 @@ import type { BackupBridge, BridgeResult, ChosenBackup, KotobaDesktopBridge } fr
 import { applyWindowSettings, collectWindowSettings } from "../lib/windowSettings";
 import { ProgressBar } from "./ProgressBar";
 import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
+import { formatBytes } from "../lib/format";
 
 const POLL_MS = 500;
-
-function formatBytes(n: number): string {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
-  if (n >= 1e6) return `${Math.round(n / 1e6)} MB`;
-  return `${Math.max(1, Math.round(n / 1e3))} KB`;
-}
 
 const books = (n: number) => `${n} ${n === 1 ? "book" : "books"}`;
 /** "7 books", and the voices the user made if there are any. */

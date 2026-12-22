@@ -7,7 +7,8 @@ as ``KOTOBA_LISTENING port=<n>``, which the desktop app reads
 engines/common/listen.py for why: a port picked by the desktop app and
 bound by python seconds later could be taken by another local program in
 between, which would then receive the launch token. ``bind_and_report``
-is a copy of the one there (the api doesn't import `engines`).
+is a copy of the one there (the api doesn't import `engines`;
+scripts/check-schema-mirror.sh checks they match).
 """
 
 from __future__ import annotations

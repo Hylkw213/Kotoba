@@ -32,7 +32,8 @@ import {
   Spinner,
   VoiceGlyph,
 } from "./playerIcons";
-import { SeekBar, formatClock, chunkIndexAtFraction } from "./SeekBar";
+import { SeekBar, chunkIndexAtFraction } from "./SeekBar";
+import { formatClock } from "../lib/format";
 import { VolumeControl } from "./VolumeControl";
 import { DevicesButton } from "./DevicesButton";
 import { activeDevice, isStale, phoneName, useConnectStore } from "../connect/connectStore";

@@ -1,49 +1,29 @@
 import { useEffect, useRef, useState } from "react";
 import type { TransferResult } from "../connect/transfer";
-import { DevicesGlyph } from "./playerIcons";
+import { DevicesGlyph, Stroke } from "./playerIcons";
 import "./nowPlaying.css";
 
 export type DeviceId = "desktop" | "phone";
 
-function Line({ size, className, children }: { size: number; className?: string; children: React.ReactNode }) {
-  return (
-    <svg
-      className={className}
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {children}
-    </svg>
-  );
-}
-
 /** A phone, in the player bar's 1.6px stroke style. */
 export const PhoneGlyph = ({ size = 16, className }: { size?: number; className?: string }) => (
-  <Line size={size} className={className}>
+  <Stroke size={size} className={className}>
     <rect x="6.5" y="2.5" width="11" height="19" rx="2.4" />
     <path d="M10.5 18.5h3" />
-  </Line>
+  </Stroke>
 );
 
 const LaptopGlyph = ({ size = 20 }: { size?: number }) => (
-  <Line size={size}>
+  <Stroke size={size}>
     <rect x="4.5" y="5" width="15" height="10.5" rx="1.6" />
     <path d="M2.5 19h19" />
-  </Line>
+  </Stroke>
 );
 
 const CheckGlyph = ({ size = 16 }: { size?: number }) => (
-  <Line size={size}>
+  <Stroke size={size}>
     <path d="m5 12.5 4.5 4.5L19 7.5" />
-  </Line>
+  </Stroke>
 );
 
 /** Why a transfer didn't happen, as the short inline text under the list. */

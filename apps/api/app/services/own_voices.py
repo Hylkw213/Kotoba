@@ -23,11 +23,12 @@ import logging
 import math
 import os
 import re
-import secrets
 import wave
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, TypeGuard
+
+from app.atomic_write import write_atomic
 
 _log = logging.getLogger(__name__)
 
@@ -228,15 +229,7 @@ def check_unpacked(top: Path) -> None:
 
 
 def _write(path: Path, data: bytes) -> None:
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-    try:
-        with open(tmp, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())  # the unpacked copy is deleted after this
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    write_atomic(path, data, fsync=True)  # the unpacked copy is deleted after this
 
 
 def install(top: Path) -> None:

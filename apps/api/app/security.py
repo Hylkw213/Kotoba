@@ -15,7 +15,8 @@ c. If a token is configured, every `/api/*` path except `/api/health` needs
    /openapi.json, which live outside /api/).
 
 apps/api/app/security.py and engines/common/security.py are the same
-logic (differing only in prefix/exempt/hosts_env defaults); keep them identical.
+logic (differing only in the lines marked `# mirror: differs`); keep them
+identical: scripts/check-schema-mirror.sh fails CI otherwise.
 """
 
 from __future__ import annotations
@@ -70,7 +71,7 @@ def _origin_ok(origin: str, host_port: int) -> bool:
 
 
 class LocalGuardMiddleware:
-    def __init__(self, app: ASGIApp, *, token: Callable[[], str | None], exempt: tuple[str, ...] = ("/api/health",), prefix: str = "/api/", also: tuple[str, ...] = (), hosts_env: str = "KOTOBA_ALLOWED_HOSTS") -> None:
+    def __init__(self, app: ASGIApp, *, token: Callable[[], str | None], exempt: tuple[str, ...] = ("/api/health",), prefix: str = "/api/", also: tuple[str, ...] = (), hosts_env: str = "KOTOBA_ALLOWED_HOSTS") -> None:  # mirror: differs
         self.app = app
         self.get_token = token  # called per request, so tests/env changes apply
         self.exempt = exempt
@@ -114,4 +115,4 @@ class LocalGuardMiddleware:
 
 def warn_if_no_token(token: str | None) -> None:
     if not token:
-        _log.warning("API token not set (KOTOBA_API_TOKEN): running without a token (dev mode); Host/Origin checks still apply")
+        _log.warning("API token not set (KOTOBA_API_TOKEN): running without a token (dev mode); Host/Origin checks still apply")  # mirror: differs

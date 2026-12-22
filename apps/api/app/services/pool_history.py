@@ -26,9 +26,10 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from collections import Counter
 from pathlib import Path
+
+from app.atomic_write import write_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -72,9 +73,7 @@ class PoolHistory:
         if self.path is None:
             return
         try:
-            tmp = self.path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps({"samples": self.samples}), encoding="utf-8")
-            os.replace(tmp, self.path)
+            write_atomic(self.path, json.dumps({"samples": self.samples}))
         except OSError:
             logger.debug("could not write %s", self.path, exc_info=True)
 

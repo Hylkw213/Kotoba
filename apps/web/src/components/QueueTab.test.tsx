@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GenerationItem, GenerationState } from "../api/types";
 import { storeQueueSpeedStat } from "../lib/queueSpeedStat";
-import { QueueTab, formatAudioPerMinute, formatEta, formatPrepared, formatSpan } from "./QueueTab";
+import { QueueTab, formatAudioPerMinute, formatPrepared, formatSpan } from "./QueueTab";
 
 const h = vi.hoisted(() => ({
   enqueueBatch: vi.fn(),
@@ -509,12 +509,6 @@ describe("QueueTab", () => {
       });
       expect(document.querySelector('[role="dialog"]')).toBeNull();
     });
-  });
-
-  it("formats eta", () => {
-    expect(formatEta(20)).toBe("less than a minute left");
-    expect(formatEta(65 * 60)).toBe("1 h 5 min left");
-    expect(formatEta(null)).toBeNull();
   });
 
   it("lists Completed most recent first, Listen opens the book, Clear all hides them", async () => {

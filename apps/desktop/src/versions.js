@@ -21,15 +21,13 @@
 
 const { parseVersion, isNewer, plainNotes } = require("./updates");
 const { parseManifest, downloadBase } = require("./updateinstall");
+const { getGithubJson } = require("./github");
 
 const REPO = "Hylkw213/Kotoba";
 const RELEASES_URL = `https://api.github.com/repos/${REPO}/releases?per_page=100`;
-const TIMEOUT_MS = 15 * 1000;
 // At most this many releases are looked at (each needs its release.json).
 const MAX_RELEASES = 40;
 
-const OFFLINE = "Couldn't reach GitHub. Check your internet connection and try again.";
-const BUSY = "GitHub isn't answering properly right now. Try again later.";
 
 // The releases GitHub lists that can be installed from here, newest first:
 // { version, url, notes }. release.json's presence is taken from the assets;
@@ -86,27 +84,7 @@ function shouldClearForced(settings, health) {
  */
 function createVersions({ fetch, currentVersion, librarySchema, installer, backup, writeSettings, now = Date.now, log = () => {} }) {
   let listed = new Map(); // version -> entry, from the last list()
-
-  async function getJson(url, accept) {
-    let res;
-    try {
-      res = await fetch(url, {
-        headers: { Accept: accept, "User-Agent": "Kotoba", "Accept-Language": "en" },
-        credentials: "omit",
-        cache: "no-store",
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-    } catch (err) {
-      log(`versions: ${err && err.message}`);
-      throw new Error(OFFLINE);
-    }
-    const json = res.ok ? await res.json().catch(() => null) : null;
-    if (!json) {
-      log(`versions: unusable answer (HTTP ${res.status}) from ${url}`);
-      throw new Error(BUSY);
-    }
-    return json;
-  }
+  const getJson = (url, accept) => getGithubJson(fetch, url, accept, { log, label: "versions" });
 
   // The button. -> { versions: [...], librarySchema }
   async function list() {

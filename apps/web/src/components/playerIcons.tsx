@@ -7,7 +7,9 @@ interface P {
   size?: number;
 }
 
-function Stroke({ size = 18, className, children }: P & { children: React.ReactNode }): React.ReactElement {
+/** The 1.6px stroke frame every stroked icon here draws in; also used by
+ * `DevicesButton`. */
+export function Stroke({ size = 18, className, children }: P & { children: React.ReactNode }): React.ReactElement {
   return (
     <svg
       className={className}

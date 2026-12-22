@@ -14,6 +14,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { getGithubJson } = require("./github");
 
 const REPO = "Hylkw213/Kotoba";
 // GitHub leaves drafts and pre-releases (our `latest-build`) out of this one.
@@ -30,10 +31,7 @@ const WEEK_MS = 7 * 24 * 3600 * 1000;
 const TICK_MS = 6 * 3600 * 1000;
 // Out of the way of startup.
 const FIRST_TICK_MS = 30 * 1000;
-const TIMEOUT_MS = 15 * 1000;
 
-const OFFLINE = "Couldn't reach GitHub. Check your internet connection and try again.";
-const BUSY = "GitHub isn't answering properly right now. Try again later.";
 
 // [major, minor, patch], or null for anything that isn't a plain version
 // ("latest-build", "v1.0.0-rc.1").
@@ -167,29 +165,7 @@ function createUpdates({
     };
   }
 
-  // `missingOk`: a 404 is an answer (no such file), not a failure.
-  async function getJson(url, accept, missingOk = false) {
-    let res;
-    try {
-      res = await fetch(url, {
-        headers: { Accept: accept, "User-Agent": "Kotoba", "Accept-Language": "en" },
-        credentials: "omit",
-        cache: "no-store",
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-    } catch (err) {
-      log(`update check failed: ${err && err.message}`);
-      throw new Error(OFFLINE);
-    }
-    if (missingOk && res.status === 404) return null;
-    let json = null;
-    if (res.ok) json = await res.json().catch(() => null);
-    if (!json) {
-      log(`update check: unusable answer (HTTP ${res.status})`);
-      throw new Error(BUSY);
-    }
-    return json;
-  }
+  const getJson = (url, accept, missingOk = false) => getGithubJson(fetch, url, accept, { missingOk, log, label: "update check" });
 
   async function request() {
     const latest = parseRelease(await getJson(LATEST_URL, "application/vnd.github+json"));

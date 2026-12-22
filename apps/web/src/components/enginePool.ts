@@ -1,4 +1,5 @@
 import type { EnginePool } from "../api/types";
+import { formatMemory } from "../lib/format";
 
 /** The hard cap on engines (and so on the "Engines per book" setting). */
 export const MAX_ENGINES = 24;
@@ -22,10 +23,6 @@ export function busyName(pool: EnginePool): string {
   return pool.busy_with || "another program";
 }
 
-function gb(mb: number): string {
-  return `${(mb / 1024).toFixed(1)} GB`;
-}
-
 /** With a set "Engines per book": a warning when that many won't fit in
  * the computer's memory (RAM), else "". Each engine on the graphics card
  * holds more RAM than video memory (#247). */
@@ -33,7 +30,7 @@ export function ramWarning(pool: EnginePool): string {
   const n = pool.limit_setting;
   const fits = pool.ram_fits;
   if (pool.reason !== "fixed" || !n || fits == null || n <= fits) return "";
-  const each = pool.ram_per_engine_mb ? `, each needs about ${gb(pool.ram_per_engine_mb)}` : "";
+  const each = pool.ram_per_engine_mb ? `, each needs about ${formatMemory(pool.ram_per_engine_mb)}` : "";
   return ` · only ${fits} fit in memory (RAM)${each}`;
 }
 
@@ -52,7 +49,7 @@ export function poolStatusLine(pool: EnginePool | null): string {
     return "1 engine";
   }
   if (pool.running > 1) {
-    const vram = pool.per_engine_mb ? ` · ${gb(pool.running * pool.per_engine_mb)} of video memory` : "";
+    const vram = pool.per_engine_mb ? ` · ${formatMemory(pool.running * pool.per_engine_mb)} of video memory` : "";
     const enough =
       pool.reason === "saturated"
         ? " · more wouldn't be faster"

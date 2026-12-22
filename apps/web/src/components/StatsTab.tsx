@@ -7,12 +7,12 @@ import {
   barGeometry,
   chartSummary,
   dayLabel,
-  formatDuration,
   labelledDays,
   parseYmd,
   periodRange,
   type StatsPeriod,
 } from "../lib/stats";
+import { formatDuration } from "../lib/format";
 import { CoverThumb } from "./CoverThumb";
 import "../stats.css";
 

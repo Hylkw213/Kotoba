@@ -26,9 +26,9 @@
 const crypto = require("node:crypto");
 const nodeFs = require("node:fs");
 const path = require("node:path");
+const { HEADERS, OFFLINE, BUSY } = require("./github");
 
 const REPO = "Hylkw213/Kotoba";
-const HEADERS = { "User-Agent": "Kotoba", "Accept-Language": "en" };
 const MANIFEST_TIMEOUT_MS = 15 * 1000;
 // A download that receives nothing for this long has stalled.
 const STALL_MS = 60 * 1000;
@@ -39,8 +39,6 @@ const PROGRESS_MS = 250;
 const KINDS = ["appimage", "nsis", "deb", "pacman", "tar.gz"];
 const SELF_INSTALL = ["appimage", "nsis"];
 
-const OFFLINE = "Couldn't reach GitHub. Check your internet connection and try again.";
-const BUSY = "GitHub isn't answering properly right now. Try again later.";
 const NO_MANIFEST = "This release has no list of its files, so Kotoba can't install it. Download it from GitHub instead.";
 const NO_FILE = "This release has no package for this kind of install. Download it from GitHub instead.";
 const MISMATCH = "The download didn't match what the release lists, so it was deleted. Try again.";

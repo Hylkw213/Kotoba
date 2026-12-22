@@ -14,14 +14,10 @@ import { useReaderStore } from "../store/reader";
 import { ComputeDeviceSetting } from "./ComputeDeviceSetting";
 import { MAX_ENGINES, parseParallel, poolStatusLine } from "./enginePool";
 import { NumberField, SettingItem, SettingsGroup, Switch } from "./settingsUi";
+import { formatMemory } from "../lib/format";
 
 // How often the video memory meter polls `GET /api/gpu` while it is shown.
 const GPU_POLL_INTERVAL_MS = 3000;
-
-/** "3.7 GB" for the video memory meter. */
-function formatGb(mb: number): string {
-  return `${(mb / 1024).toFixed(1)} GB`;
-}
 
 /** MB as GB for the "keep free" field, to two decimals (4096 -> 4). */
 function mbToGb(mb: number): number {
@@ -43,7 +39,7 @@ function VideoMemoryMeter({ gpu, totalMb, engines }: { gpu: GpuStatus; totalMb: 
     <div className="settings-gpu-budget">
       <div className="settings-gpu-budget-head">
         <span>
-          {formatGb(usedMb)} of {formatGb(totalMb)} in use
+          {formatMemory(usedMb)} of {formatMemory(totalMb)} in use
         </span>
         {gpu.pressure && <span className="settings-gpu-budget-pressure">Short on video memory</span>}
       </div>
@@ -77,7 +73,7 @@ function VideoMemoryMeter({ gpu, totalMb, engines }: { gpu: GpuStatus; totalMb: 
         {legend.map(({ kind, label, mb }) => (
           <li key={kind}>
             <span className={`settings-gpu-swatch settings-gpu-swatch-${kind}`} aria-hidden="true" />
-            {label} <span className="settings-gpu-budget-num">{formatGb(mb)}</span>
+            {label} <span className="settings-gpu-budget-num">{formatMemory(mb)}</span>
           </li>
         ))}
       </ul>
@@ -227,7 +223,7 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
                 error={
                   errorFor("vram_reserve_mb") ??
                   (gpu?.total_mb && settings.vram_reserve_mb >= gpu.total_mb
-                    ? `More than this card has (${formatGb(gpu.total_mb)}): nothing can be prepared. Keep free less.`
+                    ? `More than this card has (${formatMemory(gpu.total_mb)}): nothing can be prepared. Keep free less.`
                     : null)
                 }
               >

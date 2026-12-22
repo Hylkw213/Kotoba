@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../logic/coalescing_runner.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
 import 'logic/sync_decision.dart';
@@ -173,63 +174,57 @@ class PositionSyncer {
 
   /// Called after a position reached the desktop (the library refreshes).
   final void Function()? onPushed;
-  bool _flushing = false;
-  bool _again = false;
 
   Future<void> push(PendingPosition p) async {
     await store.savePending(p);
     await flush();
   }
 
-  Future<void> flush() async {
-    if (_flushing) {
-      _again = true;
-      return;
-    }
-    _flushing = true;
-    try {
-      do {
-        _again = false;
-        for (final p in store.pending()) {
-          final a = api();
-          if (a == null) return;
-          try {
-            final age = _now().millisecondsSinceEpoch - p.atMs;
-            if (age > staleAfter.inMilliseconds) {
-              final doc = await a.getDoc(p.docId);
-              if (!shouldPushPending(
-                localAtMs: p.atMs,
-                desktopActiveAt: parseDesktopTime(doc.lastActiveAt),
-              )) {
-                // The desktop is newer: drop ours, the library refresh
-                // (and the player's resume offer) adopts the desktop's.
-                await store.clearPending(p.docId, p.atMs);
-                onPushed?.call();
-                continue;
-              }
-            }
-            await a.putPosition(p.docId, p.sentenceId, p.offsetS);
+  /// Sends the pending positions, oldest first. Calls made while one runs
+  /// fold into it.
+  Future<void> flush() => _flush.run();
+
+  late final _flush = CoalescingRunner(_flushPass);
+
+  /// False when it should stop (offline or the desktop refused us).
+  Future<bool> _flushPass() async {
+    for (final p in store.pending()) {
+      final a = api();
+      if (a == null) return false;
+      try {
+        final age = _now().millisecondsSinceEpoch - p.atMs;
+        if (age > staleAfter.inMilliseconds) {
+          final doc = await a.getDoc(p.docId);
+          if (!shouldPushPending(
+            localAtMs: p.atMs,
+            desktopActiveAt: parseDesktopTime(doc.lastActiveAt),
+          )) {
+            // The desktop is newer: drop ours, the library refresh
+            // (and the player's resume offer) adopts the desktop's.
             await store.clearPending(p.docId, p.atMs);
             onPushed?.call();
-          } on ApiException catch (e) {
-            // Doc gone (404) or rejected (400): retrying will not help.
-            if (e.notFound || e.status == 400 || e.status == 422) {
-              await store.clearPending(p.docId, p.atMs);
-            } else {
-              // 401 (this phone was removed on the desktop) or a server
-              // error: stop retrying but keep the entry pending; it is
-              // cleared when the pairing is reset.
-              if (e.unauthorized) onTransportError?.call(e);
-              return;
-            }
-          } catch (e) {
-            onTransportError?.call(e);
-            return;
+            continue;
           }
         }
-      } while (_again);
-    } finally {
-      _flushing = false;
+        await a.putPosition(p.docId, p.sentenceId, p.offsetS);
+        await store.clearPending(p.docId, p.atMs);
+        onPushed?.call();
+      } on ApiException catch (e) {
+        // Doc gone (404) or rejected (400): retrying will not help.
+        if (e.notFound || e.status == 400 || e.status == 422) {
+          await store.clearPending(p.docId, p.atMs);
+        } else {
+          // 401 (this phone was removed on the desktop) or a server
+          // error: stop retrying but keep the entry pending; it is
+          // cleared when the pairing is reset.
+          if (e.unauthorized) onTransportError?.call(e);
+          return false;
+        }
+      } catch (e) {
+        onTransportError?.call(e);
+        return false;
+      }
     }
+    return true;
   }
 }

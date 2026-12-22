@@ -9,6 +9,7 @@ import { phoneBridge, type PhoneDeviceStatus } from "../lib/desktop";
 import type { Engine } from "../api/types";
 import type { ExportListItem, ProgressSnapshot } from "../api/exports";
 import type { ExportDoneEvent, ExportFailedEvent, ExportProgressEvent } from "../api/types";
+import { formatBytes } from "../lib/format";
 
 /** Format the progress rate as a realtime factor for display. The backend's
  * `rate_label` now labels every export stage correctly (synthesizing,
@@ -487,7 +488,7 @@ function ExportItemRow({
 }) {
   const engine = engines.find((e) => e.id === item.engine_id);
   const voice = engine?.voices.find((v) => v.id === item.voice_id);
-  const settingsLabel = [engine?.display_name ?? item.engine_id, item.mix_id ? "Several voices" : voice?.name, speedLabel(item.speed)]
+  const settingsLabel = [engine?.display_name ?? item.engine_id, item.mix_id ? "Several voices" : voice?.name, playbackSpeedLabel(item.speed)]
     .filter(Boolean)
     .join(" · ");
 
@@ -506,7 +507,7 @@ function ExportItemRow({
     .join(" · ");
   const meta = [
     settingsLabel || null,
-    item.status === "done" && !isDelivered(item) && item.size_bytes != null ? formatSize(item.size_bytes) : null,
+    item.status === "done" && !isDelivered(item) && item.size_bytes != null ? formatBytes(item.size_bytes) : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -693,7 +694,7 @@ const IconTrash = () => (
   </Icon>
 );
 
-export function speedLabel(speed: number | null): string | null {
+export function playbackSpeedLabel(speed: number | null): string | null {
   if (speed == null || speed === 1.0) return null;
   return `${speed.toFixed(1)}×`;
 }
@@ -705,11 +706,6 @@ export function isDelivered(item: ExportListItem): boolean {
     (item.status as string) === "delivered" ||
     (item.delivered_at != null && item.file_present === false)
   );
-}
-
-function formatSize(bytes: number): string {
-  const mb = bytes / (1024 * 1024);
-  return `${mb.toFixed(mb < 10 ? 1 : 0)} MB`;
 }
 
 function relativeTime(iso: string): string {

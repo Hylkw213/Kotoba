@@ -3,6 +3,7 @@ import * as api from "../api/client";
 import type { Engine, GpuStatus } from "../api/types";
 import { availabilityReason, bannerEngines, detailedReason, shortReason } from "./engineAvailability";
 import { useReaderStore } from "../store/reader";
+import { formatMemory } from "../lib/format";
 
 // How often the banner polls `GET /api/gpu` for `pressure` while mounted
 // (i.e. always -- see the module docstring below) -- `pressure` isn't part
@@ -19,10 +20,6 @@ function DismissIcon() {
   );
 }
 
-function gb(mb: number): string {
-  return `${(mb / 1024).toFixed(1)} GB`;
-}
-
 /** What the VRAM-pressure notice says. When "Video memory to keep free" is
  * what leaves too little room (more than the card has, or more than other
  * apps use), it names that setting instead of blaming other apps (#232). */
@@ -32,10 +29,10 @@ export function gpuPressureText(gpu: GpuStatus | null): string {
   const others = gpu?.others_mb;
   const fix = "Lower it in Settings > Performance.";
   if (reserve != null && total != null && reserve >= total) {
-    return `Synthesis paused — Video memory to keep free (${gb(reserve)}) is more than this card has (${gb(total)}). ${fix}`;
+    return `Synthesis paused — Video memory to keep free (${formatMemory(reserve)}) is more than this card has (${formatMemory(total)}). ${fix}`;
   }
   if (reserve != null && total != null && others != null && others < reserve) {
-    return `Synthesis paused — Video memory to keep free (${gb(reserve)}) and other apps (${gb(others)}) leave too little of this card's ${gb(total)}. ${fix}`;
+    return `Synthesis paused — Video memory to keep free (${formatMemory(reserve)}) and other apps (${formatMemory(others)}) leave too little of this card's ${formatMemory(total)}. ${fix}`;
   }
   if (others != null) {
     return `Synthesis paused — other apps are using ${Math.round(others)} MB of VRAM`;

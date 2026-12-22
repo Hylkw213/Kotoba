@@ -27,7 +27,7 @@ import { useReaderStore } from "../store/reader";
 import { CoverThumb } from "./CoverThumb";
 import { IconNavTrash } from "./icons";
 import { PrepareDialog } from "./PrepareDialog";
-import { formatBytes } from "./StorageAudioList";
+import { formatBytes } from "../lib/format";
 
 const REFRESH_MS = 30_000;
 const THROTTLE_MS = 1_500;

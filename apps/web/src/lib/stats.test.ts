@@ -1,19 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { StatsDay } from "../api/types";
-import { barGeometry, chartSummary, formatDuration, labelledDays, localYmd, periodRange } from "./stats";
+import { barGeometry, chartSummary, labelledDays, localYmd, periodRange } from "./stats";
 
 const day = (date: string, listened_s: number): StatsDay => ({ date, listened_s, content_s: listened_s });
 
 describe("stats helpers", () => {
-  it("formats durations", () => {
-    expect(formatDuration(0)).toBe("0 min");
-    expect(formatDuration(20)).toBe("<1 min");
-    expect(formatDuration(90)).toBe("2 min");
-    expect(formatDuration(3600)).toBe("1 h");
-    expect(formatDuration(3600 + 5 * 60)).toBe("1 h 05 min");
-    expect(formatDuration(7 * 3600 + 59 * 60 + 40)).toBe("8 h");
-  });
-
   it("builds inclusive local-day ranges ending today", () => {
     const now = new Date(2026, 11, 2, 23, 30); // 2 Dec 2026, late evening
     expect(periodRange("week", now)).toEqual({ from: "2026-11-26", to: "2026-12-02" });

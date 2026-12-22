@@ -11,17 +11,7 @@ import { busyName, engines } from "./enginePool";
 import { EnginesButton } from "./EnginesButton";
 import { FailedPartsDialog } from "./FailedPartsDialog";
 import { IconEllipsis, IconNavSettings, IconPause, IconPlay } from "./icons";
-
-/** "12 min left", "1 h 5 min left", "less than a minute left"; null = unknown. */
-export function formatEta(seconds: number | null): string | null {
-  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
-  const mins = Math.round(seconds / 60);
-  if (mins < 1) return "less than a minute left";
-  if (mins < 60) return `${mins} min left`;
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  return m === 0 ? `${h} h left` : `${h} h ${m} min left`;
-}
+import { formatTimeLeft } from "../lib/format";
 
 function percent(item: GenerationItem): number {
   return Math.max(0, Math.min(100, Math.floor(item.fraction * 100)));
@@ -611,7 +601,7 @@ export function QueueTab({
   function preparingRow(item: GenerationItem) {
     const info = docInfo(item.doc_id);
     const pct = percent(item);
-    const eta = formatEta(item.eta_s);
+    const eta = formatTimeLeft(item.eta_s);
     return (
       <Row
         key={item.doc_id}

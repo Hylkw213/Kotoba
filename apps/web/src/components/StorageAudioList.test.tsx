@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StorageAudio, StorageDoc } from "../api/types";
 import { useReaderStore } from "../store/reader";
-import { StorageAudioList, formatBytes } from "./StorageAudioList";
+import { StorageAudioList } from "./StorageAudioList";
 
 const h = vi.hoisted(() => ({
   getStorageAudio: vi.fn(),
@@ -74,10 +74,10 @@ describe("StorageAudioList", () => {
     const rows = [...container.querySelectorAll(".storage-audio-row")].map((r) => r.textContent);
     expect(rows[0]).toContain("Moby Dick");
     expect(rows[0]).toContain("Prepared");
-    expect(rows[0]).toContain("12 MB");
+    expect(rows[0]).toContain("13 MB");
     expect(rows[1]).toContain("Audio made while listening");
-    expect(rows[1]).toContain("2.9 MB");
-    expect(container.querySelector(".storage-audio-total")!.textContent).toBe("2.2 GB on this computer");
+    expect(rows[1]).toContain("3.0 MB");
+    expect(container.querySelector(".storage-audio-total")!.textContent).toBe("2.4 GB on this computer");
   });
 
   it("labels a queued, partly done book 'In the queue · N% prepared', not Prepared", async () => {
@@ -128,10 +128,5 @@ describe("StorageAudioList", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("formats sizes", () => {
-    expect(formatBytes(512)).toBe("512 B");
-    expect(formatBytes(1536)).toBe("1.5 KB");
   });
 });

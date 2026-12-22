@@ -3,23 +3,12 @@ import * as api from "../api/client";
 import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import type { StorageAudio } from "../api/types";
 import { useReaderStore } from "../store/reader";
+import { formatBytes } from "../lib/format";
 
 /** While a book is being prepared storage changes with no event, so it is
  * re-read on a slow safety net (`storage.changed` covers deletions at once). */
 const REFRESH_MS = 30_000;
 const THROTTLE_MS = 1_500;
-
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let v = bytes / 1024;
-  let i = 0;
-  while (v >= 1000 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
-}
 
 /** Settings → Storage: the audio kept on this computer, per book,
  * until it is deleted here. "Delete audio" asks inline before it runs. */

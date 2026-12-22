@@ -3,7 +3,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NowPlayingBar,
-  formatClock,
   interpolatePositionMs,
   isStale,
   type NowPlayingReceived,
@@ -38,10 +37,6 @@ describe("interpolation", () => {
     expect(isStale(rec(), 1000 + 29_000)).toBe(false);
     expect(isStale(rec(), 1000 + 31_000)).toBe(true);
     expect(isStale(rec({ playing: false }), 1000 + 600_000)).toBe(false);
-  });
-  it("formats clocks", () => {
-    expect(formatClock(65_000)).toBe("1:05");
-    expect(formatClock(3_725_000)).toBe("1:02:05");
   });
 });
 

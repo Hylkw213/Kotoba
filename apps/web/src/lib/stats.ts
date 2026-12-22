@@ -1,6 +1,7 @@
 /** Pure helpers for the Stats page (`components/StatsTab.tsx`). */
 
 import type { StatsDay } from "../api/types";
+import { formatDuration } from "./format";
 
 export type StatsPeriod = "week" | "month";
 
@@ -18,17 +19,6 @@ export function localYmd(d: Date): string {
 export function periodRange(period: StatsPeriod, now: Date = new Date()): { from: string; to: string } {
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (PERIOD_DAYS[period] - 1));
   return { from: localYmd(start), to: localYmd(now) };
-}
-
-/** "0 min", "<1 min", "42 min", "1 h", "2 h 05 min". */
-export function formatDuration(seconds: number): string {
-  if (!(seconds > 0)) return "0 min";
-  if (seconds < 60) return "<1 min";
-  const totalMin = Math.round(seconds / 60);
-  if (totalMin < 60) return `${totalMin} min`;
-  const h = Math.floor(totalMin / 60);
-  const m = totalMin % 60;
-  return m === 0 ? `${h} h` : `${h} h ${String(m).padStart(2, "0")} min`;
 }
 
 /** Local date from "YYYY-MM-DD" without the UTC shift `new Date(str)` has. */
