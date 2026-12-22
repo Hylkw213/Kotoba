@@ -43,3 +43,25 @@ def test_counts_other_programs_gpu_and_cpu_but_not_kotobas_own(tmp_path):
 
 def test_unavailable_without_proc(tmp_path):
     assert HostLoad(proc=str(tmp_path / "nope"), root_pid=1).sample() is None
+
+
+def test_leaves_the_desktop_compositor_out(tmp_path):
+    """Hyprland draws every frame (Kotoba's window too) and sits near 4%:
+    counted, it held the pool at one engine for good (#332)."""
+    root = tmp_path
+    (root / "self").mkdir()
+    (root / "self" / "stat").write_text("")
+    clock = {"t": 0.0}
+    _proc(root, 100, 1, "electron", 0)
+    _proc(root, 300, 1, "Hyprland", 0, gpu_ns=0, client="3")
+    _proc(root, 301, 1, "Xwayland", 0, gpu_ns=0, client="4")
+    load = HostLoad(proc=str(root), root_pid=100, clock=lambda: clock["t"])
+    assert load.sample() is None
+
+    clock["t"] = 10.0
+    _proc(root, 300, 1, "Hyprland", 0, gpu_ns=420_000_000, client="3")
+    _proc(root, 301, 1, "Xwayland", 0, gpu_ns=100_000_000, client="4")
+    got = load.sample()
+    assert got is not None
+    assert got.gpu_share == 0.0
+    assert got.top != "Hyprland"

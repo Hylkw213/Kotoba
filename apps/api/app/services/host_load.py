@@ -13,6 +13,11 @@ behaves as before.
   up here; Kotoba's own ROCm/CUDA engines mostly don't (compute goes
   through /dev/kfd or the vendor driver), and are excluded anyway.
 
+The desktop compositor / display server (`COMPOSITORS`) is excluded too:
+it draws every frame, Kotoba's own window included, and on a Hyprland
+desktop with blur and animations sits near 4% on its own (#332), which
+would hold the pool at one engine for good.
+
 Kotoba's own processes are excluded: the descendants of the desktop app's
 main process (`KOTOBA_DESKTOP_PID`, set by apps/desktop/src/procs.js), or
 of this process when that isn't set.
@@ -32,6 +37,15 @@ from pathlib import Path
 
 _CLIENT_RE = re.compile(r"^drm-client-id:\s*(\d+)", re.M)
 _ENGINE_RE = re.compile(r"^drm-engine-(gfx|compute):\s*(\d+)\s*ns", re.M)
+
+# Process names (`comm`, at most 15 characters) of desktop compositors and
+# display servers: always on the card, never the game the pool makes room for.
+COMPOSITORS = frozenset({
+    "Hyprland", "sway", "kwin_wayland", "kwin_x11", "gnome-shell", "mutter",
+    "Xorg", "Xwayland", "X", "weston", "wayfire", "niri", "river", "labwc",
+    "cosmic-comp", "picom", "compiz", "xfwm4", "marco", "cinnamon", "budgie-wm",
+    "kwin",
+})
 
 
 @dataclass(frozen=True)
@@ -80,6 +94,8 @@ class HostLoad:
         gpu: dict[tuple[int, str], float] = {}
         seen: set[str] = set()
         for pid in foreign_cpu:
+            if names[pid] in COMPOSITORS:
+                continue
             fd_dir = self.proc / str(pid) / "fd"
             try:
                 fds = os.listdir(fd_dir)
