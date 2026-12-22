@@ -1,5 +1,6 @@
 // Position -> text mapping for the read-along view. Pure Dart.
 import '../../protocol/book_text.dart';
+import '../../protocol/code_points.dart';
 import '../../protocol/models.dart';
 import '../../protocol/text_models.dart';
 import 'timeline_map.dart';
@@ -49,14 +50,13 @@ List<SentenceSpan> splitSentences(String text) {
 /// [splitSentences].
 List<SentenceSpan>? exactSpans(TextChunk c, BookText? book) {
   if (book == null || c.charStart < 0 || c.sentenceIds.isEmpty) return null;
-  final len = c.text.length;
+  // The ranges count code points, the string UTF-16 units.
+  final cp = CodePoints.forChunk(c);
   final out = <SentenceSpan>[];
   for (final id in c.sentenceIds) {
     final r = book.sentences[id];
     if (r == null) return null;
-    var a = r.start - c.charStart, b = r.end - c.charStart;
-    if (a < 0) a = 0;
-    if (b > len) b = len;
+    var a = cp.unit(r.start - c.charStart), b = cp.unit(r.end - c.charStart);
     if (b <= a) continue;
     while (a < b && c.text.codeUnitAt(a) <= 0x20) {
       a++;
@@ -96,17 +96,10 @@ class StyledSpan {
 List<StyledSpan> styledSpans(TextChunk c, Iterable<BookEmphasis> ranges) {
   if (c.charStart < 0 || ranges.isEmpty) return const [];
   final text = c.text;
-  // The desktop counts code points, Dart strings UTF-16 units: the same
-  // unless the text has characters outside the basic plane (an emoji).
-  List<int>? units;
-  if (text.codeUnits.any((u) => u >= 0xD800 && u < 0xE000)) {
-    units = [0];
-    for (final r in text.runes) {
-      units.add(units.last + (r > 0xFFFF ? 2 : 1));
-    }
-  }
-  final len = units == null ? text.length : units.length - 1;
-  int unit(int i) => units == null ? i : units[i];
+  // The ranges count code points, the string UTF-16 units.
+  final cp = CodePoints.forChunk(c);
+  final len = cp.length;
+  final unit = cp.unit;
   String plain(String s) => s.replaceAll(_space, ' ');
   final hits = <(int, int, bool)>[];
   final cuts = <int>{};
@@ -140,8 +133,13 @@ final _space = RegExp(r'\s');
 /// One shown block of text: a chunk plus its sentence spans.
 class ReadEntry {
   ReadEntry(this.chunk, {BookText? book})
-    : sentences = exactSpans(chunk, book) ?? splitSentences(chunk.text);
+    : sentences = exactSpans(chunk, book) ?? splitSentences(chunk.text),
+      codePoints = CodePoints.forChunk(chunk);
   final TextChunk chunk;
+
+  /// Word timings count code points into [chunk]'s text; this makes them
+  /// string indexes, as [sentences] are.
+  final CodePoints codePoints;
   final List<SentenceSpan> sentences;
 
   /// The italic and bold parts of the text.
@@ -280,10 +278,11 @@ class ReadAlongIndex {
       for (var k = 0; k < words.length; k++) {
         if (words[k].startS * 1000 <= hit.offsetMs) w = k;
       }
-      char = words[w].charStart;
+      final cp = e.codePoints;
+      char = cp.unit(words[w].charStart);
       word = words[w].sentence
           ? null
-          : (start: words[w].charStart, end: words[w].charEnd);
+          : (start: char, end: cp.unit(words[w].charEnd));
     } else {
       final f = len <= 0 ? 0.0 : (hit.offsetMs / len).clamp(0.0, 1.0);
       char = (f * e.chunk.text.length).floor();
@@ -316,7 +315,7 @@ class ReadAlongIndex {
     if (sentence == 0 || start <= 0) return seg.startMs;
     if (words != null) {
       for (final w in words) {
-        if (w.charStart >= start) {
+        if (e.codePoints.unit(w.charStart) >= start) {
           return seg.startMs + (w.startS * 1000).round().clamp(0, len);
         }
       }
