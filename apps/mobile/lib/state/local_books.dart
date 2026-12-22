@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import '../epub/epub_import.dart';
 import '../epub/zip_file.dart' show EpubProblem;
 import '../protocol/models.dart';
+import '../protocol/visible_text.dart';
 
 /// A book being added: its file's name, and how far it is (0 to 1).
 typedef Importing = ({String name, double progress});
@@ -145,7 +146,7 @@ class LocalBooks extends ChangeNotifier {
       }
       final doc = DocSummary(
         id: id,
-        title: b.title.isEmpty ? p.basenameWithoutExtension(filename) : b.title,
+        title: bookTitle(b.title, p.basenameWithoutExtension(filename)),
         filename: filename,
         format: 'epub',
         status: 'ready',
