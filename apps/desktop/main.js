@@ -48,6 +48,7 @@ const securityMod = require("./src/security");
 const themeMod = require("./src/theme");
 const updatesMod = require("./src/updates");
 const updateInstallMod = require("./src/updateinstall");
+const versionsMod = require("./src/versions");
 const { PhoneService, parseExtraHosts, afterApiDelete } = require("./src/phone");
 
 // Lets users skip `--ozone-platform-hint=auto` on the command line; Electron
@@ -701,6 +702,7 @@ async function start() {
         : fail("Kotoba didn't start", logs);
     }
     if (bail()) return;
+    clearForcedDowngrade();
 
     if (setupMode && appWin && !appWin.isDestroyed()) {
       // Setup is done and the api answers: reload the page under the popup,
@@ -1099,6 +1101,56 @@ function installer() {
   return updateInstaller;
 }
 
+// The api, from the main process (the backup before an install, the
+// library's format).
+const apiPost = (urlPath, json) =>
+  schemeMod.requestOverSocket(schemeCtx.socketPath, { method: "POST", path: urlPath, token: TOKEN, json, timeoutMs: 120000 });
+const apiGet = (urlPath) => schemeMod.requestOverSocket(schemeCtx.socketPath, { path: urlPath, token: TOKEN });
+
+// A forced downgrade (#320) lets an older Kotoba open a newer library
+// (#317). Once a version that knows the library's format runs again, the
+// flag goes. Answers aside, nothing here may stop the start.
+function clearForcedDowngrade() {
+  const settings = readSettings();
+  if (settings.allowNewerLibrary !== true) return;
+  apiGet("/api/health")
+    .then(({ body }) => {
+      if (versionsMod.shouldClearForced(readSettings(), body)) {
+        writeSettings({ allowNewerLibrary: undefined, forcedDowngrade: undefined });
+        console.log("[kotoba] this version knows the library's format: forced downgrade cleared");
+      }
+    })
+    .catch(() => {});
+}
+
+let versionList = null; // src/versions.js: "All versions", only on a click (#320)
+function versions() {
+  if (!versionList) {
+    const two = (n) => String(n).padStart(2, "0");
+    versionList = versionsMod.createVersions({
+      fetch: (url, opts) => net.fetch(url, opts),
+      currentVersion: app.getVersion(),
+      librarySchema: async () => {
+        const { body } = await apiGet("/api/health");
+        return body && body.library && Number.isSafeInteger(body.library.schema) ? body.library.schema : null;
+      },
+      installer: installer(),
+      backup: (version) => {
+        const d = new Date();
+        return require("./src/backup").autoBackup({
+          request: apiPost,
+          get: apiGet,
+          dir: path.join(app.getPath("documents"), "Kotoba backups"),
+          name: `kotoba-before-${version}-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.zip`,
+        });
+      },
+      writeSettings,
+      log: (m) => console.log(`[kotoba] ${m}`),
+    });
+  }
+  return versionList;
+}
+
 // check() answers { error } instead of throwing: Electron puts "Error
 // invoking remote method" in front of a thrown message. install() answers
 // the installer's state, with any failure in it.
@@ -1107,13 +1159,19 @@ const UPDATE_HANDLERS = {
   check: () => updateChecker().check().catch((err) => ({ error: err.message })),
   setWeekly: (on) => updateChecker().setWeekly(on === true),
   setTestBuilds: (on) => updateChecker().setTestBuilds(on === true),
-  // A test build only while "Show test builds" is on (#321).
-  install: (version) =>
-    updatesMod.isTestVersion(version) && !updateChecker().state().testBuilds
-      ? { error: "Turn on Show test builds to install a test build." }
-      : installer()
-          .install(version)
-          .catch((err) => ({ error: err.message })),
+  // Every version the user can pick (#320).
+  versions: () => versions().list().catch((err) => ({ error: err.message })),
+  // { version, confirm }: a backup first, then download and check. An older
+  // library format needs `confirm` (the version, typed by the user). A test
+  // build only while "Show test builds" is on (#321).
+  install: (arg) => {
+    const { version, confirm } = typeof arg === "string" ? { version: arg, confirm: null } : arg || {};
+    if (updatesMod.isTestVersion(version) && !updateChecker().state().testBuilds)
+      return { error: "Turn on Show test builds to install a test build." };
+    return versions()
+      .install(version, { confirm: typeof confirm === "string" ? confirm : null })
+      .catch((err) => ({ error: err.message }));
+  },
   cancelInstall: () => installer().cancel(),
   // AppImage: the new file is already in place, so start it. Windows: run
   // the installer once Kotoba has stopped; it starts the new version.

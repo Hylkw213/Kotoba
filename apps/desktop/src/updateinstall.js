@@ -311,6 +311,9 @@ function createInstaller({
     state,
     install,
     cancel,
+    // A step before the download (#320: "backup") or its failure, shown
+    // like the installer's own.
+    report: (patch) => set(patch),
     runInstaller,
     /** A checked version waits: installed (AppImage) or to be run (NSIS). */
     pending: () => (ready && !launched ? ready.version : null),

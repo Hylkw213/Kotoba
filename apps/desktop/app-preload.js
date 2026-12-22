@@ -62,7 +62,9 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
     // downloads and checks it, resolving to the install state or {error};
     // restart() starts the new version; onInstall(cb) gets the state as it
     // changes (progress) and returns an unsubscribe function.
-    install: (version) => ipcRenderer.invoke("kotoba:updates:install", version),
+    install: (version, confirm) => ipcRenderer.invoke("kotoba:updates:install", { version, confirm: confirm ?? null }),
+    // Every version from 1.0 on (#320): { versions, librarySchema } or {error}.
+    versions: () => ipcRenderer.invoke("kotoba:updates:versions"),
     cancelInstall: () => ipcRenderer.invoke("kotoba:updates:cancelInstall"),
     restart: () => ipcRenderer.invoke("kotoba:updates:restart"),
     onInstall: (cb) => {

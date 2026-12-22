@@ -92,4 +92,25 @@ function createBackup({ dialog, request, documentsDir, now = () => new Date() })
   };
 }
 
-module.exports = { createBackup, cleanSettings };
+// A backup made without asking where (#320: before installing another
+// version): the library without its audio, into `dir`, waiting until it is
+// done. Resolves to the file's path; a failure throws with the api's reason.
+// request(path, json) POSTs; get(path) GETs; both -> { status, body }.
+async function autoBackup({ request, get, dir, name, pollMs = 500, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), fs = require("node:fs").promises }) {
+  await fs.mkdir(dir, { recursive: true });
+  const file = path.join(dir, name);
+  const started = await request("/api/backup/create", { path: file, include_audio: false, include_library: false, window_settings: {} });
+  if (started.status >= 300) {
+    const detail = started.body && typeof started.body.detail === "string" ? started.body.detail : null;
+    throw new Error(detail || `The backup couldn't start (${started.status}).`);
+  }
+  for (;;) {
+    await sleep(pollMs);
+    const { status, body } = await get("/api/backup/status");
+    if (status >= 300 || !body) throw new Error(`Couldn't follow the backup (${status}).`);
+    if (body.state === "done") return file;
+    if (body.state === "failed" || body.state === "cancelled") throw new Error(body.error || "The backup didn't finish.");
+  }
+}
+
+module.exports = { createBackup, cleanSettings, autoBackup };
