@@ -41,6 +41,7 @@ const scalerMod = require("./src/scaler");
 const voiceModelsMod = require("./src/voicemodels");
 const runMod = require("./src/run");
 const runtimeMod = require("./src/runtime");
+const setupFailMod = require("./src/setupfailure");
 const schemeMod = require("./src/scheme");
 const securityMod = require("./src/security");
 const themeMod = require("./src/theme");
@@ -136,6 +137,9 @@ let setupMode = false;
 let lastStatus = { phase: "progress", text: "Starting…" };
 let setupAbort = null; // AbortController for the resumable downloads (src/wheels.js)
 let fallbackFrom = null; // the GPU flavor picked in Settings but not found (running on CPU instead)
+// Where this start's setup puts the runtime and what it needs there, for
+// the failure screen's "needs about N GB free in <folder>" (#253).
+let setupWhere = {};
 
 // Registered once the app is ready, on the app window's session.
 function setupAppSession() {
@@ -532,6 +536,7 @@ async function start() {
     });
     const needRuntime = !runtime.isReady();
     const needModels = !prefetchDone(paths.modelsDir);
+    setupWhere = needRuntime ? { dir: paths.runtimeDir, needBytes: runtime.setupBytes } : { dir: paths.runtimeDir };
     if ((needRuntime || needModels) && !setupMode) {
       if (!(await openAppForSetup(paths))) return;
     }
@@ -725,8 +730,11 @@ async function start() {
     if (appWin && !appWin.isDestroyed() && !appWin.isVisible()) appWin.destroy();
     const message = err && err.message ? err.message : String(err);
     if (setupMode) {
+      // Named by its cause when it's recognizable (no internet, a full disk,
+      // ...), with what to do; uv's output folded under "Show details" (#253).
       // Downloads are kept: Retry (or the next launch) continues from here.
-      fail("Setup couldn't finish", `What's already downloaded is kept, so Retry continues from where it stopped.\n\n${message}`);
+      const screen = setupFailMod.setupFailScreen(err, setupWhere);
+      fail(screen.text, screen.detail, { advice: screen.advice, details: screen.details });
     } else {
       fail("Something went wrong", message);
     }
