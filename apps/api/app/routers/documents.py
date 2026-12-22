@@ -30,7 +30,7 @@ from app.models import (
     PositionUpdate,
     SentencePositions,
 )
-from app.services import audio_store, book_details, chunk_store, doc_language, generation, mixed_voices, reading_progress, trash
+from app.services import audio_store, book_details, chunk_store, doc_language, export, generation, mixed_voices, reading_progress, trash
 from app.services.background import track_acquire, track_background
 from app.services.documents import (
     DOC_COLS,
@@ -378,6 +378,7 @@ async def delete_document(doc_id: str, request: Request) -> Response:
     # Stop the document's synthesis work immediately so in-flight jobs will
     # discard their results instead of recreating the directory
     request.app.state.scheduler.stop_document(doc_id)
+    await export.cancel_document_exports(db, doc_id)  # #265
     if row["ephemeral"]:
         if await trash.purge_document(db, row):
             return Response(status_code=204)
