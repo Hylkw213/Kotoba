@@ -26,3 +26,14 @@ def closed(doc_id: str) -> None:
 
 def is_open(doc_id: str) -> bool:
     return doc_id in _open
+
+
+def shows_open(row) -> bool:
+    """Whether this `documents` row may be shown as open (`Document.readable`).
+
+    `opened` comes only after the row is updated with the first chapters'
+    title and language, but a row read just before that commit can still be
+    turned into a `Document` after it: then it must not say the book is open,
+    or the reader gets an open book with no language (#260). That update
+    writes `language_version`, which is NULL on a first import until then."""
+    return is_open(row["id"]) and row["language_version"] is not None
