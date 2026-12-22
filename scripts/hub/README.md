@@ -4,10 +4,15 @@
 so you can click through what an agent changed without opening a desktop
 window per worktree (issue #300).
 
-- **http://localhost:7000** lists the worktrees: **dev** and **main**
-  pinned at the top, then the rest by whose move it is. For each: branch,
-  PR or issue, commits ahead of / behind what it's compared with,
-  uncommitted files, and the Claude Code session last working in it.
+- **http://localhost:7000** has **dev → main** across the top, always:
+  what's landed on dev and not on main yet (with the issues), whether dev
+  is on GitHub, the promote PR and its checks (or "In sync"), main's
+  newest commit and the last release. Below it the other worktrees, by
+  whose move it is, each with where its work is: **uncommitted**, **N
+  commits not landed**, or **on dev / on main** (then it can be removed;
+  the page gives the `git worktree remove` command). A land is found by
+  what the commits change (`git patch-id`) or, failing that, the commit
+  subject, since a land or a squash merge makes a new commit.
   **Start & open** starts one and opens it in a new tab. The right-hand
   side shows what it changed (click a file for its diff), its logs, and
   its data. A worktree branched off `dev` is compared with `dev`, so it
@@ -37,9 +42,11 @@ It starts the hub in the background if it isn't running (log in
 steps to try), starts the worktree and prints its address once it answers.
 A brief needs all three: the hub refuses one without them.
 
-On the hub page, worktrees are grouped by their brief: **Ready to test**
-(a brief without a verdict on it yet), **Needs work**, **Looks good**, and
-the rest. The maintainer ticks off the steps and gives a verdict with a
+On the hub page, worktrees are grouped: **Waiting on you** (a brief
+without a verdict on it yet), **Back with the agent** (needs work),
+**Agents working now**, **Looks good, not landed yet**, **Work not
+landed**, and, folded, **Landed: can be removed** and **Nothing of its
+own**. The maintainer ticks off the steps and gives a verdict with a
 note; the agent reads it with `scripts/hub/hub feedback` (`--wait` to block
 until there is one: exit 0 looks good, 3 needs work). Changing the brief
 (`hub up` again, or `hub note` to change it without starting anything)
@@ -52,9 +59,9 @@ foreground, as `just hub` does).
 
 **main** in the hub is the latest main from GitHub: the hub keeps its own
 checkout of `origin/main` in `~/.local/state/kotoba-hub/checkouts/main` (a
-git worktree, detached) and brings it to the newest commit every time it
-starts, or with **Update to latest** while it runs (the open app reloads
-by itself). The shared engine runs its code too. The repo's own main
+git worktree, detached) and brings it to the newest commit whenever it
+fetches (every 2 minutes, and with the refresh button on the page; the
+open app reloads by itself). The shared engine runs its code too. The repo's own main
 checkout is listed as **main-checkout**, as it is on disk, which can be
 behind.
 
@@ -63,7 +70,7 @@ behind.
 **dev** is the worktree that has the local `dev` integration branch checked
 out (CLAUDE.md "Getting changes into main"): everything sessions have
 landed with `scripts/dev-land.sh`, not on main yet. It's pinned at the top
-with main and never parked, and it's compared with main. A land commits in
+with main, and it's compared with main. A land commits in
 that worktree, so a running dev app picks the change up by itself (Vite
 HMR, `uvicorn --reload`).
 
