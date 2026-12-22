@@ -1,0 +1,184 @@
+// Pure helpers for the worktree hub (scripts/hub/hub.mjs), kept apart so
+// they can be tested without starting anything (lib.test.mjs).
+
+import path from "node:path";
+
+/** `git worktree list --porcelain` -> [{ path, head, branch|null, detached }].
+ * Bare and prunable entries are left out. */
+export function parseWorktrees(porcelain) {
+  const out = [];
+  for (const block of porcelain.split(/\n\n+/)) {
+    const lines = block.split("\n").filter(Boolean);
+    if (!lines.length) continue;
+    const wt = { path: null, head: null, branch: null, detached: false };
+    let skip = false;
+    for (const line of lines) {
+      const [key, ...rest] = line.split(" ");
+      const value = rest.join(" ");
+      if (key === "worktree") wt.path = value;
+      else if (key === "HEAD") wt.head = value;
+      else if (key === "branch") wt.branch = value.replace(/^refs\/heads\//, "");
+      else if (key === "detached") wt.detached = true;
+      else if (key === "bare" || key === "prunable") skip = true;
+    }
+    if (wt.path && !skip) out.push(wt);
+  }
+  return out;
+}
+
+/** The subdomain for a worktree: lower case, the `kotoba-` prefix dropped,
+ * only [a-z0-9-]. "main" is the hub's own checkout of origin/main
+ * (`latestPath`); the repo's main checkout, which can be behind, is
+ * "main-checkout". A checkout in a folder called `src` takes its parent's
+ * name (kotoba-chaos-3/src -> chaos-3). */
+export function nameFor(wtPath, mainPath, latestPath = null) {
+  if (latestPath && path.resolve(wtPath) === path.resolve(latestPath)) return "main";
+  if (path.resolve(wtPath) === path.resolve(mainPath)) return "main-checkout";
+  let base = path.basename(wtPath);
+  if (base === "src") base = path.basename(path.dirname(wtPath));
+  const name = base
+    .toLowerCase()
+    .replace(/^kotoba-?/, "")
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return name || "wt";
+}
+
+/** Gives every name a unique one (a second "foo" becomes "foo-2"), in order. */
+export function uniqueNames(names) {
+  const seen = new Map();
+  return names.map((n) => {
+    const count = (seen.get(n) || 0) + 1;
+    seen.set(n, count);
+    return count === 1 ? n : `${n}-${count}`;
+  });
+}
+
+/** Ports for each name, kept stable between runs: `known` ({ name: slot })
+ * is what an earlier run gave out. A new name gets the lowest free slot.
+ * Slot i is Vite on base + 2i and the api on base + 2i + 1. Returns the
+ * updated map (a new object). */
+export function assignSlots(names, known = {}) {
+  const slots = { ...known };
+  const used = new Set(Object.values(slots));
+  for (const n of names) {
+    if (slots[n] !== undefined) continue;
+    let i = 0;
+    while (used.has(i)) i++;
+    slots[n] = i;
+    used.add(i);
+  }
+  return slots;
+}
+
+export function portsFor(slot, base) {
+  return { vite: base + 2 * slot, api: base + 2 * slot + 1 };
+}
+
+/** Which page a request's Host header asks for: { kind: "hub" } for
+ * localhost / 127.0.0.1, { kind: "worktree", name } for <name>.localhost,
+ * or null for anything else (refused: DNS rebinding). Port must match. */
+export function routeHost(host, port) {
+  if (!host) return null;
+  const m = /^([a-z0-9.-]+|\[::1\])(?::(\d+))?$/i.exec(host);
+  if (!m) return null;
+  if (Number(m[2] || 80) !== port) return null;
+  const h = m[1].toLowerCase();
+  if (h === "localhost" || h === "127.0.0.1" || h === "[::1]") return { kind: "hub" };
+  const sub = /^([a-z0-9-]+)\.localhost$/.exec(h);
+  return sub ? { kind: "worktree", name: sub[1] } : null;
+}
+
+/** Whether an Origin header may make changes on the hub: the hub page itself
+ * or a worktree page served by it. A missing Origin (curl) is allowed. */
+export function originAllowed(origin, port) {
+  if (!origin) return true;
+  try {
+    const u = new URL(origin);
+    return u.protocol === "http:" && routeHost(u.host, port) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** The issue number a branch name ends with (player-bar-regroup-293 -> 293). */
+export function issueFromBranch(branch) {
+  const m = /(?:^|[-_/])(\d{2,5})$/.exec(branch || "");
+  return m ? Number(m[1]) : null;
+}
+
+/** From a transcript's tail: the last `cwd` and the last ai-title in it. */
+export function sessionInfo(text) {
+  let cwd = null;
+  let title = null;
+  for (const m of text.matchAll(/"cwd":"((?:[^"\\]|\\.)*)"/g)) cwd = m[1];
+  for (const m of text.matchAll(/"aiTitle":"((?:[^"\\]|\\.)*)"/g)) title = m[1];
+  const unescape = (s) => (s == null ? s : JSON.parse(`"${s}"`));
+  return { cwd: unescape(cwd), title: unescape(title) };
+}
+
+/** The worktree a path is in: the longest worktree path that contains it. */
+export function worktreeForPath(p, wtPaths) {
+  let best = null;
+  for (const w of wtPaths) {
+    if ((p === w || p.startsWith(w + "/")) && (!best || w.length > best.length)) best = w;
+  }
+  return best;
+}
+
+/** Checks and tidies a brief an agent sends (`hub up`): a title, a summary
+ * of what changed, and the steps to try. Throws with a message for the
+ * agent when something is missing. */
+export function normalizeBrief(input) {
+  const str = (v, max) => String(v ?? "").trim().slice(0, max);
+  const title = str(input?.title, 120);
+  const summary = str(input?.summary, 2000);
+  const test = (Array.isArray(input?.test) ? input.test : [input?.test])
+    .map((t) => str(t, 400))
+    .filter(Boolean)
+    .slice(0, 20);
+  const missing = [!title && "--title", !summary && "--summary", !test.length && "--test"].filter(Boolean);
+  if (missing.length) throw new Error(`a brief needs ${missing.join(", ")}`);
+  const issue = Number.isInteger(Number(input?.issue)) && Number(input.issue) > 0 ? Number(input.issue) : null;
+  return { title, summary, test, issue };
+}
+
+/** Where a worktree stands for testing:
+ *   "ready"   a brief the maintainer hasn't given a verdict on since it changed
+ *   "good" / "needs-work"   their verdict on the current brief
+ *   "none"    no brief */
+export function testState(brief) {
+  if (!brief) return "none";
+  const fb = brief.feedback;
+  if (!fb || fb.at < brief.updatedAt) return "ready";
+  return fb.verdict === "good" ? "good" : "needs-work";
+}
+
+const MIN = 60_000;
+export const WORKING_MS = 15 * MIN;
+export const PARKED_MS = 2 * 24 * 60 * MIN;
+
+/** Whether a worktree is one of the two the maintainer uses most: latest
+ * main, and the local `dev` integration branch (CLAUDE.md "Getting changes
+ * into main"). They're pinned at the top and never parked. */
+export const isPinned = (w) => w.name === "main" || w.branch === "dev";
+
+/** Whose move a worktree is, for the hub's groups, from the maintainer's
+ * side: "pinned" (dev and latest main, always on top), "you" (a brief to
+ * test), "agent" (you said needs work), "working" (its agent is active
+ * now), "good" (you said looks good), "idle", or "parked" (nothing for two
+ * days, or its PR is merged or closed). */
+export function whoseMove(w, now = Date.now()) {
+  if (isPinned(w)) return "pinned";
+  const active = w.session ? now - w.session.modified : Infinity;
+  const prDone = w.pr && w.pr.state !== "OPEN";
+  if (w.testState === "ready") return "you";
+  if (w.testState === "needs-work") return "agent";
+  if (active < WORKING_MS) return "working";
+  if (prDone && w.status !== "running") return "parked";
+  if (w.testState === "good") return "good";
+  const briefAt = w.brief?.updatedAt ?? 0;
+  const lastSign = Math.max(w.session?.modified ?? 0, briefAt);
+  if (w.status !== "running" && now - lastSign > PARKED_MS) return "parked";
+  return "idle";
+}
