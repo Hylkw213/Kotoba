@@ -52,6 +52,14 @@ const MODELS_REST_WEIGHT = 190e6;
 // The voice models' part as a whole, for Settings' "... download".
 const MODEL_PACKAGES_MB = 380;
 
+// Disk space a fresh setup of each flavor needs in the runtime folder
+// (downloads, uv's cache and the venv; #253). ROCm: its venv measured
+// 8.9 GB; CUDA and the CPU flavor are estimates from their downloads. The
+// check before setup asks for this minus what an interrupted earlier
+// attempt already put there, plus SPACE_MARGIN.
+const SETUP_BYTES = { cpu: 1.5e9, cuda: 7e9, rocm: 9e9 };
+const SPACE_MARGIN = 0.5e9;
+
 const READY_MARKER = ".kotoba-ready";
 const MODELS_LOCK = "requirements-cpu-models.txt";
 
@@ -190,6 +198,62 @@ function readyVenvOf(flavor, { baseDir, lockDir, platform }) {
   }
 }
 
+// Free bytes for an unprivileged user on the disk holding `dir` (or its
+// nearest existing parent); null when that can't be read.
+function freeBytes(dir, statfs = fs.statfsSync) {
+  let d = path.resolve(dir);
+  for (;;) {
+    try {
+      const st = statfs(d);
+      return Number(st.bavail) * Number(st.bsize);
+    } catch (e) {
+      const up = path.dirname(d);
+      if (/** @type {any} */ (e).code !== "ENOENT" || up === d) return null;
+      d = up;
+    }
+  }
+}
+
+// What the files under `dir` take up (0 if it doesn't exist). Symlinks
+// are not followed.
+function dirBytes(dir) {
+  let total = 0;
+  const todo = [dir];
+  while (todo.length) {
+    const d = /** @type {string} */ (todo.pop());
+    let entries;
+    try {
+      entries = fs.readdirSync(d, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) todo.push(p);
+      else if (e.isFile()) {
+        try {
+          total += fs.lstatSync(p).size;
+        } catch {}
+      }
+    }
+  }
+  return total;
+}
+
+// Throws an error with code KOTOBA_NO_SPACE (see src/setupfailure.js) when
+// the disk with `baseDir` has less free space than setup still needs.
+function checkSpace({ baseDir, needBytes, already = 0, statfs }) {
+  const need = Math.max(0, needBytes - already) + SPACE_MARGIN;
+  const free = freeBytes(baseDir, statfs);
+  if (free === null || free >= need) return { needBytes: need, freeBytes: free };
+  throw Object.assign(new Error(`Not enough free space in ${baseDir}: setup needs about ${formatBytes(need)}, the disk has ${formatBytes(free)} free`), {
+    code: "KOTOBA_NO_SPACE",
+    needBytes: need,
+    freeBytes: free,
+    dir: baseDir,
+  });
+}
+
 function createRuntime({
   baseDir,
   flavor,
@@ -203,6 +267,7 @@ function createRuntime({
   stopLeftovers = platform === "win32" ? winStopLeftovers : null,
   gpuTargets = [],
   pruneImpl = rocmprune.prune,
+  statfs = fs.statfsSync,
 }) {
   if (!TORCH_BACKEND[flavor]) throw new Error(`unknown runtime flavor: ${flavor}`);
   const reqFile = path.join(lockDir, lockFileName(flavor, platform));
@@ -255,7 +320,8 @@ function createRuntime({
   async function step(args, onLine, what, reusedVenv = false) {
     const result = await run(uv, args, { env: uvEnv, onLine: onLine || undefined });
     if (result.code !== 0) {
-      throw Object.assign(new Error(`${what} failed (exit ${result.code}):\n${result.out.slice(-2000)}`), { reusedVenv });
+      // The tail holds uv's error, after a long list of downloads.
+      throw Object.assign(new Error(`${what} failed (exit ${result.code}):\n${result.out.slice(-6000)}`), { reusedVenv });
     }
   }
 
@@ -275,6 +341,10 @@ function createRuntime({
       resumed: hasPartialInstall(),
       ...(small ? { restWeight: CPU_REST_WEIGHT } : {}),
     });
+    // Before anything is downloaded: a disk that can't hold the runtime is
+    // said up front, not after minutes of downloading (#253).
+    const already = [venvDir, downloadsDir, cacheDir, path.join(baseDir, "python")].reduce((n, d) => n + dirBytes(d), 0);
+    checkSpace({ baseDir, needBytes: SETUP_BYTES[flavor], already, statfs });
     const stopped = stopLeftovers ? stopLeftovers(baseDir) : [];
     if (stopped.length) log(`[runtime] stopped processes an earlier Kotoba left running: ${stopped.join(", ")}`);
     try {
@@ -396,7 +466,7 @@ function createRuntime({
     return failed;
   }
 
-  return { key, venvDir, python, isReady, install, gc, shrink };
+  return { key, venvDir, python, isReady, install, gc, shrink, setupBytes: SETUP_BYTES[flavor] + SPACE_MARGIN };
 }
 
 function modelPackagesName(lockDir) {
@@ -472,4 +542,9 @@ module.exports = {
   installVcRuntime,
   TORCH_BACKEND,
   SMOKE_IMPORTS,
+  SETUP_BYTES,
+  SPACE_MARGIN,
+  checkSpace,
+  freeBytes,
+  dirBytes,
 };

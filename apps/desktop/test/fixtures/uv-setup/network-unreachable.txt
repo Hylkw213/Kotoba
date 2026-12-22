@@ -1,0 +1,17 @@
+Resolved 112 packages in 41ms
+Downloading spacy (6.3MiB)
+Downloading numpy (15.7MiB)
+Downloading onnxruntime (16.4MiB)
+Downloading lxml (4.8MiB)
+Downloading scipy (35.2MiB)
+Downloading en-core-web-sm (12.2MiB)
+Downloading pypdfium2 (2.8MiB)
+Downloading tokenizers (2.9MiB)
+ Downloaded pypdfium2
+ Downloaded lxml
+error: Failed to fetch: `https://files.pythonhosted.org/packages/56/2b/scipy-1.16.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl`
+  Caused by: Request failed after 3 retries
+  Caused by: error sending request for url (https://files.pythonhosted.org/packages/56/2b/scipy-1.16.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl)
+  Caused by: client error (Connect)
+  Caused by: tcp connect error: Network is unreachable (os error 101)
+  Caused by: Network is unreachable (os error 101)
