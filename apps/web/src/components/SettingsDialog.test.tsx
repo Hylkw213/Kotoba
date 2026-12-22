@@ -521,7 +521,7 @@ describe("SettingsDialog", () => {
       expect(input.placeholder).toBe("Automatic");
       expect(container.textContent).toContain("Engines per book");
       expect(container.textContent).toContain(
-        "Automatic adds engines while there's video memory to spare",
+        "Automatic adds engines while there's video memory and RAM to spare",
       );
       expect(container.textContent).toContain(
         "Enter a number to always use exactly that many.",
