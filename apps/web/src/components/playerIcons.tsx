@@ -205,8 +205,10 @@ export const SkipForwardGlyph = ({ seconds, ...p }: P & { seconds: number }) => 
   <SkipGlyph seconds={seconds} flip {...p} />
 );
 
-export const MoonGlyph = (p: P) => (
+/** A stopwatch: the player bar's "stop playing after" timer. */
+export const TimerGlyph = (p: P) => (
   <Stroke {...p}>
-    <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
+    <circle cx="12" cy="13.5" r="7.5" />
+    <path d="M12 13.5V9.5M10 2.5h4M18.5 6.5l1.5-1.5" />
   </Stroke>
 );

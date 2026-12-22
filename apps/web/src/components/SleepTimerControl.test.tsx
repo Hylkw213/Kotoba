@@ -1,7 +1,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SleepTimerControl, formatSleepRemaining } from "./SleepTimerControl";
+import {
+  SleepTimerControl,
+  formatPreset,
+  formatSleepRemaining,
+} from "./SleepTimerControl";
 import { useReaderStore } from "../store/reader";
 import { useAudioStore } from "../store/audio";
 import { SLEEP_FADE_MS } from "../player/sleepTimer";
@@ -22,6 +26,15 @@ describe("formatSleepRemaining", () => {
     expect(formatSleepRemaining(12 * 60_000 + 4_000)).toBe("12:04");
     expect(formatSleepRemaining(61_000 * 60)).toBe("1:01:00");
     expect(formatSleepRemaining(0)).toBe("0:00");
+  });
+});
+
+describe("formatPreset", () => {
+  it("says minutes under an hour, hours from one", () => {
+    expect(formatPreset(45)).toBe("45 min");
+    expect(formatPreset(60)).toBe("1 hr");
+    expect(formatPreset(90)).toBe("1½ hr");
+    expect(formatPreset(120)).toBe("2 hr");
   });
 });
 
@@ -72,32 +85,34 @@ describe("SleepTimerControl", () => {
     vi.useRealTimers();
   });
 
-  it("opens a popover with the presets, end of chapter, and no Off while idle", () => {
+  it("opens a popover with end of chapter first, then the lengths, and no Cancel while idle", () => {
     expect(q(".player-bar-sleep-time")).toBeNull();
     click(q(".player-bar-sleep"));
     const names = [
       ...container.querySelectorAll(".player-bar-sleep-popover button"),
     ].map((b) => b.textContent);
     expect(names).toEqual([
-      "5 min",
-      "10 min",
+      "End of chapter",
       "15 min",
       "30 min",
       "45 min",
-      "60 min",
-      "90 min",
-      "End of chapter",
+      "1 hr",
+      "1½ hr",
+      "2 hr",
     ]);
+    expect(q(".player-bar-sleep-heading").textContent).toBe(
+      "Stop playing after",
+    );
   });
 
   it("shows the remaining time on the button while active and counts down", () => {
     click(q(".player-bar-sleep"));
-    click(item("10 min"));
-    expect(q(".player-bar-sleep-time").textContent).toBe("10:00");
+    click(item("15 min"));
+    expect(q(".player-bar-sleep-time").textContent).toBe("15:00");
     advance(5_000);
-    expect(q(".player-bar-sleep-time").textContent).toBe("9:55");
+    expect(q(".player-bar-sleep-time").textContent).toBe("14:55");
     click(q(".player-bar-sleep"));
-    click(item("Off"));
+    click(item("Cancel timer"));
     expect(q(".player-bar-sleep-time")).toBeNull();
     advance(60_000);
     expect(player.pause).not.toHaveBeenCalled();
@@ -105,8 +120,8 @@ describe("SleepTimerControl", () => {
 
   it("fades, then pauses, ends the listening session and restores the volume", () => {
     click(q(".player-bar-sleep"));
-    click(item("5 min"));
-    advance(5 * 60_000 - SLEEP_FADE_MS - 500);
+    click(item("15 min"));
+    advance(15 * 60_000 - SLEEP_FADE_MS - 500);
     expect(player.setFadeGain).not.toHaveBeenCalled();
     advance(5_000); // 5 s into the 10 s fade
     const last = player.setFadeGain.mock.calls.at(-1)![0];
@@ -122,20 +137,22 @@ describe("SleepTimerControl", () => {
     expect(q(".player-bar-sleep-time")).toBeNull();
   });
 
-  it("an interaction during the fade resets the timer and undoes the fade", () => {
+  it("using the app near the end does not extend the timer", () => {
     click(q(".player-bar-sleep"));
-    click(item("5 min"));
-    advance(5 * 60_000 - 5_000);
-    expect(player.setFadeGain.mock.calls.at(-1)![0]).toBeLessThan(0.6);
+    click(item("15 min"));
+    advance(15 * 60_000 - 30_000);
     act(
       () =>
         void document.dispatchEvent(new KeyboardEvent("keydown", { key: " " })),
     );
-    advance(300);
-    expect(player.setFadeGain.mock.calls.at(-1)).toEqual([1]);
-    advance(60_000);
-    expect(player.pause).not.toHaveBeenCalled();
-    expect(q(".player-bar-sleep-time").textContent).toBe("4:00");
+    act(
+      () =>
+        void document.dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true }),
+        ),
+    );
+    advance(31_000);
+    expect(player.pause).toHaveBeenCalledTimes(1);
   });
 
   it("end of chapter pauses when playback reaches the chapter end", () => {
