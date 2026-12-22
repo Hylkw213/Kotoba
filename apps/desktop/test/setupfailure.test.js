@@ -123,3 +123,18 @@ test("setup: each flavor knows roughly what it needs (ROCm about 9 GB)", () => {
   assert.equal(runtimeMod.SETUP_BYTES.rocm, 9e9);
   assert.ok(runtimeMod.SETUP_BYTES.cpu < runtimeMod.SETUP_BYTES.cuda);
 });
+
+test("setup failure screen: headline, advice and details for fail(), both apart and as one detail", () => {
+  const { setupFailScreen } = require("../src/setupfailure");
+  const s = setupFailScreen(uvFailure("disk-full.txt"), { dir: "/rt", needBytes: 2e9 });
+  assert.equal(s.text, "The disk is full");
+  assert.equal(s.advice, "Kotoba needs about 2.0 GB free in /rt for setup. Free up space, then Retry: what's already downloaded is kept.");
+  assert.match(s.details, /^Installing Python packages failed \(exit 2\):\nerror: Failed to install/);
+  // the one-string form splits back into the same two at the first blank line
+  const cut = s.detail.indexOf("\n\n");
+  assert.equal(s.detail.slice(0, cut), s.advice);
+  assert.equal(s.detail.slice(cut + 2), s.details);
+  assert.ok(s.advice.length <= 300 && !s.advice.includes("\n"), "short enough to be shown as the lead");
+  // no runtime need known (only the models were missing): no number
+  assert.equal(setupFailScreen(uvFailure("disk-full.txt"), { dir: "/rt" }).advice, "There's no free space left in /rt. Free up space, then Retry: what's already downloaded is kept.");
+});
