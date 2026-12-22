@@ -197,6 +197,9 @@ export function whoseMove(w, now = Date.now()) {
   if (isPinned(w)) return "pinned";
   const active = w.session ? now - w.session.modified : Infinity;
   const work = workState(w);
+  // Landed wins over a brief: the page gives no verdict, so a brief would
+  // otherwise wait on you for good.
+  if (work === "landed" && active >= WORKING_MS) return "done";
   if (w.testState === "ready") return "you";
   if (w.testState === "needs-work") return "agent";
   if (active < WORKING_MS) return "working";

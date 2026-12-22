@@ -133,20 +133,6 @@
   .brief{margin-top:22px;display:grid;gap:24px}
   .brief p.summary{margin:0;font-size:15px;line-height:1.6;max-width:68ch;white-space:pre-wrap}
   h3{font-size:13px;font-weight:650;color:var(--text);margin:0 0 8px}
-  ol.steps{list-style:none;margin:0;padding:0;display:grid;gap:2px}
-  ol.steps label{display:grid;grid-template-columns:22px 1fr;gap:10px;padding:8px 10px;border-radius:var(--r);cursor:pointer;max-width:72ch}
-  ol.steps label:hover{background:var(--raise)}
-  ol.steps input{appearance:none;width:18px;height:18px;margin:1px 0 0;border:1.5px solid #6b717b;border-radius:5px;display:grid;place-items:center;cursor:pointer}
-  ol.steps input:checked{background:var(--accent);border-color:var(--accent)}
-  ol.steps input:checked::after{content:"";width:9px;height:5px;border:2px solid var(--accent-ink);border-top:0;border-right:0;transform:translateY(-1px) rotate(-45deg)}
-  ol.steps input:checked + span{color:var(--faint);text-decoration:line-through;text-decoration-color:#5a5f66}
-  .verdict{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:14px;display:grid;gap:10px;max-width:46rem}
-  .verdict textarea{font:inherit;font-size:14px;width:100%;min-height:76px;resize:vertical;background:var(--bg);color:var(--text);border:1px solid var(--line-strong);border-radius:var(--r);padding:9px 11px}
-  .verdict textarea::placeholder{color:var(--faint)}
-  .verdict .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-  .verdict .given{font-size:13px;color:var(--dim)}
-  .verdict .given b{color:var(--text)}
-  .verdict .given .note{white-space:pre-wrap;color:var(--text);margin-top:4px}
   .where{margin-top:18px;display:flex;gap:10px;align-items:start;font-size:13.5px;max-width:52rem;padding:11px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel)}
   .where > svg{margin-top:3px}
   .where.landed{border-color:#2a4d3c;background:#13211a}
@@ -241,11 +227,11 @@ const icon = {
 // The groups below dev and main, in order (the server's `move`, lib.mjs whoseMove).
 // Folded ones start closed.
 const GROUPS = [
-  ["you", "Waiting on you", "Their agent wrote a brief: try it and give a verdict."],
+  ["you", "Waiting on you", "Their agent wrote a brief: try it."],
   ["agent", "Back with the agent", "You said needs work; the agent has your note."],
   ["working", "Agents working now", "Active in the last 15 minutes."],
   ["good", "Looks good, not landed yet", "You were happy; its agent still has to land it."],
-  ["open", "Work not landed", "Changes on neither dev nor main, and no agent on it now."],
+  ["open", "Work not landed", "Changes on neither dev nor main, and no agent on it now.", "hidden"],
   ["done", "Landed: can be removed", "Everything it did is on dev or main.", "folded"],
   ["empty", "Nothing of its own", "No commits or changes of its own.", "folded"],
 ];
@@ -312,7 +298,7 @@ function renderList() {
   const recent = (a, b) => (b.brief?.updatedAt ?? b.session?.modified ?? 0) - (a.brief?.updatedAt ?? a.session?.modified ?? 0);
   const html = GROUPS.map(([key, title, why, folded]) => {
     const items = shown.filter((w) => w.move === key).sort(recent);
-    if (!items.length) return "";
+    if (!items.length || (folded === "hidden" && !filter)) return "";
     if (folded && !filter) {
       const k = "hubOpen:" + key;
       return `<details class="group folded" data-key="${key}" ${localStorage[k] === "1" ? "open" : ""}><summary>${icon.chevron} ${title} <span class="n" style="color:var(--faint);font-weight:500">${items.length}</span></summary><p class="why">${why}</p>${items.map(row).join("")}</details>`;
@@ -487,14 +473,6 @@ function controls(w) {
   return `<button class="primary" data-act="open" title="Start it and open its app (o)" ${busy ? "disabled" : ""}>${busy ? esc(w.step || w.status) + "…" : `${icon.play} Start and open`}</button>`;
 }
 
-const stepsKey = (w) => `hubSteps:${w.name}:${w.brief.updatedAt}`;
-const ticked = (w) => JSON.parse(localStorage[stepsKey(w)] || "[]");
-
-function goodLabel(w) {
-  const n = ticked(w).length, total = w.brief.test.length;
-  return n === total ? `${icon.check} Looks good` : `${icon.check} Looks good (${n} of ${total} tried)`;
-}
-
 function briefHtml(w) {
   const b = w.brief;
   if (w.name === "main") return `<div class="nobrief"><p><b>The version to compare with.</b> The hub keeps its own checkout of main and follows GitHub's newest by itself (every 2 minutes)${w.behind ? `. It's ${w.behind} commit${w.behind > 1 ? "s" : ""} behind now: Update to latest` : ""}. Its data, with the test book, is its own.</p></div>`;
@@ -507,20 +485,7 @@ function briefHtml(w) {
       <p>To get one, ask its agent:</p>
       <div class="ask"><code id="askText">${esc(ask)}</code><button data-copy aria-label="Copy the request">${icon.copy} Copy</button></div></div>`;
   }
-  const done = ticked(w);
-  const fb = b.feedback, stale = fb && fb.at < b.updatedAt;
-  return `<div class="brief">
-    <p class="summary">${esc(b.summary)}</p>
-    <div><h3>What to try</h3><ol class="steps">${b.test.map((t, i) => `<li><label><input type="checkbox" data-step="${i}" ${done.includes(i) ? "checked" : ""}><span>${esc(t)}</span></label></li>`).join("")}</ol></div>
-    <div class="verdict">
-      <h3 style="margin:0">Your verdict${stale ? " · the brief changed since your last one" : ""}</h3>
-      ${fb ? `<div class="given">${stale ? "Last time" : "You said"}: <b>${fb.verdict === "good" ? "looks good" : "needs work"}</b> · ${ago(fb.at)}${fb.tried ? ` · ${fb.tried.length} of ${b.test.length} steps tried` : ""}
-        ${stale ? "" : ` · <button class="link" data-withdraw>withdraw</button>`}${fb.note ? `<div class="note">${esc(fb.note)}</div>` : ""}</div>` : ""}
-      <label class="sr" for="note">Note for the agent</label>
-      <textarea id="note" placeholder="What you saw, what's off, what to change. The agent reads it with: scripts/hub/hub feedback"></textarea>
-      <div class="row"><button class="good" data-verdict="good">${goodLabel(w)}</button><button class="bad" data-verdict="needs-work">${icon.x} Needs work</button><span class="muted" id="vmsg" role="status"></span></div>
-    </div>
-  </div>`;
+  return `<div class="brief"><p class="summary">${esc(b.summary)}</p></div>`;
 }
 
 /** Where its work is, and what that means you can do with the worktree. */
@@ -542,7 +507,7 @@ function glance() {
   const you = of("you").length;
   return `<div class="glance">
     <h2>${you ? `${you} worktree${you > 1 ? "s" : ""} waiting on you` : "Nothing waiting on you"}</h2>
-    <p class="muted" style="margin:0 0 22px">${you ? "Pick one to read its brief, try it and give a verdict." : "When an agent runs <code>scripts/hub/hub up</code>, its worktree shows up here and first on the left, with a brief: what changed and what to try."}</p>
+    <p class="muted" style="margin:0 0 22px">${you ? "Pick one to read its brief and try it." : "When an agent runs <code>scripts/hub/hub up</code>, its worktree shows up here and first on the left, with a brief: what changed."}</p>
     ${block("you", "Waiting on you")}${block("agent", "Back with the agent")}${block("working", "Agents working now")}${block("good", "Looks good, not landed yet")}
     <div class="keys"><span><kbd>/</kbd> filter</span><span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>o</kbd> open the app</span><span><kbd>n</kbd> next waiting on you</span><span><kbd>Esc</kbd> back here</span></div>
   </div>`;
@@ -559,7 +524,6 @@ function renderDetail() {
   // Re-render only when something shown changed, and never under a note being typed.
   const key = JSON.stringify([w.name, w.status, w.step, w.error, w.brief?.updatedAt, w.brief?.feedback?.at, w.pr?.state, w.issue, w.move, w.dirty, w.ahead, w.landed?.hash, tab]);
   if (key === lastDetailKey) return;
-  if (document.activeElement?.id === "note" && $("#note").value && lastDetailKey.startsWith(`["${w.name}"`)) { $("#acts").innerHTML = controls(w); return; }
   lastDetailKey = key;
   const h = headline(w);
   const link = w.pr ? `<a href="${esc(w.pr.url)}" target="_blank">PR #${w.pr.number}</a> <span class="tag ${w.pr.state.toLowerCase()}">${w.pr.state.toLowerCase()}</span>`
@@ -585,17 +549,6 @@ function renderDetail() {
     b.onclick = () => { tab = b.dataset.tab; lastDetailKey = ""; renderDetail(); $(`#tab-${tab}`).focus(); };
     b.onkeydown = (e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length].click(); } };
   });
-  d.querySelectorAll("[data-step]").forEach((c) => c.onchange = () => {
-    localStorage[stepsKey(w)] = JSON.stringify([...d.querySelectorAll("[data-step]:checked")].map((x) => Number(x.dataset.step)));
-    const g = $("[data-verdict=good]"); if (g) g.innerHTML = goodLabel(w);
-  });
-  d.querySelectorAll("[data-verdict]").forEach((b) => b.onclick = async () => {
-    const note = $("#note").value;
-    if (b.dataset.verdict === "needs-work" && !note.trim()) { $("#vmsg").textContent = "Say what needs work, so the agent knows what to change."; $("#note").focus(); return; }
-    try { await post(`/api/worktrees/${w.name}/feedback`, { verdict: b.dataset.verdict, note, tried: ticked(w) }); $("#note").value = ""; say("Verdict sent"); lastDetailKey = ""; refresh(); }
-    catch (e) { $("#vmsg").textContent = e.message; }
-  });
-  const wd = $("[data-withdraw]"); if (wd) wd.onclick = async () => { await post(`/api/worktrees/${w.name}/feedback`, { verdict: null }); say("Verdict withdrawn"); lastDetailKey = ""; refresh(); };
   const rm = $("[data-copy-rm]"); if (rm) rm.onclick = async () => { await navigator.clipboard.writeText($("#rmText").textContent); rm.innerHTML = `${icon.check} Copied`; };
   const cp = $("[data-copy]"); if (cp) cp.onclick = async () => { await navigator.clipboard.writeText($("#askText").textContent); cp.innerHTML = `${icon.check} Copied`; };
   renderTab(w);
