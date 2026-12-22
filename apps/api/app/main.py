@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from app.config import get_api_token, get_data_dir, get_db_path, get_docs_dir, load_engine_configs
+from app.config import allow_newer_schema, get_api_token, get_data_dir, get_db_path, get_docs_dir, load_engine_configs
 from app import json_body, openapi_errors
 from app.db import open_db
 from app.routers import audio, bookmarks, collections, documents, engines, events, exports, library, phone, settings, stats, storage
@@ -149,13 +149,13 @@ async def lifespan(app: FastAPI):
     # has the library open (services/backup.py).
     restored = await asyncio.to_thread(backup.apply_pending_restore, get_data_dir())
     try:
-        app.state.db = await open_db(get_db_path())
+        app.state.db = await open_db(get_db_path(), allow_newer=allow_newer_schema())
     except Exception:
         if not restored or not await asyncio.to_thread(backup.roll_back, get_data_dir()):
             raise
         _log.exception("the restored library couldn't be opened; went back to the previous one")
         restored = False
-        app.state.db = await open_db(get_db_path())
+        app.state.db = await open_db(get_db_path(), allow_newer=allow_newer_schema())
     # Before the engines are asked for their voices, so they list these too.
     await asyncio.to_thread(backup.install_voices, get_data_dir())
     app.state.backup = backup_router.BackupJobs(restored)
