@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/app.dart';
 import 'package:kotoba_companion/logic/library_cache.dart';
+import 'package:kotoba_companion/player/player_screen.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/state/app_state.dart';
+import 'package:kotoba_companion/widgets/doc_card.dart';
 
 import 'ui_overhaul_test.dart' show dl;
 import 'widget_test.dart' show makeDeps;
@@ -94,6 +96,29 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Alpha'), findsWidgets);
     expect(find.text('Beta'), findsNothing);
+  });
+
+  testWidgets('offline, press and hold says selecting needs the computer, '
+      'and opens nothing (#334)', (t) async {
+    final d = await makeDeps(ConnStatus.searching);
+    await d.app.desktopStore.saveCachedLibrary(
+      encodeLibraryCache([_alpha, _beta], const []),
+    );
+    d.downloads.downloads.add(dl('a', 'm4b'));
+    await openLibrary(t, d);
+    // On its cover: its title is under the navigation bar.
+    final card = find.ancestor(
+      of: find.text('Alpha').last,
+      matching: find.byType(DocCard),
+    );
+    await t.longPressAt(t.getTopLeft(card) + const Offset(40, 40));
+    await t.pumpAndSettle();
+    expect(
+      find.text('Selecting books needs your computer. Connect to it first.'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('selection-bar')), findsNothing);
+    expect(find.byType(PlayerScreen), findsNothing);
   });
 
   testWidgets('offline with a saved copy but nothing downloaded: why', (
