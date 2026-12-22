@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { usePlayer } from "../player/PlayerContext";
 import { useReaderStore } from "../store/reader";
-import { IconClose } from "./modalIcons";
+import { Modal } from "../ui";
 import { useKeyboardShortcuts } from "../player/useKeyboardShortcuts";
 
 const SHORTCUT_ROWS: Array<[string, string]> = [
@@ -55,42 +55,24 @@ export function KeyboardShortcuts() {
   if (!helpOpen) return null;
 
   return (
-    <div className="shortcuts-backdrop" onClick={() => setHelpOpen(false)}>
-      <div
-        className="shortcuts-overlay"
-        role="dialog"
-        aria-label="Keyboard shortcuts"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="shortcuts-overlay-header">
-          <h2>Keyboard shortcuts</h2>
-          <button
-            type="button"
-            aria-label="Close"
-            className="shortcuts-overlay-close"
-            onClick={() => setHelpOpen(false)}
-          >
-            <IconClose />
-          </button>
-        </div>
-        <dl className="shortcuts-overlay-list">
-          {SHORTCUT_ROWS.map(([key, desc]) => (
-            <div key={key} className="shortcuts-overlay-row">
-              <dt>{desc}</dt>
-              <dd>
-                {key.split(" / ").map((alt, i) => (
-                  <span key={alt} className="shortcuts-overlay-alt">
-                    {i > 0 && <span className="shortcuts-overlay-sep">/</span>}
-                    {alt.split(" + ").map((k) => (
-                      <kbd key={k}>{k}</kbd>
-                    ))}
-                  </span>
-                ))}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-    </div>
+    <Modal title="Keyboard shortcuts" className="shortcuts-overlay" onClose={() => setHelpOpen(false)}>
+      <dl className="shortcuts-overlay-list">
+        {SHORTCUT_ROWS.map(([key, desc]) => (
+          <div key={key} className="shortcuts-overlay-row">
+            <dt>{desc}</dt>
+            <dd>
+              {key.split(" / ").map((alt, i) => (
+                <span key={alt} className="shortcuts-overlay-alt">
+                  {i > 0 && <span className="shortcuts-overlay-sep">/</span>}
+                  {alt.split(" + ").map((k) => (
+                    <kbd key={k}>{k}</kbd>
+                  ))}
+                </span>
+              ))}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </Modal>
   );
 }

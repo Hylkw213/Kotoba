@@ -2,10 +2,11 @@
  * pointer, or the sentences of the current selection (a range). Used by
  * `TextView`. */
 
-import { useCallback, useEffect, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { sentenceText } from "../lib/bookmarks";
 import { useBookmarksStore } from "../store/bookmarks";
 import { useReaderStore } from "../store/reader";
+import { Menu, MenuItem, useOutsidePress } from "../ui";
 
 interface MenuState {
   x: number;
@@ -68,21 +69,15 @@ export function useSentenceContextMenu(
     [columnRef, bookmarkBySentence],
   );
 
+  // Escape is the menu's own; a click outside, a scroll or leaving the
+  // window closes it too.
+  const menuRef = useRef<HTMLDivElement>(null);
+  useOutsidePress(menuRef, !!state, close);
   useEffect(() => {
     if (!state) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    const onDown = (e: MouseEvent) => {
-      if (!(e.target instanceof Element) || !e.target.closest(".sentence-menu")) close();
-    };
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("mousedown", onDown);
     window.addEventListener("scroll", close, true);
     window.addEventListener("blur", close);
     return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("mousedown", onDown);
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("blur", close);
     };
@@ -97,41 +92,35 @@ export function useSentenceContextMenu(
     };
     const docId = useBookmarksStore.getState().docId;
     menu = (
-      <div
+      <Menu
+        ref={menuRef}
         className="sentence-menu"
-        role="menu"
+        label="Bookmark"
+        onClose={close}
         style={{ left: Math.min(state.x, window.innerWidth - 220), top: Math.min(state.y, window.innerHeight - 120) }}
       >
         {state.existingId ? (
           <>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={run(() => useBookmarksStore.getState().openEditor({ mode: "edit", id: state.existingId! }))}
-            >
+            <MenuItem onSelect={run(() => useBookmarksStore.getState().openEditor({ mode: "edit", id: state.existingId! }))}>
               Edit bookmark note…
-            </button>
-            <button type="button" role="menuitem" onClick={run(() => useBookmarksStore.getState().remove(state.existingId!))}>
+            </MenuItem>
+            <MenuItem onSelect={run(() => useBookmarksStore.getState().remove(state.existingId!))}>
               Remove bookmark
-            </button>
+            </MenuItem>
           </>
         ) : (
           <>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={run(() =>
+            <MenuItem
+              onSelect={run(() =>
                 docId
                   ? useBookmarksStore.getState().add(docId, { sentence_id: state.sentenceId, end_sentence_id: state.endSentenceId })
                   : undefined,
               )}
             >
               {range ? "Bookmark selection" : "Bookmark"}
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={run(() =>
+            </MenuItem>
+            <MenuItem
+              onSelect={run(() =>
                 useBookmarksStore.getState().openEditor({
                   mode: "new",
                   sentenceId: state.sentenceId,
@@ -141,10 +130,10 @@ export function useSentenceContextMenu(
               )}
             >
               {range ? "Bookmark selection with note…" : "Bookmark with note…"}
-            </button>
+            </MenuItem>
           </>
         )}
-      </div>
+      </Menu>
     );
   }
   return { onContextMenu, menu };

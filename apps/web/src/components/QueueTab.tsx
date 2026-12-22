@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import type { ReactNode } from "react";
 import * as api from "../api/client";
 import type { GenerationItem } from "../api/types";
 import { loadQueueSpeedStat, subscribeQueueSpeedStat } from "../lib/queueSpeedStat";
@@ -12,7 +12,7 @@ import { EnginesButton } from "./EnginesButton";
 import { FailedPartsDialog } from "./FailedPartsDialog";
 import { IconEllipsis, IconNavSettings, IconPause, IconPlay } from "./icons";
 import { formatTimeLeft } from "../lib/format";
-import { Button } from "../ui";
+import { Button, Menu, MenuItem, MenuLabel, useDropdown } from "../ui";
 
 function percent(item: GenerationItem): number {
   return Math.max(0, Math.min(100, Math.floor(item.fraction * 100)));
@@ -30,114 +30,60 @@ interface MenuAction {
 }
 
 function RowMenu({ title, actions }: { title: string; actions: MenuAction[] }) {
-  const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState<MenuAction | null>(null);
-  const wrap = useRef<HTMLSpanElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useDropdown({ onOpenChange: (open) => !open && setConfirming(null) });
   const menuId = useId();
 
-  const close = useCallback((refocus: boolean) => {
-    setOpen(false);
-    setConfirming(null);
-    if (refocus) trigger.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    const items = wrap.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
-    items?.[0]?.focus();
-    const onDown = (e: MouseEvent) => {
-      if (wrap.current && !wrap.current.contains(e.target as Node)) close(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open, confirming, close]);
-
-  function onKeyDown(e: ReactKeyboardEvent): void {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      close(true);
-      return;
-    }
-    if (e.key === "Tab") {
-      close(false);
-      return;
-    }
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-    e.preventDefault();
-    const items = [
-      ...(wrap.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []),
-    ];
-    if (items.length === 0) return;
-    const at = items.indexOf(document.activeElement as HTMLButtonElement);
-    let next = at;
-    if (e.key === "ArrowDown") next = (at + 1) % items.length;
-    else if (e.key === "ArrowUp") next = (at - 1 + items.length) % items.length;
-    else if (e.key === "Home") next = 0;
-    else next = items.length - 1;
-    items[next].focus();
-  }
-
   return (
-    <span className="dl-menu-wrap" ref={wrap}>
+    <span className="dl-menu-wrap" ref={menu.wrapRef}>
       <button
-        ref={trigger}
+        ref={menu.triggerRef}
         type="button"
         className="dl-menu-button"
         aria-label={`More actions for ${title}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        onClick={() => (open ? close(false) : setOpen(true))}
+        aria-controls={menu.open ? menuId : undefined}
+        {...menu.triggerProps}
       >
         <IconEllipsis />
       </button>
-      {open && (
-        <div id={menuId} className="dl-menu" role="menu" aria-label={`Actions for ${title}`} onKeyDown={onKeyDown}>
+      {menu.open && (
+        // Keyed: the question step opens with focus on its first item.
+        <Menu key={confirming ? "confirm" : "actions"} id={menuId} className="dl-menu" label={`Actions for ${title}`} onClose={menu.close}>
           {confirming ? (
             <>
-              <div className="dl-menu-question" role="none">
-                {confirming.confirm?.question}
-              </div>
-              <button
-                type="button"
-                role="menuitem"
-                className="dl-menu-item dl-menu-danger"
-                onClick={() => {
+              <MenuLabel className="dl-menu-question">{confirming.confirm?.question}</MenuLabel>
+              <MenuItem
+                danger
+                onSelect={() => {
                   const run = confirming.onSelect;
-                  close(true);
+                  menu.close(true);
                   run();
                 }}
               >
                 {confirming.confirm?.yes}
-              </button>
-              <button type="button" role="menuitem" className="dl-menu-item" onClick={() => setConfirming(null)}>
-                Cancel
-              </button>
+              </MenuItem>
+              <MenuItem onSelect={() => setConfirming(null)}>Cancel</MenuItem>
             </>
           ) : (
             actions.map((a) => (
-              <button
+              <MenuItem
                 key={a.label}
-                type="button"
-                role="menuitem"
-                className={`dl-menu-item${a.confirm ? " dl-menu-danger" : ""}`}
+                danger={!!a.confirm}
                 disabled={a.disabled}
-                onClick={() => {
+                onSelect={() => {
                   if (a.confirm) {
                     setConfirming(a);
                     return;
                   }
-                  close(true);
+                  menu.close(true);
                   a.onSelect();
                 }}
               >
                 {a.label}
-              </button>
+              </MenuItem>
             ))
           )}
-        </div>
+        </Menu>
       )}
     </span>
   );

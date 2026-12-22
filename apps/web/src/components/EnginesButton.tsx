@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { EnginePool } from "../api/types";
 import type { SettingsSaver } from "../lib/useSettingsSaver";
 import { MAX_ENGINES, engines } from "./enginePool";
-import { IconCheck, IconEnginesAuto, IconEnginesCustom, IconEnginesOne } from "./icons";
-import { Button } from "../ui";
+import { IconEnginesAuto, IconEnginesCustom, IconEnginesOne } from "./icons";
+import { Button, Menu, MenuItem, Popover, useDropdown } from "../ui";
 
 /** The Queue page's engines-per-book choice (the `parallel_prepare`
  * setting, also in Settings > Performance): Auto fills the free video
@@ -40,12 +40,10 @@ function gb(mb: number): string {
 export function EnginesButton({ saver, pool }: { saver: SettingsSaver; pool: EnginePool | null }) {
   const setting = saver.settings.parallel_prepare ?? null;
   const choice = choiceFor(setting);
-  const [open, setOpen] = useState(false);
+  const menu = useDropdown();
+  const { open, close, wrapRef } = menu;
   const [count, setCount] = useState(() => (choice === "custom" ? (setting as number) : lastCustom(pool)));
-  const wrapRef = useRef<HTMLSpanElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
   const sliderRef = useRef<HTMLInputElement>(null);
-  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { save } = saver;
 
@@ -71,25 +69,6 @@ export function EnginesButton({ saver, pool }: { saver: SettingsSaver; pool: Eng
     [],
   );
 
-  const close = useCallback((refocus: boolean) => {
-    setOpen(false);
-    if (refocus) buttonRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    if (open) itemRefs.current[CHOICES.indexOf(choice)]?.focus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
-
   const pick = (next: EnginesChoice) => {
     if (next === "custom") {
       if (choice !== "custom") flush(count);
@@ -101,27 +80,9 @@ export function EnginesButton({ saver, pool }: { saver: SettingsSaver; pool: Eng
     close(true);
   };
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      close(true);
-      return;
-    }
-    if (e.key === "Tab" && !wrapRef.current?.querySelector(".queue-engines-slider")) {
-      setOpen(false);
-      return;
-    }
-    const idx = itemRefs.current.findIndex((el) => el === document.activeElement);
-    if (idx < 0) return; // the slider keeps its own arrow keys
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const step = e.key === "ArrowDown" ? 1 : -1;
-      itemRefs.current[(idx + step + CHOICES.length) % CHOICES.length]?.focus();
-    } else if (e.key === "Home" || e.key === "End") {
-      e.preventDefault();
-      itemRefs.current[e.key === "Home" ? 0 : CHOICES.length - 1]?.focus();
-    }
+  // Tab past the list closes it, unless the slider under it comes next.
+  const closeFromMenu = (refocus: boolean) => {
+    if (refocus || !wrapRef.current?.querySelector(".queue-engines-slider")) close(refocus);
   };
 
   const description: Record<EnginesChoice, string> = {
@@ -146,47 +107,27 @@ export function EnginesButton({ saver, pool }: { saver: SettingsSaver; pool: Eng
     <span className="queue-engines" ref={wrapRef}>
       <Button
         size="sm"
-        ref={buttonRef}
+        ref={menu.triggerRef}
         className="dl-ghost queue-engines-button"
         aria-label={label}
         title={label}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        {...menu.triggerProps}
       >
         <Icon />
         {shown}
       </Button>
       {open && (
-        <div className="reader-audio-mode-menu queue-engines-pop" onKeyDown={onKeyDown}>
-          <div role="menu" aria-label="Engines per book" className="queue-engines-menu">
-            {CHOICES.map((c, i) => {
+        <Popover className="queue-engines-pop" label="Engines per book" onClose={close}>
+          <Menu inline className="queue-engines-menu" label="Engines per book" onClose={closeFromMenu}>
+            {CHOICES.map((c) => {
               const ItemIcon = ICONS[c];
-              const current = c === choice;
               return (
-                <button
-                  key={c}
-                  ref={(el) => {
-                    itemRefs.current[i] = el;
-                  }}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={current}
-                  className="reader-audio-mode-item"
-                  onClick={() => pick(c)}
-                >
-                  <ItemIcon className="reader-audio-mode-item-icon" />
-                  <span className="reader-audio-mode-item-text">
-                    <span className="reader-audio-mode-item-name">{LABEL[c]}</span>
-                    <span className="reader-audio-mode-item-desc">{description[c]}</span>
-                  </span>
-                  <span className="reader-audio-mode-item-check" aria-hidden="true">
-                    {current && <IconCheck />}
-                  </span>
-                </button>
+                <MenuItem key={c} icon={<ItemIcon />} description={description[c]} checked={c === choice} onSelect={() => pick(c)}>
+                  {LABEL[c]}
+                </MenuItem>
               );
             })}
-          </div>
+          </Menu>
           {choice === "custom" && (
             <div className="queue-engines-slider">
               <div className="queue-engines-slider-row">
@@ -223,7 +164,7 @@ export function EnginesButton({ saver, pool }: { saver: SettingsSaver; pool: Eng
               {error}
             </p>
           )}
-        </div>
+        </Popover>
       )}
     </span>
   );

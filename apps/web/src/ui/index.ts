@@ -2,5 +2,9 @@
 // here instead of copying markup and CSS: see README.md.
 export { Button, type ButtonVariant } from "./atoms/Button";
 export { CloseButton, IconButton } from "./atoms/IconButton";
+export { MenuItem } from "./atoms/MenuItem";
 export { cx } from "./cx";
+export { useDropdown } from "./hooks/useDropdown";
+export { useOutsidePress } from "./hooks/useOutsidePress";
+export { Menu, MenuLabel, MenuSeparator, Popover } from "./molecules/Menu";
 export { Modal, ModalHeader } from "./molecules/Modal";

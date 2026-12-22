@@ -3,13 +3,14 @@
  * chapter; click to jump, edit or delete from the row, export all as
  * Markdown. */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import { usePlayer } from "../player/PlayerContext";
 import { jumpToBookmark } from "../player/bookmarkActions";
 import { useBookmarksStore } from "../store/bookmarks";
 import { useReaderStore } from "../store/reader";
 import { bookmarksToMarkdown, notesFileName, sentenceOrder, sortByPosition } from "../lib/bookmarks";
 import { BookmarkListGlyph } from "./BookmarkIcons";
+import { Popover, useDropdown } from "../ui";
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -32,50 +33,29 @@ export function BookmarksMenu() {
   const items = useBookmarksStore((s) => s.items);
   const text = useReaderStore((s) => s.text);
   const title = useReaderStore((s) => s.currentDoc?.title ?? "Book");
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menu = useDropdown<HTMLDivElement>();
+  const { open, setOpen } = menu;
 
   const order = useMemo(() => (text ? sentenceOrder(text) : new Map<string, number>()), [text]);
   const sorted = useMemo(() => sortByPosition(items, order), [items, order]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
-
   return (
-    <div className="chapters-menu bookmarks-menu" ref={rootRef}>
+    <div className="chapters-menu bookmarks-menu" ref={menu.wrapRef}>
       <button
-        ref={triggerRef}
+        ref={menu.triggerRef}
         type="button"
         className="reader-icon-button reader-bookmarks-button"
         aria-label={`Bookmarks (${items.length})`}
         title="Bookmarks and notes"
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={menu.toggle}
       >
         <BookmarkListGlyph />
         {items.length > 0 && <span className="bookmarks-count">{items.length}</span>}
       </button>
       {open && (
-        <div className="chapters-menu-popover bookmarks-panel" role="dialog" aria-label="Bookmarks">
+        <Popover className="chapters-menu-popover bookmarks-panel" label="Bookmarks" onClose={menu.close}>
           <div className="bookmarks-panel-head">
             <strong>Bookmarks</strong>
             <button
@@ -137,7 +117,7 @@ export function BookmarksMenu() {
               </li>
             ))}
           </ul>
-        </div>
+        </Popover>
       )}
     </div>
   );

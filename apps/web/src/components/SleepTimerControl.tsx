@@ -1,3 +1,4 @@
+import { Menu, MenuItem, MenuLabel, useOutsidePress } from "../ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePlayer } from "../player/PlayerContext";
 import { useAudioStore } from "../store/audio";
@@ -205,22 +206,7 @@ export function SleepTimerControl() {
   // Never leave the volume faded if the bar goes away.
   useEffect(() => restoreVolume, [restoreVolume]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node))
-        setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  useOutsidePress(rootRef, open, () => setOpen(false));
 
   const full =
     timer.mode === "duration" ? timer.durationMs : chapterFullRef.current;
@@ -269,48 +255,36 @@ export function SleepTimerControl() {
         <TimerGlyph />
       </button>
       {open && (
-        <div
+        <Menu
           className="player-bar-popover player-bar-sleep-popover"
-          role="dialog"
-          aria-label="Stop playing after"
+          label="Stop playing after"
+          onClose={(refocus) => {
+            setOpen(false);
+            if (refocus) rootRef.current?.querySelector<HTMLButtonElement>(".player-bar-sleep")?.focus();
+          }}
         >
-          <div className="player-bar-sleep-heading">Stop playing after</div>
-          <button
-            type="button"
-            className="player-bar-menu-item"
-            aria-pressed={timer.mode === "endOfChapter"}
-            onClick={() => start("chapter")}
-          >
+          <MenuLabel className="player-bar-sleep-heading">Stop playing after</MenuLabel>
+          <MenuItem checked={timer.mode === "endOfChapter"} onSelect={() => start("chapter")}>
             End of chapter
-          </button>
+          </MenuItem>
           {STOP_TIMER_MINUTES.map((m) => (
-            <button
+            <MenuItem
               key={m}
-              type="button"
-              className="player-bar-menu-item"
-              aria-pressed={
-                timer.mode === "duration" && timer.durationMs === m * 60_000
-              }
-              onClick={() => start(m)}
+              checked={timer.mode === "duration" && timer.durationMs === m * 60_000}
+              onSelect={() => start(m)}
             >
               {formatPreset(m)}
-            </button>
+            </MenuItem>
           ))}
           {active && (
-            <button
-              type="button"
-              className="player-bar-menu-item"
-              onClick={() => start("off")}
+            <MenuItem
+              onSelect={() => start("off")}
+              trailing={remaining != null && `${formatSleepRemaining(remaining)} left`}
             >
               Cancel timer
-              {remaining != null && (
-                <span className="player-bar-menu-hint">
-                  {formatSleepRemaining(remaining)} left
-                </span>
-              )}
-            </button>
+            </MenuItem>
           )}
-        </div>
+        </Menu>
       )}
     </div>
   );

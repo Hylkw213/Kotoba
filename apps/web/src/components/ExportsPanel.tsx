@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Menu, MenuItem, useDropdown } from "../ui";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
@@ -180,12 +181,12 @@ function usePairedPhones(): PhoneDeviceStatus[] {
 /** "Send to phone" button (a small menu when several phones are paired) with
  * an inline result message. */
 function SendToPhone({ exportId, phones }: { exportId: string; phones: PhoneDeviceStatus[] }) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const menu = useDropdown();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   async function send(phone: PhoneDeviceStatus): Promise<void> {
-    setMenuOpen(false);
+    menu.close();
     setBusy(true);
     setMessage(null);
     try {
@@ -203,28 +204,28 @@ function SendToPhone({ exportId, phones }: { exportId: string; phones: PhoneDevi
   }
 
   return (
-    <span className="exports-item-phone">
+    <span className="exports-item-phone" ref={menu.wrapRef}>
       <button
+        ref={menu.triggerRef}
         type="button"
         className="exports-icon-btn"
         title="Send to phone"
         disabled={busy}
         aria-haspopup={phones.length > 1 ? "menu" : undefined}
-        onClick={() => (phones.length === 1 ? void send(phones[0]) : setMenuOpen((o) => !o))}
+        aria-expanded={phones.length > 1 ? menu.open : undefined}
+        onClick={() => (phones.length === 1 ? void send(phones[0]) : menu.toggle())}
       >
         <IconPhone />
         <span className="exports-sr">Send to phone</span>
       </button>
-      {menuOpen && (
-        <ul className="exports-item-phone-menu" role="menu">
+      {menu.open && (
+        <Menu className="exports-item-phone-menu" label="Send to phone" onClose={menu.close}>
           {phones.map((p) => (
-            <li key={p.id} role="none">
-              <button type="button" role="menuitem" onClick={() => void send(p)}>
-                {p.name}
-              </button>
-            </li>
+            <MenuItem key={p.id} onSelect={() => void send(p)}>
+              {p.name}
+            </MenuItem>
           ))}
-        </ul>
+        </Menu>
       )}
       {message && (
         <span className="exports-item-phone-msg" role="status">

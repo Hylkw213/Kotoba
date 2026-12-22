@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { TransferResult } from "../connect/transfer";
 import { DevicesGlyph, Stroke } from "./playerIcons";
+import { Menu, MenuItem, MenuLabel, MenuSeparator, useDropdown } from "../ui";
 import "./nowPlaying.css";
 
 export type DeviceId = "desktop" | "phone";
@@ -17,12 +18,6 @@ const LaptopGlyph = ({ size = 20 }: { size?: number }) => (
   <Stroke size={size}>
     <rect x="4.5" y="5" width="15" height="10.5" rx="1.6" />
     <path d="M2.5 19h19" />
-  </Stroke>
-);
-
-const CheckGlyph = ({ size = 16 }: { size?: number }) => (
-  <Stroke size={size}>
-    <path d="m5 12.5 4.5 4.5L19 7.5" />
   </Stroke>
 );
 
@@ -65,29 +60,10 @@ export function DevicesButton({
   /** Class of the trigger button (the host bar's own icon-button style). */
   buttonClass?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const menu = useDropdown<HTMLDivElement>();
+  const { open, setOpen } = menu;
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    function onPointerDown(e: PointerEvent): void {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    }
-    function onKeyDown(e: KeyboardEvent): void {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      triggerRef.current?.focus();
-    }
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
 
   async function pick(id: DeviceId): Promise<void> {
     if (id === current || busy) {
@@ -109,26 +85,21 @@ export function DevicesButton({
   }
 
   const row = (id: DeviceId, label: string, hint: string) => (
-    <button
-      type="button"
-      role="menuitemradio"
-      aria-checked={current === id}
-      className={`devices-item${current === id ? " active" : ""}`}
-      onClick={() => void pick(id)}
+    <MenuItem
+      checked={current === id}
+      current={current === id}
+      icon={id === "desktop" ? <LaptopGlyph /> : <PhoneGlyph size={20} />}
+      description={current === id ? (playing ? "Playing" : "Paused") : hint}
+      onSelect={() => void pick(id)}
     >
-      <span className="devices-item-icon">{id === "desktop" ? <LaptopGlyph /> : <PhoneGlyph size={20} />}</span>
-      <span className="devices-item-text">
-        <span className="devices-item-label">{label}</span>
-        <span className="devices-item-hint">{current === id ? (playing ? "Playing" : "Paused") : hint}</span>
-      </span>
-      <span className="devices-item-check">{current === id && <CheckGlyph />}</span>
-    </button>
+      {label}
+    </MenuItem>
   );
 
   return (
-    <div className={`devices-root ${className}`} ref={rootRef}>
+    <div className={`devices-root ${className}`} ref={menu.wrapRef}>
       <button
-        ref={triggerRef}
+        ref={menu.triggerRef}
         type="button"
         className={`${buttonClass}${open || current === "phone" ? " active" : ""}`}
         aria-label="Connect to a device"
@@ -137,33 +108,30 @@ export function DevicesButton({
         title="Connect to a device"
         onClick={() => {
           setMessage(null);
-          setOpen((o) => !o);
+          setOpen(!open);
         }}
       >
         <DevicesGlyph />
       </button>
       {open && (
-        <div className="devices-popover" role="menu" aria-label="Devices">
-          <div className="devices-heading">Connect to a device</div>
+        <Menu className="devices-popover" label="Devices" onClose={menu.close}>
+          <MenuLabel>Connect to a device</MenuLabel>
           {row("desktop", "This computer", "Play here")}
           {row("phone", phoneName, phoneConnected ? "Connected" : "Not connected")}
           {onStopPhone && (
             <>
-              <div className="devices-sep" role="separator" />
-              <button
-                type="button"
-                role="menuitem"
-                className="devices-item devices-stop"
+              <MenuSeparator />
+              <MenuItem
+                className="devices-stop"
                 title={`Stop playback on ${phoneName}`}
                 aria-label={`Stop on ${phoneName}`}
-                onClick={() => {
-                  setOpen(false);
-                  triggerRef.current?.focus();
+                onSelect={() => {
+                  menu.close(true);
                   void onStopPhone();
                 }}
               >
-                <span className="devices-item-text">Stop on {phoneName}</span>
-              </button>
+                Stop on {phoneName}
+              </MenuItem>
             </>
           )}
           {message && (
@@ -171,7 +139,7 @@ export function DevicesButton({
               {message}
             </div>
           )}
-        </div>
+        </Menu>
       )}
     </div>
   );

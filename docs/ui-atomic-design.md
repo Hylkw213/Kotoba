@@ -53,9 +53,11 @@ Kotoba's data is an organism.
    move it into `ui/` (as a part, or a variant of one), and make both
    features use it, in the same change.
 6. **Behaviour belongs to the part too**, not just looks: a dialog's
-   Escape, focus trap and focus return; a menu's arrow keys and click
-   outside. Don't wire `useEscapeToClose`/`useModalFocus` by hand for a
-   dialog: `<Modal>` does it.
+   Escape, focus trap and focus return; a menu's arrow keys, Escape and
+   click outside. Don't wire `useEscapeToClose`/`useModalFocus` by hand
+   for a dialog (`<Modal>` does it), and don't add a document
+   `mousedown`/`keydown` listener to close a popover (`<Popover>`,
+   `<Menu>`, `useDropdown`, `useOutsidePress` do it).
 7. **Atoms and molecules take no app data.** No store, no api client, no
    `Document` type inside `ui/`. Pass strings, numbers, callbacks and
    children.
@@ -105,8 +107,9 @@ wins, so it must only be layout.
   `ui/atomic-baseline.json`, or a new file has any.
 
 The baseline is a ratchet: numbers only ever go **down**. When you move a
-feature onto parts, lower its numbers (the test tells you when they can
-go down). Never raise them to make your change pass: use or add a part
+feature onto parts, lower its numbers with `npm run ui:baseline` (in
+`apps/web`; it only ever lowers, never raises or adds). The test tells you
+when they can go down. Never raise them to make your change pass: use or add a part
 instead. A new file needs no entry because it should have no raw controls.
 
 The phone has the same guard in `apps/mobile/test/atomic_guard_test.dart`

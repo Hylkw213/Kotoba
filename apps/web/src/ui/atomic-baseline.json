@@ -11,8 +11,7 @@
     "input": 2
   },
   "components/AudioModeButton.tsx": {
-    "button": 2,
-    "menu": 1
+    "button": 1
   },
   "components/BlendForm.tsx": {
     "button": 1,
@@ -20,8 +19,7 @@
   },
   "components/BookSearch.tsx": {
     "button": 3,
-    "input": 1,
-    "dialog": 1
+    "input": 1
   },
   "components/BookmarkButton.tsx": {
     "button": 1
@@ -33,8 +31,7 @@
     "button": 2
   },
   "components/BookmarksMenu.tsx": {
-    "button": 5,
-    "dialog": 1
+    "button": 5
   },
   "components/CloneForm.tsx": {
     "input": 2,
@@ -60,8 +57,7 @@
     "select": 1
   },
   "components/DevicesButton.tsx": {
-    "button": 3,
-    "menu": 1
+    "button": 1
   },
   "components/EditDetailsDialog.tsx": {
     "input": 4,
@@ -72,9 +68,7 @@
     "input": 1
   },
   "components/EnginesButton.tsx": {
-    "button": 1,
-    "input": 1,
-    "menu": 1
+    "input": 1
   },
   "components/ErrorBoundary.tsx": {
     "button": 1
@@ -84,23 +78,17 @@
     "input": 5
   },
   "components/ExportsPanel.tsx": {
-    "button": 9,
-    "svg": 1,
-    "menu": 1
+    "button": 8,
+    "svg": 1
   },
   "components/GenerationPanel.tsx": {
     "button": 10,
     "svg": 1
   },
-  "components/KeyboardShortcuts.tsx": {
-    "button": 1,
-    "dialog": 1
-  },
   "components/Library.tsx": {
-    "button": 14,
+    "button": 3,
     "input": 1,
-    "svg": 1,
-    "menu": 1
+    "svg": 1
   },
   "components/LibraryTab.tsx": {
     "button": 1,
@@ -134,11 +122,9 @@
     "select": 2
   },
   "components/PlayerBar.tsx": {
-    "button": 26,
+    "button": 21,
     "input": 1,
-    "select": 1,
-    "menu": 1,
-    "dialog": 1
+    "select": 1
   },
   "components/PrepareDialog.tsx": {
     "button": 2,
@@ -148,16 +134,13 @@
     "button": 1
   },
   "components/QueueTab.tsx": {
-    "button": 12,
-    "menu": 1
+    "button": 9
   },
   "components/Reader.tsx": {
-    "button": 10,
-    "menu": 1
+    "button": 9
   },
   "components/ReadingSettings.tsx": {
-    "button": 4,
-    "dialog": 1
+    "button": 4
   },
   "components/RecenterButton.tsx": {
     "button": 1
@@ -174,10 +157,6 @@
   "components/SelectionBar.tsx": {
     "button": 5
   },
-  "components/SentenceContextMenu.tsx": {
-    "button": 4,
-    "menu": 1
-  },
   "components/SettingsDialog.tsx": {
     "button": 1,
     "input": 1
@@ -186,14 +165,12 @@
     "button": 3
   },
   "components/SleepTimerControl.tsx": {
-    "button": 4,
-    "svg": 1,
-    "dialog": 1
+    "button": 1,
+    "svg": 1
   },
   "components/SpeedControl.tsx": {
     "button": 4,
-    "input": 1,
-    "dialog": 1
+    "input": 1
   },
   "components/StatsTab.tsx": {
     "button": 5,
