@@ -31,8 +31,9 @@ from app.db import Database
 from app.models import Settings, SettingsUpdate, VoiceRef
 from app.services import audio_store, doc_language, generation, library_io, library_scan
 from app.services.events import GLOBAL_TOPIC
+from app.json_body import StrictJSONRoute
 
-router = APIRouter(prefix="/api/settings", tags=["settings"])
+router = APIRouter(route_class=StrictJSONRoute, prefix="/api/settings", tags=["settings"])
 
 
 def _row_to_settings(row: aiosqlite.Row) -> Settings:

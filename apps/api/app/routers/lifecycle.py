@@ -20,8 +20,9 @@ import signal
 from fastapi import APIRouter, HTTPException, Response
 
 from app.config import get_api_token
+from app.json_body import StrictJSONRoute
 
-router = APIRouter(tags=["lifecycle"])
+router = APIRouter(route_class=StrictJSONRoute, tags=["lifecycle"])
 _log = logging.getLogger(__name__)
 
 # Let the 202 reach the caller before the server starts closing connections.

@@ -29,7 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
 from app.config import get_api_token, get_data_dir, get_db_path, get_docs_dir, load_engine_configs
-from app import openapi_errors
+from app import json_body, openapi_errors
 from app.db import open_db
 from app.routers import audio, bookmarks, collections, documents, engines, events, exports, library, phone, settings, stats, storage
 from app.routers import backup as backup_router
@@ -409,11 +409,15 @@ openapi_errors.install(app)
 
 def _json_safe(value: Any) -> Any:
     """`value` with every NaN/Infinity turned into its string spelling, which
-    strict JSON (what `JSONResponse` writes) can't carry as a number."""
+    strict JSON (what `JSONResponse` writes) can't carry as a number, and
+    every lone surrogate in a string turned into U+FFFD, which UTF-8 can't
+    carry (#262; `app/json_body.py` already turns such bodies away)."""
     if isinstance(value, float) and not math.isfinite(value):
         return str(value)
+    if isinstance(value, str):
+        return json_body.without_surrogates(value)
     if isinstance(value, dict):
-        return {k: _json_safe(v) for k, v in value.items()}
+        return {_json_safe(k): _json_safe(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_json_safe(v) for v in value]
     return value

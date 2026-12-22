@@ -27,8 +27,9 @@ from app.services.documents import fetch_doc_row
 from app.services import bookmarks as svc
 from app.routers.phone import REMOTE_TOPIC
 from app.services.events import GLOBAL_TOPIC
+from app.json_body import StrictJSONRoute
 
-router = APIRouter(tags=["bookmarks"])
+router = APIRouter(route_class=StrictJSONRoute, tags=["bookmarks"])
 
 
 def _row(row: aiosqlite.Row) -> Bookmark:
