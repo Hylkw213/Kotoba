@@ -25,8 +25,8 @@ dependencies:
 
   flutter_secure_storage: ^11.2.0
   shared_preferences: ^2.5.6
-  mobile_scanner: ^7.5.0
-  file_picker: ^13.3.3
+  mobile_scanner: ^7.5.1
+  file_picker: ^13.6.3
   sensors_plus: ^7.0.0
   flutter_foreground_task: ^11.0.3
   path_provider: ^2.1.6
@@ -38,7 +38,7 @@ dependencies:
   just_audio_media_kit: ^2.1.0
   media_kit_libs_linux: ^1.2.1
   html: ^0.15.8
-  xml: ^7.0.1
+  xml: ^7.2.0
 
 dev_dependencies:
   flutter_test:
