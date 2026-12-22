@@ -85,8 +85,12 @@ void main() {
       await t.tap(title.last);
     } else {
       expect(await deps.uploads.enqueue(file.path, name: 'in.epub'), isNull);
+      final waiting = find.text('Waits for your computer');
+      await until('the book', () => waiting.evaluate().isNotEmpty);
+      await t.pump(const Duration(seconds: 1));
+      await t.tap(waiting);
       final read = find.text('Read on this phone');
-      await until('the button', () => read.evaluate().isNotEmpty);
+      await until('the menu', () => read.evaluate().isNotEmpty);
       await t.pump(const Duration(seconds: 1));
       say('WAITING');
       await Future<void>.delayed(const Duration(seconds: 2));
@@ -132,7 +136,7 @@ void main() {
       await Future<void>.delayed(const Duration(seconds: 2));
       expect(find.byKey(const Key('pair-computer')), findsOneWidget);
     } else {
-      expect(find.text('Read on this phone'), findsOneWidget);
+      expect(find.text('Waits for your computer'), findsOneWidget);
     }
   }, timeout: const Timeout(Duration(minutes: 5)));
 }
