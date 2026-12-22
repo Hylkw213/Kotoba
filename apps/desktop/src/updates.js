@@ -5,8 +5,9 @@
 // One anonymous GET to GitHub's API for this repo's latest release: no
 // cookies, and a User-Agent that says "Kotoba" and nothing else (not the
 // version, the system or anything about the user). GitHub does see the
-// computer's IP address, like any site. Nothing is downloaded or installed:
-// the user gets the release notes and a link.
+// computer's IP address, like any site. The check itself downloads nothing:
+// the user gets the release notes and, on an AppImage or Windows install, an
+// Install button (src/updateinstall.js, ADR 0047); otherwise a link.
 //
 // No electron import; fetch, settings, clock and timers are injected.
 "use strict";
@@ -95,6 +96,8 @@ function createUpdates({
   writeSettings,
   currentVersion,
   packageManager = null,
+  // src/updateinstall.js's installer, when this install can update itself.
+  installer = /** @type {{ state: () => any } | null} */ (null),
   onFound = /** @type {(release: any) => void} */ (() => {}),
   log = /** @type {(message: string) => void} */ (() => {}),
   now = Date.now,
@@ -121,6 +124,7 @@ function createUpdates({
       // Gone by itself once that version is installed.
       available: latest && isNewer(latest.version, currentVersion) ? latest : null,
       packageManager,
+      install: installer ? installer.state() : null,
     };
   }
 

@@ -770,6 +770,10 @@ body:has(.voice-panel) :is(.main, .library-view) { margin-right: var(--voice-pan
   padding: 12px 0;
 }
 .settings-update a { font-size: 13.5px; font-weight: 500; color: var(--text); text-underline-offset: 3px; }
+.settings-update-install { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; align-self: stretch; }
+.settings-update-install .settings-desc { margin: 0; }
+.settings-update-install .voice-model-progress { margin-top: 0; align-self: stretch; }
+.settings-update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .settings-update-notes {
   align-self: stretch;
   max-height: 14rem;

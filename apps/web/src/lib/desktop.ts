@@ -103,6 +103,27 @@ export interface UpdatesState {
   available: AvailableUpdate | null;
   /** Set when a package manager installed this copy and should update it. */
   packageManager: "aur" | null;
+  /** Installing from inside the app (ADR 0047). Absent from an older desktop. */
+  install?: InstallState | null;
+}
+
+/** How this copy was installed; only "appimage" and "nsis" install updates themselves. */
+export type InstallKind = "appimage" | "nsis" | "aur" | "deb" | "pacman" | "tar.gz";
+
+/** Where an in-app install is (`apps/desktop/src/updateinstall.js`). */
+export interface InstallState {
+  phase: "idle" | "downloading" | "ready" | "error";
+  /** The version being (or that was) downloaded. */
+  version: string | null;
+  /** Bytes so far, of `total`. */
+  received: number;
+  total: number;
+  error: string | null;
+  /** "unwritable": the AppImage's folder can't be written to, so show the link. */
+  code: string | null;
+  kind: InstallKind | null;
+  /** This install can update itself. */
+  self: boolean;
 }
 
 export interface UpdatesBridge {
@@ -113,6 +134,13 @@ export interface UpdatesBridge {
   setWeekly(on: boolean): Promise<UpdatesState>;
   /** A weekly check found a new version. Returns an unsubscribe function. */
   onFound(cb: (update: AvailableUpdate) => void): () => void;
+  /** Download and check `version` (only on a click). Optional: an older desktop has none. */
+  install?(version: string): Promise<InstallState | { error: string }>;
+  cancelInstall?(): Promise<InstallState>;
+  /** Start the downloaded version (Windows: run its installer). */
+  restart?(): Promise<boolean>;
+  /** The install state as it changes. Returns an unsubscribe function. */
+  onInstall?(cb: (state: InstallState) => void): () => void;
 }
 
 /** Where the speech engine runs: "auto" picks NVIDIA, then AMD, then CPU. */

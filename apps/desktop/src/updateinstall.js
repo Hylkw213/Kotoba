@@ -1,0 +1,312 @@
+// Installing a new version from GitHub, inside the app (ADR 0047, which
+// amends ADR 0039). Only ever started by the user's click in Settings >
+// Updates: nothing here runs by itself, and the weekly check still only says
+// that there is a new version.
+//
+// The release's `release.json` (written by the release job, #318) lists its
+// files with their size and SHA-256. The file for this kind of install is
+// downloaded by the main process (same anonymous request as the check: no
+// cookies, User-Agent "Kotoba"), checked against that list, and only then
+// put in place:
+//
+// - AppImage: downloaded next to the running AppImage (same filesystem),
+//   made executable and renamed over it in one step. The running copy keeps
+//   working (it is mounted from the old file); the next start is the new one.
+//   A folder Kotoba can't write to means the release link instead.
+// - Windows (NSIS, per user): the installer is downloaded to the temp folder
+//   and run silently (/S) into the folder Kotoba is installed in, once Kotoba
+//   has stopped its processes; "Restart" adds --force-run, which starts the
+//   new version when the installer is done.
+// - deb, pacman, tar.gz, AUR: no self-update; the package manager (or the
+//   user) owns the files.
+//
+// No electron import: fetch, fs, spawn and the paths are injected.
+"use strict";
+
+const crypto = require("node:crypto");
+const nodeFs = require("node:fs");
+const path = require("node:path");
+
+const REPO = "Hylkw213/Kotoba";
+const HEADERS = { "User-Agent": "Kotoba", "Accept-Language": "en" };
+const MANIFEST_TIMEOUT_MS = 15 * 1000;
+// A download that receives nothing for this long has stalled.
+const STALL_MS = 60 * 1000;
+// At most this often a progress message goes to the window.
+const PROGRESS_MS = 250;
+
+// The kinds a release.json lists (#318), and the ones that install themselves.
+const KINDS = ["appimage", "nsis", "deb", "pacman", "tar.gz"];
+const SELF_INSTALL = ["appimage", "nsis"];
+
+const OFFLINE = "Couldn't reach GitHub. Check your internet connection and try again.";
+const BUSY = "GitHub isn't answering properly right now. Try again later.";
+const NO_MANIFEST = "This release has no list of its files, so Kotoba can't install it. Download it from GitHub instead.";
+const NO_FILE = "This release has no package for this kind of install. Download it from GitHub instead.";
+const MISMATCH = "The download didn't match what the release lists, so it was deleted. Try again.";
+const STALLED = "The download stopped. Check your internet connection and try again.";
+
+function failure(message, code) {
+  const err = /** @type {Error & { code?: string }} */ (new Error(message));
+  err.code = code;
+  return err;
+}
+
+// How this copy was installed: "appimage", "nsis", "aur", "deb", "pacman",
+// "tar.gz", or null when it isn't a packaged app (dev mode). Only AppImage
+// and NSIS installs update themselves; the others keep the release link.
+function installKind({
+  platform = process.platform,
+  env = process.env,
+  isPackaged = true,
+  resourcesPath = "",
+  execPath = process.execPath,
+  fs = nodeFs,
+} = {}) {
+  if (!isPackaged) return null;
+  if (platform === "win32") {
+    // electron-builder's NSIS installer puts its uninstaller next to the exe;
+    // without it this is an unpacked folder, not an installed copy.
+    return fs.existsSync(path.join(path.dirname(execPath), "Uninstall Kotoba.exe")) ? "nsis" : "tar.gz";
+  }
+  if (platform !== "linux") return null;
+  if (env.APPIMAGE) return "appimage";
+  try {
+    // packaging/aur/PKGBUILD writes this marker.
+    if (fs.readFileSync(path.join(resourcesPath, "package-type"), "utf8").trim() === "aur") return "aur";
+  } catch {
+    // no marker
+  }
+  // package.json's name is the deb and pacman package name.
+  if (fs.existsSync("/var/lib/dpkg/info/kotoba-audiobooks.list")) return "deb";
+  try {
+    if (fs.readdirSync("/var/lib/pacman/local").some((d) => d.startsWith("kotoba-audiobooks-"))) return "pacman";
+  } catch {
+    // not pacman
+  }
+  return "tar.gz";
+}
+
+const canSelfInstall = (kind) => SELF_INSTALL.includes(kind);
+
+// A release.json for `version`, or null when it isn't a usable one. Only
+// plain file names: they become part of a URL and a path.
+function parseManifest(json, version) {
+  if (!json || typeof json !== "object" || json.version !== version || !Array.isArray(json.files)) return null;
+  const files = [];
+  for (const f of json.files) {
+    if (!f || typeof f !== "object") return null;
+    if (typeof f.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(f.name)) return null;
+    if (!KINDS.includes(f.kind)) continue; // a kind this version doesn't know
+    if (!Number.isSafeInteger(f.size) || f.size <= 0) return null;
+    if (typeof f.sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(f.sha256)) return null;
+    files.push({ name: f.name, kind: f.kind, size: f.size, sha256: f.sha256.toLowerCase() });
+  }
+  return { version, schema: Number.isSafeInteger(json.schema) ? json.schema : null, files };
+}
+
+const downloadBase = (version) => `https://github.com/${REPO}/releases/download/v${version}`;
+
+/**
+ * @param {object} deps
+ * @param {(url: string, opts: any) => Promise<any>} deps.fetch
+ * @param {string | null} deps.kind  installKind()
+ * @param {string} [deps.appImagePath]  $APPIMAGE
+ * @param {string} deps.tempDir  for the Windows installer
+ * @param {string} [deps.execPath]  the Windows install folder is its folder
+ * @param {(cmd: string, args: string[], opts: any) => any} [deps.spawn]
+ * @param {(state: any) => void} [deps.onChange]
+ * @param {(message: string) => void} [deps.log]
+ * @param {any} [deps.fs]  node:fs/promises
+ * @param {() => number} [deps.now]
+ * @param {(fn: () => void, ms: number) => any} [deps.setTimer]
+ * @param {(timer: any) => void} [deps.clearTimer]
+ */
+function createInstaller({
+  fetch,
+  kind,
+  appImagePath = "",
+  tempDir,
+  execPath = process.execPath,
+  spawn = require("node:child_process").spawn,
+  fs = nodeFs.promises,
+  onChange = () => {},
+  log = () => {},
+  now = Date.now,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+}) {
+  /** @type {{ phase: string, version: string | null, received: number, total: number, error: string | null, code: string | null }} */
+  let st = { phase: "idle", version: null, received: 0, total: 0, error: null, code: null };
+  let ready = null; // { version, file } once a verified download is in place
+  let launched = false;
+  let abort = null;
+  let lastProgress = 0;
+
+  const state = () => ({ ...st, kind, self: canSelfInstall(kind) });
+  function set(patch) {
+    st = { ...st, ...patch };
+    onChange(state());
+  }
+
+  async function getManifest(version) {
+    let res;
+    try {
+      res = await fetch(`${downloadBase(version)}/release.json`, {
+        headers: { ...HEADERS, Accept: "application/json" },
+        credentials: "omit",
+        cache: "no-store",
+        signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS),
+      });
+    } catch (err) {
+      log(`release.json failed: ${err && err.message}`);
+      throw failure(OFFLINE, "offline");
+    }
+    if (res.status === 404) throw failure(NO_MANIFEST, "no-manifest");
+    const json = res.ok ? await res.json().catch(() => null) : null;
+    if (!json) {
+      log(`release.json: unusable answer (HTTP ${res.status})`);
+      throw failure(BUSY, "busy");
+    }
+    const manifest = parseManifest(json, version);
+    if (!manifest) throw failure(NO_MANIFEST, "no-manifest");
+    return manifest;
+  }
+
+  // Streams `url` into `dest` (which must not exist), hashing as it goes.
+  async function download(url, dest, file, signal, onChunk) {
+    const res = await fetch(url, {
+      headers: { ...HEADERS, Accept: "application/octet-stream" },
+      credentials: "omit",
+      cache: "no-store",
+      signal,
+    }).catch((err) => {
+      if (signal.aborted) throw signal.reason;
+      log(`download failed: ${err && err.message}`);
+      throw failure(OFFLINE, "offline");
+    });
+    if (!res.ok || !res.body) {
+      log(`download: HTTP ${res.status}`);
+      throw failure(BUSY, "busy");
+    }
+    const hash = crypto.createHash("sha256");
+    const fh = await fs.open(dest, "wx", 0o600);
+    let received = 0;
+    try {
+      for await (const chunk of res.body) {
+        if (signal.aborted) throw signal.reason;
+        received += chunk.length;
+        if (received > file.size) throw failure(MISMATCH, "mismatch");
+        hash.update(chunk);
+        await fh.write(chunk);
+        st.received = received;
+        if (now() - lastProgress >= PROGRESS_MS) {
+          lastProgress = now();
+          set({});
+        }
+        onChunk();
+      }
+    } finally {
+      await fh.close();
+    }
+    if (signal.aborted) throw signal.reason;
+    if (received !== file.size || hash.digest("hex") !== file.sha256) throw failure(MISMATCH, "mismatch");
+  }
+
+  // Where the download goes: next to the AppImage (so the rename is one
+  // step on one filesystem), or the temp folder for the Windows installer.
+  async function target(file) {
+    if (kind === "appimage") {
+      const dir = path.dirname(appImagePath);
+      try {
+        await fs.access(dir, nodeFs.constants.W_OK);
+      } catch {
+        throw failure(`Kotoba can't write to ${dir}, so it can't replace itself there. Download the new version instead.`, "unwritable");
+      }
+      return path.join(dir, `.${path.basename(appImagePath)}.update`);
+    }
+    const dir = path.join(tempDir, "kotoba-update");
+    await fs.mkdir(dir, { recursive: true });
+    return path.join(dir, file.name);
+  }
+
+  // Download, check and (AppImage) put in place `version`. Resolves to the
+  // state; a failure is in it (`error`, and `code`: "unwritable" means
+  // "show the link").
+  async function install(version) {
+    if (!canSelfInstall(kind)) throw new Error("this install can't update itself");
+    if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error("bad version");
+    if (st.phase === "downloading") return state();
+    if (ready && ready.version === version) return state();
+    const ac = new AbortController();
+    abort = ac;
+    set({ phase: "downloading", version, received: 0, total: 0, error: null, code: null });
+    let dest = null;
+    let stall = null;
+    const restartStall = () => {
+      if (stall) clearTimer(stall);
+      stall = setTimer(() => ac.abort(failure(STALLED, "stalled")), STALL_MS);
+    };
+    try {
+      const manifest = await getManifest(version);
+      const file = manifest.files.find((f) => f.kind === kind);
+      if (!file) throw failure(NO_FILE, "no-file");
+      dest = await target(file);
+      await fs.rm(dest, { force: true }); // a leftover from an earlier try
+      set({ total: file.size });
+      restartStall();
+      await download(`${downloadBase(version)}/${file.name}`, dest, file, ac.signal, restartStall);
+      if (kind === "appimage") {
+        await fs.chmod(dest, 0o755);
+        await fs.rename(dest, appImagePath);
+        dest = null;
+        log(`installed ${version} over ${appImagePath}`);
+      } else {
+        log(`downloaded and checked the ${version} installer`);
+      }
+      ready = { version, file: dest };
+      launched = false;
+      set({ phase: "ready", received: file.size });
+    } catch (err) {
+      if (dest) await fs.rm(dest, { force: true }).catch(() => {});
+      const e = /** @type {any} */ (err);
+      const cancelled = ac.signal.aborted && !(e && e.code === "stalled");
+      log(`install ${version}: ${cancelled ? "cancelled" : e && e.message}`);
+      set(cancelled ? { phase: "idle", version: null, error: null, code: null } : { phase: "error", error: e.code ? e.message : BUSY, code: e.code || "busy" });
+    } finally {
+      if (stall) clearTimer(stall);
+      if (abort === ac) abort = null;
+    }
+    return state();
+  }
+
+  function cancel() {
+    if (abort) abort.abort(new Error("cancelled"));
+    return state();
+  }
+
+  // Windows: run the checked installer, silently, per user, into the folder
+  // Kotoba is installed in. `restart`: the installer starts the new version
+  // when it is done. Called once Kotoba's processes have stopped. /D= must
+  // come last and unquoted, so the arguments are passed as they are.
+  function runInstaller({ restart }) {
+    if (kind !== "nsis" || !ready || !ready.file || launched) return false;
+    launched = true;
+    const args = ["/S", "--updated", ...(restart ? ["--force-run"] : []), `/D=${path.dirname(execPath)}`];
+    log(`running the ${ready.version} installer${restart ? " (restart)" : ""}`);
+    const child = spawn(ready.file, args, { detached: true, stdio: "ignore", windowsVerbatimArguments: true });
+    if (child && typeof child.unref === "function") child.unref();
+    return true;
+  }
+
+  return {
+    state,
+    install,
+    cancel,
+    runInstaller,
+    /** A checked version waits: installed (AppImage) or to be run (NSIS). */
+    pending: () => (ready && !launched ? ready.version : null),
+  };
+}
+
+module.exports = { createInstaller, installKind, canSelfInstall, parseManifest, downloadBase, KINDS, SELF_INSTALL };

@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AvailableUpdate, UpdatesBridge, UpdatesState } from "../lib/desktop";
+import type { AvailableUpdate, InstallState, UpdatesBridge, UpdatesState } from "../lib/desktop";
 import { UpdatesSetting } from "./UpdatesSetting";
 import { UpdateToast } from "./UpdateToast";
 
@@ -12,6 +12,12 @@ const NEW: AvailableUpdate = { version: "0.3.0", url: "https://github.com/Hylkw2
 let container: HTMLDivElement;
 let root: Root;
 let found: ((u: AvailableUpdate) => void) | null;
+let installing: ((s: InstallState) => void) | null;
+
+const IDLE: InstallState = { phase: "idle", version: null, received: 0, total: 0, error: null, code: null, kind: "appimage", self: true };
+const SELF: UpdatesState = { ...BASE, available: NEW, install: IDLE };
+const buttonNamed = (name: string) =>
+  [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === name);
 
 function bridge(over: Partial<UpdatesBridge> = {}): UpdatesBridge {
   return {
@@ -22,6 +28,13 @@ function bridge(over: Partial<UpdatesBridge> = {}): UpdatesBridge {
       found = cb;
       return () => (found = null);
     },
+    onInstall: (cb) => {
+      installing = cb;
+      return () => (installing = null);
+    },
+    install: vi.fn(async (version: string) => ({ ...IDLE, phase: "downloading" as const, version })),
+    cancelInstall: vi.fn(async () => IDLE),
+    restart: vi.fn(async () => true),
     ...over,
   };
 }
@@ -71,6 +84,58 @@ describe("UpdatesSetting", () => {
     expect(container.textContent).not.toContain("Download Kotoba");
   });
 
+  it("an AppImage or Windows install installs on a click: progress, then restart or later", async () => {
+    const b = bridge({ get: async () => SELF });
+    await show(<UpdatesSetting bridge={b} />);
+    expect(b.install).not.toHaveBeenCalled();
+    await act(async () => buttonNamed("Install Kotoba 0.3.0")!.click());
+    expect(b.install).toHaveBeenCalledWith("0.3.0");
+
+    await act(async () => installing!({ ...IDLE, phase: "downloading", version: "0.3.0", received: 45, total: 100 }));
+    expect(container.querySelector('[role="progressbar"]')!.getAttribute("aria-valuenow")).toBe("45");
+    await act(async () => buttonNamed("Cancel")!.click());
+    expect(b.cancelInstall).toHaveBeenCalledOnce();
+
+    await act(async () => installing!({ ...IDLE, phase: "ready", version: "0.3.0", received: 100, total: 100 }));
+    await act(async () => buttonNamed("Restart to update")!.click());
+    expect(b.restart).toHaveBeenCalledOnce();
+    await act(async () => buttonNamed("Later")!.click());
+    expect(container.textContent).toContain("starts the next time you open Kotoba");
+    expect(buttonNamed("Restart to update")).toBeUndefined();
+  });
+
+  it("shows a failed download and offers to try again", async () => {
+    const b = bridge({
+      get: async () => ({ ...SELF, install: { ...IDLE, phase: "error", version: "0.3.0", error: "The download didn't match.", code: "mismatch" } }),
+    });
+    await show(<UpdatesSetting bridge={b} />);
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe("The download didn't match.");
+    await act(async () => buttonNamed("Try again")!.click());
+    expect(b.install).toHaveBeenCalledWith("0.3.0");
+  });
+
+  it("an AppImage in a folder Kotoba can't write to gets the download link", async () => {
+    const error = "Kotoba can't write to /opt, so it can't replace itself there. Download the new version instead.";
+    const b = bridge({ get: async () => ({ ...SELF, install: { ...IDLE, phase: "error", version: "0.3.0", error, code: "unwritable" } }) });
+    await show(<UpdatesSetting bridge={b} />);
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe(error);
+    expect(buttonNamed("Install Kotoba 0.3.0")).toBeUndefined();
+    expect(container.querySelector("a")!.textContent).toBe("Download Kotoba 0.3.0 from GitHub");
+  });
+
+  it("a deb, pacman or tar.gz install keeps the link", async () => {
+    for (const kind of ["deb", "tar.gz"] as const) {
+      await show(<UpdatesSetting key={kind} bridge={bridge({ get: async () => ({ ...SELF, install: { ...IDLE, kind, self: false } }) })} />);
+      expect(buttonNamed("Install Kotoba 0.3.0")).toBeUndefined();
+      expect(container.querySelector("a")!.textContent).toBe("Download Kotoba 0.3.0 from GitHub");
+    }
+  });
+
+  it("says that Windows may warn about the unsigned installer", async () => {
+    await show(<UpdatesSetting bridge={bridge({ get: async () => ({ ...SELF, install: { ...IDLE, kind: "nsis" } }) })} />);
+    expect(container.textContent).toContain("isn't signed yet");
+  });
+
   it("turns the weekly check on", async () => {
     const b = bridge();
     await show(<UpdatesSetting bridge={b} />);
@@ -91,5 +156,17 @@ describe("UpdateToast", () => {
     await act(async () => button().click());
     expect(onView).toHaveBeenCalledOnce();
     expect(container.querySelector(".toast")).toBeNull();
+  });
+
+  it("says when a chosen version is ready, and restarts into it", async () => {
+    const b = bridge();
+    window.kotobaDesktop = { pickFolder: async () => null, updates: b };
+    await show(<UpdateToast onView={vi.fn()} />);
+    await act(async () => installing!({ ...IDLE, phase: "downloading", version: "0.3.0" }));
+    expect(container.querySelector(".toast")).toBeNull();
+    await act(async () => installing!({ ...IDLE, phase: "ready", version: "0.3.0" }));
+    expect(container.textContent).toContain("Kotoba 0.3.0 is ready to install");
+    await act(async () => buttonNamed("Restart to update")!.click());
+    expect(b.restart).toHaveBeenCalledOnce();
   });
 });

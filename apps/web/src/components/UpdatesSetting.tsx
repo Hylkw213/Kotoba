@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { UpdatesBridge, UpdatesState } from "../lib/desktop";
+import type { AvailableUpdate, InstallState, UpdatesBridge, UpdatesState } from "../lib/desktop";
 import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
 
 function statusText(state: UpdatesState): string {
@@ -9,8 +9,93 @@ function statusText(state: UpdatesState): string {
   return `${have} No newer version on ${new Date(state.checkedAt).toLocaleDateString()}.`;
 }
 
+const pct = (s: InstallState) => (s.total > 0 ? Math.min(100, Math.round((s.received / s.total) * 100)) : 0);
+
+/** Install, its progress, then "Restart to update" / "Later" (ADR 0047): an
+ * AppImage or Windows install updating itself from GitHub, on a click only. */
+function InstallUpdate({ bridge, available, install }: { bridge: UpdatesBridge; available: AvailableUpdate; install: InstallState }) {
+  const [later, setLater] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const forThis = install.version === available.version;
+  const phase = forThis ? install.phase : "idle";
+
+  async function start() {
+    setError(null);
+    try {
+      const r = await bridge.install!(available.version);
+      if ("error" in r) setError(r.error);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  if (phase === "downloading")
+    return (
+      <div className="settings-update-install">
+        <div
+          className="voice-model-progress"
+          role="progressbar"
+          aria-label={`Downloading Kotoba ${available.version}`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={pct(install)}
+        >
+          <div className="voice-model-progress-fill" style={{ width: `${pct(install)}%` }} />
+        </div>
+        <p className="settings-desc">Downloading Kotoba {available.version}… {pct(install)}%</p>
+        <button type="button" className="settings-voice-button" onClick={() => void bridge.cancelInstall?.()}>
+          Cancel
+        </button>
+      </div>
+    );
+
+  if (phase === "ready") {
+    const whenLater =
+      install.kind === "nsis"
+        ? "It installs when you quit Kotoba."
+        : "The new version starts the next time you open Kotoba.";
+    return (
+      <div className="settings-update-install">
+        <p className="settings-desc" role="status">
+          Kotoba {available.version} is downloaded and checked. {later ? whenLater : "Restart Kotoba to start using it."}
+        </p>
+        {!later && (
+          <div className="settings-update-actions">
+            <button type="button" className="settings-voice-button" onClick={() => void bridge.restart?.()}>
+              Restart to update
+            </button>
+            <button type="button" className="settings-voice-button" onClick={() => setLater(true)}>
+              Later
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const failed = forThis && phase === "error" ? install.error : error;
+  return (
+    <div className="settings-update-install">
+      <p className="settings-desc">
+        Kotoba downloads the new version from GitHub, checks it against the release&apos;s list of files, and installs it
+        over this one. Your library and settings stay as they are.
+        {install.kind === "nsis" &&
+          " Windows may warn that the installer is from an unknown publisher: Kotoba's installer isn't signed yet."}
+      </p>
+      {failed && (
+        <div className="settings-error" role="alert">
+          {failed}
+        </div>
+      )}
+      <button type="button" className="settings-voice-button" onClick={() => void start()}>
+        {failed ? "Try again" : `Install Kotoba ${available.version}`}
+      </button>
+    </div>
+  );
+}
+
 /** Desktop only: the Updates group in Settings > General (ADR 0039). Nothing here uses the network
- * except the button and, once turned on, the weekly check. */
+ * except the buttons and, once turned on, the weekly check. */
 export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
   const [state, setState] = useState<UpdatesState | null>(null);
   const [checking, setChecking] = useState(false);
@@ -27,9 +112,11 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
     // The weekly check can finish while this is open (right after it's
     // turned on, for one).
     const off = bridge.onFound(() => void load());
+    const offInstall = bridge.onInstall?.((install) => !cancelled && setState((s) => (s ? { ...s, install } : s)));
     return () => {
       cancelled = true;
       off();
+      offInstall?.();
     };
   }, [bridge]);
 
@@ -62,7 +149,10 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
         {error ? <div className="settings-error">{error}</div> : <p className="settings-loading">Loading…</p>}
       </SettingsGroup>
     );
-  const { available, packageManager } = state;
+  const { available, packageManager, install } = state;
+  // A folder Kotoba can't write to (AppImage) means the link after all.
+  const unwritable = !!install && install.code === "unwritable" && install.version === available?.version;
+  const selfInstall = !!install?.self && !!bridge.install && !unwritable;
   return (
     <>
       <SettingsGroup title="Updates">
@@ -96,11 +186,24 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
                 You installed Kotoba from the AUR, so update it with your package manager or AUR helper (package{" "}
                 <code>kotoba-audiobooks-bin</code>). It can take a little while before the new version is there.
               </p>
+            ) : selfInstall ? (
+              <InstallUpdate bridge={bridge} available={available} install={install} />
             ) : (
-              <p className="settings-desc">Kotoba doesn't update itself: download the new version and install it over this one.</p>
+              <>
+                {unwritable && (
+                  <div className="settings-error" role="alert">
+                    {install?.error}
+                  </div>
+                )}
+                <p className="settings-desc">
+                  {install?.kind === "deb" || install?.kind === "pacman"
+                    ? "Your package manager owns this copy of Kotoba: download the new package and install it over this one."
+                    : "Kotoba doesn't update itself here: download the new version and install it over this one."}
+                </p>
+              </>
             )}
             <a href={available.url} target="_blank" rel="noreferrer">
-              {packageManager ? "Read more on GitHub" : `Download Kotoba ${available.version} from GitHub`}
+              {packageManager || selfInstall ? "Read more on GitHub" : `Download Kotoba ${available.version} from GitHub`}
             </a>
             {available.notes && (
               <div className="settings-update-notes" tabIndex={0} role="region" aria-label="Release notes">
