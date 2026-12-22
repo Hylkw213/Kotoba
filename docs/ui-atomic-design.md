@@ -91,6 +91,15 @@ whatever its specificity. That is what lets a feature place a part without
 fighting it, and it is also why rule 3 matters: anything a feature sets
 wins, so it must only be layout.
 
+The same goes for rules on bare elements inside a feature:
+`.player-bar button { color: inherit }` also hits every `<Button>` and
+`<IconButton>` in the bar and beats them. While such a rule is still
+needed for the feature's raw elements, keep it off the parts with
+`:where(:not(.ui-button, .ui-icon-button, .ui-menu-item))` (the `:where`
+keeps its specificity), or better, convert those raw elements to parts
+and delete the rule. The guard allows `.ui-` classes only inside such a
+`:not()`.
+
 ## What enforces this
 
 `apps/web/src/ui/atomic.guard.test.ts` runs with the web tests (and so in

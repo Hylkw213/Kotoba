@@ -1,6 +1,6 @@
 {
   "App.tsx": {
-    "button": 3
+    "button": 1
   },
   "components/AddBooksToCollectionDialog.tsx": {
     "button": 2,
@@ -10,28 +10,18 @@
     "button": 1,
     "input": 2
   },
-  "components/AudioModeButton.tsx": {
-    "button": 1
-  },
   "components/BlendForm.tsx": {
-    "button": 1,
     "input": 2
   },
   "components/BookSearch.tsx": {
-    "button": 3,
+    "button": 1,
     "input": 1
-  },
-  "components/BookmarkButton.tsx": {
-    "button": 1
   },
   "components/BookmarkIcons.tsx": {
     "svg": 1
   },
-  "components/BookmarksHost.tsx": {
-    "button": 2
-  },
   "components/BookmarksMenu.tsx": {
-    "button": 5
+    "button": 3
   },
   "components/CloneForm.tsx": {
     "input": 2,
@@ -52,7 +42,6 @@
     "input": 1
   },
   "components/DesignForm.tsx": {
-    "button": 1,
     "input": 2,
     "select": 1
   },
@@ -64,7 +53,7 @@
     "select": 1
   },
   "components/EngineVoicePicker.tsx": {
-    "button": 6,
+    "button": 3,
     "input": 1
   },
   "components/EnginesButton.tsx": {
@@ -74,24 +63,22 @@
     "button": 1
   },
   "components/ExportDialog.tsx": {
-    "button": 5,
+    "button": 2,
     "input": 5
   },
   "components/ExportsPanel.tsx": {
-    "button": 8,
     "svg": 1
   },
   "components/GenerationPanel.tsx": {
-    "button": 10,
+    "button": 5,
     "svg": 1
   },
   "components/Library.tsx": {
-    "button": 3,
+    "button": 2,
     "input": 1,
     "svg": 1
   },
   "components/LibraryTab.tsx": {
-    "button": 1,
     "input": 1,
     "select": 1
   },
@@ -99,12 +86,12 @@
     "select": 1
   },
   "components/NowPlayingBar.tsx": {
-    "button": 9,
+    "button": 5,
     "input": 1,
     "select": 1
   },
   "components/OnDiskTab.tsx": {
-    "button": 15,
+    "button": 6,
     "input": 2,
     "svg": 1
   },
@@ -122,25 +109,21 @@
     "select": 2
   },
   "components/PlayerBar.tsx": {
-    "button": 21,
+    "button": 5,
     "input": 1,
     "select": 1
   },
   "components/PrepareDialog.tsx": {
-    "button": 2,
     "input": 1
   },
-  "components/ProgressBar.tsx": {
-    "button": 1
-  },
   "components/QueueTab.tsx": {
-    "button": 9
+    "button": 3
   },
   "components/Reader.tsx": {
-    "button": 9
+    "button": 3
   },
   "components/ReadingSettings.tsx": {
-    "button": 4
+    "button": 2
   },
   "components/RecenterButton.tsx": {
     "button": 1
@@ -154,30 +137,25 @@
   "components/Segmented.tsx": {
     "input": 1
   },
-  "components/SelectionBar.tsx": {
-    "button": 5
-  },
   "components/SettingsDialog.tsx": {
     "button": 1,
     "input": 1
   },
   "components/SetupDialog.tsx": {
-    "button": 3
+    "button": 2
   },
   "components/SleepTimerControl.tsx": {
-    "button": 1,
     "svg": 1
   },
   "components/SpeedControl.tsx": {
-    "button": 4,
+    "button": 2,
     "input": 1
   },
   "components/StatsTab.tsx": {
-    "button": 5,
+    "button": 2,
     "svg": 1
   },
   "components/StatusBanner.tsx": {
-    "button": 2,
     "svg": 1
   },
   "components/StorageSetting.tsx": {
@@ -189,21 +167,16 @@
   "components/Toast.tsx": {
     "button": 1
   },
-  "components/Trash.tsx": {
-    "button": 1
-  },
   "components/Upload.tsx": {
     "input": 1
   },
   "components/VersionList.tsx": {
-    "button": 1,
     "input": 1
   },
   "components/VoicesSetting.tsx": {
     "select": 1
   },
   "components/VolumeControl.tsx": {
-    "button": 1,
     "input": 1
   },
   "components/icons.tsx": {

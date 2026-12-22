@@ -1,7 +1,7 @@
 // The app's shared building blocks (atomic design). Features import from
 // here instead of copying markup and CSS: see README.md.
-export { Button, type ButtonVariant } from "./atoms/Button";
-export { CloseButton, IconButton } from "./atoms/IconButton";
+export { Button, ButtonLink, type ButtonVariant } from "./atoms/Button";
+export { CloseButton, IconButton, IconLink } from "./atoms/IconButton";
 export { MenuItem } from "./atoms/MenuItem";
 export { cx } from "./cx";
 export { useDropdown } from "./hooks/useDropdown";

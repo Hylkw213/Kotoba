@@ -30,11 +30,19 @@ copies the markup or CSS of a shared part.
 
 ## What there is
 
-- **`<Button variant size>`**: every text button. `primary` (the one main
-  action), `secondary` (default; filled on a settings card), `danger`.
-  `size="sm"` in list rows.
-- **`<IconButton label>`**: a round icon-only button. **`<CloseButton>`**
-  is the ✕.
+- **`<Button variant size pill>`**: every text button. `primary` (the one
+  main action), `secondary` (default; filled on a settings card), `danger`
+  (red text: Delete in a row), `destructive` (filled red: the main action
+  deletes), `ghost` (no outline: Hide), `link` (underlined text in a
+  sentence or status line: Retry). `size` `sm` 28px (list rows), `md` 32px,
+  `lg` 36px (a dialog's or bar's main actions). `pill` for rounded ends.
+  **`<ButtonLink>`** is the same look on an `<a>` (a ready download).
+- **`<IconButton label variant size round active>`**: every icon-only
+  button. `default` (muted, grey square on hover: toolbars), `quiet` (text
+  colour, no background: the player bar), `overlay` (on a disc, over a
+  cover). `size` `xs` 20px (a notice's ✕), `sm` 28px, `md` 32px. `active`
+  shows it on (its menu is open; use `aria-pressed` too for a toggle).
+  **`<IconLink>`** is the same on an `<a>`. **`<CloseButton>`** is the ✕.
 - **`<Modal>`**: every dialog. Overlay, panel, header with title and ✕,
   Escape (or `onEscape`), click beside it to close, focus moved in, kept
   in, and handed back. No `onClose` = a dialog that can't be dismissed.

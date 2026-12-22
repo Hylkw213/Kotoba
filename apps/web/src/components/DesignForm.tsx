@@ -3,7 +3,7 @@ import * as api from "../api/client";
 import type { DesignTake } from "../api/types";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { IconPlay, IconStop } from "./modalIcons";
-import { Button } from "../ui";
+import { Button, IconButton } from "../ui";
 
 /** Enough to choose from; the engine keeps the last 12. */
 const MAX_TAKES = 8;
@@ -119,14 +119,14 @@ export function DesignForm({
         <div className="design-form-takes" role="radiogroup" aria-label="Tries">
           {takes.map(({ n, take }) => (
             <div className="design-form-take" key={take.take_id}>
-              <button
-                type="button"
+              <IconButton
+                round
                 className="voice-row-preview"
-                aria-label={playing === takeKey(take) ? `Stop try ${n}` : `Play try ${n}`}
+                label={playing === takeKey(take) ? `Stop try ${n}` : `Play try ${n}`}
                 onClick={() => onTogglePlay(takeKey(take), takeUrl(take))}
               >
                 {playing === takeKey(take) ? <IconStop /> : <IconPlay />}
-              </button>
+              </IconButton>
               <label>
                 <input
                   type="radio"

@@ -10,7 +10,7 @@ import { useBookmarksStore } from "../store/bookmarks";
 import { useReaderStore } from "../store/reader";
 import { bookmarksToMarkdown, notesFileName, sentenceOrder, sortByPosition } from "../lib/bookmarks";
 import { BookmarkListGlyph } from "./BookmarkIcons";
-import { Popover, useDropdown } from "../ui";
+import { Button, IconButton, Popover, useDropdown } from "../ui";
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -41,11 +41,10 @@ export function BookmarksMenu() {
 
   return (
     <div className="chapters-menu bookmarks-menu" ref={menu.wrapRef}>
-      <button
+      <IconButton
         ref={menu.triggerRef}
-        type="button"
         className="reader-icon-button reader-bookmarks-button"
-        aria-label={`Bookmarks (${items.length})`}
+        label={`Bookmarks (${items.length})`}
         title="Bookmarks and notes"
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -53,19 +52,19 @@ export function BookmarksMenu() {
       >
         <BookmarkListGlyph />
         {items.length > 0 && <span className="bookmarks-count">{items.length}</span>}
-      </button>
+      </IconButton>
       {open && (
         <Popover className="chapters-menu-popover bookmarks-panel" label="Bookmarks" onClose={menu.close}>
           <div className="bookmarks-panel-head">
             <strong>Bookmarks</strong>
-            <button
-              type="button"
+            <Button
+              size="sm"
               className="bookmarks-export"
               disabled={items.length === 0}
               onClick={() => download(notesFileName(title), bookmarksToMarkdown(title, items, order))}
             >
               Export notes
-            </button>
+            </Button>
           </div>
           {sorted.length === 0 && (
             <p className="bookmarks-empty">

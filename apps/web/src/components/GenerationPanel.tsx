@@ -5,6 +5,7 @@ import type { Document, GenerationItem, GenerationState, SynthesisProgress } fro
 import { CoverThumb } from "./CoverThumb";
 import { ProgressBar } from "./ProgressBar";
 import { formatDuration, formatTimeLeft } from "../lib/format";
+import { IconButton } from "../ui";
 
 /** How often the panel re-fetches `GET /api/generation` while it's open.
  * The backend only PUBLISHES the `generation.queue` SSE event on queue
@@ -172,10 +173,9 @@ function QueueRow({
         </div>
       </button>
       <div className="generation-queue-controls">
-        <button
-          type="button"
+        <IconButton
           className="generation-queue-btn"
-          aria-label={`Move ${item.title} up in the queue`}
+          label={`Move ${item.title} up in the queue`}
           disabled={!canMoveUp}
           title="Move up"
           onClick={onMoveUp}
@@ -183,11 +183,10 @@ function QueueRow({
           <Icon>
             <path d="M8 13V3.5M4 7.2l4-3.9 4 3.9" />
           </Icon>
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           className="generation-queue-btn"
-          aria-label={`Move ${item.title} down in the queue`}
+          label={`Move ${item.title} down in the queue`}
           disabled={!canMoveDown}
           title="Move down"
           onClick={onMoveDown}
@@ -195,29 +194,27 @@ function QueueRow({
           <Icon>
             <path d="M8 3v9.5M4 8.8l4 3.9 4-3.9" />
           </Icon>
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           className="generation-queue-btn generation-queue-btn-next"
-          aria-label={`Generate ${item.title} next`}
+          label={`Generate ${item.title} next`}
           title="Generate next"
           onClick={onGenerateNext}
         >
           <Icon>
             <path d="M3 2.5h10M8 14V6M4.6 9l3.4-3.4L11.4 9" />
           </Icon>
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           className="generation-queue-btn generation-queue-btn-remove"
-          aria-label={`Remove ${item.title} from the queue`}
+          label={`Remove ${item.title} from the queue`}
           title="Remove from queue"
           onClick={onRemove}
         >
           <Icon>
             <path d="M4 4l8 8M12 4l-8 8" />
           </Icon>
-        </button>
+        </IconButton>
       </div>
     </li>
   );
@@ -344,14 +341,13 @@ function GeneratedBooksSection({
                   render -- no separate removal logic needed. */}
               {progress.fraction < 1 && (
                 <div className="generation-queue-controls">
-                  <button
-                    type="button"
+                  <IconButton
                     className="generation-queue-btn generation-generated-generate-btn"
-                    aria-label={`Generate ${doc.title}`}
+                    label={`Generate ${doc.title}`}
                     onClick={() => void enqueueGeneration(doc.id)}
                   >
                     Generate
-                  </button>
+                  </IconButton>
                 </div>
               )}
             </li>

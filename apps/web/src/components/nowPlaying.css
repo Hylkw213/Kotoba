@@ -178,7 +178,6 @@ button.np-title:hover {
   min-width: 0;
 }
 
-.np-btn,
 .np-toggle {
   display: inline-flex;
   align-items: center;
@@ -188,17 +187,6 @@ button.np-title:hover {
   color: var(--pb-muted);
   cursor: pointer;
   padding: 0;
-}
-
-.np-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-}
-
-.np-btn:hover {
-  color: var(--pb-text);
-  background: color-mix(in srgb, var(--pb-text) 10%, transparent);
 }
 
 .np-toggle {

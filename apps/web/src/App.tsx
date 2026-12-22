@@ -61,6 +61,7 @@ import { addAndOpen } from "./store/uploads";
 import "./settings.css";
 import "./bookmarks.css";
 import "./generation.css";
+import { IconButton } from "./ui";
 
 const PARTIAL_TEXT_POLL_MS = 10_000;
 
@@ -537,16 +538,15 @@ export default function App() {
         <div className="nav-brand">
           <span>Kotoba</span>
           {!fullPage && (
-            <button
-              type="button"
+            <IconButton
               className="nav-hide-button"
-              aria-label="Hide sidebar"
+              label="Hide sidebar"
               title="Hide sidebar (b)"
               aria-expanded={true}
               onClick={() => setSidebarCollapsed(true)}
             >
               <IconSidebar />
-            </button>
+            </IconButton>
           )}
         </div>
         <div className="nav-section">Library</div>
@@ -589,16 +589,15 @@ export default function App() {
               onClose={closeDocumentView}
               navToggle={
                 collapsed ? (
-                  <button
-                    type="button"
+                  <IconButton
                     className="reader-icon-button sidebar-hamburger"
-                    aria-label="Show sidebar"
+                    label="Show sidebar"
                     title="Show sidebar (b)"
                     aria-expanded={false}
                     onClick={() => setSidebarCollapsed(false)}
                   >
                     <IconMenu />
-                  </button>
+                  </IconButton>
                 ) : undefined
               }
             />

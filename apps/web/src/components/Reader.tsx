@@ -19,7 +19,7 @@ import { ReadingSettingsMenu } from "./ReadingSettings";
 import { usePlayer } from "../player/PlayerContext";
 import { CoverThumb } from "./CoverThumb";
 import { IconChapters, IconClose, IconCollapse, IconExpand, IconPages, IconTextLines } from "./icons";
-import { Menu, MenuItem, useDropdown } from "../ui";
+import { Button, IconButton, Menu, MenuItem, useDropdown } from "../ui";
 import { useAudioStore } from "../store/audio";
 import { chapterLengthsS, formatChapterLength } from "./chapterLengths";
 import { docCoverUrl } from "../api/client";
@@ -85,15 +85,14 @@ function PdfViewTabs({ view, onChange }: { view: PdfView; onChange: (view: PdfVi
           </button>
         ))}
       </div>
-      <button
-        type="button"
+      <IconButton
         className="reader-icon-button pdf-view-toggle"
-        aria-label={other === "pages" ? "Show the pages" : "Show the text"}
+        label={other === "pages" ? "Show the pages" : "Show the text"}
         title={other === "pages" ? "Show the pages" : "Show the text"}
         onClick={() => onChange(other)}
       >
         {other === "pages" ? <IconPages /> : <IconTextLines />}
-      </button>
+      </IconButton>
     </>
   );
 }
@@ -151,25 +150,23 @@ function ReaderTopBar({
       </div>
       <div className="reader-topbar-end">
         {chapters}
-        <button
-          type="button"
+        <IconButton
           className="reader-icon-button reader-focus-button"
-          aria-label={focusMode ? "Leave focus mode" : "Focus mode: hide the sidebar"}
+          label={focusMode ? "Leave focus mode" : "Focus mode: hide the sidebar"}
           aria-pressed={focusMode}
           title={focusMode ? "Leave focus mode (Esc)" : "Focus mode (f)"}
           onClick={() => setFocusMode(!focusMode)}
         >
           {focusMode ? <IconCollapse /> : <IconExpand />}
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           className="reader-icon-button reader-close-button"
-          aria-label="Close document"
+          label="Close document"
           title="Close document"
           onClick={onClose}
         >
           <IconClose />
-        </button>
+        </IconButton>
       </div>
     </header>
   );
@@ -251,16 +248,15 @@ function ChaptersMenu({
   );
   return (
     <div className="chapters-menu" ref={menu.wrapRef}>
-      <button
+      <IconButton
         ref={menu.triggerRef}
-        type="button"
         className="reader-icon-button reader-chapters-button"
-        aria-label="Chapters"
+        label="Chapters"
         title="Chapters"
         {...menu.triggerProps}
       >
         <IconChapters />
-      </button>
+      </IconButton>
       {menu.open && (
         <Menu className="chapters-menu-popover" label="Chapters" onClose={menu.close}>
           {chapters.map((ch) => {
@@ -486,12 +482,12 @@ export function Reader({
         <h2>Couldn&apos;t open this book</h2>
         <p>{openError}</p>
         <div className="reader-open-error-actions">
-          <button type="button" className="reader-open-error-primary" onClick={() => void openDocument(currentDocId)}>
+          <Button variant="primary" className="reader-open-error-primary" onClick={() => void openDocument(currentDocId)}>
             Try again
-          </button>
-          <button type="button" className="reader-open-error-secondary" onClick={onClose}>
+          </Button>
+          <Button className="reader-open-error-secondary" onClick={onClose}>
             Back to library
-          </button>
+          </Button>
         </div>
       </div>,
     );

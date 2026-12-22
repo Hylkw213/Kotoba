@@ -125,9 +125,9 @@ function VersionRow({
           <Button className="settings-voice-button" disabled>
             Install
           </Button>
-          <button type="button" className="dl-link" onClick={() => setForcing(true)}>
+          <Button variant="link" className="dl-link" onClick={() => setForcing(true)}>
             Force install…
-          </button>
+          </Button>
         </div>
       )}
     </li>

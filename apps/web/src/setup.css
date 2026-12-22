@@ -9,19 +9,6 @@
   width: 30rem;
 }
 
-.setup-hide {
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 13px;
-  padding: 4px 8px;
-  border-radius: 6px;
-}
-.setup-hide:hover {
-  color: var(--text);
-  background: var(--bg-selected);
-}
-
 .setup-body {
   padding: 0 24px 22px;
   display: flex;

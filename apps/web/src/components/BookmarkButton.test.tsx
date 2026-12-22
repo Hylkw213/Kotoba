@@ -41,7 +41,7 @@ describe("BookmarkButton", () => {
     act(() => useAudioStore.setState({ currentSentenceId: "s2" }));
     expect(button().getAttribute("aria-label")).toBe("Remove bookmark");
     expect(button().getAttribute("aria-pressed")).toBe("true");
-    expect(button().classList.contains("active")).toBe(true);
+    expect(button().classList.contains("ui-icon-button--active")).toBe(true);
     act(() => button().click());
     expect(player.toggleBookmarkHere).toHaveBeenCalledTimes(1);
   });
@@ -58,7 +58,7 @@ describe("BookmarkButton", () => {
     expect(button().getAttribute("aria-label")).toBe("Bookmark saved");
     act(() => useBookmarksStore.setState({ items: [] }));
     expect(button().getAttribute("aria-label")).toBe("Bookmark this sentence");
-    expect(button().classList.contains("active")).toBe(false);
+    expect(button().classList.contains("ui-icon-button--active")).toBe(false);
   });
 
   it("ignores bookmarks of another book", () => {

@@ -85,19 +85,19 @@ function NoteDialog() {
         {error && <p className="bookmark-error" role="alert">{error}</p>}
         <div className="bookmark-dialog-actions">
           {editor.mode === "edit" && existing && (
-            <button
-              type="button"
+            <Button
+              variant="danger"
               className="bookmark-delete"
               disabled={busy}
               onClick={() => void useBookmarksStore.getState().remove(existing.id).then(close).catch((e) => setError(String(e)))}
             >
               Delete
-            </button>
+            </Button>
           )}
           <span className="bookmark-dialog-spacer" />
-          <button type="button" className="bookmark-cancel" onClick={close}>
+          <Button className="bookmark-cancel" onClick={close}>
             Cancel
-          </button>
+          </Button>
           <Button variant="primary" className="settings-save" disabled={busy} onClick={() => void save()}>
             Save
           </Button>

@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { BlendComponent } from "../api/types";
 import { ListenButton, type Listen } from "./ListenButton";
 import { IconClose } from "./modalIcons";
-import { Button } from "../ui";
+import { Button, IconButton } from "../ui";
 
 export const MIN_BLEND = 2;
 export const MAX_BLEND = 4;
@@ -88,14 +88,15 @@ export function BlendForm({
             onChange={(e) => onWeight(p.id, Number(e.target.value))}
           />
           <span className="blend-form-pct" data-testid="blend-pct">{pcts[i]}%</span>
-          <button
-            type="button"
+          <IconButton
+            size="sm"
+            round
             className="voice-row-icon"
-            aria-label={`Remove ${p.name} from the blend`}
+            label={`Remove ${p.name} from the blend`}
             onClick={() => onRemove(p.id)}
           >
             <IconClose />
-          </button>
+          </IconButton>
         </div>
       ))}
       {enough && (

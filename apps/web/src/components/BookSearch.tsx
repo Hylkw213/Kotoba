@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Popover, useOutsidePress } from "../ui";
+import { IconButton, Popover, useOutsidePress } from "../ui";
 import { IconClose, IconSearch } from "./icons";
 import { usePlayer } from "../player/PlayerContext";
 import { useReaderStore } from "../store/reader";
@@ -181,17 +181,17 @@ export function BookSearch() {
 
   return (
     <div className="book-search" ref={rootRef}>
-      <button
+      <IconButton
         ref={triggerRef}
         className="reader-icon-button book-search-button"
         title="Search this book (Ctrl+F)"
-        aria-label="Search this book (Ctrl+F)"
+        label="Search this book (Ctrl+F)"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={toggle}
       >
         <IconSearch />
-      </button>
+      </IconButton>
       {open && (
         <Popover className="book-search-popover" label="Search this book">
           <div className="book-search-input-row">
@@ -204,9 +204,9 @@ export function BookSearch() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <button className="book-search-close" aria-label="Close search" onClick={() => close(true)}>
+            <IconButton size="sm" className="book-search-close" label="Close search" onClick={() => close(true)}>
               <IconClose />
-            </button>
+            </IconButton>
           </div>
           <div className="book-search-body" role={hits.length > 0 ? "listbox" : undefined} aria-label={hits.length > 0 ? "Search results" : undefined}>
             {busy && <div className="book-search-empty">Searching…</div>}

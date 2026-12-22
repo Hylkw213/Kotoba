@@ -173,18 +173,7 @@ button:focus-visible,
 .settings-voice-button { max-width: 15rem; overflow: hidden; text-overflow: ellipsis; }
 
 /* Controls sit on the card, so they are filled rather than outlined. */
-.settings-dialog .progress-bar-cancel {
-  min-height: 30px;
-  padding: 0 12px;
-  border: none;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--text) 10%, transparent);
-  font-size: 13px;
-  font-weight: 500;
-}
-.settings-dialog .progress-bar-cancel:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--text) 16%, transparent);
-}
+
 .settings-dialog select {
   appearance: none;
   height: 30px;
@@ -320,14 +309,8 @@ button:focus-visible,
 
 .voice-row { display: flex; align-items: center; gap: 6px; padding: 0; border-radius: 8px; }
 .voice-row.selected { background: var(--bg-selected); }
-.voice-row-preview {
-  flex: none; width: 32px; height: 32px; padding: 0; margin: 0 4px;
-  display: inline-flex; align-items: center; justify-content: center;
-  border: none; border-radius: 50%; background: transparent; color: var(--text);
-}
-button.voice-row-preview { background: var(--bg-selected); }
+.voice-row-preview { margin: 0 4px; }
 .voice-row.selected button.voice-row-preview { background: var(--track); }
-button.voice-row-preview:hover { background: var(--play-bg); color: var(--play-fg); }
 .voice-row.selected button.voice-row-preview:hover { background: var(--play-bg); }
 .voice-row-preview svg { width: 12px; height: 12px; }
 .voice-row-select {
@@ -389,13 +372,8 @@ button.voice-row-preview:hover { background: var(--play-bg); color: var(--play-f
 .voice-row.not-installed .voice-row-name { color: var(--text-muted); }
 .voice-row-download { flex: none; min-height: 28px; padding: 0 12px; margin-right: 4px; }
 
-.voice-row-icon {
-  flex: none; width: 28px; height: 28px; padding: 0; margin-right: 4px;
-  display: inline-flex; align-items: center; justify-content: center;
-  border: none; border-radius: 50%; background: transparent; color: var(--text-muted);
-}
+.voice-row-icon { margin-right: 4px; }
 .voice-row-icon svg { width: 15px; height: 15px; }
-.voice-row-icon:hover { background: var(--bg-selected); color: var(--text); }
 .voice-row-favourite[aria-pressed="true"] { color: var(--text); }
 .voice-row-state { flex: none; font-size: 12px; color: var(--text-muted); }
 .voice-picker-group { padding-bottom: 10px; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
@@ -616,12 +594,9 @@ body:has(.voice-panel) :is(.main, .library-view) { margin-right: var(--voice-pan
   position: sticky; bottom: 0; padding: 12px 0 20px; background: var(--bg-raised);
 }
 .prepare-listen {
-  flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px;
-  border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); border-radius: 14px; background: transparent; color: var(--text);
-  font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer;
+  flex-shrink: 0;
 }
 .prepare-listen svg { width: 12px; height: 12px; }
-.prepare-listen:hover { border-color: var(--text-muted); }
 
 /* Voice list (Prepare dialog): the voice panel's search, chips and rows
    (#338); only the rows scroll. */

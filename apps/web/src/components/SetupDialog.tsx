@@ -72,9 +72,9 @@ export function SetupDialog() {
       headerExtra={
         !isError &&
         status.phase === "progress" && (
-          <button type="button" className="setup-hide" onClick={() => setMinimized(true)}>
+          <Button variant="ghost" size="sm" className="setup-hide" onClick={() => setMinimized(true)}>
             Hide
-          </button>
+          </Button>
         )
       }
     >

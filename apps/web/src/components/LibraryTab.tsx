@@ -18,6 +18,7 @@ import {
   type LibrarySort,
 } from "../lib/libraryGrouping";
 import { normalizeForSearch } from "../lib/bookSearch";
+import { Button } from "../ui";
 
 /** "Library" sidebar tab: the auto-imported contents of the folder
  * configured in Settings (`settings.library_folder_path`) -- every
@@ -118,9 +119,9 @@ export function LibraryTab({
       <div className="library-tab-empty-state">
         <p className="library-tab-message">No library folder configured</p>
         {onOpenSettings && (
-          <button type="button" className="library-tab-open-settings" onClick={onOpenSettings}>
+          <Button className="library-tab-open-settings" onClick={onOpenSettings}>
             Open Settings
-          </button>
+          </Button>
         )}
       </div>
       </>

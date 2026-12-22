@@ -12,7 +12,7 @@ import { EnginesButton } from "./EnginesButton";
 import { FailedPartsDialog } from "./FailedPartsDialog";
 import { IconEllipsis, IconNavSettings, IconPause, IconPlay } from "./icons";
 import { formatTimeLeft } from "../lib/format";
-import { Button, Menu, MenuItem, MenuLabel, useDropdown } from "../ui";
+import { Button, IconButton, Menu, MenuItem, MenuLabel, useDropdown } from "../ui";
 
 function percent(item: GenerationItem): number {
   return Math.max(0, Math.min(100, Math.floor(item.fraction * 100)));
@@ -36,16 +36,15 @@ function RowMenu({ title, actions }: { title: string; actions: MenuAction[] }) {
 
   return (
     <span className="dl-menu-wrap" ref={menu.wrapRef}>
-      <button
+      <IconButton
         ref={menu.triggerRef}
-        type="button"
         className="dl-menu-button"
-        aria-label={`More actions for ${title}`}
+        label={`More actions for ${title}`}
         aria-controls={menu.open ? menuId : undefined}
         {...menu.triggerProps}
       >
         <IconEllipsis />
-      </button>
+      </IconButton>
       {menu.open && (
         // Keyed: the question step opens with focus on its first item.
         <Menu key={confirming ? "confirm" : "actions"} id={menuId} className="dl-menu" label={`Actions for ${title}`} onClose={menu.close}>
@@ -268,14 +267,14 @@ export function Row({
           <div className="dl-failed">
             {failedText}
             {onRetry && (
-              <button type="button" className="dl-link" onClick={onRetry}>
+              <Button variant="link" className="dl-link" onClick={onRetry}>
                 Retry
-              </button>
+              </Button>
             )}
             {onDetails && (
-              <button type="button" className="dl-link" onClick={onDetails}>
+              <Button variant="link" className="dl-link" onClick={onDetails}>
                 Details
-              </button>
+              </Button>
             )}
           </div>
         )}
@@ -743,9 +742,9 @@ export function QueueTab({
             {item.failed > 0 && (
               <div className="dl-failed">
                 {partsText(item.failed)}
-                <button type="button" className="dl-link" onClick={() => void run(item.doc_id, () => retry(item.doc_id))}>
+                <Button variant="link" className="dl-link" onClick={() => void run(item.doc_id, () => retry(item.doc_id))}>
                   Retry
-                </button>
+                </Button>
               </div>
             )}
             {rowError?.id === item.doc_id && (
@@ -783,15 +782,14 @@ export function QueueTab({
         Choose books
       </Button>
       {onOpenQueueSettings && (
-        <button
-          type="button"
+        <IconButton
           className="dl-cog"
-          aria-label="Queue settings"
+          label="Queue settings"
           title="Queue settings"
           onClick={onOpenQueueSettings}
         >
           <IconNavSettings />
-        </button>
+        </IconButton>
       )}
     </div>
   );
@@ -863,9 +861,9 @@ export function QueueTab({
             title="Completed"
             count={completed.length}
             action={
-              <button type="button" className="dl-link" onClick={clearCompleted}>
+              <Button variant="link" className="dl-link" onClick={clearCompleted}>
                 Clear all
-              </button>
+              </Button>
             }
           />
           <ul className="dl-list">

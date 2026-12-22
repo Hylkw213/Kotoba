@@ -39,7 +39,7 @@ import { DevicesButton } from "./DevicesButton";
 import { activeDevice, isStale, phoneName, useConnectStore } from "../connect/connectStore";
 import { phoneBridge } from "../lib/desktop";
 import { useShellActions } from "../shellActions";
-import { Menu, MenuItem, Popover, useDropdown } from "../ui";
+import { Button, IconButton, Menu, MenuItem, Popover, useDropdown } from "../ui";
 import "../player.css";
 import { CoverThumb } from "./CoverThumb";
 import { docCoverUrl, postPhoneCommand } from "../api/client";
@@ -159,16 +159,17 @@ function MoreMenu({
 
   return (
     <div className="player-bar-more" ref={menu.wrapRef}>
-      <button
+      <IconButton
+        variant="quiet"
         ref={menu.triggerRef}
-        type="button"
-        className={`player-bar-icon${open ? " active" : ""}`}
-        aria-label="More playback options"
+        className="player-bar-icon"
+        active={open}
+        label="More playback options"
         title="More playback options"
         {...menu.triggerProps}
       >
         <MoreGlyph />
-      </button>
+      </IconButton>
       {open && view === "menu" && (
         <Menu className="player-bar-popover" label="More playback options" onClose={menu.close}>
           <MenuItem
@@ -517,27 +518,27 @@ export function PlayerBar({
         </div>
         <div className="player-bar-center">
           <div className="player-bar-transport">
-            <button type="button" className="player-bar-icon" disabled aria-label="Previous chapter">
+            <IconButton variant="quiet" className="player-bar-icon" disabled label="Previous chapter">
               <PrevChapterGlyph />
-            </button>
-            <button type="button" className="player-bar-icon" disabled aria-label="Back one sentence">
+            </IconButton>
+            <IconButton variant="quiet" className="player-bar-icon" disabled label="Back one sentence">
               <SentenceBackGlyph />
-            </button>
-            <button type="button" className="player-bar-icon player-bar-skip-btn" disabled aria-label={`Back ${skipBack} seconds`}>
+            </IconButton>
+            <IconButton variant="quiet" className="player-bar-icon player-bar-skip-btn" disabled label={`Back ${skipBack} seconds`}>
               <SkipBackGlyph seconds={skipBack} />
-            </button>
+            </IconButton>
             <button type="button" className="player-bar-toggle" disabled aria-label="Play">
               <PlayGlyph size={16} />
             </button>
-            <button type="button" className="player-bar-icon player-bar-skip-btn" disabled aria-label={`Forward ${skipForward} seconds`}>
+            <IconButton variant="quiet" className="player-bar-icon player-bar-skip-btn" disabled label={`Forward ${skipForward} seconds`}>
               <SkipForwardGlyph seconds={skipForward} />
-            </button>
-            <button type="button" className="player-bar-icon" disabled aria-label="Forward one sentence">
+            </IconButton>
+            <IconButton variant="quiet" className="player-bar-icon" disabled label="Forward one sentence">
               <SentenceForwardGlyph />
-            </button>
-            <button type="button" className="player-bar-icon" disabled aria-label="Next chapter">
+            </IconButton>
+            <IconButton variant="quiet" className="player-bar-icon" disabled label="Next chapter">
               <NextChapterGlyph />
-            </button>
+            </IconButton>
           </div>
           <div className="player-bar-progress" aria-hidden="true">
             <span className="player-bar-time player-bar-time-elapsed">--:--</span>
@@ -549,9 +550,9 @@ export function PlayerBar({
           <select className="player-bar-speed" aria-label="Playback speed" disabled value={1}>
             <option value={1}>{"1.0\u00d7"}</option>
           </select>
-          <button type="button" className="player-bar-icon" disabled aria-label="More playback options">
+          <IconButton variant="quiet" className="player-bar-icon" disabled label="More playback options">
             <MoreGlyph />
-          </button>
+          </IconButton>
           <div inert>
             <VolumeControl volume={volume} onChange={() => {}} />
           </div>
@@ -709,9 +710,9 @@ export function PlayerBar({
       {currentChunkFailed ? (
         <div className="player-bar-status state-failed" role="status" title={currentChunkError ?? "Synthesis failed"}>
           <span>Synthesis failed</span>
-          <button type="button" className="player-bar-retry" onClick={() => player.retryFailed()}>
+          <Button variant="link" className="player-bar-retry" onClick={() => player.retryFailed()}>
             Retry
-          </button>
+          </Button>
         </div>
       ) : notice ? (
         <div className="player-bar-status state-notice" role="status" title={noticeTitle}>
@@ -734,9 +735,9 @@ export function PlayerBar({
           title={`This book is in ${languageName(mismatch.docLanguage)}; the voice speaks ${mismatch.voiceLabel}`}
         >
           <span>Book is in {languageName(mismatch.docLanguage)}</span>
-          <button type="button" className="player-bar-retry" onClick={() => setPickerOpen(true)}>
+          <Button variant="link" className="player-bar-retry" onClick={() => setPickerOpen(true)}>
             Change voice
-          </button>
+          </Button>
         </div>
       ) : mismatch ? (
         <div
@@ -755,33 +756,33 @@ export function PlayerBar({
 
       <div className="player-bar-center">
         <div className="player-bar-transport">
-          <button
-            type="button"
+          <IconButton
+            variant="quiet"
             className="player-bar-icon"
-            aria-label="Previous chapter"
+            label="Previous chapter"
             title="Previous chapter"
             onClick={() => player.prevChapter()}
           >
             <PrevChapterGlyph />
-          </button>
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            variant="quiet"
             className="player-bar-icon"
-            aria-label="Back one sentence"
+            label="Back one sentence"
             title="Back one sentence"
             onClick={() => player.seekRelativeSentence(-1)}
           >
             <SentenceBackGlyph />
-          </button>
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            variant="quiet"
             className="player-bar-icon player-bar-skip-btn"
-            aria-label={`Back ${skipBack} seconds`}
+            label={`Back ${skipBack} seconds`}
             title={`Back ${skipBack} seconds (J)`}
             onClick={() => player.skip(-1)}
           >
             <SkipBackGlyph seconds={skipBack} />
-          </button>
+          </IconButton>
           <button
             type="button"
             aria-label={isPlaying ? "Pause" : "Play"}
@@ -792,33 +793,33 @@ export function PlayerBar({
           >
             {isBusy ? <Spinner size={18} /> : isPlaying ? <PauseGlyph size={16} /> : <PlayGlyph size={16} />}
           </button>
-          <button
-            type="button"
+          <IconButton
+            variant="quiet"
             className="player-bar-icon player-bar-skip-btn"
-            aria-label={`Forward ${skipForward} seconds`}
+            label={`Forward ${skipForward} seconds`}
             title={`Forward ${skipForward} seconds (L)`}
             onClick={() => player.skip(1)}
           >
             <SkipForwardGlyph seconds={skipForward} />
-          </button>
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            variant="quiet"
             className="player-bar-icon"
-            aria-label="Forward one sentence"
+            label="Forward one sentence"
             title="Forward one sentence"
             onClick={() => player.seekRelativeSentence(1)}
           >
             <SentenceForwardGlyph />
-          </button>
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            variant="quiet"
             className="player-bar-icon"
-            aria-label="Next chapter"
+            label="Next chapter"
             title="Next chapter"
             onClick={() => player.nextChapter()}
           >
             <NextChapterGlyph />
-          </button>
+          </IconButton>
         </div>
         <SeekBar
           elapsedS={elapsedEstimateS}
