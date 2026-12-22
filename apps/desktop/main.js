@@ -45,7 +45,7 @@ const schemeMod = require("./src/scheme");
 const securityMod = require("./src/security");
 const themeMod = require("./src/theme");
 const updatesMod = require("./src/updates");
-const { PhoneService, parseExtraHosts } = require("./src/phone");
+const { PhoneService, parseExtraHosts, afterApiDelete } = require("./src/phone");
 
 // Lets users skip `--ozone-platform-hint=auto` on the command line; Electron
 // on Wayland otherwise falls back to XWayland with blurry scaling.
@@ -142,7 +142,12 @@ function setupAppSession() {
   const ses = session.fromPartition(APP_PARTITION);
   ses.protocol.handle(schemeMod.SCHEME, (request) => {
     if (!schemeCtx) return new Response("Kotoba is starting", { status: 503 });
-    return schemeMod.handleRequest(request, { ...schemeCtx, token: TOKEN, devServer: DEV_SERVER });
+    const res = schemeMod.handleRequest(request, { ...schemeCtx, token: TOKEN, devServer: DEV_SERVER });
+    if (request.method !== "DELETE") return res;
+    return Promise.resolve(res).then((r) => {
+      if (phone && r && r.ok) afterApiDelete(phone, request.url);
+      return r;
+    });
   });
   // The renderer may talk to nothing but its own scheme (plus blob:/data:
   // and DevTools): no http(s), no file:, no other origin.

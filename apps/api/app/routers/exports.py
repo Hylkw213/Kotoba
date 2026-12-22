@@ -464,7 +464,11 @@ async def download_export(job_id: str, request: Request) -> FileResponse:
     db = request.app.state.db
     cur = await db.execute("SELECT * FROM jobs WHERE id = ? AND kind = 'export'", (job_id,))
     row = await cur.fetchone()
-    if row is None or row["status"] != "done" or not row["result_path"]:
+    if row is None:
+        # Deleted (or never was): it will never be ready, so a phone with it
+        # in its inbox stops asking (#241). 410, like a delivered one.
+        raise HTTPException(410, "export deleted")
+    if row["status"] != "done" or not row["result_path"]:
         raise HTTPException(404, "export not ready")
     path = Path(row["result_path"])
     if not path.exists():

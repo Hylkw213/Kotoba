@@ -205,3 +205,32 @@ async def test_delete_export_is_idempotent_404_on_second_call(data_dir, tmp_path
     assert r1.status_code == 204
     r2 = await client.delete(f"/api/exports/{job_id}")
     assert r2.status_code == 404
+
+
+async def test_download_of_a_deleted_export_says_so_with_410(data_dir, tmp_path, client):
+    """#241: a phone with the export in its inbox must learn it is gone for
+    good, not "not ready" (which it would retry forever)."""
+    doc_id = "doc-explist-download-deleted"
+    await _wire_fake_engine(client, doc_id)
+    job_id = await _submit_export(client, doc_id, format="m4b")
+    await _wait_for_status(client, job_id, "done", "failed")
+    assert (await client.delete(f"/api/exports/{job_id}")).status_code == 204
+
+    r = await client.get(f"/api/exports/{job_id}/download")
+    assert r.status_code == 410
+    assert r.json()["detail"] == "export deleted"
+    assert (await client.head(f"/api/exports/{job_id}/download")).status_code == 410
+
+
+async def test_download_of_an_unfinished_export_is_still_not_ready(data_dir, tmp_path, client):
+    doc_id = "doc-explist-download-running"
+    await _wire_fake_engine(client, doc_id)
+    db = client.app.state.db
+    await write(
+        db,
+        "INSERT INTO jobs (id, doc_id, kind, status, progress, created_at) VALUES (?, ?, 'export', 'running', 0, ?)",
+        ("job-running-241", doc_id, "2026-12-22T00:00:00Z"),
+    )
+    r = await client.get("/api/exports/job-running-241/download")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "export not ready"
