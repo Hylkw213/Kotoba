@@ -58,7 +58,8 @@ String bookTitleOf(InboxItem item) {
 /// `GET /phone/v1/inbox?wait=25` running. Every item is downloaded
 /// automatically (through the [DownloadManager]), a notification is shown
 /// when it finishes, and only then is it acked. Items already downloaded are
-/// just acked (dedupe by export id).
+/// just acked (dedupe by export id), and so are items the computer no longer
+/// has (410: the export was deleted there).
 class InboxManager extends ChangeNotifier {
   InboxManager({
     required this.app,
@@ -145,15 +146,7 @@ class InboxManager extends ChangeNotifier {
     if (have == null && !shouldAutoDownload(item, downloads)) {
       // Another format of this book is already here: skip, ack so it is not
       // redelivered. It stays downloadable from the book screen.
-      try {
-        await app.api?.ackInbox([item.id]);
-      } on ApiException catch (e) {
-        app.noteTransportError(e);
-        return false;
-      } catch (_) {
-        return false;
-      }
-      return true;
+      return _ack(item);
     }
     if (have == null) {
       final doc = DocSummary(
@@ -176,7 +169,11 @@ class InboxManager extends ChangeNotifier {
       have = downloads.forExport(item.exportId);
       if (have == null) {
         // Failed (kept as a failed entry); clear it so the next try is clean.
+        final gone = downloads.active[item.exportId]?.gone ?? false;
         downloads.dismissFailed(item.exportId);
+        // The computer no longer has the export (deleted there): it can never
+        // download, so ack it instead of asking again forever (#241).
+        if (gone) return _ack(item);
         return false;
       }
       received.add(item.title);
@@ -188,6 +185,10 @@ class InboxManager extends ChangeNotifier {
       }
       notifyListeners();
     }
+    return _ack(item);
+  }
+
+  Future<bool> _ack(InboxItem item) async {
     try {
       await app.api?.ackInbox([item.id]);
     } on ApiException catch (e) {

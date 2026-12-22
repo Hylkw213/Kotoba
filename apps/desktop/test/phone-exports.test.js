@@ -49,11 +49,13 @@ async function fakeApi() {
       let m;
       if ((m = /^\/api\/jobs\/([^/?]+)$/.exec(req.url))) {
         const id = m[1];
+        if (state.deleted && state.deleted.has(id)) return json(res, 404, { detail: "nope" });
         if (state[id]) return json(res, 200, { id, doc_id: "d1", kind: "export", created_at: "x", ...state[id] });
         if (id === "e1" || id === "e2") return json(res, 200, { id, doc_id: "d1", kind: "export", status: id === "e1" ? "done" : "running", created_at: "x" });
         if (id === "synth1") return json(res, 200, { id, doc_id: "d1", kind: "synthesis", status: "done", created_at: "x" });
         return json(res, 404, { detail: "nope" });
       }
+      if ((m = /^\/api\/docs\/([^/?]+)$/.exec(req.url)) && state.trashed && state.trashed.has(m[1])) return json(res, 404, { detail: "not found" });
       if (req.url.startsWith("/api/exports?")) return json(res, 200, state.active || []);
       if (req.url === "/api/docs/d1/exports" && req.method === "POST") return json(res, 202, { job_id: "e3", resumed_from: null });
       if (req.url.startsWith("/api/docs/d1/exports")) return json(res, 200, [...exportsOf.d1, { job_id: "e3", status: state.e3.status, format: "mp3", size_bytes: state.e3.status === "done" ? 99 : null, progress_snapshot: { stage: "encoding" } }]);
@@ -338,4 +340,65 @@ test("noteDelivered with two paired phones waits for both", () => {
   const { createExportWatcher } = require("../src/phone/exportwatch");
   const w = createExportWatcher({ phoneDir: fs.mkdtempSync(path.join(os.tmpdir(), "kw-")), apiGet: async () => ({ status: 404, json: null }), onDone: async () => {}, deviceIds: () => ["a", "b"] });
   assert.equal(w.noteDelivered("a", "unknown"), true); // no record: forward
+});
+
+test("a deleted export is withdrawn from every phone's inbox, a trashed book's too; unknown answers keep it (#241)", async (t) => {
+  const s = await setup(t);
+  const { id } = await pairedStart(s);
+  await s.svc.stop(); // no watcher ticks: reconcile runs only when called
+  s.api.state.e4 = { doc_id: "d2", status: "done", progress: 100, message: null };
+  // a second (offline) phone with the same exports waiting
+  s.svc.inbox.add("other", { exportId: "e1", docId: "d1", title: "Moby Dick", format: "m4b", sizeBytes: 1 });
+  s.svc.inbox.add(id, { exportId: "e1", docId: "d1", title: "Moby Dick", format: "m4b", sizeBytes: 1 });
+  s.svc.inbox.add(id, { exportId: "e4", docId: "d2", title: "Alice", format: "m4b", sizeBytes: 1 });
+  assert.deepEqual(await s.svc.reconcileInbox(), []); // both still there
+  assert.equal(s.svc.inbox.pending(id), 2);
+
+  s.api.state.deleted = new Set(["e1"]);
+  s.events.length = 0;
+  assert.deepEqual(await s.svc.reconcileInbox(), ["e1"]);
+  assert.deepEqual(s.svc.inbox.list(id).map((i) => i.export_id), ["e4"]);
+  assert.equal(s.svc.inbox.pending("other"), 0);
+  assert.ok(s.events.some((e) => e.type === "inbox" && e.deviceId === id && e.pending === 1));
+  assert.ok(s.events.some((e) => e.type === "inbox" && e.deviceId === "other" && e.pending === 0));
+  // persisted
+  const saved = JSON.parse(fs.readFileSync(path.join(s.dataDir, "phone", "inbox.json"), "utf8"));
+  assert.deepEqual(Object.keys(saved), [id]);
+
+  // the book goes to the trash: its export is withdrawn too
+  s.api.state.trashed = new Set(["d2"]);
+  assert.deepEqual(await s.svc.reconcileInbox(), ["e4"]);
+  assert.equal(s.svc.inbox.pending(id), 0);
+});
+
+test("reconcile keeps items when the api can't say (down or 5xx)", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-phone-data-"));
+  const svc = new PhoneService({ userDataDir: dataDir, apiSocket: path.join(dataDir, "no.sock"), apiToken: TOKEN });
+  svc.inbox.add("p1", { exportId: "e1", docId: "d1", title: "T", format: "m4b", sizeBytes: 1 });
+  assert.deepEqual(await svc.reconcileInbox(), []); // api unreachable
+  svc._apiGet = async () => ({ status: 500, json: null });
+  assert.deepEqual(await svc.reconcileInbox(), []);
+  assert.equal(svc.inbox.pending("p1"), 1);
+});
+
+test("the watcher's poll round withdraws a deleted export; the phone's inbox poll no longer lists it (#241)", async (t) => {
+  const s = await setup(t);
+  const { id, auth } = await pairedStart(s);
+  assert.deepEqual(await s.svc.sendToPhone(id, "e1"), { queued: true });
+  assert.equal((await s.phone.request({ path: "/phone/v1/inbox?wait=0", headers: auth })).json.items.length, 1);
+  s.api.state.deleted = new Set(["e1"]);
+  await until(() => s.svc.inbox.pending(id) === 0, 3000, "withdrawn by the poll round");
+  assert.deepEqual((await s.phone.request({ path: "/phone/v1/inbox?wait=0", headers: auth })).json, { items: [] });
+});
+
+test("afterApiDelete: an export delete withdraws at once, a book delete reconciles, others are ignored", async () => {
+  const { afterApiDelete } = require("../src/phone");
+  const calls = [];
+  const svc = { withdrawExport: (x) => calls.push(["withdraw", x]), reconcileInbox: async () => calls.push(["reconcile"]) };
+  afterApiDelete(svc, "kotoba://app/api/exports/job_1");
+  afterApiDelete(svc, "kotoba://app/api/docs/doc-2");
+  afterApiDelete(svc, "kotoba://app/api/docs/doc-2/audio");
+  afterApiDelete(svc, "kotoba://app/api/bookmarks/b1");
+  afterApiDelete(svc, "not a url");
+  assert.deepEqual(calls, [["withdraw", "job_1"], ["reconcile"]]);
 });

@@ -70,6 +70,27 @@ function createInbox({ phoneDir, fs = nodeFs, now = () => Date.now(), randomId =
     return left.length;
   }
 
+  // Takes an export back from every device's queue (the export or its book
+  // was deleted). Returns the ids of the devices that had it.
+  function withdraw(exportId) {
+    const d = load();
+    const touched = [];
+    for (const deviceId of Object.keys(d)) {
+      const left = d[deviceId].filter((i) => i.export_id !== exportId);
+      if (left.length !== d[deviceId].length) {
+        d[deviceId] = left;
+        touched.push(deviceId);
+      }
+    }
+    if (touched.length) save();
+    return touched;
+  }
+
+  // Every export id waiting in some device's queue.
+  function exportIds() {
+    return [...new Set(Object.values(load()).flatMap((items) => items.map((i) => i.export_id)))];
+  }
+
   // Drops a device's queue (revoke) and releases its waiters with nothing.
   function clear(deviceId) {
     const d = load();
@@ -115,7 +136,7 @@ function createInbox({ phoneDir, fs = nodeFs, now = () => Date.now(), randomId =
     waiters.clear();
   }
 
-  return { add, ack, clear, list, wait, close, pending: (id) => list(id).length };
+  return { add, ack, withdraw, exportIds, clear, list, wait, close, pending: (id) => list(id).length };
 }
 
 module.exports = { createInbox };

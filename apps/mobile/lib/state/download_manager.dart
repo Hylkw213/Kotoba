@@ -48,6 +48,10 @@ class ActiveDownload {
 
   /// The raw error behind [error] (shown under "Details"), when useful.
   String? errorDetails;
+
+  /// It failed because the computer no longer has the export (410 Gone:
+  /// deleted, or delivered and removed): trying again can never work.
+  bool gone = false;
   final CancelToken cancel = CancelToken();
 
   /// The user stopped it (not a failure).
@@ -748,6 +752,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     } catch (e) {
       a.status = ActiveStatus.failed;
       final full = isOutOfSpace(e), gone = e is ApiException && e.gone;
+      a.gone = gone;
       a.error = full
           ? storageFullText
           : gone
