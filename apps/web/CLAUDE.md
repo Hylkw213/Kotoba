@@ -1,0 +1,24 @@
+# apps/web: building UI
+
+This app (also the desktop app's window) is built in **atomic design**.
+Before adding or changing anything on screen, read
+`docs/ui-atomic-design.md` (the rules) and `src/ui/README.md` (the parts
+there are).
+
+The short version:
+
+- Every control comes from `src/ui/` (`import { Button, Modal } from "../ui"`).
+  Every dialog is a `<Modal>`, every text button a `<Button>`, the ✕ a
+  `<CloseButton>`.
+- Never copy a part's markup or CSS into a feature. A feature's CSS on a
+  part is layout only (margin, width, placement); a different look is a
+  new variant on the part, in `src/ui/`.
+- Writing something that already exists elsewhere in the app? Make it one
+  part in `src/ui/` and switch every copy over in the same change.
+- Parts take props, not app data: no store, api or `Document` in `src/ui/`.
+- New part: `src/ui/atoms|molecules/Foo.tsx` + `Foo.css` (inside
+  `@layer ui`, tokens only) + `Foo.test.tsx`, exported from `src/ui/index.ts`,
+  one line in `src/ui/README.md`.
+- `src/ui/atomic.guard.test.ts` fails on copies. Its baseline
+  (`src/ui/atomic-baseline.json`, raw `<button>`/`<input>`/... per file)
+  only goes down: lower it when you convert a file, never raise it.

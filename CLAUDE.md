@@ -127,16 +127,19 @@ scripts/              justfile recipe bodies, CI checks, release and packaging
 samples/              public-domain PDFs used by textpipe/api tests
 ```
 
-## Web UI: shared building blocks (`apps/web/src/ui`)
+## UI: atomic design (web and phone)
 
-The web app follows atomic design: shared atoms (`Button`, `IconButton`)
-and molecules (`Modal`) live in `apps/web/src/ui/`, features in
-`components/` are built from them. **Anything that looks or behaves the
-same in more than one place is one part in `ui/`, changed there once** --
-never copied markup or CSS per feature. Every dialog is a `<Modal>`, every
-text button a `<Button>`. A feature's CSS on a shared part is for layout
-only; a new look is a new variant in `ui/`. Read `apps/web/src/ui/README.md`
-before adding a control.
+**Before any UI change, read `docs/ui-atomic-design.md`.** Both apps are
+built from shared parts -- atoms (`Button`, `IconButton`) and molecules
+(`Modal`) in `apps/web/src/ui/` (phone: `apps/mobile/lib/ui/`) -- and
+features are built from those. Anything that looks or behaves the same in
+more than one place is **one part, changed in one place**: never copy markup
+or CSS into a feature, a feature's CSS on a part is layout only, a new look
+is a new variant on the part, and when you find a copy you make it a part
+and switch every copy over in the same change. `apps/web/CLAUDE.md` and
+`apps/mobile/CLAUDE.md` have the short version, `apps/web/src/ui/README.md`
+the catalogue. `apps/web/src/ui/atomic.guard.test.ts` fails the web tests
+on copies; its baseline of raw elements per file only ever goes down.
 
 ## Desktop app (`apps/desktop`)
 

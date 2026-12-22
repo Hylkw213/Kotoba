@@ -16,6 +16,9 @@ install it.
 
 - [Development](development.md): running from source, `just` recipes, the
   dev loop, tests, repository layout.
+- [Building UI: atomic design](ui-atomic-design.md): the shared parts both
+  apps are built from, and the rules for adding to them. Read before any UI
+  change.
 - [Desktop app](../apps/desktop/README.md): the Electron app, launch
   sequence, packaging.
 - [Phone companion](../apps/mobile/README.md): the Flutter Android app.

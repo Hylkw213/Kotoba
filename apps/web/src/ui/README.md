@@ -1,5 +1,9 @@
 # `ui/`: the web app's shared building blocks
 
+The catalogue of parts. The rules (and why) are in
+[docs/ui-atomic-design.md](../../../../docs/ui-atomic-design.md); read them
+before any UI change. `atomic.guard.test.ts` here enforces them.
+
 The app is built from parts, smallest first (atomic design):
 
 | Level | Where | What | Examples |

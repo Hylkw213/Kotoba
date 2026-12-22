@@ -1,0 +1,18 @@
+# apps/mobile: building UI
+
+The phone app follows the same **atomic design** rules as the web app:
+read `docs/ui-atomic-design.md` before adding or changing anything on
+screen.
+
+- Shared parts go in `lib/ui/atoms/` and `lib/ui/molecules/`, exported from
+  `lib/ui/ui.dart`, listed in `lib/ui/README.md`. Screens (`lib/screens/`,
+  `lib/player/`, `lib/widgets/`) are organisms built from them.
+- Colours only from `Theme.of(context).colorScheme`, text styles from the
+  theme; hex values live only in `lib/theme/kotoba_theme.dart`.
+- No `showDialog` + `AlertDialog`, bare `showModalBottomSheet`, ad hoc
+  `ButtonStyle` or one-off `SnackBar` in a screen: use (or add) the part in
+  `lib/ui/`, and move every existing copy to it in the same change.
+- Parts take parameters, not app data (no stores, api or models inside
+  `lib/ui/`), and each has a widget test.
+- Until `lib/ui/` exists, the first change that needs a shared part creates
+  it, following the web app's `apps/web/src/ui/` as the model.
