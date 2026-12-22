@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   getStorageAudio: vi.fn(),
   deleteDocAudio: vi.fn(async () => {}),
   deleteUnusedAudio: vi.fn(async () => {}),
+  deleteExport: vi.fn(async () => {}),
   docCoverUrl: (id: string) => `/c/${id}`,
 }));
 vi.mock("../api/client", () => api);
@@ -73,6 +74,35 @@ describe("OnDiskTab", () => {
     expect(books[1].fraction).toBe(0.4);
     // A downloaded book that stopped half way is partly prepared too.
     expect(classify([sdoc("c", 2, 10, { downloaded: true })], new Set())[0].group).toBe("partial");
+  });
+
+  it("lists exported audiobooks of books with no other audio, and deletes one after confirming", async () => {
+    const exp = (job_id: string, bytes: number) => ({ job_id, format: "m4b", bytes });
+    api.getStorageAudio.mockResolvedValue({
+      total_bytes: 600_000_000,
+      docs: [
+        sdoc("a", 0, 0, { audio_bytes: 0, exports_bytes: 200_000_000, voices: [], exports: [exp("j1", 200_000_000)] }),
+        sdoc("b", 0, 0, { audio_bytes: 0, exports_bytes: 400_000_000, voices: [], exports: [exp("j2", 400_000_000)] }),
+      ],
+    } satisfies StorageAudio);
+    await act(async () => root.render(<OnDiskTab header={() => null} currentDocId={null} onSelect={() => {}} />));
+    expect(container.querySelectorAll(".disk-row")).toHaveLength(0);
+    expect(container.querySelector(".disk-legend")!.textContent).toContain("Exported audiobooks");
+    expect(container.textContent).toContain("the space above is exported audiobooks");
+    const jobs = () => [...container.querySelectorAll(".disk-export")].map((r) => r.getAttribute("data-job-id"));
+    expect(jobs()).toEqual(["j2", "j1"]);
+    expect(container.querySelector('[data-job-id="j2"]')!.textContent).toContain("Book b");
+
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Delete the export of Book a"]')!.click());
+    expect(api.deleteExport).not.toHaveBeenCalled();
+    const confirm = [...container.querySelectorAll(".disk-export button")].find((b) => b.textContent === "Delete") as HTMLButtonElement;
+    api.getStorageAudio.mockResolvedValue({
+      total_bytes: 400_000_000,
+      docs: [sdoc("b", 0, 0, { audio_bytes: 0, exports_bytes: 400_000_000, voices: [], exports: [exp("j2", 400_000_000)] })],
+    } satisfies StorageAudio);
+    await act(async () => confirm.click());
+    expect(api.deleteExport).toHaveBeenCalledWith("j1");
+    expect(jobs()).toEqual(["j2"]);
   });
 
   it("describes a book by its complete voice, by name", () => {

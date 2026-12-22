@@ -8,6 +8,10 @@
  * - Partly prepared: prepared in part (in the queue, or stopped).
  * - From listening: a few parts from playing the book.
  *
+ * Exported audiobooks (an .m4b or .mp3 made by Export) count in the total
+ * too, so they get their own part of the bar and a short list under the
+ * table, each with a delete: a book can have an export and no other audio.
+ *
  * Each row names the voice (and voice model) the audio was made with, its
  * status and size, and can delete the audio (asks inline first). A
  * checkbox column selects books (the header one: every shown book) for
@@ -109,6 +113,9 @@ export function OnDiskTab({
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [bulk, setBulk] = useState<"confirm-delete" | "prepare" | null>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
+  const [confirmExport, setConfirmExport] = useState<string | null>(null);
+  const [removingExports, setRemovingExports] = useState<Set<string>>(() => new Set());
+  const [exportError, setExportError] = useState<{ id: string; message: string } | null>(null);
   const documents = useReaderStore((s) => s.documents);
   const engines = useReaderStore((s) => s.engines);
   const queueItems = useReaderStore((s) => s.generation?.items);
@@ -192,6 +199,25 @@ export function OnDiskTab({
     }
   }
 
+  async function deleteExportFile(jobId: string): Promise<void> {
+    setExportError(null);
+    setConfirmExport(null);
+    setRemovingExports((prev) => new Set(prev).add(jobId));
+    try {
+      await api.deleteExport(jobId);
+      await refresh();
+    } catch (err) {
+      if (mounted.current) setExportError({ id: jobId, message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      if (mounted.current)
+        setRemovingExports((prev) => {
+          const next = new Set(prev);
+          next.delete(jobId);
+          return next;
+        });
+    }
+  }
+
   async function deleteUnused(docId: string): Promise<void> {
     setRowError(null);
     setUnusedId(null);
@@ -245,7 +271,16 @@ export function OnDiskTab({
     const list = books.filter((b) => b.group === g.id);
     return { ...g, count: list.length, bytes: list.reduce((n, b) => n + b.doc.audio_bytes, 0) };
   });
-  const barTotal = totals.reduce((n, t) => n + t.bytes, 0);
+  const exported = (data?.docs ?? [])
+    .flatMap((doc) => doc.exports.map((exp) => ({ doc, exp })))
+    .filter((x) => x.exp.bytes > 0 && !removingExports.has(x.exp.job_id))
+    .sort((a, b) => b.exp.bytes - a.exp.bytes || a.doc.title.localeCompare(b.doc.title));
+  const exportedBytes = exported.reduce((n, x) => n + x.exp.bytes, 0);
+  const segments = [
+    ...totals,
+    { id: "exports", label: "Exported audiobooks", tone: "exports", count: exported.length, bytes: exportedBytes },
+  ];
+  const barTotal = segments.reduce((n, t) => n + t.bytes, 0);
   const withAudio = new Set(books.map((b) => b.doc.doc_id));
   const notPrepared = documents.filter((d) => !d.deleted_at && !withAudio.has(d.id)).length;
   // A filter whose group emptied (its last book deleted) falls back to All.
@@ -424,13 +459,17 @@ export function OnDiskTab({
                 <span className="disk-usage-bytes">
                   {formatBytes(
                     data.total_bytes -
-                      data.docs.filter((d) => removing.has(d.doc_id)).reduce((n, d) => n + d.audio_bytes, 0),
+                      data.docs.filter((d) => removing.has(d.doc_id)).reduce((n, d) => n + d.audio_bytes, 0) -
+                      data.docs
+                        .flatMap((d) => d.exports)
+                        .filter((e) => removingExports.has(e.job_id))
+                        .reduce((n, e) => n + e.bytes, 0),
                   )}
                 </span> of audio on this computer
               </p>
               {barTotal > 0 && (
                 <div className="disk-usage-bar" aria-hidden="true">
-                  {totals
+                  {segments
                     .filter((t) => t.bytes > 0)
                     .map((t) => (
                       <span key={t.id} className={`disk-seg ${t.tone}`} style={{ flexGrow: t.bytes }} />
@@ -438,7 +477,7 @@ export function OnDiskTab({
                 </div>
               )}
               <ul className="disk-legend">
-                {totals
+                {segments
                   .filter((t) => t.count > 0)
                   .map((t) => (
                     <li key={t.id}>
@@ -457,7 +496,11 @@ export function OnDiskTab({
               </div>
             )}
             {books.length === 0 ? (
-              <p className="disk-hint">No book has audio on this computer yet.</p>
+              <p className="disk-hint">
+                {exported.length > 0
+                  ? "No book has audio to play on this computer: the space above is exported audiobooks."
+                  : "No book has audio on this computer yet."}
+              </p>
             ) : (
               <>
                 <div className="collection-chips disk-filter" role="group" aria-label="Show">
@@ -562,6 +605,54 @@ export function OnDiskTab({
                   />
                 )}
               </>
+            )}
+            {exported.length > 0 && (
+              <section className="disk-exports" aria-label="Exported audiobooks">
+                <h3 className="disk-exports-title">Exported audiobooks</h3>
+                <ul className="disk-exports-list">
+                  {exported.map(({ doc, exp }) => {
+                    const error = exportError?.id === exp.job_id ? exportError.message : null;
+                    return (
+                      <li key={exp.job_id} className="disk-export" data-job-id={exp.job_id}>
+                        <button type="button" className="disk-title" title={doc.title} onClick={() => onSelect(doc.doc_id)}>
+                          {doc.title}
+                        </button>
+                        <span className="disk-export-format">{exp.format.toUpperCase()}</span>
+                        <span className="disk-size">{formatBytes(exp.bytes)}</span>
+                        {confirmExport === exp.job_id ? (
+                          <span className="disk-export-confirm" role="group" aria-label={`Delete the export of ${doc.title}`}>
+                            <button
+                              type="button"
+                              className="disk-confirm-delete"
+                              onClick={() => void deleteExportFile(exp.job_id)}
+                            >
+                              Delete
+                            </button>
+                            <button type="button" className="disk-confirm-cancel" onClick={() => setConfirmExport(null)}>
+                              Cancel
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="disk-delete"
+                            aria-label={`Delete the export of ${doc.title}`}
+                            title="Delete this exported file"
+                            onClick={() => setConfirmExport(exp.job_id)}
+                          >
+                            <IconNavTrash />
+                          </button>
+                        )}
+                        {error && (
+                          <span className="disk-error" role="alert">
+                            {error}
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
             )}
           </>
         )}
