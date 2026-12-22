@@ -728,6 +728,10 @@ export function PlayerBar({
         );
       })()}
 
+      {/* Bookmarking is about what's being read, so it sits with the book
+          (at the end of this zone), not among the playback controls. */}
+      <BookmarkButton />
+
       {/* Status line: lives beside (not inside) the open-in-reader button so
           it can be a button of its own. Positioned under the meta by CSS. */}
       {currentChunkFailed ? (
@@ -867,22 +871,42 @@ export function PlayerBar({
         />
       </div>
 
+      {/* Three groups: how it plays (speed, voice, stop timer), where it
+          plays (device, volume), then More, last as overflow menus are. */}
       <div className="player-bar-actions">
-        <SpeedControl speed={doc.speed} onChange={(v) => void player.setSpeed(v)} />
-        <button
-          ref={voiceButtonRef}
-          type="button"
-          className="player-bar-voice"
-          aria-label={`Voice: ${voiceLabel}`}
-          title={`Voice: ${voiceLabel}`}
-          aria-expanded={pickerOpen}
-          aria-controls={pickerOpen ? VOICE_PANEL_ID : undefined}
-          onClick={() => (pickerOpen ? closePicker() : setPickerOpen(true))}
-        >
-          <VoiceGlyph />
-          <span className="player-bar-voice-name">{currentVoice?.name ?? "Voice"}</span>
-        </button>
-        <SleepTimerControl />
+        <div className="player-bar-group">
+          <SpeedControl speed={doc.speed} onChange={(v) => void player.setSpeed(v)} />
+          <button
+            ref={voiceButtonRef}
+            type="button"
+            className="player-bar-voice"
+            aria-label={`Voice: ${voiceLabel}`}
+            title={`Voice: ${voiceLabel}`}
+            aria-expanded={pickerOpen}
+            aria-controls={pickerOpen ? VOICE_PANEL_ID : undefined}
+            onClick={() => (pickerOpen ? closePicker() : setPickerOpen(true))}
+          >
+            <VoiceGlyph />
+            <span className="player-bar-voice-name">{currentVoice?.name ?? "Voice"}</span>
+          </button>
+          <SleepTimerControl />
+        </div>
+
+        <div className="player-bar-group">
+          {showDevices && (
+            <DevicesButton
+              buttonClass="player-bar-icon"
+              current={activeDevice({ desktopPlaying: isActivePlaybackState(playbackState), phonePlaying, desktopLoaded: true, desktopPlayedAt, phonePlayedAt })}
+              phoneName={phoneName(phoneReport, phoneRemote)}
+              phoneConnected={phoneRemote.connected}
+              onPickDesktop={() => player.transferHere()}
+              onPickPhone={() => player.transferToPhone()}
+              playing={isActivePlaybackState(playbackState) || phonePlaying}
+              onStopPhone={phoneReport ? () => void postPhoneCommand({ action: "stop" }).catch(() => {}) : undefined}
+            />
+          )}
+          <VolumeControl volume={volume} onChange={setStoreVolume} />
+        </div>
 
         <MoreMenu
           doc={doc}
@@ -895,23 +919,6 @@ export function PlayerBar({
           onVoice={() => setPickerOpen(true)}
           onExport={() => setExportOpen(true)}
         />
-
-        {showDevices && (
-          <DevicesButton
-            buttonClass="player-bar-icon"
-            current={activeDevice({ desktopPlaying: isActivePlaybackState(playbackState), phonePlaying, desktopLoaded: true, desktopPlayedAt, phonePlayedAt })}
-            phoneName={phoneName(phoneReport, phoneRemote)}
-            phoneConnected={phoneRemote.connected}
-            onPickDesktop={() => player.transferHere()}
-            onPickPhone={() => player.transferToPhone()}
-            playing={isActivePlaybackState(playbackState) || phonePlaying}
-            onStopPhone={phoneReport ? () => void postPhoneCommand({ action: "stop" }).catch(() => {}) : undefined}
-          />
-        )}
-
-        <BookmarkButton />
-
-        <VolumeControl volume={volume} onChange={setStoreVolume} />
       </div>
 
       {exportOpen && <ExportDialog onClose={() => setExportOpen(false)} />}

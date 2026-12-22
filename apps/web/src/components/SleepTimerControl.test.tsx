@@ -51,7 +51,9 @@ describe("SleepTimerControl", () => {
       ...container.querySelectorAll<HTMLButtonElement>(
         ".player-bar-sleep-popover button",
       ),
-    ].find((b) => b.textContent === name)!;
+    ].find((b) => b.firstChild?.textContent === name)!;
+  const ring = () => q(".player-bar-sleep-ring-left");
+  const tip = () => q(".player-bar-sleep").getAttribute("title");
   const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 
   beforeEach(() => {
@@ -86,7 +88,8 @@ describe("SleepTimerControl", () => {
   });
 
   it("opens a popover with end of chapter first, then the lengths, and no Cancel while idle", () => {
-    expect(q(".player-bar-sleep-time")).toBeNull();
+    expect(q(".player-bar-sleep-ring")).toBeNull();
+    expect(tip()).toBe("Stop playing after…");
     click(q(".player-bar-sleep"));
     const names = [
       ...container.querySelectorAll(".player-bar-sleep-popover button"),
@@ -105,15 +108,20 @@ describe("SleepTimerControl", () => {
     );
   });
 
-  it("shows the remaining time on the button while active and counts down", () => {
+  it("shows a ring that empties, the time left in the tooltip, and keeps the button's width", () => {
     click(q(".player-bar-sleep"));
     click(item("15 min"));
-    expect(q(".player-bar-sleep-time").textContent).toBe("15:00");
-    advance(5_000);
-    expect(q(".player-bar-sleep-time").textContent).toBe("14:55");
+    // No text on the button: it stays a 32px icon.
+    expect(q(".player-bar-sleep").textContent).toBe("");
+    expect(tip()).toBe("Stops in 15:00");
+    expect(ring().dataset.fraction).toBe("1.000");
+    advance(450_000);
+    expect(tip()).toBe("Stops in 7:30");
+    expect(ring().dataset.fraction).toBe("0.500");
     click(q(".player-bar-sleep"));
+    expect(item("Cancel timer").textContent).toBe("Cancel timer7:30 left");
     click(item("Cancel timer"));
-    expect(q(".player-bar-sleep-time")).toBeNull();
+    expect(q(".player-bar-sleep-ring")).toBeNull();
     advance(60_000);
     expect(player.pause).not.toHaveBeenCalled();
   });
@@ -134,7 +142,7 @@ describe("SleepTimerControl", () => {
     expect(player.setFadeGain.mock.calls.at(-1)).toEqual([1]);
     // The user's volume setting is never touched by the fade.
     expect(useAudioStore.getState().volume).toBe(0.6);
-    expect(q(".player-bar-sleep-time")).toBeNull();
+    expect(q(".player-bar-sleep-ring")).toBeNull();
   });
 
   it("using the app near the end does not extend the timer", () => {
@@ -158,7 +166,10 @@ describe("SleepTimerControl", () => {
   it("end of chapter pauses when playback reaches the chapter end", () => {
     click(q(".player-bar-sleep"));
     click(item("End of chapter"));
-    expect(q(".player-bar-sleep-time").textContent).toBe("End of ch.");
+    expect(tip()).toBe("Stops at the end of the chapter");
+    advance(250);
+    expect(tip()).toBe("Stops at the end of the chapter, 0:20 left");
+    expect(ring().dataset.fraction).toBe("1.000");
     // Chapter c1 is 20 s long; play 12 s in.
     act(() =>
       useAudioStore.setState({ currentChunkId: "k2", positionOffsetS: 2 }),
@@ -182,7 +193,7 @@ describe("SleepTimerControl", () => {
     // ...then the player rolls straight into c2 between ticks.
     act(() => useAudioStore.setState({ currentChunkId: "k3", positionOffsetS: 0 }));
     expect(player.pause).toHaveBeenCalledTimes(1);
-    expect(q(".player-bar-sleep-time")).toBeNull();
+    expect(q(".player-bar-sleep-ring")).toBeNull();
   });
 
   it("pauses on a short heading chunk at the boundary", () => {
@@ -209,7 +220,8 @@ describe("SleepTimerControl", () => {
     act(() => useAudioStore.setState({ currentChunkId: "k3", positionOffsetS: 1 }));
     advance(300);
     expect(player.pause).not.toHaveBeenCalled();
-    expect(q(".player-bar-sleep-time").textContent).toBe("End of ch.");
+    // Re-aimed at c2: the ring starts full again.
+    expect(ring().dataset.fraction).toBe("1.000");
     // c2 ends at 30 s of book time; reaching it pauses.
     act(() => useAudioStore.setState({ positionOffsetS: 9.9 }));
     advance(300);
