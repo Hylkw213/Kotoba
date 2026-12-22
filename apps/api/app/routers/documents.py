@@ -42,6 +42,7 @@ from app.services.documents import (
     starts_at_body,
     with_skipped,
 )
+from app.routers.phone import REMOTE_TOPIC
 from app.services.events import GLOBAL_TOPIC
 from app.services.extraction import (
     SNIFF_BYTES,
@@ -713,20 +714,24 @@ async def update_document_position(
     await _write_position(db, doc_id, update.position_sentence_id, update.position_offset_s)
     row = await fetch_doc_row(db, doc_id)
     doc = row_to_document(row, await starts_at_body(db))
+    payload = {
+        "doc_id": doc_id,
+        "position_sentence_id": doc.position_sentence_id,
+        "position_offset_s": doc.position_offset_s,
+        "reading_progress": doc.reading_progress,
+        "finished": doc.finished,
+        "last_active_at": doc.last_active_at,
+    }
+    bus = request.app.state.bus
     # Lets every other client (the desktop library card's "N% read" when the
     # phone companion pushes a position) patch this doc without a refetch.
-    await request.app.state.bus.publish(
-        GLOBAL_TOPIC,
-        "doc.position",
-        {
-            "doc_id": doc_id,
-            "position_sentence_id": doc.position_sentence_id,
-            "position_offset_s": doc.position_offset_s,
-            "reading_progress": doc.reading_progress,
-            "finished": doc.finished,
-            "last_active_at": doc.last_active_at,
-        },
-    )
+    await bus.publish(GLOBAL_TOPIC, "doc.position", payload)
+    # And live to the phones' open `GET /api/phone/remote` streams, so the
+    # phone's Continue card follows the computer's place (#246). `device_id`
+    # (set by the desktop proxy, null from the desktop itself) lets a phone
+    # skip its own pushes.
+    device_id = request.headers.get("x-kotoba-device-id") or None
+    await bus.publish(REMOTE_TOPIC, "doc.position", {**payload, "device_id": device_id})
     return doc
 
 

@@ -10,6 +10,9 @@
 // `maxPerEndpoint` (8) in all; a socket counts as used on its first HTTP
 // request (the http server's "request" event) and a replacement is dialed at
 // once; dead sockets are dropped (TCP keepalive notices vanished phones).
+// A phone that sent nothing and acknowledged nothing for `silentMs` (60 s)
+// is dropped too, every socket of it (src/phone/liveness.js, #257): keepalive
+// never probes a socket that is busy sending, like the remote stream's pings.
 //
 // Discovery, while Kotoba runs and a phone is paired or pairing is on. Every
 // dial hands our long-lived cert to whoever answers, so we only dial networks
@@ -37,6 +40,7 @@ const nodeTls = require("node:tls");
 const nodeOs = require("node:os");
 
 const hostsMod = require("./hosts");
+const livenessMod = require("./liveness");
 
 const DEFAULTS = {
   ports: [47800, 47801, 47802, 47803],
@@ -52,6 +56,8 @@ const DEFAULTS = {
   idleTarget: 2,
   maxPerEndpoint: 8,
   keepAliveMs: 15000,
+  liveCheckMs: 10000, // how often connected phones are checked for signs of life
+  silentMs: 60000, // nothing received or acknowledged for this long: gone
 };
 
 function createDialer({
@@ -68,8 +74,10 @@ function createDialer({
   tls = nodeTls,
   timers = /** @type {Record<string, Function>} */ ({}), // setTimeout, clearTimeout, setInterval, clearInterval
   options = {},
+  now = Date.now,
 }) {
   const o = { ...DEFAULTS, ...options };
+  const liveness = livenessMod.createLiveness({ silentMs: o.silentMs, now });
   const T = {
     setTimeout: (/** @type {[() => void, number]} */ ...a) => unref(timers.setTimeout ? timers.setTimeout(...a) : setTimeout(...a)),
     clearTimeout: (h) => (timers.clearTimeout || clearTimeout)(h),
@@ -103,12 +111,14 @@ function createDialer({
   function refresh(deviceId) {
     if (stopped) return;
     if (deviceId) {
-      const now = deviceConnected(deviceId);
-      if (now && !connected.has(deviceId)) {
+      const isUp = deviceConnected(deviceId);
+      if (isUp && !connected.has(deviceId)) {
         connected.add(deviceId);
+        liveness.touch(deviceId);
         emit({ type: "connected", deviceId });
-      } else if (!now && connected.has(deviceId)) {
+      } else if (!isUp && connected.has(deviceId)) {
         connected.delete(deviceId);
+        liveness.forget(deviceId);
         emit({ type: "disconnected", deviceId });
       }
     }
@@ -228,6 +238,7 @@ function createDialer({
   // The http server saw a request on this socket: it is no longer idle.
   function noteUsed(socket) {
     const conn = connByTls.get(socket);
+    if (conn && conn.ep.authed && conn.ep.deviceId) liveness.touch(conn.ep.deviceId);
     if (!conn || conn.state !== "idle") return;
     conn.state = "used";
     T.clearTimeout(conn.timers.wait);
@@ -242,6 +253,7 @@ function createDialer({
     const former = ep.deviceId;
     ep.deviceId = deviceId;
     ep.authed = true;
+    liveness.touch(deviceId);
     if (conn.state === "idle") conn.state = "used";
     for (const c of ep.conns) T.clearTimeout(c.timers.wait);
     try {
@@ -336,6 +348,28 @@ function createDialer({
     sweep();
   }
 
+  // Every `liveCheckMs`: a connected phone that has shown no sign of life
+  // (liveness.js) for `silentMs` is gone; its sockets go too, the remote
+  // stream's included, and the known loop redials it as usual.
+  function checkAlive() {
+    if (stopped) return;
+    for (const id of [...connected]) {
+      const conns = [];
+      for (const ep of endpoints.values()) if (ep.deviceId === id && ep.authed) for (const c of ep.conns) if (c.raw && c.tls && !c.closed) conns.push(c);
+      liveness.observe(id, conns);
+      if (!liveness.silent(id)) continue;
+      for (const ep of [...endpoints.values()]) {
+        if (ep.deviceId !== id) continue;
+        // Out of the map first, and no longer authed: cleanup() would
+        // otherwise top it up with fresh dials as each socket goes.
+        endpoints.delete(ep.key);
+        ep.authed = false;
+        for (const c of [...ep.conns]) destroyConn(c);
+      }
+      refresh(id);
+    }
+  }
+
   function unreachableSweep() {
     if (stopped) return;
     if (devices.list().some((d) => !connected.has(d.id))) sweep();
@@ -370,6 +404,7 @@ function createDialer({
     loops.known = T.setInterval(tick, o.knownMs);
     loops.net = T.setInterval(networkChanged, o.netPollMs);
     loops.unreachable = T.setInterval(unreachableSweep, o.unreachableSweepMs);
+    loops.alive = T.setInterval(checkAlive, o.liveCheckMs);
     tick();
     sweep();
     updateSearching();
@@ -388,6 +423,7 @@ function createDialer({
       endpoints.delete(ep.key);
     }
     connected.delete(id);
+    liveness.forget(id);
     updateSearching();
   }
 
@@ -430,6 +466,7 @@ function createDialer({
     isConnected: (id) => connected.has(id),
     searching: () => searching,
     snapshot,
+    checkAlive,
   };
 }
 

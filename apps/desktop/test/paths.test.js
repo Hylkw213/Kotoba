@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { resolvePaths, baseDir, logDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, linkDevSource, firstNotOwned, PYTHON_PACKAGES, MAX_PARALLEL } = require("../src/paths");
+const { resolvePaths, baseDir, logDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, linkDevSource, firstNotOwned, firstNotWritable, folderProblem, PYTHON_PACKAGES, MAX_PARALLEL } = require("../src/paths");
 
 // Uses a real temp dir (not a mocked fs) -- resolvePaths' job is exactly
 // "create these real directories", so faking fs would test nothing.
@@ -135,3 +135,57 @@ test("paths: a runtime dir only just too long for engine-24.sock falls back to /
   assert.equal(r, path.join(tmp, `kotoba-${process.getuid()}`));
 });
 
+
+test("firstNotWritable: null when everything can be written, missing dirs ignored (#244)", () => {
+  const home = tmpHome();
+  fs.mkdirSync(path.join(home, "data"));
+  fs.writeFileSync(path.join(home, "data", "kotoba.sqlite"), "");
+  assert.equal(firstNotWritable([path.join(home, "data"), path.join(home, "nope")]), null);
+  assert.deepEqual(fs.readdirSync(path.join(home, "data")), ["kotoba.sqlite"]); // the probe is gone
+});
+
+test("firstNotWritable: a folder or a file in it that can't be written (#244)", { skip: process.platform === "win32" || process.getuid() === 0 }, () => {
+  const home = tmpHome();
+  const data = path.join(home, "data");
+  fs.mkdirSync(data);
+  fs.writeFileSync(path.join(data, "kotoba.sqlite"), "");
+  fs.chmodSync(path.join(data, "kotoba.sqlite"), 0o444);
+  assert.deepEqual(firstNotWritable([data]), { path: path.join(data, "kotoba.sqlite"), code: "EACCES" });
+  fs.chmodSync(data, 0o555);
+  try {
+    assert.deepEqual(firstNotWritable([data]), { path: data, code: "EACCES" });
+  } finally {
+    fs.chmodSync(data, 0o755);
+  }
+});
+
+test("firstNotWritable: a read-only disk, and what the start screen says (#244)", () => {
+  const erofs = () => Object.assign(new Error("read-only file system"), { code: "EROFS" });
+  const fakeFs = {
+    statSync: () => ({ isDirectory: () => true }),
+    readdirSync: () => [],
+    writeFileSync: () => {
+      throw erofs();
+    },
+    unlinkSync: () => {},
+    accessSync: () => {},
+  };
+  const found = firstNotWritable(["/home/u/.local/share/kotoba/data"], fakeFs);
+  assert.deepEqual(found, { path: "/home/u/.local/share/kotoba/data", code: "EROFS" });
+  const problem = folderProblem(["/home/u/.local/share/kotoba/data"], { fsImpl: fakeFs });
+  assert.equal(problem.text, "Kotoba can't write to its data folder");
+  assert.match(problem.advice, /^\/home\/u\/\.local\/share\/kotoba\/data can't be written to\. The disk it is on is read-only/);
+  assert.match(problem.details, /Error: EROFS/);
+  assert.deepEqual(problem.buttons, [{ id: "retry", label: "Check again" }]);
+});
+
+test("folderProblem: null when all is well; another user's files come first (#244)", () => {
+  const home = tmpHome();
+  fs.mkdirSync(path.join(home, "data"));
+  assert.equal(folderProblem([path.join(home, "data")], { uid: process.getuid?.() ?? null }), null);
+  if (process.getuid) {
+    const p = folderProblem([path.join(home, "data")], { uid: process.getuid() + 1, user: "me" });
+    assert.equal(p.text, "Kotoba can't write to its own files");
+    assert.equal(p.command, `sudo chown -R me: ${home}`);
+  }
+});

@@ -212,4 +212,70 @@ function firstNotOwned(dirs, uid) {
   return null;
 }
 
-module.exports = { MAX_PARALLEL, ENGINE_SOCKET_NAMES, VOICE_MODEL_IDS, baseDir, phoneParentDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };
+// The first of `dirs` (or a file right in one of them, such as the
+// database) that Kotoba can't write to, as { path, code }, or null (#244).
+// Owned by us isn't enough: a read-only mount (or a disk the kernel
+// remounted read-only after an error) or a mode without write leaves the
+// api starting as if all were well, then failing every write. Tries a real
+// write in each folder (removed again); missing folders are skipped.
+const NOT_WRITABLE_CODES = new Set(["EROFS", "EACCES", "EPERM"]);
+
+function firstNotWritable(dirs, fsImpl = fs) {
+  for (const dir of dirs) {
+    let entries;
+    try {
+      if (!fsImpl.statSync(dir).isDirectory()) continue;
+      entries = fsImpl.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue; // not there yet: created later, by something that says so
+    }
+    const probe = path.join(dir, `.kotoba-write-test-${process.pid}`);
+    try {
+      fsImpl.writeFileSync(probe, "");
+      fsImpl.unlinkSync(probe);
+    } catch (err) {
+      if (NOT_WRITABLE_CODES.has(err.code)) return { path: dir, code: err.code };
+    }
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const file = path.join(dir, entry.name);
+      try {
+        fsImpl.accessSync(file, fs.constants.W_OK);
+      } catch (err) {
+        if (NOT_WRITABLE_CODES.has(err.code)) return { path: file, code: err.code };
+      }
+    }
+  }
+  return null;
+}
+
+// What the start-error screen says when Kotoba can't write to its folders,
+// or null when it can (#244): { text, advice, details, command?, buttons }
+// for fail() in main.js. `uid` null (Windows) skips the owner check.
+function folderProblem(dirs, { uid = null, user = "", fsImpl = fs } = {}) {
+  const buttons = [{ id: "retry", label: "Check again" }];
+  const notOwned = uid === null ? null : firstNotOwned(dirs, uid);
+  if (notOwned) {
+    return {
+      text: "Kotoba can't write to its own files",
+      advice: `${notOwned} belongs to another user. The Docker version of Kotoba ran as root and left files like this behind; the app now runs as you, so it needs them back.`,
+      details: `Owned by another user: ${notOwned}`,
+      command: `sudo chown -R ${user}: ${path.dirname(dirs[0])}`,
+      buttons,
+    };
+  }
+  const found = firstNotWritable(dirs, fsImpl);
+  if (!found) return null;
+  const advice =
+    found.code === "EROFS"
+      ? "The disk it is on is read-only. Check the disk: Linux makes a disk read-only after an error on it."
+      : "Check the folder's owner and permissions.";
+  return {
+    text: "Kotoba can't write to its data folder",
+    advice: `${found.path} can't be written to. ${advice} Then press Check again.`,
+    details: `Path: ${found.path}\nError: ${found.code}`,
+    buttons,
+  };
+}
+
+module.exports = { MAX_PARALLEL, ENGINE_SOCKET_NAMES, VOICE_MODEL_IDS, baseDir, phoneParentDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, firstNotWritable, folderProblem, PYTHON_PACKAGES };
