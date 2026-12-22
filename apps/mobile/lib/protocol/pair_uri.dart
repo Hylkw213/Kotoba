@@ -17,6 +17,12 @@ class PairUri {
 
   static final _fpRe = RegExp(r'^[0-9a-f]{64}$');
 
+  /// What a pairing link that was damaged on the way (cut off, mangled by
+  /// a chat app) is told with.
+  static const damaged =
+      "That pairing link is damaged. Copy it again from Kotoba's Phone "
+      'panel on your computer, or scan the code.';
+
   /// Throws [FormatException] (with a human-readable message) if [raw] is not
   /// a valid version-2 pairing URI.
   static PairUri parse(String raw) {
@@ -30,7 +36,15 @@ class PairUri {
     if (uri.scheme != 'kotoba-pair') {
       throw const FormatException('Not a Kotoba pairing link');
     }
-    final q = uri.queryParameters;
+    // Decoding the query is where a damaged link fails: a cut-off or
+    // altered `%E0%A4` is no UTF-8, and `queryParameters` says so in a
+    // FormatException not meant for people (#273).
+    final Map<String, String> q;
+    try {
+      q = uri.queryParameters;
+    } on FormatException {
+      throw const FormatException(damaged);
+    }
     if (q['v'] == '1') {
       throw const FormatException(
         'This pairing code is from an older Kotoba. Update Kotoba on your computer, then scan the new code.',
