@@ -286,6 +286,17 @@ function alignMenuDropdown(el: HTMLDivElement | null): void {
   }
 }
 
+/** What `Library` hands a function `header` (the Continue row), so cards
+ * outside the grid take part in the same selection. */
+export type HeaderSelection = {
+  selecting: boolean;
+  isSelected: (docId: string) => boolean;
+  /** A click in select mode (shift extends the range, in grid order). */
+  toggle: (doc: Document, shift: boolean) => void;
+  /** Ctrl/Cmd-click outside select mode: start selecting with this book. */
+  start: (doc: Document) => void;
+};
+
 export function Library({
   currentDocId,
   onSelect,
@@ -309,8 +320,9 @@ export function Library({
   emptyMessage?: string;
   /** Optional node rendered inside the scrolling grid container, spanning
    * every column above the cards (the Library tab's "Continue listening"
-   * row), so it scrolls away with the grid. Not shown with the empty state. */
-  header?: ReactNode;
+   * row), so it scrolls away with the grid. Not shown with the empty state.
+   * A function gets the selection, so its cards can be selected too. */
+  header?: ReactNode | ((selection: HeaderSelection) => ReactNode);
   /** A section heading ("All books") rendered above the cards, after
    * `header`, spanning every column. */
   heading?: string;
@@ -439,6 +451,16 @@ export function Library({
       else next.add(doc.id);
       return next;
     });
+    anchorIdRef.current = doc.id;
+  }
+
+  /** Ctrl/Cmd-click (or ⋯ > Select) outside select mode: turn it on with
+   * this book selected. */
+  function startSelecting(doc: Document): void {
+    setOpenMenuDocId(null);
+    setSelecting(true);
+    if (doc.status !== "ready") return;
+    setSelectedIds(new Set([doc.id]));
     anchorIdRef.current = doc.id;
   }
 
@@ -583,6 +605,16 @@ export function Library({
     return <div className="library-empty">{emptyMessage}</div>;
   }
 
+  const headerNode =
+    typeof header === "function"
+      ? header({
+          selecting,
+          isSelected: (id) => selectedIds.has(id),
+          toggle: toggleDoc,
+          start: startSelecting,
+        })
+      : header;
+
   // One line for the whole library, gone once every book is ready.
   const importable = allDocuments.filter((d) => d.status !== "failed");
   const readyCount = importable.filter((d) => d.status === "ready").length;
@@ -595,7 +627,7 @@ export function Library({
         </div>
       )}
       <div className="library">
-      {header && <div className="library-header">{header}</div>}
+      {headerNode && <div className="library-header">{headerNode}</div>}
       {heading &&
         (selecting ? (
           <div className="library-select-head library-heading">
@@ -634,7 +666,11 @@ export function Library({
           className={`library-item${doc.id === currentDocId ? " active" : ""}${selecting ? " selecting" : ""}${selecting && selectedIds.has(doc.id) ? " selected" : ""}`}
           data-doc-id={doc.id}
           tabIndex={selecting ? -1 : 0}
-          onClick={(e) => (selecting ? toggleDoc(doc, e.shiftKey) : onSelect(doc.id))}
+          onClick={(e) => {
+            if (selecting) toggleDoc(doc, e.shiftKey);
+            else if (e.ctrlKey || e.metaKey) startSelecting(doc);
+            else onSelect(doc.id);
+          }}
           // Right-click (or the Menu key) opens the same menu as the ⋯ button.
           onContextMenu={(e) => {
             if (selecting) return;
@@ -790,6 +826,18 @@ export function Library({
                     </>
                   )
                 )}
+                <button
+                  type="button"
+                  className="library-item-menu-item"
+                  data-action="select"
+                  title="Select books to prepare, collect or mark several at once (or Ctrl-click a book)"
+                  onClick={() => startSelecting(doc)}
+                >
+                  <span className="library-item-menu-item-icon" aria-hidden="true">
+                    <IconCheck />
+                  </span>
+                  Select
+                </button>
                 <button
                   type="button"
                   className="library-item-menu-item"

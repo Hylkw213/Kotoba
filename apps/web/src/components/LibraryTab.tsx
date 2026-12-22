@@ -261,7 +261,15 @@ export function LibraryTab({
         onSelect={onSelect}
         filter={(d) => d.library_book_id != null && matchesShelf(d, activeShelf, shelfContext) && (!ql || matchesLibraryQuery(d, ql))}
         emptyMessage={emptyMessage}
-        header={<ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} hidden={ql !== "" || activeShelf != null} />}
+        header={(selection) => (
+          <ContinueRow
+            docs={documents}
+            currentDocId={currentDocId}
+            onSelect={onSelect}
+            hidden={ql !== "" || activeShelf != null}
+            selection={selection}
+          />
+        )}
         heading={fullPage ? "All books" : undefined}
         sort={sort}
         selecting={selecting}
