@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from app.db import Database
-from app.services import audio_store, chunk_store, mixed_voices, timings
+from app.services import audio_store, chunk_store, disk_space, mixed_voices, timings
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.engines import EngineBadResponseError, EngineUnreachableError
 
@@ -369,6 +369,8 @@ class JobRunner:
             # This instance works again: a later failure backs off from the
             # start, not from wherever an earlier run of failures left it.
             s._engine_backoff_delay.pop(instance_id, None)
+            # Audio was saved: if the disk was full, there is room again.
+            await disk_space.report_ok()
             # Throughput / activity telemetry for `recent_chunk_rate` and
             # `active_doc_ids`: every chunk of every doc, queued or playing.
             s._chunk_completions.append((time.monotonic(), engine_id))
@@ -458,6 +460,12 @@ class JobRunner:
                         s.forget_chunk(doc_id, chunk_id)
             finally:
                 reserved.discard(job["key"])
+                if landed is None:
+                    # The part is free again: a sibling replica that is
+                    # fine takes it now, not after its idle poll. Else a
+                    # replica that fails fast keeps grabbing it back before
+                    # the healthy one ever looks (#248's flaky test).
+                    s._dispatcher.wake_siblings(instance_id)
                 s._wake_instance(instance_id)
 
     async def _text_changed(
@@ -571,27 +579,32 @@ class JobRunner:
         failure never reaches `MAX_ATTEMPTS`: it was never the chunk's
         fault, so it stays `pending` (paced by the backoff). Neither does a
         failed audio write (`audio_store.AudioWriteError`): it stays
-        `pending` and backs the instance off, so the scheduler keeps trying
-        every 30 s or so and carries on by itself once there is room. Anything else
+        `pending`, and every instance waits `STORAGE_RETRY_S` (not the
+        engine's backoff: the engine is fine), so the scheduler carries on by
+        itself once there is room. A full disk is also reported to
+        `disk_space`, which tells the user. Anything else
         keeps the untagged, eventually-permanent behavior and must not
         auto-resurrect just because the engine came back."""
         s = self._s
         engine_id = instance_id.split("#", 1)[0]
-        storage = isinstance(exc, audio_store.AudioWriteError)
-        engine_side = storage or _is_engine_side_exc(exc)
-        if engine_side:
-            # For a full or read-only disk too: every other part would fail
-            # the same way, so the queue waits a while before the next one.
-            s._note_engine_unreachable(instance_id)
-
-        if storage:
-            # Attempts untouched: once there is room again the part gets its
-            # full `MAX_ATTEMPTS` for real failures.
+        if isinstance(exc, audio_store.AudioWriteError):
+            # A full or read-only disk: every other part would fail the same
+            # way, so the queue waits a while before the next one. Not the
+            # engine's fault, so not its backoff (#243). Attempts untouched:
+            # once there is room again the part gets its full
+            # `MAX_ATTEMPTS` for real failures.
+            s._note_storage_failure()
+            if disk_space.is_disk_full(exc):
+                await disk_space.report_full()
             await audio_store.set_status(
                 s.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending",
                 error=f"{tunables.TRANSIENT_ERROR_PREFIX}{exc.strerror}",
             )
             return
+
+        engine_side = _is_engine_side_exc(exc)
+        if engine_side:
+            s._note_engine_unreachable(instance_id)
 
         if _is_engine_unreachable_exc(exc):
             await audio_store.increment_attempts(s.db, doc_id, chunk_id, engine_id, voice_id, speed)
