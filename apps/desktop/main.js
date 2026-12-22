@@ -1106,7 +1106,14 @@ const UPDATE_HANDLERS = {
   get: () => updateChecker().state(),
   check: () => updateChecker().check().catch((err) => ({ error: err.message })),
   setWeekly: (on) => updateChecker().setWeekly(on === true),
-  install: (version) => installer().install(version).catch((err) => ({ error: err.message })),
+  setTestBuilds: (on) => updateChecker().setTestBuilds(on === true),
+  // A test build only while "Show test builds" is on (#321).
+  install: (version) =>
+    updatesMod.isTestVersion(version) && !updateChecker().state().testBuilds
+      ? { error: "Turn on Show test builds to install a test build." }
+      : installer()
+          .install(version)
+          .catch((err) => ({ error: err.message })),
   cancelInstall: () => installer().cancel(),
   // AppImage: the new file is already in place, so start it. Windows: run
   // the installer once Kotoba has stopped; it starts the new version.

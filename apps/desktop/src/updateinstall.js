@@ -45,6 +45,7 @@ const NO_MANIFEST = "This release has no list of its files, so Kotoba can't inst
 const NO_FILE = "This release has no package for this kind of install. Download it from GitHub instead.";
 const MISMATCH = "The download didn't match what the release lists, so it was deleted. Try again.";
 const STALLED = "The download stopped. Check your internet connection and try again.";
+const TEST_CHANGED = "A newer test build came out since the check. Check for updates again.";
 
 function failure(message, code) {
   const err = /** @type {Error & { code?: string }} */ (new Error(message));
@@ -105,7 +106,11 @@ function parseManifest(json, version) {
   return { version, schema: Number.isSafeInteger(json.schema) ? json.schema : null, files };
 }
 
-const downloadBase = (version) => `https://github.com/${REPO}/releases/download/v${version}`;
+// A test build (X.Y.Z-dev.N, #321) comes from the rolling `latest-build`
+// release; a release from its own vX.Y.Z tag.
+const isTestVersion = (version) => /-dev\.\d+$/.test(version);
+const downloadBase = (version) =>
+  `https://github.com/${REPO}/releases/download/${isTestVersion(version) ? "latest-build" : `v${version}`}`;
 
 /**
  * @param {object} deps
@@ -169,6 +174,9 @@ function createInstaller({
       throw failure(BUSY, "busy");
     }
     const manifest = parseManifest(json, version);
+    // latest-build is rebuilt in place: it may be a newer one by now.
+    if (!manifest && isTestVersion(version) && json && typeof json.version === "string" && json.version !== version)
+      throw failure(TEST_CHANGED, "changed");
     if (!manifest) throw failure(NO_MANIFEST, "no-manifest");
     return manifest;
   }
@@ -235,7 +243,7 @@ function createInstaller({
   // "show the link").
   async function install(version) {
     if (!canSelfInstall(kind)) throw new Error("this install can't update itself");
-    if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error("bad version");
+    if (typeof version !== "string" || !/^\d+\.\d+\.\d+(-dev\.\d+)?$/.test(version)) throw new Error("bad version");
     if (st.phase === "downloading") return state();
     if (ready && ready.version === version) return state();
     const ac = new AbortController();

@@ -774,6 +774,11 @@ body:has(.voice-panel) :is(.main, .library-view) { margin-right: var(--voice-pan
 .settings-update-install .settings-desc { margin: 0; }
 .settings-update-install .voice-model-progress { margin-top: 0; align-self: stretch; }
 .settings-update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-advanced { padding: 10px 0 4px; }
+.settings-advanced > summary { cursor: pointer; font-size: 13.5px; font-weight: 500; color: var(--text-muted); width: fit-content; }
+.settings-advanced > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+.settings-confirm { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 12px; }
+.settings-confirm .settings-desc { margin: 0; }
 .settings-update-notes {
   align-self: stretch;
   max-height: 14rem;

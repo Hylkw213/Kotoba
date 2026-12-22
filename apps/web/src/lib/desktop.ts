@@ -92,10 +92,16 @@ export interface AvailableUpdate {
   url: string;
   /** Plain text. */
   notes: string;
+  /** The rolling `latest-build` test build (X.Y.Z-dev.N), not a release. */
+  testBuild?: boolean;
 }
 
 export interface UpdatesState {
   currentVersion: string;
+  /** This copy is a test build (X.Y.Z-dev.N). */
+  isTestBuild?: boolean;
+  /** "Show test builds" (Settings > Updates > Advanced), off by default. */
+  testBuilds?: boolean;
   /** The weekly check is on (off by default). */
   weekly: boolean;
   /** Epoch milliseconds of the last check that got an answer. */
@@ -132,6 +138,8 @@ export interface UpdatesBridge {
   /** Asks GitHub for the latest release. */
   check(): Promise<UpdatesState | { error: string }>;
   setWeekly(on: boolean): Promise<UpdatesState>;
+  /** Show test builds. Optional: an older desktop has none. */
+  setTestBuilds?(on: boolean): Promise<UpdatesState>;
   /** A weekly check found a new version. Returns an unsubscribe function. */
   onFound(cb: (update: AvailableUpdate) => void): () => void;
   /** Download and check `version` (only on a click). Optional: an older desktop has none. */
