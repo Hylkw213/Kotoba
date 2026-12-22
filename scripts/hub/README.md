@@ -4,16 +4,19 @@
 so you can click through what an agent changed without opening a desktop
 window per worktree (issue #300).
 
-- **http://localhost:7000** has **dev → main** across the top, always:
-  what's landed on dev and not on main yet (with the issues), whether dev
-  is on GitHub, the promote PR and its checks (or "In sync"), main's
-  newest commit and the last release. Below it the other worktrees, by
-  whose move it is, each with where its work is: **uncommitted**, **N
-  commits not landed**, or **on dev / on main** (then it can be removed;
-  the page gives the `git worktree remove` command). A land is found by
-  what the commits change (`git patch-id`) or, failing that, the commit
-  subject, since a land or a squash merge makes a new commit.
-  **Start & open** starts one and opens it in a new tab. The right-hand
+- **http://localhost:7000** has **dev → main** across the top, always,
+  in one row: how many commits dev has that main lacks, `just promote` (or
+  the promote PR and its checks), main's commit and the last release, and
+  anything wrong (lands not pushed, GitHub not reachable). Click dev for
+  its commits. Below it the other worktrees, by whose move it is, each
+  with where its work is: **uncommitted**, **N commits not landed**, or
+  **on dev / on main** (then it can be removed, and the page gives the
+  `git worktree remove` command once its agent has stopped). A land is
+  found by what the commits change (`git patch-id`) or, failing that, the
+  commit subject, since a land or a squash merge makes a new commit.
+  **Start & open** starts one and opens it in a new tab; for one that
+  landed, **Open dev** (or main) comes first, since its work runs there.
+  When the hub stops answering, a bar says so and the page dims. The right-hand
   side shows what it changed (click a file for its diff), its logs, and
   its data. A worktree branched off `dev` is compared with `dev`, so it
   shows only its own change; anything else is compared with main.
