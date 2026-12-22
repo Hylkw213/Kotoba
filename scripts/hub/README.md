@@ -42,13 +42,17 @@ It starts the hub in the background if it isn't running (log in
 steps to try), starts the worktree and prints its address once it answers.
 A brief needs all three: the hub refuses one without them.
 
-On the hub page, worktrees are grouped: **Waiting on you** (a brief
-from its agent; the page shows its summary), **Agents working now**,
-and, folded, **Landed: can be removed** and **Nothing of its own**. A
-landed worktree leaves Waiting on you by itself. Worktrees with work
-that isn't landed and no agent on it are left out; the filter finds
-them. The page gives no verdict any more; `scripts/hub/hub feedback`
-only returns one given before.
+On the hub page, the list shows only **Waiting on you** (a brief from
+its agent; the page shows its summary) and **Agents working now**. A
+landed worktree leaves Waiting on you by itself. Everything else (work
+not landed with nobody on it, landed worktrees, ones with nothing of
+their own) is left out; the filter finds it. The page gives no verdict
+any more; `scripts/hub/hub feedback` only returns one given before.
+
+**What changed** looks like a pull request on GitHub: the commits, then
+each file as a card with its diff (line numbers, added and removed
+lines), a **Viewed** box that folds it and is remembered until the file
+changes again, and large or generated files folded to start with.
 
 Also: `hub status`, `hub down`, `hub list`, `hub serve` (the hub in the
 foreground, as `just hub` does).

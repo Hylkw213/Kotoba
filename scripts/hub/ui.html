@@ -123,7 +123,7 @@
   .tag.work-uncommitted{background:#33290f;color:#f0cf8a} .tag.work-unlanded{background:#1f262f;color:var(--text)} .tag.work-landed{background:var(--accent-bg);color:#a9e6c7}
   .tag.open{background:#1f262f;color:var(--dim)} .tag.merged{background:var(--violet-bg);color:var(--violet)} .tag.closed{background:var(--bad-bg);color:#f3b9b9}
 
-  .pane{max-width:56rem;padding:26px 32px 60px}
+  .pane{max-width:110rem;padding:26px 32px 60px}
   .head{display:flex;gap:16px;align-items:start}
   .head h2{font-size:22px;line-height:1.3;margin:0;letter-spacing:-.015em;text-wrap:balance}
   .head .sub{color:var(--dim);font-size:13px;margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
@@ -159,7 +159,41 @@
   td{padding:5px 8px;border-bottom:1px solid #1f2328;vertical-align:top}
   td.n{text-align:right;white-space:nowrap;width:1%}
   .add{color:var(--accent)} .del{color:var(--bad)}
-  tr.f{cursor:pointer} tr.f:hover td{background:var(--raise)}
+  /* files changed, the way GitHub shows a PR */
+  .prbar{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;font-size:13px;color:var(--dim);margin:0 0 14px}
+  .prbar b{color:var(--text)} .prbar .grow{flex:1}
+  .commits{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:22px}
+  .commits .ch{padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--line);font-size:12.5px;color:var(--dim);font-weight:600}
+  .commits .c{display:grid;grid-template-columns:1fr auto auto;gap:12px;align-items:center;padding:8px 14px;font-size:13.5px}
+  .commits .c+.c{border-top:1px solid #1f2328}
+  .commits .c .when{color:var(--faint);font-size:12.5px;white-space:nowrap}
+  .file{border:1px solid var(--line);border-radius:10px;margin-bottom:14px;background:#0f1113}
+  .fh{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:10px;padding:7px 10px 7px 8px;background:var(--panel);border-bottom:1px solid var(--line);border-radius:10px 10px 0 0;font-size:13px}
+  .file.shut .fh{border-bottom:none;border-radius:10px}
+  .fh .tw{background:none;border:none;padding:4px;color:var(--faint)} .fh .tw svg{transition:transform .15s;transform:rotate(90deg)}
+  .file.shut .fh .tw svg{transform:none}
+  .fh .path{font:12.5px ui-monospace,"JetBrains Mono",monospace;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+  .fh .path span{direction:ltr;unicode-bidi:embed} .fh .path .dir{color:var(--faint)}
+  .fh .kind{font-size:11px;padding:2px 6px;border-radius:999px;border:1px solid var(--line-strong);color:var(--dim);white-space:nowrap}
+  .fh .grow{flex:1}
+  .fh .num{font-size:12px;white-space:nowrap}
+  .bars{display:inline-flex;gap:1px} .bars i{width:8px;height:8px;border-radius:2px;background:#30353c} .bars i.a{background:#3fb27f} .bars i.d{background:#e06c6c}
+  .fh label.viewed{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dim);border:1px solid var(--line-strong);border-radius:6px;padding:3px 8px;cursor:pointer;white-space:nowrap}
+  .fh label.viewed:has(input:checked){background:#1d2b45;border-color:#2f4a70;color:var(--you-ink)}
+  .fh label.viewed input{margin:0;accent-color:var(--you)}
+  .fb{overflow-x:auto}
+  .file.shut .fb{display:none}
+  table.diff{border-collapse:collapse;width:100%;font:12px/20px ui-monospace,"JetBrains Mono",monospace;tab-size:4}
+  table.diff td{padding:0 10px;border:none;vertical-align:top;white-space:pre}
+  table.diff td.ln{width:1%;min-width:46px;text-align:right;color:#6b717b;user-select:none;padding:0 8px}
+  table.diff td.code{width:100%;padding-left:22px;position:relative}
+  table.diff td.code::before{position:absolute;left:8px;color:var(--faint)}
+  table.diff tr.add td.code{background:#12261c} table.diff tr.add td.ln{background:#163222;color:#7fbf9c} table.diff tr.add td.code::before{content:"+";color:#7fbf9c}
+  table.diff tr.del td.code{background:#2d1618} table.diff tr.del td.ln{background:#3a1c1f;color:#d99} table.diff tr.del td.code::before{content:"-";color:#d99}
+  table.diff tr.add,table.diff tr.del{color:var(--text)}
+  table.diff tr.hunk td{background:#141c2a;color:#8fa9d6;padding-top:3px;padding-bottom:3px}
+  table.diff tr.hunk td.ln{background:#18233a}
+  .fnote{padding:14px;color:var(--faint);font-size:13px;display:flex;gap:10px;align-items:center}
   .section+.section{margin-top:22px}
   pre{background:#0d0f11;border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;overflow:auto;font:12px/1.5 ui-monospace,"JetBrains Mono",monospace;max-height:60vh;margin:6px 0 4px}
   pre .a{color:#86d9ab} pre .d{color:#f09a9a} pre .h{color:var(--link)}
@@ -232,8 +266,8 @@ const GROUPS = [
   ["working", "Agents working now", "Active in the last 15 minutes."],
   ["good", "Looks good, not landed yet", "You were happy; its agent still has to land it."],
   ["open", "Work not landed", "Changes on neither dev nor main, and no agent on it now.", "hidden"],
-  ["done", "Landed: can be removed", "Everything it did is on dev or main.", "folded"],
-  ["empty", "Nothing of its own", "No commits or changes of its own.", "folded"],
+  ["done", "Landed: can be removed", "Everything it did is on dev or main.", "hidden"],
+  ["empty", "Nothing of its own", "No commits or changes of its own.", "hidden"],
 ];
 const MOVE_TAG = { you: ["you", "Ready to test"], agent: ["agent", "Needs work"], good: ["good", "Looks good"] };
 
@@ -554,30 +588,97 @@ function renderDetail() {
   renderTab(w);
 }
 
+/** A unified diff -> [{ path, old, kind, add, del, binary, hunks: [{ head, lines: [[type, oldNo, newNo, text]] }] }]. */
+function parseDiff(text) {
+  const files = [];
+  let f = null, h = null, o = 0, n = 0;
+  for (const line of String(text || "").split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      const m = / b\/(.*)$/.exec(line);
+      f = { path: m ? m[1] : line, old: null, kind: "", add: 0, del: 0, binary: false, hunks: [] };
+      files.push(f); h = null; continue;
+    }
+    if (!f) continue;
+    if (!h) {
+      if (line.startsWith("new file")) f.kind = "added";
+      else if (line.startsWith("deleted file")) f.kind = "deleted";
+      else if (line.startsWith("rename from ")) { f.old = line.slice(12); f.kind = "renamed"; }
+      else if (line.startsWith("Binary files")) f.binary = true;
+      else if (line.startsWith("+++ ") && line !== "+++ /dev/null") f.path = line.slice(6);
+    }
+    const hm = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line);
+    if (hm) { o = +hm[1]; n = +hm[2]; h = { head: line, lines: [] }; f.hunks.push(h); continue; }
+    if (!h) continue;
+    if (line.startsWith("+")) { h.lines.push(["add", "", n++, line.slice(1)]); f.add++; }
+    else if (line.startsWith("-")) { h.lines.push(["del", o++, "", line.slice(1)]); f.del++; }
+    else if (line.startsWith(" ")) h.lines.push(["ctx", o++, n++, line.slice(1)]);
+  }
+  return files;
+}
+
+// Big or generated files start folded, as on GitHub.
+const GENERATED = /(^|\/)(package-lock\.json|uv\.lock|pubspec\.lock|yarn\.lock|pnpm-lock\.yaml)$|\.(min\.js|svg)$/;
+function setOpen(f, open) { f.classList.toggle("shut", !open); f.querySelector(".tw").setAttribute("aria-expanded", String(open)); if (open) fillDiff(f); }
+function fillDiff(f) {
+  const body = f.querySelector(".fb");
+  if (body.dataset.done || !f._file) return;
+  body.dataset.done = "1";
+  const file = f._file;
+  body.innerHTML = file.binary ? `<div class="fnote">Binary file not shown.</div>` : !file.hunks.length ? `<div class="fnote">${file.kind === "renamed" ? "Renamed without changes." : "No changes to show."}</div>`
+    : `<table class="diff">${file.hunks.map((h) => `<tr class="hunk"><td class="ln"></td><td class="ln"></td><td class="code">${esc(h.head)}</td></tr>${h.lines.map(([k, a, b, x]) => `<tr class="${k}"><td class="ln">${a}</td><td class="ln">${b}</td><td class="code">${esc(x)}</td></tr>`).join("")}`).join("")}</table>`;
+}
+function fileCard(w, f, which) {
+  const total = f.add + f.del, big = total > 400 || GENERATED.test(f.path);
+  const vkey = `hubViewed:${w.name}:${which}:${f.path}:${f.add}:${f.del}`, viewed = localStorage[vkey] === "1";
+  const shut = viewed || big;
+  const a = total ? Math.round((f.add / total) * 5) : 0;
+  const bars = `<span class="bars" aria-hidden="true">${[0, 1, 2, 3, 4].map((i) => `<i class="${i < a ? "a" : i < (total ? 5 : 0) ? "d" : ""}"></i>`).join("")}</span>`;
+  const slash = f.path.lastIndexOf("/");
+  const id = "f" + Math.random().toString(36).slice(2);
+  queueMicrotask(() => { const el = document.getElementById(id); if (el) { el._file = f; if (!shut) fillDiff(el); } });
+  return `<div class="file ${shut ? "shut" : ""}" id="${id}" data-vkey="${esc(vkey)}">
+    <div class="fh"><button class="tw" aria-expanded="${!shut}" aria-label="Show or hide ${esc(f.path)}">${icon.chevron}</button>
+      <span class="path" title="${esc(f.old ? f.old + " → " + f.path : f.path)}"><span><span class="dir">${esc(f.path.slice(0, slash + 1))}</span>${esc(f.path.slice(slash + 1))}</span></span>
+      ${f.kind ? `<span class="kind">${f.kind}</span>` : ""}${big && !viewed ? `<span class="kind" title="Folded because it's large or generated">${GENERATED.test(f.path) ? "generated" : "large"}</span>` : ""}
+      <span class="grow"></span><span class="num"><span class="add">+${f.add}</span> <span class="del">−${f.del}</span></span>${bars}
+      <label class="viewed"><input type="checkbox" data-viewed ${viewed ? "checked" : ""}> Viewed</label></div>
+    <div class="fb"></div></div>`;
+}
+
 async function renderTab(w) {
   const t = $("#tabpanel"), name = w.name;
   if (tab === "changes") {
     const c = await api(`/api/worktrees/${name}/changes`);
     if (name !== selected || !t.isConnected) return;
-    const files = (rows, which) => `<table>${rows.map((f) => `<tr class="f" data-file="${esc(f.file)}" data-which="${which}" tabindex="0">
-      ${which === "committed" ? `<td class="n add">+${esc(f.add)}</td><td class="n del">−${esc(f.del)}</td>` : `<td class="n muted">${esc(f.code.trim())}</td><td class="n"></td>`}
-      <td>${esc(f.file)}</td></tr><tr hidden><td colspan="3"><pre></pre></td></tr>`).join("")}</table>`;
+    const base = esc(c.base || "main");
+    const [{ diff }, unc] = await Promise.all([
+      c.files.length ? api(`/api/worktrees/${name}/diff?which=committed`) : { diff: "" },
+      Promise.all(c.uncommitted.map((f) => api(`/api/worktrees/${name}/diff?which=uncommitted&file=${encodeURIComponent(f.file)}`).then((r) => r.diff, () => ""))),
+    ]);
+    if (name !== selected || !t.isConnected) return;
+    const committed = parseDiff(diff), uncommitted = parseDiff(unc.join("\n"));
+    const sum = (fs, k) => fs.reduce((n, f) => n + f[k], 0);
+    const all = [...committed, ...uncommitted];
     t.innerHTML = `
-      <div class="section"><h3>Commits not on ${esc(c.base || "main")} · ${c.commits.length}</h3>
-      ${c.commits.length ? `<table>${c.commits.map((x) => `<tr><td class="n"><code>${esc(x.hash)}</code></td><td>${esc(x.subject)}</td><td class="n muted">${esc(x.when)}</td></tr>`).join("")}</table>` : `<div class="muted">None. This worktree is ${esc(c.base || "main")}, or its work isn't committed yet.</div>`}</div>
-      <div class="section"><h3>Files changed compared with ${esc(c.base || "main")} · ${c.files.length}</h3>
-      ${c.files.length ? files(c.files, "committed") : `<div class="muted">None.</div>`}</div>
-      <div class="section"><h3>Uncommitted · ${c.uncommitted.length}</h3>
-      ${c.uncommitted.length ? files(c.uncommitted, "uncommitted") : `<div class="muted">None.</div>`}</div>
-      ${c.files.length || c.uncommitted.length ? `<p class="muted">Click a file to see its diff.</p>` : ""}`;
-    const toggle = async (tr) => {
-      const next = tr.nextElementSibling; next.hidden = !next.hidden; if (next.hidden) return;
-      const pre = $("pre", next); pre.textContent = "Loading…";
-      const { diff } = await api(`/api/worktrees/${name}/diff?file=${encodeURIComponent(tr.dataset.file)}&which=${tr.dataset.which}`);
-      pre.innerHTML = esc(diff || "(no diff)").split("\n").map((l) =>
-        l.startsWith("+") && !l.startsWith("+++") ? `<span class="a">${l}</span>` : l.startsWith("-") && !l.startsWith("---") ? `<span class="d">${l}</span>` : l.startsWith("@@") ? `<span class="h">${l}</span>` : l).join("\n");
-    };
-    t.querySelectorAll("tr.f").forEach((tr) => { tr.onclick = () => toggle(tr); tr.onkeydown = (e) => { if (e.key === "Enter") toggle(tr); }; });
+      <div class="prbar"><span><b>${plural(c.commits.length, "commit")}</b></span><span><b>${plural(all.length, "file")}</b> changed</span>
+        <span class="add">+${sum(all, "add")}</span><span class="del">−${sum(all, "del")}</span><span class="grow"></span>
+        ${all.length ? `<button class="small" data-all="shut">Collapse all</button><button class="small" data-all="open">Expand all</button>` : ""}</div>
+      ${c.commits.length ? `<div class="commits"><div class="ch">Commits not on ${base}</div>${c.commits.map((x) => `<div class="c"><span>${esc(x.subject)}</span><code>${esc(x.hash)}</code><span class="when">${esc(x.when)}</span></div>`).join("")}</div>` : ""}
+      ${committed.map((f) => fileCard(w, f, "committed")).join("")}
+      ${uncommitted.length ? `<h3 style="margin:24px 0 10px">Not committed yet · ${uncommitted.length}</h3>${uncommitted.map((f) => fileCard(w, f, "uncommitted")).join("")}` : ""}
+      ${all.length ? "" : `<div class="muted">Nothing changed compared with ${base}.</div>`}`;
+    t.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-all]");
+      if (b) { t.querySelectorAll(".file").forEach((f) => setOpen(f, b.dataset.all === "open")); return; }
+      const tw = e.target.closest(".tw, .fh .path");
+      if (tw) setOpen(tw.closest(".file"), tw.closest(".file").classList.contains("shut"));
+    });
+    t.addEventListener("change", (e) => {
+      const v = e.target.closest("[data-viewed]"); if (!v) return;
+      const f = v.closest(".file");
+      if (v.checked) localStorage[f.dataset.vkey] = "1"; else delete localStorage[f.dataset.vkey];
+      setOpen(f, !v.checked);
+    });
   } else if (tab === "logs") {
     t.innerHTML = `<div class="datarow"><div class="seg" role="group" aria-label="Which log">${["api", "vite", "setup"].map((p) => `<button data-proc="${p}" aria-pressed="false">${p}</button>`).join("")}</div><span class="muted">Newest at the bottom.</span></div><pre id="log" style="max-height:65vh"></pre>`;
     const show = async (p) => {
