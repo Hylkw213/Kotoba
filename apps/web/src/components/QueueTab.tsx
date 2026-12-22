@@ -465,7 +465,13 @@ export function QueueTab({
   // next (held by a pause). With several books being
   // prepared at once (one per engine) no one book is special: the banner
   // sums them all up and holds every one of them as a row.
-  const preparing = items.filter((i) => i.state === "generating");
+  // The book open in the player has its next parts made right away, beside
+  // whatever the queue is preparing: one engine runs several parts at a
+  // time. That isn't the queue preparing a second book at once (#335), so
+  // the open book counts as preparing only when nothing else is.
+  const generating = items.filter((i) => i.state === "generating");
+  const queueWork = generating.filter((i) => i.doc_id !== generation?.playing_doc_id);
+  const preparing = queueWork.length > 0 ? queueWork : generating;
   const atOnce = preparing.length;
   // How many engines the automatic pool is running right now (it grows and
   // shrinks with free video memory; every one works on the book being
@@ -475,8 +481,8 @@ export function QueueTab({
   const engineCount = atOnce > 0 && pool && pool.running > 0 ? pool.running : null;
   const group = atOnce > 1;
   const hero = preparing[0] ?? items[0] ?? null;
-  const upNext = items.filter((i) => i !== hero && i.state !== "generating");
-  const heroActive = hero?.state === "generating";
+  const upNext = items.filter((i) => i !== hero && !preparing.includes(i));
+  const heroActive = hero ? preparing.includes(hero) : false;
   const made = useMade(hero);
 
   const inQueue = new Set(allItems.map((i) => i.doc_id));
@@ -501,7 +507,7 @@ export function QueueTab({
   }
 
   function menuFor(item: GenerationItem, index: number) {
-    const isActive = item.state === "generating";
+    const isActive = preparing.includes(item);
     const actions: MenuAction[] = [];
     if (!isActive) {
       actions.push({
