@@ -45,8 +45,8 @@ String progressText(DocSummary d) {
   return pct == 0 ? '<1% read' : '$pct% read';
 }
 
-/// Library card meta line: "8%", "Finished", "In progress" or "Not started"
-/// (no "read", no time). Under 1% shows nothing.
+/// Library card meta line: "8% read", "Finished", "In progress" or "Not
+/// started" (as the Continue row says it; no time). Under 1% shows nothing.
 String shortProgress(DocSummary d) {
   if (isFinished(d)) return 'Finished';
   final p = d.readingProgress;
@@ -56,7 +56,7 @@ String shortProgress(DocSummary d) {
         : 'Not started';
   }
   final pct = (p.clamp(0.0, 1.0) * 100).round();
-  return pct == 0 ? '' : '$pct%';
+  return pct == 0 ? '' : '$pct% read';
 }
 
 /// "8% read · 2 days ago" (the time only when the api sent `last_active_at`).

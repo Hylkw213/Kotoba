@@ -216,10 +216,10 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                     const SizedBox(height: 8),
                     Text(
                       deps.app.isPaired
-                          ? 'To listen without your computer, open a book in '
-                                'the Library, tap ⋮ and choose Download to '
-                                'this phone. To download several, press and '
-                                'hold a book in the Library.'
+                          ? 'To listen without your computer, tap ⋯ under a '
+                                'book in the Library and choose Prepare: it '
+                                'comes to this phone when it is ready. For '
+                                'several, press and hold a book.'
                           : 'This is for audio that Kotoba makes on a paired '
                                 'computer. The books you add on this phone '
                                 'are in the Library.',
@@ -321,8 +321,14 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                   ),
                 ),
               ),
-              for (final g in entries)
-                _BookTile(g, desktopDoc: connected ? _docs[g.docId] : null),
+              // A book's files together: chapter files under the book,
+              // not as books of their own with the same title.
+              for (final (i, g) in _byBook(entries).indexed)
+                _BookTile(
+                  g,
+                  desktopDoc: connected ? _docs[g.docId] : null,
+                  part: i > 0 && _byBook(entries)[i - 1].docId == g.docId,
+                ),
             ],
           ];
           // Rows are built as they scroll into view.
@@ -975,6 +981,22 @@ class _Entry {
 
 /// Books fully saved on the phone, files of the same book (e.g. the
 /// audiobook and the MP3) together.
+/// [entries] with each book's files next to each other, books in the order
+/// they first come.
+List<_Entry> _byBook(List<_Entry> entries) {
+  final order = <String, List<_Entry>>{};
+  for (final e in entries) {
+    (order[e.docId] ??= []).add(e);
+  }
+  // The whole book first, its chapter files under it.
+  return [
+    for (final l in order.values) ...[
+      ...l.where((e) => e.chapters == null),
+      ...l.where((e) => e.chapters != null),
+    ],
+  ];
+}
+
 List<_Entry> _entries(DownloadManager dm) {
   final byDoc = <String, _Entry>{};
   for (final d in dm.downloads) {
@@ -1169,8 +1191,12 @@ Future<void> _confirmDeleteParts(
 /// time left and the size. Tap opens it in the player; the check button
 /// (or a long press) offers Play and Delete.
 class _BookTile extends StatelessWidget {
-  const _BookTile(this.entry, {this.desktopDoc});
+  const _BookTile(this.entry, {this.desktopDoc, this.part = false});
   final _Entry entry;
+
+  /// Another file of the book in the row above: named by what it holds
+  /// ("Chapters 2-3"), not by the book's title again.
+  final bool part;
 
   /// The desktop's view of this book; null when unknown or not connected.
   final DocSummary? desktopDoc;
@@ -1226,9 +1252,13 @@ class _BookTile extends StatelessWidget {
         return _Row(
           key: Key('book-${_id(main)}'),
           docId: main.docId,
-          title: entry.title,
-          author: author,
-          meta: [?entry.chapters, ?time, formatBytes(entry.bytes)].join(' · '),
+          title: part ? entry.chapters ?? 'Whole book' : entry.title,
+          author: part ? null : author,
+          meta: [
+            if (!part) ?entry.chapters,
+            ?time,
+            formatBytes(entry.bytes),
+          ].join(' · '),
           metaKey: const Key('left-off-subtitle'),
           onTap: () => _play(context),
           onLongPress: () => _showActions(context),
