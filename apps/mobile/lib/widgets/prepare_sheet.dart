@@ -9,6 +9,7 @@ import '../logic/prepare_estimate.dart';
 import '../player/audio_backend.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
+import '../ui/ui.dart';
 
 /// What the Prepare sheet was confirmed with: how many books went to the
 /// computer's queue, whether they go before the other books there, and
@@ -38,18 +39,10 @@ Future<PrepareChoice?> showPrepareSheet(
   BuildContext context,
   List<DocSummary> docs,
 ) {
-  return showModalBottomSheet<PrepareChoice>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (ctx) => SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
-        ),
-        child: PrepareSheet(docs: docs, api: Deps.of(context).app.api!),
-      ),
-    ),
+  return showSheet<PrepareChoice>(
+    context,
+    maxHeightFactor: 0.85,
+    builder: (ctx) => PrepareSheet(docs: docs, api: Deps.of(context).app.api!),
   );
 }
 

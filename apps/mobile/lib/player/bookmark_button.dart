@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../widgets/bookmark_note_sheet.dart';
-import '../widgets/top_snack_bar.dart';
 import 'player_action.dart';
 import 'player_controller.dart';
+import '../ui/ui.dart';
 
 /// The player screen's "Bookmark" action: saves a bookmark at the sentence being
 /// played right away (offline too), then offers to add a note. Absent when the
@@ -28,7 +28,7 @@ class BookmarkButton extends StatelessWidget {
         final anchor = controller.bookmarkAnchor();
         if (anchor == null) {
           messenger.showSnackBar(
-            playerSnackBar(context, 'Nothing to bookmark yet'),
+            messageSnackBar('Nothing to bookmark yet', topOf: context),
           );
           return;
         }
@@ -38,13 +38,11 @@ class BookmarkButton extends StatelessWidget {
           chapterTitle: controller.chapterTitle,
         );
         messenger.showSnackBar(
-          playerSnackBar(
-            context,
+          messageSnackBar(
             'Bookmark saved',
-            action: SnackBarAction(
-              label: 'Add note',
-              onPressed: () => showBookmarkNoteSheet(context, repo, b),
-            ),
+            actionLabel: 'Add note',
+            onAction: () => showBookmarkNoteSheet(context, repo, b),
+            topOf: context,
           ),
         );
       },

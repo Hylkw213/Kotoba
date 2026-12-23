@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../state/reading_settings.dart';
+import '../ui/ui.dart';
 
 const themeNames = {
   ThemeMode.system: 'System',
@@ -11,14 +12,12 @@ const themeNames = {
 /// The "Aa" sheet: how the read-along text looks. Every change applies at
 /// once; the text stays in view (not dimmed) above the sheet.
 void showReadingSheet(BuildContext context, ReadingPrefs prefs) {
-  showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    barrierColor: Colors.transparent,
-    constraints: BoxConstraints(
-      maxWidth: 640,
-      maxHeight: MediaQuery.sizeOf(context).height * 0.5,
-    ),
+  showSheet<void>(
+    context,
+    seeThrough: true,
+    maxWidth: 640,
+    maxHeightFactor: 0.5,
+    safeArea: false,
     builder: (_) => ReadingSheet(prefs: prefs),
   );
 }

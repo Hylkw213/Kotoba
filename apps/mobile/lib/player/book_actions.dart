@@ -13,6 +13,7 @@ import '../state/export_tracker.dart';
 import '../state/local_books.dart';
 import '../widgets/chapters_sheet.dart';
 import 'player_controller.dart';
+import '../ui/ui.dart';
 
 /// What the player's overflow menu can do for the book it is playing (there
 /// is no separate book page: tapping a book plays it).
@@ -116,45 +117,43 @@ Future<void> showSaveSheet(
   PlayerController c,
   List<BookAction> saves,
 ) async {
-  final pick = await showModalBottomSheet<BookAction>(
-    context: context,
-    showDragHandle: true,
-    builder: (ctx) => SafeArea(
-      child: Column(
-        key: const Key('save-sheet'),
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-            child: Text(
-              'Save as audio file',
-              style: Theme.of(ctx).textTheme.titleLarge,
-            ),
+  final pick = await showSheet<BookAction>(
+    context,
+    isScrollControlled: false,
+    builder: (ctx) => Column(
+      key: const Key('save-sheet'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+          child: Text(
+            'Save as audio file',
+            style: Theme.of(ctx).textTheme.titleLarge,
           ),
-          for (final a in saves)
-            ListTile(
-              key: Key('save-${a.name}'),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-              leading: Icon(switch (a) {
-                BookAction.saveChapters => Icons.playlist_play_rounded,
-                _ => Icons.audio_file_outlined,
-              }),
-              title: Text(switch (a) {
-                BookAction.saveM4b => 'Audiobook file (M4B)',
-                BookAction.saveMp3 => 'MP3',
-                _ => 'Some chapters',
-              }),
-              subtitle: switch (bookActionBlocked(context, a)) {
-                final why? => Text(why),
-                null => null,
-              },
-              enabled: bookActionBlocked(context, a) == null,
-              onTap: () => Navigator.pop(ctx, a),
-            ),
-          const SizedBox(height: 8),
-        ],
-      ),
+        ),
+        for (final a in saves)
+          ListTile(
+            key: Key('save-${a.name}'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            leading: Icon(switch (a) {
+              BookAction.saveChapters => Icons.playlist_play_rounded,
+              _ => Icons.audio_file_outlined,
+            }),
+            title: Text(switch (a) {
+              BookAction.saveM4b => 'Audiobook file (M4B)',
+              BookAction.saveMp3 => 'MP3',
+              _ => 'Some chapters',
+            }),
+            subtitle: switch (bookActionBlocked(context, a)) {
+              final why? => Text(why),
+              null => null,
+            },
+            enabled: bookActionBlocked(context, a) == null,
+            onTap: () => Navigator.pop(ctx, a),
+          ),
+        const SizedBox(height: 8),
+      ],
     ),
   );
   if (pick != null && context.mounted) await runBookAction(context, c, pick);
@@ -206,15 +205,10 @@ void _say(BuildContext context, String text, {bool withView = false}) {
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
-      SnackBar(
-        content: Text(text),
-        persist: false,
-        action: withView
-            ? SnackBarAction(
-                label: 'View',
-                onPressed: () => _goToDownloads(nav),
-              )
-            : null,
+      messageSnackBar(
+        text,
+        actionLabel: 'View',
+        onAction: () => _goToDownloads(nav),
       ),
     );
 }
@@ -242,12 +236,7 @@ Future<void> _setFinished(
       deps.app.noteTransportError(e);
       messenger
         ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(
-            content: Text("Couldn't reach your computer"),
-            persist: false,
-          ),
-        );
+        ..showSnackBar(messageSnackBar("Couldn't reach your computer"));
       return false;
     }
   }
@@ -256,10 +245,10 @@ Future<void> _setFinished(
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
-      SnackBar(
-        content: Text(finished ? 'Marked as finished' : 'Marked as unfinished'),
-        persist: false,
-        action: SnackBarAction(label: 'Undo', onPressed: () => set(!finished)),
+      messageSnackBar(
+        finished ? 'Marked as finished' : 'Marked as unfinished',
+        actionLabel: 'Undo',
+        onAction: () => set(!finished),
       ),
     );
 }
@@ -370,33 +359,25 @@ Future<void> _saveChapters(BuildContext context, PlayerController c) async {
 
 /// The book's bookmarks and notes; tapping one plays from there.
 Future<void> showBookmarksSheet(BuildContext context, PlayerController c) {
-  return showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (ctx) => SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(ctx).height * 0.7,
+  return showSheet<void>(
+    context,
+    maxHeightFactor: 0.7,
+    builder: (ctx) => ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      children: [
+        BookmarksSection(
+          doc: _docOf(c),
+          emptyText: 'No bookmarks yet. Tap Bookmark while listening.',
+          onJump: (b) async {
+            Navigator.of(ctx).pop();
+            if (!c.reaches(b.sentenceId)) return jumpToBookmark(context, b);
+            final ms = c.map?.msForSentenceOrNext(b.sentenceId, b.offsetS);
+            if (ms != null) await c.seekTo(ms);
+            unawaited(c.play());
+          },
         ),
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          children: [
-            BookmarksSection(
-              doc: _docOf(c),
-              emptyText: 'No bookmarks yet. Tap Bookmark while listening.',
-              onJump: (b) async {
-                Navigator.of(ctx).pop();
-                if (!c.reaches(b.sentenceId)) return jumpToBookmark(context, b);
-                final ms = c.map?.msForSentenceOrNext(b.sentenceId, b.offsetS);
-                if (ms != null) await c.seekTo(ms);
-                unawaited(c.play());
-              },
-            ),
-          ],
-        ),
-      ),
+      ],
     ),
   );
 }

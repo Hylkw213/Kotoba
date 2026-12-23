@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../logic/export_chapters.dart';
 import '../logic/labels.dart';
 import '../protocol/kotoba_api.dart';
+import '../ui/ui.dart';
 
 /// What the sheet was confirmed with. [chapters] null: every chapter is
 /// selected, which is simply the whole book.
@@ -17,22 +18,11 @@ Future<ChaptersChoice?> showChaptersSheet(
   required String docId,
   String? currentChunkId,
 }) {
-  return showModalBottomSheet<ChaptersChoice>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (ctx) => SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
-        ),
-        child: _ChaptersSheet(
-          api: api,
-          docId: docId,
-          currentChunkId: currentChunkId,
-        ),
-      ),
-    ),
+  return showSheet<ChaptersChoice>(
+    context,
+    maxHeightFactor: 0.85,
+    builder: (ctx) =>
+        _ChaptersSheet(api: api, docId: docId, currentChunkId: currentChunkId),
   );
 }
 

@@ -19,6 +19,7 @@ import '../widgets/confirm_stop.dart';
 import '../widgets/connection_banner.dart';
 import '../theme/kotoba_theme.dart' show inactiveTrack;
 import '../widgets/export_error.dart';
+import '../ui/ui.dart';
 import 'home_shell.dart' show homeTab, kDownloadsTab, kLibraryTab;
 
 class DownloadsScreen extends StatefulWidget {
@@ -1164,24 +1165,12 @@ Future<void> _confirmDeleteParts(
   DownloadManager dm,
   BookDownloader b,
 ) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      title: const Text('Delete from this phone?'),
-      content: Text(
+  final ok = await showConfirmDialog(
+    context,
+    title: 'Delete from this phone?',
+    message:
         '"${b.title}" (${sizeText(b.bytesOnPhone)}) will be removed from this phone. It stays on your computer.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(c, true),
-          child: const Text('Delete'),
-        ),
-      ],
-    ),
+    confirmLabel: 'Delete',
   );
   if (ok == true) await dm.deleteBook(b.docId);
 }
@@ -1277,63 +1266,61 @@ class _BookTile extends StatelessWidget {
     final dm = Deps.of(context).downloads;
     final parts = entry.parts;
     final count = files.length + (parts == null ? 0 : 1);
-    final pick = await showModalBottomSheet<Object>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  [entry.title, ?entry.chapters].join(', '),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(ctx).textTheme.titleSmall,
-                ),
+    final pick = await showSheet<Object>(
+      context,
+      isScrollControlled: false,
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                [entry.title, ?entry.chapters].join(', '),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(ctx).textTheme.titleSmall,
               ),
             ),
+          ),
+          ListTile(
+            key: const Key('sheet-play'),
+            leading: const Icon(Icons.play_arrow_rounded),
+            title: const Text('Play'),
+            onTap: () => Navigator.pop(ctx, 'play'),
+          ),
+          for (final d in files)
             ListTile(
-              key: const Key('sheet-play'),
-              leading: const Icon(Icons.play_arrow_rounded),
-              title: const Text('Play'),
-              onTap: () => Navigator.pop(ctx, 'play'),
+              key: Key('delete-${d.format}'),
+              leading: Icon(
+                Icons.delete_outline_rounded,
+                color: Theme.of(ctx).colorScheme.error,
+              ),
+              title: Text(
+                count == 1
+                    ? 'Delete download'
+                    : 'Delete ${formatShort(d.format)} file',
+                style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+              ),
+              subtitle: Text(formatBytes(d.sizeBytes)),
+              onTap: () => Navigator.pop(ctx, d),
             ),
-            for (final d in files)
-              ListTile(
-                key: Key('delete-${d.format}'),
-                leading: Icon(
-                  Icons.delete_outline_rounded,
-                  color: Theme.of(ctx).colorScheme.error,
-                ),
-                title: Text(
-                  count == 1
-                      ? 'Delete download'
-                      : 'Delete ${formatShort(d.format)} file',
-                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
-                ),
-                subtitle: Text(formatBytes(d.sizeBytes)),
-                onTap: () => Navigator.pop(ctx, d),
+          if (parts != null)
+            ListTile(
+              key: const Key('delete-parts'),
+              leading: Icon(
+                Icons.delete_outline_rounded,
+                color: Theme.of(ctx).colorScheme.error,
               ),
-            if (parts != null)
-              ListTile(
-                key: const Key('delete-parts'),
-                leading: Icon(
-                  Icons.delete_outline_rounded,
-                  color: Theme.of(ctx).colorScheme.error,
-                ),
-                title: Text(
-                  'Delete download',
-                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
-                ),
-                subtitle: Text(formatBytes(parts.bytesOnPhone)),
-                onTap: () => Navigator.pop(ctx, parts),
+              title: Text(
+                'Delete download',
+                style: TextStyle(color: Theme.of(ctx).colorScheme.error),
               ),
-          ],
-        ),
+              subtitle: Text(formatBytes(parts.bytesOnPhone)),
+              onTap: () => Navigator.pop(ctx, parts),
+            ),
+        ],
       ),
     );
     if (!context.mounted) return;
@@ -1351,24 +1338,12 @@ class _BookTile extends StatelessWidget {
     DownloadManager dm,
     Download d,
   ) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Delete from this phone?'),
-        content: Text(
+    final ok = await showConfirmDialog(
+      context,
+      title: 'Delete from this phone?',
+      message:
           '"${d.docTitle}" (${[?d.chapters, formatShort(d.format), formatBytes(d.sizeBytes)].join(', ')}) will be removed from this phone. It stays on your computer.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Delete',
     );
     if (ok == true) await dm.delete(d);
   }

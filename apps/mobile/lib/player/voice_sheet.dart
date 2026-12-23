@@ -16,6 +16,7 @@ import 'player_controller.dart';
 import 'player_entry.dart';
 import 'player_host.dart';
 import 'voice_sample_player.dart';
+import '../ui/ui.dart';
 
 /// The region of an Android voice's label ("English (United Kingdom)" ->
 /// "United Kingdom"), else the whole label.
@@ -32,22 +33,11 @@ String? bookLanguage(Deps deps, PlayerController c) =>
 /// can be asked for ahead of time.
 Future<void> showVoiceSheet(BuildContext context, PlayerController c) {
   final route = ModalRoute.of(context)!;
-  return showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (ctx) => SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
-        ),
-        child: VoiceSheet(
-          controller: c,
-          deps: Deps.of(context),
-          playerRoute: route,
-        ),
-      ),
-    ),
+  return showSheet<void>(
+    context,
+    maxHeightFactor: 0.85,
+    builder: (ctx) =>
+        VoiceSheet(controller: c, deps: Deps.of(context), playerRoute: route),
   );
 }
 

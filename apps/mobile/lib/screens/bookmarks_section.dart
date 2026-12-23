@@ -8,6 +8,7 @@ import '../protocol/bookmark.dart';
 import '../protocol/models.dart';
 import '../state/bookmark_repository.dart';
 import '../widgets/bookmark_note_sheet.dart';
+import '../ui/ui.dart';
 
 /// A book's bookmarks and notes (the player's Bookmarks sheet): tap one to
 /// play from there. Reads the phone's own copy, so it shows (and edits)
@@ -148,15 +149,11 @@ Future<void> jumpToBookmark(BuildContext context, PhoneBookmark b) async {
     c = await host.openDoc(b.docId);
   }
   if (c != null && !c.reaches(b.sentenceId)) {
-    messenger.showSnackBar(
-      const SnackBar(content: Text(bookmarkNotInFileText), persist: false),
-    );
+    messenger.showSnackBar(messageSnackBar(bookmarkNotInFileText));
     return;
   }
   if (c == null || c.error != null) {
-    messenger.showSnackBar(
-      const SnackBar(content: Text('Could not open this book')),
-    );
+    messenger.showSnackBar(messageSnackBar('Could not open this book'));
     return;
   }
   final ms = c.map?.msForSentenceOrNext(b.sentenceId, b.offsetS);

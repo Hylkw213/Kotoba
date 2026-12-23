@@ -14,6 +14,7 @@ import 'state/reading_settings.dart';
 import 'theme/kotoba_theme.dart';
 import 'state/update_checker.dart';
 import 'state/upload_manager.dart';
+import 'ui/ui.dart';
 
 /// Dependency holder available to every screen.
 class Deps extends InheritedWidget {
@@ -70,11 +71,7 @@ final appMessenger = GlobalKey<ScaffoldMessengerState>();
 void showAppMessage(String text) =>
     (WidgetsBinding.instance..ensureVisualUpdate()).addPostFrameCallback((_) {
       appMessenger.currentState?.showSnackBar(
-        SnackBar(
-          // Never the whole screen, whatever a book's name is (#189).
-          content: Text(text, maxLines: 6, overflow: TextOverflow.ellipsis),
-          duration: const Duration(seconds: 6),
-        ),
+        messageSnackBar(text, duration: const Duration(seconds: 6)),
       );
     }, debugLabel: 'showAppMessage');
 

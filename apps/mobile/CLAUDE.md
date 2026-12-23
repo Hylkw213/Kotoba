@@ -11,8 +11,9 @@ screen.
   theme; hex values live only in `lib/theme/kotoba_theme.dart`.
 - No `showDialog` + `AlertDialog`, bare `showModalBottomSheet`, ad hoc
   `ButtonStyle` or one-off `SnackBar` in a screen: use (or add) the part in
-  `lib/ui/`, and move every existing copy to it in the same change.
+  `lib/ui/` -- `showConfirmDialog`, `showTextInputDialog`, `showSheet`,
+  `showMessage`/`messageSnackBar`, `PlayButton` -- and move every existing
+  copy to it in the same change. `test/atomic_guard_test.dart` fails on
+  copies.
 - Parts take parameters, not app data (no stores, api or models inside
   `lib/ui/`), and each has a widget test.
-- Until `lib/ui/` exists, the first change that needs a shared part creates
-  it, following the web app's `apps/web/src/ui/` as the model.

@@ -9,6 +9,7 @@ import 'logic/timeline_map.dart';
 import 'player_controller.dart';
 import 'player_entry.dart';
 import 'player_host.dart';
+import '../ui/ui.dart';
 
 /// Bar above the navigation bar while a book is loaded.
 class MiniPlayer extends StatelessWidget {
@@ -129,28 +130,10 @@ class _Bar extends StatelessWidget {
                             ),
                           ),
                           const DevicesButton(),
-                          IconButton.filled(
+                          PlayButton(
                             key: const Key('mini-play-pause'),
-                            tooltip: c.playing ? 'Pause' : 'Play',
-                            style: IconButton.styleFrom(
-                              minimumSize: const Size(48, 48),
-                              disabledBackgroundColor: cs.primary,
-                              disabledForegroundColor: cs.onPrimary,
-                            ),
-                            icon: busy
-                                ? SizedBox(
-                                    width: 22,
-                                    height: 22,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.5,
-                                      color: cs.onPrimary,
-                                    ),
-                                  )
-                                : Icon(
-                                    c.playing
-                                        ? Icons.pause_rounded
-                                        : Icons.play_arrow_rounded,
-                                  ),
+                            playing: c.playing,
+                            busy: busy,
                             onPressed: c.loading ? null : c.togglePlay,
                           ),
                           IconButton(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../protocol/models.dart';
+import '../ui/ui.dart';
 
 /// "46% done", from a job message like "synthesizing 2537/5510 chunks"
 /// when it has one (the truer count), else [fraction].
@@ -20,32 +21,20 @@ Future<bool> confirmStopExport(
   required double fraction,
 }) async {
   final assembling = stage == 'decoding' || stage == 'encoding';
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      key: const Key('confirm-stop-export'),
-      title: const Text('Stop preparing the audiobook?'),
-      content: Text(
-        assembling
-            ? 'All the audio is already made; your computer is now putting '
-                  'the file together (${exportDoneText(message: message, fraction: fraction)}). '
-                  'The audio is kept, so starting it again is quick.'
-            : '${exportDoneText(message: message, fraction: fraction)}; '
-                  "what's finished is kept, so starting it again resumes from here.",
-      ),
-      actions: [
-        TextButton(
-          key: const Key('keep-export'),
-          onPressed: () => Navigator.pop(c, false),
-          child: const Text('Keep going'),
-        ),
-        FilledButton(
-          key: const Key('stop-export'),
-          onPressed: () => Navigator.pop(c, true),
-          child: const Text('Stop'),
-        ),
-      ],
-    ),
+  final ok = await showConfirmDialog(
+    context,
+    key: const Key('confirm-stop-export'),
+    title: 'Stop preparing the audiobook?',
+    message: assembling
+        ? 'All the audio is already made; your computer is now putting '
+              'the file together (${exportDoneText(message: message, fraction: fraction)}). '
+              'The audio is kept, so starting it again is quick.'
+        : '${exportDoneText(message: message, fraction: fraction)}; '
+              "what's finished is kept, so starting it again resumes from here.",
+    confirmLabel: 'Stop',
+    confirmKey: const Key('stop-export'),
+    cancelLabel: 'Keep going',
+    cancelKey: const Key('keep-export'),
   );
   return ok == true;
 }

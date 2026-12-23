@@ -30,6 +30,7 @@ import '../widgets/error_state.dart';
 import '../widgets/prepare_sheet.dart';
 import '../widgets/skeleton.dart';
 import 'book_menu.dart';
+import '../ui/ui.dart';
 import 'home_shell.dart'
     show homeTab, kDownloadsTab, kLibraryTab, librarySelecting;
 
@@ -122,9 +123,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         } catch (e) {
           deps.app.noteTransportError(e);
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Could not start streaming')),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(messageSnackBar('Could not start streaming'));
           return;
         }
       }
@@ -149,11 +150,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Not downloaded — connect to your computer to listen',
-              ),
-              persist: false,
+            messageSnackBar(
+              'Not downloaded — connect to your computer to listen',
             ),
           );
         return;
@@ -178,14 +176,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
+        messageSnackBar(
+          problem.message(language),
           key: const Key('no-phone-voice'),
-          persist: false,
-          content: Text(problem.message(language)),
-          action: SnackBarAction(
-            label: 'Voices',
-            onPressed: () => unawaited(voices.openSettings()),
-          ),
+          actionLabel: 'Voices',
+          onAction: () => unawaited(voices.openSettings()),
         ),
       );
     return false;
@@ -280,18 +275,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
+        messageSnackBar(
+          failed
+              ? 'This book could not be prepared on your computer'
+              : !d.isReady
+              ? 'Still being prepared on your computer'
+              : !deps.app.isConnected
+              ? 'Not downloaded — connect to your computer to listen'
+              : 'Could not start this book',
           key: const Key('cannot-play'),
-          persist: false,
-          content: Text(
-            failed
-                ? 'This book could not be prepared on your computer'
-                : !d.isReady
-                ? 'Still being prepared on your computer'
-                : !deps.app.isConnected
-                ? 'Not downloaded — connect to your computer to listen'
-                : 'Could not start this book',
-          ),
         ),
       );
   }
@@ -349,10 +341,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
-            content: Text('None of these books is ready to prepare yet'),
-            persist: false,
-          ),
+          messageSnackBar('None of these books is ready to prepare yet'),
         );
       return;
     }
@@ -393,10 +382,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ];
     _say(
       parts.join(' · '),
-      action: SnackBarAction(
-        label: 'View',
-        onPressed: () => homeTab.value = kDownloadsTab,
-      ),
+      actionLabel: 'View',
+      onAction: () => homeTab.value = kDownloadsTab,
     );
   }
 
@@ -619,13 +606,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  void _say(String text, {SnackBarAction? action}) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(content: Text(text), action: action, persist: false),
-      );
-  }
+  void _say(String text, {String? actionLabel, VoidCallback? onAction}) =>
+      showMessage(context, text, actionLabel: actionLabel, onAction: onAction);
 
   static const _noComputer =
       "Couldn't reach your computer. Check that Kotoba is open.";
@@ -663,14 +645,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (!mounted) return;
         _say(
           finish ? 'Marked as finished' : 'Marked as unfinished',
-          action: SnackBarAction(
-            label: 'Undo',
-            onPressed: () async {
-              if (await attempt(() => api.setFinished(d.id, !finish))) {
-                unawaited(_load());
-              }
-            },
-          ),
+          actionLabel: 'Undo',
+          onAction: () async {
+            if (await attempt(() => api.setFinished(d.id, !finish))) {
+              unawaited(_load());
+            }
+          },
         );
       case BookMenuAction.prepare:
         final choice = await showPrepareSheet(context, [d]);
@@ -695,10 +675,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (!mounted) return;
         _say(
           'Downloading to this phone',
-          action: SnackBarAction(
-            label: 'View',
-            onPressed: () => homeTab.value = kDownloadsTab,
-          ),
+          actionLabel: 'View',
+          onAction: () => homeTab.value = kDownloadsTab,
         );
         return;
       case BookMenuAction.collections:

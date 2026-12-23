@@ -19,6 +19,7 @@ import '../state/download_manager.dart';
 import 'pair_screen.dart';
 import 'phone_voice_screen.dart';
 import 'start_screen.dart';
+import '../ui/ui.dart';
 
 class _Section extends StatelessWidget {
   const _Section(this.text);
@@ -279,25 +280,13 @@ class SettingsScreen extends StatelessWidget {
   }
 
   Future<void> _forget(BuildContext context, AppState app) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Forget this computer?'),
-        content: const Text(
+    final ok = await showConfirmDialog(
+      context,
+      title: 'Forget this computer?',
+      message:
           'You will need to scan a new QR code to connect again. '
           'Downloaded books stay on this phone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Forget'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Forget',
     );
     if (ok == true) await app.forget();
   }
@@ -330,9 +319,9 @@ class _UpdatesTilesState extends State<UpdatesTiles> {
 
   Future<void> _open(String url) async {
     if (await (widget.open ?? openInBrowser)(url) || !mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text("Couldn't open the browser. Go to $url")),
-    );
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(messageSnackBar("Couldn't open the browser. Go to $url"));
   }
 
   String _status(BuildContext context) {
@@ -412,9 +401,9 @@ Future<void> _saveSetting(
     await f();
   } catch (_) {
     if (context.mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text("Couldn't save this setting")),
-      );
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(messageSnackBar("Couldn't save this setting"));
     }
   }
 }
@@ -586,26 +575,14 @@ class ListeningStatsTile extends StatelessWidget {
 
   Future<void> _clear(BuildContext context) async {
     final paired = Deps.maybeOf(context)?.app.isPaired ?? true;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Clear listening history?'),
-        content: Text(
+    final ok = await showConfirmDialog(
+      context,
+      title: 'Clear listening history?',
+      message:
           'This forgets the listening time kept on this phone.'
           '${paired ? ' Your computer keeps its own history.' : ''}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            key: const Key('listening-clear-confirm'),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Clear'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Clear',
+      confirmKey: const Key('listening-clear-confirm'),
     );
     if (ok == true) await repository.clear();
   }
