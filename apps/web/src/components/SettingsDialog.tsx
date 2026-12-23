@@ -27,7 +27,7 @@ import { TextToSkipSetting } from "./TextToSkipSetting";
 import { VoicesSetting } from "./VoicesSetting";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import "../settings.css";
-import { Button, CloseButton, Modal, Switch, TextInput } from "../ui";
+import { Button, CloseButton, Modal, NavItem, Switch, TextInput } from "../ui";
 
 export type CategoryId =
   | "voices"
@@ -376,20 +376,19 @@ export function SettingsDialog({
                   {section.title}
                 </span>
                 {section.categories.map(({ id, label, Icon }) => (
-                  <button
+                  <NavItem
                     key={id}
-                    type="button"
                     role="tab"
                     id={`settings-tab-${id}`}
-                    aria-selected={active.id === id}
+                    selected={active.id === id}
                     tabIndex={active.id === id ? 0 : -1}
                     aria-controls="settings-panel"
-                    className={`settings-nav-item${active.id === id ? " active" : ""}`}
+                    className="settings-nav-item"
+                    icon={<Icon />}
                     onClick={() => setCategory(id)}
                   >
-                    <Icon className="settings-nav-icon" />
                     <span>{label}</span>
-                  </button>
+                  </NavItem>
                 ))}
               </div>
             ))}

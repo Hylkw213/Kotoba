@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useCollectionsStore } from "../store/collections";
-import { Modal, TextInput } from "../ui";
+import { Button, IconButton, Modal, TextInput } from "../ui";
 
 /** "Collections" manage dialog: create, rename, reorder, delete. Deleting a
  * collection never deletes the books in it. */
@@ -50,9 +50,9 @@ export function CollectionsDialog({ onClose }: { onClose: () => void }) {
             aria-label="New collection name"
             autoFocus
           />
-          <button type="submit" disabled={!newName.trim()}>
+          <Button type="submit" disabled={!newName.trim()}>
             Add
-          </button>
+          </Button>
         </form>
         {collections.length === 0 && <p className="collections-empty">No collections yet.</p>}
         <ul className="collections-list">
@@ -77,7 +77,7 @@ export function CollectionsDialog({ onClose }: { onClose: () => void }) {
                     aria-label={`Rename ${c.name}`}
                     autoFocus
                   />
-                  <button type="submit">Save</button>
+                  <Button type="submit">Save</Button>
                 </form>
               ) : (
                 <>
@@ -85,22 +85,20 @@ export function CollectionsDialog({ onClose }: { onClose: () => void }) {
                   <span className="collections-count">
                     {c.book_count} book{c.book_count === 1 ? "" : "s"}
                   </span>
-                  <button type="button" aria-label={`Move ${c.name} up`} disabled={i === 0} onClick={() => move(i, -1)}>
+                  <IconButton size="sm" label={`Move ${c.name} up`} disabled={i === 0} onClick={() => move(i, -1)}>
                     ↑
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Move ${c.name} down`}
+                  </IconButton>
+                  <IconButton size="sm"
+                    label={`Move ${c.name} down`}
                     disabled={i === collections.length - 1}
                     onClick={() => move(i, 1)}
                   >
                     ↓
-                  </button>
-                  <button type="button" onClick={() => setEditing({ id: c.id, name: c.name })}>
+                  </IconButton>
+                  <Button size="sm" onClick={() => setEditing({ id: c.id, name: c.name })}>
                     Rename
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button variant="danger" size="sm"
                     className="danger"
                     onClick={() => {
                       if (confirm(`Delete the collection "${c.name}"? The books in it are not deleted.`)) {
@@ -109,7 +107,7 @@ export function CollectionsDialog({ onClose }: { onClose: () => void }) {
                     }}
                   >
                     Delete
-                  </button>
+                  </Button>
                 </>
               )}
             </li>

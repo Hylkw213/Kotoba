@@ -64,6 +64,21 @@ const RETIRED_BUTTON_CLASSES = [
   "voice-row-icon",
   "voice-row-preview",
   "status-banner-dismiss",
+  // Nav rows, play buttons, clickable titles: <NavItem>, <IconButton
+  // variant="play">, <TextButton>.
+  "nav-item",
+  "settings-nav-item",
+  "player-bar-toggle",
+  "np-toggle",
+  "dl-hero-pause",
+  "disk-delete",
+  "np-title",
+  "disk-title",
+  "dl-title",
+  "dl-hero-title",
+  "stats-book-title",
+  "disk-unused",
+  "player-bar-making",
   // Chips and segmented controls: <Chip>, <SegmentedControl>.
   "collection-chip-count",
   "voice-picker-chip-count",

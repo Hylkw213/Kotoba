@@ -24,7 +24,7 @@ import { skipBackS, skipForwardS } from "../player/skipIntervals";
 import "../player.css";
 import "./nowPlaying.css";
 import { formatClock } from "../lib/format";
-import { IconButton, Slider } from "../ui";
+import { IconButton, Slider, TextButton } from "../ui";
 
 export { STALE_PLAYING_MS, isStale };
 export type { NowPlayingReceived };
@@ -171,14 +171,14 @@ export function NowPlayingBar({
     </button>
   );
   const toggle = (
-    <button
-      type="button"
+    <IconButton
+      variant="play"
       className="np-toggle"
-      aria-label={state.playing ? "Pause" : "Play"}
+      label={state.playing ? "Pause" : "Play"}
       onClick={() => void send({ action: state.playing ? "pause" : "play" })}
     >
       {state.playing ? <PauseGlyph size={compact ? 14 : 16} /> : <PlayGlyph size={compact ? 14 : 16} />}
-    </button>
+    </IconButton>
   );
   const titleEl = (
     <>
@@ -201,9 +201,9 @@ export function NowPlayingBar({
                 ·
               </span>
               {docId ? (
-                <button type="button" className="np-title" onClick={() => onOpen(docId)}>
+                <TextButton truncate className="np-title" onClick={() => onOpen(docId)}>
                   {titleEl}
-                </button>
+                </TextButton>
               ) : (
                 <span className="np-title">{titleEl}</span>
               )}
@@ -224,9 +224,9 @@ export function NowPlayingBar({
       <div className="now-playing-text">
         {deviceLine}
         {docId ? (
-          <button type="button" className="np-title" onClick={() => onOpen(docId)}>
+          <TextButton truncate className="np-title" onClick={() => onOpen(docId)}>
             {titleEl}
-          </button>
+          </TextButton>
         ) : (
           <span className="np-title">{titleEl}</span>
         )}

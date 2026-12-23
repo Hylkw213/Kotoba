@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Document } from "../api/types";
 import { useCollectionsStore } from "../store/collections";
-import { Checkbox, Modal, TextInput } from "../ui";
+import { Button, Checkbox, Modal, TextInput } from "../ui";
 
 /** "Add to collection…" (library card menu): a checkbox per collection and
  * a field to start a new one that the book goes straight into. */
@@ -78,9 +78,9 @@ export function AddToCollectionDialog({ doc, onClose }: { doc: Document; onClose
             placeholder="New collection"
             aria-label="New collection name"
           />
-          <button type="submit" disabled={!newName.trim()}>
+          <Button type="submit" disabled={!newName.trim()}>
             Create and add
-          </button>
+          </Button>
         </form>
         {error && <p className="collections-error" role="alert">{error}</p>}
       </div>

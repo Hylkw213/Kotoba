@@ -60,7 +60,7 @@ import { addAndOpen } from "./store/uploads";
 import "./settings.css";
 import "./bookmarks.css";
 import "./generation.css";
-import { IconButton, SearchField } from "./ui";
+import { IconButton, NavItem, SearchField } from "./ui";
 
 const PARTIAL_TEXT_POLL_MS = 10_000;
 
@@ -158,8 +158,8 @@ function PhoneNowPlaying({ compact }: { compact: boolean }) {
   );
 }
 
-/** One row of the nav: 16px icon + label; `aria-current` marks the page. */
-function NavItem({
+/** One row of the nav: icon + label (+ a count); `aria-current` marks the page. */
+function SideNavItem({
   icon,
   label,
   current = false,
@@ -176,22 +176,21 @@ function NavItem({
   action: string;
 }) {
   return (
-    <button
-      type="button"
-      className={`nav-item${current ? " active" : ""}`}
-      aria-current={current ? "page" : undefined}
+    <NavItem
+      className="nav-item"
+      icon={icon}
+      selected={current}
       aria-label={badge && badge.count > 0 ? `${label}, ${badge.label}` : undefined}
       data-action={action}
       onClick={onClick}
     >
-      {icon}
       <span className="nav-label">{label}</span>
       {badge && badge.count > 0 && (
         <span className="nav-badge" aria-hidden="true">
           {badge.count}
         </span>
       )}
-    </button>
+    </NavItem>
   );
 }
 
@@ -550,7 +549,7 @@ export default function App() {
         </div>
         <div className="nav-section">Library</div>
         {tabs.map(({ tab, label, icon }) => (
-          <NavItem
+          <SideNavItem
             key={tab}
             icon={icon}
             label={label}
@@ -565,11 +564,11 @@ export default function App() {
           />
         ))}
         <div className="nav-section">Other</div>
-        <NavItem icon={<IconNavSettings />} label="Settings" action="settings" onClick={() => setSettingsOpen(true)} />
+        <SideNavItem icon={<IconNavSettings />} label="Settings" action="settings" onClick={() => setSettingsOpen(true)} />
         {phoneAvailable && (
-          <NavItem icon={<IconNavPhone />} label="Phone" action="phone" onClick={() => setPhoneOpen(true)} />
+          <SideNavItem icon={<IconNavPhone />} label="Phone" action="phone" onClick={() => setPhoneOpen(true)} />
         )}
-        <NavItem
+        <SideNavItem
           icon={<IconNavTrash />}
           label="Trash"
           action="trash"

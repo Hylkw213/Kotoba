@@ -66,25 +66,23 @@ export function ReadingSettingsMenu({ pages = false }: { pages?: boolean }) {
               <div className="reading-settings-row" role="group" aria-label="Text size">
                 <span className="reading-settings-label">Size</span>
                 <div className="reading-settings-size">
-                  <button
-                    type="button"
+                  <Button size="sm" className="reading-settings-step"
                     aria-label="Smaller text"
                     disabled={reading.size <= SIZE_MIN}
                     onClick={() => setReading({ size: Math.max(SIZE_MIN, reading.size - SIZE_STEP) })}
                   >
                     −
-                  </button>
+                  </Button>
                   <output className="tabular" aria-live="polite">
                     {reading.size}%
                   </output>
-                  <button
-                    type="button"
+                  <Button size="sm" className="reading-settings-step"
                     aria-label="Larger text"
                     disabled={reading.size >= SIZE_MAX}
                     onClick={() => setReading({ size: Math.min(SIZE_MAX, reading.size + SIZE_STEP) })}
                   >
                     +
-                  </button>
+                  </Button>
                 </div>
               </div>
               {choice("spacing", "Line spacing", [

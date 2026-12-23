@@ -8,7 +8,7 @@ The app is built from parts, smallest first (atomic design):
 
 | Level | Where | What | Examples |
 | --- | --- | --- | --- |
-| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `Chip`, `MenuItem`, `TextInput`, `Select`, `TextArea`, `Switch`, `Checkbox`, `Radio`, `Slider` |
+| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `TextButton`, `NavItem`, `Chip`, `MenuItem`, `TextInput`, `Select`, `TextArea`, `Switch`, `Checkbox`, `Radio`, `Slider` |
 | molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl`, `NumberField`, `SearchField` |
 | hooks | `ui/hooks/` | shared behaviour without a look | `useDropdown`, `useOutsidePress` |
 | organisms | `components/` | a feature: a dialog, a panel, a list | `ExportDialog`, `QueueTab`, `PlayerBar` |
@@ -42,7 +42,15 @@ copies the markup or CSS of a shared part.
   colour, no background: the player bar), `overlay` (on a disc, over a
   cover). `size` `xs` 20px (a notice's ✕), `sm` 28px, `md` 32px. `active`
   shows it on (its menu is open; use `aria-pressed` too for a toggle).
+  `variant="play"` is the filled round play/pause button (`size="lg"` 36px
+  in the player bar).
   **`<IconLink>`** is the same on an `<a>`. **`<CloseButton>`** is the ✕.
+- **`<TextButton truncate muted>`**: clickable text that reads as text (a
+  book title that opens the book). Underlined on hover; its size and weight
+  come from where it sits.
+- **`<NavItem icon selected>`**: a row in a side list of places (the
+  sidebar, the settings categories). `aria-current="page"`, or
+  `aria-selected` with `role="tab"`.
 - **`<Chip selected count dashed>`**: a rounded filter or choice (the
   library's shelves, a voice picker's languages and engines). `aria-pressed`,
   or `aria-selected` with `role="tab"`. `dashed` for the chip that adds or

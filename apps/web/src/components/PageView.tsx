@@ -40,6 +40,7 @@ import { useReaderStore } from "../store/reader";
 import { useReadingStore } from "../store/reading";
 import { useSentenceContextMenu } from "./SentenceContextMenu";
 import { elementOf, useManualScroll } from "./useManualScroll";
+import { Button, IconButton } from "../ui";
 
 const NO_POSITIONS: SentencePositions = { version: 1, pages: [], sentences: {} };
 const NO_RECTS: SentenceRect[] = [];
@@ -508,9 +509,9 @@ export function PageView({
         {error ? (
           <div className="page-view-message" role="alert">
             <p>{error}</p>
-            <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+            <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
               Try again
-            </button>
+            </Button>
           </div>
         ) : ready ? (
           <div
@@ -530,15 +531,15 @@ export function PageView({
       </div>
       {!hidden && ready && (
         <div className="page-zoom" role="group" aria-label="Zoom">
-          <button type="button" aria-label="Zoom out" title="Zoom out" disabled={zoom <= MIN_ZOOM} onClick={() => setZoom(nextZoom(zoom, -1))}>
+          <IconButton variant="quiet" label="Zoom out" title="Zoom out" disabled={zoom <= MIN_ZOOM} onClick={() => setZoom(nextZoom(zoom, -1))}>
             −
-          </button>
-          <button type="button" aria-label={`Zoom ${Math.round(zoom * 100)}%, fit to width`} title="Fit to width" onClick={() => setZoom(1)}>
+          </IconButton>
+          <Button variant="ghost" aria-label={`Zoom ${Math.round(zoom * 100)}%, fit to width`} title="Fit to width" onClick={() => setZoom(1)}>
             {Math.round(zoom * 100)}%
-          </button>
-          <button type="button" aria-label="Zoom in" title="Zoom in" disabled={zoom >= MAX_ZOOM} onClick={() => setZoom(nextZoom(zoom, 1))}>
+          </Button>
+          <IconButton variant="quiet" label="Zoom in" title="Zoom in" disabled={zoom >= MAX_ZOOM} onClick={() => setZoom(nextZoom(zoom, 1))}>
             +
-          </button>
+          </IconButton>
         </div>
       )}
       {!hidden && ready && positions !== null && Object.keys(positions.sentences).length === 0 && <NoPositionsNote />}
@@ -562,9 +563,9 @@ function NoPositionsNote() {
           ? "The spoken sentence is highlighted here once the whole book has been prepared."
           : "To highlight the spoken sentence on the page, choose Re-extract text in this book’s menu in the library."}
       </span>
-      <button type="button" onClick={() => setClosed(true)}>
+      <Button size="sm" onClick={() => setClosed(true)}>
         OK
-      </button>
+      </Button>
     </div>
   );
 }

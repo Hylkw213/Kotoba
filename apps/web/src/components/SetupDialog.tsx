@@ -134,9 +134,9 @@ function SetupError({ status, onAction }: { status: SetupStatus; onAction: (id: 
       {status.command && (
         <div className="setup-command">
           <code>{status.command}</code>
-          <button type="button" onClick={() => onAction("copy", status.command)}>
+          <Button size="sm" onClick={() => onAction("copy", status.command)}>
             Copy
-          </button>
+          </Button>
         </div>
       )}
       {rest && (

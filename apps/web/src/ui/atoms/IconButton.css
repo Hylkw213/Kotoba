@@ -41,6 +41,18 @@
     background: transparent;
   }
 
+  .ui-icon-button--lg { width: 36px; height: 36px; }
+
+  .ui-icon-button--play {
+    border-radius: 50%;
+    background: var(--play-bg);
+    color: var(--play-fg);
+    transition: transform 0.12s ease-out, opacity 0.12s ease-out;
+  }
+  .ui-icon-button--play:hover:not(:disabled) { background: var(--play-bg); color: var(--play-fg); transform: scale(1.06); }
+  .ui-icon-button--play:active:not(:disabled) { transform: scale(0.97); }
+  .ui-icon-button--play:disabled { opacity: 0.45; }
+
   .ui-icon-button--overlay {
     border-radius: 50%;
     background: color-mix(in srgb, var(--bg-raised) 85%, transparent);

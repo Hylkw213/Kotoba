@@ -101,29 +101,10 @@
 }
 
 .np-title {
-  display: block;
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
   font-size: 14px;
   font-weight: 600;
   line-height: 18px;
   color: var(--pb-text);
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-button.np-title {
-  cursor: pointer;
-}
-
-button.np-title:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 
 .now-playing-chapter {
@@ -174,31 +155,6 @@ button.np-title:hover {
   min-width: 0;
 }
 
-.np-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  background: none;
-  color: var(--pb-muted);
-  cursor: pointer;
-  padding: 0;
-}
-
-.np-toggle {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: var(--play-bg, #fff);
-  color: var(--play-fg, #111);
-}
-
-.np-toggle:hover {
-  background: color-mix(in srgb, var(--play-bg, #fff) 88%, var(--play-fg, #111));
-}
-
-.np-btn:focus-visible,
-.np-toggle:focus-visible,
 .np-speed:focus-visible,
 .np-cover:focus-visible,
 .np-title:focus-visible,

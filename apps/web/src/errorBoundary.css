@@ -66,19 +66,3 @@
   word-break: break-word;
 }
 
-.error-boundary-panel button {
-  height: 36px;
-  padding: 0 16px;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  color: var(--play-fg);
-  background: var(--play-bg);
-  border: 0;
-  border-radius: 8px;
-}
-
-.error-boundary-panel button:hover {
-  opacity: 0.88;
-}

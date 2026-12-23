@@ -116,14 +116,3 @@
 .bookmark-row-note { font-size: 13px; white-space: pre-wrap; }
 .bookmark-row-meta { font-size: 11px; color: var(--text-muted); }
 .bookmark-row-actions { display: flex; gap: 4px; padding: 0 8px 6px; }
-.bookmark-row-actions button {
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 12px;
-  padding: 2px 8px;
-  cursor: pointer;
-}
-.bookmark-row-actions button:hover { color: var(--text); background: var(--bg-selected); }
