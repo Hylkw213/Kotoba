@@ -12,7 +12,8 @@ screen.
 - No `showDialog` + `AlertDialog`, bare `showModalBottomSheet`, ad hoc
   `ButtonStyle` or one-off `SnackBar` in a screen: use (or add) the part in
   `lib/ui/` -- `showConfirmDialog`, `showTextInputDialog`, `showSheet`,
-  `showMessage`/`messageSnackBar`, `PlayButton` -- and move every existing
+  `showMessage`/`messageSnackBar`, `NoticeBanner`, `PlayButton` and the
+  buttons in `lib/ui/atoms/buttons.dart` -- and move every existing
   copy to it in the same change. `test/atomic_guard_test.dart` fails on
   copies.
 - Parts take parameters, not app data (no stores, api or models inside

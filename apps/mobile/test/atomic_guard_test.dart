@@ -16,6 +16,9 @@ final _rules = <String, RegExp>{
     r'\bSnackBarAction\b',
   ),
   'a hex colour (colours come from the theme)': RegExp(r'\bColor\(0x'),
+  'a ButtonStyle (use or add a button in lib/ui/atoms/buttons.dart)': RegExp(
+    r'\bButtonStyle\(|\.styleFrom\(',
+  ),
 };
 
 void main() {

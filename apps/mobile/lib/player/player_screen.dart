@@ -14,12 +14,10 @@ import '../widgets/skeleton.dart';
 import 'logic/stream_plan.dart' show StreamStatus;
 import 'logic/timeline_map.dart';
 import 'book_actions.dart';
-import 'player_action.dart';
 import 'player_controller.dart';
 import 'voice_sheet.dart';
 import 'player_entry.dart';
 import 'player_host.dart';
-import 'player_parts.dart';
 import 'reading_sheet.dart';
 import 'logic/speed.dart';
 import 'skip_icon.dart';
@@ -532,7 +530,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       if (c.isStream && deps != null) _NewVoiceBanner(c),
       if (phone.problem != null && c.error == null)
-        PlayerBanner(
+        NoticeBanner(
           key: const Key('phone-voice-problem'),
           message: phone.problem!.message(language),
           icon: Icons.record_voice_over_rounded,
@@ -541,7 +539,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onAction: () => unawaited(voices!.openSettings()),
         )
       else if (phone.preparedAgain)
-        PlayerBanner(
+        NoticeBanner(
           key: const Key('prepared-again'),
           message: 'The prepared audio is available again.',
           icon: Icons.graphic_eq_rounded,
@@ -549,7 +547,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onAction: () => unawaited(c.switchVoice(phone: false)),
         )
       else if (msg != null && c.error == null)
-        PlayerBanner(
+        NoticeBanner(
           key: const Key('stream-status'),
           message: msg,
           icon: status == StreamStatus.waiting
@@ -907,20 +905,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  Widget _skipBackButton() => IconButton(
+  Widget _skipBackButton() => TouchIconButton(
     key: const Key('skip-back'),
     tooltip: 'Back ${c.skipBack.inSeconds} seconds',
     iconSize: 28,
-    style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+    size: 44,
     icon: SkipIcon(seconds: c.skipBack.inSeconds, forward: false),
     onPressed: c.rewind,
   );
 
-  Widget _skipForwardButton() => IconButton(
+  Widget _skipForwardButton() => TouchIconButton(
     key: const Key('skip-fwd'),
     tooltip: 'Forward ${c.skipForward.inSeconds} seconds',
     iconSize: 28,
-    style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+    size: 44,
     icon: SkipIcon(seconds: c.skipForward.inSeconds, forward: true),
     onPressed: c.forward,
   );
@@ -928,7 +926,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Unfolds ([more]) or folds the rest of the controls (chapters, sleep,
   /// bookmark): labelled like Speed beside it, since an arrow alone did not
   /// say that Chapters and Sleep are behind it.
-  Widget _foldButton(ColorScheme cs, {required bool more}) => PlayerAction(
+  Widget _foldButton(ColorScheme cs, {required bool more}) => IconLabelButton(
     key: Key(more ? 'more-controls' : 'fewer-controls'),
     icon: Icon(
       more
@@ -956,7 +954,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  Widget _speedAction(BuildContext context) => PlayerAction(
+  Widget _speedAction(BuildContext context) => IconLabelButton(
     key: const Key('speed'),
     icon: const Icon(Icons.speed_rounded),
     label: speedLabel(c.speed),
@@ -965,7 +963,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     onPressed: () => _speedSheet(context),
   );
 
-  Widget _sleepAction(BuildContext context) => PlayerAction(
+  Widget _sleepAction(BuildContext context) => IconLabelButton(
     key: const Key('sleep'),
     icon: Icon(c.sleep.active ? Icons.bedtime_rounded : Icons.bedtime_outlined),
     label: c.sleepRemaining == null
@@ -994,11 +992,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          IconButton(
+          TouchIconButton(
             key: const Key('prev-chapter'),
             tooltip: 'Previous chapter',
             iconSize: 24,
-            style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+            size: 44,
             icon: const Icon(Icons.skip_previous_rounded),
             onPressed: c.hasChapters ? c.previousChapter : null,
           ),
@@ -1007,11 +1005,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
           _playButton(cs),
           gap,
           _skipForwardButton(),
-          IconButton(
+          TouchIconButton(
             key: const Key('next-chapter'),
             tooltip: 'Next chapter',
             iconSize: 24,
-            style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+            size: 44,
             icon: const Icon(Icons.skip_next_rounded),
             onPressed: c.hasChapters ? c.nextChapter : null,
           ),
@@ -1027,7 +1025,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             Expanded(child: _speedAction(context)),
             if (c.hasChapters)
               Expanded(
-                child: PlayerAction(
+                child: IconLabelButton(
                   key: const Key('chapters'),
                   icon: const Icon(Icons.list_rounded),
                   label: 'Chapters',
@@ -1297,27 +1295,11 @@ class _ChoiceCard extends StatelessWidget {
       );
       final key = Key(desktop ? 'choice-desktop' : 'choice-phone');
       void onPressed() => c.choose(desktop: desktop);
-      final style = ButtonStyle(
-        alignment: Alignment.centerLeft,
-        padding: const WidgetStatePropertyAll(
-          EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        ),
-      );
-      return SizedBox(
-        width: double.infinity,
-        child: current
-            ? FilledButton.tonal(
-                key: key,
-                onPressed: onPressed,
-                style: style,
-                child: label,
-              )
-            : OutlinedButton(
-                key: key,
-                onPressed: onPressed,
-                style: style,
-                child: label,
-              ),
+      return OptionButton(
+        key: key,
+        selected: current,
+        onPressed: onPressed,
+        child: label,
       );
     }
 
@@ -1469,7 +1451,7 @@ class _NewVoiceBanner extends StatelessWidget {
         if (b == null || !b.newVoiceReady || choices == null) {
           return const SizedBox.shrink();
         }
-        return PlayerBanner(
+        return NoticeBanner(
           key: const Key('new-voice-ready'),
           message: '${choices.nameOf(b.newVoice!)} is ready on this phone.',
           icon: Icons.record_voice_over_rounded,

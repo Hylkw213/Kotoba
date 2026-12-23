@@ -3,8 +3,11 @@
 /// README.md.
 library;
 
+export 'atoms/buttons.dart';
+export 'atoms/icon_label_button.dart';
 export 'atoms/play_button.dart';
 export 'molecules/confirm_dialog.dart';
 export 'molecules/message.dart';
+export 'molecules/notice_banner.dart';
 export 'molecules/sheet.dart';
 export 'molecules/text_input_dialog.dart';

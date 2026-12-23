@@ -409,18 +409,12 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                       children: [
                         TextButton(
                           key: const Key('remote-stop'),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                          ),
                           onPressed: () => _c.sendToDesktop({'action': 'stop'}),
                           // Which one stops: this sheet is about the computer.
                           child: Text('Stop on ${_c.desktopLabel}'),
                         ),
                         FilledButton.tonalIcon(
                           key: const Key('remote-play-here'),
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                          ),
                           icon: const Icon(Icons.phone_android_rounded),
                           label: const Text('Play here'),
                           onPressed: () async {
@@ -471,10 +465,9 @@ class DevicesButton extends StatelessWidget {
             (app.isConnected &&
                 (connect.desktopName?.call()?.trim().isNotEmpty ?? false));
         if (!reachable) return const SizedBox.shrink();
-        return IconButton(
+        return TouchIconButton(
           key: const Key('devices-button'),
           tooltip: 'Devices',
-          style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
           icon: const Icon(Icons.devices_rounded),
           onPressed: () => showDevicesSheet(context),
         );

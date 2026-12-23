@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../screens/pair_screen.dart';
 import '../state/app_state.dart';
+import '../ui/ui.dart';
 
 /// Only shown when this phone was removed on the desktop (revoked): the one
 /// state that needs action, with a button back to pairing. Connecting and
@@ -18,35 +19,18 @@ class ConnectionBanner extends StatelessWidget {
       listenable: app,
       builder: (context, _) {
         if (app.status != ConnStatus.revoked) return const SizedBox.shrink();
-        final cs = Theme.of(context).colorScheme;
-        final fg = cs.onErrorContainer;
-        return Material(
-          color: cs.errorContainer,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'This phone was removed on your computer — pair again',
-                    style: TextStyle(color: fg),
-                  ),
-                ),
-                TextButton(
-                  onPressed: () async {
-                    final nav = Navigator.of(context);
-                    await app.forget();
-                    await nav.push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const PairScreen(),
-                      ),
-                    );
-                  },
-                  child: Text('Pair', style: TextStyle(color: fg)),
-                ),
-              ],
-            ),
-          ),
+        return NoticeBanner(
+          message: 'This phone was removed on your computer — pair again',
+          isError: true,
+          edgeToEdge: true,
+          actionLabel: 'Pair',
+          onAction: () async {
+            final nav = Navigator.of(context);
+            await app.forget();
+            await nav.push(
+              MaterialPageRoute<void>(builder: (_) => const PairScreen()),
+            );
+          },
         );
       },
     );

@@ -118,4 +118,66 @@ void main() {
     await show(true, busy: true);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
   });
+
+  testWidgets('NoticeBanner shows its message and runs its action', (
+    tester,
+  ) async {
+    var tapped = false;
+    await tester.pumpWidget(
+      _host(
+        (_) => NoticeBanner(
+          message: 'Offline',
+          icon: Icons.cloud_off_rounded,
+          isError: true,
+          actionLabel: 'Retry',
+          onAction: () => tapped = true,
+        ),
+      ),
+    );
+    expect(find.text('Offline'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('banner-action')));
+    expect(tapped, isTrue);
+  });
+
+  testWidgets('buttons: touch size, option and danger buttons', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        (_) => Column(
+          children: [
+            TouchIconButton(
+              key: const Key('t'),
+              tooltip: 'Next',
+              size: 44,
+              icon: const Icon(Icons.skip_next_rounded),
+              onPressed: () {},
+            ),
+            OptionButton(
+              selected: true,
+              onPressed: () {},
+              child: const Text('Here'),
+            ),
+            OptionButton(
+              selected: false,
+              onPressed: () {},
+              child: const Text('There'),
+            ),
+            DangerTextButton(onPressed: () {}, child: const Text('Delete')),
+            IconLabelButton(
+              icon: const Icon(Icons.speed_rounded),
+              label: '1.0×',
+              onPressed: () {},
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(
+      tester.getSize(find.byKey(const Key('t'))).height,
+      greaterThanOrEqualTo(44),
+    );
+    expect(find.widgetWithText(FilledButton, 'Here'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'There'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
+    expect(find.text('1.0×'), findsOneWidget);
+  });
 }

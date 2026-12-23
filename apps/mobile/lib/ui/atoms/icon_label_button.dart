@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 
-/// One control in the full player's action row (speed, chapters, sleep,
-/// bookmark): an icon over a short label, quiet until [active].
+/// An icon over a short label, quiet until [active]: the full player's
+/// action row (speed, chapters, sleep, bookmark).
 ///
-/// The row is always on screen, so a changed speed or a running sleep timer
-/// shows in its label instead of hiding behind a menu.
-class PlayerAction extends StatelessWidget {
-  const PlayerAction({
+/// That row is always on screen, so a changed speed or a running sleep
+/// timer shows in its label instead of hiding behind a menu.
+class IconLabelButton extends StatelessWidget {
+  const IconLabelButton({
     super.key,
     required this.icon,
     required this.label,
