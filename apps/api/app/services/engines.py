@@ -118,9 +118,11 @@ speaks HTTP, validated against `app/engine_schemas.py`.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 import httpx
@@ -136,6 +138,7 @@ from app.config import (
     get_gpu_vram_reserve_mb_default,
 )
 from app.engine_schemas import HealthResponse, InfoResponse, SynthesizeResponse, Voice
+from app.atomic_write import write_atomic
 from app.services.events import GLOBAL_TOPIC, EventBus
 from app.services import synth_split
 from app.services.background import start_task
@@ -260,6 +263,14 @@ class EngineInstance:
 # attention, and an unreachable one is the least actionable of all. Only
 # matters when a pool's replicas disagree, which in steady state (same
 # image, same model, started together) should be rare/transient.
+# What a parked engine (`EngineManager.parked`) keeps showing from when it
+# last ran.
+_KNOWN_FIELDS = (
+    "voices", "languages", "license", "sample_rate", "timing_source", "max_chars", "supports_speed",
+    "supports_voice_management", "supports_blends", "voice_design_languages", "voice_clone_languages",
+    "voice_pace_languages",
+)
+
 _AVAILABILITY_RANK = {"ready": 0, "loading": 1, "idle": 2, "error": 3, "unreachable": 4}
 
 
@@ -354,6 +365,17 @@ class EngineManager:
         for cfg in configs:
             self._pool(cfg)
         self._cache: dict[str, dict[str, Any]] = {}
+        # Voice models whose engine process is stopped on purpose (ADR 0038:
+        # it runs only while something needs it; `voice_models.py` keeps
+        # this set). Such an engine reads as "idle", not unreachable, with
+        # the voices it had when it last ran (`_known`), so pickers still
+        # list them and nothing reports it as broken.
+        self.parked: set[str] = set()
+        self._known: dict[str, dict[str, Any]] = {}
+        self._known_path: Path | None = None  # `keep_known_in`
+        # Called before an engine is loaded (`_acquire_instance`): waits for
+        # a parked voice model's process to start. Set by VoiceModels.
+        self.on_demand: Callable[[str], Awaitable[None]] | None = None
         self._cache_lock = asyncio.Lock()  # guards _cache + change-detection
         self._poll_task: asyncio.Task | None = None
         # See `add_recovery_listener` — fired when an engine's merged
@@ -540,6 +562,26 @@ class EngineManager:
                 return cfg, inst
         raise KeyError(f"unknown instance {instance_id!r} for engine {engine_id!r}")
 
+    def keep_known_in(self, path: Path) -> None:
+        """Where what each engine said about itself (voices, languages, ...)
+        is kept between runs, so a voice model whose engine isn't running
+        still lists its voices after a restart. Best effort."""
+        self._known_path = path
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                self._known = {k: v for k, v in data.items() if isinstance(v, dict)}
+        except (OSError, ValueError):
+            pass
+
+    def _save_known(self) -> None:
+        if self._known_path is None:
+            return
+        try:
+            write_atomic(self._known_path, json.dumps(self._known))
+        except OSError:
+            logger.warning("couldn't save %s", self._known_path, exc_info=True)
+
     def note_activity(self, engine_id: str) -> None:
         """Resets `engine_id`'s idle clock for `_idle_unload_loop` — called
         on every `acquire()`/`synthesize()` so a freshly-loaded or actively
@@ -606,6 +648,8 @@ class EngineManager:
                 await asyncio.sleep(self._idle_check_interval_s)
                 now = time.monotonic()
                 for cfg in list(self.configs.values()):
+                    if cfg.id in self.parked:
+                        continue  # its process is stopped (or stopping)
                     for instance in self._pool(cfg):
                         status = instance.cache
                         if not status or not status.get("loaded"):
@@ -1106,8 +1150,9 @@ class EngineManager:
             changed = prev != status
         if changed:
             await self.bus.publish(GLOBAL_TOPIC, "engine.status", self._merge_vram_wait(status))
-            prev_availability = prev.get("availability") if prev else None
-            new_availability = status.get("availability")
+            # A parked engine reads "idle" but isn't back: no recovery.
+            prev_availability = ("unreachable" if prev.get("parked") else prev.get("availability")) if prev else None
+            new_availability = "unreachable" if status.get("parked") else status.get("availability")
             if prev_availability in ("unreachable", "error") and new_availability not in ("unreachable", "error"):
                 self._fire_recovery_listeners(cfg.id)
         return status
@@ -1166,6 +1211,16 @@ class EngineManager:
         merged["warm"] = _merge_tristate([s.get("warm") for s in statuses])
         reachable_vrams = [s.get("vram_used_mb") for s in statuses if s.get("availability") != "unreachable"]
         merged["vram_used_mb"] = sum(v or 0.0 for v in reachable_vrams) if reachable_vrams else None
+        if merged["availability"] != "unreachable":
+            if merged.get("voices"):
+                known = {k: merged.get(k) for k in _KNOWN_FIELDS}
+                if self._known.get(cfg.id) != known:
+                    self._known[cfg.id] = known
+                    self._save_known()
+        elif cfg.id in self.parked:
+            # Stopped on purpose: idle, with what it said when it last ran.
+            merged.update(self._known.get(cfg.id, {}))
+            merged.update(availability="idle", error=None, error_detail=None, loaded=False, warm=False, parked=True)
         return merged
 
     async def _refresh(self, cfg: EngineConfig) -> dict[str, Any]:
@@ -1336,6 +1391,8 @@ class EngineManager:
         every OTHER non-coresident engine's whole pool (never THIS engine's
         own other replicas — see `acquire_instance`'s docstring), then run
         VRAM admission, then `/load` if admitted."""
+        if self.on_demand is not None and cfg.optional:
+            await self.on_demand(cfg.id)
         async with self._lock:
             status = await self._refresh_instance_and_remerge(instance, cfg)
             if status.get("warm") and status.get("availability") not in ("unreachable", "error"):

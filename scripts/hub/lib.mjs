@@ -208,3 +208,29 @@ export function whoseMove(w, now = Date.now()) {
   if (work === "unlanded" || work === "uncommitted") return "open";
   return "empty";
 }
+
+/** The voice models the hub can run besides Kokoro (ADR 0038), with their
+ * engine modules: the desktop app's list on Linux (apps/desktop/src/
+ * voicemodels.js). The api decides from KOTOBA_DEVICE which of them this
+ * computer can run (VoxCPM2 needs a GPU). */
+export const VOICE_MODELS = {
+  kitten: "engine_kitten.engine",
+  zonos: "engine_zonos.engine",
+  voxcpm: "engine_voxcpm.engine",
+};
+
+/** Each voice model's engine port: the ports just below Kokoro's. */
+export function modelPorts(enginePort) {
+  return Object.fromEntries(Object.keys(VOICE_MODELS).map((id, i, all) => [id, enginePort - all.length + i]));
+}
+
+/** The voice models some running api wants an engine for, from each one's
+ * `GET /api/engines/processes` body (null when it didn't answer). */
+export function wantedModels(bodies) {
+  const out = new Set();
+  for (const b of bodies) {
+    if (!b || !Array.isArray(b.engines)) continue;
+    for (const id of b.engines) if (Object.hasOwn(VOICE_MODELS, id)) out.add(id);
+  }
+  return out;
+}

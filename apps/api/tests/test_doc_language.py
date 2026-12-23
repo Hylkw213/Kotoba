@@ -309,6 +309,47 @@ async def test_auto_pick_uses_settings_preference(client):
     assert await _pick(db, FakeEngines(), "d1", "es-MX") == "ef_dora"
 
 
+async def test_a_voice_chosen_for_the_default_voices_language_wins(client):
+    """English is in Settings' list too: an English book then gets the
+    voice chosen for English instead of the default voice."""
+    db = client.app.state.db
+    await write(db, "UPDATE settings SET preferred_voices_json = ? WHERE id = 1", (json.dumps({"kokoro": {"en": "bf_emma"}}),))
+    await _add_doc(db, "d1")
+    assert await _pick(db, FakeEngines(), "d1", "en-US") == "bf_emma"
+    # Already on it: nothing to change.
+    await _add_doc(db, "d2", voice_id="bf_emma")
+    await write(db, "UPDATE settings SET default_voice_id = 'bf_emma' WHERE id = 1")
+    assert await _pick(db, FakeEngines(), "d2", "en") is None
+
+
+class TwoEngines(FakeEngines):
+    """Kokoro plus a voice model that also speaks Spanish."""
+
+    class _Cfg:
+        def __init__(self, optional):
+            self.optional = optional
+
+    configs = {"kokoro": _Cfg(False), "zonos": _Cfg(True)}
+
+    async def voices(self, engine_id):
+        if engine_id == "zonos":
+            return [{"id": "es_Lucia", "language": "es"}]
+        return await super().voices(engine_id)
+
+
+async def test_a_voice_chosen_on_another_engine_moves_the_book_there_when_that_model_is_downloaded(client, monkeypatch):
+    db = client.app.state.db
+    await write(db, "UPDATE settings SET preferred_voices_json = ? WHERE id = 1", (json.dumps({"zonos": {"es": "es_Lucia"}}),))
+    await _add_doc(db, "d1")
+    # Zonos isn't downloaded: Kokoro's own Spanish voice.
+    monkeypatch.setattr(doc_language, "_model_downloaded", lambda cfg: False)
+    choice = await doc_language.choose_voice(db, TwoEngines(), "d1", "es")
+    assert (choice.engine_id, choice.voice_id) == ("kokoro", "em_alex")
+    monkeypatch.setattr(doc_language, "_model_downloaded", lambda cfg: True)
+    choice = await doc_language.choose_voice(db, TwoEngines(), "d1", "es")
+    assert (choice.engine_id, choice.voice_id) == ("zonos", "es_Lucia")
+
+
 async def test_settings_preferred_voices_roundtrip_and_validation(client, monkeypatch):
     monkeypatch.setattr(client.app.state.engines, "voices", FakeEngines().voices)
     assert (await client.get("/api/settings")).json()["preferred_voices"] == {}
@@ -462,24 +503,25 @@ async def _engine(db, doc_id):
     return tuple(await cur.fetchone())
 
 
-async def test_auto_pick_moves_a_dutch_book_to_an_enabled_engine(client):
+async def test_auto_pick_moves_a_dutch_book_to_a_downloaded_model(client, monkeypatch):
     db = client.app.state.db
-    await write(db, "UPDATE settings SET enabled_engines_json = '[\"kitten\"]' WHERE id = 1")
+    monkeypatch.setattr(doc_language, "_model_downloaded", lambda cfg: True)
     await _add_doc(db, "d1")
     assert await _pick(db, MultiEngines(), "d1", "nl") == "nl_sanne"
     assert await _engine(db, "d1") == ("kitten", "nl_sanne")
 
 
-async def test_auto_pick_leaves_a_dutch_book_when_no_engine_for_it_is_on(client):
+async def test_auto_pick_leaves_a_dutch_book_when_no_model_for_it_is_downloaded(client, monkeypatch):
     db = client.app.state.db
+    monkeypatch.setattr(doc_language, "_model_downloaded", lambda cfg: False)
     await _add_doc(db, "d1")
     assert await _pick(db, MultiEngines(), "d1", "nl") is None
     assert await _engine(db, "d1") == ("kokoro", "af_heart")
 
 
-async def test_auto_pick_keeps_an_english_book_on_kokoro(client):
+async def test_auto_pick_keeps_an_english_book_on_kokoro(client, monkeypatch):
     db = client.app.state.db
-    await write(db, "UPDATE settings SET enabled_engines_json = '[\"kitten\"]' WHERE id = 1")
+    monkeypatch.setattr(doc_language, "_model_downloaded", lambda cfg: True)
     await _add_doc(db, "d1")
     assert await _pick(db, MultiEngines(), "d1", "en") is None
     assert await _engine(db, "d1") == ("kokoro", "af_heart")

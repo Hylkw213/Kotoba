@@ -43,7 +43,6 @@ from app.services import (
 )
 from app.services import backup, disk_space
 from app.services import shutdown as shutdown_state
-from app.services import voice_models
 from app.services import export as export_service
 from app.services.documents import requeue_interrupted_extractions
 from app.services.engine_scaler import EngineScaler
@@ -204,10 +203,12 @@ async def lifespan(app: FastAPI):
 
     app.state.engines = EngineManager(app.state.bus, load_engine_configs())
     app.state.engines.speed = EngineSpeed(get_data_dir())
+    app.state.engines.keep_known_in(get_data_dir() / "engine_voices.json")
     await app.state.engines.start()
-    # Voice models (ADR 0038): which engines are on, downloading, ready.
+    # Voice models (ADR 0038): which are downloaded, and which engines
+    # should run now (only while something needs them).
     app.state.models = VoiceModels(app.state.engines, app.state.db, app.state.bus)
-    app.state.models.resume(await voice_models.enabled_ids(app.state.db))
+    await app.state.models.start()
 
     # The Queue page's "waiting for another app" banner follows VRAM pressure.
     app.state.engines.on_pressure_change = lambda: generation.refresh_and_publish(app)

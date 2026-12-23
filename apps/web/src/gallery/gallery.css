@@ -25,3 +25,4 @@
 .gallery-list { width: 260px; }
 .gallery-inverse { padding: var(--space-3); border-radius: var(--radius-lg); background: var(--text); color: var(--bg); }
 .gallery-status { display: inline-flex; align-items: center; gap: var(--space-3); }
+.gallery-search-menu { width: 15rem; max-height: 18rem; }

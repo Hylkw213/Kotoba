@@ -272,8 +272,9 @@ class DocSummary {
 }
 
 /// A voice model on the computer (`GET /api/models`), as the Prepare sheet
-/// needs it. The phone only reads them: turning one on or downloading it
-/// happens on the computer.
+/// needs it. The phone only reads them: downloading one happens on the
+/// computer. "ready" also covers a downloaded model whose engine is stopped
+/// (it starts when the book is prepared).
 class VoiceModel {
   const VoiceModel({
     required this.id,
@@ -285,7 +286,8 @@ class VoiceModel {
   final String id;
   final String displayName;
 
-  /// off / starting / downloading / loading / ready / error / unavailable.
+  /// off (not downloaded) / starting / downloading / loading / ready /
+  /// error / unavailable.
   final String state;
 
   /// Times faster than real time it makes audio on that computer (measured

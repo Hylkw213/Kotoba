@@ -215,8 +215,7 @@ describe("atomic design guard", () => {
   it("an error message is an <ErrorText>, not red text", () => {
     const bad = css.flatMap((p) =>
       [...read(p).matchAll(/([^{}]*(?:error|message)[^{}]*)\{[^{}]*[\s;{]color:\s*var\(--danger\)/g)]
-        .map((m) => `${rel(p)}: ${m[1].trim().split("\n").pop()}`)
-        .filter((where) => !where.includes("voice-model-status-error")),
+        .map((m) => `${rel(p)}: ${m[1].trim().split("\n").pop()}`),
     );
     expect(bad, "use <ErrorText> from ../ui").toEqual([]);
   });

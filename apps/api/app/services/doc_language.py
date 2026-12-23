@@ -262,6 +262,12 @@ async def store_voice(tx: Transaction, doc_id: str, choice: VoiceChoice) -> bool
     return cur.rowcount == 1
 
 
+def _model_downloaded(cfg: Any) -> bool:
+    from app.services.voice_models import is_downloaded
+
+    return is_downloaded(cfg)
+
+
 async def choose_voice(db: Database, engines: Any, doc_id: str, language: str | None) -> VoiceChoice | None:
     """A voice in the language of a freshly extracted document, when it is
     still on the app's default engine and voice (i.e. nobody chose one for
@@ -270,15 +276,18 @@ async def choose_voice(db: Database, engines: Any, doc_id: str, language: str | 
     switch. Asks the engines over HTTP, so never inside a transaction:
     `store_voice` applies the answer.
 
-    The document's own engine is asked first. When it has no voice in the
-    language (Kokoro and a Dutch book), the voice models that are on are
-    asked in catalog order (ADR 0038), and the book moves to the first one
-    that has such a voice: engine and voice both change."""
+    A voice the user chose for the language in Settings (`preferred_voices`,
+    on any engine that can take the book) wins, the default voice's own language
+    included. Otherwise the document's own engine is asked first. When it
+    has no voice in the language (Kokoro and a Dutch book), the voice
+    models that are downloaded are asked in catalog order (ADR 0038), and the book
+    moves to the first one that has such a voice: engine and voice both
+    change."""
     if engines is None or primary(language) is None:
         return None
     cur = await db.execute(
-        "SELECT d.engine_id, d.voice_id, s.default_engine_id, s.default_voice_id, s.preferred_voices_json, "
-        "s.enabled_engines_json FROM documents d LEFT JOIN settings s ON s.id = 1 WHERE d.id = ?",
+        "SELECT d.engine_id, d.voice_id, s.default_engine_id, s.default_voice_id, s.preferred_voices_json "
+        "FROM documents d LEFT JOIN settings s ON s.id = 1 WHERE d.id = ?",
         (doc_id,),
     )
     row = await cur.fetchone()
@@ -299,6 +308,35 @@ async def choose_voice(db: Database, engines: Any, doc_id: str, language: str | 
         by_lang = preferred_all.get(engine_id)
         return by_lang.get(primary(language)) if isinstance(by_lang, dict) else None
 
+    configs = getattr(engines, "configs", None) or {}
+
+    def is_on(engine_id: str) -> bool:
+        """Can take the book: Kokoro, or a voice model that is downloaded
+        (its engine starts when the book is prepared)."""
+        cfg = configs.get(engine_id)
+        return engine_id == row["engine_id"] or cfg is None or not getattr(cfg, "optional", False) or _model_downloaded(cfg)
+
+    # The voice chosen for this language, the document's own engine first
+    # (Settings keeps one per language, but older settings may have more).
+    for engine_id in sorted(preferred_all, key=lambda e: e != row["engine_id"]):
+        wanted = preferred_for(engine_id)
+        if not wanted or not is_on(engine_id):
+            continue
+        try:
+            listed = await engines.voices(engine_id)
+        except Exception:
+            continue
+        voice = next((v for v in listed if v.get("id") == wanted), None)
+        if voice is None or not same_language(voice.get("language", "en-US"), language):
+            continue
+        if engine_id == row["engine_id"] and wanted == row["voice_id"]:
+            return None
+        _log.info(
+            "document %s is in %s: %s/%s -> %s/%s (chosen for the language)",
+            doc_id, language, row["engine_id"], row["voice_id"], engine_id, wanted,
+        )
+        return VoiceChoice(row["engine_id"], row["voice_id"], engine_id, wanted)
+
     try:
         voices = await engines.voices(row["engine_id"])
     except Exception:
@@ -313,12 +351,8 @@ async def choose_voice(db: Database, engines: Any, doc_id: str, language: str | 
         return VoiceChoice(row["engine_id"], row["voice_id"], row["engine_id"], voice_id)
 
     # Another engine that is on and speaks the language.
-    try:
-        enabled = set(json.loads(row["enabled_engines_json"] or "[]"))
-    except (ValueError, TypeError, IndexError, KeyError):
-        enabled = set()
-    for engine_id, cfg in (getattr(engines, "configs", None) or {}).items():
-        if engine_id == row["engine_id"] or (getattr(cfg, "optional", False) and engine_id not in enabled):
+    for engine_id in configs:
+        if engine_id == row["engine_id"] or not is_on(engine_id):
             continue
         try:
             other = await engines.voices(engine_id)

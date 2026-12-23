@@ -31,8 +31,8 @@ AudioBackend Function() prepareSampleBackend = JustAudioBackend.new;
 /// computer, then the books switch to that voice (when they aren't on it)
 /// and join the computer's queue.
 ///
-/// Only the models that are ready on the computer can be chosen: turning
-/// one on or downloading it is done there. Two switches cover what used to
+/// Only the models that are ready on the computer can be chosen:
+/// downloading one is done there. Two switches cover what used to
 /// be separate actions: Prepare first (to the front of the queue) and
 /// Download to this phone (the caller starts those downloads). Returns the
 /// choice, or null when the sheet was closed.

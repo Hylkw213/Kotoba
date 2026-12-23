@@ -1,8 +1,11 @@
 // Voice model engines (ADR 0038): Kitten TTS, Zonos 3 and VoxCPM2, next to
-// the always-running Kokoro. The user turns them on in Settings; the api
-// keeps that list (`GET /api/engines/processes` -> { engines: [...] }) and
-// this module owns the processes: every `intervalMs` it starts the engine
-// of a model that was turned on and stops one that was turned off. Each
+// the always-running Kokoro. The user downloads them in Settings; there is
+// no on/off. The api decides which engines should run now: a model's engine
+// runs while it downloads, while something needs it (a book being prepared,
+// a sample, reading) and for a while after (services/voice_models.py
+// IDLE_STOP_S). This module follows that list (`GET /api/engines/processes`
+// -> { engines: [...] }) and owns the processes: every `intervalMs` it
+// starts the engines the api wants and stops the others. Each
 // runs `python -m common.run` with its own ENGINE_MODULE on its own socket
 // (paths.js `modelSocks`); the api reaches it through ENGINE_UDS_<ID>, set
 // at launch for every model offered here (src/procs.js processSpecs).
@@ -17,11 +20,11 @@
 //
 // On a CPU these models need packages the small base runtime doesn't have
 // (`packages`, runtime.js createModelPackages, ADR 43). They are installed
-// the first time a model is on, before its engine starts; the api hears how
+// the first time a model is needed, before its engine starts; the api hears how
 // far it is (PUT /api/engines/packages) and shows it in Settings.
 //
 // An engine that exits on its own is started again after a pause
-// (`RESTART_BACKOFF_MS`), as long as its model is still on. Nothing is
+// (`RESTART_BACKOFF_MS`), as long as the api still wants it. Nothing is
 // injected from Electron: tests drive `tick()`.
 "use strict";
 
@@ -110,7 +113,7 @@ function createVoiceModels({
   }
 
   // True once the models' packages are there. Tells the api when that
-  // changes, and starts installing them if a model is on.
+  // changes, and starts installing them if a model's engine is wanted.
   async function packagesReady(wanted) {
     if (!packages) return true;
     if (installing) {
@@ -140,7 +143,7 @@ function createVoiceModels({
 
     for (const id of [...started]) {
       if (!wanted.has(id)) {
-        log(`voice models: stopping ${nameOf(id)} (turned off)`);
+        log(`voice models: stopping ${nameOf(id)} (not needed now)`);
         started.delete(id);
         await procs.stopExtra(nameOf(id));
       }

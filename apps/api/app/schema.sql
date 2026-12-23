@@ -301,10 +301,6 @@ CREATE TABLE IF NOT EXISTS settings (
     -- engine pool, which prepares one book at a time with every engine on it
     -- (ADR 36). NULL (default) = no limit. SCHEMA_VERSION 31/32.
     parallel_prepare INTEGER,
-    -- GLOBAL: 1 = the engine pool learns which size held before and returns
-    -- to it fast (services/pool_history.py: pool size + VRAM used by other
-    -- apps, nothing else). 0 = off, history deleted. SCHEMA_VERSION 34.
-    learn_pool_size INTEGER NOT NULL DEFAULT 1,
     -- GLOBAL: Opus bitrate (kbps) NEW audio is encoded at: 16/24/32/48
     -- (Settings > "Audio quality"). Existing parts keep theirs. SCHEMA_VERSION 36.
     opus_bitrate_kbps INTEGER NOT NULL DEFAULT 24,
@@ -313,9 +309,6 @@ CREATE TABLE IF NOT EXISTS settings (
     -- asking, when a new book in that language gets its voice
     -- (app/services/doc_language.py). SCHEMA_VERSION 38.
     preferred_voices_json TEXT NOT NULL DEFAULT '{}',
-    -- Voice models turned on besides Kokoro, as a JSON list of engine ids
-    -- (app/services/voice_models.py, ADR 0038). SCHEMA_VERSION 39.
-    enabled_engines_json TEXT NOT NULL DEFAULT '[]',
     -- Voices marked as favourites, as a JSON list of {engine_id, voice_id}.
     -- SCHEMA_VERSION 42.
     favourite_voices_json TEXT NOT NULL DEFAULT '[]',

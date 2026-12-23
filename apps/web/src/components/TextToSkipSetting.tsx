@@ -66,7 +66,7 @@ export function TextToSkipSetting({ saver: { settings, save, errorFor } }: { sav
         </SettingItem>
         <SettingItem
           label="Skip photo credits"
-          description="Lines like “Getty Images” or “Library of Congress”. A book added before Kotoba did this needs Re-extract text first."
+          description="Lines like “Getty Images” or “Library of Congress”."
           htmlFor="settings-skip-credits"
           error={errorFor("skip_credits")}
         >

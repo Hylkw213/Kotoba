@@ -3,7 +3,9 @@ import type { Engine } from "../api/types";
 import {
   languageMismatch,
   languageName,
-  languageVoiceRows,
+  chosenVoices,
+  spokenLanguages,
+  withChosenVoice,
   otherChapterLanguage,
   primaryLanguage,
   sameLanguage,
@@ -69,8 +71,8 @@ describe("otherChapterLanguage", () => {
   });
 });
 
-describe("languageVoiceRows", () => {
-  const engine = {
+describe("spokenLanguages", () => {
+  const kokoro = {
     id: "kokoro",
     voices: [
       { id: "af_heart", name: "Heart", language: "en-US", language_label: "American English" },
@@ -79,24 +81,35 @@ describe("languageVoiceRows", () => {
       { id: "ef_dora", name: "Dora", language: "es", language_label: "Spanish", installed: false },
     ],
   } as unknown as Engine;
+  const zonos = { id: "zonos", voices: [{ id: "nl_Anna", name: "Anna", language: "nl", language_label: "Dutch" }, { id: "es_Lucia", name: "Lucia", language: "es", language_label: "Spanish" }] } as unknown as Engine;
 
-  it("leaves out the default voice's language and sorts by label", () => {
-    const rows = languageVoiceRows(engine, "af_heart");
+  it("lists every language, English included, by label, across engines", () => {
+    const rows = spokenLanguages([kokoro, zonos]);
     expect(rows.map((r) => [r.language, r.label])).toEqual([
       ["pt", "Brazilian Portuguese"],
+      ["nl", "Dutch"],
+      ["en", "English"],
       ["es", "Spanish"],
     ]);
-    expect(rows[1].voices).toEqual([]); // not installed
+    expect(rows.find((r) => r.language === "en")!.engines[0].voices.map((v) => v.id)).toEqual(["af_heart", "bf_emma"]);
+    expect(rows.find((r) => r.language === "es")!.engines.map((e) => e.engine.id)).toEqual(["kokoro", "zonos"]);
+  });
+});
+
+describe("chosenVoices / withChosenVoice", () => {
+  it("reads one voice per language, the default engine's first", () => {
+    const got = chosenVoices({ zonos: { es: "es_Lucia", nl: "nl_Anna" }, kokoro: { es: "ef_dora" } }, "kokoro");
+    expect(got.get("es")).toEqual({ engineId: "kokoro", voiceId: "ef_dora" });
+    expect(got.get("nl")).toEqual({ engineId: "zonos", voiceId: "nl_Anna" });
   });
 
-  it("merges language variants under the language's name", () => {
-    const rows = languageVoiceRows(engine, "pf_dora");
-    expect(rows.find((r) => r.language === "en")).toMatchObject({ label: "English" });
-    expect(rows.find((r) => r.language === "en")!.voices.map((v) => v.id)).toEqual(["af_heart", "bf_emma"]);
-  });
-
-  it("keeps a chosen voice listed even when it is not installed", () => {
-    const rows = languageVoiceRows(engine, "af_heart", { es: "ef_dora" });
-    expect(rows.find((r) => r.language === "es")!.voices.map((v) => v.id)).toEqual(["ef_dora"]);
+  it("sets a language on one engine and takes it off the others; null goes back to automatic", () => {
+    const start = { kokoro: { es: "ef_dora", pt: "pf_dora" }, zonos: { es: "es_Lucia" } };
+    expect(withChosenVoice(start, "es", { engineId: "zonos", voiceId: "es_Lucia" })).toEqual({
+      kokoro: { pt: "pf_dora" },
+      zonos: { es: "es_Lucia" },
+    });
+    expect(withChosenVoice(start, "es", null)).toEqual({ kokoro: { pt: "pf_dora" } });
+    expect(withChosenVoice({}, "en", { engineId: "kokoro", voiceId: "bf_emma" })).toEqual({ kokoro: { en: "bf_emma" } });
   });
 });

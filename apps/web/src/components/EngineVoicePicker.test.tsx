@@ -915,9 +915,9 @@ describe("EngineVoicePicker as the docked panel", () => {
     await act(async () => root.unmount());
 
     root = createRoot(container);
-    const setEnabled = vi.fn(async () => {});
+    const download = vi.fn(async () => {});
     useModelsStore.setState({
-      setEnabled,
+      download,
       models: [{ id: "kitten", display_name: "Kitten", enabled: false, downloaded: false, state: "off", download_mb: 300 }] as never,
     });
     state.settings = {
@@ -932,7 +932,7 @@ describe("EngineVoicePicker as the docked panel", () => {
     expect(rows).toHaveLength(3);
     expect(rows[0].querySelector('[aria-label="Preview Sanne"]')).not.toBeNull();
     await click([...rows[0].querySelectorAll("button")].find((b) => b.textContent!.startsWith("Download Kitten"))!);
-    expect(setEnabled).toHaveBeenCalledWith("kitten", true);
+    expect(download).toHaveBeenCalledWith("kitten");
     expect(rows[1].querySelector<HTMLButtonElement>(".voice-row-select")!.disabled).toBe(false);
     expect(rows[1].querySelector('[aria-label="Favourite Bella"]')!.getAttribute("aria-pressed")).toBe("true");
     expect(rows[2].textContent).toContain("Not available");

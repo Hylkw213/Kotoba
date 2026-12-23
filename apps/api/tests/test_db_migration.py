@@ -300,16 +300,17 @@ async def test_v37_gets_empty_preferred_voices(tmp_path):
         await migrated.close()
 
 
-async def test_v38_gets_no_enabled_voice_models(tmp_path):
-    db_path = tmp_path / "v38.db"
+async def test_v47_drops_the_voice_models_turned_on(tmp_path):
+    """Schema 48 (#340): no on/off for voice models any more."""
+    db_path = tmp_path / "v47.db"
     migrated = await open_db(db_path)
-    await write(migrated, "ALTER TABLE settings DROP COLUMN enabled_engines_json")
-    await write(migrated, "PRAGMA user_version = 38")
+    await write(migrated, "ALTER TABLE settings ADD COLUMN enabled_engines_json TEXT NOT NULL DEFAULT '[]'")
+    await write(migrated, "PRAGMA user_version = 47")
     await migrated.close()
     migrated = await open_db(db_path)
     try:
-        cur = await migrated.execute("SELECT enabled_engines_json FROM settings WHERE id = 1")
-        assert (await cur.fetchone())[0] == "[]"
+        cur = await migrated.execute("PRAGMA table_info(settings)")
+        assert "enabled_engines_json" not in {r[1] for r in await cur.fetchall()}
         cur = await migrated.execute("PRAGMA user_version")
         assert (await cur.fetchone())[0] == SCHEMA_VERSION
     finally:

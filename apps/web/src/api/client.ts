@@ -564,7 +564,9 @@ export function listModels(): Promise<VoiceModel[]> {
   return request<VoiceModel[]>("/api/models");
 }
 
-/** Turns a voice model on (downloading it the first time) or off. */
+/** Downloads a voice model (`enabled: true`), or cancels its download
+ * (`false`). There is no on/off: a downloaded model's engine runs only
+ * while something needs it (ADR 0038). */
 export function setModelEnabled(id: string, enabled: boolean): Promise<VoiceModel[]> {
   return request<VoiceModel[]>(`/api/models/${encodeURIComponent(id)}`, {
     method: "PUT",
@@ -573,7 +575,7 @@ export function setModelEnabled(id: string, enabled: boolean): Promise<VoiceMode
   });
 }
 
-/** Turns a voice model off and deletes its download. */
+/** Deletes a voice model's download (refused while it is in use). */
 export function removeModelDownload(id: string): Promise<VoiceModel[]> {
   return request<VoiceModel[]>(`/api/models/${encodeURIComponent(id)}/download`, { method: "DELETE" });
 }

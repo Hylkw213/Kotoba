@@ -83,6 +83,38 @@ function MenuDemo() {
   );
 }
 
+/** A long list: `search` puts a field on top (Enter picks the first match);
+ * `anchor` + `align` place it fixed next to its button, above it when
+ * there is more room there (Settings' Add language). */
+function SearchMenuDemo() {
+  const [query, setQuery] = useState("");
+  const menu = useDropdown({ onOpenChange: () => setQuery("") });
+  const all = ["Dutch", "English", "French", "German", "Italian", "Japanese", "Portuguese", "Spanish"];
+  const shown = all.filter((l) => l.toLowerCase().includes(query.trim().toLowerCase()));
+  return (
+    <div ref={menu.wrapRef as never} className="gallery-anchor">
+      <Button ref={menu.triggerRef} {...menu.triggerProps}>Menu with search, anchored</Button>
+      {menu.open && (
+        <Menu
+          label="Languages"
+          className="gallery-search-menu"
+          onClose={menu.close}
+          anchor={menu.triggerRef}
+          align="end"
+          search={{ value: query, onChange: setQuery, placeholder: "Search languages" }}
+        >
+          {shown.length === 0 && <EmptyState>No language matches</EmptyState>}
+          {shown.map((l) => (
+            <MenuItem key={l} onSelect={() => menu.close()}>
+              {l}
+            </MenuItem>
+          ))}
+        </Menu>
+      )}
+    </div>
+  );
+}
+
 function PopoverDemo() {
   const pop = useDropdown();
   return (
@@ -210,6 +242,7 @@ function Parts() {
       </Part>
       <Part name="Menu, MenuItem, MenuLabel, MenuSeparator, Popover, Modal">
         <MenuDemo />
+        <SearchMenuDemo />
         <PopoverDemo />
         <Button onClick={() => setDialog(true)}>Open dialog</Button>
         {dialog && (

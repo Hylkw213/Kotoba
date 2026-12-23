@@ -209,15 +209,15 @@ export function EngineVoicePicker({
   const allEngines = useReaderStore((s) => s.engines);
   const keepEarlier = useReaderStore((s) => s.settings?.keep_earlier_voices ?? true);
   const models = useModelsStore((s) => s.models);
-  const setModelEnabled = useModelsStore((s) => s.setEnabled);
+  const downloadModel = useModelsStore((s) => s.download);
   const loadEngines = useReaderStore((s) => s.loadEngines);
   const doc = useReaderStore((s) => s.currentDoc);
   const player = usePlayerOptional();
 
   const currentEngineId = selected ? selected.engineId : doc?.engine_id ?? null;
   const currentVoiceId = selected ? selected.voiceId : doc?.voice_id ?? null;
-  // Voice models that are off aren't offered (ADR 0038), except the one
-  // this book or default already uses.
+  // Voice models that aren't downloaded aren't offered (ADR 0038), except
+  // the one this book or default already uses.
   const engines = useMemo(() => {
     const shown = visibleEngines(allEngines, models);
     const current = allEngines.find((e) => e.id === currentEngineId);
@@ -372,8 +372,8 @@ export function EngineVoicePicker({
     });
   }
 
-  async function turnModelOn(eId: string): Promise<void> {
-    await run(() => setModelEnabled(eId, true));
+  async function downloadModelFor(eId: string): Promise<void> {
+    await run(() => downloadModel(eId));
   }
 
   function togglePreview(eId: string, voice: Voice): void {
@@ -408,7 +408,7 @@ export function EngineVoicePicker({
         about={about}
         state={r.state}
         modelAction={r.state === "model-off" ? modelActionLabel(r) : undefined}
-        onModelAction={() => void turnModelOn(ref.engine_id)}
+        onModelAction={() => void downloadModelFor(ref.engine_id)}
       />
     );
   }
@@ -702,7 +702,6 @@ export function EngineVoicePicker({
 export const VOICE_PANEL_ID = "voice-panel";
 
 function modelActionLabel({ model, modelName }: ResolvedVoice): string {
-  if (model?.downloaded) return `Turn on ${modelName}`;
   const size = formatSize(model?.download_mb);
   return `Download ${modelName}${size ? ` \u00b7 ${size}` : ""}`;
 }

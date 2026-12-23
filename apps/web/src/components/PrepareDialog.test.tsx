@@ -21,7 +21,9 @@ const models = vi.hoisted(() => ({
   models: [] as VoiceModel[],
   loaded: true,
   load: vi.fn(async () => {}),
-  setEnabled: vi.fn(async () => {}),
+  download: vi.fn(async () => {}),
+  cancelDownload: vi.fn(async () => {}),
+  removeDownload: vi.fn(async () => {}),
 }));
 vi.mock("../store/models", () => ({
   useModelsStore: (selector: (s: typeof models) => unknown) => selector(models),
@@ -81,7 +83,9 @@ describe("PrepareDialog", () => {
     reader.synthesisProgress = {};
     reader.updateDocumentSettingsById.mockClear();
     reader.enqueueGeneration.mockClear();
-    models.setEnabled.mockClear();
+    models.download.mockClear();
+    models.cancelDownload.mockClear();
+    models.removeDownload.mockClear();
     played.length = 0;
     vi.spyOn(window.HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
       played.push(this.src);
@@ -114,7 +118,8 @@ describe("PrepareDialog", () => {
     // 2 h of audio at 4x -> 30 min; at 1.5x -> 80 min.
     expect(row("kitten").textContent).toContain("Ready in about 30 min");
     expect(row("zonos").textContent).toContain("Ready in about 1.5 h");
-    expect(row("zonos").textContent).toContain("Not downloaded · 2.5 GB");
+    expect(row("zonos").textContent).toContain("Ready in about 1.5 h · Downloads 2.5 GB first");
+    expect(row("zonos").textContent).not.toMatch(/\bOff\b|Not downloaded/);
   });
 
   it("switches the book to the chosen model and voice, then queues it", async () => {
@@ -146,7 +151,7 @@ describe("PrepareDialog", () => {
     expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Prepare")).toBe(false);
     const dl = [...container.querySelectorAll("button")].find((b) => b.textContent === "Download Zonos · 2.5 GB")!;
     await act(async () => dl.click());
-    expect(models.setEnabled).toHaveBeenCalledWith("zonos", true);
+    expect(models.download).toHaveBeenCalledWith("zonos");
   });
 
   it("shows the voice panel's list: a chip per language at the top, none when there is one (#338)", async () => {
@@ -207,7 +212,7 @@ describe("PrepareDialog", () => {
     expect(rows.map((r) => r.dataset.voice)).toEqual(["nl_Wyatt"]);
     await act(async () => rows[0].querySelector<HTMLButtonElement>(".voice-row-select")!.click());
     expect(container.querySelector('[data-model="zonos"]')!.className).toContain("selected");
-    // Its model is off: the usual action is to download that first.
+    // Its model isn't downloaded: the usual action is to download that first.
     expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Download Zonos · 2.5 GB")).toBe(true);
     act(() => rows[0].querySelector<HTMLButtonElement>('[aria-label="Favourite Wyatt"]')!.click());
     expect(reader.toggleFavouriteVoice).toHaveBeenCalledWith("zonos", "nl_Wyatt");
@@ -226,8 +231,41 @@ describe("PrepareDialog", () => {
     expect(zonos.textContent).toContain("Couldn't start");
     expect(zonos.textContent).not.toContain("miopen");
     await act(async () => [...zonos.querySelectorAll("button")].find((b) => b.textContent === "Try again")!.click());
-    expect(models.setEnabled).toHaveBeenCalledWith("zonos", false);
-    expect(models.setEnabled).toHaveBeenLastCalledWith("zonos", true);
+    expect(models.download).toHaveBeenCalledWith("zonos");
+  });
+
+  it("manages each model from its row: download, cancel, delete (asks first, says why it can't)", async () => {
+    models.models[2] = model("zonos", { enabled: false, downloaded: false, state: "off", download_mb: 2545, languages: ["nl"] });
+    act(() => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
+    const row = (id: string) => container.querySelector(`[data-model="${id}"]`)!;
+    const byLabel = (id: string, label: string) => row(id).querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+    // Kokoro comes with the app: nothing to manage.
+    expect(row("kokoro").querySelector("[aria-label^='Delete'], [aria-label^='Download']")).toBeNull();
+    await act(async () => byLabel("zonos", "Download Zonos (2.5 GB)")!.click());
+    expect(models.download).toHaveBeenCalledWith("zonos");
+
+    models.removeDownload.mockRejectedValueOnce(new Error("Kitten is in use right now. Remove it once it has finished."));
+    act(() => byLabel("kitten", "Delete Kitten's download")!.click());
+    expect(row("kitten").textContent).toContain("Delete the download?");
+    expect(row("kitten").textContent).not.toContain("Listen");
+    await act(async () => [...row("kitten").querySelectorAll("button")].find((b) => b.textContent === "Delete")!.click());
+    expect(models.removeDownload).toHaveBeenCalledWith("kitten");
+    expect(container.textContent).toContain("in use right now");
+
+    models.models[2] = model("zonos", { enabled: true, downloaded: false, state: "downloading", progress: { stage: "downloading", pct: 42 }, languages: ["nl"] });
+    act(() => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
+    expect(row("zonos").textContent).toContain("Downloading 42%");
+    await act(async () => byLabel("zonos", "Cancel downloading Zonos")!.click());
+    expect(models.cancelDownload).toHaveBeenCalledWith("zonos");
+  });
+
+  it("lists a model this computer can't run dimmed, with the reason, and no action", () => {
+    models.models.push(model("voxcpm", { enabled: false, downloaded: false, state: "unavailable", unavailable: "needs_gpu", languages: ["nl"] }));
+    act(() => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
+    const vox = container.querySelector('[data-model="voxcpm"]')!;
+    expect(vox.className).toContain("unavailable");
+    expect(vox.textContent).toContain("Needs a graphics card");
+    expect(vox.querySelector<HTMLInputElement>("input")!.disabled).toBe(true);
+    expect(vox.querySelector("button")).toBeNull();
   });
 });
-

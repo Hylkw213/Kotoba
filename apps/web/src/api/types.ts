@@ -158,9 +158,6 @@ export type ChunkDurationsResponse =
  * - `parallel_prepare` (null = no limit): upper limit (1-24) on how many
  *   books are prepared at once; null/absent = the engine pool grows and
  *   shrinks with free video memory (live, no restart).
- * - `learn_pool_size` (default on): remember which pool size held before
- *   (pool size and video memory used by other apps, nothing else) and
- *   return to it fast; off deletes what was learned.
  * - `opus_bitrate_kbps` (16/24/32/48, default 24): Opus bitrate (kbps)
  *   new audio is encoded at; audio already made keeps its own.
  * - `preferred_voices`: preferred voice per book language
@@ -842,9 +839,6 @@ export interface EnginePool {
   /** The size past which another engine made less than 10% more audio
    * (measured while preparing); the pool stays there for a while. */
   ceiling?: number | null;
-  /** Pool size that has held before with other apps using about as much
-   * video memory as now (`pool_history.py`); growth to it is fast. */
-  learned?: number | null;
   /** The computer's available memory (RAM) in MB; null when unknown. */
   ram_free_mb?: number | null;
   /** RAM one more engine holds (what a loaded engine reports, else engines.yaml). */
@@ -864,7 +858,8 @@ export interface LogsLocation {
 
 /** One voice model (ADR 0038), from `GET /api/models` and the
  * `models.changed` SSE event: Kokoro (always on) or one of the engines
- * the user turns on in Settings. */
+ * the user downloads in Settings. `state` "off": not downloaded; "ready":
+ * downloaded (its engine may be stopped: it starts when needed). */
 /** `unavailable`: this computer can't run it (see `VoiceModel.unavailable`). */
 export type VoiceModelState = "off" | "starting" | "downloading" | "loading" | "ready" | "error" | "unavailable";
 /** Why a model can't run here: no graphics card for a GPU-only model, or
@@ -879,7 +874,12 @@ export interface VoiceModel {
   /** False for Kokoro: always on, nothing to download separately. */
   optional: boolean;
   gpu_only: boolean;
+  /** Downloaded or downloading: it can be chosen. */
   enabled: boolean;
+  /** Its engine runs now (or is starting); it stops when idle. */
+  running?: boolean;
+  /** Its engine has the model in memory. */
+  loaded?: boolean;
   downloaded: boolean;
   state: VoiceModelState;
   progress: EngineProgress | null;

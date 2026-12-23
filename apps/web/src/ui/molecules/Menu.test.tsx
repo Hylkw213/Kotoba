@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MenuItem } from "../atoms/MenuItem";
@@ -105,6 +105,65 @@ describe("Menu", () => {
     expect(items().map((i) => i.getAttribute("role"))).toEqual(["menuitemradio", "menuitemradio"]);
     expect(document.activeElement?.textContent).toContain("Two");
     expect(container.querySelector(".ui-menu-item-desc")!.textContent).toBe("The second");
+  });
+});
+
+describe("Menu with search", () => {
+  function Searchable({ onPick }: { onPick: (v: string) => void }) {
+    const [q, setQ] = useState("");
+    const all = ["Danish", "Dutch", "English"].filter((n) => n.toLowerCase().includes(q.toLowerCase()));
+    return (
+      <Menu label="Add language" onClose={() => {}} search={{ value: q, onChange: setQ, placeholder: "Search languages" }}>
+        {all.map((n) => (
+          <MenuItem key={n} onSelect={() => onPick(n)}>
+            {n}
+          </MenuItem>
+        ))}
+      </Menu>
+    );
+  }
+
+  it("focuses the field on opening, filters as you type, Enter picks the first match, arrows go into the list and back", () => {
+    const onPick = vi.fn();
+    act(() => root.render(<Searchable onPick={onPick} />));
+    const field = container.querySelector<HTMLInputElement>(".ui-menu-search")!;
+    expect(document.activeElement).toBe(field);
+    expect(container.querySelector('[role="menu"]')!.getAttribute("aria-label")).toBe("Add language");
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(field, "d");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(items().map((i) => i.textContent)).toEqual(["Danish", "Dutch"]);
+    key("ArrowDown", field);
+    expect(document.activeElement?.textContent).toBe("Danish");
+    key("ArrowUp");
+    expect(document.activeElement).toBe(field);
+    act(() => {
+      setter.call(field, "dut");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    key("Enter", field);
+    expect(onPick).toHaveBeenCalledWith("Dutch");
+  });
+
+  it("with an anchor, sits fixed below it", () => {
+    function Anchored() {
+      const ref = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <button ref={ref}>Add</button>
+          <Popover label="P" anchor={ref} align="end">
+            body
+          </Popover>
+        </>
+      );
+    }
+    act(() => root.render(<Anchored />));
+    const panel = container.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(panel.className).toContain("ui-popover--anchored");
+    expect(panel.style.position).toBe("fixed");
+    expect(panel.style.top).not.toBe("");
   });
 });
 

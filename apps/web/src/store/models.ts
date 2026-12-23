@@ -1,4 +1,4 @@
-/** Voice models (ADR 0038): which engines are on, downloading, ready and
+/** Voice models (ADR 0038): which are downloaded, downloading, running and
  * how fast they are here. Seeded from `GET /api/models`, kept live by the
  * `models.changed` SSE event (App.tsx), whose payload is the whole list. */
 import { create } from "zustand";
@@ -11,7 +11,9 @@ interface ModelsState {
   error: string | null;
   load: () => Promise<void>;
   apply: (models: VoiceModel[]) => void;
-  setEnabled: (id: string, enabled: boolean) => Promise<void>;
+  /** Downloads a model (its engine starts and fetches it). */
+  download: (id: string) => Promise<void>;
+  cancelDownload: (id: string) => Promise<void>;
   removeDownload: (id: string) => Promise<void>;
 }
 
@@ -27,8 +29,11 @@ export const useModelsStore = create<ModelsState>((set) => ({
     }
   },
   apply: (models) => set({ models, loaded: true }),
-  setEnabled: async (id, enabled) => {
-    set({ models: await api.setModelEnabled(id, enabled), error: null });
+  download: async (id) => {
+    set({ models: await api.setModelEnabled(id, true), error: null });
+  },
+  cancelDownload: async (id) => {
+    set({ models: await api.setModelEnabled(id, false), error: null });
   },
   removeDownload: async (id) => {
     set({ models: await api.removeModelDownload(id), error: null });
@@ -36,7 +41,8 @@ export const useModelsStore = create<ModelsState>((set) => ({
 }));
 
 /** Engines to offer in voice pickers: Kokoro, plus the voice models that
- * are on. Before the models list has loaded, every engine (as before). */
+ * are downloaded (or downloading; `enabled`). Before the models list has
+ * loaded, every engine (as before). */
 export function visibleEngines(engines: Engine[], models: VoiceModel[]): Engine[] {
   if (models.length === 0) return engines;
   const off = new Set(models.filter((m) => !m.enabled).map((m) => m.id));

@@ -18,8 +18,9 @@ of its jobs:
   (ADR 33): stream/save keep a ~15 min lookahead, full makes the whole book.
 - **How many books are prepared at once** is the engine pool scaler
   (`services/engine_scaler.py`): it adds an engine when there is spare
-  VRAM, gives one back as soon as another app needs it, and learns which
-  pool size held before (`pool_history.py`).
+  VRAM, gives one back as soon as another app needs it. (It also learned
+  which pool size held before, `pool_history.py`; that was removed in #342:
+  it decides from the free VRAM of the moment and keeps no history.)
 - **Giving VRAM back to a game** is the VRAM governor (reserve, admission,
   pressure shedding, `vram_pressure`) plus the scaler's scale-down.
 - **Stopping background work** is "Pause all downloads"

@@ -132,7 +132,7 @@ class VoiceChoices extends ChangeNotifier {
   ];
 
   /// The voices that can read a book in [language], as last seen. Only of
-  /// models that were ready: turning one on is done on the computer.
+  /// models that were ready: downloading one is done on the computer.
   List<ComputerVoice> voicesFor(String? language) => [
     for (final v in _voices)
       if (language == null || sameLanguage(v.voice.language, language)) v,
