@@ -24,7 +24,7 @@ import { skipBackS, skipForwardS } from "../player/skipIntervals";
 import "../player.css";
 import "./nowPlaying.css";
 import { formatClock } from "../lib/format";
-import { IconButton, Slider, TextButton } from "../ui";
+import { Button, IconButton, RowButton, Select, Slider, TextButton } from "../ui";
 
 export { STALE_PLAYING_MS, isStale };
 export type { NowPlayingReceived };
@@ -141,9 +141,9 @@ export function NowPlayingBar({
   }
 
   const cover = (
-    <button type="button" className="np-cover" aria-label={`Open ${state.title ?? "book"}`} tabIndex={docId ? 0 : -1} disabled={!docId} onClick={() => docId && onOpen(docId)}>
+    <RowButton className="np-cover" aria-label={`Open ${state.title ?? "book"}`} tabIndex={docId ? 0 : -1} disabled={!docId} onClick={() => docId && onOpen(docId)}>
       {docId ? <CoverThumb docId={docId} src={docCoverUrl(docId)} hasCover /> : <span className="np-cover-blank" />}
-    </button>
+    </RowButton>
   );
   const deviceLine = message ? (
     <span className="now-playing-device now-playing-message" role="status">
@@ -158,8 +158,7 @@ export function NowPlayingBar({
     </span>
   );
   const playHere = onPlayHere && (
-    <button
-      type="button"
+    <Button variant="play" size="sm" pill
       className="now-playing-here"
       onClick={() => {
         void onPlayHere().then((ok) => {
@@ -168,7 +167,7 @@ export function NowPlayingBar({
       }}
     >
       Play here
-    </button>
+    </Button>
   );
   const toggle = (
     <IconButton
@@ -270,7 +269,7 @@ export function NowPlayingBar({
       </div>
 
       <div className="now-playing-actions">
-        <select
+        <Select variant="quiet"
           className="np-speed"
           aria-label="Phone playback speed"
           title="Playback speed"
@@ -282,7 +281,7 @@ export function NowPlayingBar({
               {formatSpeedValue(s)}×
             </option>
           ))}
-        </select>
+        </Select>
         <DevicesButton
           current="phone"
           phoneName={device}

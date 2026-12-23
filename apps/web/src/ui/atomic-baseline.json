@@ -1,63 +1,8 @@
 {
-  "components/AddBooksToCollectionDialog.tsx": {
-    "button": 1
-  },
-  "components/BookSearch.tsx": {
-    "button": 1
-  },
-  "components/BookmarksMenu.tsx": {
-    "button": 1
-  },
-  "components/CloneForm.tsx": {
-    "input": 1
-  },
-  "components/ContinueRow.tsx": {
-    "button": 4,
-    "input": 1
-  },
-  "components/DevicesButton.tsx": {
-    "button": 1
-  },
-  "components/EngineVoicePicker.tsx": {
-    "button": 1
-  },
-  "components/GenerationPanel.tsx": {
-    "button": 5
-  },
-  "components/Library.tsx": {
-    "button": 2,
-    "input": 1
-  },
-  "components/NowPlayingBar.tsx": {
-    "button": 2,
-    "select": 1
-  },
-  "components/PlayerBar.tsx": {
-    "button": 2,
-    "select": 1
-  },
-  "components/RecenterButton.tsx": {
-    "button": 1
-  },
-  "components/SetupDialog.tsx": {
-    "button": 1
-  },
   "components/SleepTimerControl.tsx": {
     "svg": 1
   },
-  "components/SpeedControl.tsx": {
-    "button": 1
-  },
   "components/StatsTab.tsx": {
     "svg": 1
-  },
-  "components/TextView.tsx": {
-    "button": 1
-  },
-  "components/Toast.tsx": {
-    "button": 1
-  },
-  "components/Upload.tsx": {
-    "input": 1
   }
 }

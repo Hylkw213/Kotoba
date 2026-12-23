@@ -10,7 +10,7 @@ import { useBookmarksStore } from "../store/bookmarks";
 import { useReaderStore } from "../store/reader";
 import { bookmarksToMarkdown, notesFileName, sentenceOrder, sortByPosition } from "../lib/bookmarks";
 import { BookmarkListGlyph } from "../ui/icons";
-import { Button, IconButton, Popover, useDropdown } from "../ui";
+import { Button, IconButton, Popover, RowButton, useDropdown } from "../ui";
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -74,8 +74,7 @@ export function BookmarksMenu() {
           <ul className="bookmarks-list">
             {sorted.map((b) => (
               <li key={b.id} className={`bookmark-row${b.lost ? " lost" : ""}`}>
-                <button
-                  type="button"
+                <RowButton
                   className="bookmark-row-main"
                   disabled={b.lost}
                   title={b.lost ? "This passage can't be found after the book was re-extracted" : "Jump to this bookmark"}
@@ -91,7 +90,7 @@ export function BookmarksMenu() {
                     {b.lost || b.chapter_title ? " · " : ""}
                     {formatDate(b.created_at)}
                   </span>
-                </button>
+                </RowButton>
                 <span className="bookmark-row-actions">
                   <Button variant="ghost" size="sm"
                     aria-label="Edit note"

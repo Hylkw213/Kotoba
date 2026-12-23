@@ -5,7 +5,7 @@ import type { Document, GenerationItem, GenerationState, SynthesisProgress } fro
 import { CoverThumb } from "./CoverThumb";
 import { ProgressBar } from "./ProgressBar";
 import { formatDuration, formatTimeLeft } from "../lib/format";
-import { IconButton } from "../ui";
+import { IconButton, RowButton } from "../ui";
 import { Icon } from "../ui/icons";
 
 /** How often the panel re-fetches `GET /api/generation` while it's open.
@@ -81,8 +81,7 @@ function NowGenerating({ item, note }: { item: GenerationItem; note?: string }) 
   const left = formatTimeLeft(item.eta_s);
   if (left) parts.push(left);
   return (
-    <button
-      type="button"
+    <RowButton
       className="generation-now"
       onClick={() => openDoc(item.doc_id)}
       aria-label={`Open ${item.title}`}
@@ -103,13 +102,13 @@ function NowGenerating({ item, note }: { item: GenerationItem; note?: string }) 
         <div className="generation-now-title">{item.title}</div>
         <ProgressBar fraction={item.fraction} label={parts.join(" · ")} />
       </div>
-    </button>
+    </RowButton>
   );
 }
 
 /** One row in the "Queue" list -- everything BEHIND the active item.
  * `onOpen` is a separate sibling button from the ↑/↓/Generate next/✕
- * controls (not a wrapping `<button>` around them) since a `<button>`
+ * controls (not one row button wrapped around them) since a button
  * can't legally contain other buttons. */
 function QueueRow({
   item,
@@ -131,8 +130,7 @@ function QueueRow({
   const pct = Math.round(item.fraction * 100);
   return (
     <li className="generation-queue-item">
-      <button
-        type="button"
+      <RowButton
         className="generation-queue-open"
         onClick={() => openDoc(item.doc_id)}
         aria-label={`Open ${item.title}`}
@@ -154,7 +152,7 @@ function QueueRow({
             </span>
           </div>
         </div>
-      </button>
+      </RowButton>
       <div className="generation-queue-controls">
         <IconButton
           className="generation-queue-btn"
@@ -273,8 +271,7 @@ function GeneratedBooksSection({
           const generated = progress.ready + progress.degraded;
           return (
             <li key={doc.id} className="generation-queue-item">
-              <button
-                type="button"
+              <RowButton
                 className="generation-queue-open"
                 onClick={() => openDoc(doc.id)}
                 aria-label={`Open ${doc.title}`}
@@ -306,7 +303,7 @@ function GeneratedBooksSection({
                     </span>
                   </div>
                 </div>
-              </button>
+              </RowButton>
               {/* Nothing left to generate once fully covered -- same
                   "hide once 100%" rule `Library.tsx`'s ⋯ menu and
                   the Reader sidebar used to apply. Plain

@@ -33,17 +33,10 @@
   flex: none;
   width: 40px;
   height: 40px;
-  padding: 0;
-  border: 0;
   border-radius: 3px;
   overflow: hidden;
   background: var(--pb-raised);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  cursor: pointer;
-}
-
-.np-cover:disabled {
-  cursor: default;
 }
 
 .np-cover .library-item-cover,
@@ -155,53 +148,9 @@
   min-width: 0;
 }
 
-.np-speed:focus-visible,
-.np-cover:focus-visible,
-.np-title:focus-visible,
-.now-playing-here:focus-visible {
+.np-cover:focus-visible {
   outline: 2px solid var(--pb-focus);
   outline-offset: 1px;
-}
-
-.np-speed {
-  appearance: none;
-  -webkit-appearance: none;
-  border: 0;
-  background: none;
-  color: var(--pb-muted);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  padding: 4px 6px;
-  border-radius: 6px;
-}
-
-.np-speed:hover {
-  color: var(--pb-text);
-  background: color-mix(in srgb, var(--pb-text) 10%, transparent);
-}
-
-.np-speed option {
-  background: var(--pb-raised);
-  color: var(--pb-text);
-}
-
-.now-playing-here {
-  flex: none;
-  padding: 5px 14px;
-  border-radius: 999px;
-  border: 0;
-  background: var(--play-bg, #fff);
-  color: var(--play-fg, #111);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.now-playing-here:hover {
-  background: color-mix(in srgb, var(--play-bg, #fff) 88%, var(--play-fg, #111));
 }
 
 /* Stacked under the desktop player: a slim single-row strip. */
