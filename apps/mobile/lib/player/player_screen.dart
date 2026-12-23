@@ -26,8 +26,8 @@ import 'skip_icon.dart';
 import 'read_along_model.dart' show TextStatus;
 import 'read_along_view.dart';
 import 'small_window.dart';
-import '../widgets/top_snack_bar.dart';
 import 'bookmark_button.dart';
+import '../ui/ui.dart';
 
 String speedLabel(double s) => speedMultiplierText(s);
 
@@ -100,10 +100,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (c.shakeExtensions == _shakeSeen) return;
     _shakeSeen = c.shakeExtensions;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      playerSnackBar(
-        context,
+      messageSnackBar(
         'Sleep timer extended',
         duration: const Duration(seconds: 2),
+        topOf: context,
       ),
     );
   }
@@ -213,7 +213,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final app = Deps.maybeOf(context)?.app;
     final reading = Deps.maybeOf(context)?.reading;
     // The player's own messenger: its snackbars (some float at the top, see
-    // [playerSnackBar]) show on this screen only, not also on the home
+    // [messageSnackBar] with `topOf`) show on this screen only, not also on the home
     // screen underneath, whose bottom bar is taller.
     // Any touch or scroll (passed on untouched) restarts the screen-on time.
     return Listener(
@@ -944,25 +944,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _playButton(ColorScheme cs) {
     final busy = c.loading && c.error == null;
-    return IconButton.filled(
+    return PlayButton(
       key: const Key('play-pause'),
-      tooltip: c.playing ? 'Pause' : 'Play',
-      iconSize: 32,
-      style: IconButton.styleFrom(
-        fixedSize: const Size(56, 56),
-        disabledBackgroundColor: busy ? cs.primary : null,
-        disabledForegroundColor: busy ? cs.onPrimary : null,
-      ),
-      icon: busy
-          ? SizedBox(
-              width: 26,
-              height: 26,
-              child: CircularProgressIndicator(
-                strokeWidth: 3,
-                color: cs.onPrimary,
-              ),
-            )
-          : Icon(c.playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
+      playing: c.playing,
+      busy: busy,
+      large: true,
       // A streamed book can be paused while it waits.
       onPressed: c.error != null || (c.loading && !c.isStream)
           ? null
@@ -1059,73 +1045,72 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _speedSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: ListenableBuilder(
-            listenable: c,
-            builder: (ctx, _) => Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  speedLabel(c.speed),
-                  key: const Key('speed-value'),
-                  style: Theme.of(ctx).textTheme.headlineSmall,
-                ),
-                Row(
-                  children: [
-                    IconButton.outlined(
-                      key: const Key('speed-down'),
-                      tooltip: 'Slower',
-                      icon: const Icon(Icons.remove_rounded),
-                      onPressed: c.speed <= speedMin + 1e-6
-                          ? null
-                          : () => c.setSpeed(snapSpeed(c.speed - speedStep)),
+    showSheet<void>(
+      context,
+      isScrollControlled: false,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(16),
+        child: ListenableBuilder(
+          listenable: c,
+          builder: (ctx, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                speedLabel(c.speed),
+                key: const Key('speed-value'),
+                style: Theme.of(ctx).textTheme.headlineSmall,
+              ),
+              Row(
+                children: [
+                  IconButton.outlined(
+                    key: const Key('speed-down'),
+                    tooltip: 'Slower',
+                    icon: const Icon(Icons.remove_rounded),
+                    onPressed: c.speed <= speedMin + 1e-6
+                        ? null
+                        : () => c.setSpeed(snapSpeed(c.speed - speedStep)),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      key: const Key('speed-slider'),
+                      min: speedMin,
+                      max: speedMax,
+                      divisions: speedDivisions,
+                      value: snapSpeed(c.speed),
+                      label: speedLabel(c.speed),
+                      semanticFormatterCallback: (v) =>
+                          speedLabel(snapSpeed(v)),
+                      onChanged: (v) => c.setSpeed(snapSpeed(v)),
                     ),
-                    Expanded(
-                      child: Slider(
-                        key: const Key('speed-slider'),
-                        min: speedMin,
-                        max: speedMax,
-                        divisions: speedDivisions,
-                        value: snapSpeed(c.speed),
-                        label: speedLabel(c.speed),
-                        semanticFormatterCallback: (v) =>
-                            speedLabel(snapSpeed(v)),
-                        onChanged: (v) => c.setSpeed(snapSpeed(v)),
-                      ),
+                  ),
+                  IconButton.outlined(
+                    key: const Key('speed-up'),
+                    tooltip: 'Faster',
+                    icon: const Icon(Icons.add_rounded),
+                    onPressed: c.speed >= speedMax - 1e-6
+                        ? null
+                        : () => c.setSpeed(snapSpeed(c.speed + speedStep)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final s in speedPresets)
+                    ChoiceChip(
+                      key: Key('speed-$s'),
+                      label: Text(speedLabel(s)),
+                      selected: (c.speed - s).abs() < 1e-6,
+                      onSelected: (_) {
+                        c.setSpeed(s);
+                        Navigator.pop(ctx);
+                      },
                     ),
-                    IconButton.outlined(
-                      key: const Key('speed-up'),
-                      tooltip: 'Faster',
-                      icon: const Icon(Icons.add_rounded),
-                      onPressed: c.speed >= speedMax - 1e-6
-                          ? null
-                          : () => c.setSpeed(snapSpeed(c.speed + speedStep)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final s in speedPresets)
-                      ChoiceChip(
-                        key: Key('speed-$s'),
-                        label: Text(speedLabel(s)),
-                        selected: (c.speed - s).abs() < 1e-6,
-                        onSelected: (_) {
-                          c.setSpeed(s);
-                          Navigator.pop(ctx);
-                        },
-                      ),
-                  ],
-                ),
-              ],
-            ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -1134,9 +1119,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _chapterSheet(BuildContext context) {
     final cur = c.chapterIndex;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
+    showSheet<void>(
+      context,
+      safeArea: false,
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.7,
@@ -1200,9 +1185,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _sleepSheet(BuildContext context) {
     final left = c.sleepRemaining;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
+    showSheet<void>(
+      context,
+      safeArea: false,
       builder: (ctx) => SafeArea(
         // Eight presets plus cancel outgrow a small screen: scroll.
         child: SingleChildScrollView(

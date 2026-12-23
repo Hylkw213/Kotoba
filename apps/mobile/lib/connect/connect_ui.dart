@@ -9,6 +9,7 @@ import '../widgets/cover.dart';
 import '../player/logic/speed.dart';
 import '../player/skip_icon.dart';
 import 'connect_service.dart';
+import '../ui/ui.dart';
 
 /// The desktop player supports the same 0.5-3.5 range; the remote buttons
 /// move 0.1 per tap like the desktop's arrow keys.
@@ -150,17 +151,9 @@ class DesktopBar extends StatelessWidget {
                         ],
                       ),
                     ),
-                    IconButton.filled(
+                    PlayButton(
                       key: const Key('desktop-play-pause'),
-                      tooltip: d.playing ? 'Pause' : 'Play',
-                      style: IconButton.styleFrom(
-                        minimumSize: const Size(48, 48),
-                      ),
-                      icon: Icon(
-                        d.playing
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                      ),
+                      playing: d.playing,
                       onPressed: () => connect.sendToDesktop({
                         'action': d.playing ? 'pause' : 'play',
                       }),
@@ -189,10 +182,9 @@ class DesktopBar extends StatelessWidget {
 Future<void> showRemoteSheet(BuildContext context) {
   final connect = Deps.of(context).connect;
   if (connect == null) return Future.value();
-  return showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
+  return showSheet<void>(
+    context,
+    safeArea: false,
     builder: (sheet) => _RemoteSheet(connect: connect),
   );
 }
@@ -325,17 +317,10 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                             'delta_ms': -back * 1000,
                           }),
                         ),
-                        IconButton.filled(
+                        PlayButton(
                           key: const Key('remote-play-pause'),
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(56, 56),
-                          ),
-                          tooltip: d.playing ? 'Pause' : 'Play',
-                          icon: Icon(
-                            d.playing
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
-                          ),
+                          playing: d.playing,
+                          large: true,
                           onPressed: () => _c.sendToDesktop({
                             'action': d.playing ? 'pause' : 'play',
                           }),
@@ -503,79 +488,76 @@ Future<void> showDevicesSheet(BuildContext context) {
   final connect = deps.connect;
   if (connect == null) return Future.value();
   final messenger = ScaffoldMessenger.maybeOf(context);
-  return showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (sheet) => SafeArea(
-      child: ListenableBuilder(
-        listenable: Listenable.merge([connect, ?deps.player]),
-        builder: (context, _) {
-          final d = connect.desktop;
-          final phone = deps.player?.current;
-          final onlyHere =
-              phone != null && LocalBooks.owns(phone.download.docId);
-          final desktopActive = connect.desktopActive;
-          final cs = Theme.of(context).colorScheme;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                key: const Key('device-phone'),
-                leading: const Icon(Icons.phone_android_rounded),
-                title: const Text('This phone'),
-                titleTextStyle: _title(context, !desktopActive),
-                subtitle: Text(
-                  desktopActive
-                      ? 'Tap to play here'
-                      : phone == null
-                      ? 'Active'
-                      : phone.playing
-                      ? 'Playing'
-                      : 'Paused',
-                ),
-                trailing: desktopActive ? null : _check,
-                selected: !desktopActive,
-                selectedColor: cs.onSurface,
-                onTap: () async {
-                  Navigator.of(sheet).pop();
-                  if (desktopActive) {
-                    final ok = await connect.playHere();
-                    if (!ok) _toast(messenger, connect, 'Could not play here');
-                  }
-                },
+  return showSheet<void>(
+    context,
+    isScrollControlled: false,
+    builder: (sheet) => ListenableBuilder(
+      listenable: Listenable.merge([connect, ?deps.player]),
+      builder: (context, _) {
+        final d = connect.desktop;
+        final phone = deps.player?.current;
+        final onlyHere = phone != null && LocalBooks.owns(phone.download.docId);
+        final desktopActive = connect.desktopActive;
+        final cs = Theme.of(context).colorScheme;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              key: const Key('device-phone'),
+              leading: const Icon(Icons.phone_android_rounded),
+              title: const Text('This phone'),
+              titleTextStyle: _title(context, !desktopActive),
+              subtitle: Text(
+                desktopActive
+                    ? 'Tap to play here'
+                    : phone == null
+                    ? 'Active'
+                    : phone.playing
+                    ? 'Playing'
+                    : 'Paused',
               ),
-              ListTile(
-                key: const Key('device-desktop'),
-                leading: const Icon(Icons.computer_rounded),
-                title: Text(connect.desktopLabel),
-                titleTextStyle: _title(context, desktopActive),
-                subtitle: Text(
-                  !connect.streamUp
-                      ? 'Not connected'
-                      : onlyHere
-                      ? 'This book is only on this phone'
-                      : desktopActive
-                      ? (d!.playing ? 'Playing' : 'Paused')
-                      : 'Connected · tap to switch',
-                ),
-                trailing: desktopActive ? _check : null,
-                selected: desktopActive,
-                selectedColor: cs.onSurface,
-                enabled: connect.streamUp && !onlyHere,
-                onTap: () async {
-                  Navigator.of(sheet).pop();
-                  if (!desktopActive && phone != null) {
-                    final ok = await connect.transferToDesktop();
-                    if (!ok) {
-                      _toast(messenger, connect, 'Computer not connected');
-                    }
-                  }
-                },
+              trailing: desktopActive ? null : _check,
+              selected: !desktopActive,
+              selectedColor: cs.onSurface,
+              onTap: () async {
+                Navigator.of(sheet).pop();
+                if (desktopActive) {
+                  final ok = await connect.playHere();
+                  if (!ok) _toast(messenger, connect, 'Could not play here');
+                }
+              },
+            ),
+            ListTile(
+              key: const Key('device-desktop'),
+              leading: const Icon(Icons.computer_rounded),
+              title: Text(connect.desktopLabel),
+              titleTextStyle: _title(context, desktopActive),
+              subtitle: Text(
+                !connect.streamUp
+                    ? 'Not connected'
+                    : onlyHere
+                    ? 'This book is only on this phone'
+                    : desktopActive
+                    ? (d!.playing ? 'Playing' : 'Paused')
+                    : 'Connected · tap to switch',
               ),
-            ],
-          );
-        },
-      ),
+              trailing: desktopActive ? _check : null,
+              selected: desktopActive,
+              selectedColor: cs.onSurface,
+              enabled: connect.streamUp && !onlyHere,
+              onTap: () async {
+                Navigator.of(sheet).pop();
+                if (!desktopActive && phone != null) {
+                  final ok = await connect.transferToDesktop();
+                  if (!ok) {
+                    _toast(messenger, connect, 'Computer not connected');
+                  }
+                }
+              },
+            ),
+          ],
+        );
+      },
     ),
   );
 }
@@ -592,5 +574,5 @@ TextStyle? _title(BuildContext context, bool active) {
 }
 
 void _toast(ScaffoldMessengerState? m, ConnectService c, String fallback) {
-  m?.showSnackBar(SnackBar(content: Text(c.message ?? fallback)));
+  m?.showSnackBar(messageSnackBar(c.message ?? fallback));
 }

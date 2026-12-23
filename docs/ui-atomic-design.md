@@ -39,8 +39,9 @@ Kotoba's data is an organism.
 2. **Never copy a part's markup or styles into a feature.** No
    `<div className="modal-overlay">`, no feature CSS that sets a button's
    colour, border, height or font. On the phone: no `showDialog` +
-   `AlertDialog` or bare `showModalBottomSheet` in a screen; no
-   `ButtonStyle` or colour hex values in a widget.
+   `AlertDialog`, bare `showModalBottomSheet` or `SnackBar` in a screen
+   (`showConfirmDialog`, `showTextInputDialog`, `showSheet`, `showMessage`);
+   no `ButtonStyle` or colour hex values in a widget.
 3. **A feature's styling on a shared part is for layout only**: margin,
    width, placement in its parent. A feature class on a part
    (`<Button className="export-start">`) is there for layout and so tests
@@ -124,8 +125,10 @@ feature onto parts, lower its numbers with `npm run ui:baseline` (in
 when they can go down. Never raise them to make your change pass: use or add a part
 instead. A new file needs no entry because it should have no raw controls.
 
-The phone has the same guard in `apps/mobile/test/atomic_guard_test.dart`
-once its `lib/ui/` exists.
+The phone has the same guard in `apps/mobile/test/atomic_guard_test.dart`:
+a screen that writes `AlertDialog`/`showDialog`, `showModalBottomSheet`,
+`SnackBar(`, `SnackBarAction` or a `Color(0x…)` fails it. There is no
+baseline there: every screen already uses the parts.
 
 ## Checklist for a UI change
 

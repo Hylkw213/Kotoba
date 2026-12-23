@@ -7,6 +7,7 @@ import '../logic/library_view.dart' show seriesLabel;
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
 import '../widgets/cover.dart';
+import '../ui/ui.dart';
 
 enum BookMenuAction {
   finish,
@@ -128,10 +129,9 @@ Future<LocalBookAction?> showLocalBookMenu(
   BuildContext context,
   DocSummary doc, {
   required bool canSend,
-}) => showModalBottomSheet<LocalBookAction>(
-  context: context,
-  showDragHandle: true,
-  isScrollControlled: true,
+}) => showSheet<LocalBookAction>(
+  context,
+  safeArea: false,
   builder: (ctx) {
     final theme = Theme.of(ctx);
     final muted = theme.textTheme.bodyMedium?.copyWith(
@@ -205,10 +205,9 @@ Future<UploadAction?> showUploadMenu(
   DocSummary doc, {
   required String detail,
   required List<UploadAction> actions,
-}) => showModalBottomSheet<UploadAction>(
-  context: context,
-  showDragHandle: true,
-  isScrollControlled: true,
+}) => showSheet<UploadAction>(
+  context,
+  safeArea: false,
   builder: (ctx) {
     final theme = Theme.of(ctx);
     final muted = theme.textTheme.bodyMedium?.copyWith(
@@ -265,31 +264,16 @@ Future<bool> confirmRemoveLocalBook(
   BuildContext context,
   DocSummary doc,
 ) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      key: const Key('confirm-remove-local'),
-      title: Text('Remove “${doc.title}”?'),
-      content: const Text(
+  final ok = await showConfirmDialog(
+    context,
+    key: const Key('confirm-remove-local'),
+    title: 'Remove “${doc.title}”?',
+    message:
         'The book, your place in it and its bookmarks are removed from this '
         "phone. This can't be undone.",
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          key: const Key('confirm-remove'),
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(c).colorScheme.error,
-            foregroundColor: Theme.of(c).colorScheme.onError,
-          ),
-          onPressed: () => Navigator.pop(c, true),
-          child: const Text('Remove'),
-        ),
-      ],
-    ),
+    confirmLabel: 'Remove',
+    confirmKey: const Key('confirm-remove'),
+    destructive: true,
   );
   return ok == true;
 }
@@ -308,10 +292,9 @@ Future<BookMenuAction?> showBookMenu(
     prepared: prepared,
     onPhone: onPhone,
   );
-  return showModalBottomSheet<BookMenuAction>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
+  return showSheet<BookMenuAction>(
+    context,
+    safeArea: false,
     builder: (ctx) {
       final theme = Theme.of(ctx);
       final cs = theme.colorScheme;
@@ -463,32 +446,17 @@ class _MenuEntry extends StatelessWidget {
 
 /// Asks before moving [doc] to the computer's Trash. True = delete.
 Future<bool> confirmDeleteBook(BuildContext context, DocSummary doc) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      key: const Key('confirm-delete-book'),
-      title: Text('Delete “${doc.title}”?'),
-      content: const Text(
+  final ok = await showConfirmDialog(
+    context,
+    key: const Key('confirm-delete-book'),
+    title: 'Delete “${doc.title}”?',
+    message:
         'It moves to the Trash in Kotoba on your computer, where you can '
         'restore it for 7 days. Anything downloaded to this phone stays '
         'until you remove it in Downloads.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          key: const Key('confirm-delete'),
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(c).colorScheme.error,
-            foregroundColor: Theme.of(c).colorScheme.onError,
-          ),
-          onPressed: () => Navigator.pop(c, true),
-          child: const Text('Delete'),
-        ),
-      ],
-    ),
+    confirmLabel: 'Delete',
+    confirmKey: const Key('confirm-delete'),
+    destructive: true,
   );
   return ok == true;
 }
@@ -496,33 +464,18 @@ Future<bool> confirmDeleteBook(BuildContext context, DocSummary doc) async {
 /// Asks before moving [count] selected books to the computer's Trash.
 Future<bool> confirmDeleteBooks(BuildContext context, int count) async {
   final noun = count == 1 ? '1 book' : '$count books';
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      key: const Key('confirm-delete-books'),
-      title: Text('Delete $noun?'),
-      content: Text(
+  final ok = await showConfirmDialog(
+    context,
+    key: const Key('confirm-delete-books'),
+    title: 'Delete $noun?',
+    message:
         '${count == 1 ? 'It moves' : 'They move'} to the Trash in Kotoba on '
         'your computer, where you can restore '
         '${count == 1 ? 'it' : 'them'} for 7 days. Anything downloaded to '
         'this phone stays until you remove it in Downloads.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          key: const Key('confirm-delete'),
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(c).colorScheme.error,
-            foregroundColor: Theme.of(c).colorScheme.onError,
-          ),
-          onPressed: () => Navigator.pop(c, true),
-          child: Text('Delete $noun'),
-        ),
-      ],
-    ),
+    confirmLabel: 'Delete $noun',
+    confirmKey: const Key('confirm-delete'),
+    destructive: true,
   );
   return ok == true;
 }
@@ -535,9 +488,10 @@ Future<SelectionMoreAction?> showSelectionMore(
   BuildContext context, {
   required int count,
   required bool anyQueued,
-}) => showModalBottomSheet<SelectionMoreAction>(
-  context: context,
-  showDragHandle: true,
+}) => showSheet<SelectionMoreAction>(
+  context,
+  isScrollControlled: false,
+  safeArea: false,
   builder: (ctx) {
     final theme = Theme.of(ctx);
     final error = theme.colorScheme.error;
@@ -601,42 +555,28 @@ Future<SelectionMoreAction?> showSelectionMore(
 
 /// Asks before re-reading [doc]'s file on the computer. True = go ahead.
 Future<bool> confirmReextract(BuildContext context) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      key: const Key('confirm-reextract'),
-      title: const Text('Re-extract the text?'),
-      content: const Text(
+  final ok = await showConfirmDialog(
+    context,
+    key: const Key('confirm-reextract'),
+    title: 'Re-extract the text?',
+    message:
         'Your computer reads the book’s file again and rebuilds its chapters '
         'and text. Audio for text that didn’t change is kept.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          key: const Key('confirm-reextract-go'),
-          onPressed: () => Navigator.pop(c, true),
-          child: const Text('Re-extract'),
-        ),
-      ],
-    ),
+    confirmLabel: 'Re-extract',
+    confirmKey: const Key('confirm-reextract-go'),
   );
   return ok == true;
 }
 
 /// A sheet with a form that sits above the keyboard.
-Future<T?> _formSheet<T>(BuildContext context, Widget child) =>
-    showModalBottomSheet<T>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-        child: SafeArea(child: SingleChildScrollView(child: child)),
-      ),
-    );
+Future<T?> _formSheet<T>(BuildContext context, Widget child) => showSheet<T>(
+  context,
+  safeArea: false,
+  builder: (ctx) => Padding(
+    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+    child: SafeArea(child: SingleChildScrollView(child: child)),
+  ),
+);
 
 /// "Edit details": title, author, series and the book's number in it, saved
 /// on the computer as overrides (re-extracting never undoes them). Returns
@@ -1113,9 +1053,13 @@ class _ManageCollectionsState extends State<_ManageCollections> {
   }
 
   Future<void> _rename(PhoneCollection c) async {
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) => _RenameDialog(initial: c.name),
+    final name = await showTextInputDialog(
+      context,
+      title: 'Rename collection',
+      label: 'Name',
+      confirmLabel: 'Rename',
+      initial: c.name,
+      fieldKey: const Key('rename-collection'),
     );
     if (name == null || name == c.name || !mounted) return;
     await _run(() async {
@@ -1125,26 +1069,13 @@ class _ManageCollectionsState extends State<_ManageCollections> {
   }
 
   Future<void> _delete(PhoneCollection c) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        key: const Key('confirm-delete-collection'),
-        title: Text('Remove “${c.name}”?'),
-        content: const Text(
-          'Only the collection goes; its books stay in your library.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            key: const Key('confirm-delete-collection-go'),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
+    final ok = await showConfirmDialog(
+      context,
+      key: const Key('confirm-delete-collection'),
+      title: 'Remove “${c.name}”?',
+      message: 'Only the collection goes; its books stay in your library.',
+      confirmLabel: 'Remove',
+      confirmKey: const Key('confirm-delete-collection-go'),
     );
     if (ok != true || !mounted) return;
     await _run(() async {
@@ -1256,50 +1187,4 @@ class _ManageCollectionsState extends State<_ManageCollections> {
       ),
     );
   }
-}
-
-class _RenameDialog extends StatefulWidget {
-  const _RenameDialog({required this.initial});
-  final String initial;
-  @override
-  State<_RenameDialog> createState() => _RenameDialogState();
-}
-
-class _RenameDialogState extends State<_RenameDialog> {
-  late final _ctl = TextEditingController(text: widget.initial);
-
-  @override
-  void dispose() {
-    _ctl.dispose();
-    super.dispose();
-  }
-
-  void _done() {
-    final v = _ctl.text.trim();
-    if (v.isNotEmpty) Navigator.pop(context, v);
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Rename collection'),
-    content: TextField(
-      key: const Key('rename-collection'),
-      controller: _ctl,
-      autofocus: true,
-      decoration: const InputDecoration(labelText: 'Name'),
-      textCapitalization: TextCapitalization.sentences,
-      onChanged: (_) => setState(() {}),
-      onSubmitted: (_) => _done(),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: _ctl.text.trim().isEmpty ? null : _done,
-        child: const Text('Rename'),
-      ),
-    ],
-  );
 }

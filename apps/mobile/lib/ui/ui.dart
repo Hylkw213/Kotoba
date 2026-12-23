@@ -1,0 +1,10 @@
+/// The phone app's shared building blocks (atomic design). Screens import
+/// this instead of building dialogs, sheets and messages by hand: see
+/// README.md.
+library;
+
+export 'atoms/play_button.dart';
+export 'molecules/confirm_dialog.dart';
+export 'molecules/message.dart';
+export 'molecules/sheet.dart';
+export 'molecules/text_input_dialog.dart';
