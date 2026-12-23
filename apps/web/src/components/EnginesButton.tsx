@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { EnginePool } from "../api/types";
 import type { SettingsSaver } from "../lib/useSettingsSaver";
 import { MAX_ENGINES, engines } from "./enginePool";
-import { IconEnginesAuto, IconEnginesCustom, IconEnginesOne } from "./icons";
+import { IconEnginesAuto, IconEnginesCustom, IconEnginesOne } from "../ui/icons";
 import { Button, Menu, MenuItem, Popover, Slider, useDropdown } from "../ui";
 
 /** The Queue page's engines-per-book choice (the `parallel_prepare`

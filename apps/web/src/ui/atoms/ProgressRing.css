@@ -1,0 +1,19 @@
+/* <ProgressRing>. Tokens come from the top of styles.css. */
+@layer ui {
+  .ui-progress-ring { display: block; flex: none; }
+  .ui-progress-ring-track,
+  .ui-progress-ring-fill { fill: none; stroke-width: 2.5; }
+  .ui-progress-ring-track { stroke: var(--track); }
+  .ui-progress-ring-fill { stroke: var(--text); stroke-linecap: round; transition: stroke-dasharray 300ms ease-out; }
+  .ui-progress-ring-disc { fill: var(--text); }
+  .ui-progress-ring-check {
+    fill: none;
+    stroke: var(--bg);
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ui-progress-ring-fill { transition: none; }
+  }
+}

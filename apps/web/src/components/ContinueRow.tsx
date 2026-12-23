@@ -4,7 +4,7 @@ import type { Document } from "../api/types";
 import { formatRelativeDate } from "../lib/relativeDate";
 import { CoverThumb } from "./CoverThumb";
 import { NowPlayingBadge, type HeaderSelection } from "./Library";
-import { IconChevronLeft, IconChevronRight } from "./icons";
+import { IconChevronLeft, IconChevronRight } from "../ui/icons";
 import { useLongPress } from "../lib/longPress";
 
 /** Max cards in the "Continue listening" row. */

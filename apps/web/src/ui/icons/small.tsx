@@ -1,22 +1,13 @@
-/* Small stroke icons shared by the modal-style panels (settings, phone,
- * voice picker). One 16px grid, 1.8 stroke, currentColor. */
+/* Small stroke icons: the ✕, checks, play/stop in lists, the star. 16px
+ * on a 16 grid, 1.8 stroke. */
 import type { SVGProps } from "react";
+import { Icon } from "./Icon";
 
-function Svg(props: SVGProps<SVGSVGElement>) {
+function Svg({ children, ...props }: Omit<SVGProps<SVGSVGElement>, "ref">) {
   return (
-    <svg
-      viewBox="0 0 16 16"
-      width="16"
-      height="16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-      {...props}
-    />
+    <Icon weight={1.8} {...props}>
+      {children}
+    </Icon>
   );
 }
 
@@ -36,13 +27,6 @@ export function IconCheck(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-export function IconChevron(props: SVGProps<SVGSVGElement>) {
-  return (
-    <Svg {...props}>
-      <path d="M6 3.5l4.5 4.5L6 12.5" />
-    </Svg>
-  );
-}
 
 export function IconPlay(props: SVGProps<SVGSVGElement>) {
   return (
@@ -60,13 +44,6 @@ export function IconStop(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-export function IconPlus(props: SVGProps<SVGSVGElement>) {
-  return (
-    <Svg {...props}>
-      <path d="M8 3.5v9M3.5 8h9" />
-    </Svg>
-  );
-}
 
 export function IconTrash(props: SVGProps<SVGSVGElement>) {
   return (

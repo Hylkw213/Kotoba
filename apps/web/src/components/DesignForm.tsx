@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as api from "../api/client";
 import type { DesignTake } from "../api/types";
 import { useAsyncAction } from "../lib/useAsyncAction";
-import { IconPlay, IconStop } from "./modalIcons";
+import { IconPlay, IconStop } from "../ui/icons";
 import { Button, IconButton, Radio, Select, TextArea, TextInput } from "../ui";
 
 /** Enough to choose from; the engine keeps the last 12. */

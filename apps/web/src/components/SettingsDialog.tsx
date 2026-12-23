@@ -15,7 +15,7 @@ import {
   IconNavStats,
   IconTextCleanup,
   IconVoices,
-} from "./icons";
+} from "../ui/icons";
 import { StatsTab } from "./StatsTab";
 import { AppearanceSetting } from "./AppearanceSetting";
 import { UpdatesSetting } from "./UpdatesSetting";

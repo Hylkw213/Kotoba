@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { VolumeGlyph, VolumeMutedGlyph } from "./playerIcons";
+import { VolumeGlyph, VolumeMutedGlyph } from "../ui/icons";
 import { IconButton, Slider } from "../ui";
 
 /** Mute button + volume slider, extracted from the player bar.

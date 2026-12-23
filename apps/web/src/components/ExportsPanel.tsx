@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, IconButton, IconLink, Menu, MenuItem, useDropdown } from "../ui";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
@@ -11,6 +11,7 @@ import type { Engine } from "../api/types";
 import type { ExportListItem, ProgressSnapshot } from "../api/exports";
 import type { ExportDoneEvent, ExportFailedEvent, ExportProgressEvent } from "../api/types";
 import { formatBytes } from "../lib/format";
+import { Icon } from "../ui/icons";
 
 /** Format the progress rate as a realtime factor for display. The backend's
  * `rate_label` now labels every export stage correctly (synthesizing,
@@ -655,37 +656,19 @@ function ExportItemRow({
  * `routers/exports.py::start_export`), so a `1.0×` badge on every row
  * would just be noise -- only shown for older jobs from before that
  * change, whose recorded speed differs. */
-function Icon({ children }: { children: ReactNode }) {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      width="16"
-      height="16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {children}
-    </svg>
-  );
-}
 const IconDownload = () => (
-  <Icon>
+  <Icon weight={1.6}>
     <path d="M8 2.5v7.5M4.8 7.2L8 10.4l3.2-3.2M3 13h10" />
   </Icon>
 );
 const IconPhone = () => (
-  <Icon>
+  <Icon weight={1.6}>
     <rect x="4.5" y="1.8" width="7" height="12.4" rx="1.6" />
     <path d="M7 12h2" />
   </Icon>
 );
 const IconTrash = () => (
-  <Icon>
+  <Icon weight={1.6}>
     <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4" />
   </Icon>
 );

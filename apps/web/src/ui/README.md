@@ -74,6 +74,12 @@ copies the markup or CSS of a shared part.
   buffer band). Other input props (onPointerUp, onBlur) pass through.
 - **`<NumberField>`**: a number box with its unit, saved on blur or Enter.
 - **`<SearchField>`**: the magnifier search box in a page header.
+- **`<ProgressRing fraction doneCheck label>`**: how far something has got
+  (a book being prepared). `doneCheck` turns it into a check disc when full.
+- **Icons: `ui/icons/`** (`import { IconClose, PlayGlyph } from "../ui/icons"`).
+  Every icon draws in **`<Icon size grid weight filled>`**, `currentColor`,
+  `aria-hidden`. A new icon goes in one of its files (`app`, `small`,
+  `player`, `bookmark`), never as an inline `<svg>` in a feature.
 - **`<Modal>`**: every dialog. Overlay, panel, header with title and ✕,
   Escape (or `onEscape`), click beside it to close, focus moved in, kept
   in, and handed back. No `onClose` = a dialog that can't be dismissed.

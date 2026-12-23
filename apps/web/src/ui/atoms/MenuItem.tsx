@@ -1,5 +1,5 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { IconCheck } from "../../components/modalIcons";
+import { IconCheck } from "../icons";
 import { cx } from "../cx";
 
 type MenuItemProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onSelect"> & {

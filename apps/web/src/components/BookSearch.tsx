@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { IconButton, Popover, TextInput, useOutsidePress } from "../ui";
-import { IconClose, IconSearch } from "./icons";
+import { IconClose, IconSearch } from "../ui/icons";
 import { usePlayer } from "../player/PlayerContext";
 import { useReaderStore } from "../store/reader";
 import { isModalOpen } from "../lib/modalState";

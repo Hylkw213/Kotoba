@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AudioMode } from "../api/types";
 import { useReaderStore } from "../store/reader";
 import { IconButton, Menu, MenuItem, useDropdown } from "../ui";
-import { IconAudioFull, IconAudioSave, IconAudioStream } from "./icons";
+import { IconAudioFull, IconAudioSave, IconAudioStream } from "../ui/icons";
 
 /** Per-book audio mode (ADR 0033): the reader top-bar icon opens a menu with
  * stream / save / full. Opening it never changes the mode. */

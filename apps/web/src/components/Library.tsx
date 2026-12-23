@@ -1,4 +1,4 @@
-import { IconButton, Menu, MenuItem, MenuSeparator, useOutsidePress } from "../ui";
+import { IconButton, Menu, MenuItem, MenuSeparator, ProgressRing, useOutsidePress } from "../ui";
 import { prefetchCovers } from "../lib/coverCache";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "../store/reader";
@@ -30,7 +30,7 @@ import {
   IconRefresh,
   IconStopMini,
   IconUndo,
-} from "./icons";
+} from "../ui/icons";
 
 /** Looks up `docId`'s entry in the generation queue, or `undefined` when
  * it isn't queued -- the single source of truth for both the cover badge
@@ -209,22 +209,10 @@ function prepareState(
  * audio is being prepared (the queue's own `fraction`, the same
  * number the Queue page shows). */
 function MakingRing({ pct }: { pct: number }) {
-  const r = 8;
-  const c = 2 * Math.PI * r;
   const shown = Math.max(0, Math.min(100, Math.round(pct)));
   return (
     <span className="making-ring" role="img" aria-label={`Preparing, ${shown}%`}>
-      <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-        <circle className="making-ring-track" cx="10" cy="10" r={r} />
-        <circle
-          className="making-ring-fill"
-          cx="10"
-          cy="10"
-          r={r}
-          strokeDasharray={c}
-          strokeDashoffset={c * (1 - shown / 100)}
-        />
-      </svg>
+      <ProgressRing fraction={shown / 100} />
     </span>
   );
 }

@@ -1,5 +1,5 @@
 import { forwardRef, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { IconClose } from "../../components/modalIcons";
+import { IconClose } from "../icons";
 import { cx } from "../cx";
 import "./IconButton.css";
 

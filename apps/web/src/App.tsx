@@ -35,7 +35,7 @@ import {
   IconNavDisk,
   IconNavUploads,
   IconSidebar,
-} from "./components/icons";
+} from "./ui/icons";
 import { ShellActionsContext } from "./shellActions";
 import { Reader } from "./components/Reader";
 import { loadListenMode, storeListenMode, type ListenMode } from "./lib/listenMode";

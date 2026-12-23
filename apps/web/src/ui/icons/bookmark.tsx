@@ -1,20 +1,12 @@
 import type { SVGProps } from "react";
+import { Icon } from "./Icon";
 
-function Svg({ filled, ...props }: SVGProps<SVGSVGElement> & { filled?: boolean }) {
+/** 18px on a 24 grid, 1.6 stroke; `filled` fills the shape too. */
+function Svg({ filled, fill: _fill, children, ...props }: Omit<SVGProps<SVGSVGElement>, "ref"> & { filled?: boolean }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      width="18"
-      height="18"
-      fill={filled ? "currentColor" : "none"}
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-      {...props}
-    />
+    <Icon size={18} grid={24} {...props} fill={filled ? "currentColor" : "none"}>
+      {children}
+    </Icon>
   );
 }
 

@@ -5,6 +5,7 @@ import { availabilityReason, bannerEngines, detailedReason, shortReason } from "
 import { useReaderStore } from "../store/reader";
 import { formatMemory } from "../lib/format";
 import { IconButton } from "../ui";
+import { IconClose } from "../ui/icons";
 
 // How often the banner polls `GET /api/gpu` for `pressure` while mounted
 // (i.e. always -- see the module docstring below) -- `pressure` isn't part
@@ -13,13 +14,6 @@ import { IconButton } from "../ui";
 // own GPU-section poll cadence for consistency.
 const GPU_POLL_INTERVAL_MS = 3000;
 
-function DismissIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true" focusable="false">
-      <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" />
-    </svg>
-  );
-}
 
 /** What the VRAM-pressure notice says. When "Video memory to keep free" is
  * what leaves too little room (more than the card has, or more than other
@@ -123,7 +117,7 @@ export function StatusBanner({
             label="Dismiss VRAM-pressure notice"
             onClick={() => setPressureNoticeDismissed(true)}
           >
-            <DismissIcon />
+            <IconClose width={12} height={12} />
           </IconButton>
         </span>
       )}
@@ -143,7 +137,7 @@ export function StatusBanner({
               label={`Dismiss ${e.display_name} status`}
               onClick={() => setDismissed((d) => ({ ...d, [e.id]: reason ?? "" }))}
             >
-              <DismissIcon />
+              <IconClose width={12} height={12} />
             </IconButton>
           </span>
         );

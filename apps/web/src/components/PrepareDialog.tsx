@@ -25,7 +25,7 @@ import { useFavouriteVoices } from "../lib/useFavouriteVoices";
 import { useVoicePreview } from "../lib/useVoicePreview";
 import { useModelsStore } from "../store/models";
 import { useReaderStore } from "../store/reader";
-import { IconPlay, IconStop } from "./modalIcons";
+import { IconPlay, IconStop } from "../ui/icons";
 import { isAvailable } from "../lib/voiceModels";
 import { sectionLabelOf, sectionsOf, VoiceBrowser, VoiceRow } from "./EngineVoicePicker";
 import { Button, Modal, Radio } from "../ui";

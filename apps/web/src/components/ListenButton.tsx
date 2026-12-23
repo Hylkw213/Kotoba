@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { IconPlay, IconStop } from "./modalIcons";
+import { IconPlay, IconStop } from "../ui/icons";
 import { Button } from "../ui";
 
 /** What a form that makes a voice needs to play it before it is saved. */

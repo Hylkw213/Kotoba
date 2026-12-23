@@ -3,7 +3,7 @@ import type { DocumentText } from "../api/types";
 import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
 import { usePlayer } from "../player/PlayerContext";
-import { IconArrowDown16, IconArrowUp16, IconNowPlaying } from "./icons";
+import { IconArrowDown16, IconArrowUp16, IconNowPlaying } from "../ui/icons";
 
 /** Matches the exit transition in `.recenter-btn` (styles.css). */
 const EXIT_MS = 160;

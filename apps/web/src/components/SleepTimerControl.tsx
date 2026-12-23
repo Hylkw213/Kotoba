@@ -13,7 +13,7 @@ import {
   tickSleepTimer,
   type SleepTimerState,
 } from "../player/sleepTimer";
-import { TimerGlyph } from "./playerIcons";
+import { TimerGlyph } from "../ui/icons";
 
 /** Desktop presets, minutes. Not the phone's sleep-timer list: at a computer
  * you stop after a chapter or a block of time, not as you fall asleep. */

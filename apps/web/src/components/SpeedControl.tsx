@@ -7,7 +7,7 @@ import {
   formatSpeedValue,
 } from "../player/constants";
 import { IconButton, Popover, SegmentedControl, Slider, useDropdown } from "../ui";
-import { MinusGlyph, PlusGlyph } from "./playerIcons";
+import { MinusGlyph, PlusGlyph } from "../ui/icons";
 
 /** The player bar's speed control: a "1.25×" button opening a popover with a
  * 0.05-step slider, − / + nudges and the preset chips. */

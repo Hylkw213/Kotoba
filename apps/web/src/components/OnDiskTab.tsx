@@ -25,10 +25,10 @@ import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import type { Document, Engine, StorageAudio, StorageDoc, StorageVoice } from "../api/types";
 import { useReaderStore } from "../store/reader";
 import { CoverThumb } from "./CoverThumb";
-import { IconNavTrash } from "./icons";
+import { IconNavTrash } from "../ui/icons";
 import { PrepareDialog } from "./PrepareDialog";
 import { formatBytes } from "../lib/format";
-import { Button, Checkbox, Chip, IconButton, TextButton } from "../ui";
+import { Button, Checkbox, Chip, IconButton, ProgressRing, TextButton } from "../ui";
 
 const REFRESH_MS = 30_000;
 const THROTTLE_MS = 1_500;
@@ -301,7 +301,7 @@ export function OnDiskTab({
     if (b.group === "ready")
       return (
         <span className="disk-status">
-          <ProgressRing fraction={1} />
+          <ProgressRing doneCheck fraction={1} />
           Ready
         </span>
       );
@@ -311,7 +311,7 @@ export function OnDiskTab({
         : `${pct}%`;
     return (
       <span className="disk-status" title={`${pct}% of the book prepared`}>
-        <ProgressRing fraction={b.fraction} />
+        <ProgressRing doneCheck fraction={b.fraction} />
         {text}
       </span>
     );
@@ -666,32 +666,3 @@ export function OnDiskTab({
   );
 }
 
-/** How much of a book is prepared, at a glance: a ring that fills up, and a
- * solid disc with a check once every part is there. */
-function ProgressRing({ fraction }: { fraction: number }) {
-  const r = 6.25;
-  const c = 2 * Math.PI * r;
-  const done = fraction >= 1;
-  return (
-    <svg className={`disk-ring${done ? " done" : ""}`} viewBox="0 0 16 16" aria-hidden="true">
-      {done ? (
-        <>
-          <circle cx="8" cy="8" r="8" className="disk-ring-disc" />
-          <path d="M4.75 8.25l2.25 2.25 4.25-4.75" className="disk-ring-check" />
-        </>
-      ) : (
-        <>
-          <circle cx="8" cy="8" r={r} className="disk-ring-track" />
-          <circle
-            cx="8"
-            cy="8"
-            r={r}
-            className="disk-ring-fill"
-            strokeDasharray={`${Math.max(0.02, fraction) * c} ${c}`}
-            transform="rotate(-90 8 8)"
-          />
-        </>
-      )}
-    </svg>
-  );
-}
