@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../app.dart';
 import '../connect/connect_ui.dart';
 import '../platform.dart' show keepScreenOn;
+import '../theme/tokens.dart';
 import '../widgets/cover.dart';
 import '../widgets/error_state.dart';
 import '../theme/kotoba_theme.dart' show inactiveTrack, kotobaOverlayStyle;
@@ -493,7 +494,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return DecoratedBox(
       key: const Key('player-cover'),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(Radii.lg),
         boxShadow: [
           BoxShadow(
             color: cs.shadow.withValues(alpha: 0.28),
@@ -866,7 +867,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     key: const Key('reading-progress'),
                     value: dur > 0 ? pos / dur : 0,
                     minHeight: 3,
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(Radii.xs),
                     color: cs.primary,
                     backgroundColor: inactiveTrack(cs),
                   ),
@@ -1281,7 +1282,7 @@ class _ChoiceCard extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                   decoration: BoxDecoration(
                     color: cs.tertiary,
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(Radii.lg),
                   ),
                   child: Text(
                     'newer',

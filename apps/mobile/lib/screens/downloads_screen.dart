@@ -7,6 +7,7 @@ import '../logic/download_text.dart';
 import '../logic/history.dart';
 import '../logic/labels.dart';
 import '../player/left_off_text.dart';
+import '../theme/tokens.dart';
 import '../widgets/cover.dart';
 import '../player/player_entry.dart';
 import '../protocol/friendly_error.dart';
@@ -468,7 +469,7 @@ class _Card extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(8, 16, 8, 0),
       child: Material(
         color: cs.surfaceContainer,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(Radii.xl),
         clipBehavior: Clip.antiAlias,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
@@ -626,7 +627,7 @@ class _BarPct extends StatelessWidget {
           child: LinearProgressIndicator(
             value: known ? value : null,
             minHeight: 3,
-            borderRadius: BorderRadius.circular(2),
+            borderRadius: BorderRadius.circular(Radii.xs),
           ),
         ),
         if (known) ...[

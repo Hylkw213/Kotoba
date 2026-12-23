@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { useReaderStore } from "../store/reader";
 import { addAndOpen, EXTENSIONS, MIME_TYPES, runSummary, useUploadsStore } from "../store/uploads";
 import { isDragFromPage } from "../lib/useWindowDrop";
-import { FilePicker } from "../ui";
+import { ErrorText, FilePicker } from "../ui";
 
 export { uploadErrorMessage } from "../store/uploads";
 
@@ -72,8 +72,14 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
         <div className="upload-listen-only">Listen only: the book is deleted when you close it</div>
       )}
       {summary && (
-        <div className={run.failed.length > 0 ? "upload-error" : "upload-summary"} role="status">
-          {summary}
+        <div className="upload-summary" role="status">
+          {run.failed.length > 0 ? (
+            <ErrorText as="span" role="note" className="upload-error">
+              {summary}
+            </ErrorText>
+          ) : (
+            summary
+          )}
         </div>
       )}
     </div>

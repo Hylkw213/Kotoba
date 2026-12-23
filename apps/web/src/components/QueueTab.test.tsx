@@ -76,7 +76,7 @@ describe("QueueTab", () => {
     [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === text)!;
   const openMenu = async (title: string) =>
     act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="More actions for ${title}"]`)!.click());
-  const sections = () => [...container.querySelectorAll(".dl-section-title")].map((e) => e.textContent);
+  const sections = () => [...container.querySelectorAll(".ui-section-title")].map((e) => e.textContent);
 
   beforeEach(() => {
     h.pool = null;
@@ -198,13 +198,13 @@ describe("QueueTab", () => {
     // No combined bar or group total: the set of books changes as each one
     // finishes, so a total over it would jump backwards. Rows carry the bars.
     const head = hero.querySelector(".dl-group-head")!;
-    expect(head.querySelector("progress")).toBeNull();
+    expect(head.querySelector('[role="progressbar"]')).toBeNull();
     expect(head.textContent).not.toMatch(/parts|Time left|Prepared|done in|%/);
-    expect(hero.querySelectorAll("progress")).toHaveLength(3);
+    expect(hero.querySelectorAll('[role="progressbar"]')).toHaveLength(3);
     expect(sections()).toEqual(["Up next 1"]);
     const rows = [...hero.querySelectorAll(".dl-hero-list .dl-row")];
     expect(rows.map((r) => r.querySelector(".dl-title")!.textContent)).toEqual(["First", "Second", "Third"]);
-    expect(rows[1].querySelector("progress")!.getAttribute("value")).toBe("25");
+    expect(rows[1].querySelector('[role="progressbar"]')!.getAttribute("aria-valuenow")).toBe("25");
     expect(rows[1].textContent).toContain("25%");
     expect(rows[1].textContent).toContain("30 min left");
     expect(rows[2].textContent).toContain("10%");
@@ -227,7 +227,7 @@ describe("QueueTab", () => {
     await mount();
     const head = container.querySelector(".dl-group-head")!;
     expect(head.querySelector(".dl-hero-title")!.textContent).toBe("Paused 2");
-    expect(head.querySelector("progress")).toBeNull();
+    expect(head.querySelector('[role="progressbar"]')).toBeNull();
   });
 
   it("shows '3 at once' in the toolbar only when several books are prepared", async () => {

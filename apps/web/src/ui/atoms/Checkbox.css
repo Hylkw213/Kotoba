@@ -1,4 +1,4 @@
-/* <Checkbox> and <Radio>. Tokens come from the top of styles.css. */
+/* <Checkbox> and <Radio>. Tokens: ../tokens.css. */
 @layer ui {
   .ui-checkbox {
     display: grid;
@@ -8,7 +8,7 @@
     height: 18px;
     margin: 0;
     border: 1.5px solid color-mix(in srgb, var(--text) 40%, transparent);
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     background: transparent;
     cursor: pointer;
     appearance: none;
@@ -21,7 +21,7 @@
     content: "";
     width: 10px;
     height: 6px;
-    margin-top: -2px;
+    margin-top: calc(-1 * var(--space-1));
     border: solid var(--bg);
     border-width: 0 0 2px 2px;
     transform: rotate(-45deg);

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../theme/tokens.dart';
 
 /// A notice across the screen: an icon, what is going on and at most one
 /// action. [isError] draws it in the error colours. [edgeToEdge] runs it the
@@ -71,7 +72,7 @@ class NoticeBanner extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
               decoration: BoxDecoration(
                 color: bg,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(Radii.xl),
               ),
               child: row,
             ),

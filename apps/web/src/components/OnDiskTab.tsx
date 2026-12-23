@@ -28,7 +28,7 @@ import { CoverThumb } from "./CoverThumb";
 import { IconNavTrash } from "../ui/icons";
 import { PrepareDialog } from "./PrepareDialog";
 import { formatBytes } from "../lib/format";
-import { Button, Checkbox, Chip, ErrorText, IconButton, ProgressRing, TextButton } from "../ui";
+import { Button, Checkbox, Chip, ErrorText, IconButton, ProgressRing, SectionTitle, TextButton } from "../ui";
 
 const REFRESH_MS = 30_000;
 const THROTTLE_MS = 1_500;
@@ -374,9 +374,9 @@ export function OnDiskTab({
             {b.doc.title}
           </TextButton>
           {error ? (
-            <span className="disk-error" role="alert">
+            <ErrorText as="span">
               {error}
-            </span>
+            </ErrorText>
           ) : (
             doc?.author && <span className="disk-author">{doc.author}</span>
           )}
@@ -566,7 +566,7 @@ export function OnDiskTab({
                       <span className="disk-selbar-text">
                         <strong>{picked.length} selected</strong>
                         <span className="disk-selbar-note"> · {formatBytes(pickedBytes)}</span>
-                        {bulkError && <span className="disk-selbar-error"> · {bulkError}</span>}
+                        {bulkError && <ErrorText as="span" className="disk-selbar-error">{bulkError}</ErrorText>}
                       </span>
                       <span className="disk-selbar-actions">
                         <Button
@@ -611,7 +611,7 @@ export function OnDiskTab({
             )}
             {exported.length > 0 && (
               <section className="disk-exports" aria-label="Exported audiobooks">
-                <h3 className="disk-exports-title">Exported audiobooks</h3>
+                <SectionTitle size="label">Exported audiobooks</SectionTitle>
                 <ul className="disk-exports-list">
                   {exported.map(({ doc, exp }) => {
                     const error = exportError?.id === exp.job_id ? exportError.message : null;
@@ -649,9 +649,9 @@ export function OnDiskTab({
                           </IconButton>
                         )}
                         {error && (
-                          <span className="disk-error" role="alert">
+                          <ErrorText as="span">
                             {error}
-                          </span>
+                          </ErrorText>
                         )}
                       </li>
                     );

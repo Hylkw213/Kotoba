@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as api from "../api/client";
 import type { FailedPart, GenerationItem, LogsLocation } from "../api/types";
 import { getDesktopBridge } from "../lib/desktop";
-import { Button, Modal } from "../ui";
+import { Button, ErrorText, Modal } from "../ui";
 
 /** The plain-text report "Copy report" puts on the clipboard: enough to
  * file an issue without opening the log folder first. */
@@ -110,9 +110,9 @@ export function FailedPartsDialog({ item, onClose }: { item: GenerationItem; onC
           rest failed every attempt.
         </p>
         {loadError && (
-          <p className="dl-error" role="alert">
+          <ErrorText>
             {loadError}
-          </p>
+          </ErrorText>
         )}
         {!parts && !loadError && <p className="failed-parts-lead">Loading…</p>}
         {parts && parts.length === 0 && <p className="failed-parts-lead">No failed parts are recorded any more.</p>}

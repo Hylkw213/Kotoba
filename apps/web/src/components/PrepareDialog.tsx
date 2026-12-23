@@ -28,7 +28,7 @@ import { useReaderStore } from "../store/reader";
 import { IconPlay, IconStop } from "../ui/icons";
 import { isAvailable } from "../lib/voiceModels";
 import { sectionLabelOf, sectionsOf, VoiceBrowser, VoiceRow } from "./EngineVoicePicker";
-import { Button, Modal, Radio } from "../ui";
+import { Button, ErrorText, Modal, Radio } from "../ui";
 
 type Voice = Engine["voices"][number];
 
@@ -319,12 +319,12 @@ export function PrepareDialog({
                   {m.state === "off" ? (
                     m.downloaded ? "Off" : `Not downloaded${formatSize(m.download_mb) ? ` · ${formatSize(m.download_mb)}` : ""}`
                   ) : m.state === "error" ? (
-                    <span className="voice-model-error" title={m.error ?? undefined}>
+                    <ErrorText as="span" role="note" title={m.error ?? undefined}>
                       Couldn't start{" "}
                       <Button variant="link" className="dl-link" onClick={() => void retry(m.id)}>
                         Try again
                       </Button>
-                    </span>
+                    </ErrorText>
                   ) : (
                     <span role="status">{stateText(m)}</span>
                   )}
@@ -373,7 +373,7 @@ export function PrepareDialog({
             : "Audio already prepared in another voice will be prepared again with the new voice."}
         </p>
       )}
-      {error && <p className="voice-model-error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
 
       <div className="modal-actions">
         <Button className="settings-voice-button" onClick={onClose}>

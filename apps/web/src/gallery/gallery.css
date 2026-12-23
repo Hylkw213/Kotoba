@@ -1,0 +1,27 @@
+/* The parts gallery's own layout (dev only). */
+.gallery { height: 100vh; box-sizing: border-box; overflow-y: auto; padding: var(--space-10); }
+.gallery > * { max-width: 960px; margin-inline: auto; }
+.gallery > .gallery-intro { margin-bottom: var(--space-10); }
+.gallery > h2 { margin-top: var(--space-11); }
+.gallery-part { padding: var(--space-7) 0; border-top: 1px solid var(--border); }
+.gallery-part-body { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6); }
+.gallery-column { display: flex; flex-direction: column; gap: var(--space-4); width: 260px; }
+.gallery-wide { display: flex; flex-direction: column; gap: var(--space-7); width: 100%; }
+.gallery-row { padding: var(--space-4) var(--space-5); }
+.gallery-anchor { position: relative; }
+.gallery-popover { top: calc(100% + 6px); left: 0; width: 260px; }
+.gallery-dialog { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-7); padding: var(--space-8); }
+.gallery-slider { width: 220px; }
+.gallery-cover { padding: var(--space-6); border-radius: var(--radius-sm); background: var(--dark-banner); }
+.gallery-icons, .gallery-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: var(--space-7); }
+.gallery-icons > div { display: flex; flex-direction: column; align-items: center; gap: var(--space-4); }
+.gallery code { font-size: var(--font-size-xs); color: var(--text-muted); overflow-wrap: anywhere; }
+.gallery-swatch { overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.gallery-swatch > div { height: 48px; }
+.gallery-token { display: flex; align-items: center; gap: var(--space-9); padding: var(--space-2) 0; }
+.gallery-token > code { flex: 0 0 130px; }
+.gallery-boxes { display: flex; flex-wrap: wrap; gap: var(--space-9); }
+.gallery-boxes > div { display: grid; place-items: center; width: 130px; height: 72px; border: 1px solid var(--border); background: var(--bg-raised); }
+.gallery-list { width: 260px; }
+.gallery-inverse { padding: var(--space-3); border-radius: var(--radius-lg); background: var(--text); color: var(--bg); }
+.gallery-status { display: inline-flex; align-items: center; gap: var(--space-3); }

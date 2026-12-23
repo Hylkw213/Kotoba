@@ -15,7 +15,7 @@ import type {
   Job,
 } from "../api/types";
 import "../exports.css";
-import { Button, ButtonLink, Checkbox, Modal, SegmentedControl } from "../ui";
+import { Button, ButtonLink, Checkbox, ErrorText, Modal, SegmentedControl } from "../ui";
 
 /** Finds a past/running export among `items` (the doc's `ExportsPanel`
  * list) that matches the top form's current settings -- so "Start a new
@@ -363,7 +363,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
         {job && !isSettled && <p className="export-estimate">Export started — progress below</p>}
 
-        {error && !job && <div className="export-error">{error}</div>}
+        {error && !job && <ErrorText as="div" className="export-error">{error}</ErrorText>}
 
         <ExportsPanel
           docId={doc.id}

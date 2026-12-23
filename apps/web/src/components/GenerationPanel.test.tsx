@@ -212,7 +212,7 @@ describe("GenerationPanel", () => {
       generation = testState({ items: [testItem()] });
       render();
       expect(container.querySelector(".generation-now-title")?.textContent).toBe("Book A");
-      expect(container.querySelector(".progress-bar-label")?.textContent).toBe(
+      expect(container.querySelector(".ui-task-progress-label")?.textContent).toBe(
         "1,203 of 6,941 chunks · 2 h 40 min left",
       );
     });

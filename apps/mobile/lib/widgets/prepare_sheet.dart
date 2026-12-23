@@ -9,6 +9,7 @@ import '../logic/prepare_estimate.dart';
 import '../player/audio_backend.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
+import '../theme/tokens.dart';
 import '../ui/ui.dart';
 
 /// What the Prepare sheet was confirmed with: how many books went to the
@@ -649,7 +650,7 @@ class _Tag extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       decoration: BoxDecoration(
         color: scheme.secondaryContainer,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(Radii.sm),
       ),
       child: Text(
         text,

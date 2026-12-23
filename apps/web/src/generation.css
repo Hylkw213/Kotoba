@@ -9,18 +9,15 @@
   min-height: 0;
   overflow-y: auto;
   /* Side gutter keeps cover shadows from being clipped by the scroller. */
-  padding: 0 8px 24px;
-  margin-inline: -8px;
+  padding: 0 var(--space-4) var(--space-9);
+  margin-inline: calc(-1 * var(--space-4));
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-6);
 }
 
 .generation-heading {
-  margin: 12px 0 -4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-muted);
+  margin: var(--space-6) 0 calc(-1 * var(--space-2));
 }
 
 .generation-heading:first-child {
@@ -29,7 +26,7 @@
 
 .sidebar .generation-panel {
   margin-inline: 0;
-  padding-inline: 0.75rem;
+  padding-inline: var(--space-6);
 }
 
 /* -- Global state line --------------------------------------------------- */
@@ -37,8 +34,8 @@
 .generation-status {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
+  gap: var(--space-2);
+  font-size: var(--font-size-md);
   color: var(--text);
 }
 
@@ -55,10 +52,10 @@
   flex-direction: row;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 10px 12px;
+  gap: var(--space-4) var(--space-6);
+  padding: var(--space-5) var(--space-6);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--bg-raised);
   color: var(--text-muted);
 }
@@ -74,9 +71,9 @@
 .generation-now {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--space-7);
   width: 100%;
-  padding: 12px 0;
+  padding: var(--space-6) 0;
 }
 
 .generation-now-cover {
@@ -89,7 +86,7 @@
   width: 100%;
   height: auto;
   aspect-ratio: 2 / 3;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   box-shadow: var(--cover-shadow);
 }
 
@@ -98,7 +95,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-2);
 }
 
 .generation-now:hover .generation-now-title {
@@ -107,8 +104,8 @@
 }
 
 .generation-now-title {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: var(--font-size-xl);
+  font-weight: var(--weight-bold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -117,36 +114,11 @@
 /* Only for `playing_item`: a book generating purely because it is being
  * listened to, so its row says why it is not in the queue. */
 .generation-now-note {
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
-}
-
-/* Calm text line first, then the 4px bar. */
-.generation-now .progress-bar-container {
-  flex-direction: column-reverse;
-  gap: 8px;
-  margin-top: 2px;
-}
-
-.generation-now .progress-bar-info {
-  font-size: 13px;
 }
 
 /* -- Empty state ----------------------------------------------------------- */
-
-.generation-empty {
-  margin: 4px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 14px;
-  color: var(--text);
-}
-
-.generation-empty-hint {
-  font-size: 13px;
-  color: var(--text-muted);
-}
 
 /* -- Queue + generated rows ------------------------------------------------ */
 
@@ -161,9 +133,9 @@
 .generation-queue-item {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
   min-height: 56px;
-  padding: 8px 0;
+  padding: var(--space-4) 0;
   border-top: 1px solid var(--border);
 }
 
@@ -176,7 +148,7 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-6);
 }
 
 .generation-queue-open:hover .generation-queue-title {
@@ -187,7 +159,7 @@
 .generation-queue-position {
   flex: 0 0 22px;
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
   text-align: right;
 }
@@ -207,7 +179,7 @@
   width: 100%;
   height: auto;
   aspect-ratio: 2 / 3;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   box-shadow: var(--cover-shadow);
 }
 
@@ -216,26 +188,26 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
 }
 
 .generation-queue-title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--font-size-lg);
+  font-weight: var(--weight-bold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .generation-queue-info .library-item-progress {
-  font-size: 12px;
+  font-size: var(--font-size-sm);
 }
 
 .generation-queue-controls {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-1);
 }
 
 /* -- Generated books ------------------------------------------------------- */
@@ -243,19 +215,19 @@
 .generation-generated-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-4);
 }
 
 .generation-generated-heading {
-  margin: 12px 0 0;
+  margin: var(--space-6) 0 0;
 }
 
 /* Text button here (no icon): secondary outline, like Downloads' Delete. */
 .generation-queue-btn.generation-generated-generate-btn {
   width: auto;
   height: 28px;
-  padding: 0 12px;
+  padding: 0 var(--space-6);
   border: 1px solid var(--border);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--font-size-md);
 }

@@ -1,10 +1,10 @@
-/* <TextButton>: clickable text. Tokens come from the top of styles.css. */
+/* <TextButton>: clickable text. Tokens: ../tokens.css. */
 @layer ui {
   .ui-text-button {
     max-width: 100%;
     padding: 0;
     border: 0;
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     background: none;
     color: inherit;
     font: inherit;

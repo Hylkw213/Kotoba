@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 import * as api from "../api/client";
 import type { Engine, GpuStatus } from "../api/types";
-import { availabilityReason, bannerEngines, detailedReason, shortReason } from "./engineAvailability";
+import { availabilityReason, availabilityTone, bannerEngines, detailedReason, shortReason } from "./engineAvailability";
 import { useReaderStore } from "../store/reader";
 import { formatMemory } from "../lib/format";
-import { IconButton } from "../ui";
-import { IconClose } from "../ui/icons";
+import { Notice } from "../ui";
 
 // How often the banner polls `GET /api/gpu` for `pressure` while mounted
 // (i.e. always -- see the module docstring below) -- `pressure` isn't part
@@ -109,37 +108,29 @@ export function StatusBanner({
   return (
     <div className="status-banner" role="status">
       {showPressureNotice && (
-        <span className="engine gpu-pressure-notice">
-          <span className="status-banner-text gpu-paused-text">{pressureText}</span>
-          <IconButton
-            size="xs"
-            className="status-banner-dismiss"
-            label="Dismiss VRAM-pressure notice"
-            onClick={() => setPressureNoticeDismissed(true)}
-          >
-            <IconClose width={12} height={12} />
-          </IconButton>
-        </span>
+        <Notice
+          status="busy"
+          className="gpu-pressure-notice"
+          dismissLabel="Dismiss VRAM-pressure notice"
+          onDismiss={() => setPressureNoticeDismissed(true)}
+        >
+          {pressureText}
+        </Notice>
       )}
       {notable.map((e) => {
         const reason = availabilityReason(e);
         const fullTitle = detailedReason(e);
         return (
-          <span className="engine" key={e.id} title={fullTitle}>
-            <span className={`status-dot ${e.availability}`} />
-            <span className="status-banner-text">
-              {e.display_name}
-              {reason && <span className="engine-progress"> — {shortReason(reason, 120)}</span>}
-            </span>
-            <IconButton
-              size="xs"
-              className="status-banner-dismiss"
-              label={`Dismiss ${e.display_name} status`}
-              onClick={() => setDismissed((d) => ({ ...d, [e.id]: reason ?? "" }))}
-            >
-              <IconClose width={12} height={12} />
-            </IconButton>
-          </span>
+          <Notice
+            key={e.id}
+            title={fullTitle}
+            status={availabilityTone(e.availability)}
+            dismissLabel={`Dismiss ${e.display_name} status`}
+            onDismiss={() => setDismissed((d) => ({ ...d, [e.id]: reason ?? "" }))}
+          >
+            {e.display_name}
+            {reason && ` — ${shortReason(reason, 120)}`}
+          </Notice>
         );
       })}
     </div>

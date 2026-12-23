@@ -16,6 +16,8 @@ install it.
 
 - [Development](development.md): running from source, `just` recipes, the
   dev loop, tests, repository layout.
+- [The design system](design-system.md): the tokens (colours, sizes, spaces),
+  the parts gallery, and how the phone shares them.
 - [Building UI: atomic design](ui-atomic-design.md): the shared parts both
   apps are built from, and the rules for adding to them. Read before any UI
   change.

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Document } from "../api/types";
 import { useCollectionsStore } from "../store/collections";
-import { Button, Checkbox, Modal, TextInput } from "../ui";
+import { Button, Checkbox, EmptyState, ErrorText, Modal, TextInput } from "../ui";
 
 /** "Add to collection…" (library card menu): a checkbox per collection and
  * a field to start a new one that the book goes straight into. */
@@ -44,7 +44,7 @@ export function AddToCollectionDialog({ doc, onClose }: { doc: Document; onClose
     <Modal title="Add to collection" className="collections-dialog" onClose={onClose}>
       <div className="collections-body">
         <p className="collections-book">{doc.title}</p>
-        {collections.length === 0 && <p className="collections-empty">No collections yet. Create one below.</p>}
+        {collections.length === 0 && <EmptyState>No collections yet. Create one below.</EmptyState>}
         <ul className="collections-list">
           {collections.map((c) => (
             <li key={c.id} className="collections-row">
@@ -82,7 +82,7 @@ export function AddToCollectionDialog({ doc, onClose }: { doc: Document; onClose
             Create and add
           </Button>
         </form>
-        {error && <p className="collections-error" role="alert">{error}</p>}
+        {error && <ErrorText>{error}</ErrorText>}
       </div>
     </Modal>
   );

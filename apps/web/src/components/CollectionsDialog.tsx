@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useCollectionsStore } from "../store/collections";
-import { Button, IconButton, Modal, TextInput } from "../ui";
+import { Button, EmptyState, ErrorText, IconButton, Modal, TextInput } from "../ui";
 
 /** "Collections" manage dialog: create, rename, reorder, delete. Deleting a
  * collection never deletes the books in it. */
@@ -54,7 +54,7 @@ export function CollectionsDialog({ onClose }: { onClose: () => void }) {
             Add
           </Button>
         </form>
-        {collections.length === 0 && <p className="collections-empty">No collections yet.</p>}
+        {collections.length === 0 && <EmptyState>No collections yet.</EmptyState>}
         <ul className="collections-list">
           {collections.map((c, i) => (
             <li key={c.id} className="collections-row">
@@ -113,7 +113,7 @@ export function CollectionsDialog({ onClose }: { onClose: () => void }) {
             </li>
           ))}
         </ul>
-        {error && <p className="collections-error" role="alert">{error}</p>}
+        {error && <ErrorText>{error}</ErrorText>}
       </div>
     </Modal>
   );

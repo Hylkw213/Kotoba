@@ -3,7 +3,7 @@ import type { EnginePool } from "../api/types";
 import type { SettingsSaver } from "../lib/useSettingsSaver";
 import { MAX_ENGINES, engines } from "./enginePool";
 import { IconEnginesAuto, IconEnginesCustom, IconEnginesOne } from "../ui/icons";
-import { Button, Menu, MenuItem, Popover, Slider, useDropdown } from "../ui";
+import { Button, ErrorText, Menu, MenuItem, Popover, Slider, useDropdown } from "../ui";
 
 /** The Queue page's engines-per-book choice (the `parallel_prepare`
  * setting, also in Settings > Performance): Auto fills the free video
@@ -157,9 +157,9 @@ export function EnginesButton({ saver, pool }: { saver: SettingsSaver; pool: Eng
             </div>
           )}
           {error && (
-            <p className="queue-engines-note error" role="alert">
+            <ErrorText className="queue-engines-error">
               {error}
-            </p>
+            </ErrorText>
           )}
         </Popover>
       )}

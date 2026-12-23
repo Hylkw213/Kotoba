@@ -1,17 +1,37 @@
-/* <Hint> and <ErrorText>. Tokens come from the top of styles.css. */
+/* <Hint> and <ErrorText>. Tokens: ../tokens.css. */
 @layer ui {
   .ui-hint {
-    margin: 2px 0 0;
+    margin: var(--space-1) 0 0;
     max-width: 66ch;
-    font-size: 12.5px;
-    line-height: 1.45;
+    font-size: var(--font-size-md);
+    line-height: var(--leading-normal);
     color: var(--text-muted);
     text-wrap: pretty;
   }
-  .ui-hint--md { font-size: 14px; }
+  .ui-hint--md { font-size: var(--font-size-lg); }
+  /* The same quiet type as a hint, in the text colour, with the red dot of a
+   * <StatusDot>: it stands out without shouting. */
   .ui-error-text {
-    margin: 0 0 0.75rem;
-    font-size: 13px;
-    color: var(--danger);
+    position: relative;
+    margin: 0;
+    padding-left: var(--space-6);
+    max-width: 66ch;
+    font-size: var(--font-size-md);
+    font-weight: var(--weight-regular);
+    line-height: var(--leading-normal);
+    color: var(--text);
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  span.ui-error-text { display: inline-block; }
+  .ui-error-text::before {
+    content: "";
+    position: absolute;
+    top: calc(0.5lh - 3px);
+    left: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--danger);
   }
 }

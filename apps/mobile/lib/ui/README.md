@@ -7,7 +7,7 @@ screen builds one of these by hand.
 
 | Level | Folder | Parts |
 |---|---|---|
-| tokens | `lib/theme/kotoba_theme.dart` | colours, text styles, button and sheet themes |
+| tokens | `lib/theme/tokens.dart` (generated: `docs/design-system.md`), `kotoba_theme.dart` | colours, text styles, button and sheet themes |
 | atoms | `atoms/` | `PlayButton`, `TouchIconButton`, `OptionButton`, `DangerTextButton`, `IconLabelButton` |
 | molecules | `molecules/` | `NoticeBanner`, `showConfirmDialog`, `showTextInputDialog`, `showSheet`, `showMessage` / `messageSnackBar` |
 

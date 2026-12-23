@@ -3,10 +3,9 @@ import * as api from "../api/client";
 import type { BackupEstimate, BackupStatus } from "../api/types";
 import type { BackupBridge, BridgeResult, ChosenBackup, KotobaDesktopBridge } from "../lib/desktop";
 import { applyWindowSettings, collectWindowSettings } from "../lib/windowSettings";
-import { ProgressBar } from "./ProgressBar";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { formatBytes } from "../lib/format";
-import { Button, ErrorText, Hint, Switch } from "../ui";
+import { Button, ErrorText, Hint, Switch, TaskProgress } from "../ui";
 
 const POLL_MS = 500;
 
@@ -136,7 +135,7 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
     return (
       <SettingsGroup>
         <div className="settings-backup">
-          <ProgressBar
+          <TaskProgress
             fraction={total ? done / total : 0}
             indeterminate={!total || done >= total}
             stage={what}

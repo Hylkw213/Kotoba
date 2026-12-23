@@ -5,26 +5,26 @@
     box-sizing: border-box;
     min-width: 0;
     height: 32px;
-    padding: 0 10px;
+    padding: 0 var(--space-5);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     background: var(--bg);
     color: var(--text);
     font: inherit;
-    font-size: 13px;
+    font-size: var(--font-size-md);
   }
   .ui-field:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   .ui-field:disabled { opacity: 0.5; }
   .ui-field[aria-invalid="true"] { border-color: var(--danger); }
   .ui-field::placeholder { color: var(--text-muted); opacity: 1; }
-  .ui-field--sm { height: 30px; border-radius: 7px; }
+  .ui-field--sm { height: 30px; border-radius: var(--radius-md); }
 
-  .ui-textarea { height: auto; padding: 8px 10px; line-height: 1.45; resize: vertical; }
+  .ui-textarea { height: auto; padding: var(--space-4) var(--space-5); line-height: var(--leading-normal); resize: vertical; }
 
   .ui-select {
     appearance: none;
     max-width: 100%;
-    padding-right: 30px;
+    padding-right: var(--space-10);
     /* The chevron's grey reads on both themes. */
     background: var(--bg)
       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E")
@@ -38,21 +38,21 @@
   .settings-dialog .ui-select {
     max-width: 17rem;
     border-color: transparent;
-    background-color: color-mix(in srgb, var(--text) 10%, transparent);
-    font-weight: 500;
+    background-color: var(--fill);
+    font-weight: var(--weight-medium);
   }
-  .settings-dialog .ui-select:hover:not(:disabled) { background-color: color-mix(in srgb, var(--text) 16%, transparent); }
+  .settings-dialog .ui-select:hover:not(:disabled) { background-color: var(--fill-hover); }
 
   .ui-select-quiet {
     appearance: none;
     -webkit-appearance: none;
-    padding: 4px 6px;
+    padding: var(--space-2) var(--space-3);
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: none;
     color: var(--pb-muted, var(--text-muted));
     font: inherit;
-    font-weight: 600;
+    font-weight: var(--weight-bold);
     font-variant-numeric: tabular-nums;
     cursor: pointer;
   }

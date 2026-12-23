@@ -40,7 +40,7 @@ import { useReaderStore } from "../store/reader";
 import { useReadingStore } from "../store/reading";
 import { useSentenceContextMenu } from "./SentenceContextMenu";
 import { elementOf, useManualScroll } from "./useManualScroll";
-import { Button, IconButton } from "../ui";
+import { Button, EmptyState, IconButton } from "../ui";
 
 const NO_POSITIONS: SentencePositions = { version: 1, pages: [], sentences: {} };
 const NO_RECTS: SentenceRect[] = [];
@@ -507,12 +507,11 @@ export function PageView({
         onContextMenu={onContextMenu}
       >
         {error ? (
-          <div className="page-view-message" role="alert">
-            <p>{error}</p>
-            <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
+          <EmptyState center role="alert" action={<Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
               Try again
-            </Button>
-          </div>
+            </Button>}>
+            {error}
+          </EmptyState>
         ) : ready ? (
           <div
             className="page-view-pages"
@@ -523,9 +522,9 @@ export function PageView({
             {pages}
           </div>
         ) : (
-          <p className="page-view-message" role="status">
+          <EmptyState center role="status">
             Opening the pages…
-          </p>
+          </EmptyState>
         )}
         {menu}
       </div>

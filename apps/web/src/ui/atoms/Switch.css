@@ -15,7 +15,7 @@
   .ui-switch-track {
     position: absolute;
     inset: 0;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     background: var(--track);
     transition: background 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -27,8 +27,8 @@
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: #fff;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    background: var(--on-cover);
+    box-shadow: var(--shadow-raised);
     transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .ui-switch input:checked + .ui-switch-track { background: var(--accent); }

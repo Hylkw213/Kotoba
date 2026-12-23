@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../protocol/book_text.dart';
 import '../state/local_books.dart';
+import '../theme/tokens.dart';
 
 /// Bytes of one of a book's pictures, or null when it is not available.
 typedef BookImageLoader =
@@ -149,7 +150,7 @@ class _BookImageTileState extends State<BookImageTile> {
                   excludeFromSemantics: true,
                   onTap: open,
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(Radii.md),
                     child: child,
                   ),
                 ),

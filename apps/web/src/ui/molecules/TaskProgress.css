@@ -1,0 +1,18 @@
+/* <TaskProgress>. Tokens: ../tokens.css. */
+@layer ui {
+  .ui-task-progress { display: flex; flex-direction: column; gap: var(--space-3); }
+  .ui-task-progress-info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-6);
+    font-size: var(--font-size-sm);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+  }
+  .ui-task-progress--text-first { flex-direction: column-reverse; gap: var(--space-4); margin-top: var(--space-1); }
+  .ui-task-progress--text-first > .ui-task-progress-info { font-size: var(--font-size-md); }
+  .ui-task-progress-label { flex: 1; min-width: 0; }
+  .ui-task-progress-rate,
+  .ui-task-progress-eta { white-space: nowrap; }
+}

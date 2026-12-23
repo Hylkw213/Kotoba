@@ -24,7 +24,7 @@ import { skipBackS, skipForwardS } from "../player/skipIntervals";
 import "../player.css";
 import "./nowPlaying.css";
 import { formatClock } from "../lib/format";
-import { Button, IconButton, RowButton, Select, Slider, TextButton } from "../ui";
+import { Button, ErrorText, IconButton, RowButton, Select, Slider, TextButton } from "../ui";
 
 export { STALE_PLAYING_MS, isStale };
 export type { NowPlayingReceived };
@@ -146,9 +146,9 @@ export function NowPlayingBar({
     </RowButton>
   );
   const deviceLine = message ? (
-    <span className="now-playing-device now-playing-message" role="status">
+    <ErrorText as="span" className="now-playing-device now-playing-message" role="status">
       {message}
-    </span>
+    </ErrorText>
   ) : (
     <span className="now-playing-device">
       <PhoneGlyph size={12} className="now-playing-phone" />

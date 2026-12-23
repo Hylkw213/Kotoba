@@ -3,9 +3,8 @@ import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import type { Document, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
 import { CoverThumb } from "./CoverThumb";
-import { ProgressBar } from "./ProgressBar";
 import { formatDuration, formatTimeLeft } from "../lib/format";
-import { IconButton, RowButton } from "../ui";
+import { EmptyState, IconButton, ProgressBar, RowButton, SectionTitle, TaskProgress } from "../ui";
 import { Icon } from "../ui/icons";
 
 /** How often the panel re-fetches `GET /api/generation` while it's open.
@@ -100,7 +99,7 @@ function NowGenerating({ item, note }: { item: GenerationItem; note?: string }) 
             jumped to the front (it isn't queued at all). */}
         {note && <div className="generation-now-note">{note}</div>}
         <div className="generation-now-title">{item.title}</div>
-        <ProgressBar fraction={item.fraction} label={parts.join(" · ")} />
+        <TaskProgress textFirst fraction={item.fraction} label={parts.join(" · ")} />
       </div>
     </RowButton>
   );
@@ -144,9 +143,7 @@ function QueueRow({
           {/* Reuses the library card's own thin-progress-bar classes per
               B7 rather than inventing a parallel look. */}
           <div className="library-item-progress library-item-progress-synthesis">
-            <div className="library-item-progress-track">
-              <div className="library-item-progress-fill" style={{ width: `${pct}%` }} />
-            </div>
+            <ProgressBar className="library-item-progress-track" value={pct} />
             <span className="library-item-progress-label">
               {formatCount(item.remaining)} chunk{item.remaining === 1 ? "" : "s"} left
             </span>
@@ -264,7 +261,7 @@ function GeneratedBooksSection({
 
   return (
     <div className="generation-generated-section">
-      <h3 className="generation-heading generation-generated-heading">Generated books</h3>
+      <SectionTitle size="label" className="generation-heading generation-generated-heading">Generated books</SectionTitle>
       <ul className="generation-queue-list">
         {rows.map(({ doc, progress }) => {
           const pct = Math.round(progress.fraction * 100);
@@ -292,9 +289,7 @@ function GeneratedBooksSection({
                       finished book being prominently visible here is the
                       entire reason this section exists. */}
                   <div className="library-item-progress library-item-progress-synthesis">
-                    <div className="library-item-progress-track">
-                      <div className="library-item-progress-fill" style={{ width: `${pct}%` }} />
-                    </div>
+                    <ProgressBar className="library-item-progress-track" value={pct} />
                     <span
                       className="library-item-progress-label"
                       title={`${formatCount(generated)} / ${formatCount(progress.total)} chunks generated`}
@@ -379,7 +374,7 @@ export function GenerationPanel() {
   }, [readyDocsKey]);
 
   if (!generation) {
-    return <p className="library-tab-message">Loading…</p>;
+    return <EmptyState role="status">Loading…</EmptyState>;
   }
 
   const activeItem = generation.items.find((i) => i.state === "generating");
@@ -405,7 +400,7 @@ export function GenerationPanel() {
     <div className="generation-panel">
       <GlobalStateLine generation={generation} />
       {(activeItem || generation.playing_item) && (
-        <h3 className="generation-heading">Now making audio</h3>
+        <SectionTitle size="label" className="generation-heading">Now making audio</SectionTitle>
       )}
       {activeItem && <NowGenerating item={activeItem} />}
       {/* The playing-but-unqueued doc (see `GenerationState.playing_item`'s
@@ -416,16 +411,15 @@ export function GenerationPanel() {
         <NowGenerating item={generation.playing_item} note="Generating because you're listening" />
       )}
       {generation.items.length === 0 ? (
-        <p className="generation-empty">
+        <EmptyState className="generation-empty">
           Nothing queued.
-          <span className="generation-empty-hint">
+          
             Open a book's ⋯ menu and choose <em>Download audiobook</em> to queue one.
-          </span>
-        </p>
+          </EmptyState>
       ) : (
         queuedItems.length > 0 && (
           <>
-          <h3 className="generation-heading">Up next</h3>
+          <SectionTitle size="label" className="generation-heading">Up next</SectionTitle>
           <ul className="generation-queue-list">
             {queuedItems.map((item) => {
               const fullIdx = generation.items.findIndex((i) => i.doc_id === item.doc_id);

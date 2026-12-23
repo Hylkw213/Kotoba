@@ -831,7 +831,7 @@ describe("Library filter/emptyMessage props", () => {
         />,
       );
     });
-    expect(container.querySelector(".library-empty")?.textContent).toBe("No library books yet.");
+    expect(container.querySelector(".ui-empty-state")?.textContent).toBe("No library books yet.");
   });
 });
 
@@ -1099,7 +1099,7 @@ describe("Library extraction status line", () => {
     });
     const bar = container.querySelector(".library-item-progress-extraction");
     expect(bar?.querySelector(".library-item-progress-label")?.textContent).toBe("Splitting sentences 45%");
-    expect(bar?.querySelector<HTMLDivElement>(".library-item-progress-fill")?.style.width).toBe("45.2%");
+    expect(bar?.querySelector<HTMLDivElement>(".ui-progress-bar-fill")?.style.width).toBe("45.2%");
   });
 
   it("says so when the first chapters of a long book can be read already", () => {

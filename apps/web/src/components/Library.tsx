@@ -1,4 +1,16 @@
-import { CoverCheck, IconButton, Menu, MenuItem, MenuSeparator, ProgressRing, TextButton, useOutsidePress } from "../ui";
+import {
+  CoverCheck,
+  EmptyState,
+  IconButton,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  ProgressBar,
+  ProgressRing,
+  SectionTitle,
+  TextButton,
+  useOutsidePress,
+} from "../ui";
 import { prefetchCovers } from "../lib/coverCache";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "../store/reader";
@@ -85,9 +97,7 @@ function ExtractionStatus({ doc }: { doc: Document }) {
     return (
       <div className="library-item-progress library-item-progress-extraction" title={label}>
         {doc.extract_pct != null && (
-          <div className="library-item-progress-track">
-            <div className="library-item-progress-fill" style={{ width: `${doc.extract_pct}%` }} />
-          </div>
+          <ProgressBar className="library-item-progress-track" value={doc.extract_pct} />
         )}
         <span className="library-item-progress-label">{label}</span>
       </div>
@@ -143,9 +153,7 @@ export function ReadingProgressBar({ fraction, finished }: { fraction: number | 
   if (finished) {
     return (
       <div className="library-item-progress library-item-progress-reading" title="Finished">
-        <div className="library-item-progress-track">
-          <div className="library-item-progress-fill" style={{ width: "100%" }} />
-        </div>
+        <ProgressBar className="library-item-progress-track" value={100} />
         <span className="library-item-progress-label">finished</span>
       </div>
     );
@@ -154,9 +162,7 @@ export function ReadingProgressBar({ fraction, finished }: { fraction: number | 
   const pct = Math.min(100, Math.round(fraction * 100));
   return (
     <div className="library-item-progress library-item-progress-reading" title={`${pct}% read`}>
-      <div className="library-item-progress-track">
-        <div className="library-item-progress-fill" style={{ width: `${pct}%` }} />
-      </div>
+      <ProgressBar className="library-item-progress-track" value={pct} />
       <span className="library-item-progress-label">{pct >= 100 ? "finished" : `${pct}% read`}</span>
     </div>
   );
@@ -601,7 +607,7 @@ export function Library({
   }, []);
 
   if (documents.length === 0) {
-    return <div className="library-empty">{emptyMessage}</div>;
+    return <EmptyState>{emptyMessage}</EmptyState>;
   }
 
   const headerNode =
@@ -630,26 +636,30 @@ export function Library({
       {heading &&
         (selecting ? (
           <div className="library-select-head library-heading">
-            <h2 className="section-heading">{heading}</h2>
+            <SectionTitle as="h2" size="lg" className="library-select-title">
+              {heading}
+            </SectionTitle>
             {groupButton(sections.flatMap((sec) => sec.docs), heading)}
           </div>
         ) : (
-          <h2 className="section-heading library-heading">{heading}</h2>
+          <SectionTitle as="h2" size="lg" className="library-heading">
+            {heading}
+          </SectionTitle>
         ))}
       {sections.flatMap((section) => [
         ...(section.heading != null
           ? [
               selecting ? (
                 <div key={`h:${section.key}`} className="library-select-head library-section-head">
-                  <h3 className="library-section-heading" data-section={section.heading}>
+                  <SectionTitle size="md" className="library-section-heading" data-section={section.heading}>
                     {section.heading}
-                  </h3>
+                  </SectionTitle>
                   {groupButton(section.docs, section.heading)}
                 </div>
               ) : (
-                <h3 key={`h:${section.key}`} className="library-section-heading" data-section={section.heading}>
+                <SectionTitle key={`h:${section.key}`} size="md" className="library-section-heading" data-section={section.heading}>
                   {section.heading}
-                </h3>
+                </SectionTitle>
               ),
             ]
           : []),

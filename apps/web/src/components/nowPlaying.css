@@ -5,38 +5,38 @@
   left: 0;
   right: 0;
   bottom: var(--library-player-h, 0px);
-  z-index: 39;
+  z-index: var(--z-dock);
 }
 
 .now-playing {
   /* Same tokens as the player bar, so the shared scrubber styles apply. */
-  --pb-bg: var(--bg-player, #181818);
-  --pb-raised: var(--bg-raised, #2c2c2e);
-  --pb-border: var(--border, #3a3a3c);
-  --pb-text: var(--text, #f5f5f7);
-  --pb-muted: var(--text-muted, #98989d);
-  --pb-accent: var(--accent, #e8e8e8);
-  --pb-track: var(--track, #4d4d4d);
-  --pb-focus: var(--focus, #8ab4ff);
+  --pb-bg: var(--bg-player);
+  --pb-raised: var(--bg-raised);
+  --pb-border: var(--border);
+  --pb-text: var(--text);
+  --pb-muted: var(--text-muted);
+  --pb-accent: var(--accent);
+  --pb-track: var(--track);
+  --pb-focus: var(--focus);
 
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 8px 20px;
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-8);
   background: var(--pb-bg);
   border-top: 1px solid var(--pb-border);
   color: var(--pb-text);
-  font-size: 13px;
+  font-size: var(--font-size-md);
 }
 
 .np-cover {
   flex: none;
   width: 40px;
   height: 40px;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   background: var(--pb-raised);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-raised);
 }
 
 .np-cover .library-item-cover,
@@ -70,11 +70,11 @@
 .now-playing-device {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-3);
   min-width: 0;
   height: 16px;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-medium);
   color: var(--pb-text);
 }
 
@@ -88,20 +88,15 @@
   white-space: nowrap;
 }
 
-.now-playing-message {
-  font-weight: 500;
-  color: var(--danger, #ff6961);
-}
-
 .np-title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--font-size-lg);
+  font-weight: var(--weight-bold);
   line-height: 18px;
   color: var(--pb-text);
 }
 
 .now-playing-chapter {
-  font-weight: 400;
+  font-weight: var(--weight-regular);
   color: var(--pb-muted);
 }
 
@@ -110,7 +105,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-1);
   flex: 2 1 0;
   min-width: 0;
   max-width: 560px;
@@ -119,17 +114,17 @@
 .now-playing-transport {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
 }
 
 .now-playing-progress {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
   width: 100%;
   font-variant-numeric: tabular-nums;
   color: var(--pb-muted);
-  font-size: 11px;
+  font-size: var(--font-size-xs);
 }
 
 .now-playing-time {
@@ -143,7 +138,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--space-4);
   flex: 1 1 0;
   min-width: 0;
 }
@@ -155,8 +150,8 @@
 
 /* Stacked under the desktop player: a slim single-row strip. */
 .now-playing-compact {
-  gap: 10px;
-  padding: 6px 20px;
+  gap: var(--space-5);
+  padding: var(--space-3) var(--space-8);
   min-height: 40px;
   box-sizing: border-box;
 }
@@ -164,7 +159,7 @@
 .now-playing-compact .np-cover {
   width: 24px;
   height: 24px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 
 .now-playing-compact .np-toggle {
@@ -180,18 +175,18 @@
 .now-playing-strip-text {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   min-width: 0;
   flex: 1 1 0;
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   line-height: 16px;
 }
 
 .now-playing-compact .np-title {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-medium);
   color: var(--pb-muted);
 }
 
@@ -210,15 +205,11 @@
 .devices-popover {
   right: 0;
   bottom: calc(100% + 12px);
-  z-index: 60;
+  z-index: var(--z-toast);
   min-width: 260px;
 }
 
-.devices-message {
-  padding: 6px 12px 4px;
-  font-size: 12px;
-  color: var(--danger, #ff6961);
-}
+.devices-message { margin: var(--space-3) var(--space-6) var(--space-2); }
 
 @media (max-width: 900px) {
   .now-playing-center {

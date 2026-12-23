@@ -1,10 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, IconButton, IconLink, Menu, MenuItem, useDropdown } from "../ui";
+import {
+  Button,
+  EmptyState,
+  ErrorText,
+  IconButton,
+  IconLink,
+  Menu,
+  MenuItem,
+  SectionTitle,
+  TaskProgress,
+  useDropdown,
+} from "../ui";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import { useJobProgress, type JobSnapshot } from "../player/useJobProgress";
-import { ProgressBar } from "./ProgressBar";
 import { CoverThumb } from "./CoverThumb";
 import { phoneBridge, type PhoneDeviceStatus } from "../lib/desktop";
 import type { Engine } from "../api/types";
@@ -410,18 +420,18 @@ export function ExportsPanel({
   if (items === null) {
     return (
       <div className="exports-panel">
-        <h3 className="exports-panel-title">Your exports</h3>
-        <p className="exports-panel-empty">Loading…</p>
+        <SectionTitle size="label">Your exports</SectionTitle>
+        <EmptyState role="status">Loading…</EmptyState>
       </div>
     );
   }
 
   return (
     <div className="exports-panel">
-      <h3 className="exports-panel-title">Your exports</h3>
-      {error && <div className="export-error">{error}</div>}
+      <SectionTitle size="label">Your exports</SectionTitle>
+      {error && <ErrorText as="div">{error}</ErrorText>}
       {items.length === 0 ? (
-        <p className="exports-panel-empty">No exports yet.</p>
+        <EmptyState>No exports yet.</EmptyState>
       ) : (
         <ul className="exports-list">
           {items.map((item) => (
@@ -564,7 +574,7 @@ function ExportItemRow({
 
       {(item.status === "running" || item.status === "pending") && displayProgress && (
         <div className="exports-item-progress">
-          <ProgressBar
+          <TaskProgress
             fraction={displayProgress.fraction}
             label={stageLabel(displayProgress, item.format)}
             rateLabel={realtimeRateLabel(displayProgress)}
@@ -619,7 +629,7 @@ function ExportItemRow({
 
       {item.status === "failed" && (
         <div className="exports-item-error-row">
-          <span className="export-error">{item.message || "Export failed"}</span>
+          <ErrorText as="span" role="note">{item.message || "Export failed"}</ErrorText>
           <Button
             size="sm"
             className="exports-item-retry"
@@ -633,7 +643,7 @@ function ExportItemRow({
 
       {item.status === "cancelled" && (
         <div className="exports-item-error-row">
-          <span className="export-error">
+          <span className="exports-item-missing-label">
             {cancelledStageLabel(jobProgress ?? item.progress_snapshot, item.progress)} —
           </span>
           <Button

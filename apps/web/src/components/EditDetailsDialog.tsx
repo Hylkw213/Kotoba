@@ -3,7 +3,7 @@ import { getLanguageImpact } from "../api/client";
 import { languageChoices, languageName } from "../lib/language";
 import { useReaderStore } from "../store/reader";
 import type { Document } from "../api/types";
-import { Button, Modal, Select, TextInput } from "../ui";
+import { Button, ErrorText, Modal, Select, TextInput } from "../ui";
 
 /** "Edit details" modal (library card menu): title, author, series and
  * the book's number in the series, and its language. Saved as overrides, so re-extracting the
@@ -114,7 +114,7 @@ export function EditDetailsDialog({ doc, onClose }: { doc: Document; onClose: ()
             Saving removes that audio, and Kotoba makes it again.
           </p>
         )}
-        {error && <p className="edit-details-error">{error}</p>}
+        {error && <ErrorText>{error}</ErrorText>}
       </div>
       <div className="edit-details-actions">
         <Button className="edit-details-cancel" onClick={onClose}>

@@ -8,7 +8,7 @@ import type { VoiceModel } from "../api/types";
 import { unavailableText } from "../lib/voiceModels";
 import { formatSize, speedLabel } from "../lib/prepareEstimate";
 import { useModelsStore } from "../store/models";
-import { Button, Hint } from "../ui";
+import { Button, ErrorText, Hint, ProgressBar } from "../ui";
 
 function statusText(m: VoiceModel): string {
   switch (m.state) {
@@ -75,19 +75,15 @@ export function VoiceModelRow({ model }: { model: VoiceModel }) {
         {m.description && <Hint className="settings-desc">{m.description}</Hint>}
         <p className="voice-model-details">{details(m)}</p>
         {m.state === "downloading" && (
-          <div
+          <ProgressBar
             className="voice-model-progress"
-            role="progressbar"
-            aria-label={`Downloading ${m.display_name}`}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(m.progress?.pct ?? 0)}
-          >
-            <div className="voice-model-progress-fill" style={{ width: `${Math.round(m.progress?.pct ?? 0)}%` }} />
-          </div>
+            size="sm"
+            value={m.progress?.pct ?? 0}
+            label={`Downloading ${m.display_name}`}
+          />
         )}
-        {m.state === "error" && m.error && <p className="voice-model-error">{m.error}</p>}
-        {error && <p className="voice-model-error">{error}</p>}
+        {m.state === "error" && m.error && <ErrorText className="voice-model-error">{m.error}</ErrorText>}
+        {error && <ErrorText className="voice-model-error">{error}</ErrorText>}
       </div>
       {m.optional && m.state !== "unavailable" && (
         <div className="voice-model-actions">

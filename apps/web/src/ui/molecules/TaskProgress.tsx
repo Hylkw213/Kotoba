@@ -1,11 +1,12 @@
-import { Button } from "../ui";
-/**
- * Reusable progress bar component for displaying long-running tasks.
- * Shows a horizontal bar with fill proportional to `fraction`, with optional
- * labels for current stage, rate, and estimated time remaining.
- */
+import { Button } from "../atoms/Button";
+import { ProgressBar } from "../atoms/ProgressBar";
+import { cx } from "../cx";
+import "./TaskProgress.css";
 
-interface ProgressBarProps {
+/** A long-running task: its bar, with what it is doing, how fast, the time
+ * left and a Cancel under it. For just a bar, use <ProgressBar>. */
+
+interface TaskProgressProps {
   /** Progress as a fraction from 0 to 1. */
   fraction: number;
   /** Optional main label (e.g., "Processing…" or "3 / 10 chunks"). */
@@ -18,23 +19,23 @@ interface ProgressBarProps {
   stage?: string;
   /** If true, show an animated indeterminate bar instead of filling. */
   indeterminate?: boolean;
+  /** Text above the bar instead of under it (a card that is one task). */
+  textFirst?: boolean;
   /** Optional callback when user clicks cancel. */
   onCancel?: () => void;
 }
 
-export function ProgressBar({
+export function TaskProgress({
   fraction,
   label,
   rateLabel,
   etaS,
   stage,
   indeterminate,
+  textFirst,
   onCancel,
-}: ProgressBarProps) {
+}: TaskProgressProps) {
   const percentage = Math.min(Math.max(Math.round(fraction * 100), 0), 100);
-  const ariaLabel = stage
-    ? `${stage} progress: ${percentage}%`
-    : `Progress: ${percentage}%`;
 
   let etaText = "";
   if (etaS != null && etaS > 0) {
@@ -47,28 +48,20 @@ export function ProgressBar({
   }
 
   return (
-    <div className="progress-bar-container">
-      <div
-        className={`progress-bar ${indeterminate ? "progress-bar-indeterminate" : ""}`}
-        role="progressbar"
-        aria-valuenow={percentage}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-label={ariaLabel}
-      >
-        {!indeterminate && (
-          <div className="progress-bar-fill" style={{ width: `${percentage}%` }} />
-        )}
-      </div>
+    <div className={cx("ui-task-progress", textFirst && "ui-task-progress--text-first")}>
+      <ProgressBar
+        size="sm"
+        value={indeterminate ? null : percentage}
+        label={`${stage ? `${stage} progress` : "Progress"}: ${percentage}%`}
+      />
       {(label || rateLabel || etaText || onCancel) && (
-        <div className="progress-bar-info">
-          {label && <span className="progress-bar-label">{label}</span>}
-          {rateLabel && <span className="progress-bar-rate">{rateLabel}</span>}
-          {etaText && <span className="progress-bar-eta">{etaText}</span>}
+        <div className="ui-task-progress-info">
+          {label && <span className="ui-task-progress-label">{label}</span>}
+          {rateLabel && <span className="ui-task-progress-rate">{rateLabel}</span>}
+          {etaText && <span className="ui-task-progress-eta">{etaText}</span>}
           {onCancel && (
             <Button
               size="sm"
-              className="progress-bar-cancel"
               onClick={onCancel}
               aria-label="Cancel operation"
             >

@@ -8,8 +8,8 @@ The app is built from parts, smallest first (atomic design):
 
 | Level | Where | What | Examples |
 | --- | --- | --- | --- |
-| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `TextButton`, `RowButton`, `NavItem`, `CoverCheck`, `FilePicker`, `Chip`, `MenuItem`, `ProgressRing`, `Hint`, `ErrorText`, `TextInput`, `Select`, `TextArea`, `Switch`, `Checkbox`, `Radio`, `Slider` |
-| molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl`, `NumberField`, `SearchField` |
+| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `TextButton`, `RowButton`, `NavItem`, `CoverCheck`, `FilePicker`, `Chip`, `MenuItem`, `ProgressRing`, `ProgressBar`, `SectionTitle`, `StatusDot`, `Hint`, `ErrorText`, `TextInput`, `Select`, `TextArea`, `Switch`, `Checkbox`, `Radio`, `Slider` |
+| molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl`, `NumberField`, `SearchField`, `PageHeader`, `SectionHeader`, `Card`, `Notice`, `EmptyState`, `TaskProgress` |
 | hooks | `ui/hooks/` | shared behaviour without a look | `useDropdown`, `useOutsidePress` |
 | organisms | `components/` | a feature: a dialog, a panel, a list | `ExportDialog`, `QueueTab`, `PlayerBar` |
 | pages | `App.tsx` | where the organisms sit | |
@@ -29,6 +29,9 @@ copies the markup or CSS of a shared part.
   same thing and it isn't here yet, add it here and use it in both.
 
 ## What there is
+
+See them all at `/gallery.html` on the dev server. Their colours and sizes are
+the tokens in `tokens.css` ([docs/design-system.md](../../../../docs/design-system.md)).
 
 - **`<Button variant size pill>`**: every text button. `primary` (the one
   main action), `secondary` (default; filled on a settings card), `danger`
@@ -53,8 +56,8 @@ copies the markup or CSS of a shared part.
 - **`<FilePicker variant size>`**: a Button (or `variant="link"` text) that
   opens the file dialog; input props go to the hidden file input.
 - **`<Hint as size>`**: the small muted help line under a setting or a
-  field (`size="md"` when it stands alone). **`<ErrorText as>`**: why
-  something failed, in red, `role="alert"`.
+  field (`size="md"` when it stands alone). **`<ErrorText as>`**: why something
+  failed: plain text behind a red dot, `role="alert"`.
 - **`<TextButton truncate muted>`**: clickable text that reads as text (a
   book title that opens the book). Underlined on hover; its size and weight
   come from where it sits.
@@ -111,15 +114,21 @@ copies the markup or CSS of a shared part.
   `close(refocus)`; a press outside closes it.
 - **`useOutsidePress(ref, active, fn)`**: the press-outside rule alone, when
   the open state lives elsewhere (one card menu open across the library).
-
-## Still to bring in
-
-Copies that still live in features, to move here one at a time: icon
-buttons (`reader-icon-button`, `player-bar-icon`, `dl-menu-button`,
-`exports-icon-btn`, ...), form fields and the settings rows, chips and
-segmented choices (speed presets, language chips, collection chips),
-range sliders (`player-range`, `queue-engines-range`), the icon sets
-(`components/icons.tsx`, `modalIcons.tsx`, `playerIcons.tsx`,
-`BookmarkIcons.tsx`), the selection bar's pill buttons and the remaining
-one-off button classes in `styles.css`. `atomic-baseline.json` shows which
-files still hold raw controls.
+- **`<PageHeader title>`**: a full page's title, tools (search, sort) as
+  children at the right.
+- **`<SectionTitle as size count>`**: the heading above a group. `lg` 20px a
+  shelf, `md` 15px a section of a page, `sm` 14px a card (default), `label`
+  13px muted a list in a dialog.
+- **`<SectionHeader title count action>`**: a section's title with a line
+  running to its action (the queue's "Completed ... Clear").
+- **`<Card as rows>`**: the quiet filled box; `rows` puts a hairline between
+  its children (a settings group).
+- **`<Notice status action onDismiss>`**: one line across a page
+  about something going on. Failure of the user's own click is `<ErrorText>`.
+- **`<EmptyState title action center>`**: what stands where a list or book
+  would be: empty, loading (`role="status"`) or failed (`role="alert"`).
+- **`<ProgressBar value label size tone>`**: a thin bar, 0 to 100; `null` is
+  busy. No `label` only when the same number is next to it as text.
+- **`<TaskProgress fraction label rateLabel etaS onCancel>`**: a long task: the
+  bar with what it does, its speed, time left and Cancel.
+- **`<StatusDot tone>`**: `ok`, `busy`, `error` or `off`, before a name.
