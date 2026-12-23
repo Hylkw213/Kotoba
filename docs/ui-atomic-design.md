@@ -91,7 +91,10 @@ whatever its specificity. That is what lets a feature place a part without
 fighting it, and it is also why rule 3 matters: anything a feature sets
 wins, so it must only be layout.
 
-The same goes for rules on bare elements inside a feature:
+Global element defaults (`a`, `:focus-visible`, `button`, `select`,
+`input`, `textarea` in `styles.css`) sit in `@layer base` for the same
+reason: unlayered, they would beat every part. The same goes for rules on
+bare elements inside a feature:
 `.player-bar button { color: inherit }` also hits every `<Button>` and
 `<IconButton>` in the bar and beats them. While such a rule is still
 needed for the feature's raw elements, keep it off the parts with

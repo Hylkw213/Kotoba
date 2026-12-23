@@ -538,17 +538,4 @@ never by colour alone. */
   }
 }
 
-/* ---- legacy modal base + voice picker --------------------------------------
- * Carried over verbatim from styles.css (cut at the start of the panels
- * redesign) so nothing breaks until the settings/modal owner re-homes them.
- * Wrapped in a cascade layer: any unlayered redefinition of `.modal` etc.
- * (settings.css, a new modal base) wins automatically; delete this block
- * once those exist. */
-.export-dialog .modal-close {
-  color: var(--text-muted);
-}
-
-.export-dialog .modal-close:hover {
-  color: var(--text);
-}
 

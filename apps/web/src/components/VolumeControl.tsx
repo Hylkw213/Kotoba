@@ -49,7 +49,7 @@ export function VolumeControl({
     <div
       className={["player-bar-volume", className, dragging && "is-dragging"].filter(Boolean).join(" ")}
     >
-      <IconButton
+      <IconButton size="sm"
         variant="quiet"
         className="player-bar-icon player-bar-mute"
         label={volume === 0 ? "Unmute" : "Mute"}

@@ -1,0 +1,44 @@
+/* <Switch>: a 36x20 toggle; the real checkbox stays for a11y. */
+@layer ui {
+  .ui-switch { position: relative; display: inline-block; flex: none; width: 36px; height: 20px; }
+  .ui-switch input {
+    /* Larger than it looks: 44x32 to click. */
+    position: absolute;
+    inset: -6px -4px;
+    z-index: 1;
+    width: calc(100% + 8px);
+    height: calc(100% + 12px);
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .ui-switch-track {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: var(--track);
+    transition: background 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ui-switch-track::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ui-switch input:checked + .ui-switch-track { background: var(--accent); }
+  .ui-switch input:checked + .ui-switch-track::after { transform: translateX(16px); background: var(--bg); }
+  .ui-switch input:focus-visible + .ui-switch-track { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .ui-switch input:disabled { cursor: not-allowed; }
+  .ui-switch input:disabled + .ui-switch-track { opacity: 0.5; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ui-switch-track,
+    .ui-switch-track::after { transition: none; }
+  }
+}

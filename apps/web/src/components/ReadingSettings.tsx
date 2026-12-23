@@ -10,8 +10,7 @@ import {
   useReadingStore,
   type ReadingSettings,
 } from "../store/reading";
-import { Switch } from "./settingsUi";
-import { Button, IconButton, Popover, SegmentedControl, useDropdown } from "../ui";
+import { Button, IconButton, Popover, SegmentedControl, Switch, useDropdown } from "../ui";
 
 /** `pages`: a PDF's own pages are shown, so only the sentence highlight
  * applies; what is about the text is left out. */

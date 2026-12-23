@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ListenButton, type Listen } from "./ListenButton";
-import { Button } from "../ui";
+import { Button, Select, TextInput } from "../ui";
 
 /** The voice panel's footer while cloning a voice: a recording, the language
  * to read in and a name. */
@@ -49,7 +49,7 @@ export function CloneForm({
         accept="audio/*,video/*"
         onChange={(e) => setFile(e.target.files?.[0] ?? null)}
       />
-      <select
+      <Select
         className="blend-form-name"
         aria-label="Language the voice reads"
         value={language}
@@ -58,9 +58,8 @@ export function CloneForm({
         {languages.map((l) => (
           <option key={l.code} value={l.code}>{l.label}</option>
         ))}
-      </select>
-      <input
-        type="text"
+      </Select>
+      <TextInput
         className="blend-form-name"
         placeholder="Name this voice"
         aria-label="Voice name"

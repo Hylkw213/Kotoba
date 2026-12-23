@@ -36,7 +36,6 @@ import {
   IconNavUploads,
   IconSidebar,
 } from "./components/icons";
-import { SearchField } from "./components/SearchField";
 import { ShellActionsContext } from "./shellActions";
 import { Reader } from "./components/Reader";
 import { loadListenMode, storeListenMode, type ListenMode } from "./lib/listenMode";
@@ -61,7 +60,7 @@ import { addAndOpen } from "./store/uploads";
 import "./settings.css";
 import "./bookmarks.css";
 import "./generation.css";
-import { IconButton } from "./ui";
+import { IconButton, SearchField } from "./ui";
 
 const PARTIAL_TEXT_POLL_MS = 10_000;
 
@@ -441,7 +440,7 @@ export default function App() {
         return (
           <>
             <PageHeader title="Uploads">
-              <SearchField value={uploadsQuery} onChange={setUploadsQuery} label="Search uploads" />
+              <SearchField className="library-tab-search" value={uploadsQuery} onChange={setUploadsQuery} label="Search uploads" />
             </PageHeader>
             <div className="library-panel">
               <Upload onUploaded={(docId) => navigateToDoc(docId)} />

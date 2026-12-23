@@ -1,5 +1,6 @@
 import type { SettingsSaver } from "../lib/useSettingsSaver";
-import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
+import { SettingItem, SettingsGroup } from "./settingsUi";
+import { Switch } from "../ui";
 
 const NEW_BOOKS = [
   {

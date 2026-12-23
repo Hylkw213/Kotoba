@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { InstallState, UpdatesBridge, VersionEntry, VersionList as Versions } from "../lib/desktop";
 import { InstallUpdate } from "./UpdatesSetting";
 import { SettingsGroup } from "./settingsUi";
-import { Button } from "../ui";
+import { Button, TextInput } from "../ui";
 
 /** Going back past a library format change (#320): only after reading what
  * it may break and typing the version number. */
@@ -53,10 +53,9 @@ function ForceInstall({
       <label className="settings-desc" htmlFor={id}>
         Type <strong>{entry.version}</strong> to confirm
       </label>
-      <input
+      <TextInput size="sm"
         id={id}
         className="settings-force-input"
-        type="text"
         autoComplete="off"
         spellCheck={false}
         value={typed}

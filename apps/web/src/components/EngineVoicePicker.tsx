@@ -13,7 +13,7 @@ import { CloneForm } from "./CloneForm";
 import { DesignForm } from "./DesignForm";
 import { MixedVoices } from "./MixedVoices";
 import { PaceForm } from "./PaceForm";
-import { Button, Chip, IconButton, Modal, ModalHeader } from "../ui";
+import { Button, Chip, IconButton, Modal, ModalHeader, TextInput } from "../ui";
 import { IconCheck, IconPlay, IconStar, IconStop, IconTrash } from "./modalIcons";
 import { formatSize } from "../lib/prepareEstimate";
 import { useFavouriteVoices } from "../lib/useFavouriteVoices";
@@ -877,7 +877,7 @@ export function VoiceBrowser({
   return (
     <div className="voice-picker-voices">
       {count > 6 && (
-        <input
+        <TextInput
           type="search"
           className="voice-picker-search"
           placeholder="Search voices"

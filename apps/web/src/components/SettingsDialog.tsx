@@ -25,9 +25,9 @@ import { PlaybackSetting } from "./PlaybackSetting";
 import { StorageSetting } from "./StorageSetting";
 import { TextToSkipSetting } from "./TextToSkipSetting";
 import { VoicesSetting } from "./VoicesSetting";
-import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
+import { SettingItem, SettingsGroup } from "./settingsUi";
 import "../settings.css";
-import { Button, CloseButton, Modal } from "../ui";
+import { Button, CloseButton, Modal, Switch, TextInput } from "../ui";
 
 export type CategoryId =
   | "voices"
@@ -202,9 +202,8 @@ function LibrarySetting({ saver }: { saver: SettingsSaver }) {
             <label className="settings-label" htmlFor="settings-library-path">
               Folder path
             </label>
-            <input
+            <TextInput
               id="settings-library-path"
-              type="text"
               className="settings-library-path-input"
               placeholder="/home/you/Books"
               value={libraryPathDraft}

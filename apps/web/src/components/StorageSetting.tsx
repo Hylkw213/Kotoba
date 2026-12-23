@@ -1,6 +1,7 @@
 import type { SettingsSaver } from "../lib/useSettingsSaver";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { StorageAudioList } from "./StorageAudioList";
+import { Select } from "../ui";
 
 // `settings.opus_bitrate_kbps` choices (api: models.OpusBitrate).
 const AUDIO_QUALITY_OPTIONS = [
@@ -21,7 +22,7 @@ export function StorageSetting({ saver: { settings, save, errorFor } }: { saver:
           htmlFor="settings-audio-quality"
           error={errorFor("opus_bitrate_kbps")}
         >
-          <select
+          <Select size="sm"
             id="settings-audio-quality"
             value={settings.opus_bitrate_kbps ?? 24}
             // Only the values above are offered, which is the api's Literal.
@@ -32,7 +33,7 @@ export function StorageSetting({ saver: { settings, save, errorFor } }: { saver:
                 {o.label}
               </option>
             ))}
-          </select>
+          </Select>
         </SettingItem>
       </SettingsGroup>
 

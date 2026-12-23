@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useCollectionsStore } from "../store/collections";
-import { Modal } from "../ui";
+import { Modal, TextInput } from "../ui";
 
 /** "Collections" manage dialog: create, rename, reorder, delete. Deleting a
  * collection never deletes the books in it. */
@@ -43,7 +43,7 @@ export function CollectionsDialog({ onClose }: { onClose: () => void }) {
             });
           }}
         >
-          <input
+          <TextInput
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="New collection"
@@ -71,7 +71,7 @@ export function CollectionsDialog({ onClose }: { onClose: () => void }) {
                     });
                   }}
                 >
-                  <input
+                  <TextInput
                     value={editing.name}
                     onChange={(e) => setEditing({ id: c.id, name: e.target.value })}
                     aria-label={`Rename ${c.name}`}

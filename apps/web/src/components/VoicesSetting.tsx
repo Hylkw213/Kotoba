@@ -2,9 +2,9 @@ import { languageVoiceRows } from "../lib/language";
 import type { SettingsSaver } from "../lib/useSettingsSaver";
 import { useModelsStore } from "../store/models";
 import { useReaderStore } from "../store/reader";
-import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
+import { SettingItem, SettingsGroup } from "./settingsUi";
 import { VoiceModelsSetting } from "./VoiceModelsSetting";
-import { Button } from "../ui";
+import { Button, Select, Switch } from "../ui";
 
 /** Settings > Voices: what new books are read with, and the voices and
  * voice models on this computer. The voice picker is a
@@ -81,7 +81,7 @@ export function VoicesSetting({
                 }
                 htmlFor={id}
               >
-                <select
+                <Select size="sm"
                   id={id}
                   value={(engine && preferred[engine.id]?.[row.language]) ?? ""}
                   onChange={(e) => setLanguageVoice(row.language, e.target.value)}
@@ -92,7 +92,7 @@ export function VoicesSetting({
                       {v.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </SettingItem>
             );
           })}

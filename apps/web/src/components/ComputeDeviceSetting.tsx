@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ComputeBridge, ComputeChoice, ComputeInfo } from "../lib/desktop";
 import { SettingItem, SettingsGroup } from "./settingsUi";
-import { Button } from "../ui";
+import { Button, Select } from "../ui";
 
 const LABELS: Record<ComputeChoice, string> = {
   auto: "Automatic",
@@ -95,7 +95,7 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
         status={activeName ? { id: "settings-compute-status", text: `Running on: ${activeName}${why}` } : undefined}
         error={error}
       >
-        <select
+        <Select size="sm"
           id="settings-compute-device"
           value={saved}
           disabled={restarting}
@@ -106,7 +106,7 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
               {optionLabel(c, info)}
             </option>
           ))}
-        </select>
+        </Select>
       </SettingItem>
       {pending && (
         <SettingItem label="Applies after a restart.">

@@ -1,0 +1,31 @@
+/* <SearchField>: magnifier and a borderless search input in one box. */
+@layer ui {
+  .ui-search-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 232px;
+    max-width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg-raised);
+    color: var(--text-muted);
+  }
+  .ui-search-field:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
+  .ui-search-field svg { flex: none; }
+  .ui-search-field input {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    outline: none;
+  }
+  .ui-search-field input::placeholder { color: var(--text-muted); opacity: 1; }
+}

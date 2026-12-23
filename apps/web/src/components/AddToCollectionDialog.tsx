@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Document } from "../api/types";
 import { useCollectionsStore } from "../store/collections";
-import { Modal } from "../ui";
+import { Modal, TextInput } from "../ui";
 
 /** "Add to collection…" (library card menu): a checkbox per collection and
  * a field to start a new one that the book goes straight into. */
@@ -73,7 +73,7 @@ export function AddToCollectionDialog({ doc, onClose }: { doc: Document; onClose
             });
           }}
         >
-          <input
+          <TextInput
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="New collection"

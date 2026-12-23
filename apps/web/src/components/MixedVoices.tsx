@@ -12,7 +12,7 @@ import { useReaderStore } from "../store/reader";
 import { isEngineSelectable } from "./engineAvailability";
 import { formatChapterLength } from "./chapterLengths";
 import { formatClock } from "../lib/format";
-import { Button } from "../ui";
+import { Button, Select } from "../ui";
 
 const POLL_MS = 1500;
 const COLOURS = 5; // .mixed-voice-0 … -4 in settings.css
@@ -196,14 +196,14 @@ export function MixedVoices({
                 <li key={s.first_chunk_id}>
                   <span className={`voice-timeline-dot ${colour(s)}`} aria-hidden="true" />
                   <span className="voice-timeline-text">
-                    <select
+                    <Select size="sm"
                       aria-label={`Voice from ${when}`}
                       value={value}
                       disabled={busy}
                       onChange={(e) => pick(s, i === segments.length - 1, e.target.value)}
                     >
                       <VoiceOptions engines={engines.filter((e) => e.id === voiceKey.split("|", 1)[0])} value={value} name={name} />
-                    </select>
+                    </Select>
                     <span className="voice-timeline-when">
                       {when}
                       {s.to_make > 0 && ` · making ${s.parts - s.to_make} of ${s.parts}`}
