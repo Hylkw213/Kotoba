@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import '../theme/tokens.dart';
 import '../screens/pair_screen.dart';
 import '../state/app_state.dart';
 import '../ui/ui.dart';
@@ -73,12 +74,18 @@ class OfflineStrip extends StatelessWidget {
 }
 
 /// Small "connected" status for an app bar: a dot and the desktop's name.
-/// Empty unless connected (Settings shows every other state).
+/// Empty unless connected (Settings shows every other state). As the way
+/// to the computer's books ([onTap]) it stays while paired: out of reach,
+/// the dot is hollow and the page says so (#344).
 class ConnectionDot extends StatelessWidget {
-  const ConnectionDot({super.key, this.showName = true});
+  const ConnectionDot({super.key, this.showName = true, this.onTap});
 
   /// False on narrow screens: the dot alone (the name is still spoken).
   final bool showName;
+
+  /// Opens the computer's books (the Library, #344): the name gets a
+  /// chevron and is a button.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -86,42 +93,75 @@ class ConnectionDot extends StatelessWidget {
     return ListenableBuilder(
       listenable: app,
       builder: (context, _) {
-        if (app.status != ConnStatus.connected) return const SizedBox.shrink();
+        final tap = onTap;
+        final on = app.status == ConnStatus.connected;
+        final paired = app.isPaired && app.status != ConnStatus.revoked;
+        if (!on && (tap == null || !paired)) return const SizedBox.shrink();
         final theme = Theme.of(context);
         final name = app.desktop?.name ?? 'desktop';
-        return Semantics(
-          label: 'Connected to $name',
-          child: Padding(
-            key: const Key('connection-dot'),
-            padding: const EdgeInsets.only(left: 8, right: 16),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 120),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primary,
-                      shape: BoxShape.circle,
-                    ),
+        final dot = Padding(
+          key: const Key('connection-dot'),
+          padding: tap == null
+              ? const EdgeInsets.only(left: 8, right: 16)
+              : const EdgeInsets.fromLTRB(8, 12, 4, 12),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: tap == null ? 120 : 144),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: on ? theme.colorScheme.primary : null,
+                    border: on
+                        ? null
+                        : Border.all(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            width: 1.5,
+                          ),
+                    shape: BoxShape.circle,
                   ),
-                  if (showName) ...[
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
+                ),
+                if (showName) ...[
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
-                  ],
+                  ),
                 ],
-              ),
+                if (tap != null)
+                  Icon(
+                    Icons.expand_more_rounded,
+                    size: 20,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+              ],
+            ),
+          ),
+        );
+        if (tap == null) {
+          return Semantics(label: 'Connected to $name', child: dot);
+        }
+        return Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: Semantics(
+            button: true,
+            label:
+                "${on ? 'Connected to' : 'Not connected to'} $name. "
+                "Show the computer's books",
+            excludeSemantics: true,
+            child: InkWell(
+              key: const Key('computer-books'),
+              borderRadius: BorderRadius.circular(Radii.full),
+              onTap: tap,
+              child: dot,
             ),
           ),
         );

@@ -66,35 +66,49 @@ Future<Deps> makeDeps(ConnStatus status) async {
   );
 }
 
+/// Opens the computer's books: they slide down from its name in the
+/// Library's bar (#344).
+Future<void> showComputer(WidgetTester t) async {
+  await t.tap(find.byKey(const Key('computer-books')));
+  await t.pumpAndSettle();
+}
+
 void main() {
-  testWidgets('library lists books and shows the connected banner', (
-    tester,
-  ) async {
+  testWidgets('the computer\'s books slide down from its name', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400); // a phone, upright
     tester.view.devicePixelRatio = 2.8125;
     addTearDown(tester.view.reset);
     final deps = await makeDeps(ConnStatus.connected);
     await tester.pumpWidget(KotobaApp(deps: deps));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('Library'),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Moby Dick'), findsOneWidget);
-    expect(find.text('Walden'), findsOneWidget);
-    // Connected: no full-width banner, just a small status in the app bar.
+    // Connected: no full-width banner, just its name in the Library's bar.
     expect(find.text('Connected to Study PC'), findsNothing);
     expect(find.byKey(const Key('connection-dot')), findsOneWidget);
     expect(find.text('Study PC'), findsOneWidget);
+    // Tapped twice while it slides down: still one page.
+    await tester.tap(find.byKey(const Key('computer-books')));
+    await tester.pump();
+    await tester.tap(
+      find.byKey(const Key('computer-books')),
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('computer-close')), findsOneWidget);
+    expect(find.text('Moby Dick'), findsOneWidget);
+    expect(find.text('Walden'), findsOneWidget);
+    // Named after the computer; it goes back up.
+    expect(find.text('Study PC'), findsWidgets);
+    expect(find.byKey(const Key('computer-close')), findsOneWidget);
     expect(
       find.text('Not started'),
       findsOneWidget,
     ); // Moby Dick has no history
     expect(find.text('Preparing…'), findsOneWidget);
-    expect(find.byTooltip('Send a book'), findsOneWidget);
+    expect(find.byTooltip('Send a book to your computer'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('computer-close')));
+    await tester.pumpAndSettle();
+    expect(find.text('Library'), findsWidgets);
+    expect(find.byKey(const Key('computer-close')), findsNothing);
   });
 
   testWidgets('searching shows no banner', (tester) async {

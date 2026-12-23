@@ -161,6 +161,8 @@ void main() {
     addTearDown(t.view.reset);
     final deps = await makeDeps(ConnStatus.connected);
     deps.app.api = _HistApi();
+    // On this phone, so in the Library.
+    await deps.downloads.library.addAll(await _HistApi().listDocs());
     await t.pumpWidget(KotobaApp(deps: deps));
     await t.pumpAndSettle();
     await t.tap(
@@ -194,6 +196,13 @@ void main() {
     // Two in the grid and two under the Continue covers, the same words.
     expect(find.textContaining('%'), findsNWidgets(4));
     expect(find.textContaining('% read'), findsNWidgets(4));
+    // Under an audio filter, the heading says which books follow (#344).
+    await t.tap(find.byKey(const Key('audio-filter')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('dropdown-chip-AudioFilter.partial')));
+    await t.pumpAndSettle();
+    expect(find.text('All books'), findsNothing);
+    expect(find.text('Partial audio'), findsOneWidget);
   });
 }
 

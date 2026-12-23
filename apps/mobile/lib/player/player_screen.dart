@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../app.dart';
@@ -112,6 +113,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.initState();
     _shakeSeen = c.shakeExtensions;
     c.addListener(_onShakeExtended);
+    _watchClose(c);
   }
 
   @override
@@ -122,7 +124,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
       old.controller.removeListener(_onShakeExtended);
       _shakeSeen = c.shakeExtensions;
       c.addListener(_onShakeExtended);
+      _watchClose(c);
     }
+  }
+
+  /// The book was closed under this screen (another one opened: from the
+  /// computer, a bookmark, a second screen above): a screen under another
+  /// goes; the top one shows nothing of it until it is closed or replaced.
+  /// Built with a closed player, it would listen to a disposed one.
+  void _watchClose(PlayerController watched) {
+    watched.whenClosed(() {
+      if (!mounted || widget.controller != watched) return;
+      final route = ModalRoute.of(context);
+      if (route != null && route.isActive && !route.isCurrent) {
+        Navigator.of(context).removeRoute(route);
+      } else if (SchedulerBinding.instance.schedulerPhase ==
+          SchedulerPhase.persistentCallbacks) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() {});
+        });
+      } else {
+        setState(() {});
+      }
+    });
   }
 
   PlayerHost? _host;
@@ -207,6 +231,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (c.isClosed) {
+      _screenOn(false);
+      smallWindow.detach(this);
+      // Covered by another screen (the book that took its place): it goes.
+      final route = ModalRoute.of(context);
+      if (route != null && route.isActive && !route.isCurrent) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && route.isActive && !route.isCurrent) {
+            Navigator.of(context).removeRoute(route);
+          }
+        });
+      }
+      return Scaffold(
+        key: const Key('player-closed'),
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: 'Close',
+            icon: const Icon(Icons.keyboard_arrow_down_rounded),
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+        ),
+      );
+    }
     final cs = Theme.of(context).colorScheme;
     // Also rebuild when the app state changes: the skip intervals live there.
     final app = Deps.maybeOf(context)?.app;

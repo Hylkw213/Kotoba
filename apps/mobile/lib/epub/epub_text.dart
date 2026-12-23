@@ -18,8 +18,9 @@ class EpubText {
   final int words;
 }
 
-class _Block {
-  _Block(this.text, this.heading, this.skipped, this.styles);
+/// A paragraph or heading of a book, as read from its file (EPUB or PDF).
+class TextBlock {
+  TextBlock(this.text, this.heading, this.skipped, this.styles);
   final String text;
 
   /// 1-6, or 0 for anything but a heading.
@@ -92,7 +93,7 @@ class _Reader {
   final ({String name, int width, int height})? Function(EpubItem, Uint8List)
   saveImage;
 
-  final blocks = <_Block>[];
+  final blocks = <TextBlock>[];
   final pictures = <_Picture>[];
 
   /// The block each file, and each named place in one, starts at.
@@ -322,112 +323,18 @@ class _Reader {
         }
       }
     }
-    blocks.add(_Block(text, heading, skipped, styles));
+    blocks.add(TextBlock(text, heading, skipped, styles));
   }
 
   // ---- the book ----------------------------------------------------------
 
   EpubText finish() {
     if (blocks.isEmpty) throw EpubProblem.noText;
-    // A book marked as nothing but front matter: read it all the same.
-    final all = blocks.every((b) => b.skipped);
-    final chapters = _chapters();
-    final text = StringBuffer();
-    final sentences = <String, SentenceRange>{};
-    final emphasis = <BookEmphasis>[];
-    final chunks = <TextChunk>[];
-    final read = <int>{};
-    var words = 0, chapter = 0, points = 0;
-    for (var i = 0; i < blocks.length; i++) {
-      while (chapter + 1 < chapters.length && chapters[chapter + 1].$3 <= i) {
-        chapter++;
-      }
-      final b = blocks[i];
-      final skipped = b.skipped && !all;
-      if (text.isNotEmpty) {
-        text.write('\n\n');
-        points += 2;
-      }
-      // Offsets count code points, as the desktop's do (#272): `cp` turns
-      // the block's string indexes into those.
-      final at = b.start = points;
-      final cp = CodePoints(b.text);
-      text.write(b.text);
-      points += cp.length;
-      if (!skipped) {
-        read.add(chapter);
-        words += _space.allMatches(b.text).length + 1;
-      }
-      for (final (s, e, bold) in b.styles) {
-        emphasis.add(
-          BookEmphasis(
-            at + cp.point(s),
-            at + cp.point(e),
-            b.text.substring(s, e),
-            bold: bold,
-          ),
-        );
-      }
-      final parts = <(int, int, List<String>)>[];
-      for (final (s, e) in bookSentences(b.text, language: book.language)) {
-        // The shape of the desktop's ids, in reading order.
-        final id = 'b0:s${sentences.length}';
-        sentences[id] = SentenceRange(at + cp.point(s), at + cp.point(e));
-        for (final (a, z) in _pieces(b.text, s, e)) {
-          if (parts.isNotEmpty && z - parts.last.$1 <= _maxChunk) {
-            final (from, _, ids) = parts.last;
-            if (ids.last != id) ids.add(id);
-            parts.last = (from, z, ids);
-          } else {
-            parts.add((a, z, [id]));
-          }
-        }
-      }
-      for (final (a, z, ids) in parts) {
-        chunks.add(
-          TextChunk(
-            id: 'c${chunks.length}',
-            index: chunks.length,
-            text: b.text.substring(a, z),
-            sentenceIds: ids,
-            isHeading: b.heading > 0,
-            chapterId: 'ch$chapter',
-            charStart: at + cp.point(a),
-            charEnd: at + cp.point(z),
-            skipped: skipped,
-          ),
-        );
-      }
-    }
-    if (words == 0) throw EpubProblem.noText;
-    return EpubText(
-      chunks,
-      BookText(
-        chapters: [
-          for (var i = 0; i < chapters.length; i++)
-            BookChapter(
-              id: 'ch$i',
-              title: chapters[i].$1,
-              level: chapters[i].$2,
-              hasContent: read.contains(i),
-            ),
-        ],
-        sentences: sentences,
-        emphasis: emphasis,
-        images: [
-          for (final p in pictures)
-            BookImage(
-              name: p.image.name,
-              charStart: p.block < blocks.length
-                  ? blocks[p.block].start
-                  : points,
-              alt: p.image.alt,
-              width: p.image.width,
-              height: p.image.height,
-            ),
-        ],
-      ),
-      words,
+    return buildBookText(
+      blocks,
+      _chapters(),
+      language: book.language,
+      pictures: [for (final p in pictures) (p.block, p.image)],
     );
   }
 
@@ -459,6 +366,115 @@ class _Reader {
     }
     return out;
   }
+}
+
+/// The book [blocks] make: its text, sentences and parts as the desktop keeps
+/// them. [chapters] are title, level and first block; [pictures] are shown
+/// above their block.
+EpubText buildBookText(
+  List<TextBlock> blocks,
+  List<(String, int, int)> chapters, {
+  String? language,
+  List<(int, BookImage)> pictures = const [],
+}) {
+  if (blocks.isEmpty) throw EpubProblem.noText;
+  // A book marked as nothing but front matter: read it all the same.
+  final all = blocks.every((b) => b.skipped);
+  final text = StringBuffer();
+  final sentences = <String, SentenceRange>{};
+  final emphasis = <BookEmphasis>[];
+  final chunks = <TextChunk>[];
+  final read = <int>{};
+  var words = 0, chapter = 0, points = 0;
+  for (var i = 0; i < blocks.length; i++) {
+    while (chapter + 1 < chapters.length && chapters[chapter + 1].$3 <= i) {
+      chapter++;
+    }
+    final b = blocks[i];
+    final skipped = b.skipped && !all;
+    if (text.isNotEmpty) {
+      text.write('\n\n');
+      points += 2;
+    }
+    // Offsets count code points, as the desktop's do (#272): `cp` turns
+    // the block's string indexes into those.
+    final at = b.start = points;
+    final cp = CodePoints(b.text);
+    text.write(b.text);
+    points += cp.length;
+    if (!skipped) {
+      read.add(chapter);
+      words += _Reader._space.allMatches(b.text).length + 1;
+    }
+    for (final (s, e, bold) in b.styles) {
+      emphasis.add(
+        BookEmphasis(
+          at + cp.point(s),
+          at + cp.point(e),
+          b.text.substring(s, e),
+          bold: bold,
+        ),
+      );
+    }
+    final parts = <(int, int, List<String>)>[];
+    for (final (s, e) in bookSentences(b.text, language: language)) {
+      // The shape of the desktop's ids, in reading order.
+      final id = 'b0:s${sentences.length}';
+      sentences[id] = SentenceRange(at + cp.point(s), at + cp.point(e));
+      for (final (a, z) in _pieces(b.text, s, e)) {
+        if (parts.isNotEmpty && z - parts.last.$1 <= _maxChunk) {
+          final (from, _, ids) = parts.last;
+          if (ids.last != id) ids.add(id);
+          parts.last = (from, z, ids);
+        } else {
+          parts.add((a, z, [id]));
+        }
+      }
+    }
+    for (final (a, z, ids) in parts) {
+      chunks.add(
+        TextChunk(
+          id: 'c${chunks.length}',
+          index: chunks.length,
+          text: b.text.substring(a, z),
+          sentenceIds: ids,
+          isHeading: b.heading > 0,
+          chapterId: 'ch$chapter',
+          charStart: at + cp.point(a),
+          charEnd: at + cp.point(z),
+          skipped: skipped,
+        ),
+      );
+    }
+  }
+  if (words == 0) throw EpubProblem.noText;
+  return EpubText(
+    chunks,
+    BookText(
+      chapters: [
+        for (var i = 0; i < chapters.length; i++)
+          BookChapter(
+            id: 'ch$i',
+            title: chapters[i].$1,
+            level: chapters[i].$2,
+            hasContent: read.contains(i),
+          ),
+      ],
+      sentences: sentences,
+      emphasis: emphasis,
+      images: [
+        for (final (block, image) in pictures)
+          BookImage(
+            name: image.name,
+            charStart: block < blocks.length ? blocks[block].start : points,
+            alt: image.alt,
+            width: image.width,
+            height: image.height,
+          ),
+      ],
+    ),
+    words,
+  );
 }
 
 /// `text[start, end)`, cut into pieces that fit in a part: at a semicolon or

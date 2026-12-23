@@ -8,6 +8,8 @@ import 'package:path/path.dart' as p;
 
 import '../epub/epub_import.dart';
 import '../epub/zip_file.dart' show EpubProblem;
+import '../pdf/pdf_book.dart';
+import 'upload_manager.dart' show BookFormat;
 import '../protocol/models.dart';
 import '../protocol/visible_text.dart';
 
@@ -18,7 +20,8 @@ typedef Importing = ({String name, double progress});
 ///
 ///     <base>/local_books/<id>/book.json   what it is
 ///     <base>/local_books/<id>/book.epub   the file, to send on later
-///     <base>/local_books/<id>/...         see [importEpub]
+///                                          (book.pdf for a PDF)
+///     <base>/local_books/<id>/...         see [importEpub], [importPdf]
 ///
 /// The computer knows nothing of them: their ids ([owns]) are never sent to
 /// it. The phone's voice reads them.
@@ -39,6 +42,10 @@ class LocalBooks extends ChangeNotifier {
 
   /// Whether [docId] is a book of this phone alone.
   static bool owns(String docId) => docId.startsWith(_prefix);
+
+  /// Whether the phone reads files of [format] itself.
+  static bool reads(BookFormat? format) =>
+      format == BookFormat.epub || format == BookFormat.pdf;
 
   /// Newest first. The same list until a book comes or goes.
   List<DocSummary> get docs =>
@@ -80,7 +87,10 @@ class LocalBooks extends ChangeNotifier {
   String chunksPath(String docId) => _path(docId, 'chunks.json');
   String bookTextPath(String docId) => _path(docId, 'text.json');
   File coverFile(String docId) => File(_path(docId, 'cover'));
-  File epubFile(String docId) => File(_path(docId, 'book.epub'));
+
+  /// The book's own file, as it was added.
+  File bookFile(String docId) =>
+      File(_path(docId, 'book.${doc(docId)?.format ?? 'epub'}'));
 
   static final _imageName = RegExp(r'^[0-9a-f]{24}\.(jpg|png|gif|webp)$');
 
@@ -102,8 +112,9 @@ class LocalBooks extends ChangeNotifier {
 
   Future<void> _last = Future.value();
 
-  /// Adds the EPUB at [path], once however often it is added. Throws an
-  /// [EpubProblem] when it can't be read; nothing is left behind then.
+  /// Adds the EPUB or PDF at [path] (by [filename]), once however often it
+  /// is added. Throws an [EpubProblem] when it can't be read; nothing is
+  /// left behind then.
   Future<DocSummary> add(
     String path, {
     required String filename,
@@ -130,16 +141,19 @@ class LocalBooks extends ChangeNotifier {
       into = Directory(p.join(_dir.path, id));
       if (await into.exists()) await into.delete(recursive: true);
       await into.create(recursive: true);
+      final pdf = _isPdf(path, filename);
       // From our own copy: the file at [path] may be sent and deleted meanwhile.
-      final epub = await File(path).copy(epubFile(id).path);
-      final b = await importEpub(
-        epub.path,
-        into.path,
-        onProgress: (v) {
-          importing.value = (name: filename, progress: v);
-          onProgress?.call(v);
-        },
-      );
+      final own = await File(
+        path,
+      ).copy(_path(id, pdf ? 'book.pdf' : 'book.epub'));
+      void progress(double v) {
+        importing.value = (name: filename, progress: v);
+        onProgress?.call(v);
+      }
+
+      final b = pdf
+          ? await importPdf(own.path, into.path, onProgress: progress)
+          : await importEpub(own.path, into.path, onProgress: progress);
       var bytes = 0;
       await for (final f in into.list(recursive: true)) {
         if (f is File) bytes += await f.length();
@@ -148,7 +162,7 @@ class LocalBooks extends ChangeNotifier {
         id: id,
         title: bookTitle(b.title, p.basenameWithoutExtension(filename)),
         filename: filename,
-        format: 'epub',
+        format: pdf ? 'pdf' : 'epub',
         status: 'ready',
         hasCover: b.hasCover,
         createdAt: DateTime.now().toUtc().toIso8601String(),
@@ -181,6 +195,22 @@ class LocalBooks extends ChangeNotifier {
       );
     } finally {
       importing.value = null;
+    }
+  }
+
+  /// A PDF by its name, else by its first bytes.
+  static bool _isPdf(String path, String filename) {
+    if (filename.toLowerCase().endsWith('.pdf')) return true;
+    if (filename.toLowerCase().endsWith('.epub')) return false;
+    try {
+      final f = File(path).openSync();
+      try {
+        return String.fromCharCodes(f.readSync(5)) == '%PDF-';
+      } finally {
+        f.closeSync();
+      }
+    } catch (_) {
+      return false;
     }
   }
 

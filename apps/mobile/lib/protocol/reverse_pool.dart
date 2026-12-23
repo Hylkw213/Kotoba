@@ -383,9 +383,14 @@ class ReversePool {
 
   /// An idle pooled socket, or one that arrives within [timeout]. The caller
   /// owns it (the HTTP client closes it when done).
+  ///
+  /// The newest first: after the link dropped (out of Wi-Fi), the older ones
+  /// can be half-open, never seen to close, and a request over one only
+  /// times out, while the desktop drops the fresh ones it dialled meanwhile
+  /// for want of a request (#345). The old ones age out through [maxIdle].
   Future<SecureSocket> take({Duration timeout = const Duration(seconds: 10)}) {
     while (_idle.isNotEmpty) {
-      final s = _idle.removeFirst();
+      final s = _idle.removeLast();
       // Skip sockets already known to be dead.
       try {
         s.remotePort; // throws on a closed socket

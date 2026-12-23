@@ -10,7 +10,7 @@ import 'player_controller.dart';
 import 'player_host.dart';
 import 'player_screen.dart';
 
-/// The Downloads screen's "Play" action: loads [download] into the player
+/// A downloaded file's "Play": loads [download] into the player
 /// (playback continues in the background) and pushes the player screen.
 /// [autoplay] false opens the book where you left off, paused (a tap in
 /// the Library); true starts it right away.
@@ -175,7 +175,9 @@ class _PlayerBackGestureState extends State<PlayerBackGesture>
 }
 
 /// Pushes the full player screen for an already-loaded [controller].
+/// Not one already closed (another book was opened while it loaded).
 Future<void> showPlayer(BuildContext context, PlayerController controller) {
+  if (controller.isClosed) return Future<void>.value();
   return Navigator.of(context).push(playerRoute(controller));
 }
 

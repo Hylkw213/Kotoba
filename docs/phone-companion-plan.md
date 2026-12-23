@@ -237,6 +237,7 @@ device auth for the per-launch api token and `Host: kotoba`, reusing
 | GET | `/api/docs/{id}/audio/{chunk_id}.opus` / `.webm` / `.json` (`?e&v&s`; streamed, `Range` forwarded) |
 | GET | `/api/docs/{id}/images/{name}` (a book's picture, `name` = `[A-Za-z0-9_-]{1,128}.(jpg\|jpeg\|png\|gif\|webp)`; shown inline in the read-along view) |
 | POST | `/api/docs/{id}/synthesis/priority` (`{"chunk_ids": [...], "background"?: bool}`; ask the scheduler for these chunks next; `background: true` = the download manager's look-ahead, ignored since ADR 35 removed the GPU mode (before that: ignored in `full`, served after foreground requests in `balanced`); omitted = foreground) |
+| POST | `/api/docs/{id}/synthesis/pause` (no body; the phone stopped listening: drops the book's "listening now" mark that `priority` set, so the computer goes back to its queue; #346) |
 | POST | `/api/docs/{id}/synthesis/all` (no body; synthesize the whole book in the background: idempotent append to the generation queue, a no-op when everything is ready) |
 | GET | `/api/models` (the voice models and their state, for the Prepare sheet; read-only: the phone can't turn a model on or download it) |
 | GET | `/api/engines/{id}/voices/{voice}/preview.opus` (a voice's short sample, made on the computer the first time; the phone uses it only for voices without a shipped clip) |

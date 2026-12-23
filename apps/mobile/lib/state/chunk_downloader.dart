@@ -58,6 +58,8 @@ class BookDownloader extends ChangeNotifier {
     this.saveCover,
     this.onTransportError,
     this.queuedByPhone = false,
+    this.prepare = true,
+    this.onSentAll,
     this.onQueuedByPhone,
     this.textVersion,
     this.onTextVersion,
@@ -97,6 +99,15 @@ class BookDownloader extends ChangeNotifier {
   /// computer said so). Only then does deleting the download take it out
   /// again: a book the desktop user queued stays queued.
   bool queuedByPhone;
+
+  /// Whether the computer is asked to make the parts it hasn't made yet.
+  /// False for a book sent to the phone as it is ("Send to phone", #344):
+  /// the parts already made come, and then [onSentAll] is called; the phone
+  /// voice reads the rest.
+  bool prepare;
+
+  /// With [prepare] off: every part the computer had made is saved.
+  final void Function()? onSentAll;
 
   /// Called when [queuedByPhone] becomes true, so it can be saved.
   final void Function()? onQueuedByPhone;
@@ -840,7 +851,7 @@ class BookDownloader extends ChangeNotifier {
 
     // Ask for the whole book (and the part at the listener first).
     final since = _now().difference(_kickedAt);
-    if (!_kicked || since > const Duration(minutes: 5)) {
+    if (prepare && (!_kicked || since > const Duration(minutes: 5))) {
       final stillNeeded = [
         for (final c in order)
           if (!saved.contains(c.id) && !_failedIds.contains(c.id)) c.id,
@@ -887,7 +898,7 @@ class BookDownloader extends ChangeNotifier {
         }
       }
     }
-    await _prioritizeAhead(a, order, ready, saved);
+    if (prepare) await _prioritizeAhead(a, order, ready, saved);
     final todo = [
       for (final c in order)
         if (ready.contains(c.id) &&
@@ -903,6 +914,15 @@ class BookDownloader extends ChangeNotifier {
       if (_extrasRunning) await _extras;
       slots?.release(this);
       if (progress.preparing == 0) return await _finish();
+      if (!prepare) {
+        // Sent as it is: what the computer had is here.
+        _setStatus(BookDownloadStatus.waiting);
+        unawaited(_persist(force: true));
+        _letGoOfChunks();
+        _notify();
+        onSentAll?.call();
+        return false;
+      }
       // Only parts the computer failed on are left?
       try {
         final s = await a.synthesisProgress(docId, book.engineId, book.voiceId);

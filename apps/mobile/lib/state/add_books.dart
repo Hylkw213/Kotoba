@@ -8,8 +8,10 @@ import 'upload_manager.dart';
 typedef BookFile = ({String path, String? name, String? mime});
 
 /// Adds [files] and says what happened to them, for the user; null when there
-/// were none. They go to the computer, or wait for it. Without a paired
-/// computer the phone reads an EPUB itself ([local]).
+/// were none. The phone reads an EPUB or PDF itself ([local]): it goes in
+/// the Library, paired or not (#344). Other files go to the computer, or
+/// wait for it; so does everything with [toComputer] (the computer's page's
+/// "Send a book"), and a scanned PDF, which only the computer can read.
 ///
 /// [opened]: see [UploadManager.enqueue]. [problems]: files that already
 /// failed, to be told along.
@@ -18,20 +20,26 @@ Future<String?> addBooks(
   LocalBooks? local,
   List<BookFile> files, {
   bool opened = false,
+  bool toComputer = false,
   List<String> problems = const [],
 }) async {
   final sent = <String>[], here = <String>[], bad = [...problems];
+  final scans = <String>[];
   for (final (:path, :name, :mime) in files) {
     final filename = name ?? path.split('/').last;
     if (local != null &&
-        !uploads.app.isPaired &&
-        bookFormat(filename, mime) == BookFormat.epub) {
+        !toComputer &&
+        LocalBooks.reads(bookFormat(filename, mime))) {
       try {
         here.add((await local.add(path, filename: filename)).title);
+        continue;
       } on EpubProblem catch (e) {
-        bad.add(e.message);
+        if (e != EpubProblem.scanned) {
+          bad.add(e.message);
+          continue;
+        }
+        scans.add(filename);
       }
-      continue;
     }
     final problem = await uploads.enqueue(
       path,
@@ -42,14 +50,12 @@ Future<String?> addBooks(
     problem == null ? sent.add(filename) : bad.add(problem);
   }
   final parts = [
+    if (scans.isNotEmpty)
+      '${scans.length == 1 ? EpubProblem.scanned.message : '${scans.length} PDFs are scans, without their text.'} '
+          'Your computer can read ${scans.length == 1 ? 'it' : 'them'}.',
     if (here.length == 1) 'Added ${quoted(here.single)}.',
     if (here.length > 1) 'Added ${here.length} books.',
     if (sent.isNotEmpty) uploads.addedMessage(sent),
-    if (uploads.app.isPaired &&
-        !uploads.app.isConnected &&
-        sent.any((n) => bookFormat(n) == BookFormat.epub))
-      'You can read ${sent.length == 1 ? 'it' : 'EPUBs'} on this phone now: '
-          'see Library.',
     if (bad.length == 1) bad.single,
     if (bad.length > 1) "${bad.length} files can't be added. ${bad.first}",
   ];
@@ -57,12 +63,16 @@ Future<String?> addBooks(
 }
 
 /// Lets the user choose files and adds them ([addBooks]).
-Future<String?> pickBooks(UploadManager uploads, LocalBooks local) async {
+Future<String?> pickBooks(
+  UploadManager uploads,
+  LocalBooks local, {
+  bool toComputer = false,
+}) async {
   final res = await FilePicker.pickFiles(
     type: FileType.custom,
     allowedExtensions: bookExtensions,
   );
-  return addBooks(uploads, local, [
+  return addBooks(uploads, local, toComputer: toComputer, [
     for (final f in res)
       if (f.path case final path?) (path: path, name: f.name, mime: null),
   ]);

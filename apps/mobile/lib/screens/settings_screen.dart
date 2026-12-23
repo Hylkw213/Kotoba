@@ -615,9 +615,8 @@ class ListeningStatsTile extends StatelessWidget {
   }
 }
 
-/// "2 books, 1 downloading · 808.3 MB": what is on the phone, split the way
-/// the Downloads tab splits it (its "On this phone" total counts only the
-/// finished books).
+/// "2 books, 1 downloading · 808.3 MB": what is on the phone; a book counts
+/// as downloaded once all of it is here.
 String storageSummary(DownloadManager dm) {
   final done = <String>{
     for (final d in dm.downloads) d.docId,

@@ -11,8 +11,8 @@ import 'logic/timeline_map.dart';
 import 'player_host.dart';
 import 'player_store.dart' show SavedPosition;
 
-/// How many books' timeline maps are kept. The Downloads list builds only
-/// the rows on screen; a map per saved book, kept for good, added up to
+/// How many books' timeline maps are kept. The Library builds only the
+/// cards on screen; a map per saved book, kept for good, added up to
 /// tens of MB with a big library.
 const keptTimelineMaps = 12;
 

@@ -15,6 +15,12 @@ class EpubProblem implements Exception {
   );
   static const tooBig = EpubProblem('This book is too big for the phone.');
   static const noText = EpubProblem('There is no text in this book.');
+  static const notPdf = EpubProblem('This file is no PDF.');
+
+  /// A PDF of pictures of pages: only the computer reads those (OCR).
+  static const scanned = EpubProblem(
+    'This PDF is a scan: pictures of its pages, without their text.',
+  );
 
   @override
   String toString() => 'EpubProblem($message)';

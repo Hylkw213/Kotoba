@@ -11,7 +11,7 @@ import 'package:kotoba_companion/widgets/prepare_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'player_test.dart' show FakeBackend;
-import 'widget_test.dart' show FakeApi, makeDeps;
+import 'widget_test.dart' show FakeApi, makeDeps, showComputer;
 
 DocSummary book(
   String id, {
@@ -148,7 +148,8 @@ class _Downloads extends DownloadManager {
     : super(prefs: prefs, baseDir: base.downloads.baseDir, app: base.app);
   final started = <String>[];
   @override
-  Future<void> startBook(DocSummary doc) async => started.add(doc.id);
+  Future<void> startBook(DocSummary doc, {bool prepare = true}) async =>
+      started.add(doc.id);
 }
 
 void main() {
@@ -214,13 +215,7 @@ void main() {
       d.app.api = api;
       await t.pumpWidget(KotobaApp(deps: d));
       await t.pumpAndSettle();
-      await t.tap(
-        find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Library'),
-        ),
-      );
-      await t.pumpAndSettle();
+      await showComputer(t);
       return (d, api);
     }
 
@@ -415,6 +410,7 @@ void main() {
       );
       await t.pumpWidget(KotobaApp(deps: d));
       await t.pumpAndSettle();
+      await showComputer(t);
       await selectAndPrepare(t, ['Alpha', 'Beta']);
       await t.tap(find.byKey(const Key('prepare-download')));
       await t.pumpAndSettle();
@@ -422,7 +418,10 @@ void main() {
       await t.pumpAndSettle();
       expect(api.queued, ['a', 'b']);
       expect(downloads.started, ['a', 'b']);
-      expect(find.text('Preparing and downloading 2 books'), findsOneWidget);
+      expect(
+        find.text('Preparing 2 books; they come to this phone when ready'),
+        findsOneWidget,
+      );
       // The switch remembers its last position.
       expect(prepareDownloadDefault, isTrue);
     });

@@ -4,7 +4,8 @@ Date: 2026-12-21
 
 ## Status
 
-Accepted
+Accepted. Amended by 0049: the phone reads PDFs too, and its books are
+in a Library of the phone's own.
 
 ## Summary
 

@@ -6,9 +6,11 @@ import 'package:kotoba_companion/app.dart';
 import 'package:kotoba_companion/logic/library_view.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/screens/book_menu.dart';
+import 'package:kotoba_companion/screens/home_shell.dart'
+    show homeTab, kDownloadsTab, kLibraryTab;
 import 'package:kotoba_companion/state/app_state.dart';
 
-import 'widget_test.dart' show FakeApi, makeDeps;
+import 'widget_test.dart' show FakeApi, makeDeps, showComputer;
 
 DocSummary book(
   String id, {
@@ -98,6 +100,7 @@ void main() {
     test('a plain ready book', () {
       expect(bookMenuActions(book('a')), [
         BookMenuAction.finish,
+        BookMenuAction.download,
         BookMenuAction.prepare,
         BookMenuAction.collections,
         BookMenuAction.edit,
@@ -139,6 +142,36 @@ void main() {
       expect(a, contains(BookMenuAction.unprepare));
       expect(a, contains(BookMenuAction.download));
       expect(a, isNot(contains(BookMenuAction.prepare)));
+    });
+
+    test('prepared, its text on the phone: Send to phone gets the audio '
+        '(#344)', () {
+      final a = bookMenuActions(
+        book('a'),
+        prepared: true,
+        onPhone: true,
+        audioOnPhone: false,
+      );
+      expect(a, contains(BookMenuAction.download));
+      expect(
+        bookMenuState(
+          book('a'),
+          prepared: true,
+          onPhone: true,
+          audioOnPhone: false,
+        ),
+        contains('Its text on this phone'),
+      );
+      // With its audio here or coming: nothing to send.
+      expect(
+        bookMenuActions(
+          book('a'),
+          prepared: true,
+          onPhone: true,
+          audioOnPhone: true,
+        ),
+        isNot(contains(BookMenuAction.download)),
+      );
     });
 
     test('a book still being read in: no finish, prepare or re-extract', () {
@@ -184,13 +217,7 @@ void main() {
       d.app.api = api;
       await t.pumpWidget(KotobaApp(deps: d));
       await t.pumpAndSettle();
-      await t.tap(
-        find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Library'),
-        ),
-      );
-      await t.pumpAndSettle();
+      await showComputer(t);
       return (d, api);
     }
 
@@ -264,15 +291,56 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Two').last);
       await t.pumpAndSettle();
-      // The action bar takes the navigation bar's place while selecting.
-      expect(find.byType(NavigationBar), findsNothing);
+      // The action bar takes the bottom of the page while selecting.
       expect(find.byKey(const Key('selection-actions')), findsOneWidget);
-      await t.tap(find.byKey(const Key('selection-finished')));
+      await t.tap(find.byKey(const Key('selection-more')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('selection-more-finish')));
       await t.pumpAndSettle();
       expect(api.calls, containsAll(['finished a true', 'finished b true']));
       expect(find.text('2 books marked as finished'), findsOneWidget);
       expect(find.byKey(const Key('selection-bar')), findsNothing);
-      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byKey(const Key('selection-actions')), findsNothing);
+    });
+
+    testWidgets('selection: Send puts every book in the Library (#344)', (
+      t,
+    ) async {
+      final (d, _) = await open(
+        t,
+        _Api([book('a', title: 'One'), book('b', title: 'Two')]),
+      );
+      await t.longPress(find.text('One').last);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Two').last);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('send-selected')));
+      await t.pumpAndSettle();
+      expect(d.downloads.library.ids, {'a', 'b'});
+      expect(find.text('2 books sent to this phone'), findsOneWidget);
+      // Marked as on the phone, and on its shelf.
+      expect(find.byKey(const Key('shelf-on-phone')), findsOneWidget);
+      // The Library has them now.
+      await t.tap(find.byKey(const Key('computer-close')));
+      await t.pumpAndSettle();
+      expect(find.text('One'), findsOneWidget);
+      expect(find.text('Two'), findsOneWidget);
+    });
+
+    testWidgets('after sending, the message leads to Downloads (#344)', (
+      t,
+    ) async {
+      await open(t, _Api([book('a', title: 'One')]));
+      await t.longPress(find.text('One').last);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('send-selected')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Downloads').last);
+      await t.pumpAndSettle();
+      // The computer's page went back up; the shell shows Downloads.
+      expect(find.byKey(const Key('computer-close')), findsNothing);
+      expect(homeTab.value, kDownloadsTab);
+      homeTab.value = kLibraryTab;
     });
 
     testWidgets('selection More: Delete asks, then every book leaves', (
@@ -307,7 +375,7 @@ void main() {
       );
       expect(find.text('One'), findsNothing);
       expect(find.text('Three'), findsWidgets);
-      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byKey(const Key('selection-actions')), findsNothing);
     });
 
     testWidgets(

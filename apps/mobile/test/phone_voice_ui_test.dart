@@ -116,6 +116,7 @@ void main() {
     await d.app.desktopStore.saveCachedLibrary(
       encodeLibraryCache([_doc], const []),
     );
+    await t.runAsync(() => d.downloads.library.add(_doc));
     await openLibrary(t, d);
     expect(find.text('Alpha'), findsWidgets);
     await t.tap(find.text('Alpha').last);
@@ -133,6 +134,7 @@ void main() {
     await d.app.desktopStore.saveCachedLibrary(
       encodeLibraryCache([_doc], const []),
     );
+    await t.runAsync(() => d.downloads.library.add(_doc));
     await openLibrary(t, d);
     await t.tap(find.text('Alpha').last);
     await t.pumpAndSettle();
@@ -146,15 +148,19 @@ void main() {
     expect(speaker.settingsOpened, 1);
   });
 
-  testWidgets('off: such a book is not shown offline', (t) async {
+  testWidgets('off: such a book is in the Library, and says the phone voice '
+      'is off', (t) async {
     final (d, voices) = await _deps(FakeSpeaker());
     await voices.setMode(PhoneVoiceMode.off);
     await d.app.desktopStore.saveCachedLibrary(
       encodeLibraryCache([_doc], const []),
     );
+    await t.runAsync(() => d.downloads.library.add(_doc));
     await openLibrary(t, d);
-    expect(find.text('Alpha'), findsNothing);
-    expect(find.byKey(const Key('library-unreachable')), findsOneWidget);
+    await t.tap(find.text('Alpha').last);
+    await t.pumpAndSettle();
+    expect(find.byType(PlayerScreen), findsNothing);
+    expect(find.textContaining('The phone voice is off'), findsOneWidget);
   });
 
   testWidgets('settings: when, and which voice, with samples', (t) async {

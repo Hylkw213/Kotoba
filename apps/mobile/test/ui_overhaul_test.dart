@@ -3,6 +3,10 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kotoba_companion/screens/downloads_screen.dart';
+import 'package:kotoba_companion/screens/home_shell.dart'
+    show homeTab, kDownloadsTab;
+import 'package:kotoba_companion/logic/download_text.dart';
 import 'package:kotoba_companion/app.dart';
 import 'package:kotoba_companion/app_info.dart';
 import 'package:kotoba_companion/logic/library_view.dart';
@@ -11,11 +15,7 @@ import 'package:kotoba_companion/player/player_screen.dart';
 import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/protocol/friendly_error.dart';
 import 'package:kotoba_companion/protocol/models.dart';
-import 'package:kotoba_companion/screens/downloads_screen.dart';
-import 'package:kotoba_companion/screens/home_shell.dart'
-    show homeTab, kDownloadsTab;
 import 'package:kotoba_companion/screens/settings_screen.dart';
-import 'package:kotoba_companion/logic/download_text.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/state/chunk_downloader.dart';
 import 'package:kotoba_companion/storage/chunk_store.dart';
@@ -25,7 +25,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'history_test.dart' show doc;
 import 'player_test.dart' show FakeBackend;
-import 'widget_test.dart' show FakeApi, makeDeps;
+import 'widget_test.dart' show FakeApi, makeDeps, showComputer;
 
 class _Api extends FakeApi {
   _Api(this.docs, {this.exports = const []});
@@ -89,6 +89,7 @@ Future<(Deps, FakeBackend)> deps(
   List<DocSummary> docs = const [],
   List<ExportItem> exports = const [],
   bool withPlayer = false,
+  List<String> onPhone = const [],
 }) async {
   t.view.physicalSize = const Size(1080, 2400);
   t.view.devicePixelRatio = 2.8125;
@@ -97,6 +98,13 @@ Future<(Deps, FakeBackend)> deps(
   if (status == ConnStatus.connected) {
     base.app.api = _Api(docs, exports: exports);
   }
+  // The books on this phone: the Library (#344).
+  await t.runAsync(
+    () => base.downloads.library.addAll([
+      for (final d in docs)
+        if (onPhone.contains(d.id)) d,
+    ]),
+  );
   final backend = FakeBackend();
   PlayerHost? host;
   if (withPlayer) {
@@ -177,17 +185,23 @@ void main() {
       doc('c', title: 'Mango'),
     ];
 
-    Future<void> open(WidgetTester t, Deps d) async {
+    Future<void> open(WidgetTester t, Deps d, {String tab = 'Library'}) async {
       await t.pumpWidget(KotobaApp(deps: d));
       await t.pumpAndSettle();
-      await t.tap(
-        find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Library'),
-        ),
-      );
-      await t.pumpAndSettle();
+      if (tab == 'Computer') {
+        await showComputer(t);
+      } else {
+        await t.tap(
+          find.descendant(
+            of: find.byType(NavigationBar),
+            matching: find.text(tab),
+          ),
+        );
+        await t.pumpAndSettle();
+      }
     }
+
+    final all = ['a', 'b', 'c'];
 
     // Books sit in a grid: reading order is row first, then column.
     double y(WidgetTester t, String title) {
@@ -196,7 +210,7 @@ void main() {
     }
 
     testWidgets('search filters by title and clears', (t) async {
-      final (d, _) = await deps(t, docs: docs);
+      final (d, _) = await deps(t, docs: docs, onPhone: all);
       await open(t, d);
       expect(find.text('Mango'), findsOneWidget);
       await t.tap(find.byKey(const Key('search-button')));
@@ -215,7 +229,7 @@ void main() {
     });
 
     testWidgets('sort menu reorders the list', (t) async {
-      final (d, _) = await deps(t, docs: docs);
+      final (d, _) = await deps(t, docs: docs, onPhone: all);
       await open(t, d);
       await t.tap(find.byKey(const Key('sort-button')));
       await t.pumpAndSettle();
@@ -231,13 +245,16 @@ void main() {
       expect(y(t, 'Zebra Tales'), lessThan(y(t, 'Mango')));
     });
 
-    testWidgets('Send a book is an app bar action, not a floating button', (
-      t,
-    ) async {
+    testWidgets('Add a book is an app bar action, not a floating button; '
+        'the Computer tab sends one to the computer', (t) async {
       final many = [
         for (var i = 0; i < 30; i++) doc('x$i', title: 'Book number $i'),
       ];
-      final (d, _) = await deps(t, docs: many);
+      final (d, _) = await deps(
+        t,
+        docs: many,
+        onPhone: [for (final b in many) b.id],
+      );
       await open(t, d);
       expect(find.byType(FloatingActionButton), findsNothing);
       final send = find.byKey(const Key('send-book'));
@@ -246,7 +263,9 @@ void main() {
         find.descendant(of: find.byType(AppBar), matching: send),
         findsOneWidget,
       );
-      expect(find.byTooltip('Send a book'), findsOneWidget);
+      expect(find.byTooltip('Add a book'), findsOneWidget);
+      await showComputer(t);
+      expect(find.byTooltip('Send a book to your computer'), findsOneWidget);
     });
 
     testWidgets('Continue: a downloaded book opens in the player, paused', (
@@ -264,6 +283,7 @@ void main() {
           doc('b', title: 'Beta', progress: .5, active: '2026-11-10T00:00:00Z'),
         ],
         withPlayer: true,
+        onPhone: ['a', 'b'],
       );
       d.downloads.downloads.add(dl('b', 'm4b'));
       await open(t, d);
@@ -283,7 +303,7 @@ void main() {
       final books = [
         doc('a', title: 'Alpha', progress: .2, active: '2026-11-01T00:00:00Z'),
       ];
-      final (d, _) = await deps(t, docs: books);
+      final (d, _) = await deps(t, docs: books, onPhone: ['a']);
       await open(t, d);
       double bar() => t
           .widget<LinearProgressIndicator>(
@@ -313,9 +333,8 @@ void main() {
       expect(bar(), closeTo(.95, 1e-9));
     });
 
-    testWidgets('offline: books not on the phone are not shown at all', (
-      t,
-    ) async {
+    testWidgets('offline: the Library stays as it is; the computer\'s books '
+        'say it is out of reach (#344)', (t) async {
       final (d, _) = await deps(
         t,
         docs: [
@@ -325,24 +344,37 @@ void main() {
             progress: .1,
             active: '2026-11-01T00:00:00Z',
           ),
+          doc('b', title: 'Beta'),
         ],
         withPlayer: true,
+        onPhone: ['a'],
       );
       await open(t, d);
       expect(find.byKey(const Key('continue-a')), findsOneWidget); // online
+      expect(find.text('Beta'), findsNothing); // only on the computer
       d.app.status = ConnStatus.searching;
       d.app.notifyListeners();
       await t.pump();
-      // Nothing of it on this phone: no shelves to wander into, just why.
-      expect(find.byKey(const Key('continue-a')), findsNothing);
-      expect(find.byKey(const Key('shelf-all')), findsNothing);
-      expect(find.byKey(const Key('library-unreachable')), findsOneWidget);
-      expect(d.player!.current, isNull);
-      // Back online: the whole library again, nothing else changed.
+      expect(find.byKey(const Key('continue-a')), findsOneWidget);
+      expect(find.byKey(const Key('library-unreachable')), findsNothing);
+      // Its name stays, as out of reach.
+      expect(
+        find.bySemanticsLabel(RegExp('^Not connected to ')),
+        findsOneWidget,
+      );
+      // Back online: the computer's books again.
       d.app.status = ConnStatus.connected;
       d.app.notifyListeners();
       await t.pumpAndSettle();
-      expect(find.byKey(const Key('continue-a')), findsOneWidget);
+      await showComputer(t);
+      expect(find.text('Beta'), findsOneWidget);
+      // Out of reach while they show: they say so.
+      d.app.status = ConnStatus.searching;
+      d.app.notifyListeners();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('library-unreachable')), findsOneWidget);
+      expect(find.text('Beta'), findsNothing);
       await t.runAsync(() => d.player!.close());
       await t.pump(const Duration(seconds: 30));
     });
@@ -355,7 +387,7 @@ void main() {
         docs: [doc('p', title: 'Pending', status: 'extracting')],
         withPlayer: true,
       );
-      await open(t, d);
+      await open(t, d, tab: 'Computer');
       await t.tap(find.text('Pending').last);
       await t.pump();
       expect(
@@ -365,7 +397,7 @@ void main() {
       expect(find.byType(PlayerScreen), findsNothing);
     });
 
-    testWidgets('holding a Continue book starts selecting', (t) async {
+    testWidgets('holding a Continue book shows its menu', (t) async {
       final (d, _) = await deps(
         t,
         docs: [
@@ -376,19 +408,21 @@ void main() {
             active: '2026-11-01T00:00:00Z',
           ),
         ],
+        onPhone: ['a'],
       );
       await open(t, d);
       await t.longPress(find.byKey(const Key('continue-a')));
       await t.pumpAndSettle();
-      expect(find.byKey(const Key('selection-bar')), findsOneWidget);
-      expect(find.text('1 selected'), findsOneWidget);
+      expect(find.byKey(const Key('phone-book-menu')), findsOneWidget);
+      expect(find.byKey(const Key('phone-book-remove')), findsOneWidget);
+      expect(find.byKey(const Key('selection-bar')), findsNothing);
     });
 
     testWidgets('select books: long-press, tap to toggle, select all', (
       t,
     ) async {
       final (d, _) = await deps(t, docs: docs);
-      await open(t, d);
+      await open(t, d, tab: 'Computer');
       await t.longPress(find.text('Mango').last);
       await t.pumpAndSettle();
       expect(find.byKey(const Key('selection-bar')), findsOneWidget);
@@ -419,7 +453,7 @@ void main() {
 
     testWidgets('the Select action enters selection mode', (t) async {
       final (d, _) = await deps(t, docs: docs);
-      await open(t, d);
+      await open(t, d, tab: 'Computer');
       await t.tap(find.byKey(const Key('select-button')));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('selection-bar')), findsOneWidget);
@@ -452,6 +486,7 @@ void main() {
           doc('b', title: 'Beta', progress: .5, active: '2026-11-10T00:00:00Z'),
         ],
         withPlayer: true,
+        onPhone: ['b'],
       );
       d.downloads.downloads.add(dl('b', 'm4b'));
       await open(t, d);
@@ -526,6 +561,23 @@ void main() {
       await t.tap(find.byKey(const Key('delete-mp3')));
       await t.pumpAndSettle();
       expect(find.text('Delete from this phone?'), findsOneWidget); // confirm
+    });
+
+    testWidgets('a book marked unfinished elsewhere is not Finished here '
+        '(#344)', (t) async {
+      final (d, _) = await deps(t, docs: [doc('a', finished: true)]);
+      d.downloads.downloads.add(dl('a', 'm4b'));
+      await t.pumpWidget(KotobaApp(deps: d));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Downloads').last);
+      await t.pumpAndSettle();
+      expect(find.textContaining('Finished'), findsOneWidget);
+      // Marked unfinished (in the Library, or on the computer).
+      final api = d.app.api! as _Api;
+      api.docs[0] = doc('a');
+      d.app.bumpLibrary();
+      await t.pumpAndSettle();
+      expect(find.textContaining('Finished'), findsNothing);
     });
 
     testWidgets('deleting an unfinished download the phone queued takes it '

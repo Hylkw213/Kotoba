@@ -489,6 +489,9 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
   }
 
   @override
+  Future<void> release() => inner.release();
+
+  @override
   Future<void> prioritize(List<String> chunkIds) async {
     if (!_phone) return inner.prioritize(chunkIds);
     // Asked for anyway when the phone voice only stands in, so the computer
