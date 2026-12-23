@@ -130,13 +130,7 @@
   align-items: center;
   gap: 8px;
   padding: 8px 14px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--bg-raised);
-  color: var(--text);
-  font-size: 13px;
   font-variant-numeric: tabular-nums;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
 }
 .setup-pill-spinner {
   width: 12px;

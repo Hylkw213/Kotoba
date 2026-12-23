@@ -141,7 +141,7 @@ describe("ContinueRow", () => {
     expect(onSelect).not.toHaveBeenCalled();
     mountWith(true, true);
     expect(card().classList.contains("selected")).toBe(true);
-    expect(card().querySelector(".library-item-check.is-checked")).not.toBeNull();
+    expect(card().querySelector(".library-item-check.ui-cover-check--checked")).not.toBeNull();
     // Outside select mode: no check, a Ctrl-click starts selecting.
     mountWith(false, false);
     expect(card().querySelector(".library-item-check:not(.library-item-check-start)")).toBeNull();

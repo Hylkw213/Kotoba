@@ -39,7 +39,7 @@ import { DevicesButton } from "./DevicesButton";
 import { activeDevice, isStale, phoneName, useConnectStore } from "../connect/connectStore";
 import { phoneBridge } from "../lib/desktop";
 import { useShellActions } from "../shellActions";
-import { Button, Checkbox, IconButton, Menu, MenuItem, Popover, Slider, TextButton, useDropdown } from "../ui";
+import { Button, Checkbox, IconButton, Menu, MenuItem, Popover, RowButton, Slider, TextButton, useDropdown } from "../ui";
 import "../player.css";
 import { CoverThumb } from "./CoverThumb";
 import { docCoverUrl, postPhoneCommand } from "../api/client";
@@ -546,9 +546,9 @@ export function PlayerBar({
           </div>
         </div>
         <div className="player-bar-actions player-bar-actions-disabled">
-          <select className="player-bar-speed" aria-label="Playback speed" disabled value={1}>
-            <option value={1}>{"1.0\u00d7"}</option>
-          </select>
+          <Button variant="quiet" className="player-bar-speed" aria-label="Playback speed" disabled>
+            {"1.0\u00d7"}
+          </Button>
           <IconButton variant="quiet" className="player-bar-icon" disabled label="More playback options">
             <MoreGlyph />
           </IconButton>
@@ -687,14 +687,13 @@ export function PlayerBar({
           </>
         );
         return onOpenReader ? (
-          <button
-            type="button"
+          <RowButton
             className="player-bar-now player-bar-now-button"
             aria-label="Open in reader"
             onClick={onOpenReader}
           >
             {nowContent}
-          </button>
+          </RowButton>
         ) : (
           <div className="player-bar-now">{nowContent}</div>
         );
@@ -849,9 +848,8 @@ export function PlayerBar({
       <div className="player-bar-actions">
         <div className="player-bar-group">
           <SpeedControl speed={doc.speed} onChange={(v) => void player.setSpeed(v)} />
-          <button
+          <Button variant="quiet"
             ref={voiceButtonRef}
-            type="button"
             className="player-bar-voice"
             aria-label={`Voice: ${voiceLabel}`}
             title={`Voice: ${voiceLabel}`}
@@ -861,7 +859,7 @@ export function PlayerBar({
           >
             <VoiceGlyph />
             <span className="player-bar-voice-name">{currentVoice?.name ?? "Voice"}</span>
-          </button>
+          </Button>
           <SleepTimerControl />
         </div>
 

@@ -13,7 +13,7 @@ import { CloneForm } from "./CloneForm";
 import { DesignForm } from "./DesignForm";
 import { MixedVoices } from "./MixedVoices";
 import { PaceForm } from "./PaceForm";
-import { Button, Chip, IconButton, Modal, ModalHeader, TextInput } from "../ui";
+import { Button, Chip, IconButton, Modal, ModalHeader, RowButton, TextInput } from "../ui";
 import { IconCheck, IconPlay, IconStar, IconStop, IconTrash } from "../ui/icons";
 import { formatSize } from "../lib/prepareEstimate";
 import { useFavouriteVoices } from "../lib/useFavouriteVoices";
@@ -764,8 +764,8 @@ export function VoiceRow({
       ) : (
         <span className="voice-row-preview" aria-hidden="true" />
       )}
-      <button
-        type="button"
+      <RowButton
+        highlight={!highlighted}
         className="voice-row-select"
         role={blending ? "checkbox" : undefined}
         aria-checked={blending ? ticked : undefined}
@@ -785,7 +785,7 @@ export function VoiceRow({
             {description}
           </span>
         )}
-      </button>
+      </RowButton>
       {modelAction && (
         <Button className="voice-manager-action voice-row-download" onClick={onModelAction}>
           {modelAction}

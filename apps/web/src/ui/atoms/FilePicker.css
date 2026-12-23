@@ -1,0 +1,13 @@
+/* <FilePicker>: a Button that opens the file dialog. */
+@layer ui {
+  .ui-file-picker { position: relative; }
+  .ui-file-picker-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .ui-file-picker:has(.ui-file-picker-input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .ui-file-picker:has(.ui-file-picker-input:disabled) { opacity: 0.5; cursor: default; }
+}

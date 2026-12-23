@@ -6,6 +6,7 @@ import { CoverThumb } from "./CoverThumb";
 import { NowPlayingBadge, type HeaderSelection } from "./Library";
 import { IconChevronLeft, IconChevronRight } from "../ui/icons";
 import { useLongPress } from "../lib/longPress";
+import { CoverCheck, IconButton, RowButton } from "../ui";
 
 /** Max cards in the "Continue listening" row. */
 export const CONTINUE_LIMIT = 12;
@@ -136,24 +137,22 @@ export function ContinueRow({
       <h2 className="section-heading continue-row-heading">Continue</h2>
       <div className="continue-row-viewport">
         {arrows.left && (
-          <button
-            type="button"
+          <IconButton variant="quiet"
             className="continue-row-arrow continue-row-arrow-left"
-            aria-label="Scroll back"
+            label="Scroll back"
             onClick={() => page(-1)}
           >
             <IconChevronLeft />
-          </button>
+          </IconButton>
         )}
         {arrows.right && (
-          <button
-            type="button"
+          <IconButton variant="quiet"
             className="continue-row-arrow continue-row-arrow-right"
-            aria-label="Scroll forward"
+            label="Scroll forward"
             onClick={() => page(1)}
           >
             <IconChevronRight />
-          </button>
+          </IconButton>
         )}
       <div
         className="continue-row-scroll"
@@ -163,9 +162,8 @@ export function ContinueRow({
         {items.map((doc) => {
           const selected = selecting && !!selection?.isSelected(doc.id);
           return (
-          <button
+          <RowButton
             key={doc.id}
-            type="button"
             className={`library-item continue-row-item${doc.id === currentDocId ? " active" : ""}${selecting ? " selecting" : ""}${selected ? " selected" : ""}`}
             data-doc-id={doc.id}
             aria-pressed={selecting ? selected : undefined}
@@ -191,19 +189,19 @@ export function ContinueRow({
             <div className="library-item-cover-wrap">
               <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} title={doc.title} />
               <NowPlayingBadge docId={doc.id} />
-              {/* Not an <input>: the whole card is the button. */}
+              {/* Not a checkbox: the whole card is the button. */}
               {!selecting && selection && (
-                // Not a <button>: the card is one. Its click starts selecting.
-                <span
+                // Not a button of its own: the card is one. Its click starts selecting.
+                <CoverCheck
+                  as="mark"
                   className="library-item-check library-item-check-start"
-                  aria-hidden="true"
                   onClick={(e) => {
                     e.stopPropagation();
                     selection.start(doc);
                   }}
                 />
               )}
-              {selecting && <span className={`library-item-check${selected ? " is-checked" : ""}`} aria-hidden="true" />}
+              {selecting && <CoverCheck as="mark" checked={selected} className="library-item-check" />}
             </div>
             <ReadingBar fraction={doc.reading_progress ?? null} />
             <div className="library-item-info">
@@ -216,7 +214,7 @@ export function ContinueRow({
                     : ""}
               </div>
             </div>
-          </button>
+          </RowButton>
           );
         })}
       </div>

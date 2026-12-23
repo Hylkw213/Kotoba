@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useReaderStore } from "../store/reader";
 import { addAndOpen, EXTENSIONS, MIME_TYPES, runSummary, useUploadsStore } from "../store/uploads";
 import { isDragFromPage } from "../lib/useWindowDrop";
+import { FilePicker } from "../ui";
 
 export { uploadErrorMessage } from "../store/uploads";
 
@@ -53,15 +54,18 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
       ) : (
         <>
           Drop books or documents here or{" "}
-          <label htmlFor="upload-input">choose files</label>
-          <input
-            id="upload-input"
-            ref={inputRef}
-            type="file"
-            multiple
-            accept={[...MIME_TYPES, ...EXTENSIONS].join(",")}
-            onChange={(e) => void handleFiles(e.target.files)}
-          />
+          <span className="upload-choose">
+            <FilePicker
+              variant="link"
+              id="upload-input"
+              ref={inputRef}
+              multiple
+              accept={[...MIME_TYPES, ...EXTENSIONS].join(",")}
+              onChange={(e) => void handleFiles(e.target.files)}
+            >
+              choose files
+            </FilePicker>
+          </span>
         </>
       )}
       {listenOnly && !running && (

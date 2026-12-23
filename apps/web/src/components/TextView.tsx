@@ -12,6 +12,7 @@ import { coveredSentenceIds, sentenceOrder } from "../lib/bookmarks";
 import { BookmarkGlyph } from "../ui/icons";
 import { useSentenceContextMenu } from "./SentenceContextMenu";
 import { useManualScroll } from "./useManualScroll";
+import { IconButton } from "../ui";
 
 const readerWrap = () => document.querySelector<HTMLElement>(".reader-column-wrap");
 
@@ -798,10 +799,9 @@ function BlockSentences({
           emphasized(block, start, end)
         )}
         {markerFor && (
-          <button
-            type="button"
+          <IconButton size="sm"
             className="bookmark-marker"
-            aria-label="Bookmark: edit note"
+            label="Bookmark: edit note"
             title="Bookmark: edit note"
             onClick={(e) => {
               e.stopPropagation();
@@ -809,7 +809,7 @@ function BlockSentences({
             }}
           >
             <BookmarkGlyph filled width={14} height={14} />
-          </button>
+          </IconButton>
         )}
       </span>,
     );

@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { Button } from "../ui";
 
 export interface ToastMessage {
   text: string;
@@ -30,8 +31,7 @@ export function Toast({
         <div className="toast">
           <span className="toast-text">{toast.text}</span>
           {toast.action && (
-            <button
-              type="button"
+            <Button variant="inverse" size="sm"
               className="toast-action"
               onClick={() => {
                 toast.action!.onClick();
@@ -39,7 +39,7 @@ export function Toast({
               }}
             >
               {toast.action.label}
-            </button>
+            </Button>
           )}
         </div>
       )}

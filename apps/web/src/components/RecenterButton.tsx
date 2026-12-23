@@ -4,6 +4,7 @@ import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
 import { usePlayer } from "../player/PlayerContext";
 import { IconArrowDown16, IconArrowUp16, IconNowPlaying } from "../ui/icons";
+import { Button } from "../ui";
 
 /** Matches the exit transition in `.recenter-btn` (styles.css). */
 const EXIT_MS = 160;
@@ -94,8 +95,7 @@ export function RecenterButton({ text, chapterId }: { text: DocumentText; chapte
 
   if (!mounted) return null;
   return (
-    <button
-      type="button"
+    <Button variant="play" pill floating
       className={`recenter-btn${visible ? " is-visible" : ""}`}
       data-where={where}
       aria-label="Back to current position"
@@ -112,6 +112,6 @@ export function RecenterButton({ text, chapterId }: { text: DocumentText; chapte
         <IconNowPlaying className="recenter-icon" />
       )}
       <span>Back to current</span>
-    </button>
+    </Button>
   );
 }

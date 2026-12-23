@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { TransferResult } from "../connect/transfer";
 import { DevicesGlyph, Stroke } from "../ui/icons";
-import { Menu, MenuItem, MenuLabel, MenuSeparator, useDropdown } from "../ui";
+import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, useDropdown } from "../ui";
 import "./nowPlaying.css";
 
 export type DeviceId = "desktop" | "phone";
@@ -98,11 +98,10 @@ export function DevicesButton({
 
   return (
     <div className={`devices-root ${className}`} ref={menu.wrapRef}>
-      <button
+      <IconButton variant="quiet" active={open || current === "phone"}
         ref={menu.triggerRef}
-        type="button"
         className={`${buttonClass}${open || current === "phone" ? " active" : ""}`}
-        aria-label="Connect to a device"
+        label="Connect to a device"
         aria-haspopup="menu"
         aria-expanded={open}
         title="Connect to a device"
@@ -112,7 +111,7 @@ export function DevicesButton({
         }}
       >
         <DevicesGlyph />
-      </button>
+      </IconButton>
       {open && (
         <Menu className="devices-popover" label="Devices" onClose={menu.close}>
           <MenuLabel>Connect to a device</MenuLabel>

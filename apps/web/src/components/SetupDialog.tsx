@@ -48,15 +48,14 @@ export function SetupDialog() {
 
   if (minimized && status.phase === "progress") {
     return (
-      <button
-        type="button"
+      <Button pill floating
         className="setup-pill"
         onClick={() => setMinimized(false)}
         aria-label={`Setting up Kotoba${pct == null ? "" : `, ${pct}%`}. Show details`}
       >
         <span className="setup-pill-spinner" aria-hidden="true" />
         Setting up Kotoba{pct == null ? "…" : ` · ${pct}%`}
-      </button>
+      </Button>
     );
   }
 

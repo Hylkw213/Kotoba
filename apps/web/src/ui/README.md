@@ -8,7 +8,7 @@ The app is built from parts, smallest first (atomic design):
 
 | Level | Where | What | Examples |
 | --- | --- | --- | --- |
-| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `TextButton`, `NavItem`, `Chip`, `MenuItem`, `TextInput`, `Select`, `TextArea`, `Switch`, `Checkbox`, `Radio`, `Slider` |
+| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `TextButton`, `RowButton`, `NavItem`, `CoverCheck`, `FilePicker`, `Chip`, `MenuItem`, `ProgressRing`, `TextInput`, `Select`, `TextArea`, `Switch`, `Checkbox`, `Radio`, `Slider` |
 | molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl`, `NumberField`, `SearchField` |
 | hooks | `ui/hooks/` | shared behaviour without a look | `useDropdown`, `useOutsidePress` |
 | organisms | `components/` | a feature: a dialog, a panel, a list | `ExportDialog`, `QueueTab`, `PlayerBar` |
@@ -45,6 +45,13 @@ copies the markup or CSS of a shared part.
   `variant="play"` is the filled round play/pause button (`size="lg"` 36px
   in the player bar).
   **`<IconLink>`** is the same on an `<a>`. **`<CloseButton>`** is the ✕.
+- **`<RowButton highlight active>`**: a whole row or card that is one
+  button (a search hit, a voice in a list, a queued book). No box of its
+  own; `highlight` gives the list hover, `active` the selected background.
+- **`<CoverCheck as="checkbox"|"button"|"mark">`**: the round tick on a
+  book cover while selecting books.
+- **`<FilePicker variant size>`**: a Button (or `variant="link"` text) that
+  opens the file dialog; input props go to the hidden file input.
 - **`<TextButton truncate muted>`**: clickable text that reads as text (a
   book title that opens the book). Underlined on hover; its size and weight
   come from where it sits.

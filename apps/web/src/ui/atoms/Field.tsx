@@ -21,12 +21,20 @@ export const TextInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<H
 );
 
 /** A dropdown of choices (the native one, with the app's chevron). Filled
- * instead of outlined on a settings card. */
-export const Select = forwardRef<HTMLSelectElement, Omit<SelectHTMLAttributes<HTMLSelectElement>, "size"> & FieldSize>(
-  function Select({ size = "md", className, ...rest }, ref) {
-    return <select ref={ref} className={fieldClass(size, cx("ui-select", className))} {...rest} />;
-  },
-);
+ * instead of outlined on a settings card. `quiet`: just its bold muted
+ * value, no box or chevron, in a bar of controls (the phone's speed). */
+export const Select = forwardRef<
+  HTMLSelectElement,
+  Omit<SelectHTMLAttributes<HTMLSelectElement>, "size"> & FieldSize & { variant?: "default" | "quiet" }
+>(function Select({ size = "md", variant = "default", className, ...rest }, ref) {
+  return (
+    <select
+      ref={ref}
+      className={variant === "quiet" ? cx("ui-select-quiet", className) : fieldClass(size, cx("ui-select", className))}
+      {...rest}
+    />
+  );
+});
 
 /** Several lines of text (a description, a bookmark note). */
 export const TextArea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function TextArea(

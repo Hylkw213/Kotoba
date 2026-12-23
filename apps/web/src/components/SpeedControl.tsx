@@ -6,7 +6,7 @@ import {
   clampSpeed,
   formatSpeedValue,
 } from "../player/constants";
-import { IconButton, Popover, SegmentedControl, Slider, useDropdown } from "../ui";
+import { Button, IconButton, Popover, SegmentedControl, Slider, useDropdown } from "../ui";
 import { MinusGlyph, PlusGlyph } from "../ui/icons";
 
 /** The player bar's speed control: a "1.25×" button opening a popover with a
@@ -21,9 +21,8 @@ export function SpeedControl({ speed, onChange }: { speed: number; onChange: (sp
 
   return (
     <div className="player-bar-speed-wrap" ref={menu.wrapRef}>
-      <button
+      <Button variant="quiet"
         ref={menu.triggerRef}
-        type="button"
         className="player-bar-speed"
         aria-label="Playback speed"
         title="Playback speed"
@@ -32,7 +31,7 @@ export function SpeedControl({ speed, onChange }: { speed: number; onChange: (sp
         onClick={menu.toggle}
       >
         {formatSpeedValue(speed)}×
-      </button>
+      </Button>
       {open && (
         <Popover className="player-bar-popover player-bar-speed-popover" label="Playback speed" onClose={menu.close}>
           <div className="player-bar-speed-value" aria-live="polite">

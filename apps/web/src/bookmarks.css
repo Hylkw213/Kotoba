@@ -16,21 +16,11 @@
 .bookmark-marker {
   position: absolute;
   left: -1.7em;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 22px;
   height: 22px;
   margin-top: 0.15em;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--text-muted);
-  cursor: pointer;
   user-select: none;
 }
-.bookmark-marker:hover,
 .bookmark-marker:focus-visible {
   color: var(--text);
   background: var(--bg-selected);
@@ -95,14 +85,7 @@
   gap: 3px;
   width: 100%;
   padding: 8px 10px 4px;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
 }
-.bookmark-row-main:disabled { cursor: default; }
 .bookmark-row.lost .bookmark-row-quote { color: var(--text-muted); }
 .bookmark-row-quote {
   display: -webkit-box;

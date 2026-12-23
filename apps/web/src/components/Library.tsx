@@ -1,4 +1,4 @@
-import { IconButton, Menu, MenuItem, MenuSeparator, ProgressRing, useOutsidePress } from "../ui";
+import { CoverCheck, IconButton, Menu, MenuItem, MenuSeparator, ProgressRing, TextButton, useOutsidePress } from "../ui";
 import { prefetchCovers } from "../lib/coverCache";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "../store/reader";
@@ -489,14 +489,13 @@ export function Library({
     if (ready.length === 0) return null;
     const all = ready.every((d) => selectedIds.has(d.id));
     return (
-      <button
-        type="button"
+      <TextButton muted
         className="library-select-group"
         aria-label={`${all ? "Clear selection in" : "Select all in"} ${label}`}
         onClick={() => toggleGroup(docs)}
       >
         {all ? "Clear" : "Select all"}
-      </button>
+      </TextButton>
     );
   }
 
@@ -718,8 +717,8 @@ export function Library({
             <NowPlayingBadge docId={doc.id} />
             {!selecting && doc.status === "ready" && (
               // Shown on hover/focus: one click starts selecting with this book.
-              <button
-                type="button"
+              <CoverCheck
+                as="button"
                 className="library-item-check library-item-check-start"
                 aria-label={`Select ${doc.title}`}
                 onClick={(e) => {
@@ -729,8 +728,8 @@ export function Library({
               />
             )}
             {selecting && (
-              <input
-                type="checkbox"
+              <CoverCheck
+                as="checkbox"
                 className="library-item-check"
                 aria-label={`Select ${doc.title}`}
                 checked={selectedIds.has(doc.id) && doc.status === "ready"}

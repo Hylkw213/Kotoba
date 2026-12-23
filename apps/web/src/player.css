@@ -287,49 +287,12 @@
   min-width: 0;
 }
 
-.player-bar-speed {
-  appearance: none;
-  -webkit-appearance: none;
-  background: transparent;
-  border: 0;
-  border-radius: 6px;
-  height: 32px;
-  padding: 0 6px;
-  line-height: 32px;
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--pb-muted);
-  cursor: pointer;
-  text-align: center;
-}
-
-.player-bar-speed:hover {
-  color: var(--pb-text);
-}
-
 /* Same quiet text button as the speed; the icon takes over when the bar
  * gets narrow, and the "…" menu's Voice entry after that. */
 .player-bar-voice {
-  appearance: none;
-  -webkit-appearance: none;
   flex: 0 1 auto;
   min-width: 0;
   max-width: 120px;
-  height: 32px;
-  padding: 0 6px;
-  background: transparent;
-  border: 0;
-  border-radius: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 32px;
-  color: var(--pb-muted);
-  cursor: pointer;
-}
-.player-bar-voice:hover,
-.player-bar-voice[aria-expanded="true"] {
-  color: var(--pb-text);
 }
 .player-bar-voice > svg {
   display: none;
@@ -474,8 +437,7 @@
   opacity: 1;
 }
 
-.player-bar-placeholder .player-bar-icon:disabled,
-.player-bar-placeholder .player-bar-speed:disabled {
+.player-bar-placeholder .player-bar-icon:disabled {
   cursor: default;
 }
 

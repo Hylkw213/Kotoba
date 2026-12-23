@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ListenButton, type Listen } from "./ListenButton";
-import { Button, Select, TextInput } from "../ui";
+import { Button, FilePicker, Select, TextInput } from "../ui";
 
 /** The voice panel's footer while cloning a voice: a recording, the language
  * to read in and a name. */
@@ -42,13 +42,15 @@ export function CloneForm({
         Choose a recording of one person speaking clearly, without music. 10 to 20 seconds is best. Only use a voice
         you have permission to copy.
       </p>
-      <input
-        type="file"
+      <FilePicker
+        size="sm"
         className="design-form-file"
         aria-label="Recording"
         accept="audio/*,video/*"
         onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-      />
+      >
+        {file ? file.name : "Choose a recording…"}
+      </FilePicker>
       <Select
         className="blend-form-name"
         aria-label="Language the voice reads"

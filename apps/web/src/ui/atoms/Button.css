@@ -57,6 +57,42 @@
   }
   .ui-button--link:hover:not(:disabled) { background: none; color: var(--text-muted); }
 
+  .ui-button--quiet {
+    padding: 0 6px;
+    border-color: transparent;
+    border-radius: 6px;
+    color: inherit;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+  .ui-button--quiet:hover:not(:disabled),
+  .ui-button--quiet[aria-expanded="true"] { background: none; }
+  .ui-button--quiet:disabled { opacity: 1; }
+
+  .ui-button--inverse {
+    border-color: transparent;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--bg) 18%, transparent);
+    color: inherit;
+    font-weight: 600;
+  }
+  .ui-button--inverse:hover:not(:disabled) { background: color-mix(in srgb, var(--bg) 30%, transparent); }
+
+  .ui-button--play {
+    border-color: transparent;
+    background: var(--play-bg);
+    color: var(--play-fg);
+    font-weight: 600;
+  }
+  .ui-button--play:hover:not(:disabled) { background: color-mix(in srgb, var(--play-bg) 88%, var(--play-fg)); }
+
+  .ui-button--floating { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18), 0 1px 3px rgba(0, 0, 0, 0.12); }
+  /* Over the page an outline alone would let it show through. */
+  .ui-button--floating.ui-button--secondary { background: var(--bg-raised); }
+  @media (prefers-color-scheme: dark) {
+    .ui-button--floating { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.35); }
+  }
+
   /* On a settings card the secondary buttons are filled, not outlined. */
   .settings-dialog .ui-button:is(.ui-button--secondary, .ui-button--danger) {
     min-height: 30px;

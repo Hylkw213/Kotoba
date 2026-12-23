@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { IconButton, Popover, TextInput, useOutsidePress } from "../ui";
+import { IconButton, Popover, RowButton, TextInput, useOutsidePress } from "../ui";
 import { IconClose, IconSearch } from "../ui/icons";
 import { usePlayer } from "../player/PlayerContext";
 import { useReaderStore } from "../store/reader";
@@ -217,7 +217,7 @@ export function BookSearch() {
               hits.map((hit, i) => {
                 const quote = buildQuote(hit.sentenceText, hit.matchStart, hit.matchEnd);
                 return (
-                  <button
+                  <RowButton highlight active={i === active}
                     key={hit.sentenceId}
                     ref={(el) => {
                       rowRefs.current[i] = el;
@@ -241,7 +241,7 @@ export function BookSearch() {
                       {quote.after}
                       {quote.truncatedAfter && "…"}
                     </span>
-                  </button>
+                  </RowButton>
                 );
               })}
             {!busy && query.trim().length === 0 && (

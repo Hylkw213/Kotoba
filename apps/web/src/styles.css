@@ -631,29 +631,13 @@ body.is-resizing * {
   gap: 7px;
   height: 34px;
   padding: 0 15px 0 12px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--play-bg);
-  color: var(--play-fg);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: -0.005em;
   white-space: nowrap;
-  cursor: pointer;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18), 0 1px 3px rgba(0, 0, 0, 0.12);
   opacity: 0;
   transform: translate(-50%, 10px) scale(0.96);
   transition:
     opacity var(--recenter-exit),
     transform var(--recenter-exit),
     background-color 120ms ease-out;
-}
-
-@media (prefers-color-scheme: dark) {
-  .recenter-btn {
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.35);
-  }
 }
 
 .recenter-btn.is-visible {
@@ -665,18 +649,9 @@ body.is-resizing * {
     background-color 120ms ease-out;
 }
 
-.recenter-btn:hover {
-  background: color-mix(in srgb, var(--play-bg) 88%, var(--play-fg));
-}
-
 .recenter-btn.is-visible:active {
   transform: translate(-50%, 0) scale(0.97);
   transition-duration: 80ms;
-}
-
-.recenter-btn:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
 }
 
 .recenter-icon {
@@ -1222,25 +1197,8 @@ body.is-resizing * {
   color: var(--text);
 }
 
-.upload-drop input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.upload-drop label {
+.upload-choose {
   color: var(--text);
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-  cursor: pointer;
-}
-
-.upload-drop:has(input:focus-visible) label {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: 2px;
 }
 
 .upload-listen-only {
@@ -1631,11 +1589,6 @@ body.is-resizing * {
 .continue-row-item {
   flex: 0 0 var(--continue-cover-w);
   width: var(--continue-cover-w);
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  text-align: left;
   scroll-snap-align: start;
 }
 
@@ -1663,9 +1616,7 @@ body.is-resizing * {
   justify-content: center;
   width: var(--continue-strip-w);
   height: calc(var(--continue-cover-w) * 1.5);
-  padding: 0;
-  border: 0;
-  color: var(--text);
+  border-radius: 0; /* a strip down the row's edge, not a round button */
   opacity: 0;
   transition: opacity 150ms ease-out;
 }
@@ -1689,11 +1640,6 @@ body.is-resizing * {
 .continue-row:hover .continue-row-arrow,
 .continue-row:focus-within .continue-row-arrow {
   opacity: 1;
-}
-
-.continue-row-arrow:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
 }
 
 @media (hover: none) {
@@ -2605,24 +2551,8 @@ body.is-resizing * {
   flex-direction: column;
   gap: 3px;
   padding: 7px 8px;
-  border: none;
-  border-radius: 8px;
-  background: none;
-  color: var(--text);
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
 }
 
-.book-search-hit:hover,
-.book-search-hit.active {
-  background: var(--bg-selected);
-}
-
-.book-search-hit:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
 
 .book-search-hit-meta {
   display: flex;
@@ -2941,16 +2871,8 @@ body.is-resizing * {
 .library-select-group {
   flex: none;
   padding: 2px 4px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-muted);
   font-size: 13px;
   font-weight: 600;
-}
-
-.library-select-group:hover {
-  color: var(--text);
 }
 
 .library-item.selected .library-item-cover-wrap {
@@ -2969,27 +2891,15 @@ body.is-resizing * {
 }
 
 .library-item-check {
-  appearance: none;
-  -webkit-appearance: none;
   position: absolute;
   top: 6px;
   left: 6px;
   z-index: 5;
-  width: 22px;
-  height: 22px;
-  margin: 0;
-  border: 2px solid #fff;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.35);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
-  cursor: pointer;
-  transition: background-color 120ms ease-out;
 }
 
 /* Outside select mode the circle waits on hover/focus; clicking it starts
    selecting with that book (#337). Touch has press and hold instead. */
 .library-item-check-start {
-  padding: 0;
   opacity: 0;
   transition: opacity 120ms ease-out, background-color 120ms ease-out;
 }
@@ -2997,10 +2907,6 @@ body.is-resizing * {
 .library-item:hover .library-item-check-start,
 .library-item:focus-within .library-item-check-start {
   opacity: 1;
-}
-
-.library-item-check-start:hover {
-  background-color: rgba(0, 0, 0, 0.55);
 }
 
 @media (hover: none) {
@@ -3013,30 +2919,6 @@ body.is-resizing * {
 .library-item {
   -webkit-touch-callout: none;
   user-select: none;
-}
-
-.library-item-check:checked,
-.library-item-check.is-checked {
-  border-color: var(--play-bg);
-  background-color: var(--play-bg);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.7 2.7L12 5.5' fill='none' stroke='%23808080' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: 100% 100%;
-}
-
-@media (prefers-color-scheme: light) {
-  .library-item-check:checked,
-.library-item-check.is-checked {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.7 2.7L12 5.5' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  .library-item-check:checked,
-.library-item-check.is-checked {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.7 2.7L12 5.5' fill='none' stroke='%23111111' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  }
 }
 
 .library-item-check:disabled {
@@ -3137,21 +3019,6 @@ body.is-resizing * {
   animation: toast-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.toast-action {
-  height: 28px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg) 18%, transparent);
-  color: inherit;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.toast-action:hover {
-  background: color-mix(in srgb, var(--bg) 30%, transparent);
-}
-
 @keyframes toast-in {
   from {
     opacity: 0;
@@ -3168,17 +3035,9 @@ body.is-resizing * {
 .collections-pick {
   width: 100%;
   padding: 8px 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text);
   font-size: 14px;
-  text-align: left;
 }
 
-.collections-pick:hover:not(:disabled) {
-  background: var(--bg-selected);
-}
 /* end Library selection */
 
 /* ---- Queue: "Couldn't finish" section and its details dialog ---- */

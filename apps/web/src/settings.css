@@ -219,10 +219,8 @@ button:focus-visible {
   flex: 1; min-width: 0; min-height: 36px;
   position: relative;
   display: flex; align-items: baseline; align-content: center; gap: 0 8px; flex-wrap: wrap;
-  padding: 6px 36px 6px 4px; border: none; border-radius: 8px; background: none;
-  text-align: left; color: var(--text);
+  padding: 6px 36px 6px 4px; border: none; border-radius: 8px; background: none; color: var(--text);
 }
-.voice-row:not(.selected) .voice-row-select:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
 .voice-row-name { font-size: 14px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .voice-picker-error { flex: none; margin: 0 16px 10px; overflow-wrap: anywhere; }
 .voice-picker-confirm p { overflow-wrap: anywhere; }
@@ -331,7 +329,7 @@ body:has(.voice-panel) :is(.main, .library-view) { margin-right: var(--voice-pan
 .design-form-description { width: 100%; }
 .design-form-row { display: flex; gap: 8px; }
 .design-form-row select { flex: 1; min-width: 0; }
-.design-form-file { max-width: 100%; font-size: 13px; color: var(--text-muted); }
+.design-form-file { max-width: 100%; }
 .design-form-takes { display: flex; flex-direction: column; gap: 2px; max-height: 9.5rem; overflow-y: auto; }
 .design-form-take { display: flex; align-items: center; gap: 8px; }
 .design-form-take label { display: flex; flex: 1; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; }
