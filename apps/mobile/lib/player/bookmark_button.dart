@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../widgets/bookmark_note_sheet.dart';
-import 'player_action.dart';
 import 'player_controller.dart';
 import '../ui/ui.dart';
 
@@ -17,7 +16,7 @@ class BookmarkButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final repo = Deps.maybeOf(context)?.player?.bookmarks;
     if (repo == null) return const SizedBox.shrink();
-    return PlayerAction(
+    return IconLabelButton(
       key: const Key('bookmark'),
       icon: const Icon(Icons.bookmark_add_outlined),
       label: 'Bookmark',

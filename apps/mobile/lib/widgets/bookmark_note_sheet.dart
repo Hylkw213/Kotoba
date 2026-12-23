@@ -82,11 +82,8 @@ class _NoteSheetState extends State<_NoteSheet> {
           const SizedBox(height: 12),
           Row(
             children: [
-              TextButton(
+              DangerTextButton(
                 key: const Key('note-delete'),
-                style: TextButton.styleFrom(
-                  foregroundColor: theme.colorScheme.error,
-                ),
                 onPressed: () {
                   widget.repo.remove(b.id);
                   // The sheet's own context is gone once it closes.

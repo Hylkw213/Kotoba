@@ -8,12 +8,22 @@ screen builds one of these by hand.
 | Level | Folder | Parts |
 |---|---|---|
 | tokens | `lib/theme/kotoba_theme.dart` | colours, text styles, button and sheet themes |
-| atoms | `atoms/` | `PlayButton` |
-| molecules | `molecules/` | `showConfirmDialog`, `showTextInputDialog`, `showSheet`, `showMessage` / `messageSnackBar` |
+| atoms | `atoms/` | `PlayButton`, `TouchIconButton`, `OptionButton`, `DangerTextButton`, `IconLabelButton` |
+| molecules | `molecules/` | `NoticeBanner`, `showConfirmDialog`, `showTextInputDialog`, `showSheet`, `showMessage` / `messageSnackBar` |
 
 - **`PlayButton(playing, onPressed, busy, large)`**: the round filled
   play/pause button (mini player, player, the computer's remote). `busy`
   shows a spinner; `large` is the player screen's 56px one.
+- **`TouchIconButton(icon, tooltip, size)`**: an icon button with a set
+  touch size (48, or 44 in the player's transport row).
+- **`OptionButton(selected, child)`**: one of a few full-width options,
+  filled when selected (which place to continue from).
+- **`DangerTextButton`**: a text button that deletes, in the error colour.
+- **`IconLabelButton(icon, label, active)`**: an icon over a short label
+  (the player's speed, chapters, sleep, bookmark row).
+- **`NoticeBanner(message, icon, isError, edgeToEdge, actionLabel)`**: a
+  notice with one action; `edgeToEdge` under an app bar, otherwise an
+  inset card (the player).
 - **`showConfirmDialog(context, title, message, confirmLabel, destructive)`**:
   every yes/no question. True when the action was chosen; `destructive`
   paints the action red.
