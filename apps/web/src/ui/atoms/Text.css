@@ -1,0 +1,17 @@
+/* <Hint> and <ErrorText>. Tokens come from the top of styles.css. */
+@layer ui {
+  .ui-hint {
+    margin: 2px 0 0;
+    max-width: 66ch;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--text-muted);
+    text-wrap: pretty;
+  }
+  .ui-hint--md { font-size: 14px; }
+  .ui-error-text {
+    margin: 0 0 0.75rem;
+    font-size: 13px;
+    color: var(--danger);
+  }
+}

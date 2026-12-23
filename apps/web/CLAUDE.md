@@ -15,7 +15,8 @@ The short version:
   choices a `<SegmentedControl>`, every text box, dropdown and toggle a
   `<TextInput>`, `<Select>`, `<TextArea>` or `<Switch>`, every checkbox a
   `<Checkbox>`, every range a `<Slider>`, every clickable row or card a
-  `<RowButton>`, every file chooser a `<FilePicker>`. Every icon comes from
+  `<RowButton>`, every file chooser a `<FilePicker>`, help text a `<Hint>` and error
+  text an `<ErrorText>`. Every icon comes from
   `src/ui/icons/` (no inline `<svg>` in a feature).
 - Never copy a part's markup or CSS into a feature. A feature's CSS on a
   part is layout only (margin, width, placement); a different look is a

@@ -28,7 +28,7 @@ import { CoverThumb } from "./CoverThumb";
 import { IconNavTrash } from "../ui/icons";
 import { PrepareDialog } from "./PrepareDialog";
 import { formatBytes } from "../lib/format";
-import { Button, Checkbox, Chip, IconButton, ProgressRing, TextButton } from "../ui";
+import { Button, Checkbox, Chip, ErrorText, IconButton, ProgressRing, TextButton } from "../ui";
 
 const REFRESH_MS = 30_000;
 const THROTTLE_MS = 1_500;
@@ -493,9 +493,9 @@ export function OnDiskTab({
               </ul>
             </section>
             {loadError && (
-              <div className="settings-error" role="alert">
+              <ErrorText as="div" className="settings-error">
                 {loadError}
-              </div>
+              </ErrorText>
             )}
             {books.length === 0 ? (
               <p className="disk-hint">

@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { InstallState, UpdatesBridge, VersionEntry, VersionList as Versions } from "../lib/desktop";
 import { InstallUpdate } from "./UpdatesSetting";
 import { SettingsGroup } from "./settingsUi";
-import { Button, TextInput } from "../ui";
+import { Button, ErrorText, Hint, TextInput } from "../ui";
 
 /** Going back past a library format change (#320): only after reading what
  * it may break and typing the version number. */
@@ -36,7 +36,7 @@ function ForceInstall({
       <p className="settings-force-title" id={`${id}-title`}>
         Install Kotoba {entry.version} anyway?
       </p>
-      <ul className="settings-desc">
+      <Hint as="ul" className="settings-desc">
         <li>
           It uses an older library format. Listening progress, bookmarks and other changes made since may be lost.
         </li>
@@ -49,10 +49,10 @@ function ForceInstall({
           Versions released before Kotoba checked the library format don&apos;t check it at all: they open your library
           without any warning.
         </li>
-      </ul>
-      <label className="settings-desc" htmlFor={id}>
+      </Hint>
+      <Hint as="label" className="settings-desc" htmlFor={id}>
         Type <strong>{entry.version}</strong> to confirm
-      </label>
+      </Hint>
       <TextInput size="sm"
         id={id}
         className="settings-force-input"
@@ -62,9 +62,9 @@ function ForceInstall({
         onChange={(e) => setTyped(e.target.value)}
       />
       {error && (
-        <div className="settings-error" role="alert">
+        <ErrorText as="div" className="settings-error">
           {error}
-        </div>
+        </ErrorText>
       )}
       <div className="settings-update-actions">
         <Button
@@ -157,20 +157,20 @@ export function VersionList({ bridge, install, currentVersion }: { bridge: Updat
   return (
     <SettingsGroup title="All versions" id="settings-all-versions">
       <div className="settings-update">
-        <p className="settings-desc">
+        <Hint className="settings-desc">
           Install any version from 1.0 on, an older one too. Your library is backed up before each install.
-        </p>
+        </Hint>
         <Button className="settings-voice-button" disabled={loading} onClick={() => void load()}>
           {loading ? "Asking GitHub…" : list ? "Refresh the list" : "Show all versions"}
         </Button>
         {error && (
-          <div className="settings-error" role="alert">
+          <ErrorText as="div" className="settings-error">
             {error}
-          </div>
+          </ErrorText>
         )}
         {list &&
           (list.versions.length === 0 ? (
-            <p className="settings-desc">There are no versions to choose from yet.</p>
+            <Hint className="settings-desc">There are no versions to choose from yet.</Hint>
           ) : (
             <ul className="settings-versions" aria-label="Kotoba versions">
               {list.versions.map((v) => (

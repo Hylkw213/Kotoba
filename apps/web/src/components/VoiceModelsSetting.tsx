@@ -8,7 +8,7 @@ import type { VoiceModel } from "../api/types";
 import { unavailableText } from "../lib/voiceModels";
 import { formatSize, speedLabel } from "../lib/prepareEstimate";
 import { useModelsStore } from "../store/models";
-import { Button } from "../ui";
+import { Button, Hint } from "../ui";
 
 function statusText(m: VoiceModel): string {
   switch (m.state) {
@@ -72,7 +72,7 @@ export function VoiceModelRow({ model }: { model: VoiceModel }) {
             {statusText(m)}
           </span>
         </div>
-        {m.description && <p className="settings-desc">{m.description}</p>}
+        {m.description && <Hint className="settings-desc">{m.description}</Hint>}
         <p className="voice-model-details">{details(m)}</p>
         {m.state === "downloading" && (
           <div

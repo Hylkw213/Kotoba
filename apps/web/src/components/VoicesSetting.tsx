@@ -4,7 +4,7 @@ import { useModelsStore } from "../store/models";
 import { useReaderStore } from "../store/reader";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { VoiceModelsSetting } from "./VoiceModelsSetting";
-import { Button, Select, Switch } from "../ui";
+import { Button, ErrorText, Select, Switch } from "../ui";
 
 /** Settings > Voices: what new books are read with, and the voices and
  * voice models on this computer. The voice picker is a
@@ -97,9 +97,9 @@ export function VoicesSetting({
             );
           })}
           {errorFor("preferred_voices") && (
-            <div className="settings-error" role="alert">
+            <ErrorText as="div" className="settings-error">
               {errorFor("preferred_voices")}
-            </div>
+            </ErrorText>
           )}
         </SettingsGroup>
       )}

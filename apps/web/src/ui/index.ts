@@ -13,6 +13,7 @@ export { ProgressRing } from "./atoms/ProgressRing";
 export { RowButton } from "./atoms/RowButton";
 export { Slider } from "./atoms/Slider";
 export { Switch } from "./atoms/Switch";
+export { ErrorText, Hint } from "./atoms/Text";
 export { TextButton } from "./atoms/TextButton";
 export { cx } from "./cx";
 export { useDropdown } from "./hooks/useDropdown";

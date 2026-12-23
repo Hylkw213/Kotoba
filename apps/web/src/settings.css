@@ -12,11 +12,6 @@ button:focus-visible {
 }
 
 
-.settings-error {
-  margin: 0 0 0.75rem;
-  font-size: 13px;
-  color: var(--danger);
-}
 .settings-loading,
 .settings-note {
   margin: 0;
@@ -112,7 +107,6 @@ button:focus-visible {
 .settings-item-text { min-width: 0; }
 .settings-item-control { flex: none; display: flex; align-items: center; }
 .settings-label { font-size: 13.5px; font-weight: 500; line-height: 1.4; color: var(--text); }
-.settings-desc { margin: 2px 0 0; max-width: 66ch; font-size: 12.5px; line-height: 1.45; color: var(--text-muted); text-wrap: pretty; }
 /* What the setting is doing now ("Now: 2 engines"). */
 .settings-status {
   margin: 4px 0 0;
@@ -121,7 +115,7 @@ button:focus-visible {
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
-.settings-item .settings-error { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; }
+.settings-item .settings-error { margin: 4px 0 0; }
 .settings-group-body > :is(.settings-error, .settings-loading, .settings-status, .settings-gpu-budget-unavailable) {
   margin: 0;
   padding: 13px 0;
@@ -182,7 +176,7 @@ button:focus-visible {
 .phone-dot.connected { background: var(--badge-ready); }
 .phone-pairing { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
 .phone-qr { background: #fff; padding: 14px; border-radius: 12px; box-shadow: 0 0 0 1px var(--border); }
-.phone-pairing .settings-desc { max-width: 22rem; font-size: 14px; }
+.phone-pairing .settings-desc { max-width: 22rem; }
 .phone-help summary { cursor: pointer; font-size: 13px; color: var(--text-muted); }
 .phone-help summary:hover { color: var(--text); }
 .phone-help ul { margin: 8px 0 0; padding-left: 18px; }

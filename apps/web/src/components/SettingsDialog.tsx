@@ -27,7 +27,7 @@ import { TextToSkipSetting } from "./TextToSkipSetting";
 import { VoicesSetting } from "./VoicesSetting";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import "../settings.css";
-import { Button, CloseButton, Modal, NavItem, Switch, TextInput } from "../ui";
+import { Button, CloseButton, ErrorText, Modal, NavItem, Switch, TextInput } from "../ui";
 
 export type CategoryId =
   | "voices"
@@ -223,9 +223,9 @@ function LibrarySetting({ saver }: { saver: SettingsSaver }) {
           </div>
         )}
         {libraryError && (
-          <div className="settings-error" role="alert">
+          <ErrorText as="div" className="settings-error">
             {libraryError}
-          </div>
+          </ErrorText>
         )}
       </SettingsGroup>
 

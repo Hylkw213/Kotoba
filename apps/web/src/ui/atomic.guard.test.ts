@@ -178,6 +178,18 @@ describe("atomic design guard", () => {
     expect(bad, "use <Button>, <IconButton> or <CloseButton> from ../ui").toEqual([]);
   });
 
+  it("help and error text are <Hint> and <ErrorText>", () => {
+    const bad: string[] = [];
+    for (const p of tsx) {
+      for (const m of read(p).matchAll(/<([a-z][a-z0-9]*)\b[^>]*?className="([^"]*)"/gs)) {
+        const names = m[2].split(/\s+/);
+        const hit = ["settings-desc", "settings-error"].find((c) => names.includes(c));
+        if (hit) bad.push(`${rel(p)}: <${m[1]} className="${hit}">`);
+      }
+    }
+    expect(bad, "use <Hint> or <ErrorText> from ../ui").toEqual([]);
+  });
+
   it("raw controls only ever go down (ui/atomic-baseline.json)", () => {
     const allowed = baseline as Record<string, Record<string, number>>;
     const problems: string[] = [];

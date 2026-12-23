@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ThemeBridge, ThemeChoice } from "../lib/desktop";
 import { SettingItem, SettingsGroup } from "./settingsUi";
-import { SegmentedControl } from "../ui";
+import { ErrorText, SegmentedControl } from "../ui";
 
 /** Desktop only: light or dark regardless of the system. The main process
  * sets Electron's `nativeTheme.themeSource`, which is what
@@ -50,9 +50,9 @@ export function AppearanceSetting({ bridge }: { bridge: ThemeBridge }) {
         )}
       </SettingItem>
       {error && (
-        <div className="settings-error" role="alert">
+        <ErrorText as="div" className="settings-error">
           {error}
-        </div>
+        </ErrorText>
       )}
     </SettingsGroup>
   );

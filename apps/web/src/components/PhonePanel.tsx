@@ -6,7 +6,7 @@ import {
   type PhonePairing,
 } from "../lib/desktop";
 import "../settings.css";
-import { Button, Modal } from "../ui";
+import { Button, ErrorText, Hint, Modal } from "../ui";
 
 /** "just now", "5 min ago", ... for a past epoch-ms timestamp. */
 export function relativeTime(ts: number | null, now: number): string {
@@ -124,9 +124,9 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
     <Modal title="Phone" className="phone-panel" onClose={onClose}>
       <div className="phone-body">
         {error && (
-          <p className="settings-error" role="alert">
+          <ErrorText className="settings-error">
             {error}
-          </p>
+          </ErrorText>
         )}
         {notice && (
           <p className="phone-notice" role="status">
@@ -145,7 +145,7 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
             />
             {expired ? (
               <>
-                <p className="settings-desc">This code has expired.</p>
+                <Hint size="md" className="settings-desc">This code has expired.</Hint>
                 <Button className="settings-voice-button" onClick={() => void startPairing()}>
                   New code
                 </Button>
@@ -157,15 +157,15 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
                   <li>Make sure your phone and computer are on the same Wi-Fi.</li>
                   <li>Scan this code.</li>
                 </ol>
-                <p className="settings-desc" aria-live="off">
+                <Hint size="md" className="settings-desc" aria-live="off">
                   Expires in {formatCountdown(remaining)}.
-                </p>
+                </Hint>
               </>
             )}
             {!expired && searching && (
-              <p className="settings-desc phone-searching" role="status">
+              <Hint size="md" className="settings-desc phone-searching" role="status">
                 Looking for your phone…
-              </p>
+              </Hint>
             )}
             <Button className="settings-voice-button" onClick={cancelPairing}>
               Cancel
@@ -175,7 +175,7 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
           <section aria-label="Paired phones">
             <h3 className="phone-heading">Paired phones</h3>
             {devices.length === 0 ? (
-              <p className="settings-desc">No phones paired yet.</p>
+              <Hint className="settings-desc">No phones paired yet.</Hint>
             ) : (
               <ul className="phone-devices">
                 {devices.map((d) => (
@@ -187,12 +187,12 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
                     />
                     <span className="phone-device-text">
                       <span className="settings-label">{d.name}</span>
-                      <span className="settings-desc">
+                      <Hint as="span" className="settings-desc">
                         {d.connected
                           ? "Connected"
                           : `Not connected · last seen ${relativeTime(d.lastSeenAt, now)}`}
-                      </span>
-                      {d.lastIp && <span className="settings-desc phone-ip">{d.lastIp}</span>}
+                      </Hint>
+                      {d.lastIp && <Hint as="span" className="settings-desc phone-ip">{d.lastIp}</Hint>}
                     </span>
                     {confirmId === d.id ? (
                       <span className="phone-confirm">
@@ -236,16 +236,16 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
 
         <details className="phone-help">
           <summary>Not connecting?</summary>
-          <ul className="settings-desc">
+          <Hint as="ul" className="settings-desc">
             <li>Your phone and computer must be on the same Wi-Fi (not a guest network).</li>
             <li>Kotoba must be open on your phone.</li>
             <li>Guest or isolated Wi-Fi networks block device-to-device traffic.</li>
-          </ul>
+          </Hint>
         </details>
 
-        <p className="settings-desc">
+        <Hint className="settings-desc">
           Get the Android app: build it with <code>just mobile-apk</code>
-        </p>
+        </Hint>
       </div>
     </Modal>
   );

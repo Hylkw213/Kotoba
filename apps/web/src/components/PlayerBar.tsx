@@ -214,7 +214,7 @@ function MoreMenu({
               </label>
             ))}
           </fieldset>
-          {skipError && <div className="settings-error">{skipError}</div>}
+          {skipError && <div className="player-bar-skip-error">{skipError}</div>}
         </Popover>
       )}
     </div>
