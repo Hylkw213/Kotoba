@@ -9,7 +9,7 @@ import { jumpToBookmark } from "../player/bookmarkActions";
 import { useBookmarksStore } from "../store/bookmarks";
 import { useReaderStore } from "../store/reader";
 import { bookmarksToMarkdown, notesFileName, sentenceOrder, sortByPosition } from "../lib/bookmarks";
-import { BookmarkListGlyph } from "./BookmarkIcons";
+import { BookmarkListGlyph } from "../ui/icons";
 import { Button, IconButton, Popover, useDropdown } from "../ui";
 
 function formatDate(iso: string): string {

@@ -1,6 +1,6 @@
-/** Inline SVG icons for the player bar (1.6px strokes, currentColor, no
- * unicode glyphs). Kept local to the player so the bar doesn't depend on
- * the shared `icons.tsx`. Play/pause are filled; the rest are strokes. */
+/** The player's icons (1.6px strokes on a 24 grid, in the shared <Icon>
+ * frame). Play/pause are filled; the rest are strokes. */
+import { Icon } from "./Icon";
 
 interface P {
   className?: string;
@@ -11,37 +11,17 @@ interface P {
  * `DevicesButton`. */
 export function Stroke({ size = 18, className, children }: P & { children: React.ReactNode }): React.ReactElement {
   return (
-    <svg
-      className={className}
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
+    <Icon className={className} size={size} grid={24}>
       {children}
-    </svg>
+    </Icon>
   );
 }
 
 function Fill({ size = 16, className, children }: P & { children: React.ReactNode }): React.ReactElement {
   return (
-    <svg
-      className={className}
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      aria-hidden="true"
-      focusable="false"
-    >
+    <Icon className={className} size={size} grid={24} filled>
       {children}
-    </svg>
+    </Icon>
   );
 }
 
@@ -137,24 +117,6 @@ export const DevicesGlyph = (p: P) => (
     <circle cx="12" cy="10" r="1.8" />
   </Stroke>
 );
-export const BackSecondsGlyph = ({ seconds = 15, ...p }: P & { seconds?: number }) => (
-  <Stroke {...p} size={p.size ?? 20}>
-    <path d="M5 9.5A8 8 0 1 1 4 13" />
-    <path d="M5 4.5v5h5" />
-    <text x="12" y="16" textAnchor="middle" fontSize="7.5" fontWeight="600" fill="currentColor" stroke="none">
-      {seconds}
-    </text>
-  </Stroke>
-);
-export const ForwardSecondsGlyph = ({ seconds = 30, ...p }: P & { seconds?: number }) => (
-  <Stroke {...p} size={p.size ?? 20}>
-    <path d="M19 9.5A8 8 0 1 0 20 13" />
-    <path d="M19 4.5v5h-5" />
-    <text x="12" y="16" textAnchor="middle" fontSize="7.5" fontWeight="600" fill="currentColor" stroke="none">
-      {seconds}
-    </text>
-  </Stroke>
-);
 export const MinusGlyph = (p: P) => (
   <Stroke {...p} size={p.size ?? 16}>
     <path d="M6 12h12" />
@@ -163,11 +125,6 @@ export const MinusGlyph = (p: P) => (
 export const PlusGlyph = (p: P) => (
   <Stroke {...p} size={p.size ?? 16}>
     <path d="M6 12h12M12 6v12" />
-  </Stroke>
-);
-export const CloseGlyph = (p: P) => (
-  <Stroke {...p} size={p.size ?? 16}>
-    <path d="m6 6 12 12M18 6 6 18" />
   </Stroke>
 );
 export function Spinner({ size = 16 }: P): React.ReactElement {

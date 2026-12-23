@@ -18,7 +18,7 @@ import {
   PrevChapterGlyph,
   SkipBackGlyph,
   SkipForwardGlyph,
-} from "./playerIcons";
+} from "../ui/icons";
 import { useReaderStore } from "../store/reader";
 import { skipBackS, skipForwardS } from "../player/skipIntervals";
 import "../player.css";

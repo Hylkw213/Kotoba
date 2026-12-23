@@ -8,7 +8,7 @@ import { usePlayer } from "../player/PlayerContext";
 import { sentenceBookmark } from "../player/bookmarkActions";
 import { useAudioStore } from "../store/audio";
 import { useBookmarksStore } from "../store/bookmarks";
-import { BookmarkAddGlyph, BookmarkGlyph } from "./BookmarkIcons";
+import { BookmarkAddGlyph, BookmarkGlyph } from "../ui/icons";
 import { IconButton } from "../ui";
 
 export function BookmarkButton() {

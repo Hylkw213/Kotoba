@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect } from "react";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import type { Document, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
@@ -6,6 +6,7 @@ import { CoverThumb } from "./CoverThumb";
 import { ProgressBar } from "./ProgressBar";
 import { formatDuration, formatTimeLeft } from "../lib/format";
 import { IconButton } from "../ui";
+import { Icon } from "../ui/icons";
 
 /** How often the panel re-fetches `GET /api/generation` while it's open.
  * The backend only PUBLISHES the `generation.queue` SSE event on queue
@@ -17,24 +18,6 @@ import { IconButton } from "../ui";
  * mutations. */
 const GENERATION_POLL_INTERVAL_MS = 3000;
 
-function Icon({ children }: { children: ReactNode }) {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      width="16"
-      height="16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {children}
-    </svg>
-  );
-}
 
 function formatCount(n: number): string {
   return n.toLocaleString("en-US");
@@ -180,7 +163,7 @@ function QueueRow({
           title="Move up"
           onClick={onMoveUp}
         >
-          <Icon>
+          <Icon weight={1.7}>
             <path d="M8 13V3.5M4 7.2l4-3.9 4 3.9" />
           </Icon>
         </IconButton>
@@ -191,7 +174,7 @@ function QueueRow({
           title="Move down"
           onClick={onMoveDown}
         >
-          <Icon>
+          <Icon weight={1.7}>
             <path d="M8 3v9.5M4 8.8l4 3.9 4-3.9" />
           </Icon>
         </IconButton>
@@ -201,7 +184,7 @@ function QueueRow({
           title="Generate next"
           onClick={onGenerateNext}
         >
-          <Icon>
+          <Icon weight={1.7}>
             <path d="M3 2.5h10M8 14V6M4.6 9l3.4-3.4L11.4 9" />
           </Icon>
         </IconButton>
@@ -211,7 +194,7 @@ function QueueRow({
           title="Remove from queue"
           onClick={onRemove}
         >
-          <Icon>
+          <Icon weight={1.7}>
             <path d="M4 4l8 8M12 4l-8 8" />
           </Icon>
         </IconButton>

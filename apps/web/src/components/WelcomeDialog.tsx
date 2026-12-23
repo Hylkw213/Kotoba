@@ -4,7 +4,7 @@ import { getDesktopBridge } from "../lib/desktop";
 import { saveLibraryFolder } from "../lib/libraryFolder";
 import { useReaderStore } from "../store/reader";
 import { Button, Modal } from "../ui";
-import { IconFolder } from "./icons";
+import { IconFolder } from "../ui/icons";
 import "../settings.css";
 import "../setup.css";
 

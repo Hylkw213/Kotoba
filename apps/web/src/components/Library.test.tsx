@@ -899,7 +899,7 @@ describe("Library synthesis progress bar", () => {
     const ring = container.querySelector(".making-ring")!;
     expect(ring.getAttribute("role")).toBe("img");
     expect(ring.getAttribute("aria-label")).toBe("Preparing, 50%");
-    expect(ring.querySelector(".making-ring-fill")).not.toBeNull();
+    expect(ring.querySelector(".ui-progress-ring-fill")).not.toBeNull();
   });
 
   it("downloading: opted in via the queue alone (flag not yet patched) also counts", () => {

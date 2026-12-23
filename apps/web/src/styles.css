@@ -1386,29 +1386,12 @@ body.is-resizing * {
   left: 6px;
   bottom: 6px;
   z-index: 1;
+  display: grid;
+  place-items: center;
   width: 20px;
   height: 20px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--bg-raised) 90%, transparent);
-}
-
-.making-ring svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  transform: rotate(-90deg);
-  fill: none;
-  stroke-width: 2;
-}
-
-.making-ring-track {
-  stroke: var(--track);
-}
-
-.making-ring-fill {
-  stroke: var(--accent);
-  stroke-linecap: round;
-  transition: stroke-dashoffset 300ms ease-out;
 }
 
 /* The loaded book: round play/pause badge bottom-right. */
@@ -3364,12 +3347,6 @@ body.is-resizing * {
 .disk-author, .disk-voice { font-size: 12.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .disk-error { font-size: 12.5px; color: var(--danger); }
 .disk-status { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 0; }
-.disk-ring { width: 16px; height: 16px; flex: none; }
-.disk-ring-track, .disk-ring-fill { fill: none; stroke-width: 2.5; }
-.disk-ring-track { stroke: var(--track); }
-.disk-ring-fill { stroke: var(--text); stroke-linecap: round; }
-.disk-ring-disc { fill: var(--text); }
-.disk-ring-check { fill: none; stroke: var(--bg); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .disk-size { text-align: right; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
 .disk-action { display: flex; justify-content: flex-end; }
 .disk-delete { opacity: 0; transition: opacity 120ms ease-out; }

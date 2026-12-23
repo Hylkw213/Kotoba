@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { BlendComponent } from "../api/types";
 import { ListenButton, type Listen } from "./ListenButton";
-import { IconClose } from "./modalIcons";
+import { IconClose } from "../ui/icons";
 import { Button, IconButton, Slider, TextInput } from "../ui";
 
 export const MIN_BLEND = 2;

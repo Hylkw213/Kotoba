@@ -1,4 +1,4 @@
-import { IconSearch } from "../../components/icons";
+import { IconSearch } from "../icons";
 import { cx } from "../cx";
 import "./SearchField.css";
 

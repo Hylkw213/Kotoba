@@ -9,7 +9,7 @@ import { BLOCK_INDEX_ATTR, useBlockWindow } from "./useBlockWindow";
 import { useBookmarksStore } from "../store/bookmarks";
 import { COLUMN_WIDTH, layoutKey, LINE_HEIGHT, useReadingStore } from "../store/reading";
 import { coveredSentenceIds, sentenceOrder } from "../lib/bookmarks";
-import { BookmarkGlyph } from "./BookmarkIcons";
+import { BookmarkGlyph } from "../ui/icons";
 import { useSentenceContextMenu } from "./SentenceContextMenu";
 import { useManualScroll } from "./useManualScroll";
 

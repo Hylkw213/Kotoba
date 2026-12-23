@@ -14,7 +14,7 @@ import { DesignForm } from "./DesignForm";
 import { MixedVoices } from "./MixedVoices";
 import { PaceForm } from "./PaceForm";
 import { Button, Chip, IconButton, Modal, ModalHeader, TextInput } from "../ui";
-import { IconCheck, IconPlay, IconStar, IconStop, IconTrash } from "./modalIcons";
+import { IconCheck, IconPlay, IconStar, IconStop, IconTrash } from "../ui/icons";
 import { formatSize } from "../lib/prepareEstimate";
 import { useFavouriteVoices } from "../lib/useFavouriteVoices";
 import { useVoicePreview } from "../lib/useVoicePreview";

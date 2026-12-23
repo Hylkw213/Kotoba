@@ -31,7 +31,7 @@ import {
   SlidersGlyph,
   Spinner,
   VoiceGlyph,
-} from "./playerIcons";
+} from "../ui/icons";
 import { SeekBar, chunkIndexAtFraction } from "./SeekBar";
 import { formatClock } from "../lib/format";
 import { VolumeControl } from "./VolumeControl";

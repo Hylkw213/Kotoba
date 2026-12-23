@@ -10,7 +10,7 @@ import { useSettingsSaver } from "../lib/useSettingsSaver";
 import { busyName, engines } from "./enginePool";
 import { EnginesButton } from "./EnginesButton";
 import { FailedPartsDialog } from "./FailedPartsDialog";
-import { IconEllipsis, IconNavSettings, IconPause, IconPlay } from "./icons";
+import { IconEllipsis, IconNavSettings, PauseGlyph, PlayGlyph } from "../ui/icons";
 import { formatTimeLeft } from "../lib/format";
 import { Button, IconButton, Menu, MenuItem, MenuLabel, TextButton, useDropdown } from "../ui";
 
@@ -641,7 +641,7 @@ export function QueueTab({
         title={pausedAll ? "Resume" : "Pause all"}
         onClick={() => void run("", () => setPaused(!pausedAll))}
       >
-        {pausedAll ? <IconPlay /> : <IconPause />}
+        {pausedAll ? <PlayGlyph /> : <PauseGlyph />}
       </IconButton>
     );
   }

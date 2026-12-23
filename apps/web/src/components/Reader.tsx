@@ -18,7 +18,7 @@ import { BookSearch } from "./BookSearch";
 import { ReadingSettingsMenu } from "./ReadingSettings";
 import { usePlayer } from "../player/PlayerContext";
 import { CoverThumb } from "./CoverThumb";
-import { IconChapters, IconClose, IconCollapse, IconExpand, IconPages, IconTextLines } from "./icons";
+import { IconChapters, IconClose, IconCollapse, IconExpand, IconPages, IconTextLines } from "../ui/icons";
 import { Button, IconButton, Menu, MenuItem, SegmentedControl, useDropdown } from "../ui";
 import { useAudioStore } from "../store/audio";
 import { chapterLengthsS, formatChapterLength } from "./chapterLengths";

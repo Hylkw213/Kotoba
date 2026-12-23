@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { TransferResult } from "../connect/transfer";
-import { DevicesGlyph, Stroke } from "./playerIcons";
+import { DevicesGlyph, Stroke } from "../ui/icons";
 import { Menu, MenuItem, MenuLabel, MenuSeparator, useDropdown } from "../ui";
 import "./nowPlaying.css";
 

@@ -7,6 +7,7 @@ export { Select, TextArea, TextInput } from "./atoms/Field";
 export { CloseButton, IconButton, IconLink } from "./atoms/IconButton";
 export { MenuItem } from "./atoms/MenuItem";
 export { NavItem } from "./atoms/NavItem";
+export { ProgressRing } from "./atoms/ProgressRing";
 export { Slider } from "./atoms/Slider";
 export { Switch } from "./atoms/Switch";
 export { TextButton } from "./atoms/TextButton";
