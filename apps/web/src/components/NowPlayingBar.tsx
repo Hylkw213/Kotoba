@@ -24,7 +24,7 @@ import { skipBackS, skipForwardS } from "../player/skipIntervals";
 import "../player.css";
 import "./nowPlaying.css";
 import { formatClock } from "../lib/format";
-import { IconButton } from "../ui";
+import { IconButton, Slider } from "../ui";
 
 export { STALE_PLAYING_MS, isStale };
 export type { NowPlayingReceived };
@@ -128,7 +128,6 @@ export function NowPlayingBar({
   const pos = interpolatePositionMs(received, now);
   const dur = state.duration_ms;
   const shownMs = scrub ?? reported ?? pos;
-  const pct = dur && dur > 0 ? Math.min(100, (shownMs / dur) * 100) : 0;
   const device = phoneName(received, remote);
   const docId = state.doc_id;
   const speed = state.speed > 0 ? state.speed : 1;
@@ -251,28 +250,21 @@ export function NowPlayingBar({
         </div>
         <div className="now-playing-progress">
           <span className="now-playing-time">{formatClock(shownMs / 1000)}</span>
-          <div
-            className={`player-bar-scrub now-playing-scrub${scrub !== null ? " dragging" : ""}`}
-            style={{ "--pct": `${pct}%` } as React.CSSProperties}
-          >
-            <span className="player-bar-fill" aria-hidden="true" />
-            <span className="player-bar-knob" aria-hidden="true" />
-            <input
-              type="range"
-              className="player-range"
-              aria-label="Phone playback position"
-              aria-valuetext={`${formatClock(shownMs / 1000)}${dur != null ? ` of ${formatClock(dur / 1000)}` : ""}`}
-              min={0}
-              max={dur && dur > 0 ? dur : 1}
-              step={1000}
-              disabled={!dur}
-              value={Math.min(Math.round(shownMs), dur ?? 1)}
-              onChange={(e) => setScrub(Number(e.target.value))}
-              onPointerUp={commitScrub}
-              onKeyUp={commitScrub}
-              onBlur={commitScrub}
-            />
-          </div>
+          <Slider
+            className="now-playing-scrub"
+            dragging={scrub !== null}
+            label="Phone playback position"
+            valueText={`${formatClock(shownMs / 1000)}${dur != null ? ` of ${formatClock(dur / 1000)}` : ""}`}
+            min={0}
+            max={dur && dur > 0 ? dur : 1}
+            step={1000}
+            disabled={!dur}
+            value={Math.min(Math.round(shownMs), dur ?? 1)}
+            onChange={setScrub}
+            onPointerUp={commitScrub}
+            onKeyUp={commitScrub}
+            onBlur={commitScrub}
+          />
           <span className="now-playing-time">{dur != null ? formatClock(dur / 1000) : ""}</span>
         </div>
       </div>

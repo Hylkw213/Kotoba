@@ -71,14 +71,6 @@ never by colour alone. */
   cursor: pointer;
 }
 
-.export-skippable input {
-  flex-shrink: 0;
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: var(--accent);
-}
-
 .export-chapters > summary {
   cursor: pointer;
   list-style: none;
@@ -154,12 +146,6 @@ never by colour alone. */
 
 .export-chapters-list label:hover {
   background: var(--bg-selected);
-}
-
-.export-chapters-list input {
-  flex-shrink: 0;
-  margin: 0;
-  accent-color: var(--accent);
 }
 
 .export-chapters-title {

@@ -13,7 +13,8 @@ The short version:
   `<Popover>`, every menu a `<Menu>` of `<MenuItem>`s opened with
   `useDropdown()`, every filter pill a `<Chip>`, every row of exclusive
   choices a `<SegmentedControl>`, every text box, dropdown and toggle a
-  `<TextInput>`, `<Select>`, `<TextArea>` or `<Switch>`.
+  `<TextInput>`, `<Select>`, `<TextArea>` or `<Switch>`, every checkbox a
+  `<Checkbox>`, every range a `<Slider>`.
 - Never copy a part's markup or CSS into a feature. A feature's CSS on a
   part is layout only (margin, width, placement); a different look is a
   new variant on the part, in `src/ui/`.

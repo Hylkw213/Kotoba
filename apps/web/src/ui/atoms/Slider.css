@@ -1,0 +1,86 @@
+/* <Slider>: a 4px track in a 16px hit area, filled to --pct, with a knob.
+ * Tokens come from the top of styles.css. */
+@layer ui {
+  .ui-slider {
+    --pct: 0%;
+    position: relative;
+    display: flex;
+    flex: 1;
+    align-items: center;
+    min-width: 0;
+    height: 16px;
+  }
+  .ui-slider::before {
+    content: "";
+    position: absolute;
+    top: 6px;
+    right: 0;
+    left: 0;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--track);
+  }
+  .ui-slider-fill {
+    position: absolute;
+    top: 6px;
+    left: 0;
+    width: var(--pct);
+    height: 4px;
+    border-radius: 2px;
+    background: var(--accent);
+    pointer-events: none;
+  }
+  .ui-slider-knob {
+    position: absolute;
+    top: 2px;
+    left: var(--pct);
+    width: 12px;
+    height: 12px;
+    margin-left: -6px;
+    border-radius: 50%;
+    background: var(--text);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+    opacity: 0;
+    transform: scale(0.6);
+    transition: opacity 0.12s ease-out, transform 0.12s ease-out;
+    pointer-events: none;
+  }
+  .ui-slider:hover .ui-slider-knob,
+  .ui-slider:focus-within .ui-slider-knob,
+  .ui-slider--dragging .ui-slider-knob,
+  .ui-slider--knob .ui-slider-knob {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  /* The native input does the work: invisible, full size. */
+  .ui-slider > input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    opacity: 0;
+    cursor: pointer;
+    appearance: none;
+    background: transparent;
+  }
+  .ui-slider > input:disabled { cursor: default; }
+  .ui-slider > input:focus-visible { outline: none; }
+
+  /* The focus ring goes on the track, since the input is invisible. */
+  .ui-slider:has(> input:focus-visible)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 4px;
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ui-slider-knob { transition: none; }
+  }
+}

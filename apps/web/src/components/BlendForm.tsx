@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { BlendComponent } from "../api/types";
 import { ListenButton, type Listen } from "./ListenButton";
 import { IconClose } from "./modalIcons";
-import { Button, IconButton, TextInput } from "../ui";
+import { Button, IconButton, Slider, TextInput } from "../ui";
 
 export const MIN_BLEND = 2;
 export const MAX_BLEND = 4;
@@ -78,14 +78,14 @@ export function BlendForm({
       {parts.map((p, i) => (
         <div className="blend-form-row" key={p.id}>
           <span className="blend-form-voice" title={p.name}>{p.name}</span>
-          <input
-            type="range"
+          <Slider
+            knob="always"
             min={1}
             max={100}
-            aria-label={`Amount of ${p.name}`}
-            aria-valuetext={`${pcts[i]}%`}
+            label={`Amount of ${p.name}`}
+            valueText={`${pcts[i]}%`}
             value={p.weight}
-            onChange={(e) => onWeight(p.id, Number(e.target.value))}
+            onChange={(v) => onWeight(p.id, v)}
           />
           <span className="blend-form-pct" data-testid="blend-pct">{pcts[i]}%</span>
           <IconButton

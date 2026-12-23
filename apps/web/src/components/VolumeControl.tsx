@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { VolumeGlyph, VolumeMutedGlyph } from "./playerIcons";
-import { IconButton } from "../ui";
+import { IconButton, Slider } from "../ui";
 
 /** Mute button + volume slider, extracted from the player bar.
  * Muting drives the volume to 0 and unmuting restores the last non-zero
@@ -49,7 +49,7 @@ export function VolumeControl({
     <div
       className={["player-bar-volume", className, dragging && "is-dragging"].filter(Boolean).join(" ")}
     >
-      <IconButton size="sm"
+      <IconButton
         variant="quiet"
         className="player-bar-icon player-bar-mute"
         label={volume === 0 ? "Unmute" : "Mute"}
@@ -58,23 +58,15 @@ export function VolumeControl({
         {volume === 0 ? <VolumeMutedGlyph /> : <VolumeGlyph />}
       </IconButton>
       <div className="player-bar-volume-pop">
-        <div
-          className="player-bar-scrub player-bar-volume-track"
-          style={{ "--pct": `${volume * 100}%` } as React.CSSProperties}
-        >
-          <span className="player-bar-fill" aria-hidden="true" />
-          <span className="player-bar-knob" aria-hidden="true" />
-          <input
-            type="range"
-            className="player-range player-bar-volume-slider"
-            aria-label="Volume"
-            min={0}
-            max={100}
-            value={Math.round(volume * 100)}
-            onChange={(e) => onChange(Number(e.target.value) / 100)}
-            onPointerDown={() => setDragging(true)}
-          />
-        </div>
+        <Slider
+          className="player-bar-volume-track"
+          label="Volume"
+          min={0}
+          max={100}
+          value={Math.round(volume * 100)}
+          onChange={(v) => onChange(v / 100)}
+          onPointerDown={() => setDragging(true)}
+        />
       </div>
     </div>
   );

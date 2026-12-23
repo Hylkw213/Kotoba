@@ -8,7 +8,7 @@ The app is built from parts, smallest first (atomic design):
 
 | Level | Where | What | Examples |
 | --- | --- | --- | --- |
-| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `Chip`, `MenuItem`, `TextInput`, `Select`, `TextArea`, `Switch` |
+| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `Chip`, `MenuItem`, `TextInput`, `Select`, `TextArea`, `Switch`, `Checkbox`, `Radio`, `Slider` |
 | molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl`, `NumberField`, `SearchField` |
 | hooks | `ui/hooks/` | shared behaviour without a look | `useDropdown`, `useOutsidePress` |
 | organisms | `components/` | a feature: a dialog, a panel, a list | `ExportDialog`, `QueueTab`, `PlayerBar` |
@@ -57,6 +57,13 @@ copies the markup or CSS of a shared part.
   marks one wrong. On a settings card a `<Select>` is filled.
 - **`<Switch checked onChange>`**: every on/off toggle (a real checkbox with
   `role="switch"`).
+- **`<Checkbox checked onChange indeterminate>`**: every checkbox (square,
+  filled when checked). **`<Radio>`**: a round choice in a list; for a short
+  row of choices use `<SegmentedControl>`.
+- **`<Slider label value min max onChange knob>`**: every range (seek,
+  volume, speed, engines, a blend's amounts). `knob="always"` for a setting
+  or a popover made to be dragged; children are drawn on the track (the
+  buffer band). Other input props (onPointerUp, onBlur) pass through.
 - **`<NumberField>`**: a number box with its unit, saved on blur or Enter.
 - **`<SearchField>`**: the magnifier search box in a page header.
 - **`<Modal>`**: every dialog. Overlay, panel, header with title and ✕,

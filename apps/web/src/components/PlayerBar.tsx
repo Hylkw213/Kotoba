@@ -39,7 +39,7 @@ import { DevicesButton } from "./DevicesButton";
 import { activeDevice, isStale, phoneName, useConnectStore } from "../connect/connectStore";
 import { phoneBridge } from "../lib/desktop";
 import { useShellActions } from "../shellActions";
-import { Button, IconButton, Menu, MenuItem, Popover, useDropdown } from "../ui";
+import { Button, Checkbox, IconButton, Menu, MenuItem, Popover, Slider, useDropdown } from "../ui";
 import "../player.css";
 import { CoverThumb } from "./CoverThumb";
 import { docCoverUrl, postPhoneCommand } from "../api/client";
@@ -206,10 +206,9 @@ function MoreMenu({
             <legend>Skip while reading</legend>
             {SKIP_TOGGLES.map(({ field, label }) => (
               <label key={field} className="player-bar-skip-toggle">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={field in pendingSkip ? !!pendingSkip[field] : doc[field]}
-                  onChange={(e) => onToggleSkip(field, e.target.checked)}
+                  onChange={(on) => onToggleSkip(field, on)}
                 />
                 {label}
               </label>
@@ -542,7 +541,7 @@ export function PlayerBar({
           </div>
           <div className="player-bar-progress" aria-hidden="true">
             <span className="player-bar-time player-bar-time-elapsed">--:--</span>
-            <div className="player-bar-scrub" />
+            <Slider className="player-bar-scrub" label="Seek" value={0} min={0} max={1} disabled tabIndex={-1} onChange={() => {}} />
             <span className="player-bar-time player-bar-time-remaining">--:--</span>
           </div>
         </div>

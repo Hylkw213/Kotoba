@@ -272,94 +272,7 @@
   text-align: left;
 }
 
-/* ---------- shared track (seek + volume) ---------- */
-
-.player-bar-scrub {
-  --pct: 0%;
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  height: 16px; /* hit area; the visible track is the 4px ::before */
-  display: flex;
-  align-items: center;
-}
-
-.player-bar-scrub::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 6px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--pb-track);
-}
-
-.player-bar-fill {
-  position: absolute;
-  left: 0;
-  top: 6px;
-  height: 4px;
-  width: var(--pct);
-  border-radius: 2px;
-  background: var(--pb-accent);
-  pointer-events: none;
-}
-
-.player-bar-knob {
-  position: absolute;
-  top: 2px;
-  left: var(--pct);
-  width: 12px;
-  height: 12px;
-  margin-left: -6px;
-  border-radius: 50%;
-  background: var(--pb-text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  opacity: 0;
-  transform: scale(0.6);
-  transition: opacity 0.12s ease-out, transform 0.12s ease-out;
-  pointer-events: none;
-}
-
-.player-bar-scrub:hover .player-bar-knob,
-.player-bar-scrub:focus-within .player-bar-knob,
-.player-bar-scrub.dragging .player-bar-knob {
-  opacity: 1;
-  transform: scale(1);
-}
-
-/* the native input is the interaction layer: invisible, full size.
- * Scoped to the track so it outranks styles.css's thin `.player-range`
- * (4px tall), whichever of the two files loads last (#339). */
-.player-bar-scrub > .player-range {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  opacity: 0;
-  cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
-  background: transparent;
-}
-
-/* focus ring on the visible track, since the input itself is transparent */
-.player-bar-scrub:has(.player-range:focus-visible)::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 4px;
-  outline: 2px solid var(--pb-focus);
-  outline-offset: 1px;
-  pointer-events: none;
-}
-
-.player-bar .player-range:focus-visible {
-  outline: none;
-}
+/* ---------- seek track: the <Slider> is ui/atoms/Slider.css ---------- */
 
 /* buffer band: a lighter strip on the track, under the fill */
 .player-bar-buffer {
@@ -507,13 +420,6 @@
   margin: 8px 0 12px;
 }
 
-/* the shared seek/volume track; its knob stays visible here, since the
- * popover exists to be dragged */
-.player-bar-speed-track .player-bar-knob {
-  opacity: 1;
-  transform: scale(1);
-}
-
 .player-bar-speed-nudge {
   flex: none;
   width: 28px;
@@ -591,10 +497,6 @@
   gap: 8px;
   font-size: 14px;
   cursor: pointer;
-}
-
-.player-bar-skip-toggle input {
-  accent-color: var(--pb-accent);
 }
 
 .player-bar .settings-error {
@@ -679,10 +581,6 @@
     width: 108px;
     transform: translate(-50%, -50%) rotate(-90deg);
   }
-  .player-bar-volume-track .player-bar-knob {
-    opacity: 1;
-    transform: scale(1);
-  }
   .player-bar-voice {
     flex: none;
     display: inline-flex;
@@ -753,7 +651,6 @@
   .pb-spinner {
     animation-duration: 2s;
   }
-  .player-bar-knob,
   .player-bar-toggle,
   .player-bar-icon,
   .player-bar-sleep-ring-left {

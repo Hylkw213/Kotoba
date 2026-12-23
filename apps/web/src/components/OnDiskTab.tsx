@@ -28,7 +28,7 @@ import { CoverThumb } from "./CoverThumb";
 import { IconNavTrash } from "./icons";
 import { PrepareDialog } from "./PrepareDialog";
 import { formatBytes } from "../lib/format";
-import { Button, Chip } from "../ui";
+import { Button, Checkbox, Chip } from "../ui";
 
 const REFRESH_MS = 30_000;
 const THROTTLE_MS = 1_500;
@@ -359,8 +359,7 @@ export function OnDiskTab({
         data-group={b.group}
       >
         <span className="disk-check-cell">
-          <input
-            type="checkbox"
+          <Checkbox
             className="disk-check"
             aria-label={`Select ${b.doc.title}`}
             checked={selected.has(b.doc.doc_id)}
@@ -524,14 +523,11 @@ export function OnDiskTab({
                 <div className="disk-table">
                   <div className="disk-head">
                     <span className="disk-check-cell">
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         className="disk-check"
                         aria-label={shownSelected === shownIds.length ? "Select none" : "Select all"}
                         checked={shownIds.length > 0 && shownSelected === shownIds.length}
-                        ref={(el) => {
-                          if (el) el.indeterminate = shownSelected > 0 && shownSelected < shownIds.length;
-                        }}
+                        indeterminate={shownSelected > 0 && shownSelected < shownIds.length}
                         onChange={toggleAllShown}
                       />
                     </span>
