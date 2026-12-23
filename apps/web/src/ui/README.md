@@ -8,8 +8,8 @@ The app is built from parts, smallest first (atomic design):
 
 | Level | Where | What | Examples |
 | --- | --- | --- | --- |
-| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `MenuItem` |
-| molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu` |
+| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `Chip`, `MenuItem` |
+| molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl` |
 | hooks | `ui/hooks/` | shared behaviour without a look | `useDropdown`, `useOutsidePress` |
 | organisms | `components/` | a feature: a dialog, a panel, a list | `ExportDialog`, `QueueTab`, `PlayerBar` |
 | pages | `App.tsx` | where the organisms sit | |
@@ -43,6 +43,15 @@ copies the markup or CSS of a shared part.
   cover). `size` `xs` 20px (a notice's ✕), `sm` 28px, `md` 32px. `active`
   shows it on (its menu is open; use `aria-pressed` too for a toggle).
   **`<IconLink>`** is the same on an `<a>`. **`<CloseButton>`** is the ✕.
+- **`<Chip selected count dashed>`**: a rounded filter or choice (the
+  library's shelves, a voice picker's languages and engines). `aria-pressed`,
+  or `aria-selected` with `role="tab"`. `dashed` for the chip that adds or
+  manages.
+- **`<SegmentedControl options value onChange kind size fill>`**: choices in
+  one track (M4B | MP3, a period, Listen | Read & Listen, speed presets).
+  `kind="radio"` (default, real radios) for a setting, `kind="tabs"` for
+  switching what is shown. `size="sm"` in a popover row, `fill` for equal
+  segments across the width. Options are `[value, label]` pairs.
 - **`<Modal>`**: every dialog. Overlay, panel, header with title and ✕,
   Escape (or `onEscape`), click beside it to close, focus moved in, kept
   in, and handed back. No `onClose` = a dialog that can't be dismissed.

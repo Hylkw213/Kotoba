@@ -530,41 +530,6 @@
   cursor: default;
 }
 
-/* presets: one segmented control, equal segments */
-.player-bar-speed-presets {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--pb-text) 8%, transparent);
-}
-
-.player-bar-speed-chip {
-  height: 28px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--pb-muted);
-  font-size: 13px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: color 0.12s ease-out, background-color 0.12s ease-out;
-}
-
-.player-bar-speed-chip:hover {
-  color: var(--pb-text);
-}
-
-.player-bar-speed-chip[aria-pressed="true"] {
-  background: var(--pb-accent);
-  color: var(--pb-bg);
-  font-weight: 600;
-}
-
 .player-bar-volume {
   position: relative;
   display: flex;

@@ -6,7 +6,7 @@ import {
   clampSpeed,
   formatSpeedValue,
 } from "../player/constants";
-import { IconButton, Popover, useDropdown } from "../ui";
+import { IconButton, Popover, SegmentedControl, useDropdown } from "../ui";
 import { MinusGlyph, PlusGlyph } from "./playerIcons";
 
 /** The player bar's speed control: a "1.25×" button opening a popover with a
@@ -76,19 +76,14 @@ export function SpeedControl({ speed, onChange }: { speed: number; onChange: (sp
               <PlusGlyph />
             </IconButton>
           </div>
-          <div className="player-bar-speed-presets">
-            {SPEED_PRESETS.map((p) => (
-              <button
-                key={p}
-                type="button"
-                className="player-bar-speed-chip"
-                aria-pressed={Math.abs(speed - p) < 1e-6}
-                onClick={() => set(p)}
-              >
-                {formatSpeedValue(p)}×
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            className="player-bar-speed-presets"
+            label="Speed presets"
+            fill
+            value={String(SPEED_PRESETS.find((p) => Math.abs(speed - p) < 1e-6) ?? "")}
+            options={SPEED_PRESETS.map((p) => [String(p), `${formatSpeedValue(p)}×`] as const)}
+            onChange={(v) => set(Number(v))}
+          />
         </Popover>
       )}
     </div>

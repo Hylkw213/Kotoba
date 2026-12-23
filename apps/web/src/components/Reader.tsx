@@ -19,7 +19,7 @@ import { ReadingSettingsMenu } from "./ReadingSettings";
 import { usePlayer } from "../player/PlayerContext";
 import { CoverThumb } from "./CoverThumb";
 import { IconChapters, IconClose, IconCollapse, IconExpand, IconPages, IconTextLines } from "./icons";
-import { Button, IconButton, Menu, MenuItem, useDropdown } from "../ui";
+import { Button, IconButton, Menu, MenuItem, SegmentedControl, useDropdown } from "../ui";
 import { useAudioStore } from "../store/audio";
 import { chapterLengthsS, formatChapterLength } from "./chapterLengths";
 import { docCoverUrl } from "../api/client";
@@ -31,28 +31,25 @@ import { AudioModeButton, AudioModeCaption, useAudioModeToggle, type AudioModeTo
 
 function ListenModeTabs({ mode, onChange }: { mode: ListenMode; onChange: (mode: ListenMode) => void }) {
   return (
-    <div className="listen-mode-tabs" role="tablist" aria-label="How to listen">
-      {(
+    <SegmentedControl
+      kind="tabs"
+      className="listen-mode-tabs"
+      label="How to listen"
+      value={mode}
+      options={[
+        ["listen", "Listen"],
         [
-          ["listen", "Listen", ""],
-          ["read", "Read", " & Listen"],
-        ] as const
-      ).map(([value, label, tail]) => (
-        <button
-          key={value}
-          type="button"
-          role="tab"
-          aria-selected={mode === value}
-          className={`listen-mode-tab${mode === value ? " active" : ""}`}
-          onClick={() => onChange(value)}
-        >
-          {label}
-          {/* Left out in a narrow window (styles.css), so the header stays
-              one row. */}
-          {tail && <span className="listen-mode-tab-tail">{tail}</span>}
-        </button>
-      ))}
-    </div>
+          "read",
+          // One inline span, so the space before "&" survives the flex
+          // button. The tail is left out in a narrow window (styles.css), so
+          // the header stays one row.
+          <span>
+            Read<span className="listen-mode-tab-tail"> &amp; Listen</span>
+          </span>,
+        ],
+      ]}
+      onChange={onChange}
+    />
   );
 }
 
@@ -66,25 +63,17 @@ function PdfViewTabs({ view, onChange }: { view: PdfView; onChange: (view: PdfVi
   const other: PdfView = view === "text" ? "pages" : "text";
   return (
     <>
-      <div className="listen-mode-tabs pdf-view-tabs" role="tablist" aria-label="How to show the book">
-        {(
-          [
-            ["text", "Text"],
-            ["pages", "Pages"],
-          ] as const
-        ).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            role="tab"
-            aria-selected={view === value}
-            className={`listen-mode-tab${view === value ? " active" : ""}`}
-            onClick={() => view !== value && onChange(value)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        kind="tabs"
+        className="listen-mode-tabs pdf-view-tabs"
+        label="How to show the book"
+        value={view}
+        options={[
+          ["text", "Text"],
+          ["pages", "Pages"],
+        ]}
+        onChange={(v) => v !== view && onChange(v)}
+      />
       <IconButton
         className="reader-icon-button pdf-view-toggle"
         label={other === "pages" ? "Show the pages" : "Show the text"}

@@ -1,0 +1,52 @@
+/* <Chip>: a rounded filter or choice. Tokens come from the top of styles.css. */
+@layer ui {
+  .ui-chip {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text);
+    font-size: 13px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease-out,
+      color 120ms ease-out;
+  }
+  .ui-chip:hover:not(:disabled) {
+    background: var(--bg-selected);
+  }
+  .ui-chip:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .ui-chip:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  .ui-chip--selected {
+    border-color: var(--bg-selected);
+    background: var(--bg-selected);
+    font-weight: 600;
+  }
+
+  .ui-chip--dashed {
+    border-style: dashed;
+    color: var(--text-muted);
+  }
+  .ui-chip--dashed:hover:not(:disabled) {
+    color: var(--text);
+  }
+
+  .ui-chip-count {
+    font-size: 11px;
+    opacity: 0.7;
+    font-variant-numeric: tabular-nums;
+  }
+}

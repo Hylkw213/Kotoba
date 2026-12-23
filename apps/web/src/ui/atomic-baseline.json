@@ -27,9 +27,6 @@
     "input": 2,
     "select": 1
   },
-  "components/CollectionChips.tsx": {
-    "button": 2
-  },
   "components/CollectionsDialog.tsx": {
     "button": 6,
     "input": 2
@@ -53,7 +50,7 @@
     "select": 1
   },
   "components/EngineVoicePicker.tsx": {
-    "button": 3,
+    "button": 1,
     "input": 1
   },
   "components/EnginesButton.tsx": {
@@ -64,7 +61,7 @@
   },
   "components/ExportDialog.tsx": {
     "button": 2,
-    "input": 5
+    "input": 3
   },
   "components/ExportsPanel.tsx": {
     "svg": 1
@@ -91,7 +88,7 @@
     "select": 1
   },
   "components/OnDiskTab.tsx": {
-    "button": 6,
+    "button": 5,
     "input": 2,
     "svg": 1
   },
@@ -120,7 +117,7 @@
     "button": 3
   },
   "components/Reader.tsx": {
-    "button": 3
+    "button": 1
   },
   "components/ReadingSettings.tsx": {
     "button": 2
@@ -134,9 +131,6 @@
   "components/SeekBar.tsx": {
     "input": 1
   },
-  "components/Segmented.tsx": {
-    "input": 1
-  },
   "components/SettingsDialog.tsx": {
     "button": 1,
     "input": 1
@@ -148,11 +142,11 @@
     "svg": 1
   },
   "components/SpeedControl.tsx": {
-    "button": 2,
+    "button": 1,
     "input": 1
   },
   "components/StatsTab.tsx": {
-    "button": 2,
+    "button": 1,
     "svg": 1
   },
   "components/StatusBanner.tsx": {

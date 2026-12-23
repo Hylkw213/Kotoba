@@ -64,6 +64,13 @@ const RETIRED_BUTTON_CLASSES = [
   "voice-row-icon",
   "voice-row-preview",
   "status-banner-dismiss",
+  // Chips and segmented controls: <Chip>, <SegmentedControl>.
+  "collection-chip-count",
+  "voice-picker-chip-count",
+  "listen-mode-tab",
+  "stats-period-option",
+  "segmented-option",
+  "player-bar-speed-chip",
   // More text buttons: <Button variant size pill>.
   "selection-primary",
   "selection-secondary",

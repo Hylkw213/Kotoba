@@ -13,7 +13,7 @@ import { CloneForm } from "./CloneForm";
 import { DesignForm } from "./DesignForm";
 import { MixedVoices } from "./MixedVoices";
 import { PaceForm } from "./PaceForm";
-import { Button, IconButton, Modal, ModalHeader } from "../ui";
+import { Button, Chip, IconButton, Modal, ModalHeader } from "../ui";
 import { IconCheck, IconPlay, IconStar, IconStop, IconTrash } from "./modalIcons";
 import { formatSize } from "../lib/prepareEstimate";
 import { useFavouriteVoices } from "../lib/useFavouriteVoices";
@@ -454,11 +454,10 @@ export function EngineVoicePicker({
           {engines.length > 1 && (
             <div className="voice-picker-engines" role="tablist" aria-label="Engine">
               {engines.map((e) => (
-                <button
+                <Chip
                   key={e.id}
-                  type="button"
                   role="tab"
-                  aria-selected={e.id === engine?.id}
+                  selected={e.id === engine?.id}
                   className="voice-picker-engine-tab"
                   onClick={() => {
                     if (e.id === engine?.id) return;
@@ -471,7 +470,7 @@ export function EngineVoicePicker({
                   <span className={`status-dot ${e.availability}`} />
                   {e.display_name}
                   {e.id === currentEngineId && <span className="engine-card-current-badge">Current</span>}
-                </button>
+                </Chip>
               ))}
             </div>
           )}
@@ -890,16 +889,15 @@ export function VoiceBrowser({
       {labels.length > 1 && !searching && (
         <div className="voice-picker-chips" role="group" aria-label="Language">
           {sections.map(([label, vs]) => (
-            <button
+            <Chip
               key={label}
-              type="button"
               className="voice-picker-chip"
-              aria-pressed={label === activeChip}
+              selected={label === activeChip}
+              count={vs.length}
               onClick={() => setChip(label)}
             >
               {label}
-              <span className="voice-picker-chip-count">{vs.length}</span>
-            </button>
+            </Chip>
           ))}
         </div>
       )}

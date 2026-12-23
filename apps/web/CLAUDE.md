@@ -8,9 +8,11 @@ there are).
 The short version:
 
 - Every control comes from `src/ui/` (`import { Button, Modal } from "../ui"`).
-  Every dialog is a `<Modal>`, every text button a `<Button>`, the ✕ a
-  `<CloseButton>`, every popover a `<Popover>`, every menu a `<Menu>` of
-  `<MenuItem>`s opened with `useDropdown()`.
+  Every dialog is a `<Modal>`, every text button a `<Button>`, every icon
+  button an `<IconButton>`, the ✕ a `<CloseButton>`, every popover a
+  `<Popover>`, every menu a `<Menu>` of `<MenuItem>`s opened with
+  `useDropdown()`, every filter pill a `<Chip>`, every row of exclusive
+  choices a `<SegmentedControl>`.
 - Never copy a part's markup or CSS into a feature. A feature's CSS on a
   part is layout only (margin, width, placement); a different look is a
   new variant on the part, in `src/ui/`.
