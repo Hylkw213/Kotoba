@@ -4,6 +4,7 @@
  */
 
 import type { Engine, EngineAvailability } from "../api/types";
+import type { StatusTone } from "../ui";
 
 export const AVAILABILITY_LABEL: Record<EngineAvailability, string> = {
   unreachable: "Unreachable",
@@ -12,6 +13,19 @@ export const AVAILABILITY_LABEL: Record<EngineAvailability, string> = {
   ready: "Ready",
   error: "Error",
 };
+
+const TONE: Record<EngineAvailability, StatusTone> = {
+  unreachable: "error",
+  idle: "busy",
+  loading: "busy",
+  ready: "ok",
+  error: "error",
+};
+
+/** The colour of an engine's <StatusDot>. */
+export function availabilityTone(availability: EngineAvailability): StatusTone {
+  return TONE[availability];
+}
 
 /** A short human reason string for the engine's current availability, or
  * `null` when there's nothing worth surfacing (e.g. plain `ready`/`idle`).

@@ -20,7 +20,7 @@ Parts are built from smaller parts, never copied:
 
 | Level | What it is | Web | Phone |
 | --- | --- | --- | --- |
-| **tokens** | colours, spacing, radii, fonts | CSS variables at the top of `apps/web/src/styles.css` | `apps/mobile/lib/theme/kotoba_theme.dart` |
+| **tokens** | colours, spacing, radii, fonts | `apps/web/src/ui/tokens.css` ([design-system.md](design-system.md)) | `apps/mobile/lib/theme/tokens.dart` (generated from it), `kotoba_theme.dart` |
 | **atoms** | one element with one look: a button, an icon, a field, a switch | `apps/web/src/ui/atoms/` | `apps/mobile/lib/ui/atoms/` |
 | **molecules** | a few atoms that always go together: a dialog, a menu, a labelled field, a settings row | `apps/web/src/ui/molecules/` | `apps/mobile/lib/ui/molecules/` |
 | **organisms** | a feature: the export dialog, the queue, the player bar | `apps/web/src/components/` | `apps/mobile/lib/screens/`, `player/`, `widgets/` |
@@ -75,7 +75,8 @@ Kotoba's data is an organism.
    `@layer ui { … }`, using only the tokens), export it from `ui/index.ts`.
    Phone: `lib/ui/atoms/foo.dart`, exported from `lib/ui/ui.dart`, colours
    only from `Theme.of(context).colorScheme` / text styles from the theme.
-3. Write its test, and its line in the catalogue README.
+3. Write its test, its line in the catalogue README, and (web) show every
+   variant in `src/gallery/Gallery.tsx`.
 4. Switch **every** existing copy in the app over to it in the same
    change, and delete the old markup and CSS. A part that half the app
    uses is just one more copy.
@@ -114,6 +115,10 @@ and delete the rule. The guard allows `.ui-` classes only inside such a
 - a feature imports `useEscapeToClose` or `useModalFocus` (except the
   files listed in the test, which aren't dialogs),
 - a CSS file outside `ui/` styles a `.ui-` class,
+- CSS outside `ui/tokens.css` writes a raw colour, text size, weight, space,
+  corner or layer instead of a token, or a component writes a colour,
+- a part from `ui/` is missing from the gallery (`src/gallery/Gallery.tsx`),
+- the phone's `tokens.dart` is behind `tokens.css` (`npm run ui:tokens`),
 - a retired class (an old copied button style) comes back,
 - a file gets **more** raw `<button>`, `<input>`, `<select>`, `<svg>`,
   `role="menu"` or `role="dialog"` elements than the baseline in

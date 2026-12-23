@@ -7,7 +7,7 @@ import type { BookmarksChangedEvent } from "../api/types";
 import { useBookmarksStore } from "../store/bookmarks";
 import { useReaderStore } from "../store/reader";
 import { sentenceText } from "../lib/bookmarks";
-import { Button, Modal, TextArea } from "../ui";
+import { Button, ErrorText, Modal, TextArea } from "../ui";
 
 export function BookmarksHost() {
   const docId = useReaderStore((s) => s.currentDoc?.id ?? null);
@@ -82,7 +82,7 @@ function NoteDialog() {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void save();
           }}
         />
-        {error && <p className="bookmark-error" role="alert">{error}</p>}
+        {error && <ErrorText>{error}</ErrorText>}
         <div className="bookmark-dialog-actions">
           {editor.mode === "edit" && existing && (
             <Button

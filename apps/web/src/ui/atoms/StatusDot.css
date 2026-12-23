@@ -1,0 +1,7 @@
+/* <StatusDot>. Tokens: ../tokens.css. */
+@layer ui {
+  .ui-status-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
+  .ui-status-dot--ok { background: var(--badge-ready); }
+  .ui-status-dot--busy { background: var(--badge-extracting); }
+  .ui-status-dot--error { background: var(--badge-failed); }
+}

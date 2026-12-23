@@ -1,4 +1,4 @@
-/* <ProgressRing>. Tokens come from the top of styles.css. */
+/* <ProgressRing>. Tokens: ../tokens.css. */
 @layer ui {
   .ui-progress-ring { display: block; flex: none; }
   .ui-progress-ring-track,

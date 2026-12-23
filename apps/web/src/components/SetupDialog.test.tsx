@@ -76,7 +76,7 @@ describe("SetupDialog", () => {
   it("shows an indeterminate bar when there's no fraction", async () => {
     await mount(fakeBridge({ phase: "progress", text: "Checking required programs…", fraction: null }));
     const bar = container.querySelector('[role="progressbar"]');
-    expect(bar?.classList.contains("setup-bar-indeterminate")).toBe(true);
+    expect(bar?.classList.contains("ui-progress-bar--indeterminate")).toBe(true);
     expect(bar?.hasAttribute("aria-valuenow")).toBe(false);
   });
 

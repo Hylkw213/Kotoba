@@ -19,7 +19,17 @@ import { ReadingSettingsMenu } from "./ReadingSettings";
 import { usePlayer } from "../player/PlayerContext";
 import { CoverThumb } from "./CoverThumb";
 import { IconChapters, IconClose, IconCollapse, IconExpand, IconPages, IconTextLines } from "../ui/icons";
-import { Button, IconButton, Menu, MenuItem, SegmentedControl, useDropdown } from "../ui";
+import {
+  Button,
+  EmptyState,
+  ErrorText,
+  IconButton,
+  Menu,
+  MenuItem,
+  Notice,
+  SegmentedControl,
+  useDropdown,
+} from "../ui";
 import { useAudioStore } from "../store/audio";
 import { chapterLengthsS, formatChapterLength } from "./chapterLengths";
 import { docCoverUrl } from "../api/client";
@@ -334,18 +344,24 @@ function ListenOnlyBanner() {
   const updateSettings = useReaderStore((s) => s.updateSettings);
   const [error, setError] = useState<string | null>(null);
   return (
-    <div className="listen-only-banner" role="status">
-      <span>Listen only — this book is deleted when you close it.</span>
-      <Button size="sm"
-        onClick={() => {
-          setError(null);
-          updateSettings({ ephemeral: false }).catch((err) => setError(String(err)));
-        }}
-      >
-        Keep this book
-      </Button>
-      {error && <span className="listen-only-banner-error">{error}</span>}
-    </div>
+    <Notice
+      className="listen-only-banner"
+      role="status"
+      action={
+        <Button
+          size="sm"
+          onClick={() => {
+            setError(null);
+            updateSettings({ ephemeral: false }).catch((err) => setError(String(err)));
+          }}
+        >
+          Keep this book
+        </Button>
+      }
+    >
+      Listen only — this book is deleted when you close it.
+      {error && <ErrorText as="span" className="listen-only-banner-error">{error}</ErrorText>}
+    </Notice>
   );
 }
 
@@ -466,18 +482,23 @@ export function Reader({
   if (openError && currentDocId && (!currentDoc || !text)) {
     return frame(
       null,
-      <div className="reader-open-error" role="alert">
-        <h2>Couldn&apos;t open this book</h2>
-        <p>{openError}</p>
-        <div className="reader-open-error-actions">
+      <EmptyState
+        center
+        role="alert"
+        title="Couldn&apos;t open this book"
+        action={
+          <>
           <Button variant="primary" className="reader-open-error-primary" onClick={() => void openDocument(currentDocId)}>
             Try again
           </Button>
           <Button className="reader-open-error-secondary" onClick={onClose}>
             Back to library
           </Button>
-        </div>
-      </div>,
+        </>
+        }
+      >
+        {openError}
+      </EmptyState>,
     );
   }
 
@@ -494,7 +515,7 @@ export function Reader({
   }
 
   if (currentDoc.status === "failed") {
-    return frame(null, <div className="reader-error">Extraction failed: {currentDoc.error ?? "unknown error"}</div>);
+    return frame(null, <EmptyState center role="alert">Extraction failed: {currentDoc.error ?? "unknown error"}</EmptyState>);
   }
 
   if (!isReadable(currentDoc) || !text) {
@@ -517,7 +538,7 @@ export function Reader({
   // `PlayerBar` stuck on "Loading…" forever, since it never sees chunks).
   // Say so plainly instead.
   if (chunks.length === 0) {
-    return frame(null, <div className="reader-empty">No readable text in this document</div>);
+    return frame(null, <EmptyState center>No readable text in this document</EmptyState>);
   }
 
   const chapterId = currentChapterId ?? text.chapters[0]?.id;

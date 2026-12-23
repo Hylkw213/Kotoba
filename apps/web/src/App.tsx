@@ -60,7 +60,7 @@ import { addAndOpen } from "./store/uploads";
 import "./settings.css";
 import "./bookmarks.css";
 import "./generation.css";
-import { IconButton, NavItem, SearchField } from "./ui";
+import { IconButton, NavItem, PageHeader, SearchField } from "./ui";
 
 const PARTIAL_TEXT_POLL_MS = 10_000;
 
@@ -194,14 +194,11 @@ function SideNavItem({
   );
 }
 
-/** Page title row (28px) with optional tools (search) at the right. */
-function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
+/** A tab's header, with the engine notices under it. */
+function TabHeader({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <>
-    <div className="page-header">
-      <h1 className="page-title">{title}</h1>
-      {children && <div className="page-header-tools">{children}</div>}
-    </div>
+    <PageHeader title={title}>{children}</PageHeader>
     <BannerSlot />
     </>
   );
@@ -438,9 +435,9 @@ export default function App() {
       case "documents":
         return (
           <>
-            <PageHeader title="Uploads">
+            <TabHeader title="Uploads">
               <SearchField className="library-tab-search" value={uploadsQuery} onChange={setUploadsQuery} label="Search uploads" />
-            </PageHeader>
+            </TabHeader>
             <div className="library-panel">
               <Upload onUploaded={(docId) => navigateToDoc(docId)} />
               <Library
@@ -463,7 +460,7 @@ export default function App() {
       case "queue":
         return (
           <QueueTab
-              header={(tools) => <PageHeader title="Queue">{tools}</PageHeader>}
+              header={(tools) => <TabHeader title="Queue">{tools}</TabHeader>}
               currentDocId={hashDocId}
               onSelect={(docId) => navigateToDoc(docId)}
               onChooseBooks={() => selectSidebarTab("library")}
@@ -476,7 +473,7 @@ export default function App() {
       case "disk":
         return (
           <OnDiskTab
-            header={(tools) => <PageHeader title="Storage">{tools}</PageHeader>}
+            header={(tools) => <TabHeader title="Storage">{tools}</TabHeader>}
             currentDocId={hashDocId}
             onSelect={(docId) => navigateToDoc(docId)}
           />
@@ -484,7 +481,7 @@ export default function App() {
       default:
         return (
           <>
-            <PageHeader title="Trash" />
+            <TabHeader title="Trash" />
             <div className="library-panel">
               <Trash />
             </div>

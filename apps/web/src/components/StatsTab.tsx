@@ -15,7 +15,7 @@ import {
 import { formatDuration } from "../lib/format";
 import { CoverThumb } from "./CoverThumb";
 import "../stats.css";
-import { Button, SegmentedControl, TextButton } from "../ui";
+import { Button, Card, EmptyState, ErrorText, SectionTitle, SegmentedControl, TextButton } from "../ui";
 
 const REFRESH_MS = 60_000;
 const PERIODS: { value: StatsPeriod; label: string }[] = [
@@ -78,7 +78,7 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
   if (!data) {
     return (
       <div className="library-panel">
-        <p className="library-tab-message">{error ?? "Loading…"}</p>
+        <EmptyState role={error ? "alert" : "status"}>{error ?? "Loading…"}</EmptyState>
       </div>
     );
   }
@@ -93,9 +93,9 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
   return (
     <div className="library-panel stats">
       {error && (
-        <p className="stats-error" role="alert">
+        <ErrorText className="stats-error">
           {error}
-        </p>
+        </ErrorText>
       )}
       <SegmentedControl
         className="stats-period"
@@ -106,19 +106,19 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
       />
 
       <dl className="stats-cards">
-        <div className="stats-card">
+        <Card className="stats-card">
           <dt>Listened</dt>
           <dd>{formatDuration(data.total_listened_s)}</dd>
           {faster && <span className="stats-card-note">{formatDuration(data.total_content_s)} of book</span>}
-        </div>
-        <div className="stats-card">
+        </Card>
+        <Card className="stats-card">
           <dt>Current streak</dt>
           <dd>{streak === 1 ? "1 day" : `${streak} days`}</dd>
-        </div>
-        <div className="stats-card">
+        </Card>
+        <Card className="stats-card">
           <dt>Finished this year</dt>
           <dd>{data.finished_this_year === 1 ? "1 book" : `${data.finished_this_year} books`}</dd>
-        </div>
+        </Card>
       </dl>
 
       {/* Nothing to draw: the message below says so on its own. */}
@@ -184,13 +184,13 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
       )}
 
       {empty ? (
-        <p className="library-tab-message">
+        <EmptyState>
           Nothing listened to in this period yet. Press play on a book and it shows up here.
-        </p>
+        </EmptyState>
       ) : (
         <>
-          <h2 className="stats-heading">By book</h2>
-          <ul className="stats-books">
+          <SectionTitle as="h2">By book</SectionTitle>
+          <Card as="ul" rows className="stats-books">
             {data.books.map((b) => {
               const hasCover = documents.find((d) => d.id === b.document_id)?.has_cover ?? false;
               return (
@@ -211,7 +211,7 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
                 </li>
               );
             })}
-          </ul>
+          </Card>
         </>
       )}
 

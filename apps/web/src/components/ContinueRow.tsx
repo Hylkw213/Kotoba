@@ -6,7 +6,7 @@ import { CoverThumb } from "./CoverThumb";
 import { NowPlayingBadge, type HeaderSelection } from "./Library";
 import { IconChevronLeft, IconChevronRight } from "../ui/icons";
 import { useLongPress } from "../lib/longPress";
-import { CoverCheck, IconButton, RowButton } from "../ui";
+import { CoverCheck, IconButton, ProgressBar, RowButton, SectionTitle } from "../ui";
 
 /** Max cards in the "Continue listening" row. */
 export const CONTINUE_LIMIT = 12;
@@ -65,23 +65,6 @@ export function arrowState(
   return { left: scrollLeft > 1, right: scrollLeft < max - 1 };
 }
 
-/** The thin 3px reading bar under a cover (accent fill on the track). */
-function ReadingBar({ fraction }: { fraction: number | null }) {
-  const pct = fraction == null ? 0 : Math.max(0, Math.min(100, Math.round(fraction * 100)));
-  return (
-    <div
-      className="continue-bar"
-      role="progressbar"
-      aria-label="Reading progress"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={pct}
-    >
-      <div className="continue-bar-fill" style={{ width: `${pct}%` }} />
-    </div>
-  );
-}
-
 /** Horizontally scrolling row of in-progress books at the top of the Library tab.
  * Renders nothing when `hidden` (an active search) or there's nothing to
  * resume. Cards reuse the grid's `.library-item` styles. With `selection`
@@ -134,7 +117,9 @@ export function ContinueRow({
   if (items.length === 0) return null;
   return (
     <section className="continue-row" aria-label="Continue listening">
-      <h2 className="section-heading continue-row-heading">Continue</h2>
+      <SectionTitle as="h2" size="lg">
+        Continue
+      </SectionTitle>
       <div className="continue-row-viewport">
         {arrows.left && (
           <IconButton variant="quiet"
@@ -203,7 +188,7 @@ export function ContinueRow({
               )}
               {selecting && <CoverCheck as="mark" checked={selected} className="library-item-check" />}
             </div>
-            <ReadingBar fraction={doc.reading_progress ?? null} />
+            <ProgressBar className="continue-bar" value={(doc.reading_progress ?? 0) * 100} label="Reading progress" />
             <div className="library-item-info">
               <div className="library-item-title">{doc.title}</div>
               <div className="library-item-meta">

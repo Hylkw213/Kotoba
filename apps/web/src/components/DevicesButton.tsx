@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { TransferResult } from "../connect/transfer";
 import { DevicesGlyph, Stroke } from "../ui/icons";
-import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, useDropdown } from "../ui";
+import { ErrorText, IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, useDropdown } from "../ui";
 import "./nowPlaying.css";
 
 export type DeviceId = "desktop" | "phone";
@@ -134,9 +134,9 @@ export function DevicesButton({
             </>
           )}
           {message && (
-            <div className="devices-message" role="status">
+            <ErrorText as="div" className="devices-message" role="status">
               {message}
-            </div>
+            </ErrorText>
           )}
         </Menu>
       )}

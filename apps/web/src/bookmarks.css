@@ -1,5 +1,5 @@
 /* Bookmarks and notes: margin markers, right-click menu, note dialog, panel.
- * Tokens come from the top of styles.css. */
+ * Tokens: ../tokens.css. */
 
 /* ---- reader text ---- */
 .reader-column .reader-block,
@@ -28,27 +28,26 @@
 
 .sentence-menu {
   position: fixed;
-  z-index: 60;
+  z-index: var(--z-toast);
   min-width: 200px;
 }
 
 /* ---- note dialog ---- */
 .bookmark-dialog { width: 30rem; }
-.bookmark-dialog-body { padding: 0 24px 20px; display: flex; flex-direction: column; gap: 12px; }
+.bookmark-dialog-body { padding: 0 var(--space-9) var(--space-8); display: flex; flex-direction: column; gap: var(--space-6); }
 .bookmark-quote {
   margin: 0;
-  padding: 2px 0 2px 12px;
+  padding: var(--space-1) 0 var(--space-1) var(--space-6);
   border-left: 3px solid var(--border);
   color: var(--text-muted);
   font-family: var(--font-serif);
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: var(--font-size-xl);
+  line-height: var(--leading-normal);
   max-height: 9em;
   overflow-y: auto;
 }
 .bookmark-note-input { width: 100%; }
-.bookmark-error { margin: 0; color: var(--danger); font-size: 13px; }
-.bookmark-dialog-actions { display: flex; align-items: center; gap: 8px; }
+.bookmark-dialog-actions { display: flex; align-items: center; gap: var(--space-4); }
 .bookmark-dialog-spacer { flex: 1; }
 
 /* ---- panel (top bar) ---- */
@@ -58,12 +57,12 @@
   top: 1px;
   right: 1px;
   min-width: 14px;
-  padding: 0 3px;
-  border-radius: 7px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
   background: var(--play-bg);
   color: var(--play-fg);
-  font-size: 10px;
-  font-weight: 600;
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-bold);
   line-height: 14px;
   text-align: center;
 }
@@ -72,19 +71,17 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 8px 8px;
+  padding: var(--space-3) var(--space-4) var(--space-4);
 }
-
-.bookmarks-empty { margin: 0; padding: 4px 8px 10px; color: var(--text-muted); font-size: 13px; }
-.bookmarks-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.bookmark-row { display: flex; flex-direction: column; border-radius: 8px; }
+.bookmarks-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.bookmark-row { display: flex; flex-direction: column; border-radius: var(--radius-lg); }
 .bookmark-row:hover { background: color-mix(in srgb, var(--bg-selected) 55%, transparent); }
 .bookmark-row-main {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--space-2);
   width: 100%;
-  padding: 8px 10px 4px;
+  padding: var(--space-4) var(--space-5) var(--space-2);
 }
 .bookmark-row.lost .bookmark-row-quote { color: var(--text-muted); }
 .bookmark-row-quote {
@@ -93,9 +90,9 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   font-family: var(--font-serif);
-  font-size: 14px;
-  line-height: 1.4;
+  font-size: var(--font-size-lg);
+  line-height: var(--leading-snug);
 }
-.bookmark-row-note { font-size: 13px; white-space: pre-wrap; }
-.bookmark-row-meta { font-size: 11px; color: var(--text-muted); }
-.bookmark-row-actions { display: flex; gap: 4px; padding: 0 8px 6px; }
+.bookmark-row-note { font-size: var(--font-size-md); white-space: pre-wrap; }
+.bookmark-row-meta { font-size: var(--font-size-xs); color: var(--text-muted); }
+.bookmark-row-actions { display: flex; gap: var(--space-2); padding: 0 var(--space-4) var(--space-3); }

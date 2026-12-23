@@ -315,7 +315,7 @@ describe("Reader top bar and chapter list", () => {
     });
     const { onClose } = render();
     expect(container.querySelector(".reader-topbar-title")?.textContent).toBe("A Long Book Title");
-    const panel = container.querySelector(".reader-open-error")!;
+    const panel = container.querySelector(".ui-empty-state")!;
     expect(panel.querySelector("h2")?.textContent).toBe("Couldn\u2019t open this book".replace("\u2019", "'"));
     expect(panel.querySelector("p")?.textContent).toBe("Kotoba's engine didn't respond in time.");
     const [retry, back] = Array.from(panel.querySelectorAll("button"));

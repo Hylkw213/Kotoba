@@ -4,7 +4,7 @@ import * as api from "../api/client";
 import type { Document } from "../api/types";
 import { CoverThumb } from "./CoverThumb";
 import { TRASH_RETENTION_DAYS } from "../lib/trash";
-import { Button } from "../ui";
+import { Button, EmptyState } from "../ui";
 
 /** "N days left" (never negative -- a document the purge hasn't gotten to
  * yet the moment it crosses the deadline still reads "0 days left" rather
@@ -34,11 +34,11 @@ export function Trash() {
   }, [loadTrash]);
 
   if (trashLoading && trash.length === 0) {
-    return <p className="library-tab-message">Loading…</p>;
+    return <EmptyState role="status">Loading…</EmptyState>;
   }
 
   if (trash.length === 0) {
-    return <div className="library-empty">Trash is empty.</div>;
+    return <EmptyState>Trash is empty.</EmptyState>;
   }
 
   return (

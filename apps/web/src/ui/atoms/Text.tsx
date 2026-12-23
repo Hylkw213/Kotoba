@@ -16,7 +16,7 @@ export function Hint({
   return <Tag className={cx("ui-hint", size === "md" && "ui-hint--md", className)} {...rest} />;
 }
 
-/** Why something failed, in the danger colour. Announced (`role="alert"`)
+/** Why something failed: plain text behind a red dot. Announced (`role="alert"`)
  * unless the caller passes another role. */
 export function ErrorText({
   as: Tag = "p",

@@ -4,7 +4,7 @@ import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import type { StorageAudio } from "../api/types";
 import { useReaderStore } from "../store/reader";
 import { formatBytes } from "../lib/format";
-import { Button, ErrorText } from "../ui";
+import { Button, EmptyState, ErrorText } from "../ui";
 
 /** While a book is being prepared storage changes with no event, so it is
  * re-read on a slow safety net (`storage.changed` covers deletions at once). */
@@ -99,7 +99,7 @@ export function StorageAudioList() {
         </ErrorText>
       )}
       {docs.length === 0 ? (
-        <p className="storage-audio-empty">No audio is stored on this computer.</p>
+        <EmptyState>No audio is stored on this computer.</EmptyState>
       ) : (
         <ul className="storage-audio-list">
           {docs.map((d) => {

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../logic/history.dart';
 import '../logic/library_view.dart' show seriesLabel;
 import '../protocol/models.dart';
+import '../theme/tokens.dart';
 import 'cover.dart';
 
 /// A library grid cell: 2:3 cover (4dp corners, soft shadow), the title on up
@@ -76,7 +77,7 @@ class DocCard extends StatelessWidget {
     final card = InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(Radii.lg),
       child: LayoutBuilder(
         builder: (context, c) => Column(
           mainAxisSize: MainAxisSize.min,

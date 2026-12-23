@@ -10,7 +10,7 @@
     height: 32px;
     padding: 0;
     border: none;
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     background: transparent;
     color: var(--text-muted);
     line-height: 1;
@@ -29,7 +29,7 @@
 
   .ui-icon-button--sm { width: 28px; height: 28px; }
   .ui-icon-button--sm svg { width: 14px; height: 14px; }
-  .ui-icon-button--xs { width: 20px; height: 18px; border-radius: 4px; }
+  .ui-icon-button--xs { width: 20px; height: 18px; border-radius: var(--radius-sm); }
   .ui-icon-button--xs:hover:not(:disabled) { background: transparent; }
   .ui-icon-button--round { border-radius: 50%; }
 

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useCollectionsStore } from "../store/collections";
-import { Button, Modal, RowButton, TextInput } from "../ui";
+import { Button, EmptyState, ErrorText, Modal, RowButton, TextInput } from "../ui";
 
 /** "Add to collection…" for a multi-book selection: pick a collection (or
  * start a new one) and every selected book goes into it. The one-book
@@ -39,7 +39,7 @@ export function AddBooksToCollectionDialog({
     <Modal title="Add to collection" className="collections-dialog" onClose={onClose}>
       <div className="collections-body">
         <p className="collections-book">{noun}</p>
-        {collections.length === 0 && <p className="collections-empty">No collections yet. Create one below.</p>}
+        {collections.length === 0 && <EmptyState>No collections yet. Create one below.</EmptyState>}
         <ul className="collections-list">
           {collections.map((c) => (
             <li key={c.id} className="collections-row">
@@ -81,7 +81,7 @@ export function AddBooksToCollectionDialog({
             Create and add
           </Button>
         </form>
-        {error && <p className="collections-error" role="alert">{error}</p>}
+        {error && <ErrorText>{error}</ErrorText>}
       </div>
     </Modal>
   );

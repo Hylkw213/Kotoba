@@ -10,7 +10,7 @@ import { useBookmarksStore } from "../store/bookmarks";
 import { useReaderStore } from "../store/reader";
 import { bookmarksToMarkdown, notesFileName, sentenceOrder, sortByPosition } from "../lib/bookmarks";
 import { BookmarkListGlyph } from "../ui/icons";
-import { Button, IconButton, Popover, RowButton, useDropdown } from "../ui";
+import { Button, EmptyState, IconButton, Popover, RowButton, useDropdown } from "../ui";
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -67,9 +67,9 @@ export function BookmarksMenu() {
             </Button>
           </div>
           {sorted.length === 0 && (
-            <p className="bookmarks-empty">
+            <EmptyState>
               No bookmarks yet. Press B while listening, or right-click a sentence in the text.
-            </p>
+            </EmptyState>
           )}
           <ul className="bookmarks-list">
             {sorted.map((b) => (

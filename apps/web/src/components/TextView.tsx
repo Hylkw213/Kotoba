@@ -12,7 +12,7 @@ import { coveredSentenceIds, sentenceOrder } from "../lib/bookmarks";
 import { BookmarkGlyph } from "../ui/icons";
 import { useSentenceContextMenu } from "./SentenceContextMenu";
 import { useManualScroll } from "./useManualScroll";
-import { IconButton } from "../ui";
+import { EmptyState, IconButton } from "../ui";
 
 const readerWrap = () => document.querySelector<HTMLElement>(".reader-column-wrap");
 
@@ -472,7 +472,7 @@ export function TextView({
   );
 
   if (blocks.length === 0) {
-    return <div className="reader-empty">This book has no readable text.</div>;
+    return <EmptyState center>This book has no readable text.</EmptyState>;
   }
 
   // Windowed render: [spacer] blocks [spacer] blocks ... [spacer]. Plain

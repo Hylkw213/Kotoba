@@ -1,0 +1,28 @@
+/* <EmptyState>. Tokens: ../tokens.css. */
+@layer ui {
+  .ui-empty-state { padding: var(--space-4) 0; font-size: var(--font-size-md); color: var(--text-muted); }
+  .ui-empty-state-text { margin: 0; max-width: 66ch; line-height: var(--leading-normal); text-wrap: pretty; }
+  .ui-empty-state-title { margin: 0; font-size: var(--font-size-3xl); font-weight: var(--weight-bold); line-height: var(--leading-tight); color: var(--text); }
+  .ui-empty-state--full {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-4);
+    padding: var(--space-11) 0;
+    font-size: var(--font-size-lg);
+  }
+  .ui-empty-state--full > .ui-empty-state-text { max-width: 44ch; }
+  .ui-empty-state-action { display: flex; flex-wrap: wrap; gap: var(--space-5); margin-top: var(--space-4); }
+  .ui-empty-state--center {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-4);
+    padding: var(--space-9);
+    font-size: var(--font-size-lg);
+    text-align: center;
+  }
+  .ui-empty-state--center > .ui-empty-state-action { justify-content: center; }
+}

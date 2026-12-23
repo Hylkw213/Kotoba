@@ -1,0 +1,19 @@
+/* <SectionTitle>. Tokens: ../tokens.css. */
+@layer ui {
+  .ui-section-title {
+    margin: 0 0 var(--space-4);
+    font-size: var(--font-size-lg);
+    font-weight: var(--weight-bold);
+    line-height: var(--leading-snug);
+    color: var(--text);
+  }
+  .ui-section-title--lg { margin-bottom: var(--space-6); font-size: var(--font-size-3xl); line-height: var(--leading-tight); letter-spacing: -0.01em; }
+  .ui-section-title--md { font-size: var(--font-size-xl); letter-spacing: -0.01em; }
+  .ui-section-title--label { font-size: var(--font-size-md); color: var(--text-muted); }
+  .ui-section-title-count {
+    margin-left: var(--space-1);
+    font-weight: var(--weight-regular);
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+}

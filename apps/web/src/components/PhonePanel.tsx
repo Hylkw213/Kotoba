@@ -6,7 +6,7 @@ import {
   type PhonePairing,
 } from "../lib/desktop";
 import "../settings.css";
-import { Button, ErrorText, Hint, Modal } from "../ui";
+import { Button, ErrorText, Hint, Modal, SectionTitle } from "../ui";
 
 /** "just now", "5 min ago", ... for a past epoch-ms timestamp. */
 export function relativeTime(ts: number | null, now: number): string {
@@ -173,7 +173,7 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
           </section>
         ) : (
           <section aria-label="Paired phones">
-            <h3 className="phone-heading">Paired phones</h3>
+            <SectionTitle size="label">Paired phones</SectionTitle>
             {devices.length === 0 ? (
               <Hint className="settings-desc">No phones paired yet.</Hint>
             ) : (

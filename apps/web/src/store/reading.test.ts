@@ -37,7 +37,7 @@ describe("reading settings", () => {
 });
 
 describe("strong highlight", () => {
-  const css = readFileSync(`${process.cwd()}/src/styles.css`, "utf8");
+  const css = readFileSync(`${process.cwd()}/src/ui/tokens.css`, "utf8");
   const values = (name: string) => [...css.matchAll(new RegExp(`^\\s+--${name}: (#\\w{6});`, "gm"))].map((m) => m[1]);
   const luminance = (hex: string) => {
     const [r, g, b] = [1, 3, 5]

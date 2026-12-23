@@ -1,0 +1,6 @@
+/* <Card>. Tokens: ../tokens.css. */
+@layer ui {
+  .ui-card { margin: 0; padding: var(--space-6); border-radius: var(--radius-xl); background: var(--fill-subtle); list-style: none; }
+  .ui-card--rows { padding: 0 var(--space-7); }
+  .ui-card--rows > * + * { border-top: 1px solid var(--hairline); }
+}

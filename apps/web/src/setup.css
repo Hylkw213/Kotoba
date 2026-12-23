@@ -2,7 +2,7 @@
  * base from settings.css. Above every other modal: nothing else works until
  * setup is done. */
 .setup-overlay {
-  z-index: 1000;
+  z-index: var(--z-setup);
 }
 
 .modal.setup-dialog {
@@ -10,48 +10,26 @@
 }
 
 .setup-body {
-  padding: 0 24px 22px;
+  padding: 0 var(--space-9) var(--space-9);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-6);
 }
 
 .setup-intro {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: var(--font-size-md);
+  line-height: var(--leading-normal);
   color: var(--text-muted);
 }
 
-.setup-bar {
-  position: relative;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--track);
-  overflow: hidden;
-  margin-top: 4px;
-}
-.setup-bar-fill {
-  height: 100%;
-  border-radius: 3px;
-  background: var(--accent);
-  transition: width 0.3s ease-out;
-}
-.setup-bar-indeterminate {
-  background: linear-gradient(90deg, var(--track) 0%, var(--accent) 50%, var(--track) 100%);
-  background-size: 200% 100%;
-  animation: setup-loading 1.5s infinite;
-}
-@keyframes setup-loading {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
+.setup-bar { margin-top: var(--space-2); }
 
 .setup-step {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
-  font-size: 13px;
+  gap: var(--space-6);
+  font-size: var(--font-size-md);
 }
 .setup-step-text {
   min-width: 0;
@@ -65,8 +43,8 @@
 }
 
 .setup-detail {
-  margin-top: -6px;
-  font-size: 12px;
+  margin-top: calc(-1 * var(--space-3));
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   overflow: hidden;
@@ -77,20 +55,20 @@
 .setup-command {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--bg);
 }
 .setup-command code {
   flex: 1;
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   word-break: break-all;
 }
 
 .setup-error-details {
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
 }
 .setup-error-details summary {
@@ -101,23 +79,23 @@
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
-  margin: 8px 0 0;
-  padding: 8px 10px;
+  margin: var(--space-4) 0 0;
+  padding: var(--space-4) var(--space-5);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--bg);
 }
 
 .setup-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-4);
   justify-content: flex-end;
 }
 .setup-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--accent-contrast);
+  color: var(--play-fg);
 }
 
 /* Minimized: a small pill at the bottom right; clicking brings it back. */
@@ -125,11 +103,11 @@
   position: fixed;
   right: 16px;
   bottom: 16px;
-  z-index: 1000;
+  z-index: var(--z-setup);
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-6);
   font-variant-numeric: tabular-nums;
 }
 .setup-pill-spinner {
@@ -145,8 +123,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .setup-bar-indeterminate { animation: none; background: var(--accent); opacity: 0.5; }
-  .setup-bar-fill { transition: none; }
   .setup-pill-spinner { animation: none; }
 }
 
@@ -156,7 +132,7 @@
 /* Full width, so a quiet fill: the white primary is too loud at this size. */
 .settings-save.welcome-choose {
   min-height: 44px;
-  margin-top: 4px;
+  margin-top: var(--space-2);
   border-color: var(--border);
   background: var(--bg-selected);
   color: var(--text);

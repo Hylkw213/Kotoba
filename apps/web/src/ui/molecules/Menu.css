@@ -1,36 +1,36 @@
 /* Popovers and menus (<Popover>, <Menu>, <MenuItem>). One surface, one row
  * look for every menu in the app. Placement (top/left/..., width, z-index)
- * is the feature's. Tokens come from the top of styles.css. */
+ * is the feature's. Tokens: ../tokens.css. */
 @layer ui {
   .ui-popover {
     position: absolute;
-    z-index: 30;
+    z-index: var(--z-popover);
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-1);
     min-width: 12rem;
-    padding: 4px;
+    padding: var(--space-2);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: var(--radius-xl);
     background: var(--bg-raised);
     color: var(--text);
     font-family: var(--font-ui);
-    font-size: 13px;
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.2);
+    font-size: var(--font-size-md);
+    box-shadow: var(--shadow-popover);
     cursor: default;
   }
 
-  .ui-menu-inline { display: flex; flex-direction: column; gap: 2px; }
+  .ui-menu-inline { display: flex; flex-direction: column; gap: var(--space-1); }
 
   .ui-menu-item {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-4);
     width: 100%;
     min-height: 32px;
-    padding: 0 10px;
+    padding: 0 var(--space-5);
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: none;
     color: var(--text);
     font: inherit;
@@ -42,10 +42,10 @@
   .ui-menu-item:focus-visible { background: var(--bg-selected); }
   .ui-menu-item:focus-visible { outline: none; }
   .ui-menu-item:disabled { opacity: 0.45; cursor: default; }
-  .ui-menu-item--current { background: var(--bg-selected); font-weight: 600; }
+  .ui-menu-item--current { background: var(--bg-selected); font-weight: var(--weight-bold); }
   .ui-menu-item--muted { color: var(--text-muted); }
   .ui-menu-item--current.ui-menu-item--muted { color: var(--text); }
-  .ui-menu-item--two-lines { padding-top: 6px; padding-bottom: 6px; white-space: normal; }
+  .ui-menu-item--two-lines { padding-top: var(--space-3); padding-bottom: var(--space-3); white-space: normal; }
   .ui-menu-item--two-lines .ui-menu-item-label {
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -54,7 +54,7 @@
   .ui-menu-item--danger { color: var(--danger); }
   .ui-menu-item--danger .ui-menu-item-icon { color: var(--danger); }
 
-  .ui-menu-item--described { align-items: flex-start; padding: 8px 10px; white-space: normal; }
+  .ui-menu-item--described { align-items: flex-start; padding: var(--space-4) var(--space-5); white-space: normal; }
   .ui-menu-item-icon {
     display: inline-flex;
     flex: none;
@@ -62,15 +62,15 @@
     color: var(--text-muted);
   }
   .ui-menu-item-icon svg { width: 16px; height: 16px; }
-  .ui-menu-item-text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+  .ui-menu-item-text { display: flex; flex: 1; flex-direction: column; gap: var(--space-1); min-width: 0; }
   .ui-menu-item-label { overflow: hidden; text-overflow: ellipsis; }
-  .ui-menu-item--described .ui-menu-item-label { font-weight: 600; white-space: nowrap; }
+  .ui-menu-item--described .ui-menu-item-label { font-weight: var(--weight-bold); white-space: nowrap; }
   .ui-menu-item--described .ui-menu-item-icon { margin-top: 1px; }
-  .ui-menu-item-desc { color: var(--text-muted); font-size: 12px; line-height: 1.35; }
-  .ui-menu-item-trailing { display: inline-flex; flex: none; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .ui-menu-item-desc { color: var(--text-muted); font-size: var(--font-size-sm); line-height: var(--leading-snug); }
+  .ui-menu-item-trailing { display: inline-flex; flex: none; align-items: center; gap: var(--space-4); color: var(--text-muted); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
   .ui-menu-item-check { display: inline-flex; flex: none; width: 16px; }
   .ui-menu-item-check svg { width: 14px; height: 14px; }
 
-  .ui-menu-separator { margin: 4px 6px; border-top: 1px solid var(--border); }
-  .ui-menu-label { padding: 6px 10px; color: var(--text-muted); font-size: 12px; font-weight: 600; }
+  .ui-menu-separator { margin: var(--space-2) var(--space-3); border-top: 1px solid var(--border); }
+  .ui-menu-label { padding: var(--space-3) var(--space-5); color: var(--text-muted); font-size: var(--font-size-sm); font-weight: var(--weight-bold); }
 }

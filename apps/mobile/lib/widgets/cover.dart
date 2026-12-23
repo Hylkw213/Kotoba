@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../protocol/models.dart';
 import '../state/local_books.dart';
+import '../theme/tokens.dart';
 
 /// Cover bytes by doc id, least recently used first; at most
 /// [_coverCacheMax] bytes are kept (a big library would otherwise keep
@@ -122,7 +123,7 @@ class CoverImage extends StatelessWidget {
         ? c
         : DecoratedBox(
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: BorderRadius.circular(Radii.sm),
               boxShadow: [
                 BoxShadow(
                   color: cs.shadow.withValues(alpha: 0.18),
@@ -139,7 +140,7 @@ class CoverImage extends StatelessWidget {
         height: height,
         decoration: BoxDecoration(
           color: cs.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(Radii.sm),
         ),
         child: title == null || title!.trim().isEmpty || width < 80
             ? Icon(
@@ -193,7 +194,7 @@ class CoverImage extends StatelessWidget {
         if (natural) {
           return lift(
             ClipRRect(
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: BorderRadius.circular(Radii.sm),
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: width),
                 child: Image.memory(
@@ -209,7 +210,7 @@ class CoverImage extends StatelessWidget {
         }
         return lift(
           ClipRRect(
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(Radii.sm),
             child: Image.memory(
               bytes,
               width: width,

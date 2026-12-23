@@ -22,6 +22,7 @@ import '../player/player_entry.dart';
 import '../player/player_host.dart' show PlayerHost;
 import '../player/player_store.dart' show SavedPosition;
 import '../state/chunk_downloader.dart' show BookDownloader;
+import '../theme/tokens.dart';
 import '../widgets/connection_banner.dart';
 import '../widgets/cover.dart';
 import '../storage/download.dart';
@@ -1661,7 +1662,7 @@ class _ContinueRail extends StatelessWidget {
             width: 140,
             child: InkWell(
               key: Key('continue-${d.id}'),
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(Radii.lg),
               onTap: () => onTap(d),
               onLongPress: onLongPress == null ? null : () => onLongPress!(d),
               child: Column(
@@ -1675,7 +1676,7 @@ class _ContinueRail extends StatelessWidget {
                     key: Key('continue-progress-${d.id}'),
                     value: fraction,
                     minHeight: 3,
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(Radii.xs),
                   ),
                   const SizedBox(height: 8),
                   Text(

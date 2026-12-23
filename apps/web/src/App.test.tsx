@@ -282,7 +282,7 @@ describe("App library page nav (All books / Uploads / Queue)", () => {
   const navItem = (label: string) =>
     Array.from(nav().querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === label)!;
   const click = (el: Element) => el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-  const pageTitle = () => container.querySelector(".page-title")?.textContent;
+  const pageTitle = () => container.querySelector(".ui-page-title")?.textContent;
 
   it("with no document open, the nav + library page fill the page: no sidebar, divider or <main>", async () => {
     await act(async () => {
@@ -475,7 +475,7 @@ describe("App library page nav (All books / Uploads / Queue)", () => {
     expect(pageTitle()).toBe("Library");
     // The unconfigured empty state (LibraryTab is real here) -- see the
     // dedicated describe block below for its own assertions.
-    expect(container.querySelector(".library-tab-message")?.textContent).toBe(
+    expect(container.querySelector(".ui-empty-state-title")?.textContent).toBe(
       "No library folder configured",
     );
   });
@@ -665,7 +665,7 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
       switchToLibraryTab();
     });
 
-    expect(container.querySelector(".library-tab-message")?.textContent).toBe(
+    expect(container.querySelector(".ui-empty-state-title")?.textContent).toBe(
       "No library folder configured",
     );
     const openSettingsButton = container.querySelector<HTMLButtonElement>(".library-tab-open-settings");
@@ -685,8 +685,8 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
     await act(async () => {
       switchToLibraryTab();
     });
-    const header = container.querySelector(".page-header")!;
-    expect(header.querySelector(".page-title")?.textContent).toBe("Library");
+    const header = container.querySelector(".ui-page-header")!;
+    expect(header.querySelector(".ui-page-title")?.textContent).toBe("Library");
     expect(header.querySelector('input[aria-label="Search library"]')?.getAttribute("placeholder")).toBe("Search");
     expect(capturedLibraryProps && (capturedLibraryProps as { heading?: string }).heading).toBe("All books");
   });
@@ -699,7 +699,7 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
     await act(async () => {
       switchToLibraryTab();
     });
-    const header = container.querySelector(".page-header")!;
+    const header = container.querySelector(".ui-page-header")!;
     expect(Array.from(header.querySelectorAll("button")).some((b) => /rescan/i.test(b.textContent ?? ""))).toBe(false);
   });
 

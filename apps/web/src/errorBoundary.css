@@ -5,7 +5,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: var(--space-9);
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
@@ -13,37 +13,37 @@
 
 .error-boundary-panel {
   width: min(480px, 100%);
-  padding: 28px 28px 24px;
+  padding: var(--space-9) var(--space-9) var(--space-9);
   background: var(--bg-raised);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
 }
 
 .error-boundary-panel h1 {
-  margin: 0 0 8px;
-  font-size: 20px;
-  font-weight: 700;
+  margin: 0 0 var(--space-4);
+  font-size: var(--font-size-3xl);
+  font-weight: var(--weight-bold);
   color: var(--text);
 }
 
 .error-boundary-message {
-  margin: 0 0 16px;
-  font-size: 14px;
-  line-height: 1.45;
+  margin: 0 0 var(--space-7);
+  font-size: var(--font-size-lg);
+  line-height: var(--leading-normal);
   color: var(--text-muted);
   word-break: break-word;
 }
 
 .error-boundary-panel details {
-  margin-bottom: 20px;
+  margin-bottom: var(--space-8);
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: var(--font-size-md);
 }
 
 .error-boundary-panel summary {
   cursor: pointer;
   width: fit-content;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .error-boundary-panel summary:hover {
@@ -53,15 +53,15 @@
 .error-boundary-panel pre {
   max-height: 40vh;
   overflow: auto;
-  margin: 8px 0 0;
-  padding: 12px;
+  margin: var(--space-4) 0 0;
+  padding: var(--space-6);
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-normal);
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   white-space: pre-wrap;
   word-break: break-word;
 }

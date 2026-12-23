@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { IconButton, Popover, RowButton, TextInput, useOutsidePress } from "../ui";
+import { EmptyState, IconButton, Popover, RowButton, TextInput, useOutsidePress } from "../ui";
 import { IconClose, IconSearch } from "../ui/icons";
 import { usePlayer } from "../player/PlayerContext";
 import { useReaderStore } from "../store/reader";
@@ -208,9 +208,9 @@ export function BookSearch() {
             </IconButton>
           </div>
           <div className="book-search-body" role={hits.length > 0 ? "listbox" : undefined} aria-label={hits.length > 0 ? "Search results" : undefined}>
-            {busy && <div className="book-search-empty">Searching…</div>}
+            {busy && <EmptyState className="book-search-empty" role="status">Searching…</EmptyState>}
             {!busy && query.trim().length > 0 && hits.length === 0 && (
-              <div className="book-search-empty">No matches in this book.</div>
+              <EmptyState className="book-search-empty">No matches in this book.</EmptyState>
             )}
             {!busy &&
               query.trim().length > 0 &&
@@ -245,7 +245,7 @@ export function BookSearch() {
                 );
               })}
             {!busy && query.trim().length === 0 && (
-              <div className="book-search-empty">Type to search this book’s text.</div>
+              <EmptyState className="book-search-empty">Type to search this book’s text.</EmptyState>
             )}
           </div>
           {query.trim().length > 0 && <div className="book-search-count">{countText}</div>}

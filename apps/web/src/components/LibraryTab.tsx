@@ -17,7 +17,7 @@ import {
   type LibrarySort,
 } from "../lib/libraryGrouping";
 import { normalizeForSearch } from "../lib/bookSearch";
-import { Button, SearchField, Select, TextInput } from "../ui";
+import { Button, EmptyState, ErrorText, PageHeader, SearchField, Select, TextInput } from "../ui";
 
 /** "Library" sidebar tab: the auto-imported contents of the folder
  * configured in Settings (`settings.library_folder_path`) -- every
@@ -93,9 +93,7 @@ export function LibraryTab({
   }, [loadLibrary]);
 
   const title = fullPage ? (
-    <div className="page-header">
-      <h1 className="page-title">Library</h1>
-    </div>
+    <PageHeader title="Library" />
   ) : null;
   const banner = fullPage ? <BannerSlot /> : null;
 
@@ -105,7 +103,7 @@ export function LibraryTab({
       <>
         {title}
         {banner}
-        <p className="library-tab-message">Loading…</p>
+        <EmptyState role="status">Loading…</EmptyState>
       </>
     );
   }
@@ -115,14 +113,16 @@ export function LibraryTab({
       <>
         {title}
         {banner}
-      <div className="library-tab-empty-state">
-        <p className="library-tab-message">No library folder configured</p>
-        {onOpenSettings && (
-          <Button className="library-tab-open-settings" onClick={onOpenSettings}>
+      <EmptyState
+        title="No library folder configured"
+        action={
+          onOpenSettings && (
+            <Button className="library-tab-open-settings" onClick={onOpenSettings}>
             Open Settings
           </Button>
-        )}
-      </div>
+          )
+        }
+      />
       </>
     );
   }
@@ -167,13 +167,10 @@ export function LibraryTab({
     <div className="library-panel">
       {fullPage ? (
         <>
-        <div className="page-header">
-          <h1 className="page-title">Library</h1>
-          <div className="page-header-tools">
+        <PageHeader title="Library">
             {sortSelect}
             <SearchField className="library-tab-search" value={query} onChange={setQuery} label="Search library" />
-          </div>
-        </div>
+          </PageHeader>
         <BannerSlot />
         </>
       ) : (
@@ -189,9 +186,9 @@ export function LibraryTab({
         </div>
       )}
       {unreachable ? (
-        <p className="library-tab-sync-error" role="status">
+        <ErrorText className="library-tab-sync-error" role="status">
           {unreachable}. Kotoba syncs it again as soon as it answers.
-        </p>
+        </ErrorText>
       ) : null}
       <CollectionChips
         context={shelfContext}

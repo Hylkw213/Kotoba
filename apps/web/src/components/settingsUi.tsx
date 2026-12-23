@@ -1,6 +1,6 @@
 /** The building blocks of the Settings dialog: groups and rows. Its
  * controls are ui parts (`Switch`, `NumberField`, `Select` from ../ui). */
-import { ErrorText, Hint } from "../ui";
+import { Card, ErrorText, Hint, SectionTitle } from "../ui";
 
 /** A labelled setting row: label + muted description on the left, control
  * on the right. */
@@ -60,9 +60,13 @@ export function SettingsGroup({
 }) {
   return (
     <section className="settings-group" id={id}>
-      {title && <h4 className="settings-group-title">{title}</h4>}
+      {title && <SectionTitle as="h4" className="settings-group-title">
+          {title}
+        </SectionTitle>}
       {note && <p className="settings-group-note">{note}</p>}
-      <div className="settings-group-body">{children}</div>
+      <Card rows className="settings-group-body">
+        {children}
+      </Card>
     </section>
   );
 }

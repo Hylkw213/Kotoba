@@ -18,3 +18,7 @@ screen.
   copies.
 - Parts take parameters, not app data (no stores, api or models inside
   `lib/ui/`), and each has a widget test.
+
+Corners come from `Radii` in `lib/theme/tokens.dart`, colours from the theme.
+`tokens.dart` is generated from the web's `tokens.css`: never edit it, see
+`docs/design-system.md`.

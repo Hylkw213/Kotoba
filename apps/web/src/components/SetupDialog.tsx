@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getDesktopBridge, type SetupStatus } from "../lib/desktop";
-import { Button, Modal } from "../ui";
+import { Button, Modal, ProgressBar } from "../ui";
 import "../setup.css";
 
 /** The desktop app's first-run setup, as a popup over the app: on the first
@@ -88,16 +88,7 @@ export function SetupDialog() {
                 : "Kotoba is downloading the speech engine it needs to read aloud. This only happens once."}{" "}
               You can close Kotoba at any time: it picks up from here next time.
             </p>
-            <div
-              className={`setup-bar${pct == null ? " setup-bar-indeterminate" : ""}`}
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={pct ?? undefined}
-              aria-label="Setup progress"
-            >
-              {pct != null && <div className="setup-bar-fill" style={{ width: `${fraction! * 100}%` }} />}
-            </div>
+            <ProgressBar className="setup-bar" size="md" value={pct == null ? null : fraction! * 100} label="Setup progress" />
             <div className="setup-step">
               <span className="setup-step-text">{status.phase === "ready" ? "Done" : status.text}</span>
               {pct != null && <span className="setup-pct">{pct}%</span>}

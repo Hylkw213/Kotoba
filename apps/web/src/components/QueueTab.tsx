@@ -12,7 +12,19 @@ import { EnginesButton } from "./EnginesButton";
 import { FailedPartsDialog } from "./FailedPartsDialog";
 import { IconEllipsis, IconNavSettings, PauseGlyph, PlayGlyph } from "../ui/icons";
 import { formatTimeLeft } from "../lib/format";
-import { Button, IconButton, Menu, MenuItem, MenuLabel, TextButton, useDropdown } from "../ui";
+import {
+  Button,
+  EmptyState,
+  ErrorText,
+  IconButton,
+  Menu,
+  MenuItem,
+  MenuLabel,
+  ProgressBar,
+  SectionHeader,
+  TextButton,
+  useDropdown,
+} from "../ui";
 
 function percent(item: GenerationItem): number {
   return Math.max(0, Math.min(100, Math.floor(item.fraction * 100)));
@@ -144,18 +156,6 @@ function partsText(n: number): string {
 
 /** Steam-style section header: title, quiet count, hairline to the right,
  * optional action at the end. */
-export function SectionHeader({ title, count, action }: { title: string; count: number; action?: React.ReactNode }) {
-  return (
-    <div className="dl-section-head">
-      <h2 className="dl-section-title">
-        {title} <span className="dl-count">{count}</span>
-      </h2>
-      <span className="dl-rule" aria-hidden="true" />
-      {action}
-    </div>
-  );
-}
-
 interface Made {
   /** Audio seconds prepared so far, and the whole book's estimate. */
   madeS: number;
@@ -279,9 +279,9 @@ export function Row({
           </div>
         )}
         {error && (
-          <div className="dl-error" role="alert">
+          <ErrorText as="div">
             {error}
-          </div>
+          </ErrorText>
         )}
       </div>
       {trailing}
@@ -571,12 +571,10 @@ export function QueueTab({
           // the trailing column holds the bar and its percent on one line,
           // ending on the same edge as Up next's "#n".
           <div className="dl-preparing-progress">
-            <progress
-              className="dl-progress"
-              max={100}
+            <ProgressBar
               value={pct}
-              aria-label={`Preparing progress for ${item.title}`}
-              aria-valuetext={`${pct} percent${eta ? `, ${eta}` : ""}`}
+              label={`Preparing progress for ${item.title}`}
+              valueText={`${pct} percent${eta ? `, ${eta}` : ""}`}
             />
             <span className="dl-preparing-pct">{pct}%</span>
           </div>
@@ -616,12 +614,11 @@ export function QueueTab({
           <span className="dl-hero-state">{label}</span>
           <span className="dl-hero-pct">{pct}%</span>
         </div>
-        <progress
-          className="dl-progress"
-          max={100}
+        <ProgressBar
+          tone="current"
           value={pct}
-          aria-label={`Preparing progress for ${what}`}
-          aria-valuetext={`${pct} percent${eta ? `, ${eta} left` : ""}`}
+          label={`Preparing progress for ${what}`}
+          valueText={`${pct} percent${eta ? `, ${eta} left` : ""}`}
         />
         {reason && (
           <div className="dl-hero-reason">
@@ -748,9 +745,9 @@ export function QueueTab({
               </div>
             )}
             {rowError?.id === item.doc_id && (
-              <div className="dl-error" role="alert">
+              <ErrorText as="div">
                 {rowError.message}
-              </div>
+              </ErrorText>
             )}
           </div>
           {stats.length > 0 && (
@@ -812,16 +809,16 @@ export function QueueTab({
       )}
 
       {diskFull && !busy && (
-        <p className="dl-disk-full" role="alert">
+        <ErrorText className="dl-disk-full">
           {diskFull.message}
-        </p>
+        </ErrorText>
       )}
 
       <div className="visually-hidden" role="status" aria-live="polite">
         {announcement}
       </div>
 
-      {!loaded && <p className="library-tab-message">Loading…</p>}
+      {!loaded && <EmptyState role="status">Loading…</EmptyState>}
 
       {group ? groupBanner(preparing) : hero && banner(hero)}
 
@@ -846,13 +843,16 @@ export function QueueTab({
       {detailsItem && <FailedPartsDialog item={detailsItem} onClose={() => setDetailsFor(null)} />}
 
       {nothing && (
-        <div className="dl-empty">
-          <h2 className="dl-empty-title">Nothing in the queue</h2>
-          <p className="dl-empty-text">Choose books to prepare them for listening, or to send them to your phone.</p>
-          <Button size="sm" className="dl-ghost" onClick={chooseBooks}>
+        <EmptyState
+          title="Nothing in the queue"
+          action={
+            <Button size="sm" className="dl-ghost" onClick={chooseBooks}>
             Choose books
           </Button>
-        </div>
+          }
+        >
+          Choose books to prepare them for listening, or to send them to your phone.
+        </EmptyState>
       )}
 
       {completed.length > 0 && (

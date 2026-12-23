@@ -5,7 +5,7 @@ import { useModelsStore, visibleEngines } from "../store/models";
 import { usePlayerOptional } from "../player/PlayerContext";
 import * as api from "../api/client";
 import type { Engine, VoiceRef } from "../api/types";
-import { AVAILABILITY_LABEL, availabilityReason, gpuHint, isEngineSelectable, shortReason } from "./engineAvailability";
+import { AVAILABILITY_LABEL, availabilityReason, availabilityTone, gpuHint, isEngineSelectable, shortReason } from "./engineAvailability";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { BlendForm, MAX_BLEND, type BlendPart } from "./BlendForm";
@@ -13,7 +13,18 @@ import { CloneForm } from "./CloneForm";
 import { DesignForm } from "./DesignForm";
 import { MixedVoices } from "./MixedVoices";
 import { PaceForm } from "./PaceForm";
-import { Button, Chip, ErrorText, IconButton, Modal, ModalHeader, RowButton, TextInput } from "../ui";
+import {
+  Button,
+  Chip,
+  EmptyState,
+  ErrorText,
+  IconButton,
+  Modal,
+  ModalHeader,
+  RowButton,
+  StatusDot,
+  TextInput,
+} from "../ui";
 import { IconCheck, IconPlay, IconStar, IconStop, IconTrash } from "../ui/icons";
 import { formatSize } from "../lib/prepareEstimate";
 import { useFavouriteVoices } from "../lib/useFavouriteVoices";
@@ -450,7 +461,7 @@ export function EngineVoicePicker({
           {favourites.length > 0 && !blend && (
             <VoiceGroup title="Favourites">{favourites.map((f) => refRow(f))}</VoiceGroup>
           )}
-          {engines.length === 0 && <p className="voice-picker-empty">No engines configured.</p>}
+          {engines.length === 0 && <EmptyState>No engines configured.</EmptyState>}
           {engines.length > 1 && (
             <div className="voice-picker-engines" role="tablist" aria-label="Engine">
               {engines.map((e) => (
@@ -467,7 +478,7 @@ export function EngineVoicePicker({
                     if (making) stopMaking();
                   }}
                 >
-                  <span className={`status-dot ${e.availability}`} />
+                  <StatusDot tone={availabilityTone(e.availability)} />
                   {e.display_name}
                   {e.id === currentEngineId && <span className="engine-card-current-badge">Current</span>}
                 </Chip>
@@ -477,7 +488,7 @@ export function EngineVoicePicker({
           {engine && (
             <div className={`voice-picker-engine availability-${engine.availability}`}>
               <span className="engine-card-status">
-                <span className={`status-dot ${engine.availability}`} />
+                <StatusDot tone={availabilityTone(engine.availability)} />
                 {engines.length === 1 && <span className="voice-picker-engine-name">{engine.display_name}</span>}
                 {cardStatusText(engine)}
               </span>
@@ -901,8 +912,8 @@ export function VoiceBrowser({
           ))}
         </div>
       )}
-      {count === 0 && <p className="voice-picker-empty">No voices yet.</p>}
-      {searching && shown.length === 0 && <p className="voice-picker-empty">No voices match “{query.trim()}”.</p>}
+      {count === 0 && <EmptyState>No voices yet.</EmptyState>}
+      {searching && shown.length === 0 && <EmptyState>No voices match “{query.trim()}”.</EmptyState>}
       {rowsClassName ? <div className={rowsClassName}>{rows}</div> : rows}
     </div>
   );

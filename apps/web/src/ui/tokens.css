@@ -1,0 +1,175 @@
+/* The design tokens: every colour, size, radius, space, shadow and layer the
+ * app may use. Nothing else in the app writes one of these by hand
+ * (atomic.guard.test.ts). What each is for: docs/design-system.md.
+ *
+ * The phone reads the same colours: `npm run ui:tokens` writes
+ * apps/mobile/lib/theme/tokens.dart from this file. */
+:root {
+  /* ---- colour ----
+   * Follows the system theme: light values here, dark under the media query
+   * below. Neutral greys; the covers are the only saturated colour. */
+  color-scheme: light;
+
+  /* surfaces */
+  --bg: #ffffff;
+  --bg-sidebar: #f5f5f7;
+  --bg-player: #fafafa;
+  --bg-raised: #ffffff;
+  /* One step off the page, like the sidebar (the queue's banner). */
+  --bg-banner: #f5f5f7;
+  --bg-selected: #e8e8ed;
+  /* A card on a raised surface, and a filled control on it. */
+  --fill-subtle: color-mix(in srgb, var(--text) 5%, transparent);
+  --fill: color-mix(in srgb, var(--text) 10%, transparent);
+  --fill-hover: color-mix(in srgb, var(--text) 16%, transparent);
+
+  /* lines and text */
+  --border: #e5e5ea;
+  --track: #d1d1d6;
+  /* A hairline between rows on a card. */
+  --hairline: color-mix(in srgb, var(--text) 9%, transparent);
+  --focus: rgba(0, 0, 0, 0.45);
+  --text: #1d1d1f;
+  --text-muted: #6e6e73;
+  --accent: #1d1d1f;
+
+  /* the main action */
+  --play-bg: #1d1d1f;
+  --play-fg: #ffffff;
+
+  /* meaning */
+  --danger: #c62828;
+  /* The dark settings cards are lighter than the page: their greys and red
+   * need a step more to stay readable (4.5:1). */
+  --text-muted-on-card: #6e6e73;
+  --danger-on-card: #c62828;
+  --badge-uploaded: #6e6e73;
+  --badge-extracting: #48484a;
+  --badge-ready: #2e7d4f;
+  --badge-failed: #c62828;
+
+  /* the spoken sentence, and a search match */
+  --highlight: rgba(0, 0, 0, 0.06);
+  --highlight-subtle: rgba(0, 0, 0, 0.035);
+  --highlight-strong: #8f8f93;
+  --search-match: rgba(255, 210, 60, 0.4);
+
+  /* the same in both themes: on a cover, on a PDF page (always white
+   * paper), on the queue's dark cover banner, and telling voices apart */
+  --on-cover: #ffffff;
+  --cover-scrim: rgba(0, 0, 0, 0.35);
+  --cover-scrim-hover: rgba(0, 0, 0, 0.55);
+  --paper: #ffffff;
+  --paper-text-muted: #6e6e73;
+  --paper-hover: rgba(0, 0, 0, 0.05);
+  --paper-highlight: rgba(0, 0, 0, 0.14);
+  --paper-highlight-subtle: rgba(0, 0, 0, 0.07);
+  --paper-highlight-strong: #8f8f93;
+  --paper-mark: rgba(0, 0, 0, 0.28);
+  --on-dark: #f5f5f7;
+  --on-dark-muted: rgba(245, 245, 247, 0.7);
+  --dark-banner: #141518;
+  --dark-banner-text: #1d1d1f;
+  --voice-1: #5b8def;
+  --voice-2: #e0924a;
+  --voice-3: #4fa98a;
+  --voice-4: #b07cc6;
+  --voice-5: #c9a63d;
+
+  /* behind a dialog */
+  --backdrop: rgba(0, 0, 0, 0.25);
+
+  /* ---- type ---- */
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+  --font-size-xs: 11px;
+  --font-size-sm: 12px;
+  --font-size-md: 13px;
+  --font-size-lg: 14px;
+  --font-size-xl: 15px;
+  --font-size-2xl: 17px;
+  --font-size-3xl: 20px;
+  --font-size-4xl: 24px;
+  --font-size-5xl: 28px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-bold: 600;
+  --leading-tight: 1.2;
+  --leading-snug: 1.35;
+  --leading-normal: 1.45;
+
+  /* ---- space: gaps, padding, margins ---- */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 10px;
+  --space-6: 12px;
+  --space-7: 16px;
+  --space-8: 20px;
+  --space-9: 24px;
+  --space-10: 32px;
+  --space-11: 40px;
+
+  /* ---- corners ---- */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-full: 999px;
+
+  /* ---- shadows, lowest first ---- */
+  --cover-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-floating: 0 6px 20px rgba(0, 0, 0, 0.18), 0 1px 3px rgba(0, 0, 0, 0.12);
+  --shadow-popover: 0 8px 28px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.2);
+  --shadow-dialog: 0 20px 60px rgba(0, 0, 0, 0.45);
+
+  /* ---- layers, lowest first (1 to 5 stay free for stacking inside one
+   * component) ---- */
+  --z-sticky: 20;
+  --z-popover: 30;
+  --z-panel: 35;
+  --z-dock: 39;
+  --z-player: 40;
+  --z-toast: 60;
+  --z-dialog: 100;
+  --z-setup: 1000;
+
+  /* ---- sizes ---- */
+  --cover-w: 140px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #1e1e1e;
+    --bg-sidebar: #2a2a2a;
+    --bg-player: #181818;
+    --bg-raised: #2c2c2e;
+    --bg-banner: #2a2a2c;
+    --bg-selected: #3a3a3c;
+    --border: #3a3a3c;
+    --track: #4d4d4d;
+    --focus: rgba(255, 255, 255, 0.55);
+    --text: #f5f5f7;
+    --text-muted: #98989d;
+    --accent: #e8e8e8;
+    --play-bg: #ffffff;
+    --play-fg: #111111;
+    --danger: #ff6961;
+    --text-muted-on-card: #a3a3a8;
+    --danger-on-card: #ff7d76;
+    --badge-uploaded: #98989d;
+    --badge-extracting: #d1d1d6;
+    --badge-ready: #67c587;
+    --badge-failed: #ff6961;
+    --highlight: rgba(255, 255, 255, 0.09);
+    --highlight-subtle: rgba(255, 255, 255, 0.05);
+    --highlight-strong: #6e6e72;
+    --backdrop: rgba(0, 0, 0, 0.5);
+    --cover-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    --shadow-floating: 0 8px 24px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.35);
+  }
+}

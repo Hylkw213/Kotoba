@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AudioMode } from "../api/types";
 import { useReaderStore } from "../store/reader";
-import { IconButton, Menu, MenuItem, useDropdown } from "../ui";
+import { ErrorText, IconButton, Menu, MenuItem, useDropdown } from "../ui";
 import { IconAudioFull, IconAudioSave, IconAudioStream } from "../ui/icons";
 
 /** Per-book audio mode (ADR 0033): the reader top-bar icon opens a menu with
@@ -129,10 +129,10 @@ export function AudioModeCaption({ caption }: { caption: AudioModeToggle["captio
   if (!caption) return null;
   return (
     <div
-      className={`reader-audio-caption${caption.error ? " error" : ""}`}
+      className="reader-audio-caption"
       role={caption.error ? "alert" : "status"}
     >
-      {caption.text}
+      {caption.error ? <ErrorText as="span" role="note">{caption.text}</ErrorText> : caption.text}
     </div>
   );
 }

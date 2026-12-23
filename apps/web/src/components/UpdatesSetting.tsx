@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { AvailableUpdate, InstallState, UpdatesBridge, UpdatesState } from "../lib/desktop";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { VersionList } from "./VersionList";
-import { Button, ErrorText, Hint, Switch } from "../ui";
+import { Button, ErrorText, Hint, ProgressBar, Switch } from "../ui";
 
 function statusText(state: UpdatesState): string {
   const yours = state.isTestBuild ? `${state.currentVersion}, a test build` : state.currentVersion;
@@ -56,16 +56,7 @@ export function InstallUpdate({
   if (phase === "downloading")
     return (
       <div className="settings-update-install">
-        <div
-          className="voice-model-progress"
-          role="progressbar"
-          aria-label={`Downloading Kotoba ${available.version}`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pct(install)}
-        >
-          <div className="voice-model-progress-fill" style={{ width: `${pct(install)}%` }} />
-        </div>
+        <ProgressBar className="voice-model-progress" size="sm" value={pct(install)} label={`Downloading Kotoba ${available.version}`} />
         <Hint className="settings-desc">Downloading Kotoba {available.version}… {pct(install)}%</Hint>
         <Button className="settings-voice-button" onClick={() => void bridge.cancelInstall?.()}>
           Cancel

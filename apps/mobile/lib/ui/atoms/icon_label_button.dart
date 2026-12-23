@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../theme/tokens.dart';
 
 /// An icon over a short label, quiet until [active]: the full player's
 /// action row (speed, chapters, sleep, bookmark).
@@ -34,7 +35,9 @@ class IconLabelButton extends StatelessWidget {
         foregroundColor: color,
         minimumSize: const Size(64, 48),
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.lg),
+        ),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
