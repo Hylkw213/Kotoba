@@ -1,0 +1,81 @@
+/* What the hub's pages are built from, once: its colours, buttons, status
+ * dots, tabs, logs, switch and dialog. ui.html and phone.html both link it and
+ * keep only their own layout. The same idea as the apps' shared parts
+ * (docs/ui-atomic-design.md): another look is a variant here, never a copy in
+ * a page. lib.test.mjs fails on copies. */
+
+/* ---- tokens and elements */
+:root{
+  --bg:#121417;--panel:#171a1e;--raise:#1d2126;--sel:#23282e;--line:#272b31;--line-strong:#363b43;
+  --text:#e7e9ec;--dim:#a8adb5;--faint:#8f959e;
+  /* green: running and "looks good" only */
+  --accent:#66c79a;--accent-ink:#0f2a1d;--accent-bg:#183326;
+  /* blue: waiting on you */
+  --you:#8fb9ff;--you-bg:#1d2b45;--you-ink:#b9d3ff;
+  --warn:#e3b65a;--bad:#ec7c7c;--bad-bg:#3a1e1f;--violet:#bba8f5;--violet-bg:#2a2340;
+  --link:#8fb9ff;--focus:#8fb9ff;
+  --r:7px;
+}
+*{box-sizing:border-box}
+html{color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--text);font:13.5px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+::selection{background:#2f4a70}
+*{scrollbar-color:#3a3f47 transparent;scrollbar-width:thin}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:4px}
+a{color:var(--link);text-decoration:none;text-underline-offset:3px} a:hover{text-decoration:underline}
+code{font:12px/1.4 ui-monospace,"JetBrains Mono",monospace;background:var(--raise);padding:1px 5px;border-radius:4px}
+svg{flex:none}
+kbd{font:12px ui-monospace,monospace;border:1px solid var(--line-strong);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--dim)}
+
+button{font:inherit;font-size:13.5px;line-height:1;padding:7px 12px;border-radius:var(--r);border:1px solid var(--line-strong);background:var(--raise);color:var(--text);cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:border-color .15s,background .15s}
+button:hover:not(:disabled){border-color:#4b515b;background:#23282e}
+button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:650}
+button.primary:hover:not(:disabled){background:#7ad4aa;border-color:#7ad4aa}
+button.good{border-color:#2f6a4e;background:var(--accent-bg);color:#bfeed6}
+button.good:hover:not(:disabled){border-color:var(--accent)}
+button.bad{border-color:#6a3536;background:var(--bad-bg);color:#f6c6c6}
+button.bad:hover:not(:disabled){border-color:var(--bad)}
+button.link{background:none;border:none;padding:0;color:var(--link);font-size:inherit}
+button.link:hover:not(:disabled){background:none;text-decoration:underline}
+
+/* ---- buttons: small and icon variants */
+button.small{font-size:12px;padding:5px 10px}
+button.icon{padding:4px 6px;background:none;border-color:transparent;color:var(--faint)}
+button.icon:hover:not(:disabled){color:var(--text);background:var(--raise);border-color:var(--line-strong)}
+/* no frame until hovered: a page's least used actions */
+button.quiet{background:none;border-color:transparent;color:var(--dim)}
+button.quiet:hover:not(:disabled){background:var(--raise);border-color:transparent;color:var(--text)}
+
+/* ---- status dot: what runs */
+.dot{width:8px;height:8px;border-radius:50%;margin-top:7px;background:#3d424a}
+.dot.running{background:var(--accent);box-shadow:0 0 0 3px #66c79a22}
+.dot.starting,.dot.stopping{background:var(--warn);animation:pulse 1s ease-in-out infinite alternate}
+.dot.failed{background:var(--bad)}
+@keyframes pulse{to{opacity:.35}}
+
+/* ---- tabs */
+.tabs{display:flex;gap:2px;margin:34px 0 14px;border-bottom:1px solid var(--line)}
+.tabs button{border:none;background:none;border-radius:0;padding:9px 12px;color:var(--dim);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button:hover:not(:disabled){background:none;color:var(--text)}
+.tabs button[aria-selected="true"]{color:var(--text);border-bottom-color:var(--text)}
+
+/* ---- logs */
+pre{background:#0d0f11;border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;overflow:auto;font:12px/1.5 ui-monospace,"JetBrains Mono",monospace;max-height:60vh;margin:6px 0 4px}
+
+/* ---- switch: <label class="switch"><input type="checkbox" role="switch"> … */
+.switch{display:flex;align-items:center;gap:10px;cursor:pointer}
+.switch input{appearance:none;width:34px;height:20px;margin:0;flex:none;border-radius:999px;background:var(--line-strong);position:relative;cursor:pointer;transition:background .15s}
+.switch input::after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--text);transition:transform .15s}
+.switch input:checked{background:var(--accent)}
+.switch input:checked::after{transform:translateX(14px);background:var(--accent-ink)}
+.switch input:focus-visible{border-radius:999px}
+.switch input:disabled{opacity:.5;cursor:default}
+
+/* ---- dialog */
+dialog{padding:0;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 20px 60px #000c}
+dialog::backdrop{background:#0009}
+
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}

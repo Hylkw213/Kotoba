@@ -48,7 +48,7 @@ test("window backgrounds match the pages they stand in for", () => {
   nativeTheme.shouldUseDarkColors = true;
   assert.equal(theme.background("splash"), BACKGROUND.splash.dark);
 
-  const css = fs.readFileSync(path.join(__dirname, "../../web/src/styles.css"), "utf8");
+  const css = fs.readFileSync(path.join(__dirname, "../../web/src/ui/tokens.css"), "utf8");
   const bgs = [...css.matchAll(/^\s+--bg: (#\w+);/gm)].map((m) => m[1]);
   assert.deepEqual(bgs.slice(0, 2), [BACKGROUND.app.light, BACKGROUND.app.dark]);
   const splash = fs.readFileSync(path.join(__dirname, "../splash.html"), "utf8");

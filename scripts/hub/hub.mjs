@@ -5,6 +5,9 @@
 //   http://localhost:7000             the list of worktrees: start, stop, open,
 //                                     what changed, logs, data
 //   http://<name>.localhost:7000      that worktree's app
+//   http://<name>.localhost:7000/__hub/phone
+//                                     its phone app, on a shared Android
+//                                     emulator (phone.mjs, issue #343)
 //
 // For each started worktree the hub runs its api (`uvicorn --reload`, from
 // the desktop app's Python runtime in ~/.local/share/kotoba/runtime) and its
@@ -32,6 +35,7 @@ import {
   originAllowed, issueFromBranch, sessionInfo, worktreeForPath, normalizeBrief, testState, whoseMove,
   issuesIn, bareSubject,
 } from "./lib.mjs";
+import { createPhone } from "./phone.mjs";
 
 const run = promisify(execFile);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -120,6 +124,7 @@ const allPids = () => {
   const pids = [];
   for (const r of running.values()) for (const p of Object.values(r.procs)) if (p?.pid) pids.push(p.pid);
   if (engine.proc?.pid) pids.push(engine.proc.pid);
+  pids.push(...phone.pids());
   return pids;
 };
 const savePids = () => fs.writeFileSync(pidFile, JSON.stringify(allPids()));
@@ -144,15 +149,17 @@ function logPath(name, proc) {
   return path.join(STATE, name, `${proc}.log`);
 }
 
-/** Starts a command in its own process group, output appended to its log. */
+/** Starts a command in its own process group, output appended to its log.
+ * opts.stdin / stdout / stderr "pipe" give the caller that stream instead. */
 function startProc(name, proc, cmd, args, opts) {
   fs.mkdirSync(path.join(STATE, name), { recursive: true });
   const out = fs.openSync(logPath(name, proc), "a");
   fs.writeSync(out, `\n===== ${new Date().toISOString()} ${cmd} ${args.join(" ")}\n`);
+  const { stdin = "ignore", stdout = out, stderr = out, ...rest } = opts;
   const child = spawn(cmd, args, {
-    ...opts,
+    ...rest,
     env: { ...process.env, ...opts.env, KOTOBA_HUB: "1" },
-    stdio: ["ignore", out, out],
+    stdio: [stdin, stdout, stderr],
     detached: true,
   });
   fs.closeSync(out);
@@ -344,6 +351,9 @@ async function startWorktree(name) {
         HF_HUB_OFFLINE: "1",
         KOTOBA_ENGINES: "kokoro",
         KOTOBA_DEVICE: "cpu",
+        // The phone's desktop side (phone-dev-server.js) talks to it as
+        // the desktop app does, with Host: kotoba.
+        KOTOBA_ALLOWED_HOSTS: "kotoba",
       },
     });
     const cfgFile = path.join(dir, "vite.config.mjs");
@@ -381,6 +391,49 @@ async function startWorktree(name) {
     r.procs = {};
     savePids();
   }
+}
+
+// ---- its phone app
+
+/** Starts a worktree's app (if needed) and waits until it runs. */
+async function ensureWorktree(name) {
+  startWorktree(name);
+  for (;;) {
+    const r = running.get(name);
+    if (r?.status === "running") return;
+    if (!r || r.status === "failed") throw new Error(`its app didn't start: ${r?.error || "stopped"}`);
+    await new Promise((res) => setTimeout(res, 500));
+  }
+}
+
+const phone = createPhone({ STATE, log, startProc, stopProc, savePids, worktree: (n) => byName(n), ensureWorktree });
+
+/** /__hub/phone and below, on a worktree's address. */
+async function phoneRequest(req, res, url, wt) {
+  const sub = url.pathname.slice("/__hub/phone".length);
+  if (sub === "" || sub === "/") return serveFile(res, "phone.html", "text/html; charset=utf-8");
+  if (sub === "/state") return send(res, 200, { ...phone.state(wt.name), name: wt.name, app: running.get(wt.name)?.status ?? "stopped" });
+  if (sub === "/screen") return phone.screen(req, res, url);
+  if (sub === "/audio") return phone.audio(req, res);
+  if (sub === "/log") {
+    const proc = ["phone", "phone-build", "phone-desktop", "setup", "emulator"].includes(url.searchParams.get("proc")) ? url.searchParams.get("proc") : "phone";
+    return send(res, 200, { log: await tail(phone.logFile(wt.name, proc)) });
+  }
+  if (req.method !== "POST") return send(res, 404, { error: "not found" });
+  if (!originAllowed(req.headers.origin, HUB_PORT)) return send(res, 403, { error: "origin" });
+  try {
+    if (sub === "/input") { await phone.input(await readBody(req)); return send(res, 200, { ok: true }); }
+    if (sub === "/start") { phone.start(wt.name); return send(res, 202, { ok: true }); }
+    if (sub === "/stop") { await phone.stop(wt.name); return send(res, 200, { ok: true }); }
+    if (sub === "/rebuild") { await phone.stop(wt.name); phone.start(wt.name); return send(res, 202, { ok: true }); }
+    if (sub === "/reload") { await phone.reload(wt.name, false); return send(res, 200, { ok: true }); }
+    if (sub === "/restart") { await phone.reload(wt.name, true); return send(res, 200, { ok: true }); }
+    if (sub === "/reach") { phone.setReach(wt.name, !!(await readBody(req)).on); return send(res, 200, { ok: true }); }
+    if (sub === "/emulator/stop") { await phone.stopEmulator(); return send(res, 200, { ok: true }); }
+  } catch (e) {
+    return send(res, 400, { error: e.message });
+  }
+  return send(res, 404, { error: "not found" });
 }
 
 // ---- the test books
@@ -435,6 +488,7 @@ async function seedTestBook(wt) {
 }
 
 async function stopWorktree(name) {
+  await phone.stop(name); // its desktop side needs this api
   const r = running.get(name);
   if (!r) return;
   r.status = "stopping";
@@ -444,6 +498,7 @@ async function stopWorktree(name) {
 }
 
 async function stopAll() {
+  await phone.stopAll();
   await Promise.all([...running.keys()].map(stopWorktree));
   await stopProc(engine.proc);
   engine.status = "stopped";
@@ -646,6 +701,7 @@ async function worktreeList() {
       head: wt.head?.slice(0, 7),
       url: `http://${wt.name}.localhost:${HUB_PORT}/`,
       status: r?.status ?? "stopped",
+      phone: phone.statusOf(wt.name),
       step: r?.step || null,
       error: r?.error ?? null,
       ports: wt.ports,
@@ -953,8 +1009,10 @@ ${status === "starting" ? "poll()" : ""}
 async function worktreeRequest(req, res, url, name) {
   const wt = byName(name) || (await refreshWorktrees(), byName(name));
   if (!wt) return send(res, 404, `no worktree called ${name}`, "text/plain");
+  if (url.pathname === "/__hub/phone" || url.pathname.startsWith("/__hub/phone/")) return phoneRequest(req, res, url, wt);
   if (url.pathname.startsWith("/__hub/")) {
     if (url.pathname === "/__hub/bar.js") return serveFile(res, "bar.js", "text/javascript");
+    if (url.pathname === "/__hub/hub.css") return serveFile(res, "hub.css", "text/css");
     if (url.pathname === "/__hub/favicon.svg") return send(res, 200, favicon(name), "image/svg+xml");
     if (url.pathname === "/__hub/worktrees") return send(res, 200, { me: name, hub: `http://localhost:${HUB_PORT}/`, list: await worktreeList() });
     if (url.pathname === "/__hub/me") { const r = running.get(name); return send(res, 200, { status: r?.status ?? "stopped", step: r?.step, error: r?.error }); }
@@ -977,6 +1035,7 @@ async function handle(req, res) {
   try {
     if (route.kind === "worktree") return await worktreeRequest(req, res, url, route.name);
     if (url.pathname === "/") return serveFile(res, "ui.html", "text/html; charset=utf-8");
+    if (url.pathname === "/hub.css") return serveFile(res, "hub.css", "text/css");
     if (url.pathname.startsWith("/api/")) return await hubApi(req, res, url);
     send(res, 404, "not found", "text/plain");
   } catch (e) {

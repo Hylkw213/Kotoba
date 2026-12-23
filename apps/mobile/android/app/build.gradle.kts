@@ -48,6 +48,14 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // The worktree hub (scripts/hub) installs each worktree's build as
+        // its own app next to the others on its emulator, e.g.
+        // app.kotoba.companion.hub_dev, so they keep their own data. Unset
+        // in every other build. The Dart side is told the same id through
+        // --dart-define=KOTOBA_APP_ID (lib/player/cover_art.dart).
+        System.getenv("KOTOBA_APP_ID_SUFFIX")?.takeIf { it.isNotEmpty() }?.let { applicationIdSuffix = it }
+        // Its name in the launcher, e.g. "Kotoba dev" (the hub sets it).
+        manifestPlaceholders["appLabel"] = System.getenv("KOTOBA_APP_LABEL")?.takeIf { it.isNotEmpty() } ?: "Kotoba"
     }
 
     signingConfigs {

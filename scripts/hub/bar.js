@@ -15,7 +15,7 @@
   new MutationObserver(fixTitle).observe(document.head, { subtree: true, childList: true, characterData: true });
 
   const host = document.createElement("div");
-  host.style.cssText = "position:fixed;left:10px;bottom:10px;z-index:2147483647";
+  host.style.cssText = "position:fixed;left:10px;bottom:calc(10px + var(--library-player-h, 0px) + var(--phone-bar-h, 0px));z-index:2147483647";
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>
     :host{all:initial}
@@ -28,6 +28,9 @@
     .dot{width:8px;height:8px;border-radius:50%;background:#66c79a}
     .name{font-weight:650}
     .count{font-size:11px;background:#1d2b45;color:#b9d3ff;border-radius:999px;padding:1px 6px}
+    .phone{padding:5px 9px;border-left:1px solid #3a3d45;color:#c4c7cd}
+    .phone:hover{color:#fff}
+    .phone .dot{background:#5b5f68}.phone .dot.running{background:#66c79a}.phone .dot.starting{background:#e3b65a}.phone .dot.failed{background:#ec7c7c}
     .x{width:24px;height:24px;justify-content:center;border-radius:50%;color:#aaa;margin-right:2px}
     .x:hover{color:#fff;background:#2c2f36}
     .menu{position:absolute;bottom:38px;left:0;width:330px;max-height:70vh;overflow:auto;background:#1d1f24;color:#e8e8e8;
@@ -48,6 +51,7 @@
   <div class="menu" id="menu" role="menu" aria-label="Kotoba worktrees"></div>
   <div class="bar">
     <button class="pill" aria-haspopup="true" aria-expanded="false" aria-controls="menu" title="Switch worktree"><span class="dot"></span><span class="name"></span><span class="count" hidden></span></button>
+    <button class="phone"><span class="dot"></span>Phone</button>
     <button class="x" aria-label="Hide the worktree switcher until reload" title="Hide until reload"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
   </div>`;
   const pill = root.querySelector(".pill");
@@ -75,6 +79,31 @@
       return items.length ? `<h2>${t}</h2>${items.map(rowHtml).join("")}` : "";
     }).join("") + `<div class="foot"><a href="${esc(data.hub)}#${esc(data.me)}" role="menuitem">Open the hub: brief, changes, verdict</a></div>`;
   }
+  // Its phone app: one click opens it (and starts it), in one tab per
+  // worktree. The dot says whether it runs.
+  const phoneBtn = root.querySelector(".phone");
+  let phoneStatus = "stopped";
+  window.name ||= `kotoba-desktop-${me}`; // the phone page's Open desktop comes back to this tab
+  phoneBtn.addEventListener("click", () => {
+    const w = window.open("", `kotoba-phone-${me}`);
+    let there = false;
+    try { there = w.location.pathname === "/__hub/phone"; } catch { /* elsewhere now */ }
+    if (!there) w.location = "/__hub/phone#start";
+    w.focus();
+  });
+  async function phoneState() {
+    if (document.hidden) return;
+    try {
+      const s = (await (await fetch("/__hub/phone/state")).json()).phone;
+      phoneStatus = s.status;
+      phoneBtn.title = phoneStatus === "running" ? `Phone app running${s.connected ? ", connected" : s.reach === false ? ", out of reach" : ""}: open it` : phoneStatus === "starting" ? "Phone app starting: open it" : "Start this worktree's phone app, paired with this desktop app";
+    } catch { phoneStatus = "stopped"; }
+    phoneBtn.querySelector(".dot").className = `dot ${phoneStatus}`;
+  }
+  phoneState();
+  setInterval(phoneState, 4000);
+  document.addEventListener("visibilitychange", phoneState);
+
   const setOpen = (open) => {
     menu.classList.toggle("open", open);
     pill.setAttribute("aria-expanded", String(open));

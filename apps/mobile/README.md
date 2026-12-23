@@ -62,6 +62,7 @@ Flutter stable (Dart ^3.12, see `pubspec.yaml`). From the repo root:
 |---|---|
 | `just mobile-test` | `flutter test` (`flutter analyze` runs in CI too) |
 | `just mobile-linux` | Runs the app as a Linux desktop Flutter app, already paired with the Kotoba running on this machine (start it first with `just dev-app`). The quickest dev loop; no phone or emulator needed |
+| Worktree hub, **Phone** | This worktree's app on an Android emulator in the browser (`http://<name>.localhost:7000/__hub/phone`): built and installed as its own app, paired with the worktree's desktop app on the hub, hot reload on save, the phone's sound in the tab. No phone needed, and the phone voice works ([scripts/hub/README.md](../../scripts/hub/README.md#the-phone-app)) |
 | `just mobile-offline-e2e` | The offline player end to end: `integration_test/offline_test.dart` on the Linux build, paired with a computer that is never in reach, two books saved (one with a gap). Uses a throwaway data folder; needs ffmpeg |
 | `just mobile-apk` | Release APK at `build/app/outputs/flutter-apk/app-release.apk` (see Signing) |
 
