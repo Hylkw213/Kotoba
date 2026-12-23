@@ -176,10 +176,12 @@ See ADR 25 and ADR 28, `docs/native-desktop-plan.md`, and
   a two-column paper, a scanned page (OCR) and two EPUBs. Rerun `hub up` (or `hub note`, which starts
   nothing) when the change changes. The maintainer answers in the
   conversation, not through the hub. If your branch predates the hub,
-  run the main checkout's `scripts/hub/hub` from your worktree. Not
-  covered, so the real app is still right for: Electron-only features
-  (folder picker, phone pairing, updates, overlay, setup), engine changes,
-  the phone app. Details: `scripts/hub/README.md`.
+  run the main checkout's `scripts/hub/hub` from your worktree. For a
+  phone change, also give `http://<name>.localhost:7000/__hub/phone`: the
+  worktree's phone app on the hub's Android emulator, paired with its
+  desktop app, hot-reloaded on save. Not covered, so the real app is still
+  right for: Electron-only features (folder picker, phone pairing, updates,
+  overlay, setup), engine changes. Details: `scripts/hub/README.md`.
 - **Dev mode** (`cd apps/desktop && npm start`) runs this checkout's
   Python source (symlinked into the runtime dir's `dev-src/`) and
   `apps/web/dist` (build it first). It needs `uv` on PATH.

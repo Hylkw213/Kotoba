@@ -1,6 +1,7 @@
 // node --test scripts/hub/
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   parseWorktrees, nameFor, uniqueNames, assignSlots, portsFor, routeHost,
   originAllowed, issueFromBranch, sessionInfo, worktreeForPath,
@@ -128,4 +129,16 @@ test("whoseMove", () => {
   assert.equal(whoseMove({ name: "dev", branch: "dev", testState: "none" }, now), "pinned");
   assert.equal(whoseMove({ name: "kotoba-dev-2", branch: "dev", testState: "none", session: s(4000) }, now), "pinned");
   assert.equal(whoseMove({ name: "dev", branch: "dev-tools", testState: "none", dirty: 0, ahead: 0 }, now), "empty");
+});
+
+test("the hub's pages take their parts from hub.css instead of copying them", () => {
+  const read = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
+  for (const page of ["ui.html", "phone.html"]) {
+    const html = read(page);
+    assert.match(html, /<link rel="stylesheet" href="[^"]*hub\.css">/, `${page} links hub.css`);
+    const css = /<style>([\s\S]*?)<\/style>/.exec(html)[1].replace(/\/\*[\s\S]*?\*\//g, "");
+    const own = [...css.matchAll(/(?:^|[}])\s*([^{}@]+)\{/g)].flatMap((m) => m[1].split(",")).map((x) => x.trim());
+    const copies = own.filter((x) => /^(button|\.dot|\.tabs|\.switch|dialog|pre)(?![\w-])[^\s>+~]*$/.test(x));
+    assert.deepEqual(copies, [], `${page} restyles a part: make it a variant in hub.css`);
+  }
 });

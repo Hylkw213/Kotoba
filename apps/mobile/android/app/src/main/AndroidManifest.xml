@@ -10,7 +10,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <application
-        android:label="Kotoba"
+        android:label="${appLabel}"
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config"
         android:allowBackup="false"
@@ -133,7 +133,7 @@
         <!-- Cover art for the system media controls (read-only, covers only). -->
         <provider
             android:name=".CoverProvider"
-            android:authorities="app.kotoba.companion.covers"
+            android:authorities="${applicationId}.covers"
             android:exported="true"/>
         <receiver
             android:name="com.ryanheise.audioservice.MediaButtonReceiver"

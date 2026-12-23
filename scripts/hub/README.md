@@ -27,6 +27,62 @@ window per worktree (issue #300).
 
 Ctrl-C stops the hub and everything it started.
 
+## The phone app
+
+**Phone** (on the hub page, next to a worktree's app buttons) opens
+**http://\<name\>.localhost:7000/__hub/phone**: that worktree's phone app
+on an Android emulator the hub runs, in the browser. Click to tap, drag to
+swipe, the wheel scrolls, typing goes to the phone (Esc is Back), and
+the phone's sound plays in the tab, so the phone voice can be heard (on
+unless muted, with a volume slider for the tab; the browser starts it at
+your first click). **Logs** opens the logs, with a button to copy them. Nothing is installed on a real phone (issue #343).
+
+- **Start** builds the worktree's `apps/mobile` with `flutter run` (debug)
+  and installs it as an app of its own, `app.kotoba.companion.hub_<name>`
+  ("Kotoba \<name\>" in the launcher), so each worktree keeps its own phone
+  data. The first build of a worktree takes a few minutes, later ones
+  seconds. Saving a file in `apps/mobile/lib` hot-reloads it; **Rebuild**
+  is for a change to `android/`, `pubspec.yaml` or native code.
+- It is paired with the worktree's own desktop app on the hub (started if
+  needed), so its library has the same test books. The desktop side is the
+  worktree's `apps/desktop/scripts/phone-dev-server.js` on the hub's api,
+  as `just mobile-linux` does with the real app; its identity is kept in
+  `<state>/<name>/phone-desktop/`, so the pairing survives restarts.
+- **Phone and desktop together**: the desktop app always runs in the
+  background with the phone's, and **Open desktop** opens it in a tab. The
+  other way round, the pill in the corner of a worktree's desktop app has
+  **Phone**: it opens the phone page and starts the app. Each button goes
+  back to a tab that is already open. **Phone in reach of the desktop**, off,
+  cuts the two apart as leaving the house does; on again, they reconnect and
+  sync. The desktop's own Phone panel (pairing, removing a phone, send to
+  phone) is Electron only and isn't in the hub.
+- **One worktree's app runs at a time**: the desktop side dials the phone
+  on 127.0.0.1:47800-47803, where the hub passes it on into the emulator, so
+  two would answer each other's desktops. Starting another stops the one before; both stay
+  installed.
+- **The emulator** is shared: an AVD of the hub's own in
+  `<state>/_phone/avd` (Pixel 7, the newest Google APIs x86_64 image in the
+  SDK, which has Google's text-to-speech), made on first use with the SDK's
+  `avdmanager`. It boots in about 20 seconds when a phone page first starts
+  an app, runs headless with software rendering (the host GPU path crashed
+  with Flutter) and takes about 3 GB of memory; **Shut down emulator** on
+  the page, or stopping the hub, ends it. Its console is on port 5580
+  (`adb -s emulator-5580`) and its gRPC control (`grpc.mjs`: screen, touch,
+  keys, sound) on 127.0.0.1:8580 with a token, `KOTOBA_HUB_EMULATOR_PORT`
+  and `KOTOBA_HUB_GRPC_PORT` to change them.
+- Needs the Android SDK (`ANDROID_HOME`, else `~/Android/Sdk`) with the
+  emulator, platform-tools, cmdline-tools and a Google APIs x86_64 system
+  image, Flutter on PATH, and KVM.
+- **Logs** on the page has `flutter run`, `pub get`, the desktop side, setup
+  (`npm ci` in `apps/desktop` on a worktree's first phone start) and the
+  emulator. `flutter pub get` rewrites `pubspec.lock`'s SDK line with a
+  newer local Flutter; the hub puts the file back when it was clean, so
+  the worktree isn't left dirty.
+
+A worktree branched before #343 can't be started on the phone (its
+`phone-dev-server.js` has no `--api-port`, and its builds would all share
+one app id): rebase it on dev.
+
 ## Agents: `scripts/hub/hub`
 
 Agents put their worktree in front of the maintainer with one command, run
@@ -115,7 +171,6 @@ the same between runs, in `slots.json`). `KOTOBA_HUB_PORT`,
 
 ## What it doesn't do
 
-- The phone app.
 - What only the Electron shell offers (`window.kotobaDesktop`): folder
   picker, phone pairing, updates, the overlay, first-run setup. The web app
   falls back as in any browser; for those, use the real app.
@@ -123,5 +178,10 @@ the same between runs, in `slots.json`). `KOTOBA_HUB_PORT`,
   Use `just dev-app` in that worktree.
 - A worktree whose api needs Python packages the runtime doesn't have yet
   (a new dependency) won't start: see its api log.
+
+The hub's pages share `hub.css` (colours, buttons, status dots, tabs, switch,
+dialog), after the apps' atomic design (`docs/ui-atomic-design.md`): a page
+has only its own layout, and another look is a variant in `hub.css`. A test
+fails on copies.
 
 Helpers are tested with `node --test scripts/hub/`.

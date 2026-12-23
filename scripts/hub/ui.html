@@ -5,45 +5,14 @@
 <title>Kotoba worktree hub</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23262a31'/%3E%3Cpath d='M9 10h14M9 16h14M9 22h9' stroke='%2366c79a' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/hub.css">
 <style>
   :root{
-    --bg:#121417;--panel:#171a1e;--raise:#1d2126;--sel:#23282e;--line:#272b31;--line-strong:#363b43;
-    --text:#e7e9ec;--dim:#a8adb5;--faint:#8f959e;
-    /* green: running and "looks good" only */
-    --accent:#66c79a;--accent-ink:#0f2a1d;--accent-bg:#183326;
-    /* blue: waiting on you */
-    --you:#8fb9ff;--you-bg:#1d2b45;--you-ink:#b9d3ff;
-    --warn:#e3b65a;--bad:#ec7c7c;--bad-bg:#3a1e1f;--violet:#bba8f5;--violet-bg:#2a2340;
-    --link:#8fb9ff;--focus:#8fb9ff;
-    --r:7px;
     /* one width for every block of prose in the detail pane; only diffs go wider */
     --measure:33rem;
     /* the list's width, shared by the dev cell of the strip above it */
     --side:clamp(300px,34vw,30rem);
   }
-  *{box-sizing:border-box}
-  html{color-scheme:dark}
-  body{margin:0;background:var(--bg);color:var(--text);font:13.5px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
-  ::selection{background:#2f4a70}
-  *{scrollbar-color:#3a3f47 transparent;scrollbar-width:thin}
-  :focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:4px}
-  a{color:var(--link);text-decoration:none;text-underline-offset:3px} a:hover{text-decoration:underline}
-  code{font:12px/1.4 ui-monospace,"JetBrains Mono",monospace;background:var(--raise);padding:1px 5px;border-radius:4px}
-  svg{flex:none}
-  kbd{font:12px ui-monospace,monospace;border:1px solid var(--line-strong);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--dim)}
-
-  button{font:inherit;font-size:13.5px;line-height:1;padding:7px 12px;border-radius:var(--r);border:1px solid var(--line-strong);background:var(--raise);color:var(--text);cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:border-color .15s,background .15s}
-  button:hover:not(:disabled){border-color:#4b515b;background:#23282e}
-  button:disabled{opacity:.5;cursor:default}
-  button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:650}
-  button.primary:hover:not(:disabled){background:#7ad4aa;border-color:#7ad4aa}
-  button.good{border-color:#2f6a4e;background:var(--accent-bg);color:#bfeed6}
-  button.good:hover:not(:disabled){border-color:var(--accent)}
-  button.bad{border-color:#6a3536;background:var(--bad-bg);color:#f6c6c6}
-  button.bad:hover:not(:disabled){border-color:var(--bad)}
-  button.link{background:none;border:none;padding:0;color:var(--link);font-size:inherit}
-  button.link:hover:not(:disabled){background:none;text-decoration:underline}
-
   header{display:flex;align-items:center;gap:14px;padding:0 20px;height:54px;border-bottom:1px solid var(--line);background:var(--panel)}
   header h1{font-size:15px;margin:0;font-weight:650;letter-spacing:-.01em;white-space:nowrap}
   .chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dim);padding:3px 9px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}
@@ -71,9 +40,6 @@
   .lane .app .dot{margin:0}
   .fact{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--faint);white-space:nowrap}
   .fact.warn{color:var(--warn)} .fact.bad{color:#f3b9b9}
-  button.small{font-size:12px;padding:5px 10px}
-  button.icon{padding:4px 6px;background:none;border-color:transparent;color:var(--faint)}
-  button.icon:hover:not(:disabled){color:var(--text);background:var(--raise);border-color:var(--line-strong)}
 
   .hop{display:flex;align-items:center;gap:10px;padding:0 4px 0 20px;font-size:12px;color:var(--faint);white-space:nowrap}
   .hop svg.arrow{width:36px;height:10px;color:var(--hop,#4a4f57)}
@@ -96,11 +62,6 @@
   .wt{display:grid;grid-template-columns:10px 1fr;column-gap:12px;padding:8px 10px 9px;border-radius:9px;cursor:pointer;border:1px solid transparent}
   .wt:hover{background:var(--raise)}
   .wt.sel{background:var(--sel);border-color:#3b414a}
-  .dot{width:8px;height:8px;border-radius:50%;margin-top:7px;background:#3d424a}
-  .dot.running{background:var(--accent);box-shadow:0 0 0 3px #66c79a22}
-  .dot.starting,.dot.stopping{background:var(--warn);animation:pulse 1s ease-in-out infinite alternate}
-  .dot.failed{background:var(--bad)}
-  @keyframes pulse{to{opacity:.35}}
   .wt .title{font-weight:650;line-height:1.35;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
   .wt .title.guess{font-weight:500;color:var(--dim)}
   .src{font-weight:500;color:var(--faint);margin-right:6px}
@@ -138,10 +99,6 @@
   .nobrief .ask{display:flex;gap:8px;align-items:start}
   .nobrief .ask code{flex:1;white-space:pre-wrap;padding:8px 10px;color:var(--text)}
 
-  .tabs{display:flex;gap:2px;margin:34px 0 14px;border-bottom:1px solid var(--line)}
-  .tabs button{border:none;background:none;border-radius:0;padding:9px 12px;color:var(--dim);border-bottom:2px solid transparent;margin-bottom:-1px}
-  .tabs button:hover:not(:disabled){background:none;color:var(--text)}
-  .tabs button[aria-selected="true"]{color:var(--text);border-bottom-color:var(--text)}
   .seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:var(--r);overflow:hidden}
   .seg button{border:none;border-radius:0;background:none;color:var(--dim)}
   .seg button+button{border-left:1px solid var(--line-strong)}
@@ -186,7 +143,6 @@
   table.diff tr.hunk td.ln{background:#18233a}
   .fnote{padding:14px;color:var(--faint);font-size:13.5px;display:flex;gap:10px;align-items:center}
   .section+.section{margin-top:22px}
-  pre{background:#0d0f11;border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;overflow:auto;font:12px/1.5 ui-monospace,"JetBrains Mono",monospace;max-height:60vh;margin:6px 0 4px}
   pre .a{color:#86d9ab} pre .d{color:#f09a9a} pre .h{color:var(--link)}
   .muted{color:var(--faint);font-size:13.5px}
   .glance{padding:30px 32px;max-width:52rem}
@@ -197,7 +153,6 @@
   .glance .keys{margin-top:30px;font-size:12px;color:var(--faint);display:flex;flex-wrap:wrap;gap:6px 16px}
   .datarow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
   select{font:inherit;font-size:13.5px;background:var(--raise);color:var(--text);border:1px solid var(--line-strong);border-radius:var(--r);padding:6px 8px}
-  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   @media (max-width: 1200px){ .lane .app, #flow .fact:not(.warn):not(.bad){display:none} }
   @media (max-width: 900px){
     body{height:auto;display:block}
@@ -215,7 +170,6 @@
     #filter{width:100%}
     main{height:auto}
   }
-  @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
@@ -351,11 +305,13 @@ const bare = (s) => String(s || "").replace(/(\s*\(#\d+\))+\s*$/, "");
 /** git's relative dates ("5 minutes ago") in the same words as ago(). */
 const when = (s) => /seconds? ago/.test(s || "") ? "just now" : String(s || "").replace(/ minutes?/, " min").replace(/ hours?/, " h").replace(/ days?/, " d").replace(/ weeks?/, " wk");
 
+const phoneBtn = (w, cls = "") => `<button ${cls ? `class="${cls}" ` : ""}data-act="phone" data-name="${esc(w.name)}" title="Its phone app, on the hub's Android emulator, in a new tab${w.phone === "running" ? " (running now)" : ""}">${w.phone === "running" ? '<span class="dot running" aria-hidden="true"></span>' : ""}Phone</button>`;
+
 function appControl(w) {
   if (!w) return "";
-  if (w.status === "running") return `<span class="app"><span class="dot running" aria-hidden="true"></span>running</span><button class="small" data-act="open" data-name="${esc(w.name)}" title="Open its app in a new tab">${icon.open} Open</button>`;
-  if (w.status === "starting" || w.status === "stopping") return `<button class="small" disabled>${esc(w.step || w.status)}…</button>`;
-  return `${w.status === "failed" ? `<span class="app" style="color:#f3b9b9"><span class="dot failed" aria-hidden="true"></span>failed</span>` : ""}<button class="small" data-act="open" data-name="${esc(w.name)}" title="Start its app and open it">${icon.play} Start</button>`;
+  if (w.status === "running") return `<span class="app"><span class="dot running" aria-hidden="true"></span>running</span><button class="small" data-act="open" data-name="${esc(w.name)}" title="Open its app in a new tab">${icon.open} Open</button>${phoneBtn(w, "small")}`;
+  if (w.status === "starting" || w.status === "stopping") return `<button class="small" disabled>${esc(w.step || w.status)}…</button>${phoneBtn(w, "small")}`;
+  return `${w.status === "failed" ? `<span class="app" style="color:#f3b9b9"><span class="dot failed" aria-hidden="true"></span>failed</span>` : ""}<button class="small" data-act="open" data-name="${esc(w.name)}" title="Start its app and open it">${icon.play} Start</button>${phoneBtn(w, "small")}`;
 }
 
 const copyBtn = (text, label) => `<button class="icon" data-copy-text="${esc(text)}" aria-label="Copy ${esc(label || text)}" title="Copy ${esc(label || text)}">${icon.copy}</button>`;
@@ -501,6 +457,7 @@ async function act(name, what, btn) {
   const w = list.find((x) => x.name === name);
   if (btn) btn.disabled = true;
   try {
+    if (what === "phone") { window.open(w.url + "__hub/phone", "_blank"); if (btn) btn.disabled = false; return; }
     if (what === "open") {
       if (w.status === "running") window.open(w.url, "_blank");
       else { pendingOpen.add(name); await post(`/api/worktrees/${name}/start`); say(`Starting ${name}`); }
@@ -512,7 +469,8 @@ async function act(name, what, btn) {
   refresh();
 }
 
-function controls(w) {
+function controls(w) { return appControls(w) + phoneBtn(w); }
+function appControls(w) {
   const update = w.name === "main" && w.behind ? `<button data-act="update" title="Bring it to the newest main from GitHub; the open app reloads by itself">${icon.refresh} Update to latest</button>` : "";
   if (w.status === "running") return update + `<button class="primary" data-act="open" title="Open its app in a new tab (o)">${icon.open} Open app</button><button data-act="restart" title="Restart its api and Vite">${icon.restart} Restart</button><button data-act="stop">${icon.stop} Stop</button>`;
   const busy = w.status === "starting" || w.status === "stopping";
