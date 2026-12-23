@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { AvailableUpdate, InstallState, UpdatesBridge, UpdatesState } from "../lib/desktop";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { VersionList } from "./VersionList";
-import { Button, Switch } from "../ui";
+import { Button, ErrorText, Hint, Switch } from "../ui";
 
 function statusText(state: UpdatesState): string {
   const yours = state.isTestBuild ? `${state.currentVersion}, a test build` : state.currentVersion;
@@ -47,9 +47,9 @@ export function InstallUpdate({
   if (phase === "backup")
     return (
       <div className="settings-update-install">
-        <p className="settings-desc" role="status">
+        <Hint className="settings-desc" role="status">
           Backing up your library before installing Kotoba {available.version}…
-        </p>
+        </Hint>
       </div>
     );
 
@@ -66,7 +66,7 @@ export function InstallUpdate({
         >
           <div className="voice-model-progress-fill" style={{ width: `${pct(install)}%` }} />
         </div>
-        <p className="settings-desc">Downloading Kotoba {available.version}… {pct(install)}%</p>
+        <Hint className="settings-desc">Downloading Kotoba {available.version}… {pct(install)}%</Hint>
         <Button className="settings-voice-button" onClick={() => void bridge.cancelInstall?.()}>
           Cancel
         </Button>
@@ -80,9 +80,9 @@ export function InstallUpdate({
         : "The new version starts the next time you open Kotoba.";
     return (
       <div className="settings-update-install">
-        <p className="settings-desc" role="status">
+        <Hint className="settings-desc" role="status">
           Kotoba {available.version} is downloaded and checked. {later ? whenLater : "Restart Kotoba to start using it."}
-        </p>
+        </Hint>
         {!later && (
           <div className="settings-update-actions">
             <Button className="settings-voice-button" onClick={() => void bridge.restart?.()}>
@@ -101,17 +101,17 @@ export function InstallUpdate({
   return (
     <div className="settings-update-install">
       {!compact && (
-        <p className="settings-desc">
+        <Hint className="settings-desc">
           Kotoba backs up your library, downloads the new version from GitHub, checks it against the release&apos;s list
           of files, and installs it over this one. Your library and settings stay as they are.
           {install.kind === "nsis" &&
             " Windows may warn that the installer is from an unknown publisher: Kotoba's installer isn't signed yet."}
-        </p>
+        </Hint>
       )}
       {failed && (
-        <div className="settings-error" role="alert">
+        <ErrorText as="div" className="settings-error">
           {failed}
-        </div>
+        </ErrorText>
       )}
       <Button className="settings-voice-button" onClick={() => void start()}>
         {failed ? "Try again" : compact ? "Install" : `Install Kotoba ${available.version}`}
@@ -183,7 +183,7 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
   if (!state)
     return (
       <SettingsGroup title="Updates">
-        {error ? <div className="settings-error">{error}</div> : <p className="settings-loading">Loading…</p>}
+        {error ? <ErrorText as="div" className="settings-error">{error}</ErrorText> : <p className="settings-loading">Loading…</p>}
       </SettingsGroup>
     );
   const { available, packageManager, install } = state;
@@ -203,9 +203,9 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
           </Button>
         </SettingItem>
         {error && (
-          <div className="settings-error" role="alert">
+          <ErrorText as="div" className="settings-error">
             {error}
-          </div>
+          </ErrorText>
         )}
         <SettingItem
           label="Check once a week"
@@ -230,10 +230,10 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
             </SettingItem>
             {confirmTest && (
               <div className="settings-confirm" role="alertdialog" aria-label="Show test builds?">
-                <p className="settings-desc">
+                <Hint className="settings-desc">
                   Test builds are less tested than releases, and can change your library&apos;s format before a release
                   does. Going back to a release may then need a forced downgrade or restoring a backup.
-                </p>
+                </Hint>
                 <div className="settings-update-actions">
                   <Button className="settings-voice-button" onClick={() => void setTestBuilds(true)}>
                     Show test builds
@@ -254,24 +254,24 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
         >
           <div className="settings-update">
             {packageManager === "aur" ? (
-              <p className="settings-desc">
+              <Hint className="settings-desc">
                 You installed Kotoba from the AUR, so update it with your package manager or AUR helper (package{" "}
                 <code>kotoba-audiobooks-bin</code>). It can take a little while before the new version is there.
-              </p>
+              </Hint>
             ) : selfInstall ? (
               <InstallUpdate bridge={bridge} available={available} install={install} />
             ) : (
               <>
                 {unwritable && (
-                  <div className="settings-error" role="alert">
+                  <ErrorText as="div" className="settings-error">
                     {install?.error}
-                  </div>
+                  </ErrorText>
                 )}
-                <p className="settings-desc">
+                <Hint className="settings-desc">
                   {install?.kind === "deb" || install?.kind === "pacman"
                     ? "Your package manager owns this copy of Kotoba: download the new package and install it over this one."
                     : "Kotoba doesn't update itself here: download the new version and install it over this one."}
-                </p>
+                </Hint>
               </>
             )}
             <a href={available.url} target="_blank" rel="noreferrer">

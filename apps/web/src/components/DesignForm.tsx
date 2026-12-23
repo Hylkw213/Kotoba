@@ -3,7 +3,7 @@ import * as api from "../api/client";
 import type { DesignTake } from "../api/types";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { IconPlay, IconStop } from "../ui/icons";
-import { Button, IconButton, Radio, Select, TextArea, TextInput } from "../ui";
+import { Button, ErrorText, IconButton, Radio, Select, TextArea, TextInput } from "../ui";
 
 /** Enough to choose from; the engine keeps the last 12. */
 const MAX_TAKES = 8;
@@ -78,7 +78,7 @@ export function DesignForm({
         else if (ready) void makeTake();
       }}
     >
-      {error && <div className="settings-error" role="alert">{error}</div>}
+      {error && <ErrorText as="div" className="settings-error">{error}</ErrorText>}
       <TextArea
         className="design-form-description"
         aria-label="What the voice sounds like"

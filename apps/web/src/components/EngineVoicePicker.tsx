@@ -13,7 +13,7 @@ import { CloneForm } from "./CloneForm";
 import { DesignForm } from "./DesignForm";
 import { MixedVoices } from "./MixedVoices";
 import { PaceForm } from "./PaceForm";
-import { Button, Chip, IconButton, Modal, ModalHeader, RowButton, TextInput } from "../ui";
+import { Button, Chip, ErrorText, IconButton, Modal, ModalHeader, RowButton, TextInput } from "../ui";
 import { IconCheck, IconPlay, IconStar, IconStop, IconTrash } from "../ui/icons";
 import { formatSize } from "../lib/prepareEstimate";
 import { useFavouriteVoices } from "../lib/useFavouriteVoices";
@@ -427,7 +427,7 @@ export function EngineVoicePicker({
     <>
         <ModalHeader title="Voice" onClose={onClose} />
 
-        {error && <div className="settings-error voice-picker-error" role="alert">{error}</div>}
+        {error && <ErrorText as="div" className="settings-error voice-picker-error">{error}</ErrorText>}
         <div className="voice-picker-body">
           {mismatch && (
             <p className="settings-note voice-picker-language-note" role="note">

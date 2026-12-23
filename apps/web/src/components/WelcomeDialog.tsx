@@ -3,7 +3,7 @@ import * as api from "../api/client";
 import { getDesktopBridge } from "../lib/desktop";
 import { saveLibraryFolder } from "../lib/libraryFolder";
 import { useReaderStore } from "../store/reader";
-import { Button, Modal } from "../ui";
+import { Button, ErrorText, Modal } from "../ui";
 import { IconFolder } from "../ui/icons";
 import "../settings.css";
 import "../setup.css";
@@ -72,9 +72,9 @@ function ChooseFolder() {
           Choose folder
         </Button>
         {error && (
-          <div className="settings-error" role="alert">
+          <ErrorText as="div" className="settings-error">
             {error}
-          </div>
+          </ErrorText>
         )}
       </div>
     </Modal>

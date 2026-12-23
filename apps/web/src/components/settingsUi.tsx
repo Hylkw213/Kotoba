@@ -1,5 +1,6 @@
 /** The building blocks of the Settings dialog: groups and rows. Its
  * controls are ui parts (`Switch`, `NumberField`, `Select` from ../ui). */
+import { ErrorText, Hint } from "../ui";
 
 /** A labelled setting row: label + muted description on the left, control
  * on the right. */
@@ -30,16 +31,14 @@ export function SettingItem({
         ) : (
           <span className="settings-label">{label}</span>
         )}
-        {description && <p className="settings-desc">{description}</p>}
+        {description && <Hint className="settings-desc">{description}</Hint>}
         {status && (
           <p className="settings-status" id={status.id} role="status">
             {status.text}
           </p>
         )}
         {error && (
-          <p className="settings-error" role="alert">
-            {error}
-          </p>
+          <ErrorText className="settings-error">{error}</ErrorText>
         )}
       </div>
       {children && <div className="settings-item-control">{children}</div>}

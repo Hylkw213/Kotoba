@@ -417,7 +417,7 @@
   cursor: pointer;
 }
 
-.player-bar .settings-error {
+.player-bar-skip-error {
   padding: 4px 8px;
   font-size: 12px;
   color: var(--pb-text);

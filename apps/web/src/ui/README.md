@@ -8,7 +8,7 @@ The app is built from parts, smallest first (atomic design):
 
 | Level | Where | What | Examples |
 | --- | --- | --- | --- |
-| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `TextButton`, `RowButton`, `NavItem`, `CoverCheck`, `FilePicker`, `Chip`, `MenuItem`, `ProgressRing`, `TextInput`, `Select`, `TextArea`, `Switch`, `Checkbox`, `Radio`, `Slider` |
+| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `TextButton`, `RowButton`, `NavItem`, `CoverCheck`, `FilePicker`, `Chip`, `MenuItem`, `ProgressRing`, `Hint`, `ErrorText`, `TextInput`, `Select`, `TextArea`, `Switch`, `Checkbox`, `Radio`, `Slider` |
 | molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl`, `NumberField`, `SearchField` |
 | hooks | `ui/hooks/` | shared behaviour without a look | `useDropdown`, `useOutsidePress` |
 | organisms | `components/` | a feature: a dialog, a panel, a list | `ExportDialog`, `QueueTab`, `PlayerBar` |
@@ -52,6 +52,9 @@ copies the markup or CSS of a shared part.
   book cover while selecting books.
 - **`<FilePicker variant size>`**: a Button (or `variant="link"` text) that
   opens the file dialog; input props go to the hidden file input.
+- **`<Hint as size>`**: the small muted help line under a setting or a
+  field (`size="md"` when it stands alone). **`<ErrorText as>`**: why
+  something failed, in red, `role="alert"`.
 - **`<TextButton truncate muted>`**: clickable text that reads as text (a
   book title that opens the book). Underlined on hover; its size and weight
   come from where it sits.
