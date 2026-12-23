@@ -28,7 +28,7 @@ import { useReaderStore } from "../store/reader";
 import { IconPlay, IconStop } from "./modalIcons";
 import { isAvailable } from "../lib/voiceModels";
 import { sectionLabelOf, sectionsOf, VoiceBrowser, VoiceRow } from "./EngineVoicePicker";
-import { Button, Modal } from "../ui";
+import { Button, Modal, Radio } from "../ui";
 
 type Voice = Engine["voices"][number];
 
@@ -279,8 +279,7 @@ export function PrepareDialog({
               data-model={m.id}
             >
               <label className="prepare-model-main">
-                <input
-                  type="radio"
+                <Radio
                   name="prepare-model"
                   value={m.id}
                   checked={checked}

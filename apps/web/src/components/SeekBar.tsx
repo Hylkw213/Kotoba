@@ -2,6 +2,7 @@ import { useState } from "react";
 import { chunkWeights } from "./bufferLayers";
 import type { Chunk } from "../api/types";
 import { formatClock } from "../lib/format";
+import { Slider } from "../ui";
 
 /** Pure helper behind the player bar's scrubber: which chunk a drop at
  * `fraction` (0-1) of the way through the book lands in. Weighs chunks by
@@ -70,27 +71,21 @@ export function SeekBar({
   return (
     <div className={className ? `player-bar-progress ${className}` : "player-bar-progress"}>
       <span className="player-bar-time player-bar-time-elapsed">{formatClock(shownElapsedS)}</span>
-      <div
-        className={`player-bar-scrub${scrubFraction !== null ? " dragging" : ""}`}
-        style={{ "--pct": `${shownFraction * 100}%` } as React.CSSProperties}
+      <Slider
+        className="player-bar-scrub"
+        dragging={scrubFraction !== null}
+        label="Seek"
+        valueText={`${formatClock(shownElapsedS)} of ${formatClock(totalS)}`}
+        min={0}
+        max={1000}
+        value={Math.round(shownFraction * 1000)}
+        onChange={(v) => setScrubFraction(v / 1000)}
+        onPointerUp={commitScrub}
+        onKeyUp={commitScrub}
+        onBlur={commitScrub}
       >
         {layers}
-        <span className="player-bar-fill" aria-hidden="true" />
-        <span className="player-bar-knob" aria-hidden="true" />
-        <input
-          type="range"
-          className="player-range player-bar-scrubber"
-          aria-label="Seek"
-          aria-valuetext={`${formatClock(shownElapsedS)} of ${formatClock(totalS)}`}
-          min={0}
-          max={1000}
-          value={Math.round(shownFraction * 1000)}
-          onChange={(e) => setScrubFraction(Number(e.target.value) / 1000)}
-          onPointerUp={commitScrub}
-          onKeyUp={commitScrub}
-          onBlur={commitScrub}
-        />
-      </div>
+      </Slider>
       <span
         className="player-bar-time player-bar-time-remaining"
         title={partial ? "The rest of the book is still being prepared" : hasUnknownDurations ? "Estimated — some sentence durations aren't known yet" : undefined}

@@ -297,63 +297,6 @@ body.is-resizing * {
 
 /* ---- reader ---- */
 
-/* Thin track, filled to `--pct` (set inline), thumb only on hover/focus --
- * shared by the scrubber and the volume slider. */
-.player-range {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 4px;
-  border-radius: 999px;
-  background: linear-gradient(
-    to right,
-    var(--text) 0,
-    var(--text) var(--pct, 0%),
-    var(--border) var(--pct, 0%),
-    var(--border) 100%
-  );
-  cursor: pointer;
-  margin: 0;
-}
-
-.player-range:hover,
-.player-range:focus-visible {
-  background: linear-gradient(
-    to right,
-    var(--accent) 0,
-    var(--accent) var(--pct, 0%),
-    var(--border) var(--pct, 0%),
-    var(--border) 100%
-  );
-}
-
-.player-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--text);
-  border: none;
-  opacity: 0;
-}
-
-.player-range::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--text);
-  border: none;
-  opacity: 0;
-}
-
-.player-range:hover::-webkit-slider-thumb,
-.player-range:focus-visible::-webkit-slider-thumb {
-  opacity: 1;
-}
-
-.player-range:hover::-moz-range-thumb,
-.player-range:focus-visible::-moz-range-thumb {
-  opacity: 1;
-}
 /* ---- reader view ----
  * Same shell as the library page (nav + main + docked player bar). The main
  * area is a 52px top bar, an optional notice row, then chapters | text. */
@@ -3539,21 +3482,7 @@ body.is-resizing * {
 .disk-row:hover::before, .disk-row:hover + .disk-row::before,
 .disk-row.active::before, .disk-row.active + .disk-row::before,
 .disk-row.selected::before, .disk-row.selected + .disk-row::before { border-color: transparent; }
-/* Selection: a plain square checkbox, filled with the ink when checked. */
 .disk-check-cell { display: flex; align-items: center; }
-.disk-check {
-  appearance: none; -webkit-appearance: none; flex: none; width: 18px; height: 18px; margin: 0;
-  border: 1.5px solid color-mix(in srgb, var(--text) 40%, transparent); border-radius: 5px; background: transparent;
-  cursor: pointer; display: grid; place-content: center; transition: border-color 120ms ease-out, background 120ms ease-out;
-}
-.disk-check:hover { border-color: var(--text); }
-.disk-check:checked, .disk-check:indeterminate { background: var(--text); border-color: var(--text); }
-.disk-check:checked::before {
-  content: ""; width: 10px; height: 6px; margin-top: -2px;
-  border: solid var(--bg); border-width: 0 0 2px 2px; transform: rotate(-45deg);
-}
-.disk-check:indeterminate::before { content: ""; width: 8px; height: 2px; border-radius: 1px; background: var(--bg); }
-.disk-check:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* The selection bar floats at the bottom of the page, above the player. */
 .disk-selbar {
   position: sticky; bottom: 16px; z-index: 20; display: flex; align-items: center; justify-content: space-between;
@@ -3647,50 +3576,6 @@ body.is-resizing * {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-
-/* A setting, not a scrubber: thin track filled to `--pct`, the thumb
- * always showing where it is. */
-.queue-engines-range {
-  flex: 1;
-  min-width: 0;
-  height: 4px;
-  margin: 0;
-  border-radius: 999px;
-  -webkit-appearance: none;
-  appearance: none;
-  background: linear-gradient(
-    to right,
-    var(--text) 0,
-    var(--text) var(--pct, 0%),
-    var(--border) var(--pct, 0%),
-    var(--border) 100%
-  );
-  cursor: pointer;
-}
-
-.queue-engines-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 14px;
-  height: 14px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-}
-
-.queue-engines-range::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-}
-
-.queue-engines-range:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 6px;
 }
 
 .queue-engines-count {

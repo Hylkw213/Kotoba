@@ -15,7 +15,7 @@ import type {
   Job,
 } from "../api/types";
 import "../exports.css";
-import { Button, ButtonLink, Modal, SegmentedControl } from "../ui";
+import { Button, ButtonLink, Checkbox, Modal, SegmentedControl } from "../ui";
 
 /** Finds a past/running export among `items` (the doc's `ExportsPanel`
  * list) that matches the top form's current settings -- so "Start a new
@@ -265,17 +265,17 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             </span>
           </div>
           {mixed ? (
-            <fieldset className="export-segmented" disabled={!!job} aria-labelledby="export-voice-label">
-              {[
-                { one: false, label: "As you hear it" },
-                { one: true, label: `Only ${voice?.name ?? "one voice"}` },
-              ].map(({ one, label }) => (
-                <label key={label} className={oneVoice === one ? "selected" : ""}>
-                  <input type="radio" name="export-voice" checked={oneVoice === one} onChange={() => setOneVoice(one)} />
-                  {label}
-                </label>
-              ))}
-            </fieldset>
+            <SegmentedControl
+              labelledBy="export-voice-label"
+              name="export-voice"
+              disabled={!!job}
+              value={oneVoice ? "one" : "all"}
+              options={[
+                ["all", "As you hear it"],
+                ["one", `Only ${voice?.name ?? "one voice"}`],
+              ]}
+              onChange={(v) => setOneVoice(v === "one")}
+            />
           ) : (
             <span className="export-option-value">
               {engine?.display_name ?? doc.engine_id ?? "Default engine"}
@@ -289,12 +289,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             <span className="export-option-label">Captions, footnotes and tables</span>
             <span className="export-option-desc">Read them aloud as part of the audio</span>
           </div>
-          <input
-            type="checkbox"
-            checked={includeSkippable}
-            disabled={!!job}
-            onChange={(e) => setIncludeSkippable(e.target.checked)}
-          />
+          <Checkbox checked={includeSkippable} disabled={!!job} onChange={setIncludeSkippable} />
         </label>
 
         {chapters.length > 1 && (
@@ -325,7 +320,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                 {chapters.map((c) => (
                   <li key={c.id}>
                     <label>
-                      <input type="checkbox" checked={!deselected.has(c.id)} onChange={() => toggleChapter(c.id)} />
+                      <Checkbox checked={!deselected.has(c.id)} onChange={() => toggleChapter(c.id)} />
                       <span className="export-chapters-title">
                         {c.position}. {c.title || "Untitled"}
                       </span>

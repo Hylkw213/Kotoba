@@ -164,10 +164,6 @@ button.np-title:hover {
   text-align: center;
 }
 
-.now-playing-scrub .player-range:disabled {
-  cursor: default;
-}
-
 /* right: speed, play here */
 .now-playing-actions {
   display: flex;

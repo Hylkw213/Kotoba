@@ -3,7 +3,7 @@ import type { EnginePool } from "../api/types";
 import type { SettingsSaver } from "../lib/useSettingsSaver";
 import { MAX_ENGINES, engines } from "./enginePool";
 import { IconEnginesAuto, IconEnginesCustom, IconEnginesOne } from "./icons";
-import { Button, Menu, MenuItem, Popover, useDropdown } from "../ui";
+import { Button, Menu, MenuItem, Popover, Slider, useDropdown } from "../ui";
 
 /** The Queue page's engines-per-book choice (the `parallel_prepare`
  * setting, also in Settings > Performance): Auto fills the free video
@@ -131,19 +131,16 @@ export function EnginesButton({ saver, pool }: { saver: SettingsSaver; pool: Eng
           {choice === "custom" && (
             <div className="queue-engines-slider">
               <div className="queue-engines-slider-row">
-                <input
+                <Slider
                   ref={sliderRef}
-                  type="range"
-                  className="queue-engines-range"
-                  style={{ "--pct": `${((count - SLIDER_MIN) / (sliderMax - SLIDER_MIN)) * 100}%` } as React.CSSProperties}
+                  knob="always"
                   min={SLIDER_MIN}
                   max={sliderMax}
                   step={1}
                   value={count}
-                  aria-label="Engines per book"
-                  aria-valuetext={engines(count)}
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
+                  label="Engines per book"
+                  valueText={engines(count)}
+                  onChange={(n) => {
                     setCount(n);
                     if (saveTimer.current) clearTimeout(saveTimer.current);
                     saveTimer.current = setTimeout(() => flush(n), SLIDER_SAVE_MS);

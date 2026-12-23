@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Document } from "../api/types";
 import { useCollectionsStore } from "../store/collections";
-import { Modal, TextInput } from "../ui";
+import { Checkbox, Modal, TextInput } from "../ui";
 
 /** "Add to collection…" (library card menu): a checkbox per collection and
  * a field to start a new one that the book goes straight into. */
@@ -49,11 +49,10 @@ export function AddToCollectionDialog({ doc, onClose }: { doc: Document; onClose
           {collections.map((c) => (
             <li key={c.id} className="collections-row">
               <label className="collections-check">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={c.id in optimistic ? optimistic[c.id] : member.has(c.id)}
                   disabled={c.id in optimistic}
-                  onChange={(e) => void toggle(c.id, e.target.checked)}
+                  onChange={(on) => void toggle(c.id, on)}
                 />
                 {c.name}
               </label>

@@ -1,0 +1,48 @@
+/* <Checkbox> and <Radio>. Tokens come from the top of styles.css. */
+@layer ui {
+  .ui-checkbox {
+    display: grid;
+    flex: none;
+    place-content: center;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    border: 1.5px solid color-mix(in srgb, var(--text) 40%, transparent);
+    border-radius: 5px;
+    background: transparent;
+    cursor: pointer;
+    appearance: none;
+    transition: border-color 120ms ease-out, background 120ms ease-out;
+  }
+  .ui-checkbox:hover:not(:disabled) { border-color: var(--text); }
+  .ui-checkbox:checked,
+  .ui-checkbox:indeterminate { border-color: var(--text); background: var(--text); }
+  .ui-checkbox:checked::before {
+    content: "";
+    width: 10px;
+    height: 6px;
+    margin-top: -2px;
+    border: solid var(--bg);
+    border-width: 0 0 2px 2px;
+    transform: rotate(-45deg);
+  }
+  .ui-checkbox:indeterminate::before {
+    content: "";
+    width: 8px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--bg);
+  }
+  .ui-checkbox:disabled { opacity: 0.5; cursor: default; }
+  .ui-checkbox:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  .ui-radio {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .ui-radio:disabled { cursor: default; }
+}
