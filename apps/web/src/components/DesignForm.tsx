@@ -3,7 +3,7 @@ import * as api from "../api/client";
 import type { DesignTake } from "../api/types";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { IconPlay, IconStop } from "./modalIcons";
-import { Button, IconButton } from "../ui";
+import { Button, IconButton, Select, TextArea, TextInput } from "../ui";
 
 /** Enough to choose from; the engine keeps the last 12. */
 const MAX_TAKES = 8;
@@ -79,7 +79,7 @@ export function DesignForm({
       }}
     >
       {error && <div className="settings-error" role="alert">{error}</div>}
-      <textarea
+      <TextArea
         className="design-form-description"
         aria-label="What the voice sounds like"
         placeholder="An older man, gravelly and slow, slightly amused"
@@ -90,7 +90,7 @@ export function DesignForm({
         onChange={(e) => setDescription(e.target.value)}
       />
       <div className="design-form-row">
-        <select
+        <Select
           className="blend-form-name"
           aria-label="Language the voice reads"
           value={language}
@@ -99,7 +99,7 @@ export function DesignForm({
           {languages.map((l) => (
             <option key={l.code} value={l.code}>{l.label}</option>
           ))}
-        </select>
+        </Select>
         <Button
           className="voice-picker-manage"
           disabled={!ready || busy !== null}
@@ -141,8 +141,7 @@ export function DesignForm({
         </div>
       )}
       {chosen && (
-        <input
-          type="text"
+        <TextInput
           className="blend-form-name"
           placeholder="Name this voice"
           aria-label="Voice name"

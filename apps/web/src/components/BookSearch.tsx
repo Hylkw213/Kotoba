@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { IconButton, Popover, useOutsidePress } from "../ui";
+import { IconButton, Popover, TextInput, useOutsidePress } from "../ui";
 import { IconClose, IconSearch } from "./icons";
 import { usePlayer } from "../player/PlayerContext";
 import { useReaderStore } from "../store/reader";
@@ -195,9 +195,8 @@ export function BookSearch() {
       {open && (
         <Popover className="book-search-popover" label="Search this book">
           <div className="book-search-input-row">
-            <input
+            <TextInput
               ref={inputRef}
-              type="text"
               className="book-search-input"
               placeholder="Search this book…"
               aria-label="Search this book"

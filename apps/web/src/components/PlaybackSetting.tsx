@@ -4,7 +4,8 @@ import { loadStoredScreenOverlay, storeScreenOverlay } from "../lib/screenOverla
 import type { SettingsSaver } from "../lib/useSettingsSaver";
 import { formatSpeedValue, speedSteps } from "../player/constants";
 import { SKIP_INTERVAL_OPTIONS, skipBackS, skipForwardS } from "../player/skipIntervals";
-import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
+import { SettingItem, SettingsGroup } from "./settingsUi";
+import { Select, Switch } from "../ui";
 
 /** The full player range, which is what `default_speed` accepts. */
 const SPEED_OPTIONS = speedSteps();
@@ -26,7 +27,7 @@ export function PlaybackSetting({ saver: { settings, save, errorFor } }: { saver
           htmlFor="settings-default-speed"
           error={errorFor("default_speed")}
         >
-          <select
+          <Select size="sm"
             id="settings-default-speed"
             value={formatSpeedValue(settings.default_speed)}
             onChange={(e) => save({ default_speed: Number(e.target.value) })}
@@ -36,7 +37,7 @@ export function PlaybackSetting({ saver: { settings, save, errorFor } }: { saver
                 {formatSpeedValue(s)}×
               </option>
             ))}
-          </select>
+          </Select>
         </SettingItem>
       </SettingsGroup>
 
@@ -49,13 +50,13 @@ export function PlaybackSetting({ saver: { settings, save, errorFor } }: { saver
             htmlFor={id}
             error={errorFor(field)}
           >
-            <select id={id} value={value} onChange={(e) => save({ [field]: Number(e.target.value) })}>
+            <Select size="sm" id={id} value={value} onChange={(e) => save({ [field]: Number(e.target.value) })}>
               {SKIP_INTERVAL_OPTIONS.map((s) => (
                 <option key={s} value={s}>
                   {s} seconds
                 </option>
               ))}
-            </select>
+            </Select>
           </SettingItem>
         ))}
         <SettingItem

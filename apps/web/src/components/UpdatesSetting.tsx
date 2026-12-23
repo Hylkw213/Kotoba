@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { AvailableUpdate, InstallState, UpdatesBridge, UpdatesState } from "../lib/desktop";
-import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
+import { SettingItem, SettingsGroup } from "./settingsUi";
 import { VersionList } from "./VersionList";
-import { Button } from "../ui";
+import { Button, Switch } from "../ui";
 
 function statusText(state: UpdatesState): string {
   const yours = state.isTestBuild ? `${state.currentVersion}, a test build` : state.currentVersion;

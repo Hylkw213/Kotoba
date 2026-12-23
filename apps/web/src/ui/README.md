@@ -8,8 +8,8 @@ The app is built from parts, smallest first (atomic design):
 
 | Level | Where | What | Examples |
 | --- | --- | --- | --- |
-| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `Chip`, `MenuItem` |
-| molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl` |
+| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `Chip`, `MenuItem`, `TextInput`, `Select`, `TextArea`, `Switch` |
+| molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl`, `NumberField`, `SearchField` |
 | hooks | `ui/hooks/` | shared behaviour without a look | `useDropdown`, `useOutsidePress` |
 | organisms | `components/` | a feature: a dialog, a panel, a list | `ExportDialog`, `QueueTab`, `PlayerBar` |
 | pages | `App.tsx` | where the organisms sit | |
@@ -52,6 +52,13 @@ copies the markup or CSS of a shared part.
   `kind="radio"` (default, real radios) for a setting, `kind="tabs"` for
   switching what is shown. `size="sm"` in a popover row, `fill` for equal
   segments across the width. Options are `[value, label]` pairs.
+- **`<TextInput size>`, `<Select size>`, `<TextArea>`**: every text box and
+  dropdown. `size` `sm` 30px (a settings row), `md` 32px. `aria-invalid`
+  marks one wrong. On a settings card a `<Select>` is filled.
+- **`<Switch checked onChange>`**: every on/off toggle (a real checkbox with
+  `role="switch"`).
+- **`<NumberField>`**: a number box with its unit, saved on blur or Enter.
+- **`<SearchField>`**: the magnifier search box in a page header.
 - **`<Modal>`**: every dialog. Overlay, panel, header with title and ✕,
   Escape (or `onEscape`), click beside it to close, focus moved in, kept
   in, and handed back. No `onClose` = a dialog that can't be dismissed.

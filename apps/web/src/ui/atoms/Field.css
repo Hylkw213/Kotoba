@@ -1,0 +1,45 @@
+/* Text boxes and dropdowns (<TextInput>, <Select>, <TextArea>). Tokens come
+ * from the top of styles.css. */
+@layer ui {
+  .ui-field {
+    box-sizing: border-box;
+    min-width: 0;
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+  }
+  .ui-field:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  .ui-field:disabled { opacity: 0.5; }
+  .ui-field[aria-invalid="true"] { border-color: var(--danger); }
+  .ui-field::placeholder { color: var(--text-muted); opacity: 1; }
+  .ui-field--sm { height: 30px; border-radius: 7px; }
+
+  .ui-textarea { height: auto; padding: 8px 10px; line-height: 1.45; resize: vertical; }
+
+  .ui-select {
+    appearance: none;
+    max-width: 100%;
+    padding-right: 30px;
+    /* The chevron's grey reads on both themes. */
+    background: var(--bg)
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E")
+      right 11px center no-repeat;
+    text-overflow: ellipsis;
+  }
+  .ui-select option { background: var(--bg-raised); color: var(--text); }
+
+  /* On a settings card, a dropdown is filled rather than outlined (like the
+   * buttons there). */
+  .settings-dialog .ui-select {
+    max-width: 17rem;
+    border-color: transparent;
+    background-color: color-mix(in srgb, var(--text) 10%, transparent);
+    font-weight: 500;
+  }
+  .settings-dialog .ui-select:hover:not(:disabled) { background-color: color-mix(in srgb, var(--text) 16%, transparent); }
+}

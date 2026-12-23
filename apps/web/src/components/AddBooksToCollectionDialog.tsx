@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useCollectionsStore } from "../store/collections";
-import { Modal } from "../ui";
+import { Modal, TextInput } from "../ui";
 
 /** "Add to collection…" for a multi-book selection: pick a collection (or
  * start a new one) and every selected book goes into it. The one-book
@@ -72,7 +72,7 @@ export function AddBooksToCollectionDialog({
               });
           }}
         >
-          <input
+          <TextInput
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="New collection"

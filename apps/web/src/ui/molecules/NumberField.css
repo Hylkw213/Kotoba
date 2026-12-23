@@ -1,0 +1,6 @@
+/* <NumberField>: a number box with its unit after it. */
+@layer ui {
+  .ui-number-field { display: inline-flex; align-items: center; gap: 8px; }
+  .ui-number-field .ui-field { width: 6.25rem; font-variant-numeric: tabular-nums; }
+  .ui-number-field-unit { font-size: 12.5px; color: var(--text-muted); }
+}

@@ -4,9 +4,9 @@ import type { BackupEstimate, BackupStatus } from "../api/types";
 import type { BackupBridge, BridgeResult, ChosenBackup, KotobaDesktopBridge } from "../lib/desktop";
 import { applyWindowSettings, collectWindowSettings } from "../lib/windowSettings";
 import { ProgressBar } from "./ProgressBar";
-import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
+import { SettingItem, SettingsGroup } from "./settingsUi";
 import { formatBytes } from "../lib/format";
-import { Button } from "../ui";
+import { Button, Switch } from "../ui";
 
 const POLL_MS = 500;
 

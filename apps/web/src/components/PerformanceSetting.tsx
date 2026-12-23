@@ -13,8 +13,9 @@ import type { SettingsSaver } from "../lib/useSettingsSaver";
 import { useReaderStore } from "../store/reader";
 import { ComputeDeviceSetting } from "./ComputeDeviceSetting";
 import { MAX_ENGINES, parseParallel, poolStatusLine } from "./enginePool";
-import { NumberField, SettingItem, SettingsGroup, Switch } from "./settingsUi";
+import { SettingItem, SettingsGroup } from "./settingsUi";
 import { formatMemory } from "../lib/format";
+import { NumberField, Select, Switch } from "../ui";
 
 // How often the video memory meter polls `GET /api/gpu` while it is shown.
 const GPU_POLL_INTERVAL_MS = 3000;
@@ -189,7 +190,7 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
           description="How fast a book is being prepared, on the Queue page."
           htmlFor="settings-queue-speed"
         >
-          <select
+          <Select size="sm"
             id="settings-queue-speed"
             value={speedStat}
             onChange={(e) => {
@@ -203,7 +204,7 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
                 {o.label}
               </option>
             ))}
-          </select>
+          </Select>
         </SettingItem>
       </SettingsGroup>
 

@@ -3,7 +3,7 @@ import { getLanguageImpact } from "../api/client";
 import { languageChoices, languageName } from "../lib/language";
 import { useReaderStore } from "../store/reader";
 import type { Document } from "../api/types";
-import { Button, Modal } from "../ui";
+import { Button, Modal, Select, TextInput } from "../ui";
 
 /** "Edit details" modal (library card menu): title, author, series and
  * the book's number in the series, and its language. Saved as overrides, so re-extracting the
@@ -73,20 +73,20 @@ export function EditDetailsDialog({ doc, onClose }: { doc: Document; onClose: ()
       <div className="edit-details-body">
         <label className="edit-details-field">
           <span>Title</span>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
+          <TextInput value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
         </label>
         <label className="edit-details-field">
           <span>Author</span>
-          <input value={author} onChange={(e) => setAuthor(e.target.value)} placeholder="Unknown author" />
+          <TextInput value={author} onChange={(e) => setAuthor(e.target.value)} placeholder="Unknown author" />
         </label>
         <div className="edit-details-row">
           <label className="edit-details-field edit-details-series">
             <span>Series</span>
-            <input value={series} onChange={(e) => setSeries(e.target.value)} placeholder="None" />
+            <TextInput value={series} onChange={(e) => setSeries(e.target.value)} placeholder="None" />
           </label>
           <label className="edit-details-field edit-details-index">
             <span>Book number</span>
-            <input
+            <TextInput
               value={index}
               onChange={(e) => setIndex(e.target.value)}
               inputMode="decimal"
@@ -97,7 +97,7 @@ export function EditDetailsDialog({ doc, onClose }: { doc: Document; onClose: ()
         </div>
         <label className="edit-details-field">
           <span>Language</span>
-          <select value={language} onChange={(e) => setLanguage(e.target.value)}>
+          <Select value={language} onChange={(e) => setLanguage(e.target.value)}>
             <option value="">
               Automatic ({doc.detected_language ? `detected: ${languageName(doc.detected_language)}` : "not detected"})
             </option>
@@ -106,7 +106,7 @@ export function EditDetailsDialog({ doc, onClose }: { doc: Document; onClose: ()
                 {name}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         {remake > 0 && (
           <p className="edit-details-note" role="status">

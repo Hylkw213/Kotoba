@@ -3,19 +3,17 @@
     "button": 1
   },
   "components/AddBooksToCollectionDialog.tsx": {
-    "button": 2,
-    "input": 1
+    "button": 2
   },
   "components/AddToCollectionDialog.tsx": {
     "button": 1,
-    "input": 2
+    "input": 1
   },
   "components/BlendForm.tsx": {
-    "input": 2
+    "input": 1
   },
   "components/BookSearch.tsx": {
-    "button": 1,
-    "input": 1
+    "button": 1
   },
   "components/BookmarkIcons.tsx": {
     "svg": 1
@@ -24,34 +22,23 @@
     "button": 3
   },
   "components/CloneForm.tsx": {
-    "input": 2,
-    "select": 1
+    "input": 1
   },
   "components/CollectionsDialog.tsx": {
-    "button": 6,
-    "input": 2
-  },
-  "components/ComputeDeviceSetting.tsx": {
-    "select": 1
+    "button": 6
   },
   "components/ContinueRow.tsx": {
     "button": 4,
     "input": 1
   },
   "components/DesignForm.tsx": {
-    "input": 2,
-    "select": 1
+    "input": 1
   },
   "components/DevicesButton.tsx": {
     "button": 1
   },
-  "components/EditDetailsDialog.tsx": {
-    "input": 4,
-    "select": 1
-  },
   "components/EngineVoicePicker.tsx": {
-    "button": 1,
-    "input": 1
+    "button": 1
   },
   "components/EnginesButton.tsx": {
     "input": 1
@@ -75,13 +62,6 @@
     "input": 1,
     "svg": 1
   },
-  "components/LibraryTab.tsx": {
-    "input": 1,
-    "select": 1
-  },
-  "components/MixedVoices.tsx": {
-    "select": 1
-  },
   "components/NowPlayingBar.tsx": {
     "button": 5,
     "input": 1,
@@ -92,18 +72,8 @@
     "input": 2,
     "svg": 1
   },
-  "components/PaceForm.tsx": {
-    "input": 1,
-    "select": 2
-  },
   "components/PageView.tsx": {
     "button": 5
-  },
-  "components/PerformanceSetting.tsx": {
-    "select": 1
-  },
-  "components/PlaybackSetting.tsx": {
-    "select": 2
   },
   "components/PlayerBar.tsx": {
     "button": 5,
@@ -125,15 +95,11 @@
   "components/RecenterButton.tsx": {
     "button": 1
   },
-  "components/SearchField.tsx": {
-    "input": 1
-  },
   "components/SeekBar.tsx": {
     "input": 1
   },
   "components/SettingsDialog.tsx": {
-    "button": 1,
-    "input": 1
+    "button": 1
   },
   "components/SetupDialog.tsx": {
     "button": 2
@@ -152,9 +118,6 @@
   "components/StatusBanner.tsx": {
     "svg": 1
   },
-  "components/StorageSetting.tsx": {
-    "select": 1
-  },
   "components/TextView.tsx": {
     "button": 1
   },
@@ -163,12 +126,6 @@
   },
   "components/Upload.tsx": {
     "input": 1
-  },
-  "components/VersionList.tsx": {
-    "input": 1
-  },
-  "components/VoicesSetting.tsx": {
-    "select": 1
   },
   "components/VolumeControl.tsx": {
     "input": 1
@@ -182,8 +139,5 @@
   },
   "components/playerIcons.tsx": {
     "svg": 3
-  },
-  "components/settingsUi.tsx": {
-    "input": 2
   }
 }

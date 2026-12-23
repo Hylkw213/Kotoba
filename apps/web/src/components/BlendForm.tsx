@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { BlendComponent } from "../api/types";
 import { ListenButton, type Listen } from "./ListenButton";
 import { IconClose } from "./modalIcons";
-import { Button, IconButton } from "../ui";
+import { Button, IconButton, TextInput } from "../ui";
 
 export const MIN_BLEND = 2;
 export const MAX_BLEND = 4;
@@ -100,8 +100,7 @@ export function BlendForm({
         </div>
       ))}
       {enough && (
-        <input
-          type="text"
+        <TextInput
           className="blend-form-name"
           placeholder="Name your blend"
           aria-label="Blend name"

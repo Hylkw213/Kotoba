@@ -7,7 +7,7 @@ import type { BookmarksChangedEvent } from "../api/types";
 import { useBookmarksStore } from "../store/bookmarks";
 import { useReaderStore } from "../store/reader";
 import { sentenceText } from "../lib/bookmarks";
-import { Button, Modal } from "../ui";
+import { Button, Modal, TextArea } from "../ui";
 
 export function BookmarksHost() {
   const docId = useReaderStore((s) => s.currentDoc?.id ?? null);
@@ -70,7 +70,7 @@ function NoteDialog() {
     <Modal title={editor.mode === "new" ? "Bookmark with note" : "Bookmark note"} label="Bookmark note" className="bookmark-dialog" onClose={close}>
       <div className="bookmark-dialog-body">
         {quote && <blockquote className="bookmark-quote">{quote}</blockquote>}
-        <textarea
+        <TextArea
           className="bookmark-note-input"
           aria-label="Note"
           placeholder="Add a note (optional)"

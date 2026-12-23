@@ -5,7 +5,6 @@ import { useReaderStore } from "../store/reader";
 import { ContinueRow } from "./ContinueRow";
 import { Library } from "./Library";
 import { BannerSlot } from "./bannerSlot";
-import { SearchField } from "./SearchField";
 import { CollectionChips } from "./CollectionChips";
 import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import { useCollectionsStore } from "../store/collections";
@@ -18,7 +17,7 @@ import {
   type LibrarySort,
 } from "../lib/libraryGrouping";
 import { normalizeForSearch } from "../lib/bookSearch";
-import { Button } from "../ui";
+import { Button, SearchField, Select, TextInput } from "../ui";
 
 /** "Library" sidebar tab: the auto-imported contents of the folder
  * configured in Settings (`settings.library_folder_path`) -- every
@@ -145,7 +144,7 @@ export function LibraryTab({
       : `No books found in ${libraryFolderPath} — add books there (PDF, EPUB, MOBI, Word, text or Markdown), then Rescan now in Settings.`;
 
   const sortSelect = (
-    <select
+    <Select
       className="library-tab-sort"
       aria-label="Sort library"
       value={sort}
@@ -161,7 +160,7 @@ export function LibraryTab({
           {LIBRARY_SORT_LABELS[k]}
         </option>
       ))}
-    </select>
+    </Select>
   );
 
   return (
@@ -172,15 +171,14 @@ export function LibraryTab({
           <h1 className="page-title">Library</h1>
           <div className="page-header-tools">
             {sortSelect}
-            <SearchField value={query} onChange={setQuery} label="Search library" />
+            <SearchField className="library-tab-search" value={query} onChange={setQuery} label="Search library" />
           </div>
         </div>
         <BannerSlot />
         </>
       ) : (
         <div className="library-tab-toolbar">
-          <input
-            type="text"
+          <TextInput
             className="library-tab-search-input"
             placeholder="Search title…"
             value={query}
