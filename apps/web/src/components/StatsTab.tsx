@@ -15,7 +15,7 @@ import {
 import { formatDuration } from "../lib/format";
 import { CoverThumb } from "./CoverThumb";
 import "../stats.css";
-import { Button } from "../ui";
+import { Button, SegmentedControl } from "../ui";
 
 const REFRESH_MS = 60_000;
 const PERIODS: { value: StatsPeriod; label: string }[] = [
@@ -97,20 +97,13 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
           {error}
         </p>
       )}
-      <div className="stats-period" role="radiogroup" aria-label="Period">
-        {PERIODS.map((p) => (
-          <button
-            key={p.value}
-            type="button"
-            role="radio"
-            aria-checked={period === p.value}
-            className={`stats-period-option${period === p.value ? " selected" : ""}`}
-            onClick={() => setPeriod(p.value)}
-          >
-            {p.label}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        className="stats-period"
+        label="Period"
+        value={period}
+        options={PERIODS.map((p) => [p.value, p.label] as const)}
+        onChange={setPeriod}
+      />
 
       <dl className="stats-cards">
         <div className="stats-card">

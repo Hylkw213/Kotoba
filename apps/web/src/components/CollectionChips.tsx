@@ -3,6 +3,7 @@ import type { Document } from "../api/types";
 import { SMART_SHELVES, collectionSelection, matchesShelf, type ShelfContext, type ShelfSelection } from "../lib/collections";
 import { useCollectionsStore } from "../store/collections";
 import { CollectionsDialog } from "./CollectionsDialog";
+import { Chip } from "../ui";
 
 /** Chip row above the library grid: All, the built-in smart shelves, then
  * the user's collections, and a "Manage" button for the latter. Counts
@@ -25,16 +26,15 @@ export function CollectionChips({
   const chip = (sel: ShelfSelection, label: string) => {
     const count = docs.filter((d) => matchesShelf(d, sel, context)).length;
     return (
-      <button
+      <Chip
         key={sel ?? "all"}
-        type="button"
-        className={`collection-chip${value === sel ? " active" : ""}`}
-        aria-pressed={value === sel}
+        className="collection-chip"
+        selected={value === sel}
+        count={count}
         onClick={() => onChange(value === sel ? null : sel)}
       >
         {label}
-        <span className="collection-chip-count">{count}</span>
-      </button>
+      </Chip>
     );
   };
 
@@ -44,9 +44,9 @@ export function CollectionChips({
       {SMART_SHELVES.map((s) => chip(s.id, s.label))}
       {collections.length > 0 && <span className="collection-chips-sep" aria-hidden="true" />}
       {collections.map((c) => chip(collectionSelection(c.id), c.name))}
-      <button type="button" className="collection-chip manage" onClick={() => setManaging(true)}>
+      <Chip className="collection-chip manage" dashed onClick={() => setManaging(true)}>
         {collections.length ? "Manage" : "New collection"}
-      </button>
+      </Chip>
       {managing && <CollectionsDialog onClose={() => setManaging(false)} />}
     </div>
   );

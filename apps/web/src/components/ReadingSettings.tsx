@@ -10,9 +10,8 @@ import {
   useReadingStore,
   type ReadingSettings,
 } from "../store/reading";
-import { Segmented } from "./Segmented";
 import { Switch } from "./settingsUi";
-import { Button, IconButton, Popover, useDropdown } from "../ui";
+import { Button, IconButton, Popover, SegmentedControl, useDropdown } from "../ui";
 
 /** `pages`: a PDF's own pages are shown, so only the sentence highlight
  * applies; what is about the text is left out. */
@@ -31,7 +30,8 @@ export function ReadingSettingsMenu({ pages = false }: { pages?: boolean }) {
   ) => (
     <div className="reading-settings-row">
       <span className="reading-settings-label">{label}</span>
-      <Segmented
+      <SegmentedControl
+        size="sm"
         label={label}
         name={`reading-${key}`}
         value={reading[key]}

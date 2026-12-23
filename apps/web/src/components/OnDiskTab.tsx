@@ -28,7 +28,7 @@ import { CoverThumb } from "./CoverThumb";
 import { IconNavTrash } from "./icons";
 import { PrepareDialog } from "./PrepareDialog";
 import { formatBytes } from "../lib/format";
-import { Button } from "../ui";
+import { Button, Chip } from "../ui";
 
 const REFRESH_MS = 30_000;
 const THROTTLE_MS = 1_500;
@@ -509,16 +509,15 @@ export function OnDiskTab({
               <>
                 <div className="collection-chips disk-filter" role="group" aria-label="Show">
                   {[{ id: null, label: "All", count: books.length }, ...totals.filter((t) => t.count > 0)].map((t) => (
-                    <button
+                    <Chip
                       key={t.id ?? "all"}
-                      type="button"
-                      className={`collection-chip${active === t.id ? " active" : ""}`}
-                      aria-pressed={active === t.id}
+                      className="collection-chip"
+                      selected={active === t.id}
+                      count={t.count}
                       onClick={() => setFilter(t.id)}
                     >
                       {t.label}
-                      <span className="collection-chip-count">{t.count}</span>
-                    </button>
+                    </Chip>
                   ))}
                 </div>
                 {hint && <p className="disk-hint">{hint}</p>}

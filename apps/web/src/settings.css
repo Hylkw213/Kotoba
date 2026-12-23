@@ -194,7 +194,6 @@ button:focus-visible,
 .settings-dialog select:focus-visible,
 .settings-dialog input:is([type="number"], [type="text"]):focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
-.settings-dialog .segmented-option span { padding-block: 5px; }
 .settings-dialog ::placeholder { color: var(--text-muted); opacity: 1; }
 
 /* Number fields save on blur or Enter. */
@@ -340,12 +339,6 @@ button:focus-visible,
 
 /* Merged voice panel: engine strip, search, language chips, list. */
 .voice-picker-engines { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
-.voice-picker-engine-tab {
-  display: inline-flex; align-items: center; gap: 6px;
-  min-height: 30px; padding: 0 12px; border-radius: 999px;
-  border: 1px solid var(--border); background: transparent; color: var(--text-muted); font-size: 13px;
-}
-.voice-picker-engine-tab[aria-selected="true"] { background: var(--bg-selected); color: var(--text); font-weight: 600; }
 .voice-picker-engine { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 8px; }
 .voice-picker-engine .engine-card-status { flex-wrap: wrap; }
 .voice-picker-engine-name { color: var(--text); font-weight: 600; }
@@ -359,14 +352,6 @@ button:focus-visible,
 }
 .voice-picker-search:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .voice-picker-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
-.voice-picker-chip {
-  display: inline-flex; align-items: center; gap: 6px;
-  min-height: 28px; padding: 0 10px; border-radius: 999px;
-  border: 1px solid var(--border); background: transparent; color: var(--text-muted); font-size: 12.5px;
-}
-.voice-picker-chip:hover { color: var(--text); }
-.voice-picker-chip[aria-pressed="true"] { background: var(--play-bg); border-color: transparent; color: var(--play-fg); font-weight: 600; }
-.voice-picker-chip-count { font-size: 11px; opacity: 0.75; font-variant-numeric: tabular-nums; }
 .voice-picker-section { display: flex; flex-direction: column; gap: 2px; }
 .voice-picker-section-name { margin: 8px 0 2px 4px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
 .voice-row.not-installed .voice-row-name { color: var(--text-muted); }

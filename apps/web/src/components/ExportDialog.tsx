@@ -15,7 +15,7 @@ import type {
   Job,
 } from "../api/types";
 import "../exports.css";
-import { Button, ButtonLink, Modal } from "../ui";
+import { Button, ButtonLink, Modal, SegmentedControl } from "../ui";
 
 /** Finds a past/running export among `items` (the doc's `ExportsPanel`
  * list) that matches the top form's current settings -- so "Start a new
@@ -239,28 +239,18 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             </span>
             <span className="export-option-desc">{formatNote}</span>
           </div>
-          <fieldset className="export-segmented" disabled={!!job} aria-labelledby="export-format-label">
-            <label className={format === "m4b" ? "selected" : ""}>
-              <input
-                type="radio"
-                name="export-format"
-                value="m4b"
-                checked={format === "m4b"}
-                onChange={() => setFormat("m4b")}
-              />
-              M4B
-            </label>
-            <label className={format === "mp3" ? "selected" : ""}>
-              <input
-                type="radio"
-                name="export-format"
-                value="mp3"
-                checked={format === "mp3"}
-                onChange={() => setFormat("mp3")}
-              />
-              MP3
-            </label>
-          </fieldset>
+          <SegmentedControl
+            className="export-segmented"
+            labelledBy="export-format-label"
+            name="export-format"
+            disabled={!!job}
+            value={format}
+            options={[
+              ["m4b", "M4B"],
+              ["mp3", "MP3"],
+            ]}
+            onChange={setFormat}
+          />
         </div>
 
         <div className="export-option">

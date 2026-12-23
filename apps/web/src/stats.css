@@ -6,33 +6,8 @@
 }
 
 .stats-period {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
   margin-bottom: 16px;
   align-self: flex-start;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--text) 7%, transparent);
-}
-
-.stats-period-option {
-  height: 28px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 13px;
-}
-
-.stats-period-option:hover {
-  color: var(--text);
-}
-
-.stats-period-option.selected {
-  background: var(--bg-selected);
-  color: var(--text);
-  font-weight: 600;
 }
 
 .stats-cards {
