@@ -13,7 +13,7 @@
 //   venv-<key>/     the venv; <key> = flavor + hash of the lock files
 //   venv-<key>/.kotoba-ready   written last, only after a smoke import
 //   models-<key>/   cpu: what the other voice models need on top (torch, ...),
-//                   installed when one is turned on (createModelPackages)
+//                   installed when one is first needed (createModelPackages)
 //   venv-<key>/.kotoba-gpu-targets   rocm: the GPUs the venv was shrunk
 //                   for (src/rocmprune.js); another GPU means a rebuild
 // All shell-outs go through the injected `run` (src/run.js's run(), or a

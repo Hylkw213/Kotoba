@@ -3217,11 +3217,6 @@
             "title": "Keep Earlier Voices",
             "type": "boolean"
           },
-          "learn_pool_size": {
-            "default": true,
-            "title": "Learn Pool Size",
-            "type": "boolean"
-          },
           "library_folder_path": {
             "anyOf": [
               {
@@ -3462,17 +3457,6 @@
               }
             ],
             "title": "Keep Earlier Voices"
-          },
-          "learn_pool_size": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Learn Pool Size"
           },
           "library_folder_path": {
             "anyOf": [
@@ -14274,7 +14258,7 @@
     },
     "/api/engines/processes": {
       "get": {
-        "description": "For the desktop app: the engines whose processes should run now\n(Kokoro, plus every voice model that is on).",
+        "description": "For the desktop app and the worktree hub: the engines whose\nprocesses should run now (Kokoro, plus each voice model something\nneeds; see services/voice_models.py).",
         "operationId": "engine_processes_api_engines_processes_get",
         "responses": {
           "200": {
@@ -19728,7 +19712,7 @@
     },
     "/api/models/{engine_id}": {
       "put": {
-        "description": "Turns a voice model on (the desktop starts its engine, which\ndownloads the model the first time) or off (the engine stops; the\ndownload stays). Kokoro can't be turned off (409).",
+        "description": "`enabled: true` downloads a voice model (its engine starts and\nfetches it); `false` cancels a download that is running. There is no\non/off any more (ADR 0038): a downloaded model's engine runs only while\nsomething needs it.",
         "operationId": "update_model_api_models__engine_id__put",
         "parameters": [
           {
@@ -19890,7 +19874,7 @@
     },
     "/api/models/{engine_id}/download": {
       "delete": {
-        "description": "Turns the model off and deletes its download. Books set to it keep\ntheir audio; preparing more of them needs it again.",
+        "description": "Deletes a model's download (409 while it is in use). Books set to it\nkeep their audio; preparing more of them needs it again.",
         "operationId": "remove_download_api_models__engine_id__download_delete",
         "parameters": [
           {

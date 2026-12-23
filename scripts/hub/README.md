@@ -152,6 +152,18 @@ The hub proxies `<name>.localhost:7000` to them: `/api/*` to the api, the
 rest (and the HMR websocket) to Vite. One **Kokoro engine**, run from the
 main checkout's `engines/`, serves every worktree.
 
+The other **voice models** (Kitten TTS, Zonos 3, VoxCPM2) are offered as in
+the desktop app on Linux: download one in a worktree (from a book's Prepare dialog) and the hub
+starts a shared engine for it (main's `engines/`, on the CPU), which
+fetches the model into `~/.local/share/kotoba/models`. There is no on/off:
+after that the engine runs only while some worktree needs it (a book being
+prepared, a sample) and for 10 minutes after its last use
+(`KOTOBA_ENGINE_IDLE_S` in the hub's environment changes that, for every
+worktree's api), then stops until it is needed again. The hub does what the
+desktop app's `apps/desktop/src/voicemodels.js` does: every 3 seconds it
+asks each running api for `GET /api/engines/processes`. VoxCPM2 needs a
+graphics card, so the api lists it as unavailable here, with that reason.
+
 Briefs are in `~/.local/state/kotoba-hub/<name>/brief.json`.
 Each worktree's data (library, settings) is its own, in
 `~/.local/state/kotoba-hub/<name>/data/`. It starts with five test books,
@@ -165,7 +177,8 @@ empties it and the next start adds them again; it can also copy in your real lib
 reflink copy on btrfs) or another worktree's. Logs and the generated Vite
 config live next to it.
 
-Ports: the hub 7000, the engine 7099, then two per worktree from 7100 (kept
+Ports: the hub 7000, the engine 7099, the voice model engines 7096-7098
+(Kitten, Zonos, VoxCPM2), then two per worktree from 7100 (kept
 the same between runs, in `slots.json`). `KOTOBA_HUB_PORT`,
 `KOTOBA_HUB_PORT_BASE` and `KOTOBA_HUB_ENGINE_PORT` change them.
 
@@ -174,7 +187,7 @@ the same between runs, in `slots.json`). `KOTOBA_HUB_PORT`,
 - What only the Electron shell offers (`window.kotobaDesktop`): folder
   picker, phone pairing, updates, the overlay, first-run setup. The web app
   falls back as in any browser; for those, use the real app.
-- An engine change in a worktree: the shared engine runs main's code.
+- An engine change in a worktree: the shared engines run main's code.
   Use `just dev-app` in that worktree.
 - A worktree whose api needs Python packages the runtime doesn't have yet
   (a new dependency) won't start: see its api log.

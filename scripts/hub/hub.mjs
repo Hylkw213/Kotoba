@@ -13,7 +13,8 @@
 // the desktop app's Python runtime in ~/.local/share/kotoba/runtime) and its
 // Vite dev server (HMR), and proxies <name>.localhost to them: /api/* to the
 // api, the rest (and the HMR websocket) to Vite. One Kokoro engine, run from
-// the main checkout, serves every api. Each worktree keeps its own data
+// the main checkout, serves every api, and so does one engine per voice
+// model a worktree needs right now (see "the voice model engines"). Each worktree keeps its own data
 // folder under ~/.local/state/kotoba-hub/<name>/, and each address is its
 // own browser origin, so localStorage doesn't mix either.
 //
@@ -33,7 +34,7 @@ import { fileURLToPath } from "node:url";
 import {
   parseWorktrees, nameFor, uniqueNames, assignSlots, portsFor, routeHost,
   originAllowed, issueFromBranch, sessionInfo, worktreeForPath, normalizeBrief, testState, whoseMove,
-  issuesIn, bareSubject,
+  issuesIn, bareSubject, VOICE_MODELS, modelPorts, wantedModels,
 } from "./lib.mjs";
 import { createPhone } from "./phone.mjs";
 
@@ -42,6 +43,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HUB_PORT = Number(process.env.KOTOBA_HUB_PORT || 7000);
 const PORT_BASE = Number(process.env.KOTOBA_HUB_PORT_BASE || HUB_PORT + 100);
 const ENGINE_PORT = Number(process.env.KOTOBA_HUB_ENGINE_PORT || HUB_PORT + 99);
+const MODEL_PORTS = modelPorts(ENGINE_PORT);
 const HOME = os.homedir();
 const STATE = path.join(process.env.XDG_STATE_HOME || path.join(HOME, ".local/state"), "kotoba-hub");
 const KOTOBA_SHARE = path.join(process.env.XDG_DATA_HOME || path.join(HOME, ".local/share"), "kotoba");
@@ -124,6 +126,7 @@ const allPids = () => {
   const pids = [];
   for (const r of running.values()) for (const p of Object.values(r.procs)) if (p?.pid) pids.push(p.pid);
   if (engine.proc?.pid) pids.push(engine.proc.pid);
+  for (const m of modelEngines.values()) if (m.proc?.pid) pids.push(m.proc.pid);
   pids.push(...phone.pids());
   return pids;
 };
@@ -240,6 +243,105 @@ async function ensureEngine() {
   return engine.starting;
 }
 
+// ---- the voice model engines
+
+// Kitten TTS, Zonos 3 and VoxCPM2 (ADR 0038), shared like the Kokoro engine
+// and run from main's checkout too. The hub does what the desktop app's
+// src/voicemodels.js does: every few seconds it asks each running api which
+// engines it wants (`GET /api/engines/processes`, the models something
+// needs now), starts an engine for each model some worktree wants and stops
+// the ones none wants any more. The first load downloads the model's weights
+// into the shared models folder. The Python runtime the hub uses already has
+// the packages these models need, so there is nothing to install first.
+const modelEngines = new Map(); // id -> { proc, status, error, noStartUntil }
+const MODEL_RESTART_MS = 30_000;
+let reconciling = false;
+
+function modelEngine(id) {
+  if (!modelEngines.has(id)) modelEngines.set(id, { proc: null, status: "stopped", error: null, noStartUntil: 0 });
+  return modelEngines.get(id);
+}
+
+async function startModelEngine(id) {
+  const m = modelEngine(id);
+  const port = MODEL_PORTS[id];
+  m.status = "starting";
+  if (await portOpen(port)) { m.status = "running"; return; } // an earlier hub's, still up
+  m.error = null;
+  const dir = path.join(STATE, `_engine-${id}`);
+  // Every engine package, as the desktop app has them (apps/desktop/src/
+  // paths.js): Kitten borrows Kokoro's espeak-ng shim.
+  linkPythonSource(path.join(dir, "py"), LATEST, {
+    common: "engines/common",
+    engine_kokoro: "engines/kokoro",
+    ...Object.fromEntries(Object.keys(VOICE_MODELS).map((m) => [`engine_${m}`, `engines/${m}`])),
+  });
+  log(`starting the ${id} engine on port ${port}`);
+  m.proc = startProc(`_engine-${id}`, "engine", PYTHON, ["-m", "common.run"], {
+    cwd: dir,
+    env: {
+      PYTHONUTF8: "1",
+      PYTHONPATH: path.join(dir, "py"),
+      HF_HOME: path.join(MODELS, "hf"),
+      ENGINE_MODULE: VOICE_MODELS[id],
+      ENGINE_HOST: "127.0.0.1",
+      ENGINE_PORT: String(port),
+      ENGINE_DEVICE: "cpu",
+    },
+  });
+  savePids();
+  const ok = await waitFor(() => portOpen(port), 180_000, m.proc);
+  m.status = ok ? "running" : "failed";
+  if (!ok) {
+    m.error = `the ${id} engine didn't start: see ${logPath(`_engine-${id}`, "engine")}`;
+    m.noStartUntil = Date.now() + MODEL_RESTART_MS;
+    await stopProc(m.proc);
+    m.proc = null;
+    savePids();
+  }
+}
+
+async function stopModelEngine(id) {
+  const m = modelEngine(id);
+  log(`stopping the ${id} engine (no worktree needs it now)`);
+  await stopProc(m.proc);
+  m.proc = null;
+  m.status = "stopped";
+  savePids();
+}
+
+async function reconcileModels() {
+  if (reconciling || !PYTHON) return;
+  reconciling = true;
+  try {
+    const apis = worktrees.filter((w) => running.get(w.name)?.status === "running");
+    const bodies = await Promise.all(apis.map(async (w) => {
+      try {
+        const r = await fetch(`http://127.0.0.1:${w.ports.api}/api/engines/processes`, { signal: AbortSignal.timeout(3000) });
+        return r.ok ? await r.json() : null;
+      } catch { return null; }
+    }));
+    const wanted = wantedModels(bodies);
+    for (const id of Object.keys(VOICE_MODELS)) {
+      const m = modelEngine(id);
+      if (m.proc && m.proc.exitCode !== null) {
+        log(`the ${id} engine exited; starting it again later if it's still needed`);
+        m.proc = null;
+        m.status = "stopped";
+        m.noStartUntil = Date.now() + MODEL_RESTART_MS;
+        savePids();
+      }
+      const idle = m.status === "stopped" || m.status === "failed";
+      // Not awaited: a slow start mustn't hold up the other models (nor
+      // stopping one); `status` is "starting" meanwhile.
+      if (wanted.has(id) && idle && Date.now() >= m.noStartUntil) void startModelEngine(id);
+      else if (!wanted.has(id) && m.proc) await stopModelEngine(id);
+    }
+  } finally {
+    reconciling = false;
+  }
+}
+
 // ---- one worktree
 
 const API_PACKAGES = { app: "apps/api/app", textpipe: "packages/textpipe/textpipe" };
@@ -349,8 +451,11 @@ async function startWorktree(name) {
         ENGINE_URL_KOKORO: `http://127.0.0.1:${ENGINE_PORT}`,
         NLTK_DATA: path.join(MODELS, "nltk_data"),
         HF_HUB_OFFLINE: "1",
-        KOTOBA_ENGINES: "kokoro",
+        // Every voice model the hub can run (the desktop app's list on
+        // Linux); the api leaves out what needs a GPU.
+        KOTOBA_ENGINES: ["kokoro", ...Object.keys(VOICE_MODELS)].join(","),
         KOTOBA_DEVICE: "cpu",
+        ...Object.fromEntries(Object.entries(MODEL_PORTS).map(([id, port]) => [`ENGINE_URL_${id.toUpperCase()}`, `http://127.0.0.1:${port}`])),
         // The phone's desktop side (phone-dev-server.js) talks to it as
         // the desktop app does, with Host: kotoba.
         KOTOBA_ALLOWED_HOSTS: "kotoba",
@@ -502,6 +607,7 @@ async function stopAll() {
   await Promise.all([...running.keys()].map(stopWorktree));
   await stopProc(engine.proc);
   engine.status = "stopped";
+  await Promise.all([...modelEngines.keys()].map(stopModelEngine));
   savePids();
 }
 
@@ -1073,6 +1179,7 @@ await refreshWorktrees();
 // Keeps "behind main" counts and the dev -> main strip current.
 fetchOrigin();
 setInterval(fetchOrigin, 120_000);
+setInterval(() => reconcileModels().catch((e) => log(`voice models: ${e.message}`)), 3000).unref?.();
 const servers = [];
 for (const host of ["127.0.0.1", "::1"]) {
   const s = http.createServer(handle);

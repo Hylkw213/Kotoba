@@ -436,109 +436,17 @@ async def test_count_want_ignores_books_with_only_failed_parts(tmp_path):
         await db.close()
 
 
-# -- learned pool size (pool_history.py) ---------------------------------------
+# -- no history (#342) ---------------------------------------------------------
 
 
-def test_learned_size_grows_fast_up_to_it_then_cautiously():
-    # below the learned size: short hold, headroom for one engine is enough
-    d, since = step(1, 1, want=6, now=0.0, learned=4, free_mb=6000.0)  # spare 1904 >= 1600
-    assert (d, since) == (1, 0.0)
-    assert step(1, 1, want=6, now=6.0, up_since=0.0, learned=4, free_mb=6000.0)[0] == 2
-    # at the learned size: back to the cautious 1.5x / long hold
-    assert step(4, 4, want=6, now=6.0, up_since=0.0, learned=4, free_mb=6000.0) == (4, None)
-    # never past demand, and the cool-down still wins
-    assert step(1, 1, want=1, now=6.0, up_since=0.0, learned=4)[0] == 1
-    assert step(1, 1, want=6, now=6.0, up_since=0.0, learned=4, blocked_until=100.0) == (1, None)
+def test_old_pool_history_files_are_removed(tmp_path):
+    from app.services.engine_scaler import remove_old_history
 
-
-def test_pool_history_predicts_the_usual_size_for_similar_vram(tmp_path):
-    from app.services.pool_history import PoolHistory
-
-    path = tmp_path / "h.json"
-    h = PoolHistory(path)
-    assert h.predict(3000.0) is None  # nothing learned yet
-    for size, others in [(4, 3000), (4, 3200), (3, 2900), (2, 9000)]:
-        h.record(size, others)
-    assert h.predict(3100.0) == 4  # most samples near 3 GB of other apps say 4
-    assert h.predict(9500.0) == 2  # a game running: what held then
-    assert h.predict(20000.0) is None  # never seen anything like it
-    assert PoolHistory(path).predict(3100.0) == 4  # persisted
-    path.write_text("not json")
-    assert PoolHistory(path).predict(3100.0) is None  # a broken file is just no prediction
-
-
-async def test_tick_learns_a_size_that_held_and_returns_to_it_fast(tmp_path):
-    from app.services import pool_history as ph
-
-    # A size held without pressure for SAMPLE_EVERY_S is recorded (nothing
-    # queued: the automatic pool holds at 1).
-    db, mgr, scaler, clock = await _scaler(tmp_path, queued=0, usage=VramUsage(2000, 16000))
-    scaler.history = ph.PoolHistory(tmp_path / "hist.json")
-    try:
-        await scaler.tick()
-        clock["t"] = ph.SAMPLE_EVERY_S + 1
-        await scaler.tick()
-        assert [s["size"] for s in scaler.history.samples] == [1]
-    finally:
-        await scaler.stop()
-        await mgr.stop()
-        await db.close()
-
-    # A later session with plenty queued and the same other-app usage goes
-    # back to the learned size fast: seconds per engine, not the 60 s hold.
-    (tmp_path / "b").mkdir()
-    db, mgr, scaler, clock = await _scaler(tmp_path / "b", queued=6, usage=VramUsage(2000, 16000))
-    scaler.history = ph.PoolHistory(None)
-    try:
-        await scaler.tick()  # first VRAM reading
-        scaler.history.record(3, scaler._others_mb())
-        clock["t"] = 1.0
-        await scaler.tick()  # learned size known: fast hold timer starts
-        clock["t"] = 8.0
-        await scaler.tick()
-        assert scaler.desired == 2 and scaler.snapshot()["learned"] == 3
-    finally:
-        await scaler.stop()
-        await mgr.stop()
-        await db.close()
-
-
-def test_pool_history_keeps_only_size_and_coarse_vram(tmp_path):
-    """Privacy: a sample is the pool size and other apps' VRAM rounded to
-    512 MB, nothing else; old files with more fields are scrubbed on load."""
-    import json as _json
-
-    from app.services.pool_history import PoolHistory
-
-    path = tmp_path / "h.json"
-    path.write_text(_json.dumps({"samples": [{"size": 2, "others_mb": 1024, "at": 1764500000.0, "app": "x"}]}))
-    h = PoolHistory(path)
-    h.record(4, 3333.3)
-    saved = _json.loads(path.read_text())["samples"]
-    assert saved == [{"size": 2, "others_mb": 1024}, {"size": 4, "others_mb": 3584}]
-    h.clear()
-    assert not path.exists() and h.predict(3584) is None
-
-
-async def test_learning_off_records_and_predicts_nothing(tmp_path):
-    from app.services import pool_history as ph
-
-    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=VramUsage(2000, 16000), limit=1)
-    scaler.history = ph.PoolHistory(tmp_path / "hist.json")
-    try:
-        await scaler.tick()
-        scaler.history.record(3, scaler._others_mb())
-        await write(db, "UPDATE settings SET learn_pool_size = 0")
-        await scaler.tick()  # sees the setting off: forgets
-        assert not (tmp_path / "hist.json").exists()
-        clock["t"] = ph.SAMPLE_EVERY_S * 3
-        await scaler.tick()
-        await scaler.tick()
-        assert scaler.history.samples == [] and scaler.snapshot()["learned"] is None
-    finally:
-        await scaler.stop()
-        await mgr.stop()
-        await db.close()
+    for name in ("engine_pool_history.json", "engine_pool_history_kitten.json", "library.db"):
+        (tmp_path / name).write_text("{}")
+    remove_old_history(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["library.db"]
+    remove_old_history(tmp_path / "missing")  # no data dir yet: nothing to do
 
 
 async def test_a_lone_engines_grown_cache_does_not_price_the_next_engine(tmp_path):
@@ -827,8 +735,6 @@ def test_growth_also_needs_ram_for_one_more_engine_plus_the_margin():
     assert step(1, 1, want=5, now=50.0, ram_free_mb=RAM_MARGIN_MB + 2400.0, ram_per_engine_mb=1600.0) == (1, 50.0)
     # RAM unknown: VRAM alone decides, as before.
     assert step(1, 1, want=5, now=50.0, ram_free_mb=None, ram_per_engine_mb=1600.0) == (1, 50.0)
-    # Fast growth to a learned size needs room for one engine, not 1.5.
-    assert step(1, 1, want=5, now=50.0, learned=3, ram_free_mb=RAM_MARGIN_MB + 1700.0, ram_per_engine_mb=1600.0) == (1, 50.0)
 
 
 def test_ram_fits_counts_the_running_engines_and_never_says_zero():

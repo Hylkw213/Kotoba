@@ -651,8 +651,8 @@ export function PlayerBar({
   // in the book's language: offer to switch. Without one (a Dutch book, no
   // Dutch voice): say plainly it isn't supported, so poor audio doesn't
   // look like a player fault -- there is nothing to switch to.
-  // Only engines that are on can read it (ADR 0038); a voice model that is
-  // off but speaks the language gets a pointer to Settings instead.
+  // Only downloaded voice models can read it (ADR 0038); one that speaks
+  // the language but isn't downloaded gets a pointer to Prepare instead.
   const mismatch = languageMismatch(doc, visibleEngines(engines, models));
   const modelForLanguage =
     mismatch && !mismatch.hasVoice
@@ -745,7 +745,7 @@ export function PlayerBar({
         >
           <span>
             {modelForLanguage
-              ? `${languageName(mismatch.docLanguage)}: turn on ${modelForLanguage.display_name} in Settings › Voices`
+              ? `${languageName(mismatch.docLanguage)}: prepare it with ${modelForLanguage.display_name}`
               : `${languageName(mismatch.docLanguage)} isn't supported yet`}
           </span>
         </div>

@@ -271,9 +271,6 @@ class Settings(BaseModel):
     # memory (services/engine_scaler.py). None (the default; an empty field
     # in Settings) = no limit, capped internally at 24 engines.
     parallel_prepare: int | None = Field(default=None, ge=1, le=24)
-    # GLOBAL: remember which engine pool size held before (pool size and
-    # VRAM used by other apps only) and go back to it fast. Off deletes it.
-    learn_pool_size: bool = True
     # GLOBAL: Opus bitrate (kbps) NEW audio is encoded at ("Audio quality":
     # 16 smallest / 24 small, the default / 32 balanced / 48 best). Live
     # (audio_store.set_opus_bitrate_kbps); parts already made keep their bitrate.
@@ -325,7 +322,6 @@ class SettingsUpdate(BaseModel):
     # automatic); absent leaves it unchanged (see `model_fields_set` in
     # routers/settings.py::update_settings).
     parallel_prepare: int | None = Field(default=None, ge=1, le=24)
-    learn_pool_size: bool | None = None
     keep_earlier_voices: bool | None = None
     opus_bitrate_kbps: OpusBitrate | None = None
     # Replaces the whole map (absent/None = unchanged, {} = all automatic).

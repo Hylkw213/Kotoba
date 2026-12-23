@@ -56,7 +56,6 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         skip_forward_s=row["skip_forward_s"],
         downloads_paused=bool(row["downloads_paused"]),
         parallel_prepare=row["parallel_prepare"],
-        learn_pool_size=bool(row["learn_pool_size"]),
         opus_bitrate_kbps=row["opus_bitrate_kbps"],
         preferred_voices=_load_preferred_voices(row["preferred_voices_json"]),
         favourite_voices=_load_favourite_voices(row["favourite_voices_json"]),
@@ -193,7 +192,6 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "skip_back_s",
         "skip_forward_s",
         "downloads_paused",
-        "learn_pool_size",
         "opus_bitrate_kbps",
         "keep_earlier_voices",
     ):
@@ -283,12 +281,6 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
     # New audio is encoded at the new bitrate from now on.
     if update.opus_bitrate_kbps is not None:
         audio_store.set_opus_bitrate_kbps(update.opus_bitrate_kbps)
-
-    # Turning pool learning off forgets what was learned, right away.
-    if update.learn_pool_size is not None:
-        scaler = getattr(request.app.state, "scaler", None)
-        if scaler is not None:
-            scaler.set_learning(update.learn_pool_size)
 
     # Every write is announced, so another window (or tab) shows it without
     # a reload (#205). `start_at_body` also moves every document's start,

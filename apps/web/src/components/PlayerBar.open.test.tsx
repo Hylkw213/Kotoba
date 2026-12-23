@@ -167,7 +167,7 @@ describe("PlayerBar onOpenReader", () => {
     expect(container.querySelector(".player-bar-status")!.textContent).toBe("Dutch isn't supported yet");
     act(() => useModelsStore.setState({ models: [{ ...vox, state: "off", unavailable: null }] as never }));
     expect(container.querySelector(".player-bar-status")!.textContent).toBe(
-      "Dutch: turn on VoxCPM2 in Settings › Voices",
+      "Dutch: prepare it with VoxCPM2",
     );
     act(() => useModelsStore.setState({ models: [] }));
   });

@@ -54,7 +54,6 @@ async def test_get_settings_defaults(client):
         "skip_forward_s": 30,
         "downloads_paused": False,
         "parallel_prepare": None,
-        "learn_pool_size": True,
         "opus_bitrate_kbps": 24,
         "preferred_voices": {},
         "favourite_voices": [],
@@ -464,21 +463,6 @@ async def test_parallel_prepare_is_an_optional_limit_1_to_24_null_clears(client)
     assert (await client.get("/api/settings")).json()["parallel_prepare"] == 3
     r = await client.put("/api/settings", json={"parallel_prepare": None})
     assert r.status_code == 200 and r.json()["parallel_prepare"] is None
-
-
-async def test_learn_pool_size_defaults_on_and_turning_it_off_forgets(client):
-    """The engine pool's learned size is opt-out: on by default, and
-    switching it off deletes what was recorded (pool_history.py)."""
-    r = await client.get("/api/settings")
-    assert r.json()["learn_pool_size"] is True
-    scaler = client.app.state.scaler
-    scaler.history.record(3, 2000)
-    assert scaler.history.path.exists()
-    r = await client.put("/api/settings", json={"learn_pool_size": False})
-    assert r.status_code == 200 and r.json()["learn_pool_size"] is False
-    assert not scaler.history.path.exists() and scaler.history.samples == []
-    r = await client.put("/api/settings", json={"learn_pool_size": True})
-    assert r.json()["learn_pool_size"] is True
 
 
 async def test_opus_bitrate_defaults_to_24_and_applies_live(client):

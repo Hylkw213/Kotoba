@@ -135,6 +135,8 @@
   --z-player: 40;
   --z-toast: 60;
   --z-dialog: 100;
+  /* A menu that opens from inside a dialog (Menu with `anchor`). */
+  --z-dialog-popover: 110;
   --z-setup: 1000;
 
   /* ---- sizes ---- */

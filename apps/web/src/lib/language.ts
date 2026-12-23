@@ -83,39 +83,70 @@ export function languageMismatch(doc: Pick<Document, "language" | "engine_id" | 
   return { docLanguage, voiceLabel: voice.language_label || "English", hasVoice };
 }
 
-export interface LanguageVoiceRow {
+export interface SpokenLanguage {
   /** Primary language subtag, the `preferred_voices` key ("es"). */
   language: string;
-  /** "Spanish", or the engine's own label when it has one variant only
+  /** "Spanish", or the engines' own label when they have one variant only
    * ("Brazilian Portuguese"). */
   label: string;
-  /** The engine's voices in that language that can be chosen: installed
-   * presets and blends (plus `chosen` even when not installed). */
-  voices: Voice[];
+  /** Per engine, its voices in that language, in the engine's order. */
+  engines: { engine: Engine; voices: Voice[] }[];
 }
 
-/** One row per language `engine` has voices for, for Settings' "voice per
- * language" choice -- leaving out the default voice's own language (books
- * in it keep the default voice). Ordered by label. */
-export function languageVoiceRows(
-  engine: Engine,
-  defaultVoiceId: string | null,
-  chosen: Record<string, string> = {},
-): LanguageVoiceRow[] {
-  const defaultVoice = engine.voices.find((v) => v.id === defaultVoiceId);
-  const skip = defaultVoice ? primaryLanguage(voiceLanguage(defaultVoice)) : null;
-  const byLanguage = new Map<string, Voice[]>();
-  for (const v of engine.voices) {
-    const key = primaryLanguage(voiceLanguage(v));
-    if (!key || key === skip) continue;
-    byLanguage.set(key, [...(byLanguage.get(key) ?? []), v]);
+/** Every language `engines` have voices for, English included, by label:
+ * what Settings' "Voice per language" offers. */
+export function spokenLanguages(engines: Engine[]): SpokenLanguage[] {
+  const byLanguage = new Map<string, { labels: Set<string>; engines: Map<Engine, Voice[]> }>();
+  for (const engine of engines) {
+    for (const v of engine.voices) {
+      const key = primaryLanguage(voiceLanguage(v));
+      if (!key) continue;
+      let entry = byLanguage.get(key);
+      if (!entry) byLanguage.set(key, (entry = { labels: new Set(), engines: new Map() }));
+      entry.labels.add(v.language_label || languageName(key));
+      entry.engines.set(engine, [...(entry.engines.get(engine) ?? []), v]);
+    }
   }
-  const rows: LanguageVoiceRow[] = [];
-  for (const [language, all] of byLanguage) {
-    const labels = new Set(all.map((v) => v.language_label || languageName(language)));
-    const label = labels.size === 1 ? [...labels][0] : languageName(language);
-    const voices = all.filter((v) => v.installed !== false || v.id === chosen[language]);
-    rows.push({ language, label, voices });
+  return [...byLanguage]
+    .map(([language, { labels, engines: per }]) => ({
+      language,
+      label: labels.size === 1 ? [...labels][0] : languageName(language),
+      engines: [...per].map(([engine, voices]) => ({ engine, voices })),
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+export type PreferredVoices = Record<string, Record<string, string>>;
+
+/** The voice chosen per language in `preferred` ({ engine: { language:
+ * voice } }), one per language: `firstEngine`'s when several engines have
+ * one (settings from before Settings kept one per language). */
+export function chosenVoices(
+  preferred: PreferredVoices,
+  firstEngine: string | null,
+): Map<string, { engineId: string; voiceId: string }> {
+  const out = new Map<string, { engineId: string; voiceId: string }>();
+  const ids = Object.keys(preferred).sort((a, b) => Number(b === firstEngine) - Number(a === firstEngine));
+  for (const engineId of ids) {
+    for (const [language, voiceId] of Object.entries(preferred[engineId] ?? {})) {
+      if (!out.has(language)) out.set(language, { engineId, voiceId });
+    }
   }
-  return rows.sort((a, b) => a.label.localeCompare(b.label));
+  return out;
+}
+
+/** `preferred` with `language` set to `choice` on its engine and taken off
+ * every other engine (null: back to automatic). Empty engines are dropped. */
+export function withChosenVoice(
+  preferred: PreferredVoices,
+  language: string,
+  choice: { engineId: string; voiceId: string } | null,
+): PreferredVoices {
+  const out: PreferredVoices = {};
+  for (const [engineId, byLanguage] of Object.entries(preferred)) {
+    const rest = Object.fromEntries(Object.entries(byLanguage).filter(([l]) => l !== language));
+    if (Object.keys(rest).length) out[engineId] = rest;
+  }
+  if (choice) out[choice.engineId] = { ...out[choice.engineId], [language]: choice.voiceId };
+  return out;
 }

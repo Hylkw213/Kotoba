@@ -15,7 +15,7 @@ import { ComputeDeviceSetting } from "./ComputeDeviceSetting";
 import { MAX_ENGINES, parseParallel, poolStatusLine } from "./enginePool";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { formatMemory } from "../lib/format";
-import { NumberField, Select, Switch } from "../ui";
+import { NumberField, Select } from "../ui";
 
 // How often the video memory meter polls `GET /api/gpu` while it is shown.
 const GPU_POLL_INTERVAL_MS = 3000;
@@ -140,50 +140,36 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
             On Windows, Kotoba prepares books with one engine on the CPU, so there is nothing to tune here yet.
           </p>
         ) : (
-          <>
-            <SettingItem
-              label="Engines per book"
-              description="Automatic adds engines while there's video memory and RAM to spare, so a book is ready sooner, and gives them back when another app needs it. Enter a number to always use exactly that many."
-              htmlFor="settings-parallel-prepare"
-              status={{ id: "settings-pool-status", text: poolStatusLine(pool) }}
-              error={
-                parallelInvalid
-                  ? `Enter a whole number from 1 to ${MAX_ENGINES}, or leave it empty for automatic.`
-                  : errorFor("parallel_prepare")
-              }
-            >
-              <NumberField
-                id="settings-parallel-prepare"
-                value={settings.parallel_prepare ?? null}
-                unit="engines"
-                min={1}
-                max={MAX_ENGINES}
-                placeholder="Automatic"
-                ariaLabel="Engines per book (empty for automatic)"
-                describedBy="settings-pool-status"
-                invalid={parallelInvalid}
-                parse={(text) => {
-                  const n = parseParallel(text);
-                  setParallelInvalid(n === "invalid");
-                  return n === "invalid" ? undefined : n;
-                }}
-                onCommit={(n) => save({ parallel_prepare: n })}
-                onEdit={() => setParallelInvalid(false)}
-              />
-            </SettingItem>
-            <SettingItem
-              label="Learn how many engines fit"
-              description="Gets back to the number that fitted before more quickly. Kotoba keeps only that number and how much video memory other apps used, never which apps. Turning this off deletes it."
-              htmlFor="settings-learn-pool"
-              error={errorFor("learn_pool_size")}
-            >
-              <Switch
-                id="settings-learn-pool"
-                checked={settings.learn_pool_size ?? true}
-                onChange={(v) => save({ learn_pool_size: v })}
-              />
-            </SettingItem>
-          </>
+          <SettingItem
+            label="Engines per book"
+            description="Automatic adds engines while there's video memory and RAM to spare, so a book is ready sooner, and gives them back when another app needs it. Enter a number to always use exactly that many."
+            htmlFor="settings-parallel-prepare"
+            status={{ id: "settings-pool-status", text: poolStatusLine(pool) }}
+            error={
+              parallelInvalid
+                ? `Enter a whole number from 1 to ${MAX_ENGINES}, or leave it empty for automatic.`
+                : errorFor("parallel_prepare")
+            }
+          >
+            <NumberField
+              id="settings-parallel-prepare"
+              value={settings.parallel_prepare ?? null}
+              unit="engines"
+              min={1}
+              max={MAX_ENGINES}
+              placeholder="Automatic"
+              ariaLabel="Engines per book (empty for automatic)"
+              describedBy="settings-pool-status"
+              invalid={parallelInvalid}
+              parse={(text) => {
+                const n = parseParallel(text);
+                setParallelInvalid(n === "invalid");
+                return n === "invalid" ? undefined : n;
+              }}
+              onCommit={(n) => save({ parallel_prepare: n })}
+              onEdit={() => setParallelInvalid(false)}
+            />
+          </SettingItem>
         )}
         <SettingItem
           label="Show speed"

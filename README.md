@@ -65,10 +65,10 @@ with you.
   or MP3.
 - **Library folder**: point Kotoba at a folder of PDFs, EPUBs and MOBIs and
   it imports them.
-- **Four voice models**: Kokoro by default; turn on Kitten TTS, Zonos 3
-  or (with a graphics card) VoxCPM2 in Settings for more languages
-  (Dutch and German among them) or more natural voices. When you prepare a
-  book you pick the model, seeing how long each would take.
+- **Four voice models**: Kokoro by default; Kitten TTS, Zonos 3 or (with
+  a graphics card) VoxCPM2 for more languages (Dutch and German among
+  them) or more natural voices. When you prepare a book you pick the
+  model, seeing how long each would take, and download it right there.
 - **Offline after first run**: the only network use is downloading the
   runtime and each voice model once. Kotoba looks for a new version only
   when you press **Check for updates** in Settings, or once a week if you

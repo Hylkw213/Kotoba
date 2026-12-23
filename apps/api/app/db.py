@@ -46,7 +46,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 46
+SCHEMA_VERSION = 48
 
 # Zonos voices renamed in schema 46: languages without a Zonos preset of their
 # own were read with the English presets, which read them with an English
@@ -987,6 +987,27 @@ async def _migrate(conn: aiosqlite.Connection, *, allow_newer: bool = False) -> 
                 (json.dumps(preferred), json.dumps(kept)),
             )
         await conn.execute("PRAGMA user_version = 46")
+        await conn.commit()
+
+    if version < 47:
+        # `settings.learn_pool_size` is gone (#342): the automatic engine
+        # pool decides from the video memory free right now and keeps no
+        # history. The history files are deleted at startup
+        # (engine_scaler.remove_old_history).
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "learn_pool_size" in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings DROP COLUMN learn_pool_size")
+        await conn.execute("PRAGMA user_version = 47")
+        await conn.commit()
+
+    if version < 48:
+        # `settings.enabled_engines_json` (the voice models turned on) is gone
+        # (ADR 0038, #340): a downloaded model can be used, and its engine
+        # runs only while something needs it (services/voice_models.py).
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "enabled_engines_json" in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings DROP COLUMN enabled_engines_json")
+        await conn.execute("PRAGMA user_version = 48")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

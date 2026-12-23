@@ -175,15 +175,15 @@ class EngineConfig(BaseModel):
     # `ENGINE_UDS_<ID>` env override. Empty means every replica uses the
     # global `ENGINE_UDS` transport (or plain TCP).
     uds_paths: list[str] = Field(default_factory=list)
-    # Voice models (ADR 0038). `optional`: off until the user turns it on
-    # in Settings (Kokoro is always on). `gpu_only`: never offered without
+    # Voice models (ADR 0038). `optional`: downloaded in Settings, its
+    # engine runs only while something needs it (Kokoro always runs). `gpu_only`: never offered without
     # a GPU. `download_mb`/`speed`: per device ("gpu"/"cpu"), for Settings
     # and the time estimate when preparing a book. `weights`: what it
     # downloads, for "is it downloaded" and "remove the download".
     description: str | None = None
     license: str | None = None
     # The languages its voices speak (as the engine's /info says once it
-    # runs), so Settings can say it while the model is off.
+    # runs), so Settings can say it before the model is downloaded.
     languages: list[str] = Field(default_factory=list)
     optional: bool = False
     gpu_only: bool = False

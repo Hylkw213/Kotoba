@@ -383,25 +383,7 @@ body:has(.voice-panel) :is(.main, .library-view) { margin-right: var(--voice-pan
 .settings-gpu-swatch-others { background: var(--text-muted); }
 .settings-gpu-swatch-reserve { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-muted) 70%, transparent); }
 
-/* ---- Voice models (Settings > Voices, ADR 0038) ---- */
-.voice-models { display: flex; flex-direction: column; }
-.voice-model-row {
-  display: flex; gap: var(--space-7); align-items: flex-start; justify-content: space-between;
-  padding: var(--space-6) 0; border-bottom: 1px solid var(--hairline);
-}
-.voice-model-row:last-of-type { border-bottom: none; }
-.voice-model-text { min-width: 0; flex: 1; }
-.voice-model-name { display: flex; align-items: baseline; gap: var(--space-5); font-size: var(--font-size-lg); font-weight: var(--weight-medium); color: var(--text); }
-.voice-model-status { font-weight: var(--weight-regular); font-size: var(--font-size-md); color: var(--text-muted); }
-.voice-model-status-ready { color: var(--accent); }
-.voice-model-status-error { color: var(--danger); }
-.voice-model-details { margin: var(--space-2) 0 0; font-size: var(--font-size-md); color: var(--text-muted); }
-.voice-model-progress { margin-top: var(--space-4); max-width: 22rem; }
-.voice-model-error { margin-top: var(--space-3); }
 .settings-error { margin-bottom: var(--space-6); }
-
-.voice-model-actions { display: flex; flex-wrap: wrap; gap: var(--space-4); justify-content: flex-end; align-items: center; flex-shrink: 0; }
-.voice-model-confirm { font-size: var(--font-size-md); color: var(--text-muted); }
 
 /* ---- Prepare dialog (Library > Prepare) ---- */
 /* Header and actions stay put; only the body scrolls (short windows). */
@@ -436,8 +418,11 @@ body:has(.voice-panel) :is(.main, .library-view) { margin-right: var(--voice-pan
 .prepare-model-text { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .prepare-model-name { font-weight: var(--weight-bold); color: var(--text); display: flex; gap: var(--space-4); align-items: baseline; }
 .prepare-model-tag { font-weight: var(--weight-regular); font-size: var(--font-size-sm); color: var(--text-muted); }
-.prepare-model-desc { font-size: var(--font-size-md); color: var(--text-muted); }
-.prepare-model-state { font-size: var(--font-size-md); color: var(--text-muted); flex-shrink: 0; }
+.prepare-model-desc { font-size: var(--font-size-md); color: var(--text-muted); display: inline-flex; align-items: center; gap: var(--space-3); font-variant-numeric: tabular-nums; }
+/* A model's own action (download, cancel, delete): always there, empty for
+   Kokoro, so every Listen lines up. */
+.prepare-model-action-slot { display: flex; justify-content: flex-end; min-width: 28px; flex-shrink: 0; }
+.prepare-model-confirm { display: flex; align-items: center; gap: var(--space-4); flex-shrink: 0; }
 
 .prepare-note { margin: 0; font-size: var(--font-size-md); color: var(--text-muted); }
 /* The actions stay in view when a short window makes the dialog scroll. */
@@ -505,3 +490,8 @@ body:has(.voice-panel) :is(.main, .library-view) { margin-right: var(--voice-pan
 .settings-backup { padding: var(--space-6) 0; display: flex; flex-direction: column; gap: var(--space-4); }
 .settings-backup p { margin: 0; overflow-wrap: anywhere; }
 .settings-backup-actions { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+
+/* Settings > Voices > Voice per language: the Add language menu. */
+.settings-language-add { position: relative; display: inline-flex; }
+.settings-language-add-menu { width: 15rem; max-height: 20rem; }
+.language-voice-automatic { margin-right: auto; }

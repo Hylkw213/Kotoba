@@ -49,12 +49,16 @@ async def list_models(request: Request) -> list[dict]:
 
 @router.put("/api/models/{engine_id}")
 async def update_model(engine_id: str, body: ModelUpdate, request: Request) -> list[dict]:
-    """Turns a voice model on (the desktop starts its engine, which
-    downloads the model the first time) or off (the engine stops; the
-    download stays). Kokoro can't be turned off (409)."""
+    """`enabled: true` downloads a voice model (its engine starts and
+    fetches it); `false` cancels a download that is running. There is no
+    on/off any more (ADR 0038): a downloaded model's engine runs only while
+    something needs it."""
     _check(request, engine_id)
     try:
-        await _models(request).set_enabled(engine_id, body.enabled)
+        if body.enabled:
+            await _models(request).download(engine_id)
+        else:
+            await _models(request).cancel_download(engine_id)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
     return await _models(request).describe()
@@ -62,8 +66,8 @@ async def update_model(engine_id: str, body: ModelUpdate, request: Request) -> l
 
 @router.delete("/api/models/{engine_id}/download")
 async def remove_download(engine_id: str, request: Request) -> list[dict]:
-    """Turns the model off and deletes its download. Books set to it keep
-    their audio; preparing more of them needs it again."""
+    """Deletes a model's download (409 while it is in use). Books set to it
+    keep their audio; preparing more of them needs it again."""
     _check(request, engine_id)
     try:
         await _models(request).remove_download(engine_id)
@@ -74,8 +78,9 @@ async def remove_download(engine_id: str, request: Request) -> list[dict]:
 
 @router.get("/api/engines/processes")
 async def engine_processes(request: Request) -> dict:
-    """For the desktop app: the engines whose processes should run now
-    (Kokoro, plus every voice model that is on)."""
+    """For the desktop app and the worktree hub: the engines whose
+    processes should run now (Kokoro, plus each voice model something
+    needs; see services/voice_models.py)."""
     return {"engines": await _models(request).running_ids()}
 
 

@@ -203,7 +203,7 @@ computer tells the phone its version when they connect.
 
 - Desktop app runtime: about 0.6 GB (CPU) or about 8 GB (AMD GPU, after
   the GPU code for other AMD chips is removed; see `apps/desktop/src/rocmprune.js`).
-  On a CPU, turning on a voice model other than Kokoro adds about 1.4 GB, once
+  On a CPU, downloading a voice model other than Kokoro adds about 1.4 GB, once
   for all of them.
 - Source/Docker stack: the shared base image is ~21 GB on ROCm (much
   smaller on CPU), and each extra engine adds ~1-3 GB plus its weights in

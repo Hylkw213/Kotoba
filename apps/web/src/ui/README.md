@@ -105,7 +105,12 @@ the tokens in `tokens.css` ([docs/design-system.md](../../../../docs/design-syst
   focus back. Your class places it (`top`/`right`/`width`), nothing else.
 - **`<Menu label onClose>`**: a list of actions on a popover: focus on the
   checked or current item (else the first), arrows/Home/End, Escape, Tab.
-  `inline` for a list inside a bigger `<Popover>`.
+  `inline` for a list inside a bigger `<Popover>`. `search` puts a search
+  field at the top of a long list (focused on opening, Enter picks the first
+  item; the feature filters the items).
+- **`anchor` / `align`** on `<Popover>` and `<Menu>`: placed next to that
+  element (fixed, below it or above when there is more room, never clipped
+  by a scrolling parent). Without it, the feature's class places it.
 - **`<MenuItem onSelect icon description checked current trailing danger
   muted twoLines>`**: one row. `checked` makes it a radio choice with a ✓.
   **`<MenuSeparator>`**, **`<MenuLabel>`** for a line and a small heading.

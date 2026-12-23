@@ -1,5 +1,5 @@
 /** Looks up a voice by engine + voice id across every voice model, also
- * when its model is off or the voice isn't installed (the picker's
+ * when its model isn't downloaded or the voice isn't installed (the picker's
  * favourites and "already prepared" lists). */
 import { enginePreviewUrl } from "../api/client";
 import type { Engine, VoiceModel, VoiceRef } from "../api/types";

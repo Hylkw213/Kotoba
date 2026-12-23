@@ -105,7 +105,6 @@ function baseSettings(): Settings {
     auto_rewind: true,
     skip_back_s: 15,
     skip_forward_s: 30,
-    learn_pool_size: true,
     opus_bitrate_kbps: 24,
     downloads_paused: false,
     keep_earlier_voices: true,
@@ -263,35 +262,45 @@ describe("SettingsDialog", () => {
     expect(container.querySelector(".settings-loading")).toBeTruthy();
   });
 
-  it("offers a voice per other language and saves the choice", async () => {
+  it("voice per language: only the chosen languages, an Add menu with every language, each opening the voice menu", async () => {
     const engine = kokoroEngine();
     engine.voices = [
       { id: "af_heart", name: "Heart", language: "en-US", language_label: "American English" },
       { id: "bf_emma", name: "Emma", language: "en-GB", language_label: "British English" },
-      { id: "ef_dora", name: "Dora", language: "es", language_label: "Spanish" },
+      { id: "ef_dora", name: "Dora", language: "es", language_label: "Spanish", installed: false },
       { id: "em_alex", name: "Alex", language: "es", language_label: "Spanish" },
       { id: "if_sara", name: "Sara", language: "it", language_label: "Italian", installed: false },
     ];
     state.engines = [engine];
+    state.settings = { ...state.settings!, preferred_voices: { kokoro: { es: "ef_dora" } } };
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
     await selectCategory("Voices");
 
-    // The default voice's language (English, either variant) has no row.
+    // No row per language: only Spanish, which has a voice chosen.
+    expect(container.querySelector("#settings-language-voice-it")).toBeNull();
     expect(container.querySelector("#settings-language-voice-en")).toBeNull();
-    const italian = container.querySelector("#settings-language-voice-it") as HTMLSelectElement;
-    expect(Array.from(italian.options).map((o) => o.textContent)).toEqual(["Automatic"]);
-    expect(container.textContent).toContain("No voice installed yet");
+    const spanish = container.querySelector<HTMLButtonElement>("#settings-language-voice-es")!;
+    expect(spanish.textContent).toBe("kokoro · Dora");
+    expect(container.querySelector("#settings-language-voices select")).toBeNull();
 
-    const spanish = container.querySelector("#settings-language-voice-es") as HTMLSelectElement;
-    expect(spanish.value).toBe("");
-    expect(Array.from(spanish.options).map((o) => o.textContent)).toEqual(["Automatic", "Dora", "Alex"]);
-    await act(async () => {
-      spanish.value = "em_alex";
-      spanish.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(state.saveSettings).toHaveBeenCalledWith({ preferred_voices: { kokoro: { es: "em_alex" } } });
+    // Add language is the app's menu, with the other languages, English included.
+    const add = container.querySelector<HTMLButtonElement>("#settings-language-voice-add")!;
+    await act(async () => add.click());
+    const items = [...container.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')];
+    expect(items.map((i) => i.textContent)).toEqual(["English", "Italian"]);
+    await act(async () => items[0].click());
+    expect(document.querySelector('[role="dialog"][aria-label="Voice for English"]')).not.toBeNull();
+    expect(document.querySelector('[role="radiogroup"][aria-label="Voice model"]')).not.toBeNull();
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Cancel")!;
+    await act(async () => cancel.click());
+
+    // A chosen language's button opens the same menu; "Use automatic" removes it.
+    await act(async () => spanish.click());
+    const automatic = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Use automatic")!;
+    await act(async () => automatic.click());
+    expect(state.saveSettings).toHaveBeenLastCalledWith({ preferred_voices: {} });
   });
 
   it("changing the speed select saves just the speed", async () => {
@@ -586,19 +595,6 @@ describe("SettingsDialog", () => {
       );
       expect(status()).toBe("1 engine on this computer");
     });
-
-    it("has a learn-pool-size switch, on by default, that saves immediately", async () => {
-      await open();
-      const sw = container.querySelector<HTMLInputElement>(
-        "#settings-learn-pool",
-      )!;
-      expect(sw.checked).toBe(true);
-      expect(container.textContent).toContain("never which apps");
-      await act(async () => sw.click());
-      expect(state.saveSettings).toHaveBeenCalledWith({
-        learn_pool_size: false,
-      });
-    });
   });
 
   it("blurring the VRAM-reserve input commits it via saveSettings", async () => {
@@ -884,9 +880,6 @@ describe("SettingsDialog", () => {
         Boolean(container.querySelector("#settings-parallel-prepare")),
       ).toBe(gpu);
       expect(Boolean(container.querySelector("#settings-vram-reserve"))).toBe(
-        gpu,
-      );
-      expect(Boolean(container.querySelector("#settings-learn-pool"))).toBe(
         gpu,
       );
       expect(Boolean(container.querySelector("#settings-cpu-only-note"))).toBe(

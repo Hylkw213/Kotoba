@@ -84,7 +84,6 @@ function baseSettings(): Settings {
     auto_rewind: true,
     skip_back_s: 15,
     skip_forward_s: 30,
-    learn_pool_size: true,
     opus_bitrate_kbps: 24,
     downloads_paused: false,
     keep_earlier_voices: true,

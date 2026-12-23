@@ -1146,8 +1146,9 @@ export interface paths {
         };
         /**
          * Engine Processes
-         * @description For the desktop app: the engines whose processes should run now
-         *     (Kokoro, plus every voice model that is on).
+         * @description For the desktop app and the worktree hub: the engines whose
+         *     processes should run now (Kokoro, plus each voice model something
+         *     needs; see services/voice_models.py).
          */
         get: operations["engine_processes_api_engines_processes_get"];
         put?: never;
@@ -1821,9 +1822,10 @@ export interface paths {
         get?: never;
         /**
          * Update Model
-         * @description Turns a voice model on (the desktop starts its engine, which
-         *     downloads the model the first time) or off (the engine stops; the
-         *     download stays). Kokoro can't be turned off (409).
+         * @description `enabled: true` downloads a voice model (its engine starts and
+         *     fetches it); `false` cancels a download that is running. There is no
+         *     on/off any more (ADR 0038): a downloaded model's engine runs only while
+         *     something needs it.
          */
         put: operations["update_model_api_models__engine_id__put"];
         post?: never;
@@ -1845,8 +1847,8 @@ export interface paths {
         post?: never;
         /**
          * Remove Download
-         * @description Turns the model off and deletes its download. Books set to it keep
-         *     their audio; preparing more of them needs it again.
+         * @description Deletes a model's download (409 while it is in use). Books set to it
+         *     keep their audio; preparing more of them needs it again.
          */
         delete: operations["remove_download_api_models__engine_id__download_delete"];
         options?: never;
@@ -3224,11 +3226,6 @@ export interface components {
              * @default true
              */
             keep_earlier_voices: boolean;
-            /**
-             * Learn Pool Size
-             * @default true
-             */
-            learn_pool_size: boolean;
             /** Library Folder Path */
             library_folder_path?: string | null;
             /**
@@ -3301,8 +3298,6 @@ export interface components {
             favourite_voices?: components["schemas"]["VoiceRef"][] | null;
             /** Keep Earlier Voices */
             keep_earlier_voices?: boolean | null;
-            /** Learn Pool Size */
-            learn_pool_size?: boolean | null;
             /** Library Folder Path */
             library_folder_path?: string | null;
             /** Opus Bitrate Kbps */

@@ -48,7 +48,7 @@ def test_unavailable_models_come_with_the_reason(monkeypatch):
     ]
 
 
-async def test_an_unavailable_model_is_listed_but_cant_be_turned_on(client, tmp_path, monkeypatch):
+async def test_an_unavailable_model_is_listed_but_cant_be_downloaded(client, tmp_path, monkeypatch):
     monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
     kokoro = FakeEngine("kokoro", "http://kokoro:1", initially_loaded=True, device="cpu")
     _swap(client, [kokoro], _configs(tmp_path)[:1])
@@ -65,41 +65,94 @@ async def test_an_unavailable_model_is_listed_but_cant_be_turned_on(client, tmp_
     assert (await client.get("/api/engines/processes")).json() == {"engines": ["kokoro"]}
 
 
-async def test_models_list_turn_on_and_off(client, tmp_path, monkeypatch):
+async def _until(cond, tries=60, pause=0.05):
+    for _ in range(tries):
+        if cond():
+            return
+        await asyncio.sleep(pause)
+    assert cond()
+
+
+async def _processes(client):
+    return (await client.get("/api/engines/processes")).json()["engines"]
+
+
+async def test_download_runs_the_engine_until_done_then_it_stops_when_idle(client, tmp_path, monkeypatch):
+    """No on/off (#340): downloading starts the engine; once the model is
+    there and nothing has used it for the idle time, it stops."""
     monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    monkeypatch.setenv("KOTOBA_ENGINE_IDLE_S", "0.5")
     kokoro = FakeEngine("kokoro", "http://kokoro:1", initially_loaded=True, device="cpu")
     kitten = FakeEngine("kitten", "http://kitten:1", device="cpu")
     _swap(client, [kokoro, kitten], _configs(tmp_path))
 
-    r = await client.get("/api/models")
-    assert r.status_code == 200
-    by_id = {m["id"]: m for m in r.json()}
+    by_id = {m["id"]: m for m in (await client.get("/api/models")).json()}
     assert by_id["kokoro"]["enabled"] and not by_id["kokoro"]["optional"]
     assert by_id["kitten"]["state"] == "off" and not by_id["kitten"]["downloaded"]
     assert by_id["kitten"]["download_mb"] == 300 and by_id["kitten"]["speed_x"] == 4
-    assert by_id["kitten"]["languages"] == ["en-US", "nl"]  # from the catalog while off
-
-    r = await client.get("/api/engines/processes")
-    assert r.json() == {"engines": ["kokoro"]}
+    assert by_id["kitten"]["languages"] == ["en-US", "nl"]  # from the catalog
+    assert await _processes(client) == ["kokoro"]
 
     r = await client.put("/api/models/kitten", json={"enabled": True})
     assert r.status_code == 200
-    assert (await client.get("/api/engines/processes")).json() == {"engines": ["kokoro", "kitten"]}
-    # Turning it on loads (= downloads) it in the background.
-    for _ in range(50):
-        if kitten.load_calls:
-            break
-        await asyncio.sleep(0.05)
+    assert await _processes(client) == ["kokoro", "kitten"]
+    await _until(lambda: kitten.load_calls == 1)
+    row = {m["id"]: m for m in (await client.get("/api/models")).json()}["kitten"]
+    assert row["downloaded"] and row["enabled"] and row["state"] == "ready" and row["loaded"]
+
+    await asyncio.sleep(0.7)
+    assert await _processes(client) == ["kokoro"]
+    row = {m["id"]: m for m in (await client.get("/api/models")).json()}["kitten"]
+    assert row["downloaded"] and row["state"] == "ready" and not row["running"] and not row["loaded"]
+
+
+async def test_something_that_needs_a_stopped_model_waits_for_its_engine(client, tmp_path, monkeypatch):
+    """A sample (or a book being prepared) on a downloaded model whose
+    engine isn't running asks for it and waits, instead of failing; the
+    model keeps showing its voices meanwhile."""
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    monkeypatch.setenv("KOTOBA_ENGINE_IDLE_S", "0.5")
+    kokoro = FakeEngine("kokoro", "http://kokoro:1", initially_loaded=True, device="cpu")
+    kitten = FakeEngine("kitten", "http://kitten:1", device="cpu")
+    _swap(client, [kokoro, kitten], _configs(tmp_path))
+    mgr, models = client.app.state.engines, client.app.state.models
+    monkeypatch.setattr(voice_models, "is_downloaded", lambda cfg: True)
+    voices = [v["id"] for v in (await mgr.fresh_status("kitten"))["voices"]]  # it ran once
+    assert voices
+    kitten.set_unreachable(True)  # stopped
+    await models.running_ids()
+    assert "kitten" in mgr.parked
+    status = await mgr.fresh_status("kitten")
+    assert status["availability"] == "idle" and [v["id"] for v in status["voices"]] == voices
+    assert {m["id"]: m for m in await models.describe()}["kitten"]["state"] == "ready"
+
+    async def start_later():
+        await _until(lambda: "kitten" not in mgr.parked, tries=100)
+        assert "kitten" in await _processes(client)
+        assert {m["id"]: m for m in await models.describe()}["kitten"]["state"] == "starting"
+        kitten.set_unreachable(False)  # the desktop started it
+
+    starter = asyncio.create_task(start_later())
+    await asyncio.wait_for(mgr.acquire("kitten"), 10)
+    await starter
     assert kitten.load_calls == 1
 
-    r = await client.put("/api/models/kitten", json={"enabled": False})
-    assert {m["id"]: m for m in r.json()}["kitten"]["state"] == "off"
-    assert (await client.get("/api/engines/processes")).json() == {"engines": ["kokoro"]}
+
+async def test_remove_is_refused_while_the_model_is_in_use(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    kokoro = FakeEngine("kokoro", "http://kokoro:1", initially_loaded=True, device="cpu")
+    kitten = FakeEngine("kitten", "http://kitten:1", device="cpu")
+    _swap(client, [kokoro, kitten], _configs(tmp_path))
+    client.app.state.engines.note_activity("kitten")  # it just made audio
+    r = await client.delete("/api/models/kitten/download")
+    assert r.status_code == 409 and "in use" in r.json()["detail"]
+    monkeypatch.setattr(voice_models, "IN_USE_S", 0.0)
+    assert (await client.delete("/api/models/kitten/download")).status_code == 200
 
 
 async def test_packages_the_models_need_show_up_as_part_of_the_download(client, tmp_path, monkeypatch):
-    """On a CPU the desktop app installs PyTorch & co when a model is turned
-    on (ADR 43)."""
+    """On a CPU the desktop app installs PyTorch & co the first time a model
+    is needed (ADR 43)."""
     monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
     kokoro = FakeEngine("kokoro", "http://kokoro:1", initially_loaded=True, device="cpu")
     kitten = FakeEngine("kitten", "http://kitten:1", device="cpu")
@@ -139,7 +192,7 @@ async def test_packages_the_models_need_show_up_as_part_of_the_download(client, 
     assert (await client.put("/api/engines/packages", json={"download_mb": -1})).status_code == 422
 
 
-async def test_kokoro_cant_be_turned_off_and_unknown_is_404(client, tmp_path):
+async def test_kokoro_is_always_there_and_unknown_is_404(client, tmp_path):
     _swap(client, [FakeEngine("kokoro", "http://kokoro:1")], _configs(tmp_path))
     assert (await client.put("/api/models/kokoro", json={"enabled": False})).status_code == 409
     assert (await client.put("/api/models/nope", json={"enabled": True})).status_code == 404
@@ -190,9 +243,7 @@ def test_engine_speed_learns_and_persists(tmp_path):
     assert again.measured("kitten:cpu") == x
 
 
-async def test_quick_clicks_on_several_models_all_stick(client, tmp_path, monkeypatch):
-    """Turning models on reads, changes and writes one list: requests that
-    overlap must not undo each other."""
+async def test_downloading_several_models_at_once_runs_them_all(client, tmp_path, monkeypatch):
     monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
     configs = _configs(tmp_path) + [
         EngineConfig(id="zonos", display_name="Zonos 3", url="http://zonos:1", coresident=True, optional=True),
@@ -200,7 +251,7 @@ async def test_quick_clicks_on_several_models_all_stick(client, tmp_path, monkey
     _swap(client, [FakeEngine(c.id, c.url) for c in configs], configs)
     rs = await asyncio.gather(*(client.put(f"/api/models/{i}", json={"enabled": True}) for i in ("kitten", "zonos")))
     assert all(r.status_code == 200 for r in rs)
-    assert (await client.get("/api/engines/processes")).json() == {"engines": ["kokoro", "kitten", "zonos"]}
+    assert await _processes(client) == ["kokoro", "kitten", "zonos"]
 
 
 async def test_kokoro_counts_as_downloaded(client, tmp_path):
@@ -216,10 +267,10 @@ def test_engine_speed_counts_requests_in_parallel(tmp_path):
     assert abs(speed.measured("kokoro:gpu") - 24.0) < 1e-9
 
 
-async def test_turning_on_waits_for_an_engine_that_starts_late(client, tmp_path, monkeypatch):
-    """The desktop starts (or restarts) the engine a few seconds after the
-    model is turned on: the load must still happen once it answers, not be
-    given up on the first refused connection."""
+async def test_a_download_waits_for_an_engine_that_starts_late(client, tmp_path, monkeypatch):
+    """The desktop starts the engine a few seconds after the download is
+    asked for: the load must still happen once it answers, not be given up
+    on the first refused connection."""
     monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
     kokoro = FakeEngine("kokoro", "http://kokoro:1", initially_loaded=True)
     kitten = FakeEngine("kitten", "http://kitten:1")

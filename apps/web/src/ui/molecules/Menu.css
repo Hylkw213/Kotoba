@@ -22,6 +22,16 @@
 
   .ui-menu-inline { display: flex; flex-direction: column; gap: var(--space-1); }
 
+  /* Placed next to its anchor (`anchor`): fixed, so a scrolling parent
+   * doesn't clip it; long lists scroll inside. */
+  .ui-popover--anchored { position: fixed; z-index: var(--z-dialog-popover); overflow-y: auto; }
+
+  /* A menu with a search field (a TextInput): the field stays, the items
+   * scroll. */
+  .ui-menu--search { overflow: hidden; }
+  .ui-menu-search { flex: none; margin: var(--space-1) var(--space-1) var(--space-2); }
+  .ui-menu-items { display: flex; flex-direction: column; gap: var(--space-1); min-height: 0; overflow-y: auto; }
+
   .ui-menu-item {
     display: flex;
     align-items: center;

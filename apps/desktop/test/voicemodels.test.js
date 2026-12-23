@@ -46,7 +46,7 @@ test("voicemodels: every model on Linux (the api applies the device rule), nothi
   assert.deepEqual(offeredModels({ platform: "win32" }), []);
 });
 
-test("voicemodels: starts the engines of models turned on, stops the ones turned off", async () => {
+test("voicemodels: starts the engines the api wants now, stops the others", async () => {
   const { vm, events, state } = setup({ wanted: ["kitten"] });
   await vm.tick();
   assert.deepEqual(events, ["start engine-kitten /r/engine-kitten.sock"]);

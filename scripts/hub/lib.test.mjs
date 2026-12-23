@@ -131,6 +131,19 @@ test("whoseMove", () => {
   assert.equal(whoseMove({ name: "dev", branch: "dev-tools", testState: "none", dirty: 0, ahead: 0 }, now), "empty");
 });
 
+import { VOICE_MODELS, modelPorts, wantedModels } from "./lib.mjs";
+
+test("modelPorts: one port each, just below the Kokoro engine's", () => {
+  assert.deepEqual(modelPorts(7099), { kitten: 7096, zonos: 7097, voxcpm: 7098 });
+  assert.deepEqual(Object.keys(modelPorts(7099)), Object.keys(VOICE_MODELS));
+});
+
+test("wantedModels: the voice models any api wants, Kokoro and unknown ids left out", () => {
+  const got = wantedModels([{ engines: ["kokoro", "kitten"] }, null, { engines: ["zonos", "kitten", "nope"] }, { oops: 1 }]);
+  assert.deepEqual([...got].sort(), ["kitten", "zonos"]);
+  assert.equal(wantedModels([]).size, 0);
+});
+
 test("the hub's pages take their parts from hub.css instead of copying them", () => {
   const read = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
   for (const page of ["ui.html", "phone.html"]) {
