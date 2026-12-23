@@ -1,0 +1,25 @@
+/* <TextButton>: clickable text. Tokens come from the top of styles.css. */
+@layer ui {
+  .ui-text-button {
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 2px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .ui-text-button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 0.2em; }
+  .ui-text-button:disabled { cursor: default; }
+  .ui-text-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .ui-text-button--muted { color: var(--text-muted); }
+  .ui-text-button--muted:hover:not(:disabled) { color: var(--text); }
+  .ui-text-button--truncate {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

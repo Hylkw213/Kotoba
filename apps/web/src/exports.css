@@ -108,21 +108,6 @@ never by colour alone. */
   margin-bottom: 6px;
 }
 
-.export-chapters-all button {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font-size: 13px;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.export-chapters-all button:disabled {
-  color: var(--text-muted);
-  text-decoration: none;
-  cursor: default;
-}
 
 .export-chapters-list {
   max-height: 220px;

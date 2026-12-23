@@ -93,8 +93,7 @@ export function BookmarksMenu() {
                   </span>
                 </button>
                 <span className="bookmark-row-actions">
-                  <button
-                    type="button"
+                  <Button variant="ghost" size="sm"
                     aria-label="Edit note"
                     title="Edit note"
                     onClick={() => {
@@ -103,15 +102,14 @@ export function BookmarksMenu() {
                     }}
                   >
                     Edit
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button variant="ghost" size="sm"
                     aria-label="Delete bookmark"
                     title="Delete bookmark"
                     onClick={() => void useBookmarksStore.getState().remove(b.id).catch(() => {})}
                   >
                     Delete
-                  </button>
+                  </Button>
                 </span>
               </li>
             ))}

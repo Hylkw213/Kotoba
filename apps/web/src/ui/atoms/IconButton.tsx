@@ -8,10 +8,12 @@ type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label
   label: string;
   /** default: muted, a grey square on hover (toolbars). quiet: round, the
    * colour of the text around it, never a background (the player bar).
-   * overlay: round on a filled disc, for sitting on a cover. */
-  variant?: "default" | "quiet" | "overlay";
-  /** xs 20px (inside a line of text: a notice's ✕), sm 28px, md 32px. */
-  size?: "xs" | "sm" | "md";
+   * overlay: round on a filled disc, for sitting on a cover. play: the
+   * filled round play/pause button. */
+  variant?: "default" | "quiet" | "overlay" | "play";
+  /** xs 20px (inside a line of text: a notice's ✕), sm 28px, md 32px, lg
+   * 36px (the player bar's play button). */
+  size?: "xs" | "sm" | "md" | "lg";
   round?: boolean;
   /** Shown as on: its menu is open, or the thing it toggles is on (use
    * `aria-pressed` too for a toggle). */

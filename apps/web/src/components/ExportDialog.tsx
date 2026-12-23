@@ -305,16 +305,15 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             </summary>
             <fieldset disabled={!!job} aria-label="Chapters to export">
               <div className="export-chapters-all">
-                <button type="button" disabled={allSelected} onClick={() => setDeselected(new Set())}>
+                <Button variant="link" disabled={allSelected} onClick={() => setDeselected(new Set())}>
                   Select all
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button variant="link"
                   disabled={nothingSelected}
                   onClick={() => setDeselected(new Set(chapters.map((c) => c.id)))}
                 >
                   Select none
-                </button>
+                </Button>
               </div>
               <ul className="export-chapters-list">
                 {chapters.map((c) => (

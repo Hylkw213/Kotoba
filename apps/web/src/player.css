@@ -162,22 +162,9 @@
   min-width: 0;
 }
 
-.player-bar-making {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--pb-muted);
-  cursor: pointer;
-  text-align: left;
-  max-width: 100%;
-}
 .player-bar-retry {
   text-align: left;
   max-width: 100%;
-}
-
-.player-bar-making:hover {
-  color: var(--pb-text);
 }
 
 .player-bar-status.state-failed > span {
@@ -203,38 +190,6 @@
   justify-content: center;
   gap: 16px;
   height: 36px;
-}
-
-.player-bar .player-bar-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--play-bg, #fff);
-  color: var(--play-fg, #111);
-  cursor: pointer;
-  transition: transform 0.12s ease-out;
-}
-
-.player-bar-toggle:hover:not(:disabled) {
-  transform: scale(1.06);
-}
-
-.player-bar-toggle:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.player-bar .player-bar-toggle:disabled {
-  /* disabled / nothing loaded: the whole button dims; glyph colours stay */
-  background: var(--play-bg, #fff);
-  color: var(--play-fg, #111);
-  opacity: 0.45;
-  cursor: default;
 }
 
 .pb-spinner {
@@ -651,7 +606,6 @@
   .pb-spinner {
     animation-duration: 2s;
   }
-  .player-bar-toggle,
   .player-bar-icon,
   .player-bar-sleep-ring-left {
     transition: none;

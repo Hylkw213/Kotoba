@@ -85,7 +85,6 @@
   background: transparent;
 }
 
-
 input {
   caret-color: var(--text);
 }
@@ -137,7 +136,6 @@ body {
     cursor: pointer;
   }
 }
-
 
 /* In base too, so a ui part (<Select>, <TextInput>) and feature CSS win. */
 @layer base {
@@ -461,20 +459,6 @@ body.is-resizing * {
   color: var(--text-muted);
 }
 
-.listen-only-banner button {
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-}
-
-.listen-only-banner button:hover {
-  background: var(--bg-selected);
-}
-
 .listen-only-banner-error {
   color: var(--danger);
 }
@@ -590,17 +574,6 @@ body.is-resizing * {
   margin: 0;
 }
 
-.page-view-message button,
-.page-view-note button {
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-}
-
 .page-view-note {
   position: absolute;
   top: 12px;
@@ -621,6 +594,8 @@ body.is-resizing * {
 }
 
 .page-zoom {
+  align-items: center;
+  padding: 0 2px;
   position: absolute;
   right: 24px;
   bottom: 16px;
@@ -631,29 +606,6 @@ body.is-resizing * {
   border-radius: 999px;
   background: var(--bg-raised);
   overflow: hidden;
-}
-
-.page-zoom button {
-  min-width: 36px;
-  padding: 0 8px;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-
-.page-zoom button:hover:not(:disabled) {
-  background: var(--bg-selected);
-}
-
-.page-zoom button:disabled {
-  color: var(--text-muted);
-}
-
-.page-zoom button:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
 }
 
 /* "Back to current": floating pill over the reading column. The reader
@@ -1078,8 +1030,7 @@ body.is-resizing * {
 
 @media (prefers-reduced-motion: reduce) {
   .library-item-cover-wrap,
-  .library-item-menu-button,
-  .nav-item {
+  .library-item-menu-button {
     transition: none !important;
   }
 }
@@ -1125,40 +1076,6 @@ body.is-resizing * {
 
 .nav-brand + .nav-section {
   padding-top: 0;
-}
-
-.nav-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  height: 32px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--text);
-  font-size: 14px;
-  text-align: left;
-  transition: background-color 120ms ease-out;
-}
-
-.nav-item svg {
-  flex: none;
-  color: var(--text-muted);
-}
-
-.nav-item:hover {
-  background: var(--bg-raised);
-}
-
-.nav-item.active {
-  background: var(--bg-selected);
-  font-weight: 600;
-}
-
-.nav-item.active svg {
-  color: var(--accent);
 }
 
 /* ---- library page ---- */
@@ -1266,7 +1183,6 @@ body.is-resizing * {
   flex: 1;
   min-width: 0;
 }
-
 
 .library-tab-sync-error,
 .library-tab-message {
@@ -1960,22 +1876,9 @@ body.is-resizing * {
 
 .dl-title {
   align-self: flex-start;
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
   color: var(--text);
   font-size: 14px;
   font-weight: 600;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dl-title:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
 }
 
 .dl-meta {
@@ -2280,21 +2183,11 @@ body.is-resizing * {
 
 .dl-hero-title {
   align-self: flex-start;
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
   color: var(--hero-fg);
   font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  text-align: left;
   text-wrap: balance;
-}
-
-.dl-hero-title:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
 }
 
 .dl-hero-author {
@@ -2381,9 +2274,7 @@ body.is-resizing * {
 
 .dl-cog:focus-visible,
 .dl-ghost:focus-visible,
-.dl-title:focus-visible,
-.dl-menu-button:focus-visible,
-.dl-hero-pause:focus-visible {
+.dl-menu-button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -2418,25 +2309,9 @@ body.is-resizing * {
   color: var(--text);
 }
 
-.dl-hero-pause {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--play-bg);
-  color: var(--play-fg);
-}
-
 .dl-hero-pause svg {
   width: 16px;
   height: 16px;
-}
-
-.dl-hero-pause:hover {
-  opacity: 0.88;
 }
 
 @media (max-width: 720px) {
@@ -2503,7 +2378,7 @@ body.is-resizing * {
   font-variant-numeric: tabular-nums;
 }
 
-.nav-item.active .nav-badge {
+.nav-item[aria-current="page"] .nav-badge {
   background: var(--border);
   color: var(--text);
 }
@@ -2665,33 +2540,13 @@ body.is-resizing * {
   font-size: 13px;
 }
 
-.reading-settings-size button {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  cursor: pointer;
-}
-
-.reading-settings-size button {
+.reading-settings-step {
   width: 34px;
-  height: 28px;
   padding: 0;
 }
 
 .reading-settings-reset {
   align-self: flex-end;
-}
-
-/* Raw buttons only (the size steppers): a ui part inside keeps its own look. */
-.reading-settings button:where(:not(.ui-button, .ui-icon-button)):hover:not(:disabled) {
-  background: var(--bg-selected);
-}
-
-.reading-settings button:where(:not(.ui-button, .ui-icon-button)):disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 
 /* A chapter in another language than the book (bilingual books). */
@@ -3500,12 +3355,12 @@ body.is-resizing * {
 }
 .disk-book { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .disk-title {
-  align-self: flex-start; max-width: 100%; padding: 0; border: 0; background: none; color: var(--text);
-  font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  align-self: flex-start;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
 }
-.disk-title:hover { text-decoration: underline; text-underline-offset: 0.2em; }
-.disk-title:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+
 .disk-author, .disk-voice { font-size: 12.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .disk-error { font-size: 12.5px; color: var(--danger); }
 .disk-status { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 0; }
@@ -3517,15 +3372,8 @@ body.is-resizing * {
 .disk-ring-check { fill: none; stroke: var(--bg); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .disk-size { text-align: right; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
 .disk-action { display: flex; justify-content: flex-end; }
-.disk-delete {
-  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
-  border: 0; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; opacity: 0;
-  transition: opacity 120ms ease-out, color 120ms ease-out;
-}
-.disk-delete svg { width: 16px; height: 16px; }
+.disk-delete { opacity: 0; transition: opacity 120ms ease-out; }
 .disk-row:hover .disk-delete, .disk-export:hover .disk-delete, .disk-delete:focus-visible { opacity: 1; }
-.disk-delete:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
-.disk-delete:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 @media (hover: none) { .disk-delete { opacity: 1; } }
 /* The inline "Delete …?" covers the status/size end of its row. */
 .disk-confirm {
@@ -3534,8 +3382,10 @@ body.is-resizing * {
   background: linear-gradient(to right, transparent, var(--bg-selected) 24px);
 }
 .disk-voice.mixed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
-.disk-unused { align-self: flex-start; padding: 2px 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-.disk-unused:hover { color: var(--text); }
+.disk-unused {
+  align-self: flex-start;
+  font-size: 12px;
+}
 
 @media (max-width: 760px) {
   .disk-table { grid-template-columns: 20px 40px minmax(0, 1fr) auto 4.5rem 32px; }

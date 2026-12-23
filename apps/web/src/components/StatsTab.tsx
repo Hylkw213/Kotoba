@@ -15,7 +15,7 @@ import {
 import { formatDuration } from "../lib/format";
 import { CoverThumb } from "./CoverThumb";
 import "../stats.css";
-import { Button, SegmentedControl } from "../ui";
+import { Button, SegmentedControl, TextButton } from "../ui";
 
 const REFRESH_MS = 60_000;
 const PERIODS: { value: StatsPeriod; label: string }[] = [
@@ -199,9 +199,9 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
                     <CoverThumb docId={b.document_id} src={api.docCoverUrl(b.document_id)} hasCover={hasCover} />
                   </div>
                   <div className="stats-book-text">
-                    <button type="button" className="stats-book-title" title={b.title} onClick={() => onSelect(b.document_id)}>
+                    <TextButton truncate className="stats-book-title" title={b.title} onClick={() => onSelect(b.document_id)}>
                       {b.title}
-                    </button>
+                    </TextButton>
                     <div className="stats-book-meta">
                       {formatDuration(b.listened_s)}
                       {b.content_s > b.listened_s * 1.05 && ` · ${formatDuration(b.content_s)} of book`}

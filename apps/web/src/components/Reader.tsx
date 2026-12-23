@@ -336,15 +336,14 @@ function ListenOnlyBanner() {
   return (
     <div className="listen-only-banner" role="status">
       <span>Listen only — this book is deleted when you close it.</span>
-      <button
-        type="button"
+      <Button size="sm"
         onClick={() => {
           setError(null);
           updateSettings({ ephemeral: false }).catch((err) => setError(String(err)));
         }}
       >
         Keep this book
-      </button>
+      </Button>
       {error && <span className="listen-only-banner-error">{error}</span>}
     </div>
   );

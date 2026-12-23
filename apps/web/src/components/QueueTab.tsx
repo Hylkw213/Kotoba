@@ -12,7 +12,7 @@ import { EnginesButton } from "./EnginesButton";
 import { FailedPartsDialog } from "./FailedPartsDialog";
 import { IconEllipsis, IconNavSettings, IconPause, IconPlay } from "./icons";
 import { formatTimeLeft } from "../lib/format";
-import { Button, IconButton, Menu, MenuItem, MenuLabel, useDropdown } from "../ui";
+import { Button, IconButton, Menu, MenuItem, MenuLabel, TextButton, useDropdown } from "../ui";
 
 function percent(item: GenerationItem): number {
   return Math.max(0, Math.min(100, Math.floor(item.fraction * 100)));
@@ -259,9 +259,9 @@ export function Row({
         <CoverThumb docId={docId} src={api.docCoverUrl(docId)} hasCover={hasCover} />
       </div>
       <div className="dl-body">
-        <button type="button" className="dl-title" title={title} onClick={onOpen}>
+        <TextButton truncate className="dl-title" title={title} onClick={onOpen}>
           {title}
-        </button>
+        </TextButton>
         {meta && <div className="dl-meta">{meta}</div>}
         {failedText && (
           <div className="dl-failed">
@@ -634,15 +634,15 @@ export function QueueTab({
 
   function pauseButton() {
     return (
-      <button
-        type="button"
+      <IconButton
+        variant="play"
         className="dl-hero-pause"
-        aria-label={pausedAll ? "Resume preparing" : "Pause preparing"}
+        label={pausedAll ? "Resume preparing" : "Pause preparing"}
         title={pausedAll ? "Resume" : "Pause all"}
         onClick={() => void run("", () => setPaused(!pausedAll))}
       >
         {pausedAll ? <IconPlay /> : <IconPause />}
-      </button>
+      </IconButton>
     );
   }
 
@@ -735,9 +735,9 @@ export function QueueTab({
             <CoverThumb docId={item.doc_id} src={api.docCoverUrl(item.doc_id)} hasCover={info?.has_cover ?? false} />
           </div>
           <div className="dl-hero-text">
-            <button type="button" className="dl-hero-title" title={item.title} onClick={() => onSelect(item.doc_id)}>
+            <TextButton className="dl-hero-title" title={item.title} onClick={() => onSelect(item.doc_id)}>
               {item.title}
-            </button>
+            </TextButton>
             {info?.author && <div className="dl-hero-author">{info.author}</div>}
             {item.failed > 0 && (
               <div className="dl-failed">

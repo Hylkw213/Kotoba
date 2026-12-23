@@ -28,7 +28,7 @@ import { CoverThumb } from "./CoverThumb";
 import { IconNavTrash } from "./icons";
 import { PrepareDialog } from "./PrepareDialog";
 import { formatBytes } from "../lib/format";
-import { Button, Checkbox, Chip } from "../ui";
+import { Button, Checkbox, Chip, IconButton, TextButton } from "../ui";
 
 const REFRESH_MS = 30_000;
 const THROTTLE_MS = 1_500;
@@ -370,9 +370,9 @@ export function OnDiskTab({
           <CoverThumb docId={b.doc.doc_id} src={api.docCoverUrl(b.doc.doc_id)} hasCover={doc?.has_cover ?? false} />
         </span>
         <span className="disk-book">
-          <button type="button" className="disk-title" title={b.doc.title} onClick={() => onSelect(b.doc.doc_id)}>
+          <TextButton truncate className="disk-title" title={b.doc.title} onClick={() => onSelect(b.doc.doc_id)}>
             {b.doc.title}
-          </button>
+          </TextButton>
           {error ? (
             <span className="disk-error" role="alert">
               {error}
@@ -381,8 +381,7 @@ export function OnDiskTab({
             doc?.author && <span className="disk-author">{doc.author}</span>
           )}
           {unused > 0 && (
-            <button
-              type="button"
+            <TextButton muted
               className="disk-unused"
               aria-label={`Delete unused audio for ${b.doc.title}`}
               title="Audio in other voices, which this book doesn't play now"
@@ -392,7 +391,7 @@ export function OnDiskTab({
               }}
             >
               Delete unused · {formatBytes(unused)}
-            </button>
+            </TextButton>
           )}
         </span>
         <span className={`disk-voice${(b.doc.plays?.length ?? 0) > 1 ? " mixed" : ""}`} title={voice}>
@@ -401,10 +400,10 @@ export function OnDiskTab({
         {status(b)}
         <span className="disk-size">{formatBytes(b.doc.audio_bytes)}</span>
         <span className="disk-action">
-          <button
-            type="button"
+          <IconButton
+            size="sm"
             className="disk-delete"
-            aria-label={`Delete audio for ${b.doc.title}`}
+            label={`Delete audio for ${b.doc.title}`}
             title="Delete audio"
             onClick={() => {
               setUnusedId(null);
@@ -412,7 +411,7 @@ export function OnDiskTab({
             }}
           >
             <IconNavTrash />
-          </button>
+          </IconButton>
         </span>
         {confirming && (
           <span
@@ -618,9 +617,9 @@ export function OnDiskTab({
                     const error = exportError?.id === exp.job_id ? exportError.message : null;
                     return (
                       <li key={exp.job_id} className="disk-export" data-job-id={exp.job_id}>
-                        <button type="button" className="disk-title" title={doc.title} onClick={() => onSelect(doc.doc_id)}>
+                        <TextButton truncate className="disk-title" title={doc.title} onClick={() => onSelect(doc.doc_id)}>
                           {doc.title}
-                        </button>
+                        </TextButton>
                         <span className="disk-export-format">{exp.format.toUpperCase()}</span>
                         <span className="disk-size">{formatBytes(exp.bytes)}</span>
                         {confirmExport === exp.job_id ? (
@@ -639,15 +638,15 @@ export function OnDiskTab({
                             </Button>
                           </span>
                         ) : (
-                          <button
-                            type="button"
+                          <IconButton
+                            size="sm"
                             className="disk-delete"
-                            aria-label={`Delete the export of ${doc.title}`}
+                            label={`Delete the export of ${doc.title}`}
                             title="Delete this exported file"
                             onClick={() => setConfirmExport(exp.job_id)}
                           >
                             <IconNavTrash />
-                          </button>
+                          </IconButton>
                         )}
                         {error && (
                           <span className="disk-error" role="alert">

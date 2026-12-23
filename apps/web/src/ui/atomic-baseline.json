@@ -1,11 +1,5 @@
 {
-  "App.tsx": {
-    "button": 1
-  },
   "components/AddBooksToCollectionDialog.tsx": {
-    "button": 2
-  },
-  "components/AddToCollectionDialog.tsx": {
     "button": 1
   },
   "components/BookSearch.tsx": {
@@ -15,13 +9,10 @@
     "svg": 1
   },
   "components/BookmarksMenu.tsx": {
-    "button": 3
+    "button": 1
   },
   "components/CloneForm.tsx": {
     "input": 1
-  },
-  "components/CollectionsDialog.tsx": {
-    "button": 6
   },
   "components/ContinueRow.tsx": {
     "button": 4,
@@ -32,12 +23,6 @@
   },
   "components/EngineVoicePicker.tsx": {
     "button": 1
-  },
-  "components/ErrorBoundary.tsx": {
-    "button": 1
-  },
-  "components/ExportDialog.tsx": {
-    "button": 2
   },
   "components/ExportsPanel.tsx": {
     "svg": 1
@@ -52,37 +37,21 @@
     "svg": 1
   },
   "components/NowPlayingBar.tsx": {
-    "button": 5,
+    "button": 2,
     "select": 1
   },
   "components/OnDiskTab.tsx": {
-    "button": 5,
     "svg": 1
   },
-  "components/PageView.tsx": {
-    "button": 5
-  },
   "components/PlayerBar.tsx": {
-    "button": 5,
+    "button": 2,
     "select": 1
-  },
-  "components/QueueTab.tsx": {
-    "button": 3
-  },
-  "components/Reader.tsx": {
-    "button": 1
-  },
-  "components/ReadingSettings.tsx": {
-    "button": 2
   },
   "components/RecenterButton.tsx": {
     "button": 1
   },
-  "components/SettingsDialog.tsx": {
-    "button": 1
-  },
   "components/SetupDialog.tsx": {
-    "button": 2
+    "button": 1
   },
   "components/SleepTimerControl.tsx": {
     "svg": 1
@@ -91,7 +60,6 @@
     "button": 1
   },
   "components/StatsTab.tsx": {
-    "button": 1,
     "svg": 1
   },
   "components/StatusBanner.tsx": {
