@@ -476,6 +476,76 @@ void main() {
       return (r, deps);
     }
 
+    testWidgets('the Library card follows a file being made, and its menu '
+        'stops, retries or forgets it (#344)', (t) async {
+      t.view.physicalSize = const Size(800, 2000);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final (r, deps) = await pump(t);
+      await t.runAsync(
+        () => r.downloads.library.add(
+          const DocSummary(
+            id: 'd1',
+            title: 'Moby Dick',
+            filename: 'moby.epub',
+            format: 'epub',
+            status: 'ready',
+            hasCover: false,
+          ),
+        ),
+      );
+      await t.pumpWidget(KotobaApp(deps: deps));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('downloads-badge')), findsOneWidget);
+
+      r.add('j1');
+      r.tracker.exports.first
+        ..status = 'running'
+        ..progress = 42
+        ..stage = 'synthesizing';
+      r.tracker.add(r.tracker.exports.first); // notify
+      await t.pump();
+      expect(find.text('Making a file on computer 42%'), findsOneWidget);
+
+      // Stop asks first; "Keep going" backs out without cancelling.
+      Future<void> menu() async {
+        await t.longPress(find.text('Moby Dick').last);
+        await t.pumpAndSettle();
+      }
+
+      await menu();
+      await t.tap(find.byKey(const Key('phone-book-stopFile')));
+      await t.pumpAndSettle();
+      expect(find.text('Stop preparing the audiobook?'), findsOneWidget);
+      await t.tap(find.byKey(const Key('keep-export')));
+      await t.pumpAndSettle();
+      expect(r.api.cancelled, isEmpty);
+      await menu();
+      await t.tap(find.byKey(const Key('phone-book-stopFile')));
+      await t.pumpAndSettle();
+      await t.runAsync(() async {
+        await t.tap(find.byKey(const Key('stop-export')));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await t.pump();
+      expect(r.api.cancelled, ['j1']);
+      expect(find.textContaining('Making a file'), findsNothing);
+
+      r.add('j2');
+      r.tracker.exports.first
+        ..status = 'failed'
+        ..message = 'could not reach engine';
+      r.tracker.add(r.tracker.exports.first);
+      await t.pump();
+      expect(find.text("Couldn't make the file"), findsOneWidget);
+      await menu();
+      expect(find.byKey(const Key('phone-book-retryFile')), findsOneWidget);
+      await t.tap(find.byKey(const Key('phone-book-dismissFile')));
+      await t.pumpAndSettle();
+      expect(find.text("Couldn't make the file"), findsNothing);
+      r.tracker.dispose();
+    });
+
     testWidgets(
       'Downloads shows Preparing / Downloading / files sections, hides empty ones',
       (t) async {

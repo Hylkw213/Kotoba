@@ -103,10 +103,9 @@ List<DocSummary> filterShelf(
 /// Books whose title, file name, author or series contains every word of
 /// [query], ignoring case and accents: "cafe" finds "Café" (#276).
 List<DocSummary> filterDocs(List<DocSummary> docs, String query) {
-  final words = foldForSearch(query)
-      .split(RegExp(r'\s+'))
-      .where((w) => w.isNotEmpty)
-      .toList();
+  final words = foldForSearch(
+    query,
+  ).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
   if (words.isEmpty) return docs;
   return [
     for (final d in docs)
@@ -267,4 +266,25 @@ List<DocGroup> groupDocs(List<DocSummary> docs, LibrarySort sort) {
         ),
       ),
   ];
+}
+
+/// The Library's first filter, a drop-down (#344): how much of a book's
+/// audio from the computer is on this phone. Full audio is (nearly, 95%)
+/// all of it, in the computer's voice; Partial audio leaves some or all of
+/// the book to the phone voice. The shelves filter within it.
+enum AudioFilter {
+  full('Full audio', "In your computer's voice"),
+  partial('Partial audio', 'The phone voice reads some or all of it'),
+  all('All books', 'Everything on this phone');
+
+  const AudioFilter(this.label, this.description);
+  final String label;
+  final String description;
+
+  /// Whether a book with ([full]) or without all its audio passes.
+  bool admits({required bool full}) => switch (this) {
+    AudioFilter.full => full,
+    AudioFilter.partial => !full,
+    AudioFilter.all => true,
+  };
 }

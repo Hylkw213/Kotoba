@@ -180,4 +180,75 @@ void main() {
     expect(find.text('Delete'), findsOneWidget);
     expect(find.text('1.0×'), findsOneWidget);
   });
+
+  testWidgets('showTopSheet: slides a page in from the top, back closes it', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        (context) => TextButton(
+          onPressed: () => showTopSheet<void>(
+            context,
+            builder: (_) => const Scaffold(body: Text('From above')),
+          ),
+          child: const Text('open'),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    // On its way down: above where it ends.
+    expect(tester.getTopLeft(find.text('From above')).dy, lessThan(0));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('From above')).dy, 0);
+    final nav = tester.state<NavigatorState>(find.byType(Navigator));
+    nav.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('From above'), findsNothing);
+  });
+
+  testWidgets('DropdownChip: shows the choice, the menu changes it', (
+    tester,
+  ) async {
+    var value = 'a';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => DropdownChip<String>(
+              options: const [
+                DropdownChipOption(
+                  'a',
+                  'Full',
+                  description: 'All of it',
+                  count: 2,
+                ),
+                DropdownChipOption('b', 'Some', count: 3),
+              ],
+              value: value,
+              onChanged: (v) => setState(() => value = v),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Full  2'), findsOneWidget);
+    expect(find.text('Some  3'), findsNothing);
+    await tester.tap(find.text('Full  2'));
+    await tester.pumpAndSettle();
+    expect(find.text('All of it'), findsOneWidget);
+    // Back closes the menu only.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('All of it'), findsNothing);
+    expect(find.text('Full  2'), findsOneWidget);
+    await tester.tap(find.text('Full  2'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('dropdown-chip-b')));
+    await tester.pumpAndSettle();
+    expect(value, 'b');
+    expect(find.text('Some  3'), findsOneWidget);
+    expect(find.text('All of it'), findsNothing);
+  });
 }

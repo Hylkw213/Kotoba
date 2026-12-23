@@ -131,12 +131,14 @@ class _Root extends StatelessWidget {
         deps.uploads,
         downloads.phoneBooks,
         downloads.local,
+        downloads.library,
       ]),
       builder: (context, _) {
         // Without a computer the app is there for what is on the phone.
         final start =
             !app.isPaired &&
             downloads.local.docs.isEmpty &&
+            downloads.library.ids.isEmpty &&
             deps.uploads.waiting.isEmpty &&
             downloads.downloads.isEmpty &&
             downloads.books.isEmpty;

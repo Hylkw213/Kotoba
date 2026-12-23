@@ -22,6 +22,7 @@ import '../theme/kotoba_theme.dart' show inactiveTrack;
 import '../widgets/export_error.dart';
 import '../ui/ui.dart';
 import 'home_shell.dart' show homeTab, kDownloadsTab, kLibraryTab;
+import 'library_screen.dart' show ComputerScope, openComputerBooks;
 
 class DownloadsScreen extends StatefulWidget {
   const DownloadsScreen({super.key});
@@ -124,6 +125,9 @@ class _DownloadsScreenState extends State<DownloadsScreen>
     final deps = Deps.of(context);
     final dm = deps.downloads;
     final tracker = deps.tracker;
+    // The computer's library as the app keeps it, up to date with what is
+    // changed elsewhere (finished on the phone, say); else read here.
+    final computer = ComputerScope.maybeOf(context);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Downloads'),
@@ -132,18 +136,22 @@ class _DownloadsScreenState extends State<DownloadsScreen>
       // The list's shape only; rows with progress listen for themselves
       // (the manager ticks with every saved part).
       body: ListenableBuilder(
-        listenable: Listenable.merge([dm.layout, tracker, deps.app]),
+        listenable: Listenable.merge([dm.layout, tracker, deps.app, computer]),
         builder: (context, _) {
           final connected = deps.app.isConnected;
+          final shared = computer?.docs;
+          final docs = shared == null
+              ? _docs
+              : {for (final d in shared) d.id: d};
           if (!connected) {
             _loaded = false;
-          } else if (!_loaded && !_loading) {
+          } else if (computer == null && !_loaded && !_loading) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) _loadDocs();
             });
           }
           final queue = connected ? _queue : null;
-          String? author(String id) => _docs[id]?.author;
+          String? author(String id) => docs[id]?.author;
 
           // Audiobook files the computer is making for this phone. One that
           // is done and being downloaded shows once, under "Downloading".
@@ -161,7 +169,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
           final waiting = <BookDownloader>[];
           final paused = <BookDownloader>[];
           for (final b in dm.books.values) {
-            if (b.isComplete) continue;
+            if (b.isComplete || dm.sentAll(b.docId)) continue;
             if (b.status == BookDownloadStatus.paused) {
               paused.add(b);
             } else if (b.status == BookDownloadStatus.queued) {
@@ -218,10 +226,9 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                     const SizedBox(height: 8),
                     Text(
                       deps.app.isPaired
-                          ? 'To listen without your computer, tap ⋯ under a '
-                                'book in the Library and choose Prepare: it '
-                                'comes to this phone when it is ready. For '
-                                'several, press and hold a book.'
+                          ? "To get books from your computer, tap its name "
+                                'at the top of the Library. What you get '
+                                'shows here until it is on this phone.'
                           : 'This is for audio that Kotoba makes on a paired '
                                 'computer. The books you add on this phone '
                                 'are in the Library.',
@@ -231,11 +238,18 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                       ),
                     ),
                     const SizedBox(height: 24),
-                    FilledButton(
-                      key: const Key('go-to-library'),
-                      onPressed: () => homeTab.value = kLibraryTab,
-                      child: const Text('Go to Library'),
-                    ),
+                    if (deps.app.isConnected)
+                      FilledButton(
+                        key: const Key('get-from-computer'),
+                        onPressed: () => openComputerBooks(context),
+                        child: const Text('Get books from your computer'),
+                      )
+                    else
+                      FilledButton(
+                        key: const Key('go-to-library'),
+                        onPressed: () => homeTab.value = kLibraryTab,
+                        child: const Text('Go to Library'),
+                      ),
                   ],
                 ),
               ),
@@ -328,7 +342,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
               for (final (i, g) in _byBook(entries).indexed)
                 _BookTile(
                   g,
-                  desktopDoc: connected ? _docs[g.docId] : null,
+                  desktopDoc: connected ? docs[g.docId] : null,
                   part: i > 0 && _byBook(entries)[i - 1].docId == g.docId,
                 ),
             ],
@@ -1010,7 +1024,7 @@ List<_Entry> _entries(DownloadManager dm) {
     byDoc.putIfAbsent(d.docId, () => _Entry(d.docId, d.docTitle)).files.add(d);
   }
   for (final b in dm.books.values) {
-    if (!b.isComplete) continue;
+    if (!b.isComplete && !dm.sentAll(b.docId)) continue;
     byDoc.putIfAbsent(b.docId, () => _Entry(b.docId, b.title)).parts = b;
   }
   return byDoc.values.toList();
@@ -1247,6 +1261,10 @@ class _BookTile extends StatelessWidget {
           meta: [
             if (!part) ?entry.chapters,
             ?time,
+            if (entry.parts case final p? when files.isEmpty && !p.isComplete)
+              p.shown.saved == 0
+                  ? 'Text only, for the phone voice'
+                  : 'Audio ${(p.shown.fraction * 100).floor()}%',
             formatBytes(entry.bytes),
           ].join(' · '),
           metaKey: const Key('left-off-subtitle'),

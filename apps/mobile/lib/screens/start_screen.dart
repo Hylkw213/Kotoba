@@ -81,8 +81,8 @@ class StartScreen extends StatelessWidget {
                               ),
                       ),
                       about(
-                        "An EPUB from this phone, read by Android's own "
-                        'voice. Needs no computer, and you can pair later.',
+                        "An EPUB or PDF from this phone, read by Android's "
+                        'own voice. Needs no computer, and you can pair later.',
                       ),
                     ],
                   ),

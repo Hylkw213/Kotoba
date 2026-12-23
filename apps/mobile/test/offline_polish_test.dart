@@ -19,7 +19,7 @@ import 'package:kotoba_companion/storage/download.dart';
 import 'package:kotoba_companion/theme/kotoba_theme.dart';
 
 import 'ui_overhaul_test.dart' show deps, dl;
-import 'widget_test.dart' show makeDeps;
+import 'widget_test.dart' show makeDeps, showComputer;
 
 const _book = DocSummary(
   id: 'a',
@@ -30,16 +30,21 @@ const _book = DocSummary(
   hasCover: true,
 );
 
-Future<void> openLibrary(WidgetTester t, Deps d) async {
+Future<void> openLibrary(
+  WidgetTester t,
+  Deps d, {
+  String tab = 'Library',
+}) async {
   await t.pumpWidget(KotobaApp(deps: d));
   await t.pumpAndSettle();
-  await t.tap(
-    find.descendant(
-      of: find.byType(NavigationBar),
-      matching: find.text('Library'),
-    ),
-  );
-  await t.pumpAndSettle();
+  if (tab == 'Computer') {
+    await showComputer(t);
+  } else {
+    await t.tap(
+      find.descendant(of: find.byType(NavigationBar), matching: find.text(tab)),
+    );
+    await t.pumpAndSettle();
+  }
 }
 
 void main() {
@@ -68,6 +73,7 @@ void main() {
         encodeLibraryCache([_book], const []),
       );
       d.downloads.downloads.add(dl('a', 'm4b'));
+      await t.runAsync(() => d.downloads.library.add(_book));
       await d.player!.store.savePosition('a-m4b', 277000, DateTime.now());
       await openLibrary(t, d);
       expect(find.text('Not started'), findsNothing);
@@ -120,6 +126,7 @@ void main() {
         timelinePath: tl.path,
       ),
     );
+    await t.runAsync(() => d.downloads.library.add(_book));
     await d.player!.store.savePosition('phone-pct-m4b', 25000, DateTime.now());
     await openLibrary(t, d);
     for (var i = 0; i < 250 && find.text('25% read').evaluate().isEmpty; i++) {
@@ -137,7 +144,7 @@ void main() {
   group('offline controls', () {
     testWidgets('no Select offline; it is back online', (t) async {
       final (d, _) = await deps(t, docs: [_book], withPlayer: true);
-      await openLibrary(t, d);
+      await openLibrary(t, d, tab: 'Computer');
       expect(find.byKey(const Key('select-button')), findsOneWidget);
       d.app.status = ConnStatus.searching;
       d.app.notifyListeners();
@@ -152,6 +159,7 @@ void main() {
       t.view.devicePixelRatio = 2.8125;
       addTearDown(t.view.reset);
       d.downloads.downloads.add(dl('a', 'm4b'));
+      await t.runAsync(() => d.downloads.library.add(_book));
       await openLibrary(t, d);
       await t.tap(find.byKey(const Key('search-button')));
       await t.pumpAndSettle();

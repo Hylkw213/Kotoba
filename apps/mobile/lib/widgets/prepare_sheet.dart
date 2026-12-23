@@ -433,7 +433,7 @@ class _PrepareSheetState extends State<PrepareSheet> {
           SwitchListTile(
             key: const Key('prepare-download'),
             contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            title: const Text('Download to this phone'),
+            title: const Text('Send to this phone when it is ready'),
             value: _download,
             onChanged: _busy ? null : (v) => setState(() => _download = v),
           ),

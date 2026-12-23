@@ -9,7 +9,7 @@ screen builds one of these by hand.
 |---|---|---|
 | tokens | `lib/theme/tokens.dart` (generated: `docs/design-system.md`), `kotoba_theme.dart` | colours, text styles, button and sheet themes |
 | atoms | `atoms/` | `PlayButton`, `TouchIconButton`, `OptionButton`, `DangerTextButton`, `IconLabelButton` |
-| molecules | `molecules/` | `NoticeBanner`, `showConfirmDialog`, `showTextInputDialog`, `showSheet`, `showMessage` / `messageSnackBar` |
+| molecules | `molecules/` | `NoticeBanner`, `showConfirmDialog`, `showTextInputDialog`, `showSheet`, `showTopSheet`, `DropdownChip`, `showMessage` / `messageSnackBar` |
 
 - **`PlayButton(playing, onPressed, busy, large)`**: the round filled
   play/pause button (mini player, player, the computer's remote). `busy`
@@ -32,6 +32,12 @@ screen builds one of these by hand.
 - **`showSheet(context, builder, maxHeightFactor, seeThrough, maxWidth)`**:
   every bottom sheet. Keeps clear of the system bars; `maxHeightFactor`
   caps its height; `seeThrough` leaves the page undimmed.
+- **`showTopSheet(context, builder)`**: a page that slides down from the
+  top and back up when closed (the computer's books, opened from its name
+  in the Library).
+- **`DropdownChip(options, value, onChanged)`**: a chip that shows the
+  chosen one of a few options and opens a menu of them, each with a count
+  and a line about it (the Library's audio filter).
 - **`showMessage(context, text, actionLabel, onAction, top)`**: a brief
   message (snackbar) replacing the one before; `top` floats it at the top
   (the player). `messageSnackBar` is the same snackbar for a caller that

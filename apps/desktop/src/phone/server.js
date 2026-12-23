@@ -79,6 +79,9 @@ const ALLOWLIST = [
   ["GET", new RegExp(`^/api/docs/${ID}/synthesis$`)],
   ["GET", new RegExp(`^/api/docs/${ID}/audio/${ID}\\.(?:opus|webm|json)$`)],
   ["POST", new RegExp(`^/api/docs/${ID}/synthesis/priority$`)],
+  // ...and its end: the phone stopped listening, so the computer goes back
+  // to its queue instead of keeping the book first (#346).
+  ["POST", new RegExp(`^/api/docs/${ID}/synthesis/pause$`)],
   // Progressive download: many chunks (audio + word timings) per request.
   ["POST", new RegExp(`^/api/docs/${ID}/audio/bundle$`)],
   // Progressive download: synthesize the whole book in the background

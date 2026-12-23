@@ -180,6 +180,17 @@ class PlayerController extends ChangeNotifier {
   double _volume = 1.0;
   bool _closed = false;
 
+  /// Closed: nothing may listen to it or ask it anything any more.
+  bool get isClosed => _closed;
+
+  final _onClose = <VoidCallback>[];
+
+  /// [f] runs once when this player closes, before it is disposed: a screen
+  /// still showing it must let it go then.
+  void whenClosed(VoidCallback f) {
+    if (!_closed) _onClose.add(f);
+  }
+
   /// True once the user has played or sought. Until then the position is just
   /// where the book opened, and is neither saved locally nor pushed to the
   /// desktop (opening a book must never overwrite the real position).
@@ -950,6 +961,11 @@ class PlayerController extends ChangeNotifier {
     _savePosition();
     _pushPosition();
     _closed = true;
+    final told = [..._onClose];
+    _onClose.clear();
+    for (final f in told) {
+      f();
+    }
     nowPlaying?.clear(this);
     _pushTimer?.cancel();
     _saveTimer?.cancel();

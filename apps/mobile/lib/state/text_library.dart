@@ -77,13 +77,19 @@ class TextLibrary extends ChangeNotifier {
 
   List<DocSummary>? _next;
   Future<void>? _running;
+  bool Function(String docId) _keep = _none;
+  static bool _none(String _) => false;
 
   /// Fetches the text of the books in [docs] that are new here, or whose
   /// text or skipped parts changed, and forgets books that are gone from the
-  /// computer. One at a time; what a lost connection leaves undone comes with
-  /// the next listing.
-  Future<void> sync(List<DocSummary> docs) {
+  /// computer, except those to [keep] (in the phone's Library). One at a
+  /// time; what a lost connection leaves undone comes with the next listing.
+  Future<void> sync(
+    List<DocSummary> docs, {
+    bool Function(String docId) keep = _none,
+  }) {
     _next = docs;
+    _keep = keep;
     return _running ??= () async {
       try {
         for (var now = _next; now != null; now = _next) {
@@ -99,43 +105,64 @@ class TextLibrary extends ChangeNotifier {
   Future<void> _sync(List<DocSummary> docs) async {
     final ids = {for (final d in docs) d.id};
     for (final id in _books.keys.toList()) {
-      if (!ids.contains(id)) await _forget(id);
+      if (!ids.contains(id) && !_keep(id)) await _forget(id);
     }
-    for (final d in docs) {
+    // The phone's Library first: those are the books read here.
+    final order = [
+      for (final d in docs)
+        if (_keep(d.id)) d,
+      for (final d in docs)
+        if (!_keep(d.id)) d,
+    ];
+    for (final d in order) {
       if (_next != null) return; // a newer listing takes over
-      final have = _books[d.id];
-      if (!d.isReady || !_safe.hasMatch(d.id)) continue;
-      if (have != null &&
-          have.textVersion == d.textVersion &&
-          have.skips == d.skips) {
-        if (have.title != d.title || have.language != d.language) {
-          _books[d.id] = d;
-          await _save();
-        }
-        continue;
-      }
-      final a = api();
-      if (a == null) return;
-      try {
-        final chunks = await a.getTextChunks(d.id);
-        final text = await a.getBookText(d.id);
-        if (chunks.isEmpty) continue;
-        await Directory(p.join(_dir.path, d.id)).create(recursive: true);
-        await writeTextSidecar(chunksPath(d.id), chunks);
-        await File(
-          bookTextPath(d.id),
-        ).writeAsString(jsonEncode(text.withVersion(d.textVersion).toJson()));
+      if (!await _fetch(d)) return;
+    }
+  }
+
+  /// The text of [doc] now (a book just sent to the phone), unless it is
+  /// here already.
+  Future<void> fetch(DocSummary doc) async {
+    // After a listing that is running: one book at a time.
+    await _running;
+    await _fetch(doc);
+  }
+
+  /// False when nothing more can be fetched now (offline, the phone full).
+  Future<bool> _fetch(DocSummary d) async {
+    final have = _books[d.id];
+    if (!d.isReady || !_safe.hasMatch(d.id)) return true;
+    if (have != null &&
+        have.textVersion == d.textVersion &&
+        have.skips == d.skips) {
+      if (have.title != d.title || have.language != d.language) {
         _books[d.id] = d;
         await _save();
-        notifyListeners();
-      } on ApiException {
-        continue; // this book's text isn't there (yet)
-      } on FileSystemException {
-        return; // the phone is full
-      } catch (_) {
-        return; // the connection went: the next listing goes on
       }
+      return true;
     }
+    final a = api();
+    if (a == null) return false;
+    try {
+      final chunks = await a.getTextChunks(d.id);
+      final text = await a.getBookText(d.id);
+      if (chunks.isEmpty) return true;
+      await Directory(p.join(_dir.path, d.id)).create(recursive: true);
+      await writeTextSidecar(chunksPath(d.id), chunks);
+      await File(
+        bookTextPath(d.id),
+      ).writeAsString(jsonEncode(text.withVersion(d.textVersion).toJson()));
+      _books[d.id] = d;
+      await _save();
+      notifyListeners();
+    } on ApiException {
+      return true; // this book's text isn't there (yet)
+    } on FileSystemException {
+      return false; // the phone is full
+    } catch (_) {
+      return false; // the connection went: the next listing goes on
+    }
+    return true;
   }
 
   Future<void> _forget(String docId) async {

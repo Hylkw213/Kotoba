@@ -794,6 +794,17 @@ class KotobaApi {
     );
   }
 
+  /// The phone stopped listening to [docId]: the desktop no longer puts it
+  /// before its queue (it would for 15 minutes after the last [prioritizeChunks]).
+  Future<void> pauseSynthesis(String docId) async {
+    await _json(
+      'POST',
+      '/api/docs/$docId/synthesis/pause',
+      timeout: const Duration(seconds: 5),
+      retry: false,
+    );
+  }
+
   Future<void> putPosition(
     String docId,
     String sentenceId,

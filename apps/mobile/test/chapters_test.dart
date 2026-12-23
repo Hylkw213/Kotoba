@@ -320,18 +320,19 @@ void main() {
       t.view.devicePixelRatio = 2.8125;
       addTearDown(t.view.reset);
       final base = await makeDeps(status);
-      final api = _Api([
-        const DocSummary(
-          id: 'b',
-          title: 'Beta',
-          filename: 'b.epub',
-          format: 'epub',
-          status: 'ready',
-          hasCover: false,
-          engineId: 'kokoro',
-          voiceId: 'af',
-        ),
-      ]);
+      const beta = DocSummary(
+        id: 'b',
+        title: 'Beta',
+        filename: 'b.epub',
+        format: 'epub',
+        status: 'ready',
+        hasCover: false,
+        engineId: 'kokoro',
+        voiceId: 'af',
+      );
+      final api = _Api([beta]);
+      // Its files are on this phone: it is in the Library.
+      if (files.isNotEmpty) await base.downloads.library.add(beta);
       if (status == ConnStatus.connected) base.app.api = api;
       await base.app.desktopStore.saveDesktopVersion(version);
       base.downloads.downloads.addAll(files);
@@ -369,9 +370,9 @@ void main() {
 
     /// Opens the player on the whole-book file, then its menu.
     Future<void> menu(WidgetTester t) async {
-      homeTab.value = kDownloadsTab;
+      homeTab.value = kLibraryTab;
       await settle(t);
-      await t.tap(find.byKey(const Key('book-b')));
+      await t.tap(find.text('Beta').last);
       await settle(t);
       expect(find.byType(PlayerScreen), findsOneWidget);
       await t.tap(find.byKey(const Key('more')));
@@ -471,6 +472,20 @@ void main() {
       expect(api.started, isEmpty);
     });
 
+    testWidgets('out of reach of the computer the Library plays it', (t) async {
+      await open(
+        t,
+        status: ConnStatus.searching,
+        files: [file('p', chapters: 'Chapter 2')],
+      );
+      homeTab.value = kLibraryTab;
+      await settle(t);
+      await t.tap(find.text('Beta').last);
+      await settle(t);
+      expect(find.byType(PlayerScreen), findsOneWidget);
+      expect(find.text('Only chapter 2'), findsOneWidget);
+    });
+
     testWidgets('Downloads: a row of its own that says which chapters, and '
         'the player too', (t) async {
       await open(
@@ -510,20 +525,6 @@ void main() {
       await settle(t);
       expect(find.byKey(const Key('save-saveM4b')), findsOneWidget);
       expect(d.player!.current!.reaches('elsewhere'), isFalse);
-    });
-
-    testWidgets('out of reach of the computer the Library plays it', (t) async {
-      await open(
-        t,
-        status: ConnStatus.searching,
-        files: [file('p', chapters: 'Chapter 2')],
-      );
-      homeTab.value = kLibraryTab;
-      await settle(t);
-      await t.tap(find.text('Beta').last);
-      await settle(t);
-      expect(find.byType(PlayerScreen), findsOneWidget);
-      expect(find.text('Only chapter 2'), findsOneWidget);
     });
   });
 }

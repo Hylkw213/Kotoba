@@ -411,6 +411,8 @@ test("allowlist: streaming playback routes are exact", () => {
   assert.ok(isAllowed("GET", "/api/docs/d1/audio/chunk-00012.webm"));
   assert.ok(isAllowed("GET", "/api/docs/d1/audio/chunk-00012.json"));
   assert.ok(isAllowed("POST", "/api/docs/d1/synthesis/priority"));
+  assert.ok(isAllowed("POST", "/api/docs/d1/synthesis/pause"));
+  assert.ok(!isAllowed("POST", "/api/docs/d1/synthesis/resume"));
   assert.ok(isAllowed("POST", "/api/docs/d1/synthesis/all"));
   assert.ok(!isAllowed("GET", "/api/docs/d1/synthesis/all"));
   assert.ok(isAllowed("DELETE", "/api/docs/d1/synthesis/all"));
@@ -427,8 +429,8 @@ test("allowlist: streaming playback routes are exact", () => {
   assert.ok(!isAllowed("POST", "/api/docs/d1/chunks"));
   assert.ok(!isAllowed("DELETE", "/api/docs/d1/audio/chunk-00012.opus"));
   assert.ok(!isAllowed("GET", "/api/docs/d1/synthesis/priority"));
-  // never the other synthesis controls, events, or deleting audio
-  assert.ok(!isAllowed("POST", "/api/docs/d1/synthesis/pause"));
+  // never the other synthesis controls (pause only drops the phone's own
+  // "listening now" mark, #346), events, or deleting audio
   assert.ok(!isAllowed("POST", "/api/docs/d1/synthesis/resume"));
   assert.ok(!isAllowed("DELETE", "/api/docs/d1/audio"));
   assert.ok(!isAllowed("GET", "/api/docs/d1/events"));

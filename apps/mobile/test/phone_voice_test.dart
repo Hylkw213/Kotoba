@@ -104,6 +104,10 @@ class Prepared implements ChunkSource, SavedChunks {
     return null;
   }
 
+  int released = 0;
+  @override
+  Future<void> release() async => released++;
+
   @override
   Future<void> prioritize(List<String> ids) async => prioritized.addAll(ids);
 }
@@ -373,6 +377,28 @@ void main() {
     await until(() => r.c.streamStatus == StreamStatus.waiting);
     expect(speaker.said, isEmpty);
     expect(inner.prioritized, isNotEmpty);
+  });
+
+  test('paused, the computer goes back to its queue: no more asking, and '
+      'it is told once (#346)', () async {
+    final inner = Prepared({})..online = true;
+    final r = await Rig.open(inner, FakeSpeaker());
+    await r.c.play();
+    await until(() => inner.prioritized.isNotEmpty);
+    await r.c.pause();
+    await settle();
+    expect(inner.released, 1);
+    inner.prioritized.clear();
+    // The pump keeps looking while paused; it no longer asks.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await settle();
+    expect(inner.prioritized, isEmpty);
+    // Played again: asked again; closed: told again.
+    await r.c.play();
+    await until(() => inner.prioritized.isNotEmpty);
+    await r.c.close();
+    await settle();
+    expect(inner.released, 2);
   });
 
   group('the place in the book', () {
@@ -727,6 +753,20 @@ void main() {
       await later.sync([doc('b', skips: 'skip_tables')]);
       expect(later.has('a'), isFalse);
       expect(Directory('${tmp.path}/texts/a').existsSync(), isFalse);
+    });
+
+    test('the Library\'s books come first, and stay when the computer '
+        'drops them (#344)', () async {
+      final d = _Counting([ch(0)]);
+      final lib = TextLibrary(baseDir: tmp, api: () => d);
+      bool kept(String id) => id == 'c';
+      await lib.sync([doc('a'), doc('b'), doc('c')], keep: kept);
+      expect(d.asked, ['c', 'a', 'b']);
+      await lib.sync([doc('a')], keep: kept);
+      expect((lib.has('a'), lib.has('b'), lib.has('c')), (true, false, true));
+      // One book sent: its text at once.
+      await lib.fetch(doc('d'));
+      expect(lib.has('d'), isTrue);
     });
 
     test('what a lost connection leaves comes the next time', () async {

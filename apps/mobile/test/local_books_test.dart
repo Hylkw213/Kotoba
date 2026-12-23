@@ -10,11 +10,14 @@ import 'package:kotoba_companion/app.dart';
 import 'package:kotoba_companion/epub/epub_import.dart';
 import 'package:kotoba_companion/epub/zip_file.dart';
 import 'package:kotoba_companion/player/logic/bookmark_anchor.dart';
+import 'package:kotoba_companion/player/player_controller.dart';
+import 'package:kotoba_companion/player/player_entry.dart';
 import 'package:kotoba_companion/player/player_host.dart';
 import 'package:kotoba_companion/player/player_screen.dart';
 import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/protocol/book_text.dart';
 import 'package:kotoba_companion/protocol/listening_session.dart';
+import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/storage/stores.dart' show UploadStatus;
 import 'package:kotoba_companion/state/add_books.dart';
 import 'package:kotoba_companion/state/app_state.dart';
@@ -28,6 +31,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'bookmarks_test.dart' show DesktopApi;
 import 'library_offline_test.dart' show openLibrary;
+import 'ui_overhaul_test.dart' show dl;
 import 'support/epub_builder.dart';
 import 'support/fake_player.dart';
 import 'support/fake_speaker.dart';
@@ -115,7 +119,7 @@ void main() {
       final later = LocalBooks(baseDir: dir);
       expect(later.docs.single.title, doc.title);
       expect(later.coverFile(doc.id).existsSync(), isTrue);
-      expect(later.epubFile(doc.id).readAsBytesSync(), smallBook());
+      expect(later.bookFile(doc.id).readAsBytesSync(), smallBook());
       expect(later.progressAt(doc.id, 'b0:s0'), 0);
       await later.remove(doc.id);
       expect(left(), isEmpty);
@@ -309,6 +313,30 @@ void main() {
       expect(find.text('Read on this phone'), findsNothing);
     });
 
+    testWidgets('a book added under Full audio shows: the Library goes to '
+        'All books (#344)', (t) async {
+      final (d, _, _) = await _deps(ConnStatus.searching);
+      const heard = DocSummary(
+        id: 'h',
+        title: 'Heard',
+        filename: 'h.epub',
+        format: 'epub',
+        status: 'ready',
+        hasCover: false,
+      );
+      await t.runAsync(() => d.downloads.library.add(heard));
+      d.downloads.downloads.add(dl('h', 'm4b'));
+      await openLibrary(t, d);
+      expect(find.text('Full audio  1'), findsOneWidget);
+      final doc = (await t.runAsync(
+        () =>
+            d.downloads.local.add(_file(d, smallBook()), filename: 'mill.epub'),
+      ))!;
+      await t.pumpAndSettle();
+      expect(find.text('All books  2'), findsOneWidget);
+      expect(find.text(doc.title), findsWidgets);
+    });
+
     testWidgets('its menu sends it to the computer or removes it', (t) async {
       final (d, _, _) = await _deps(ConnStatus.searching);
       final doc = (await t.runAsync(
@@ -343,15 +371,14 @@ void main() {
         () =>
             d.downloads.local.add(_file(d, smallBook()), filename: 'mill.epub'),
       );
-      await openLibrary(t, d);
+      await openLibrary(t, d, tab: 'Computer');
+      // Only the computer's books are there.
+      expect(find.text('The Mill and the River'), findsNothing);
       await t.tap(find.byKey(const Key('select-button')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('select-all')));
       await t.pumpAndSettle();
       expect(find.text('2 selected'), findsOneWidget); // the computer's two
-      await t.tap(find.text('The Mill and the River').last);
-      await t.pump();
-      expect(find.text('2 selected'), findsOneWidget);
     });
   });
 
@@ -406,16 +433,91 @@ void main() {
       await t.runAsync(() => d.player!.close());
     });
 
-    testWidgets('Settings and Downloads make sense', (t) async {
+    testWidgets('another book opened over the player: the screen of the '
+        'closed one goes, and nothing breaks (#344)', (t) async {
+      final (d, _) = await alone();
+      upright(t);
+      final books = await t.runAsync(() async {
+        await addBooks(d.uploads, d.downloads.local, [
+          (path: _file(d, smallBook()), name: 'mill.epub', mime: null),
+          (
+            path: _file(
+              d,
+              epubOf({
+                'a.xhtml': page('<h1>Fog</h1><p>Grey all day.</p>'),
+              }, title: 'The Fog'),
+              'fog.epub',
+            ),
+            name: 'fog.epub',
+            mime: null,
+          ),
+        ]);
+        return d.downloads.local.docs;
+      });
+      final mill = books!.firstWhere((b) => b.title.contains('Mill'));
+      final fog = books.firstWhere((b) => b.title == 'The Fog');
+      await t.pumpWidget(KotobaApp(deps: d));
+      await t.pumpAndSettle();
+      final host = d.player!;
+      final nav = t.state<NavigatorState>(find.byType(Navigator).first);
+
+      Future<PlayerController> playing(DocSummary b) async {
+        final c = (await t.runAsync(() => host.openStream(b)))!;
+        await t.runAsync(c.play);
+        return c;
+      }
+
+      Future<void> settle() async {
+        for (var i = 0; i < 10; i++) {
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await t.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      // Under another screen (a bookmark of another book, two screens).
+      final a = await playing(mill);
+      unawaited(nav.push(playerRoute(a)));
+      await settle();
+      final b = await playing(fog);
+      expect(a.isClosed, isTrue);
+      unawaited(nav.push(playerRoute(b)));
+      await settle();
+      expect(find.byType(PlayerScreen, skipOffstage: false), findsOneWidget);
+      nav.pop();
+      await settle();
+      expect(t.takeException(), isNull);
+      expect(find.byType(PlayerScreen, skipOffstage: false), findsNothing);
+
+      // On top (the computer said to play another book): it shows nothing
+      // of the closed one, and closes.
+      unawaited(nav.push(playerRoute(b)));
+      await settle();
+      final c = await playing(mill);
+      expect(b.isClosed, isTrue);
+      await settle();
+      expect(t.takeException(), isNull);
+      expect(find.byKey(const Key('player-closed')), findsOneWidget);
+      await t.tap(find.byTooltip('Close'));
+      await settle();
+      expect(t.takeException(), isNull);
+      expect(find.byType(PlayerScreen, skipOffstage: false), findsNothing);
+      // A closed one is never shown.
+      await t.runAsync(c.close);
+      unawaited(showPlayer(t.element(find.byType(NavigationBar)), c));
+      await settle();
+      expect(find.byType(PlayerScreen, skipOffstage: false), findsNothing);
+      await t.runAsync(() => host.close());
+    });
+
+    testWidgets('Settings make sense', (t) async {
       final (d, _) = await alone();
       await t.runAsync(
         () =>
             d.downloads.local.add(_file(d, smallBook()), filename: 'mill.epub'),
       );
       await openLibrary(t, d);
-      await t.tap(find.text('Downloads').last);
-      await t.pumpAndSettle();
-      expect(find.text('No downloads'), findsOneWidget);
       await t.tap(find.text('Settings').last);
       await t.pumpAndSettle();
       expect(find.byKey(const Key('pair-computer')), findsOneWidget);
@@ -449,22 +551,47 @@ void main() {
     });
 
     test(
-      'a PDF waits for a computer, an EPUB does not, bad files say why',
+      'a scan waits for a computer, an EPUB does not, bad files say why',
       () async {
         final (d, _) = await alone();
-        final pdf = _file(d, '%PDF-1.4 hi'.codeUnits, 'a.pdf');
+        final scan = _file(
+          d,
+          File('../../samples/scanned.pdf').readAsBytesSync(),
+          'scan.pdf',
+        );
+        final junk = _file(d, '%PDF-1.4 hi'.codeUnits, 'a.pdf');
         final said = await addBooks(d.uploads, d.downloads.local, [
           (path: _file(d, smallBook()), name: 'mill.epub', mime: null),
-          (path: pdf, name: 'a.pdf', mime: null),
-          (path: pdf, name: 'fake.epub', mime: null),
+          (path: scan, name: 'scan.pdf', mime: null),
+          (path: junk, name: 'fake.epub', mime: null),
         ]);
         expect(said, contains('Added “The Mill and the River”.'));
+        expect(said, contains(EpubProblem.scanned.message));
+        expect(said, contains('Your computer can read it.'));
         expect(said, contains('once this phone is paired'));
         expect(said, contains(EpubProblem.notEpub.message));
-        expect([for (final i in d.uploads.items) i.name], ['a.pdf']);
+        expect([for (final i in d.uploads.items) i.name], ['scan.pdf']);
         expect(d.downloads.local.importing.value, isNull);
       },
     );
+
+    test('a PDF with text is read here (#344)', () async {
+      final (d, _) = await alone();
+      final pdf = _file(
+        d,
+        File('../../samples/outline.pdf').readAsBytesSync(),
+        'annex.pdf',
+      );
+      final said = await addBooks(d.uploads, d.downloads.local, [
+        (path: pdf, name: 'annex.pdf', mime: null),
+      ]);
+      expect(said, 'Added “The Annex Diaries (sample outline PDF)”.');
+      expect(d.uploads.items, isEmpty);
+      final doc = d.downloads.local.docs.single;
+      expect(doc.format, 'pdf');
+      expect(d.downloads.local.bookFile(doc.id).existsSync(), isTrue);
+      expect(File(d.downloads.local.chunksPath(doc.id)).existsSync(), isTrue);
+    });
 
     testWidgets('forgetting the computer keeps the books and their place', (
       t,
@@ -481,14 +608,37 @@ void main() {
         DateTime(2026),
         sentenceId: 'b0:s3',
       );
-      await openLibrary(t, d);
+      await openLibrary(t, d, tab: 'Computer');
       expect(find.text('Moby Dick'), findsWidgets);
       await t.runAsync(() => d.app.forget());
       await t.pumpAndSettle();
       // The app goes on with what is on the phone, not the old library.
+      await t.tap(find.byKey(const Key('computer-close')));
+      await t.pumpAndSettle();
       expect(find.text('Moby Dick'), findsNothing);
       expect(find.text(doc.title), findsWidgets);
       expect(d.player!.store.position(id)?.sentenceId, 'b0:s3');
+    });
+
+    testWidgets('Settings and Downloads make sense', (t) async {
+      final (d, _) = await alone();
+      await t.runAsync(
+        () =>
+            d.downloads.local.add(_file(d, smallBook()), filename: 'mill.epub'),
+      );
+      await openLibrary(t, d);
+      await t.tap(find.text('Downloads').last);
+      await t.pumpAndSettle();
+      expect(find.text('No downloads'), findsOneWidget);
+      await t.tap(find.text('Settings').last);
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('pair-computer')), findsOneWidget);
+      expect(find.byKey(const Key('reconnect')), findsNothing);
+      await t.scrollUntilVisible(find.byKey(const Key('storage-used')), 200);
+      expect(find.textContaining('1 book ·'), findsOneWidget);
+      await t.scrollUntilVisible(find.byKey(const Key('app-version')), 200);
+      expect(find.text('Forget this computer'), findsNothing);
+      expect(find.text('Re-pair'), findsNothing);
     });
   });
 }
