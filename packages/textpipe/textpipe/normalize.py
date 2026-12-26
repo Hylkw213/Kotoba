@@ -506,7 +506,13 @@ def _merge_glued(
     return out
 
 
+# Books keep their full-width punctuation (`clean.nfkc`), but Kokoro only
+# pauses at the ASCII marks. One character for one, so offsets stay.
+_WIDE_TO_ASCII = str.maketrans("，？！：；（）", ",?!:;()")
+
+
 def normalize(text: str, language: str | None = None) -> NormalizedText:
+    text = text.translate(_WIDE_TO_ASCII)
     # Same-length rewrite: the regex below runs on the original `text` (so
     # match offsets are untouched) while passthrough gaps are copied from
     # the fixed copy.

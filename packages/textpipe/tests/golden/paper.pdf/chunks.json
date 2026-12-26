@@ -98,16 +98,16 @@
   {
     "chapter_id": "ch-0",
     "block_id": "b6",
-    "text": "Given the widespread prevalence of diabetes and its significant impact on both global healthcare infrastructures and personal health outcomes, the availability and utilization of robust management strategies are essential –.",
-    "normalized_text": "Given the widespread prevalence of diabetes and its significant impact on both global healthcare infrastructures and personal health outcomes, the availability and utilization of robust management strategies are essential , .",
+    "text": "Given the widespread prevalence of diabetes and its significant impact on both global healthcare infrastructures and personal health outcomes, the availability and utilization of robust management strategies are essential.",
+    "normalized_text": "Given the widespread prevalence of diabetes and its significant impact on both global healthcare infrastructures and personal health outcomes, the availability and utilization of robust management strategies are essential.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-0",
     "block_id": "b6",
-    "text": "Such services require holistic approaches integrating a healthy lifestyle, nutritious diet, and physical activity assessment . Particularly, a critical aspect is dietary regulation, which plays a direct role in controlling blood glucose levels and influencing the progression of the disease , .",
-    "normalized_text": "Such services require holistic approaches integrating a healthy lifestyle, nutritious diet, and physical activity assessment . Particularly, a critical aspect is dietary regulation, which plays a direct role in controlling blood glucose levels and influencing the progression of the disease , .",
+    "text": "Such services require holistic approaches integrating a healthy lifestyle, nutritious diet, and physical activity assessment. Particularly, a critical aspect is dietary regulation, which plays a direct role in controlling blood glucose levels and influencing the progression of the disease.",
+    "normalized_text": "Such services require holistic approaches integrating a healthy lifestyle, nutritious diet, and physical activity assessment. Particularly, a critical aspect is dietary regulation, which plays a direct role in controlling blood glucose levels and influencing the progression of the disease.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -122,16 +122,16 @@
   {
     "chapter_id": "ch-0",
     "block_id": "b6",
-    "text": "enabling patients to acquire comprehensive knowledge and bridge the gap in diabetes self-management –.",
-    "normalized_text": "enabling patients to acquire comprehensive knowledge and bridge the gap in diabetes self-management , .",
+    "text": "enabling patients to acquire comprehensive knowledge and bridge the gap in diabetes self-management.",
+    "normalized_text": "enabling patients to acquire comprehensive knowledge and bridge the gap in diabetes self-management.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-0",
     "block_id": "b8",
-    "text": "Recent studies have investigated the implementation of LLMs on diabetes management –. For example, evaluated the use of ChatGPT for Diabetes Self-Management and Education.",
-    "normalized_text": "Recent studies have investigated the implementation of LLMs on diabetes management , . For example, evaluated the use of ChatGPT for Diabetes Self-Management and Education.",
+    "text": "Recent studies have investigated the implementation of LLMs on diabetes management. For example, evaluated the use of ChatGPT for Diabetes Self-Management and Education.",
+    "normalized_text": "Recent studies have investigated the implementation of LLMs on diabetes management. For example, evaluated the use of ChatGPT for Diabetes Self-Management and Education.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -202,8 +202,8 @@
   {
     "chapter_id": "ch-0",
     "block_id": "b10",
-    "text": "Furthermore, due to the model’s inability to validate the reliability of its information, they may cause “hallucination,” generating inaccurate responses presented persuasively and fluently. This problem could easily mislead individuals lacking prior knowledge on the topic .",
-    "normalized_text": "Furthermore, due to the model’s inability to validate the reliability of its information, they may cause “hallucination,” generating inaccurate responses presented persuasively and fluently. This problem could easily mislead individuals lacking prior knowledge on the topic .",
+    "text": "Furthermore, due to the model’s inability to validate the reliability of its information, they may cause “hallucination,” generating inaccurate responses presented persuasively and fluently. This problem could easily mislead individuals lacking prior knowledge on the topic.",
+    "normalized_text": "Furthermore, due to the model’s inability to validate the reliability of its information, they may cause “hallucination,” generating inaccurate responses presented persuasively and fluently. This problem could easily mislead individuals lacking prior knowledge on the topic.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -226,16 +226,16 @@
   {
     "chapter_id": "ch-0",
     "block_id": "b14",
-    "text": "can play an important role . CHAs are conversational systems that provide healthcare services, such as assistance and diagnosis, leveraging agents as the decision-making core.",
-    "normalized_text": "can play an important role . CHAs are conversational systems that provide healthcare services, such as assistance and diagnosis, leveraging agents as the decision-making core.",
+    "text": "can play an important role. CHAs are conversational systems that provide healthcare services, such as assistance and diagnosis, leveraging agents as the decision-making core.",
+    "normalized_text": "can play an important role. CHAs are conversational systems that provide healthcare services, such as assistance and diagnosis, leveraging agents as the decision-making core.",
     "gap_before_ms": 400,
     "is_heading": false
   },
   {
     "chapter_id": "ch-0",
     "block_id": "b14",
-    "text": "openCHA , an open-source CHA framework, provides a flexible framework for implementing LLM-based diabetes management through its adept integration of diverse external sources.",
-    "normalized_text": "openCHA , an open-source CHA framework, provides a flexible framework for implementing LLM-based diabetes management through its adept integration of diverse external sources.",
+    "text": "openCHA, an open-source CHA framework, provides a flexible framework for implementing LLM-based diabetes management through its adept integration of diverse external sources.",
+    "normalized_text": "openCHA, an open-source CHA framework, provides a flexible framework for implementing LLM-based diabetes management through its adept integration of diverse external sources.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -306,8 +306,8 @@
   {
     "chapter_id": "ch-1",
     "block_id": "b17",
-    "text": "We develop an LLM-based CHA, designed to assess the risk associated with daily food intake according to recommended nutritional thresholds. We leverage openCHA , as a foundational framework, for our development.",
-    "normalized_text": "We develop an LLM-based CHA, designed to assess the risk associated with daily food intake according to recommended nutritional thresholds. We leverage openCHA , as a foundational framework, for our development.",
+    "text": "We develop an LLM-based CHA, designed to assess the risk associated with daily food intake according to recommended nutritional thresholds. We leverage openCHA, as a foundational framework, for our development.",
+    "normalized_text": "We develop an LLM-based CHA, designed to assess the risk associated with daily food intake according to recommended nutritional thresholds. We leverage openCHA, as a foundational framework, for our development.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -378,8 +378,8 @@
   {
     "chapter_id": "ch-1",
     "block_id": "b22",
-    "text": "External Sources are crucial for acquiring valuable information from diverse origins. Through the openCHA framework , we integrate two primary external sources to the CHA as: 1) Knowledge Base and 2) AI and Analysis Models (see Figure 2).",
-    "normalized_text": "External Sources are crucial for acquiring valuable information from diverse origins. Through the openCHA framework , we integrate two primary external sources to the CHA as: one) Knowledge Base and two) AI and Analysis Models (see Figure two).",
+    "text": "External Sources are crucial for acquiring valuable information from diverse origins. Through the openCHA framework, we integrate two primary external sources to the CHA as: 1) Knowledge Base and 2) AI and Analysis Models (see Figure 2).",
+    "normalized_text": "External Sources are crucial for acquiring valuable information from diverse origins. Through the openCHA framework, we integrate two primary external sources to the CHA as: one) Knowledge Base and two) AI and Analysis Models (see Figure two).",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -418,8 +418,8 @@
   {
     "chapter_id": "ch-1",
     "block_id": "b24",
-    "text": "We develop a task focused on daily food risk assessment into the openCHA framework . This task follows established guidelines for daily nutrient intake to perform food risk assessments. The task also leverages the knowledge extracted from the NutritioniX using Knowledge Base developed task.",
-    "normalized_text": "We develop a task focused on daily food risk assessment into the openCHA framework . This task follows established guidelines for daily nutrient intake to perform food risk assessments. The task also leverages the knowledge extracted from the NutritioniX using Knowledge Base developed task.",
+    "text": "We develop a task focused on daily food risk assessment into the openCHA framework. This task follows established guidelines for daily nutrient intake to perform food risk assessments. The task also leverages the knowledge extracted from the NutritioniX using Knowledge Base developed task.",
+    "normalized_text": "We develop a task focused on daily food risk assessment into the openCHA framework. This task follows established guidelines for daily nutrient intake to perform food risk assessments. The task also leverages the knowledge extracted from the NutritioniX using Knowledge Base developed task.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -458,8 +458,8 @@
   {
     "chapter_id": "ch-1",
     "block_id": "b29",
-    "text": "to an American Diabetes Association report , individuals suffering from Type 2 Diabetes should eat 20 to 35 grams (g) of fiber from raw vegetables",
-    "normalized_text": "to an American Diabetes Association report , individuals suffering from Type two Diabetes should eat twenty to thirty-five grams (g) of fiber from raw vegetables",
+    "text": "to an American Diabetes Association report, individuals suffering from Type 2 Diabetes should eat 20 to 35 grams (g) of fiber from raw vegetables",
+    "normalized_text": "to an American Diabetes Association report, individuals suffering from Type two Diabetes should eat twenty to thirty-five grams (g) of fiber from raw vegetables",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -474,32 +474,32 @@
   {
     "chapter_id": "ch-1",
     "block_id": "b29",
-    "text": "Although there are no overarching recommended ranges for carbohydrate intake, based on , patients with Type 1 and type 2 diabetes in the US consumed about 45% of their total energy intake through carbohydrates.",
-    "normalized_text": "Although there are no overarching recommended ranges for carbohydrate intake, based on , patients with Type one and type two diabetes in the US consumed about forty-five percent of their total energy intake through carbohydrates.",
+    "text": "Although there are no overarching recommended ranges for carbohydrate intake, based on, patients with Type 1 and type 2 diabetes in the US consumed about 45% of their total energy intake through carbohydrates.",
+    "normalized_text": "Although there are no overarching recommended ranges for carbohydrate intake, based on, patients with Type one and type two diabetes in the US consumed about forty-five percent of their total energy intake through carbohydrates.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-1",
     "block_id": "b29",
-    "text": "While there is no concrete evidence about a certain range of protein intake aiding in glycemic control, we set protein intake to be 15-20% of total calorie intake based on ADA standards of care .",
-    "normalized_text": "While there is no concrete evidence about a certain range of protein intake aiding in glycemic control, we set protein intake to be fifteen-twenty percent of total calorie intake based on ADA standards of care .",
+    "text": "While there is no concrete evidence about a certain range of protein intake aiding in glycemic control, we set protein intake to be 15-20% of total calorie intake based on ADA standards of care.",
+    "normalized_text": "While there is no concrete evidence about a certain range of protein intake aiding in glycemic control, we set protein intake to be fifteen-twenty percent of total calorie intake based on ADA standards of care.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-1",
     "block_id": "b29",
-    "text": "The recommended intake for fat is 20-35% of total calories according to , while saturated fat is best restricted to less than 10% of total calories .",
-    "normalized_text": "The recommended intake for fat is twenty-thirty-five percent of total calories according to , while saturated fat is best restricted to less than ten percent of total calories .",
+    "text": "The recommended intake for fat is 20-35% of total calories according to while saturated fat is best restricted to less than 10% of total calories.",
+    "normalized_text": "The recommended intake for fat is twenty-thirty-five percent of total calories according to while saturated fat is best restricted to less than ten percent of total calories.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-1",
     "block_id": "b29",
-    "text": "Based on the American Heart Association (AHA) guidelines , we set stringent restrictions on sugar intake due to its negative impact on diabetes with a maximum of 6 teaspoons or 25g of sugar.",
-    "normalized_text": "Based on the American Heart Association (AHA) guidelines , we set stringent restrictions on sugar intake due to its negative impact on diabetes with a maximum of six teaspoons or twenty-five g of sugar.",
+    "text": "Based on the American Heart Association (AHA) guidelines, we set stringent restrictions on sugar intake due to its negative impact on diabetes with a maximum of 6 teaspoons or 25g of sugar.",
+    "normalized_text": "Based on the American Heart Association (AHA) guidelines, we set stringent restrictions on sugar intake due to its negative impact on diabetes with a maximum of six teaspoons or twenty-five g of sugar.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -530,8 +530,8 @@
   {
     "chapter_id": "ch-2",
     "block_id": "b32",
-    "text": "comprehensive food knowledge and analytical capabilities, with the OpenAI’s GPT4 model .",
-    "normalized_text": "comprehensive food knowledge and analytical capabilities, with the OpenAI’s GPT four model .",
+    "text": "comprehensive food knowledge and analytical capabilities, with the OpenAI’s GPT4 model.",
+    "normalized_text": "comprehensive food knowledge and analytical capabilities, with the OpenAI’s GPT four model.",
     "gap_before_ms": 400,
     "is_heading": false
   },

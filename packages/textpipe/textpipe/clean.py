@@ -28,11 +28,20 @@ _SOFT_HYPHEN = "­"
 
 _SUPERSCRIPT_RE = re.compile(f"{SUPERSCRIPT_START}.*?{SUPERSCRIPT_END}")
 
+
+def _with_separators(citation: str) -> re.Pattern[str]:
+    """One or more of `citation`, with what stands between them ("[3], [4]",
+    "[1]–[3]", "[5] and [6]") and the space before, which would else be left
+    behind ("the disease , ."). The space stays when a word follows at once."""
+    several = rf"(?>{citation}(?:\s{{0,4}}(?:[-–—,;]|,?\s?(?:and|&)(?=[\s\[(]))?\s{{0,4}}{citation})*)"
+    return re.compile(rf"\s{{0,4}}{several}(?![\w(\[])|{several}")
+
+
 # [12]  [3-5]  [3,5]  [3, 5, 9]  [12]-[14] style bracket citations
-_BRACKET_CITATION_RE = re.compile(r"\[\s*\d+(?:\s*[-–,]\s*\d+)*\s*\]")
+_BRACKET_CITATION_RE = _with_separators(r"\[\s*\d+(?:\s*[-–,]\s*\d+)*\s*\]")
 
 # (Smith et al., 2020) / (Smith & Jones, 2020) / (Smith, 2020) / (Smith and Jones, 2020a)
-_AUTHOR_YEAR_RE = re.compile(
+_AUTHOR_YEAR_RE = _with_separators(
     r"\("
     r"[A-Z][\w'-]*"
     r"(?:\s+et al\.?|\s+(?:and|&)\s+[A-Z][\w'-]*|(?:,\s*[A-Z][\w'-]*)*)?"
@@ -67,7 +76,25 @@ _WRAPPED_END_RE = re.compile(r"(" + _TOKEN + r")-$")
 _MAX_WORD = 100
 
 
-def nfkc(text: str) -> str:
+# Full-width punctuation that NFKC would turn into ASCII.
+_WIDE_RE = re.compile(r"([，？！：；（）]+)")
+# Chinese and Japanese writing, with the punctuation only they have.
+_CJK_RE = re.compile(r"[\u3000-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003ffff]")
+
+
+def keeps_wide(text: str) -> bool:
+    """Whether full-width punctuation belongs in `text`: it is Chinese or
+    Japanese, or has no letters that say otherwise."""
+    return bool(_CJK_RE.search(text)) or not any(c.isalpha() for c in text)
+
+
+def nfkc(text: str, wide: bool | None = None) -> str:
+    """NFKC, but Chinese and Japanese text keeps its `，？！：；（）`. `wide`
+    says so for a piece of a line (`keeps_wide` of the whole line)."""
+    if _WIDE_RE.search(text) and (keeps_wide(text) if wide is None else wide):
+        parts = _WIDE_RE.split(text)
+        parts[::2] = [unicodedata.normalize("NFKC", part) for part in parts[::2]]
+        return "".join(parts)
     return unicodedata.normalize("NFKC", text)
 
 
@@ -176,7 +203,7 @@ def join_lines(lines: list[str], word_counts: Mapping[str, int] | None = None) -
     return result
 
 
-_SENTENCE_END_CHARS = '.?!:"”’\'』」'
+_SENTENCE_END_CHARS = '.?!:"”’\'』」。？！：'
 
 
 def should_stitch(prev_block_text: str, next_block_text: str) -> bool:
@@ -198,8 +225,8 @@ def stitch(prev_block_text: str, next_block_text: str, word_counts: Mapping[str,
     return dehyphenate_join(prev_block_text, next_block_text, word_counts)
 
 
-def clean_line_text(text: str) -> str:
-    text = nfkc(text)
+def clean_line_text(text: str, wide: bool | None = None) -> str:
+    text = nfkc(text, wide)
     text = strip_soft_hyphens(text)
     return text
 
@@ -219,13 +246,14 @@ def _clean_with_origins(line: str) -> tuple[str, list[int]]:
     step to know which character of `line` each resulting one came from."""
     chars: list[str] = []
     origins: list[int] = []
+    wide = keeps_wide(line)
     start = 0
     while start < len(line):
         # A letter and its combining marks are normalized together.
         end = start + 1
         while end < len(line) and unicodedata.combining(line[end]):
             end += 1
-        for c in nfkc(line[start:end]):
+        for c in nfkc(line[start:end], wide):
             chars.append(c)
             origins.append(start)
         start = end

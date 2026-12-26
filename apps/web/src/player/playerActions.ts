@@ -23,6 +23,7 @@ import {
   type PlayerRuntime,
 } from "./playerRuntime";
 import { walkSeekOffset } from "./playbackMath";
+import { wordsInUnits } from "../lib/codePoints";
 import { audioUrl } from "../api/client";
 import type { Chunk, WordTiming } from "../api/types";
 import { matchWordAtOffset } from "./wordMatch";
@@ -56,7 +57,7 @@ function chunkAtOffset(chunks: ReturnType<typeof getChunks>, g: number) {
 /** Word timings for a chunk whose audio isn't decoded yet, straight from the
  * api's `.json` route (same URL the Prefetcher uses). Null on any failure
  * (not ready: 404/409/410, timeout, network). */
-async function fetchChunkWords(chunkId: string): Promise<WordTiming[] | null> {
+async function fetchChunkWords({ id: chunkId, text }: Chunk): Promise<WordTiming[] | null> {
   const d = getDoc();
   const key = useAudioStore.getState().settingsKey;
   if (!d || !key) return null;
@@ -66,7 +67,7 @@ async function fetchChunkWords(chunkId: string): Promise<WordTiming[] | null> {
     const res = await fetch(audioUrl(d.id, chunkId, key, "json"), { signal: ctl.signal });
     if (!res.ok) return null;
     const meta = (await res.json()) as { words?: WordTiming[] };
-    return meta.words ?? null;
+    return meta.words ? wordsInUnits(meta.words, text) : null;
   } catch {
     return null;
   } finally {
@@ -100,7 +101,7 @@ export function seekToSentence(
     performSeek(rt, sentenceId, sentenceChunk, chunk, charOffset, decoded, opts.keepPaused);
     return;
   }
-  void fetchChunkWords(chunk.id).then((words) => {
+  void fetchChunkWords(chunk).then((words) => {
     if (token !== seekToken || !rt.engine) return;
     performSeek(rt, sentenceId, sentenceChunk, chunk, charOffset, words ?? undefined, opts.keepPaused);
   });

@@ -99,7 +99,7 @@
       "kind": "text",
       "page": 0,
       "skippable": false,
-      "text": "Effective diabetes management plays a pivotal role in maintaining optimal health in individuals diagnosed with diabetes. Given the widespread prevalence of diabetes and its significant impact on both global healthcare infrastructures and personal health outcomes, the availability and utilization of robust management strategies are essential –. Such services require holistic approaches integrating a healthy lifestyle, nutritious diet, and physical activity assessment . Particularly, a critical aspect is dietary regulation, which plays a direct role in controlling blood glucose levels and influencing the progression of the disease , . The recent surge in advanced technologies, particularly in Large Language Models (LLMs), has substantially enhanced the accessibility and efficacy of diabetes management as transformative educational and assistive tools, enabling patients to acquire comprehensive knowledge and bridge the gap in diabetes self-management –.",
+      "text": "Effective diabetes management plays a pivotal role in maintaining optimal health in individuals diagnosed with diabetes. Given the widespread prevalence of diabetes and its significant impact on both global healthcare infrastructures and personal health outcomes, the availability and utilization of robust management strategies are essential. Such services require holistic approaches integrating a healthy lifestyle, nutritious diet, and physical activity assessment. Particularly, a critical aspect is dietary regulation, which plays a direct role in controlling blood glucose levels and influencing the progression of the disease. The recent surge in advanced technologies, particularly in Large Language Models (LLMs), has substantially enhanced the accessibility and efficacy of diabetes management as transformative educational and assistive tools, enabling patients to acquire comprehensive knowledge and bridge the gap in diabetes self-management.",
       "n_sentences": 5
     },
     {
@@ -115,7 +115,7 @@
       "kind": "text",
       "page": 0,
       "skippable": false,
-      "text": "Recent studies have investigated the implementation of LLMs on diabetes management –. For example, evaluated the use of ChatGPT for Diabetes Self-Management and Education. They leveraged ChatGPT to answer a range of diabetes self-management questions, covering four areas: diet/exercise, glucose level education, insulin storage, and",
+      "text": "Recent studies have investigated the implementation of LLMs on diabetes management. For example, evaluated the use of ChatGPT for Diabetes Self-Management and Education. They leveraged ChatGPT to answer a range of diabetes self-management questions, covering four areas: diet/exercise, glucose level education, insulin storage, and",
       "n_sentences": 3
     },
     {
@@ -131,7 +131,7 @@
       "kind": "text",
       "page": 0,
       "skippable": false,
-      "text": "The lack of integration with verified domain-specific knowledge underscores a significant gap in existing approaches, compromising the accuracy and reliability of their outputs. Unlike systems anchored in specific knowledge bases, existing LLM-based approaches fall into limitations in their reliance on general information sources rather than specialized for diabetes. For instance, ChatGPT’s foundation on a general database – rather than medically specialized and validated ones – might account for its shortcomings in grasping medical nuances. Furthermore, due to the model’s inability to validate the reliability of its information, they may cause “hallucination,” generating inaccurate responses presented persuasively and fluently. This problem could easily mislead individuals lacking prior knowledge on the topic .",
+      "text": "The lack of integration with verified domain-specific knowledge underscores a significant gap in existing approaches, compromising the accuracy and reliability of their outputs. Unlike systems anchored in specific knowledge bases, existing LLM-based approaches fall into limitations in their reliance on general information sources rather than specialized for diabetes. For instance, ChatGPT’s foundation on a general database – rather than medically specialized and validated ones – might account for its shortcomings in grasping medical nuances. Furthermore, due to the model’s inability to validate the reliability of its information, they may cause “hallucination,” generating inaccurate responses presented persuasively and fluently. This problem could easily mislead individuals lacking prior knowledge on the topic.",
       "n_sentences": 5
     },
     {
@@ -163,7 +163,7 @@
       "kind": "text",
       "page": 1,
       "skippable": false,
-      "text": "can play an important role . CHAs are conversational systems that provide healthcare services, such as assistance and diagnosis, leveraging agents as the decision-making core. openCHA , an open-source CHA framework, provides a flexible framework for implementing LLM-based diabetes management through its adept integration of diverse external sources. openCHA possesses the capability to integrate and infuse knowledge into chatbots, while also integrating external analytical methods for data analysis. Figure 1 shows an overview of this integration process, wherein an orchestrator – powered by an LLM-based planner and an LLM-based response generator – engages with various sources to gather the required information. This collected information is then used to craft a response to the user’s query.",
+      "text": "can play an important role. CHAs are conversational systems that provide healthcare services, such as assistance and diagnosis, leveraging agents as the decision-making core. openCHA, an open-source CHA framework, provides a flexible framework for implementing LLM-based diabetes management through its adept integration of diverse external sources. openCHA possesses the capability to integrate and infuse knowledge into chatbots, while also integrating external analytical methods for data analysis. Figure 1 shows an overview of this integration process, wherein an orchestrator – powered by an LLM-based planner and an LLM-based response generator – engages with various sources to gather the required information. This collected information is then used to craft a response to the user’s query.",
       "n_sentences": 6
     },
     {
@@ -187,7 +187,7 @@
       "kind": "text",
       "page": 1,
       "skippable": false,
-      "text": "We develop an LLM-based CHA, designed to assess the risk associated with daily food intake according to recommended nutritional thresholds. We leverage openCHA , as a foundational framework, for our development. The proposed CHA aims to interact with users with diabetes, get their daily food intake information in the form of a conversation, and use a food knowledge base as well as guidelines to answer users in a more reliable way.",
+      "text": "We develop an LLM-based CHA, designed to assess the risk associated with daily food intake according to recommended nutritional thresholds. We leverage openCHA, as a foundational framework, for our development. The proposed CHA aims to interact with users with diabetes, get their daily food intake information in the form of a conversation, and use a food knowledge base as well as guidelines to answer users in a more reliable way.",
       "n_sentences": 3
     },
     {
@@ -227,7 +227,7 @@
       "kind": "text",
       "page": 1,
       "skippable": false,
-      "text": "External Sources are crucial for acquiring valuable information from diverse origins. Through the openCHA framework , we integrate two primary external sources to the CHA as: 1) Knowledge Base and 2) AI and Analysis Models (see Figure 2).",
+      "text": "External Sources are crucial for acquiring valuable information from diverse origins. Through the openCHA framework, we integrate two primary external sources to the CHA as: 1) Knowledge Base and 2) AI and Analysis Models (see Figure 2).",
       "n_sentences": 2
     },
     {
@@ -243,8 +243,8 @@
       "kind": "text",
       "page": 1,
       "skippable": false,
-      "text": "AI and Analysis Models: provide data analysis, enabling the extraction of insights and associations. This is particularly valuable in intricate healthcare contexts where LLMs may not efficiently handle intensive computations. We develop a task focused on daily food risk assessment into the openCHA framework . This task follows established guidelines for daily nutrient intake to perform food risk assessments. The task also leverages the knowledge extracted from the NutritioniX using Knowledge Base developed task. This algorithm evaluates potential risks associated with food intake by comparing extracted nutritional data to recommended thresholds for diabetics, accounting for factors like carbohydrate content, sugar levels, protein amount, and dietary fiber.",
-      "n_sentences": 7
+      "text": "AI and Analysis Models: provide data analysis, enabling the extraction of insights and associations. This is particularly valuable in intricate healthcare contexts where LLMs may not efficiently handle intensive computations. We develop a task focused on daily food risk assessment into the openCHA framework. This task follows established guidelines for daily nutrient intake to perform food risk assessments. The task also leverages the knowledge extracted from the NutritioniX using Knowledge Base developed task. This algorithm evaluates potential risks associated with food intake by comparing extracted nutritional data to recommended thresholds for diabetics, accounting for factors like carbohydrate content, sugar levels, protein amount, and dietary fiber.",
+      "n_sentences": 6
     },
     {
       "chapter_title": "Method",
@@ -283,7 +283,7 @@
       "kind": "text",
       "page": 2,
       "skippable": false,
-      "text": "to an American Diabetes Association report , individuals suffering from Type 2 Diabetes should eat 20 to 35 grams (g) of fiber from raw vegetables and unprocessed grains per day and limit sodium intake to 2,300 milligrams (mg) per day, both recommendations aligning with those for the general population. Although there are no overarching recommended ranges for carbohydrate intake, based on , patients with Type 1 and type 2 diabetes in the US consumed about 45% of their total energy intake through carbohydrates. While there is no concrete evidence about a certain range of protein intake aiding in glycemic control, we set protein intake to be 15-20% of total calorie intake based on ADA standards of care . The recommended intake for fat is 20-35% of total calories according to , while saturated fat is best restricted to less than 10% of total calories . Based on the American Heart Association (AHA) guidelines , we set stringent restrictions on sugar intake due to its negative impact on diabetes with a maximum of 6 teaspoons or 25g of sugar.",
+      "text": "to an American Diabetes Association report, individuals suffering from Type 2 Diabetes should eat 20 to 35 grams (g) of fiber from raw vegetables and unprocessed grains per day and limit sodium intake to 2,300 milligrams (mg) per day, both recommendations aligning with those for the general population. Although there are no overarching recommended ranges for carbohydrate intake, based on, patients with Type 1 and type 2 diabetes in the US consumed about 45% of their total energy intake through carbohydrates. While there is no concrete evidence about a certain range of protein intake aiding in glycemic control, we set protein intake to be 15-20% of total calorie intake based on ADA standards of care. The recommended intake for fat is 20-35% of total calories according to while saturated fat is best restricted to less than 10% of total calories. Based on the American Heart Association (AHA) guidelines, we set stringent restrictions on sugar intake due to its negative impact on diabetes with a maximum of 6 teaspoons or 25g of sugar.",
       "n_sentences": 5
     },
     {
@@ -307,7 +307,7 @@
       "kind": "text",
       "page": 2,
       "skippable": false,
-      "text": "comprehensive food knowledge and analytical capabilities, with the OpenAI’s GPT4 model .",
+      "text": "comprehensive food knowledge and analytical capabilities, with the OpenAI’s GPT4 model.",
       "n_sentences": 1
     },
     {

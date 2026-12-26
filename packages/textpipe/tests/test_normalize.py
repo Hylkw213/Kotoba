@@ -619,3 +619,11 @@ def test_one_endless_word_of_letters_and_numbers_is_fast():
     nt = normalize("a1" * 20_000)
     assert len(nt.spans) == 1
     assert time.perf_counter() - started < 20  # about 3 s; minutes when it does
+
+
+def test_the_voice_gets_ascii_marks_for_full_width_ones():
+    """The text shown keeps them (#350); Kokoro has no pause for them."""
+    src = "夏天，一只狐狸？（是）！"
+    nt = normalize(src, "zh")
+    assert nt.text == "夏天,一只狐狸?(是)!"
+    assert "".join(src[ss:se] for _, _, ss, se in nt.spans) == src
