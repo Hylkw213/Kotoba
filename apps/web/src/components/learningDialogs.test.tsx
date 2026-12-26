@@ -209,6 +209,17 @@ describe("the popup of a word", () => {
     expect(document.body.textContent).toContain("Getting the Spanish–English dictionary");
   });
 
+  it("says so when a word could not be looked up, and tries again", async () => {
+    api.lookUp.mockRejectedValueOnce(new Error("Internal Server Error")).mockResolvedValue(found({}));
+    await show(<WordPopover open={open} />);
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe("Couldn't look this word up.");
+    // What the sentence says is known all the same.
+    expect(document.body.textContent).toContain("While he spoke.");
+    await click("Try again");
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.querySelector(".word-brief")?.textContent).toContain("to speak");
+  });
+
   it("does not try again by itself when that failed", async () => {
     api.listDictionaries.mockResolvedValueOnce([
       { learning: "es", reading: "en", installed: false, progress: null, error: "The disk is full" },
@@ -220,11 +231,14 @@ describe("the popup of a word", () => {
     expect(api.installDictionary).not.toHaveBeenCalled();
   });
 
-  it("plays on when closed, and from the sentence when asked", async () => {
+  it("plays on when closed, and from the word when asked", async () => {
+    const sentence = { id: "s1", char_start: 100, char_end: 140 };
+    useReaderStore.setState({ text: { chapters: [], blocks: [{ id: "b1", chapter_id: "c1", text: "Mientras hablaba, comía.", char_start: 100, char_end: 140, sentences: [sentence] }] } as never });
     api.lookUp.mockResolvedValue(found({}));
     await show(<WordPopover open={open} />);
     await click("Read from here");
-    expect(player.seekToSentence).toHaveBeenCalledWith("s1");
+    expect(player.seekToSentence).toHaveBeenCalledWith("s1", 109);
+    useReaderStore.setState({ text: null });
     expect(player.play).not.toHaveBeenCalled();
     expect(useLearningStore.getState().openWord).toBeNull();
   });

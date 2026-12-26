@@ -8,8 +8,6 @@ import { createPlayerRuntime, type PlayerRuntime } from "../playerRuntime";
 import { pause, saySlowly, seekToSentence } from "../playerActions";
 import { useLearnerListening } from "./useLearnerListening";
 
-vi.mock("../stopTimes", () => ({ wantStops: vi.fn() }));
-
 /** Plays on with the (fake) clock, and writes down what it is told. */
 class Voice {
   at = 0;
@@ -56,12 +54,12 @@ class Voice {
 
 const text = "Uno grande gato negro duerme.";
 const said = ["Uno", "grande", "gato", "negro", "duerme."];
-const words = said.map((w, i) => ({ w, s: i, e: i + 0.9, char_start: text.indexOf(w), char_end: text.indexOf(w) + w.length, stop: i + 0.9 }));
+const words = said.map((w, i) => ({ w, s: i, e: i + 0.9, char_start: text.indexOf(w), char_end: text.indexOf(w) + w.length }));
 let root: ReturnType<typeof createRoot>;
 let rt: PlayerRuntime;
 let voice: Voice;
 const before = useLearningStore.getState();
-const press = (how: "slow" | "words") => {
+const press = (how: "slow" | "slower") => {
   useLearningStore.getState().setTurtle({ sentenceId: "s1", how, pauseAfter: false });
   voice.seekToChunk("k", 0);
 };
@@ -94,39 +92,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("the turtle stops after each word, at its own speed from the first sound", async () => {
-  press("words");
-  expect(voice.log).toEqual(["rate 0.75"]);
-  await pass(1400);
-  expect(voice.log).toEqual(["rate 0.75", "pause 0.9"]);
-  await pass(1200);
-  expect(voice.log.slice(2)).toEqual(["play 0.9"]);
+it("the turtle only slows the voice down, from the first sound: it is never silent", async () => {
+  press("slower");
+  expect(voice.log).toEqual(["rate 0.5"]);
+  await pass(9000);
+  expect(voice.log).toEqual(["rate 0.5"]);
+  // The next sentence as the book is read.
+  await pass(2000);
+  expect([voice.currentPosition().chunkId, voice.log]).toEqual(["k2", ["rate 0.5", "rate 1"]]);
 });
 
-it("a press right before a stop leaves no stop behind", async () => {
-  // Whatever the moment: the stop is planned up to 75 ms ahead.
-  for (let ms = 1150; ms <= 1270; ms += 10) {
-    useLearningStore.getState().setTurtle(null);
-    rt.gap = null;
-    voice.state = "playing";
-    press("words");
-    await pass(ms);
-    voice.log = [];
-    if (voice.state === "paused") break;
-    press("words");
-    await pass(900);
-    expect(voice.log, `pressed after ${ms} ms`).toEqual([]);
-    expect(voice.now()).toBeCloseTo(0.9 * 0.75, 1);
-  }
-});
-
-it("going back by hand right before a stop leaves none behind either", async () => {
-  press("words");
-  await pass(1190);
-  voice.log = [];
-  voice.seekToChunk("k", 0);
-  await pass(900);
-  expect(voice.log).toEqual([]);
+it("a slow pace reads on without a silence", async () => {
+  useLearningStore.setState({ paces: { languages: { es: "slowest" }, books: {}, before: {} } });
+  await pass(5500);
+  expect([voice.currentPosition().chunkId, voice.log]).toEqual(["k2", []]);
 });
 
 it("keeps its speed when the book's is changed meanwhile", async () => {
@@ -191,7 +170,7 @@ it("a pace's speed stays in Learning: elsewhere the book has its own again", asy
   const learning = useLearningStore.getState();
   await act(async () => useLearningStore.setState({ docId: "d", language: "es" }));
   await act(async () => learning.setPace("es", "slow"));
-  expect(speed()).toBe(0.8);
+  expect(speed()).toBe(0.75);
   await act(async () => learning.setPace("es", "relaxed"));
   expect(speed()).toBe(0.9);
   await act(async () => useLearningStore.setState({ language: null }));
@@ -205,7 +184,7 @@ it("a pace's speed stays in Learning: elsewhere the book has its own again", asy
   useReaderStore.setState({ updateSettings: real });
 });
 
-it("pressing the turtle again and again goes between slowly and word by word", async () => {
+it("pressing the turtle again and again goes between slowly and slower still", async () => {
   useAudioStore.setState({ currentSentenceId: "s1" });
   voice.seekToChunk("k", 2);
   const how = [];
@@ -214,7 +193,7 @@ it("pressing the turtle again and again goes between slowly and word by word", a
     how.push(useLearningStore.getState().turtle?.how);
     await pass(400);
   }
-  expect(how).toEqual(["slow", "words", "slow", "words"]);
+  expect(how).toEqual(["slow", "slower", "slow", "slower"]);
 });
 
 const seen = () => voice.log.filter((l) => l.startsWith("play"));
@@ -246,13 +225,6 @@ it("a pause set to 'Until I press Play' while it is quiet stays paused", async (
   act(() => useLearningStore.getState().setPrefs({ pauseAfter: "wait" }));
   await pass(9000);
   expect([voice.state, seen(), rt.gap]).toEqual(["paused", [], null]);
-});
-
-it("the pace's own pause can be turned off", async () => {
-  modes({ pauseAfter: "none" });
-  useLearningStore.setState({ paces: { languages: { es: "relaxed" }, books: {}, before: {} } });
-  await pass(5500);
-  expect([voice.state, voice.currentPosition().chunkId]).toEqual(["playing", "k2"]);
 });
 
 it("a sentence started again by hand is said as often as asked again", async () => {

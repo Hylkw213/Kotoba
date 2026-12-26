@@ -502,12 +502,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Chunk Timings
-         * @description The chunk's word timings. `stops`: with where a player can stop after
-         *     each word (`stop`, see `word_stops`); audio made before word times were
-         *     good enough for that gets them first, which can take a few seconds.
-         */
+        /** Get Chunk Timings */
         get: operations["get_chunk_timings_api_docs__doc_id__audio__chunk_id__json_get"];
         put?: never;
         post?: never;
@@ -8141,7 +8136,6 @@ export interface operations {
         parameters: {
             query: {
                 s: number;
-                stops?: boolean;
                 e: string;
                 v: string;
             };

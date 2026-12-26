@@ -10,6 +10,7 @@ import type { ChunkFailedEvent, ChunkReadyEvent, Document } from "../../api/type
 import { decodedChunks, useAudioStore } from "../../store/audio";
 import { useReaderStore } from "../../store/reader";
 import type { MediaElementEngine } from "../MediaElementEngine";
+import { handOverCachedAfter } from "../needChunk";
 import { Prefetcher } from "../Prefetcher";
 import {
   defaultStartChunk,
@@ -19,6 +20,7 @@ import {
   getSkipPrefs,
   isActivePlaybackState,
   isChunkSkipped,
+  nextPlayableChunkId,
   type PlayerRuntime,
 } from "../playerRuntime";
 import { chunkForSentence, offsetForSentenceInChunk } from "../textIndex";
@@ -136,7 +138,21 @@ export function ensurePrefetcherForSettings(rt: PlayerRuntime, d: Document): voi
       // `appendChunk()` itself drops it if stale and it isn't what's
       // currently wanted (see `MediaElementEngine`'s "Seek generations").
       const chunk = getChunks().find((c) => c.id === chunkId);
-      if (rt.engine) deliverToEngine(rt.engine, chunkId, chunk?.gap_before_ms ?? 0, payload);
+      const engine = rt.engine;
+      if (!engine) return;
+      deliverToEngine(engine, chunkId, chunk?.gap_before_ms ?? 0, payload);
+      if (payload.generation !== engine.getGeneration()) return;
+      const buffered = new Set(engine.getBufferedChunkIds());
+      handOverCachedAfter(chunkId, {
+        getCached: (id) => decodedChunks.get(id),
+        schedule: (id, cached) => {
+          const gap = getChunks().find((c) => c.id === id)?.gap_before_ms ?? 0;
+          deliverToEngine(engine, id, gap, { buffer: cached.buffer, generation: payload.generation });
+        },
+        nextPlayableChunkId,
+        isBuffered: (id) => buffered.has(id),
+        resetDeliveryAnchor: (id) => rt.prefetcher?.resetDeliveryAnchor(id),
+      });
     },
     onFailed: (chunkId, error) => {
       useAudioStore.getState().markChunkStatus(chunkId, "failed", error);

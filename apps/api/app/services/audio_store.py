@@ -488,8 +488,6 @@ async def write(
             "speed": speed,
             "duration_s": synth.duration_s,
             "timing_source": timing_source,
-            # A guess is worth another try when better times are needed.
-            "times": 1 if timing_source == "interpolated" else TIMES_VERSION,
             "words": words,
             "text_hash": text_hash,
             "degraded": degraded,
@@ -792,10 +790,6 @@ async def reset_missing_audio(
 # -- sidecar format ---------------------------------------------------------
 
 SIDECAR_VERSION = 2
-# How good the word times are (`times` in a sidecar). 2: every engine's come
-# from the sound itself. Older ones (no `times`) are renewed when they are
-# needed, see `word_stops`.
-TIMES_VERSION = 2
 _WORD_KEYS = frozenset(("char_start", "char_end", "s", "e", "w"))
 
 

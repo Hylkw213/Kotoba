@@ -39,6 +39,7 @@ import {
   SectionTitle,
   SegmentedControl,
   Select,
+  SelectMenu,
   Slider,
   LevelTag,
   StatusDot,
@@ -83,6 +84,20 @@ function MenuDemo() {
         </Menu>
       )}
     </div>
+  );
+}
+
+/** Two groups: a line between them, as in the library's sort. */
+function SelectMenuDemo({ size }: { size?: "sm" }) {
+  const [value, setValue] = useState("recent");
+  return (
+    <SelectMenu
+      size={size}
+      label={size ? "Small sort" : "Sort"}
+      options={[[["recent", "Recently added"]], [["title", "By title"], ["author", "By author"]]]}
+      value={value}
+      onChange={setValue}
+    />
   );
 }
 
@@ -181,6 +196,11 @@ function Parts() {
         <Chip selected={false} count={2}>In progress</Chip>
         <Chip dashed>New collection</Chip>
       </Part>
+      <Part name="SelectMenu">
+        <SelectMenuDemo />
+        <SelectMenuDemo size="sm" />
+      </Part>
+
       <Part name="TextInput, Select, TextArea">
         <TextInput placeholder="md" aria-label="md" />
         <TextInput size="sm" placeholder="sm" aria-label="sm" />

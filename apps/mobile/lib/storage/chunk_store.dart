@@ -491,28 +491,10 @@ class ChunkStore {
               'e': w.endS,
               'char_start': w.charStart,
               'char_end': w.charEnd,
-              'stop': ?w.stop,
-              'quiet': ?w.quiet,
             },
         ],
     }),
   );
-
-  /// Better word timings for a chunk that is saved already: with where to
-  /// stop between the words, for a learner (#325).
-  Future<void> saveWords(
-    String docId,
-    String chunkId,
-    List<ChunkWord> words,
-  ) async {
-    if (!hasOpus(docId, chunkId)) return;
-    final duration = (await readMeta(docId, chunkId))?.durationS;
-    await _atomicWrite(
-      jsonFile(docId, chunkId),
-      _metaJson(duration, words),
-      sync: false,
-    );
-  }
 
   /// Saves one chunk; returns the bytes written.
   Future<int> saveChunk(

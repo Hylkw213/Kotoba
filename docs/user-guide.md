@@ -210,7 +210,7 @@ isn't in a text field):
 | `J` / `L` | Skip back / forward by the skip interval (15 s / 30 s by default) |
 | `Shift+←` / `Shift+→` | Previous / next chapter |
 | `B` | Bookmark the sentence being played (`Shift+B` hides / shows the sidebar) |
-| `S` | Say the sentence again slowly, then word by word (a book in Language learning) |
+| `S` | Say the sentence again slowly, then slower still (a book in Language learning) |
 | `↑` / `↓` | Speed up / down (0.1 per press, `Shift` for 0.05) |
 | `?` | Toggle this shortcut list |
 
@@ -318,7 +318,7 @@ Read and listen to a book in the language you are learning, with a language
 you already read next to it. Each book is either a normal book or one to learn
 with, and opens that way from everywhere. No other book changes.
 
-Start with **Add book… > A book to learn a language with**, or **Add to Language
+Start with **Add book… > Language learning book**, or **Add to Language
 learning…** in the menu of a book you have. With your
 first such book the **Language learning** collection appears above **All books**, next
 to your own collections. It always has exactly the books you learn with, so you
@@ -390,7 +390,7 @@ opened it, a click in the text starts there; the note above the text says so,
 and **Look up words instead** skips it if you only want to read. From then on
 a click looks the word up. To read on from another place, press ▶, which
 appears in the margin beside the line under your mouse. Double-clicking a
-word, or **Read from here** in its popup or the right-click menu, does it too. With **Click a word to look it up** off, one
+word, or **Read from here** in its popup or the right-click menu, starts at that word. With **Click a word to look it up** off, one
 click does it.
 
 The word under your mouse lights up: that is the one a click looks up. With an
@@ -420,23 +420,21 @@ fast the book is read:
 
 | Pace | What you hear |
 |---|---|
-| Words | A stop after every word, then the whole sentence |
-| Slow | 0.8x, with a short stop after every few words and a pause after the sentence |
-| Relaxed | 0.9x, with a short pause after the sentence |
+| Very slow | 0.6x |
+| Slow | 0.75x |
+| Relaxed | 0.9x |
 | Normal | As the voice reads it |
 | Fast | 1.25x |
 
 It is remembered for each language, and you can still move the speed. The
 turtle button (`S`) says the current sentence again slowly; press it again to
-hear it word by word, and once more for slowly again. Where Kotoba doesn't know exactly when each word is said,
-it reads slower instead of stopping. The phone doesn't have the pace yet.
+hear it slower still, and once more for slowly again.
 
 **Listening.** Under the same button: **Pause after a sentence**, **Say each
 sentence** 2, 3 or 5 times, and **Read the translation out loud too** (needs a
 voice that speaks that language). To repeat a part, select it, right-click
 and choose **Repeat the selection**.
-A change counts at once, also in the middle of a pause. A slow pace has a pause
-of its own; **Off** turns that off too. Going on past the repeated part ends the
+A change counts at once, also in the middle of a pause. Going on past the repeated part ends the
 repeating.
 
 **From the phone** you add a book the same way: **+ > Add a language book**

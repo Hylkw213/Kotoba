@@ -37,13 +37,13 @@ export function AddBooksButton({ onFiles, onLearn, primary = false }: { onFiles:
           </MenuItem>
           <MenuItem
             icon={<IconTranslation />}
-            description="With its translation beside it"
+            description="Read it with its translation beside it"
             onSelect={() => {
               menu.close(true);
               onLearn();
             }}
           >
-            A book to learn a language with
+            Language learning book
           </MenuItem>
         </Menu>
       )}

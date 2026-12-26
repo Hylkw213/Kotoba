@@ -90,7 +90,7 @@ test("testState", () => {
   assert.equal(testState({ updatedAt: 5, feedback: { verdict: "needs-work", at: 6 } }), "needs-work");
 });
 
-import { whoseMove, workState, issuesIn, bareSubject } from "./lib.mjs";
+import { whoseMove, workState, issuesIn, bareSubject, seededBooks, seededText, packageNames } from "./lib.mjs";
 
 test("workState", () => {
   assert.equal(workState({ dirty: 2, ahead: 1, landed: { where: "dev" } }), "uncommitted");
@@ -154,4 +154,17 @@ test("the hub's pages take their parts from hub.css instead of copying them", ()
     const copies = own.filter((x) => /^(button|\.dot|\.tabs|\.switch|dialog|pre)(?![\w-])[^\s>+~]*$/.test(x));
     assert.deepEqual(copies, [], `${page} restyles a part: make it a variant in hub.css`);
   }
+});
+
+test("seeded: the test books a worktree was given", () => {
+  assert.deepEqual(seededBooks(seededText("/x/library", ["a.epub", "b.pdf"])), ["a.epub", "b.pdf"]);
+  assert.equal(seededBooks("library /x/library\n").length, 5); // from before the names were kept
+  assert.equal(seededBooks("already had a library\n"), null);
+  assert.equal(seededBooks("copied (copy-real)\n"), null);
+});
+
+test("packageNames: a new package counts, a new version doesn't", () => {
+  const file = (v) => `# comment\nsimplemma==${v} \\\n    --hash=sha256:ab==\nuvicorn[standard]==1.0 ; python_version > "3"\n`;
+  assert.deepEqual(packageNames(file("1.0")), ["simplemma", "uvicorn"]);
+  assert.deepEqual(packageNames(file("1.0")), packageNames(file("2.0")));
 });

@@ -70,16 +70,10 @@ class ChunkWord {
     this.charEnd, {
     this.sentence = false,
     this.exact = false,
-    this.stop,
-    this.quiet,
   });
 
   /// The times come from the sound itself, not from the length of the text.
   final bool exact;
-
-  /// Where to stop after it without cutting a sound, and how long the voice
-  /// is silent there (seconds; only when asked for, for learners).
-  final double? stop, quiet;
 
   /// Stands for a whole sentence: a phone voice that doesn't say where its
   /// words are.
@@ -98,8 +92,6 @@ class ChunkWord {
           (w['char_start'] as num).toInt(),
           (w['char_end'] as num).toInt(),
           exact: const {'native', 'aligned'}.contains(j['timing_source']),
-          stop: (w['stop'] as num?)?.toDouble(),
-          quiet: (w['quiet'] as num?)?.toDouble(),
         ),
   ];
 }

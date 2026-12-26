@@ -234,3 +234,25 @@ export function wantedModels(bodies) {
   }
   return out;
 }
+
+// The books every worktree got before `seeded` listed them.
+const FIRST_TEST_BOOKS = [
+  "Dr Jekyll and Mr Hyde.pdf",
+  "Conversational Health Agent (two-column paper).pdf",
+  "Scanned page (OCR).pdf",
+  "The Annex Diaries (with pictures).epub",
+  "The Annex Diaries (plain front matter).epub",
+];
+
+/** What `seeded` says: the test books a worktree was given, or null when
+ * it has a library of its own (copied, or there before). */
+export function seededBooks(text) {
+  const [first, ...books] = text.split("\n").filter(Boolean);
+  if (!first?.startsWith("library ")) return null;
+  return books.length ? books : FIRST_TEST_BOOKS;
+}
+
+export const seededText = (lib, books) => [`library ${lib}`, ...books, ""].join("\n");
+
+/** The packages a pip requirements file names, without their versions. */
+export const packageNames = (text) => [...text.matchAll(/^([\w.-]+)(?:\[[^\]]*\])?==/gm)].map((m) => m[1].toLowerCase()).sort();

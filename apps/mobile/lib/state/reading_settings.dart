@@ -22,8 +22,7 @@ enum LineSpacing {
 }
 
 /// Language learning (#325): silence after each sentence, to say it yourself.
-/// [off]: only the breath that belongs to the pace; [none]: not that either.
-enum PauseAfter { off, none, short, length, untilPlay }
+enum PauseAfter { off, short, length, untilPlay }
 
 enum HighlightStrength { subtle, normal, strong }
 

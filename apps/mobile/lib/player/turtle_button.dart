@@ -4,7 +4,7 @@ import '../ui/ui.dart';
 import 'learner_listening.dart';
 import 'logic/pacing.dart';
 
-/// Says the sentence again slowly, pressed once more word by word (#325).
+/// Says the sentence again slowly, pressed once more slower still (#325).
 class TurtleButton extends StatelessWidget {
   const TurtleButton({super.key, required this.listening});
   final LearnerListening listening;
@@ -15,7 +15,7 @@ class TurtleButton extends StatelessWidget {
     builder: (context, turtle, _) => TouchIconButton(
       key: const Key('turtle'),
       tooltip: turtle?.how == Turtle.slow
-          ? 'Say it word by word'
+          ? 'Say it slower still'
           : 'Say this sentence again slowly',
       iconSize: 30,
       size: 44,

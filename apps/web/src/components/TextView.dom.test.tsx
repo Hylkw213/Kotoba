@@ -251,6 +251,23 @@ describe("TextView DOM behavior", () => {
       expect(container.querySelector("[data-look-up]")).not.toBeNull();
     });
 
+    it("stays where it is when the words could not be had, and asks for them again", async () => {
+      const retryWords = vi.fn();
+      const chapter = text.blocks[1].chapter_id;
+      useLearningStore.setState({ words: {}, wordsFailed: new Set([chapter]), retryWords });
+      await render();
+      const first = document.createTreeWalker(sentence(), NodeFilter.SHOW_TEXT).nextNode()!;
+      doc.caretPositionFromPoint = () => ({ offsetNode: first, offset: 1 });
+      const press = () => act(async () => void sentence().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      await press();
+      expect(retryWords).toHaveBeenCalledOnce();
+      expect(player.seekToSentence).not.toHaveBeenCalled();
+      // Words that are only on their way: as before.
+      useLearningStore.setState({ wordsFailed: new Set() });
+      await press();
+      expect(player.seekToSentence).toHaveBeenCalled();
+    });
+
     it("reads from the line under the mouse with the button beside it", async () => {
       await render();
       const box = { left: 100, right: 300, top: 10, bottom: 30, width: 200, height: 20 } as DOMRect;

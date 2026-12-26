@@ -122,6 +122,10 @@ void main() {
       expect(p.sentence, 1);
       // Tapping the second sentence seeks to its first word.
       expect(idx.seekMs(map, 0, 1, words: words), 2000);
+      // Reading from a tapped word starts at it, wherever its sentence does.
+      final late = _text.indexOf('Late'), run = _text.indexOf('Run');
+      expect(idx.seekMs(map, 0, 0, words: words, at: late), 0);
+      expect(idx.seekMs(map, 0, 0, words: words, at: run + 1), 2000);
     },
   );
 

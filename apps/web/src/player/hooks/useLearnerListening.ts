@@ -3,16 +3,14 @@
 
 import { useEffect } from "react";
 import { MOST_SAID, sayUrl } from "../../api/learning";
-import type { Chunk } from "../../api/types";
 import { decodedChunks, useAudioStore } from "../../store/audio";
 import { currentPace, useLearningStore } from "../../store/learning";
 import { useReaderStore } from "../../store/reader";
 import { computeHighlight } from "../Highlighter";
 import { LAST_STEP_IN_S, pauseSeconds, sentenceEndS, stepsAfter, STEP_IN_S, type ListeningPrefs } from "../learnerListening";
-import { exactTimes, NO_STOPS_SPEED, PACES, stopsIn, TURTLE, waitAt, type Stop, type Stops } from "../pacing";
+import { PACES, turtleSpeed } from "../pacing";
 import { pause, seekToChunkOffset } from "../playerActions";
 import { getChunks, getSentenceMap, type PlayerRuntime } from "../playerRuntime";
-import { wantStops } from "../stopTimes";
 import { chunkForSentence, offsetForSentenceInChunk, orderedSentenceIds, sentenceRangesForChunk } from "../textIndex";
 
 const TICK_MS = 50;
@@ -21,11 +19,11 @@ const NEAR_S = 0.25;
 const STRAYED_TICKS = 10;
 
 function currentPrefs(): ListeningPrefs {
-  const { prefs, language, paces } = useLearningStore.getState();
+  const { prefs, language } = useLearningStore.getState();
   if (!language) return { pauseAfter: null, repeat: 1, bilingual: false };
   const { pauseAfter, repeat, bilingual } = prefs;
   return {
-    pauseAfter: pauseAfter === "none" ? null : pauseAfter === "off" ? PACES[currentPace({ language, paces })].after : pauseAfter === "wait" || pauseAfter === "length" ? pauseAfter : Number(pauseAfter),
+    pauseAfter: pauseAfter === "off" ? null : pauseAfter === "wait" || pauseAfter === "length" ? pauseAfter : Number(pauseAfter),
     repeat: Number(repeat),
     bilingual,
   };
@@ -46,25 +44,6 @@ function goTo(rt: PlayerRuntime, sentenceId: string): void {
   if (!chunk || !s) return;
   const range = { id: sentenceId, charStart: s.char_start, charEnd: s.char_end };
   seekToChunkOffset(rt, chunk.id, offsetForSentenceInChunk(chunk, range, decodedChunks.get(chunk.id)?.words), sentenceId);
-}
-
-/** Where the reader's words end in a chunk of a text without spaces. */
-function wordEnds(chunk: Chunk): Set<number> | null {
-  const { words, language } = useLearningStore.getState();
-  const found = Object.values(words).find((w) => w && chunk.sentence_ids.some((id) => w.sentences[id]));
-  if (!found || !(language?.startsWith("ja") || language?.startsWith("zh"))) return null;
-  const ends = new Set<number>();
-  for (const id of chunk.sentence_ids) {
-    const s = getSentenceMap().get(id);
-    for (const token of s ? (found.sentences[id] ?? []) : []) ends.add(s!.char_start + token[1] - chunk.char_start);
-  }
-  return ends;
-}
-
-/** What the pace asks inside a sentence; `speed` is what to play at. */
-interface Within {
-  stops: Stops;
-  speed: number;
 }
 
 export function useLearnerListening(rt: PlayerRuntime): void {
@@ -101,8 +80,6 @@ export function useLearnerListening(rt: PlayerRuntime): void {
     let times = 1;
     /** Off after stepping in, on again once the playhead is before the end. */
     let armed = false;
-    /** The words of this sentence were said one by one already; now whole. */
-    let spelled = false;
     let turtle = useLearningStore.getState().turtle;
     /** The turtle's sentence was reached; how often another was read before. */
     let begun = false;
@@ -110,12 +87,8 @@ export function useLearnerListening(rt: PlayerRuntime): void {
     let moves = rt.moves;
     /** Set during a silence or a translation: the settings were changed. */
     let changed: (() => void) | null = null;
-    /** The last stop made, and the one being waited for (chunk seconds). */
-    let lastStop = -1;
-    let nextStop: number | null = null;
     /** The engine whose speed was changed here. */
     let slowed: unknown = null;
-    let known: { words: unknown; read: unknown; key: string; stops: Stop[] } = { words: null, read: null, key: "", stops: [] };
     const clips = new Map<string, Promise<string | null>>();
 
     /** The clip as an object URL; made while the sentence itself is read. */
@@ -169,64 +142,20 @@ export function useLearnerListening(rt: PlayerRuntime): void {
       if (rt.engine?.playbackRate !== rate) rt.engine?.setPlaybackRate(rate);
     };
 
-    function within(exact: boolean): Within {
-      const state = useLearningStore.getState();
-      if (state.turtle) return exact ? TURTLE[state.turtle.how] : { stops: null, speed: NO_STOPS_SPEED };
-      const { stops, rate } = PACES[state.language ? currentPace(state) : "normal"];
-      if (!stops || (stops === "words" && spelled)) return { stops: null, speed: bookSpeed() };
-      if (!exact) return { stops: null, speed: stops === "words" ? bookSpeed() * NO_STOPS_SPEED : bookSpeed() };
-      return { stops, speed: bookSpeed() * rate };
-    }
-
-    /** A stop between two words: quiet from exactly `at` on. */
-    async function breathe(chunkId: string, stop: Stop, waitS: number) {
-      if (!rt.engine) return;
-      const gap = { cancel: () => {}, over: false };
-      rt.gap = gap;
-      rt.engine.pause();
-      rt.engine.seekToChunk(chunkId, stop.at); // the pause can come a bit late
-      await during(gap, (done) => {
-        const t = setTimeout(done, waitS * 1000);
-        return () => clearTimeout(t);
-      });
-      if (gap.over) return;
-      rt.gap = null;
-      rt.engine?.play();
-    }
-
-    /** The end of a sentence that was said in pieces. */
-    function afterPieces(id: string): boolean {
+    /** The end of the turtle's sentence; true: nothing more now. */
+    function afterTurtle(id: string): boolean {
       const { turtle: slow, setTurtle } = useLearningStore.getState();
-      if (slow?.sentenceId === id) {
-        setTurtle(null);
-        turtle = null;
-        // Heard often enough: on with the next one, whatever the modes.
-        spelled = true;
-        times = Math.max(times, currentPrefs().repeat);
-        playAt(bookSpeed());
-        if (slow.pauseAfter) {
-          pause(rt);
-          rt.resume = { kind: "moved" };
-        }
-        return slow.pauseAfter;
-      }
-      if (spelled || PACES[currentPace(useLearningStore.getState())].stops !== "words") return false;
-      spelled = true;
-      lastStop = -1;
+      if (slow?.sentenceId !== id) return false;
+      setTurtle(null);
+      turtle = null;
+      // Heard often enough: on with the next one, whatever the modes.
+      times = Math.max(times, currentPrefs().repeat);
       playAt(bookSpeed());
-      const gap = { cancel: () => {}, over: false };
-      rt.gap = gap;
-      rt.engine?.pause();
-      jump(id); // already: Pause can come in between
-      void during(gap, (done) => {
-        const t = setTimeout(done, 700);
-        return () => clearTimeout(t);
-      }).then(() => {
-        if (gap.over) return;
-        rt.gap = null;
-        rt.engine?.play();
-      });
-      return true;
+      if (slow.pauseAfter) {
+        pause(rt);
+        rt.resume = { kind: "moved" };
+      }
+      return slow.pauseAfter;
     }
 
     async function stepIn(id: string, lengthS: number) {
@@ -236,8 +165,6 @@ export function useLearnerListening(rt: PlayerRuntime): void {
         else {
           // The repeated part from its start, as if for the first time.
           times = 1;
-          spelled = false;
-          lastStop = -1;
         }
         jump(to);
       };
@@ -323,11 +250,7 @@ export function useLearnerListening(rt: PlayerRuntime): void {
       turtle = now;
       begun = armed = false;
       strayed = 0;
-      lastStop = -1;
-      nextStop = null;
-      const chunk = now && chunkForSentence(getChunks(), now.sentenceId);
-      const audio = chunk && decodedChunks.get(chunk.id);
-      if (now) playAt(within(!audio || exactTimes(audio.timingSource)).speed);
+      if (now) playAt(turtleSpeed(now.how, bookSpeed()));
     };
 
     /** Whether the voice got to `at`, as was expected a moment ago. Not when
@@ -348,19 +271,17 @@ export function useLearnerListening(rt: PlayerRuntime): void {
       const state = useLearningStore.getState();
       const { loop } = state;
       turtleChanged(state.turtle);
-      const pieces = turtle !== null || (state.language !== null && PACES[currentPace(state)].stops !== null);
-      if (!pieces && slowed && slowed === rt.engine) {
+      if (!turtle && slowed && slowed === rt.engine) {
         playAt(bookSpeed());
         slowed = null;
       }
-      if (!pieces && prefs.pauseAfter === null && prefs.repeat < 2 && !prefs.bilingual && !loop) return;
+      if (!turtle && prefs.pauseAfter === null && prefs.repeat < 2 && !prefs.bilingual && !loop) return;
       const engine = rt.engine;
       if (!engine || rt.gap || engine.getState() !== "playing") return;
       const pos = engine.currentPosition();
       const chunk = pos && getChunks().find((c) => c.id === pos.chunkId);
       const audio = chunk && decodedChunks.get(chunk.id);
       if (!pos || !chunk || !audio) return;
-      if (pieces) void wantStops(chunk.id);
       const ranges = sentenceRangesForChunk(chunk, getSentenceMap());
       const { sentenceId: here } = computeHighlight({
         chunk: { id: chunk.id, charStart: chunk.char_start },
@@ -384,47 +305,15 @@ export function useLearnerListening(rt: PlayerRuntime): void {
       if (byHand || here !== sentenceId) {
         sentenceId = here;
         times = 1;
-        armed = spelled = false;
-        lastStop = -1;
-        nextStop = null;
+        armed = false;
       }
       if (turtle) {
         if (turtle.sentenceId === here) begun = true;
         else if (begun || ++strayed > STRAYED_TICKS) state.setTurtle(null); // the user went elsewhere
       }
       const range = ranges.find((r) => r.id === here);
-      const exact = exactTimes(audio.timingSource);
-      const how = pieces ? within(exact) : { stops: null, speed: bookSpeed() };
-      if (pieces) playAt(how.speed);
-      const rate = how.speed;
-      if (range && how.stops && audio.words) {
-        const key = `${here} ${how.stops}`;
-        if (known.key !== key || known.words !== audio.words || known.read !== state.words) {
-          const inside = audio.words.filter((w) => {
-            const at = chunk.char_start + w.char_start;
-            return at >= range.charStart && at < range.charEnd;
-          });
-          known = { words: audio.words, read: state.words, key, stops: stopsIn(inside, how.stops, state.language ?? "", chunk.text, wordEnds(chunk)) };
-        }
-        if (pos.offsetS < lastStop - 0.1) lastStop = -1; // back to the start
-        // Better times can come in mid-sentence, with the stop just made a bit further on.
-        const inside = how.stops;
-        const stop = known.stops.find((s) => s.at > pos.offsetS - 0.02 && s.at > lastStop + 0.1 && waitAt(s, inside, rate) > 0);
-        const waitS = stop ? (stop.at - pos.offsetS) / rate : Infinity;
-        if (stop && nextStop !== stop.at && waitS <= (1.5 * TICK_MS) / 1000) {
-          nextStop = stop.at;
-          setTimeout(
-            () => {
-              if (nextStop !== stop.at) return;
-              nextStop = null;
-              if (!reached(engine, chunk.id, stop.at)) return;
-              lastStop = stop.at;
-              void breathe(chunk.id, stop, waitAt(stop, inside, rate));
-            },
-            Math.max(0, waitS * 1000),
-          );
-        }
-      }
+      const rate = turtle ? turtleSpeed(turtle.how, bookSpeed()) : bookSpeed();
+      if (turtle) playAt(rate);
       const end =
         range && sentenceEndS(range, ranges, { charStart: chunk.char_start, charEnd: chunk.char_end }, audio.words, audio.durationS);
       if (!range || end == null) return;
@@ -445,7 +334,7 @@ export function useLearnerListening(rt: PlayerRuntime): void {
       const said = turtle;
       setTimeout(
         () => {
-          if (said === turtle && reached(engine, chunk.id, stepInAt, audio.durationS) && !afterPieces(here)) void stepIn(here, (end - start) / rate);
+          if (said === turtle && reached(engine, chunk.id, stepInAt, audio.durationS) && !afterTurtle(here)) void stepIn(here, (end - start) / rate);
         },
         Math.max(0, leftS * 1000),
       );

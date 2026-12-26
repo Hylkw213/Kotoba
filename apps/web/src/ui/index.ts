@@ -33,4 +33,5 @@ export { PageHeader } from "./molecules/PageHeader";
 export { SearchField } from "./molecules/SearchField";
 export { SectionHeader } from "./molecules/SectionHeader";
 export { SegmentedControl, type SegmentedOption } from "./molecules/SegmentedControl";
+export { SelectMenu } from "./molecules/SelectMenu";
 export { TaskProgress } from "./molecules/TaskProgress";

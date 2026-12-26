@@ -46,7 +46,6 @@ non-overlapping, monotonically increasing, inside the audio.
 from __future__ import annotations
 
 import difflib
-import importlib.util
 import logging
 import os
 import re
@@ -125,15 +124,6 @@ def _load():
             logger.info("loading aligner %s (cpu, int8, %d threads)", MODEL_ID, threads)
             _model = WhisperModel(local, device="cpu", compute_type="int8", cpu_threads=threads)
         return _model
-
-
-def is_here() -> bool:
-    """Whether the recognizer can be used without downloading anything."""
-    if importlib.util.find_spec("faster_whisper") is None:
-        return False
-    from huggingface_hub import try_to_load_from_cache
-
-    return isinstance(try_to_load_from_cache(MODEL_ID, "model.bin", revision=MODEL_REVISION), str)
 
 
 def preload() -> None:

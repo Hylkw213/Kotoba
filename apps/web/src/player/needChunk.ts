@@ -81,3 +81,25 @@ export function walkOnNeedChunk<TPayload>(startChunkId: string, deps: NeedChunkD
   }
   if (cursor) deps.requestChunk(cursor);
 }
+
+/** `chunkId`, asked for by a seek, has just been handed to the engine. The
+ * chunks after it may have been handed over before that seek emptied the
+ * buffer; the Prefetcher counts those as done and never sends them again,
+ * so playback would run dry after `chunkId` until the stall watchdog steps
+ * in. Hands them over from the cache, then lets the Prefetcher go on after
+ * the last one. All appended first, so what it held back comes after them. */
+export function handOverCachedAfter<TPayload>(
+  chunkId: string,
+  deps: Pick<NeedChunkDeps<TPayload>, "getCached" | "schedule" | "nextPlayableChunkId" | "resetDeliveryAnchor"> & {
+    isBuffered: (chunkId: string) => boolean;
+  },
+): void {
+  let last: string | undefined;
+  for (let id = deps.nextPlayableChunkId(chunkId); id && !deps.isBuffered(id); id = deps.nextPlayableChunkId(id)) {
+    const cached = deps.getCached(id);
+    if (!cached) break;
+    deps.schedule(id, cached);
+    last = id;
+  }
+  if (last) deps.resetDeliveryAnchor(last);
+}

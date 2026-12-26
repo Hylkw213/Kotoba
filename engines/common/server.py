@@ -39,8 +39,6 @@ from common.backend import EngineBackend, SynthResult, VoiceManagementError
 from common.guard import SynthAttempt
 from common.security import LocalGuardMiddleware, warn_if_no_token
 from common.schemas import (
-    AlignRequest,
-    AlignResponse,
     CloneVoiceRequest,
     CreateBlendRequest,
     DesignTake,
@@ -488,20 +486,6 @@ def create_app(backend: EngineBackend) -> FastAPI:
     def unload() -> HealthResponse:
         state.unload()
         return state.health()
-
-    @app.post("/align", response_model=AlignResponse)
-    def align_words(req: AlignRequest) -> AlignResponse:
-        """When each word is said in audio made before. Doesn't need the
-        voice model, only the recognizer: 501 for an engine without one."""
-        from common import align
-
-        if info.timing_source != "aligned" and not align.is_here():
-            raise HTTPException(status_code=501, detail="this engine has no recognizer")
-        try:
-            audio, sample_rate = wav_b64_to_pcm16(req.audio_wav_b64)
-        except Exception as exc:  # noqa: BLE001 -- wave and base64 raise all sorts
-            raise HTTPException(status_code=400, detail="audio_wav_b64 is not a mono 16-bit WAV") from exc
-        return AlignResponse(words=align.align(req.text, audio, sample_rate, req.language).words)
 
     @app.post("/synthesize", response_model=SynthesizeResponse)
     async def synthesize(req: SynthesizeRequest, request: Request) -> SynthesizeResponse:

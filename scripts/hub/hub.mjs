@@ -34,7 +34,7 @@ import { fileURLToPath } from "node:url";
 import {
   parseWorktrees, nameFor, uniqueNames, assignSlots, portsFor, routeHost,
   originAllowed, issueFromBranch, sessionInfo, worktreeForPath, normalizeBrief, testState, whoseMove,
-  issuesIn, bareSubject, VOICE_MODELS, modelPorts, wantedModels,
+  issuesIn, bareSubject, seededBooks, seededText, packageNames, VOICE_MODELS, modelPorts, wantedModels,
 } from "./lib.mjs";
 import { createPhone } from "./phone.mjs";
 
@@ -406,13 +406,41 @@ export default {
 `;
 }
 
+/** What a worktree's processes need installed, as one text to compare: the
+ * names of its Python packages (the runtime decides their versions) and its
+ * package-lock.json. */
+function packagesOf(wt) {
+  const read = (file) => { try { return fs.readFileSync(path.join(wt.path, file), "utf8"); } catch { return ""; } };
+  const npm = createHash("sha1").update(read("apps/web/package-lock.json")).digest("hex");
+  return [npm, ...packageNames(read("apps/desktop/runtime/requirements-cpu.txt"))].join(" ");
+}
+
+// Code reloads by itself in a running worktree, packages don't: they are
+// installed at its start. So a commit that changes them (one that lands on
+// dev) starts it again. Only once they were the same twice: git may be busy.
+async function restartForPackages() {
+  for (const [name, r] of [...running]) {
+    const wt = byName(name);
+    if (r.status !== "running" || !wt || wt.path === LATEST) continue;
+    const now = packagesOf(wt);
+    const settled = r.packagesSeen === now;
+    r.packagesSeen = now;
+    if (now === r.packages || !settled) continue;
+    log(`${name}: its packages changed, starting it again`);
+    const hadPhone = phone.statusOf(name) !== "stopped";
+    await stopWorktree(name);
+    await startWorktree(name);
+    if (hadPhone) phone.start(name);
+  }
+}
+
 async function startWorktree(name) {
   const wt = byName(name);
   if (!wt) throw new Error(`no worktree ${name}`);
   const cur = running.get(name);
   if (cur && ["starting", "running"].includes(cur.status)) return;
   if (!PYTHON) throw new Error("no Kotoba Python runtime in ~/.local/share/kotoba/runtime: open the desktop app once first, or set KOTOBA_HUB_PYTHON");
-  const r = { status: "starting", step: "", error: null, procs: {}, startedAt: Date.now() };
+  const r = { status: "starting", step: "", error: null, procs: {}, startedAt: Date.now(), packages: packagesOf(wt) };
   running.set(name, r);
   const dir = path.join(STATE, name);
   fs.mkdirSync(path.join(dir, "data"), { recursive: true });
@@ -587,46 +615,94 @@ async function phoneRequest(req, res, url, wt) {
 // - a two-column academic paper with citations, URLs and figures,
 // - a scanned page with no text layer, read in by OCR,
 // - an EPUB with a table of contents, pictures, a footnote and a table,
-// - an EPUB whose front matter is plain text with no markup.
+// - an EPUB whose front matter is plain text with no markup,
+// - four short EPUBs for Language learning: the first chapters of a Spanish
+//   and of a Japanese novel, and of the English translation of each. They
+//   are paired, so the library has its Language learning collection.
 // The first start makes <state>/<name>/library/ with the books in it, sets
 // it as the library folder through the worktree's own api and has the api
 // read it in. `seeded` (next to the data folder, so a data copy doesn't
-// carry it) says it was done: a book you removed isn't put back, but "Reset
-// to the test books" removes it, so the next start does it again.
+// carry it) lists the books it was given: a book you removed isn't put back,
+// and one added to this list later comes at the next start. "Reset to the
+// test books" removes the file, so the next start gives them all again.
 const TEST_BOOKS = [
   ["samples/book.pdf", "Dr Jekyll and Mr Hyde.pdf"],
   ["samples/paper.pdf", "Conversational Health Agent (two-column paper).pdf"],
   ["samples/scanned.pdf", "Scanned page (OCR).pdf"],
   ["samples/outline-images.epub", "The Annex Diaries (with pictures).epub"],
   ["samples/outline-plain.epub", "The Annex Diaries (plain front matter).epub"],
+  ["samples/quijote-es.epub", "Don Quijote (Spanish).epub"],
+  ["samples/quixote-en.epub", "Don Quixote (English).epub"],
+  ["samples/botchan-ja.epub", "Botchan (Japanese).epub"],
+  ["samples/botchan-en.epub", "Botchan (English).epub"],
+];
+// [the book, its translation], paired once both are read in.
+const TEST_PAIRS = [
+  ["Don Quijote (Spanish).epub", "Don Quixote (English).epub"],
+  ["Botchan (Japanese).epub", "Botchan (English).epub"],
 ];
 const seededFile = (name) => path.join(STATE, name, "seeded");
 
 async function seedTestBook(wt) {
-  if (fs.existsSync(seededFile(wt.name))) return;
+  const file = seededFile(wt.name);
+  const before = fs.existsSync(file) ? seededBooks(fs.readFileSync(file, "utf8")) : [];
+  if (!before) return; // it has a library of its own
+  const books = TEST_BOOKS.filter(([, as]) => !before.includes(as));
+  if (!books.length) return;
   const api = `http://127.0.0.1:${wt.ports.api}/api`;
   const json = async (res) => { if (!res.ok) throw new Error(`${res.url}: ${res.status} ${await res.text()}`); return res.json(); };
   const settings = await json(await fetch(`${api}/settings`));
-  const docs = await json(await fetch(`${api}/docs`));
-  if (settings.library_folder_path || (Array.isArray(docs) && docs.length)) {
-    fs.writeFileSync(seededFile(wt.name), "already had a library\n");
-    return;
-  }
   const lib = path.join(STATE, wt.name, "library");
-  fs.mkdirSync(lib, { recursive: true });
-  let added = 0;
-  for (const [file, as] of TEST_BOOKS) {
-    // An older worktree may not have every sample: main's checkout has them.
-    const src = [wt.path, LATEST].map((p) => path.join(p, file)).find((f) => fs.existsSync(f));
-    if (!src) { log(`${wt.name}: no ${file}`); continue; }
-    fs.copyFileSync(src, path.join(lib, as));
-    added++;
+  if (before.length) {
+    if (settings.library_folder_path !== lib) return; // another folder was chosen since
+  } else {
+    const docs = await json(await fetch(`${api}/docs`));
+    if (settings.library_folder_path || (Array.isArray(docs) && docs.length)) {
+      fs.writeFileSync(file, "already had a library\n");
+      return;
+    }
   }
-  if (!added) throw new Error("none of the samples found");
-  await json(await fetch(`${api}/settings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ library_folder_path: lib }) }));
+  fs.mkdirSync(lib, { recursive: true });
+  const added = [];
+  for (const [sample, as] of books) {
+    // An older worktree may not have every sample: main's checkout has them.
+    const src = [wt.path, LATEST].map((p) => path.join(p, sample)).find((f) => fs.existsSync(f));
+    if (!src) { log(`${wt.name}: no ${sample}`); continue; }
+    if (!fs.existsSync(path.join(lib, as))) fs.copyFileSync(src, path.join(lib, as));
+    added.push(as);
+  }
+  if (!added.length) {
+    if (before.length) return;
+    throw new Error("none of the samples found");
+  }
+  if (!before.length) await json(await fetch(`${api}/settings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ library_folder_path: lib }) }));
   await json(await fetch(`${api}/library/sync`, { method: "POST" }));
-  fs.writeFileSync(seededFile(wt.name), `library ${lib}\n`);
-  log(`${wt.name}: added ${added} test books`);
+  fs.writeFileSync(file, seededText(lib, [...before, ...added]));
+  log(`${wt.name}: added ${added.length} test books`);
+  await pairTestBooks(api, json, added).catch((e) => log(`${wt.name}: test books not paired: ${e.message}`));
+}
+
+/** Makes the new pairs language learning books. A worktree from before
+ * language learning keeps them as ordinary books. */
+async function pairTestBooks(api, json, added) {
+  const pairs = TEST_PAIRS.filter((pair) => pair.every((b) => added.includes(b)));
+  if (!pairs.length) return;
+  const until = Date.now() + 60_000;
+  for (;;) {
+    const docs = await json(await fetch(`${api}/docs`));
+    const find = (book) => docs.find((d) => d.filename === book);
+    const found = pairs.map((pair) => pair.map(find));
+    if (found.flat().every((d) => d?.status === "ready")) {
+      for (const [book, translation] of found) {
+        const send = async (method, url, body) => json(await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+        await send("PUT", `${api}/docs/${book.id}/reference`, { reference_document_id: translation.id });
+        await send("PATCH", `${api}/docs/${book.id}/settings`, { learning: true });
+      }
+      return;
+    }
+    if (Date.now() > until) throw new Error("they weren't read in within a minute");
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
 }
 
 async function stopWorktree(name) {
@@ -1216,6 +1292,12 @@ await refreshWorktrees();
 // Keeps "behind main" counts and the dev -> main strip current.
 fetchOrigin();
 setInterval(fetchOrigin, 120_000);
+let restarting = false;
+setInterval(() => {
+  if (restarting) return;
+  restarting = true;
+  restartForPackages().catch((e) => log(`packages: ${e.message}`)).finally(() => { restarting = false; });
+}, 3000).unref?.();
 setInterval(() => reconcileModels().catch((e) => log(`voice models: ${e.message}`)), 3000).unref?.();
 const servers = [];
 for (const host of ["127.0.0.1", "::1"]) {

@@ -334,38 +334,6 @@ void main() {
     store = ChunkStore(tmp);
   });
 
-  test(
-    'where to stop between the words is kept with a saved part (#325)',
-    () async {
-      const word = ChunkWord(0, 1, 0, 3, exact: true, stop: 1.02, quiet: 0.1);
-      await store.saveChunk(
-        'd',
-        'c0',
-        opus: Uint8List(1),
-        durationS: 2.5,
-        words: const [word],
-      );
-      final w = (await store.readWords('d', 'c0'))!.single;
-      expect((w.stop, w.quiet, w.exact), (1.02, 0.1, true));
-    },
-  );
-
-  test('a saved part gets its stops later, its length stays (#325)', () async {
-    await store.saveChunk(
-      'd',
-      'c0',
-      opus: Uint8List(1),
-      durationS: 2.5,
-      words: const [ChunkWord(0, 1, 0, 3, exact: true)],
-    );
-    const better = [ChunkWord(0, 1, 0, 3, exact: true, stop: 1.02, quiet: 0)];
-    await store.saveWords('d', 'c0', better);
-    expect((await store.readWords('d', 'c0'))!.single.stop, 1.02);
-    expect((await store.readMeta('d', 'c0'))!.durationS, 2.5);
-    // Not a part that isn't here: nothing is left behind.
-    await store.saveWords('d', 'c9', better);
-    expect(await store.readWords('d', 'c9'), isNull);
-  });
   // dispose() stops a downloader without waiting, and stop() starts a last
   // manifest save; a test that ends with dispose() can leave that write
   // landing while the folder is deleted ("Directory not empty" on CI).

@@ -131,9 +131,8 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
       );
     }
     final processing = _processing(c);
-    // Its bar stands still between two sentences; stops between words are too
-    // short to tell the system about.
-    final speed = (c.listening?.betweenSentences ?? false) ? 0.0 : c.heardSpeed;
+    // Its bar stands still in a pause between two sentences.
+    final speed = (c.listening?.inGap ?? false) ? 0.0 : c.heardSpeed;
     // The system extrapolates the position while playing, so only republish on
     // state changes or when the real position strays (seek, chapter jump).
     final expected =

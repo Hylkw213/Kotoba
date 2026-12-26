@@ -856,8 +856,8 @@ export function PlayerBar({
             <IconButton
               variant="quiet"
               className="player-bar-icon player-bar-turtle"
-              label={turtle === "slow" ? "Say it word by word" : "Say this sentence again slowly"}
-              title={turtle === "slow" ? "Say it word by word (S)" : "Say this sentence again slowly (S)"}
+              label={turtle === "slow" ? "Say it slower still" : "Say this sentence again slowly"}
+              title={turtle === "slow" ? "Say it slower still (S)" : "Say this sentence again slowly (S)"}
               aria-pressed={turtle !== null}
               onClick={() => player.saySlowly()}
             >

@@ -131,7 +131,9 @@ out (CLAUDE.md "Getting changes into main"): everything sessions have
 landed with `scripts/dev-land.sh`, not on main yet. It's pinned at the top
 with main, and it's compared with main. A land commits in
 that worktree, so a running dev app picks the change up by itself (Vite
-HMR, `uvicorn --reload`).
+HMR, `uvicorn --reload`). A commit that adds a Python package or changes
+`apps/web/package-lock.json` starts the worktree again by itself, which
+installs them (a few seconds, longer for a big package); that goes for every worktree.
 
 ## What runs
 
@@ -169,13 +171,17 @@ graphics card, so the api lists it as unavailable here, with that reason.
 
 Briefs are in `~/.local/state/kotoba-hub/<name>/brief.json`.
 Each worktree's data (library, settings) is its own, in
-`~/.local/state/kotoba-hub/<name>/data/`. It starts with five test books,
+`~/.local/state/kotoba-hub/<name>/data/`. It starts with nine test books,
 each taking a different path through the app: `samples/book.pdf` (*Dr
 Jekyll and Mr Hyde*, a 50-page novel PDF), `paper.pdf` (a two-column paper),
 `scanned.pdf` (OCR), `outline-images.epub` (TOC, pictures, footnote, table)
-and `outline-plain.epub` (unmarked front matter). The first start puts them
+and `outline-plain.epub` (unmarked front matter), and for Language learning
+`quijote-es.epub` with `quixote-en.epub` and `botchan-ja.epub` with
+`botchan-en.epub` (the same chapters in two languages, paired). The phone app has
+the same books, through its desktop side. The first start puts them
 in `~/.local/state/kotoba-hub/<name>/library/` and makes that the
-worktree's library folder, once. The Data tab's "Reset to the test books"
+worktree's library folder; a test book that is new since then comes at the
+next start, one you removed doesn't. The Data tab's "Reset to the test books"
 empties it and the next start adds them again; it can also copy in your real library (`~/.local/share/kotoba/data`, a cheap
 reflink copy on btrfs) or another worktree's. Logs and the generated Vite
 config live next to it.

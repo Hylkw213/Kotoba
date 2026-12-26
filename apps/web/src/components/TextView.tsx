@@ -610,6 +610,12 @@ export function TextView({
           });
           return;
         }
+        // Meant to look it up, not to go there: <StartHint> says it can't be.
+        if (block && learning.wordsFailed.has(block.chapter_id)) {
+          learning.setOpenWord(null);
+          learning.retryWords();
+          return;
+        }
       }
       learning.setOpenWord(null);
       if (learning.language) learning.begin();

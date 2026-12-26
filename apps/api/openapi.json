@@ -9460,7 +9460,6 @@
     },
     "/api/docs/{doc_id}/audio/{chunk_id}.json": {
       "get": {
-        "description": "The chunk's word timings. `stops`: with where a player can stop after\neach word (`stop`, see `word_stops`); audio made before word times were\ngood enough for that gets them first, which can take a few seconds.",
         "operationId": "get_chunk_timings_api_docs__doc_id__audio__chunk_id__json_get",
         "parameters": [
           {
@@ -9488,16 +9487,6 @@
             "schema": {
               "title": "S",
               "type": "number"
-            }
-          },
-          {
-            "in": "query",
-            "name": "stops",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Stops",
-              "type": "boolean"
             }
           },
           {

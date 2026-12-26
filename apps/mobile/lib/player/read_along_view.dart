@@ -306,8 +306,13 @@ class _ReadAlongViewState extends State<ReadAlongView> {
         await learning!.wordsOf(chapter, id!),
         cp.point(at) - shift,
       );
-    } on ApiException {
-      return false;
+    } on ApiException catch (e) {
+      // An older computer has no words: the tap reads from there.
+      if (e.status < 500) return false;
+      if (mounted && tap == _taps) {
+        showMessage(context, "Words can't be looked up right now");
+      }
+      return true;
     } catch (e) {
       // It took a while: jumping there now would come out of nowhere.
       if (mounted && tap == _taps) showMessage(context, requestErrorText(e));
@@ -355,18 +360,32 @@ class _ReadAlongViewState extends State<ReadAlongView> {
         ].join(between),
         examples: examples.take(2).toList(),
       ),
-      onReadFromHere: () => unawaited(_readFrom(entry, sentence, aloud: true)),
+      onReadFromHere: () => unawaited(
+        _readFrom(
+          entry,
+          sentence,
+          // From the word itself: a sentence can be many lines long.
+          at: math.max(0, cp.unit(token!.start + shift)),
+          aloud: true,
+        ),
+      ),
     );
     if (wasPlaying && !c.playing) await c.play();
     return true;
   }
 
   /// [aloud]: also when it was paused.
-  Future<void> _readFrom(int entry, int sentence, {bool aloud = false}) async {
+  Future<void> _readFrom(
+    int entry,
+    int sentence, {
+    int? at,
+    bool aloud = false,
+  }) async {
     final idx = m.index;
     if (idx == null) return;
     final id = idx.entries[entry].id;
-    final ms = idx.seekMs(c.map, entry, sentence, words: m.wordsFor(id));
+    final words = m.wordsFor(id);
+    final ms = idx.seekMs(c.map, entry, sentence, words: words, at: at);
     if (ms == null) return;
     setState(() => _follow = true);
     // From now on a tap is for a word.

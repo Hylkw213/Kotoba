@@ -220,19 +220,12 @@ class ReadingSheet extends StatelessWidget {
                   _Choice(
                     'Pause after a sentence',
                     {
-                      if (pace.after != null)
-                        PauseAfter.off: 'With “${pace.label}”',
-                      if (pace.after == null)
-                        PauseAfter.off: 'Off'
-                      else
-                        PauseAfter.none: 'Off',
+                      PauseAfter.off: 'Off',
                       PauseAfter.short: 'Short',
                       PauseAfter.length: 'As long as it',
                       PauseAfter.untilPlay: 'Until Play',
                     },
-                    pace.after == null && r.pauseAfter == PauseAfter.none
-                        ? PauseAfter.off
-                        : r.pauseAfter,
+                    r.pauseAfter,
                     (v) => prefs.reading = r.copyWith(pauseAfter: v),
                   ),
                   _Choice(

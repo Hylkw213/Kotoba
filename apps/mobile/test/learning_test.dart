@@ -169,8 +169,12 @@ class _Api extends Fake implements KotobaApi {
   void close({bool force = true}) {}
   @override
   Future<ReferenceText?> getReferenceText(String docId) async => reference;
+
+  /// The status the words are refused with, if they are.
+  int? wordsRefused;
   @override
   Future<Map<String, List<WordToken>>> chapterWords(String d, String c) async {
+    if (wordsRefused case final status?) throw ApiException(status, '');
     await wordsGate?.future;
     return tokens ??
         {
@@ -589,6 +593,20 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const Key('word-sheet')), findsOneWidget);
     expect(api.lookedUp.single.$2, 'grande');
+  });
+
+  testWidgets('says so when words cannot be looked up, and tries again', (
+    t,
+  ) async {
+    await open(t, with_: _Api()..wordsRefused = 500);
+    await tapWord(t, 'casa', settle: false);
+    await t.pump();
+    expect(find.text("Words can't be looked up right now"), findsOneWidget);
+    expect(find.byKey(const Key('word-sheet')), findsNothing);
+    expect(backend.playing, isFalse, reason: 'the book does not jump there');
+    api.wordsRefused = null;
+    await tapWord(t, 'casa');
+    expect(find.byKey(const Key('word-sheet')), findsOneWidget);
   });
 
   testWidgets('the book is quiet while a word is open, then goes on', (
