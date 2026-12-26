@@ -52,7 +52,9 @@ force-push or delete `dev`.
   only if they pass; on a conflict or a failure `dev` stays as it was
   (`git rebase dev` in your worktree, fix, land again). Lands queue on a
   lock, so sessions can land at the same time. A land pushes `dev` to
-  GitHub. Never commit in the `dev` worktree by hand.
+  GitHub, then removes your branch, its worktree and its hub preview with
+  the preview's data (`--keep` leaves them; anything uncommitted or in use
+  stays). Never commit in the `dev` worktree by hand.
 - **Name the issue** as `(#N)` in the message: the issue closes as soon as
   the land reaches GitHub (`.github/workflows/close-on-dev.yml`; GitHub
   itself only closes issues from the default branch).

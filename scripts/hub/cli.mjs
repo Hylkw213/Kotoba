@@ -11,11 +11,12 @@
 //   hub list                 Every worktree, one line each.
 //   hub serve                Runs the hub in the foreground (what `just hub` does).
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseWorktrees } from "./lib.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.KOTOBA_HUB_PORT || 7000);
@@ -68,12 +69,23 @@ async function call(method, p, body) {
 
 const up = async () => { try { await fetch(`${BASE}/api/engine`); return true; } catch { return false; } };
 
+/** The hub outlives the worktree that needed it first, which goes once it has
+ * landed: so it runs from the `dev` worktree, when there is one. */
+function hubFile() {
+  try {
+    const list = parseWorktrees(execFileSync("git", ["-C", HERE, "worktree", "list", "--porcelain"], { encoding: "utf8" }));
+    const file = path.join(list.find((w) => w.branch === "dev").path, "scripts/hub/hub.mjs");
+    if (fs.existsSync(file)) return file;
+  } catch { /* no dev worktree */ }
+  return path.join(HERE, "hub.mjs");
+}
+
 /** Starts the hub in the background (log: <state>/hub.log) unless it runs. */
 async function ensureHub() {
   if (await up()) return;
   fs.mkdirSync(STATE, { recursive: true });
   const out = fs.openSync(path.join(STATE, "hub.log"), "a");
-  const child = spawn(process.execPath, [path.join(HERE, "hub.mjs")], { detached: true, stdio: ["ignore", out, out] });
+  const child = spawn(process.execPath, [hubFile()], { detached: true, stdio: ["ignore", out, out] });
   child.unref();
   process.stderr.write(`hub: started the hub (log: ${path.join(STATE, "hub.log")})\n`);
   for (let i = 0; i < 50; i++) {
