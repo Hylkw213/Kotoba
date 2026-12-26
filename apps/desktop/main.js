@@ -994,6 +994,19 @@ ipcMain.handle("kotoba:open-logs", (event) =>
   }),
 );
 
+// Settings -> "Open folder": the saved library folder (src/openlibrary.js).
+ipcMain.handle("kotoba:open-library", (event) =>
+  require("./src/openlibrary").openLibraryFolder({
+    senderUrl: event.sender.getURL(),
+    appUrl: APP_URL,
+    isAppUrl: securityMod.isAppUrl,
+    getSettings: () => apiGet("/api/settings"),
+    isDirectory: (p) => fs.promises.stat(p).then((s) => s.isDirectory(), () => false),
+    openPath: (p) => shell.openPath(p),
+    homeDir: os.homedir(),
+  }),
+);
+
 // Phone companion (ADR 0032): window.kotobaDesktop.phone in app-preload.js.
 // The service runs for the app's lifetime from the moment the api socket is
 // known (it dials out; no panel needed). Starting it is best-effort: a

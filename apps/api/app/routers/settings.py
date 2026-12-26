@@ -29,7 +29,7 @@ from fastapi import APIRouter, HTTPException, Request
 from app import config
 from app.db import Database
 from app.models import Settings, SettingsUpdate, VoiceRef
-from app.services import audio_store, doc_language, generation, library_io, library_scan
+from app.services import audio_store, doc_language, generation, library_io, library_scan, library_sync
 from app.services.events import GLOBAL_TOPIC
 from app.json_body import StrictJSONRoute
 
@@ -60,6 +60,7 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         preferred_voices=_load_preferred_voices(row["preferred_voices_json"]),
         favourite_voices=_load_favourite_voices(row["favourite_voices_json"]),
         keep_earlier_voices=bool(row["keep_earlier_voices"]),
+        organize_library=bool(row["organize_library"]),
     )
 
 
@@ -194,6 +195,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "downloads_paused",
         "opus_bitrate_kbps",
         "keep_earlier_voices",
+        "organize_library",
     ):
         value = getattr(update, name)
         if value is not None:
@@ -203,6 +205,10 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         # (422 outside it); quantized to 0.05 here -- same rounding
         # `update_document_settings` applies to a document's own speed.
         fields["default_speed"] = round(update.default_speed * 20) / 20
+
+    if update.organize_library is False:
+        # Turned on again later, the user sees the changes first again.
+        fields["tidied_folder"] = None
 
     if update.preferred_voices is not None:
         fields["preferred_voices_json"] = json.dumps(
@@ -281,6 +287,9 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
     # New audio is encoded at the new bitrate from now on.
     if update.opus_bitrate_kbps is not None:
         audio_store.set_opus_bitrate_kbps(update.opus_bitrate_kbps)
+
+    if update.organize_library:
+        library_sync.tidy_soon(request.app)
 
     # Every write is announced, so another window (or tab) shows it without
     # a reload (#205). `start_at_body` also moves every document's start,

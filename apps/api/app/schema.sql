@@ -52,6 +52,10 @@ CREATE TABLE IF NOT EXISTS documents (
     -- sidebar tabs. See app/db.py's SCHEMA_VERSION 7 migration and
     -- app/services/library_sync.py.
     library_book_id TEXT,
+    -- The path Kotoba gave the file when it tidied the library folder
+    -- (services/library_tidy.py). NULL = never. Another file name than in
+    -- `library_book_id`: the user renamed it since; left alone.
+    placed_path TEXT,
     -- 1 = the scheduler may synthesize this whole document in the
     -- background ("Generate" on a library card / "Generate all"). 0 (the
     -- default) = audio is only synthesized while the document is actually
@@ -314,7 +318,23 @@ CREATE TABLE IF NOT EXISTS settings (
     favourite_voices_json TEXT NOT NULL DEFAULT '[]',
     -- GLOBAL: 1 = when a book changes voice, the parts already heard keep
     -- theirs (app/services/mixed_voices.py, ADR 46). SCHEMA_VERSION 44.
-    keep_earlier_voices INTEGER NOT NULL DEFAULT 1
+    keep_earlier_voices INTEGER NOT NULL DEFAULT 1,
+    -- GLOBAL: 1 = books in the library folder are named after their title
+    -- (app/services/library_tidy.py, ADR 50). `tidied_folder` is the folder
+    -- the user agreed to that for: another one is asked about first.
+    -- SCHEMA_VERSION 49.
+    organize_library INTEGER NOT NULL DEFAULT 0,
+    tidied_folder TEXT
+);
+
+-- Every file Kotoba renamed in a library folder (paths relative to `folder`),
+-- so the old names can be put back. SCHEMA_VERSION 49.
+CREATE TABLE IF NOT EXISTS library_moves (
+    id INTEGER PRIMARY KEY,
+    folder TEXT NOT NULL,
+    from_path TEXT NOT NULL,
+    to_path TEXT NOT NULL,
+    moved_at TEXT NOT NULL
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);

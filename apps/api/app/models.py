@@ -287,6 +287,10 @@ class Settings(BaseModel):
     # GLOBAL: when a book changes voice, the parts already heard keep theirs
     # (services/mixed_voices.py). Counts from the next voice change on.
     keep_earlier_voices: bool = True
+    # GLOBAL: books in the library folder are named after their title
+    # (services/library_tidy.py). Off unless the user turns it on; then a folder
+    # with books in it is still only touched after `POST /api/library/tidy`.
+    organize_library: bool = False
 
 
 class SettingsUpdate(BaseModel):
@@ -323,6 +327,7 @@ class SettingsUpdate(BaseModel):
     # routers/settings.py::update_settings).
     parallel_prepare: int | None = Field(default=None, ge=1, le=24)
     keep_earlier_voices: bool | None = None
+    organize_library: bool | None = None
     opus_bitrate_kbps: OpusBitrate | None = None
     # Replaces the whole map (absent/None = unchanged, {} = all automatic).
     preferred_voices: dict[str, dict[str, str]] | None = None

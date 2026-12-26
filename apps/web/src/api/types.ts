@@ -165,7 +165,10 @@ export type ChunkDurationsResponse =
  *   new book in that language gets this voice without asking; unlisted
  *   languages are automatic.
  * - `keep_earlier_voices` (default on): when a book gets another voice, the
- *   parts already heard keep theirs; counts from the next change on. */
+ *   parts already heard keep theirs; counts from the next change on.
+ * - `organize_library` (default off): books in the library folder are named
+ *   after their title, in a folder that had books only after a yes
+ *   (`tidyLibrary`). */
 export type Settings = components["schemas"]["Settings"];
 
 /** `PUT /api/settings` body.
@@ -259,6 +262,8 @@ export type NowPlaying = components["schemas"]["NowPlaying"];
  * button and its post-save sync, both in `SettingsDialog.tsx`). */
 export type LibrarySyncResult = components["schemas"]["LibrarySyncResult"];
 export type LibraryStatus = components["schemas"]["LibraryStatus"];
+export type LibraryTidy = components["schemas"]["LibraryTidy"];
+export type LibraryTidyResult = components["schemas"]["LibraryTidyResult"];
 
 /** A bookmark or note (`apps/api/app/routers/bookmarks.py`).
  * `end_sentence_id` makes it a range; `lost` = a re-extract couldn't find

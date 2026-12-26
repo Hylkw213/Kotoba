@@ -889,6 +889,19 @@ body.is-resizing * {
 
 .library-tab-sync-error { margin-bottom: var(--space-7); }
 
+/* ---- tidying the library folder (TidyLibrary.tsx) ---- */
+
+.tidy-notice { margin-bottom: var(--space-7); }
+.modal.tidy-dialog { width: 42rem; display: flex; flex-direction: column; overflow: hidden; }
+.tidy-body { display: flex; flex-direction: column; gap: var(--space-5); min-height: 0; padding: var(--space-2) var(--space-9) var(--space-4); }
+.tidy-intro { margin: 0; font-size: var(--font-size-md); line-height: var(--leading-normal); text-wrap: pretty; }
+.tidy-list { flex: 0 1 auto; min-height: 8rem; margin: 0; padding: 0; overflow-y: auto; list-style: none; border-block: 1px solid var(--border); }
+.tidy-list li { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-4) 0; overflow-wrap: anywhere; }
+.tidy-list li + li { border-top: 1px solid var(--border); }
+.tidy-to { font-size: var(--font-size-md); }
+.tidy-staying { margin: 0; }
+.tidy-actions { display: flex; justify-content: flex-end; gap: var(--space-4); padding: var(--space-5) var(--space-9) var(--space-8); }
+
 /* ---- upload ---- */
 
 .upload-drop {

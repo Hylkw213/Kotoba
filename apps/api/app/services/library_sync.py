@@ -48,7 +48,7 @@ from pydantic import BaseModel
 from app import config
 from app.config import get_docs_dir
 from app.db import Database, Reads
-from app.services import doc_files, koreader_sidecar, library_io, library_scan
+from app.services import doc_files, koreader_sidecar, library_io, library_scan, library_tidy
 from app.services.documents import create_document_from_source
 from app.services.events import GLOBAL_TOPIC
 from app.services.extraction import delete_doc_dir, sniff_format, source_extension, source_path
@@ -90,13 +90,14 @@ def _sync_lock(app: FastAPI) -> asyncio.Lock:
     overlapping (Settings save + "Rescan now" + the startup sync, say)
     used to each snapshot "already imported" before the others had
     inserted anything, and import the same books two or three times over.
-    Created lazily on `app.state` rather than at module level so it's
-    bound to the app's running loop (tests spin up a loop per test)."""
-    lock = getattr(app.state, "library_sync_lock", None)
-    if lock is None:
-        lock = asyncio.Lock()
-        app.state.library_sync_lock = lock
-    return lock
+    Kept on `app.state` with the loop it is for: tests run the one app in a
+    loop per test, and a lock belongs to the loop it was first waited on."""
+    loop = asyncio.get_running_loop()
+    held: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = getattr(app.state, "library_sync_lock", None)
+    if held is None or held[0] is not loop:
+        held = (loop, asyncio.Lock())
+        app.state.library_sync_lock = held
+    return held[1]
 
 
 async def resolve_configured_library(db: Reads) -> Path:
@@ -423,6 +424,7 @@ def _start_retry(app: FastAPI) -> None:
 
 async def stop_retry(app: FastAPI) -> None:
     """Cancels the retry of a folder that didn't answer (app shutdown)."""
+    app.state.library_tidy_due = False  # its task is about to be cancelled
     task: asyncio.Task[None] | None = getattr(app.state, "library_retry_task", None)
     if task is not None:
         task.cancel()
@@ -496,6 +498,14 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
     # once text.json exists (see services/extraction.py).
     positions_updated = await koreader_sidecar.apply_all_sidecars(db, library_path)
 
+    # Last: everything above goes by the names the files had.
+    try:
+        await _tidy_locked(app, library_path)
+    except library_scan.LibraryUnreachable:
+        raise
+    except Exception:
+        _log.warning("tidying the library folder failed", exc_info=True)
+
     return LibrarySyncResult(
         imported=imported,
         skipped=skipped,
@@ -505,3 +515,114 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
         positions_updated=positions_updated,
         moved=len(moved),
     )
+
+
+# ---- keeping the folder tidy (services/library_tidy.py) ----------------------
+
+# An import ends a book at a time; one look at the folder does for several.
+TIDY_DELAY_S = 1.0
+
+
+async def _tidy_settings(db: Reads, library_path: Path) -> tuple[bool, bool]:
+    """`(on, agreed to for this folder)`."""
+    row = await (await db.execute("SELECT organize_library, tidied_folder FROM settings WHERE id = 1")).one()
+    return bool(row["organize_library"]), row["tidied_folder"] == str(library_path)
+
+
+async def _tidy_locked(app: FastAPI, library_path: Path) -> None:
+    """Tidies the folder if that is on. In a folder the user hasn't agreed to
+    it for, nothing is renamed: the library page shows what would be. One
+    with nothing to rename (a new, empty one) needs no asking."""
+    db: Database = app.state.db
+    on, agreed = await _tidy_settings(db, library_path)
+    if not on:
+        return
+    plan = await library_tidy.plan(db, library_path)
+    if not agreed:
+        if plan.moves or plan.pending:
+            return
+        await _agree(db, library_path)
+    await library_tidy.apply(db, library_path, plan)
+
+
+async def _agree(db: Database, library_path: Path) -> None:
+    async with db.transaction() as tx:
+        await tx.execute(
+            "UPDATE settings SET organize_library = 1, tidied_folder = ? WHERE id = 1", (str(library_path),)
+        )
+
+
+def tidy_soon(app: FastAPI) -> None:
+    """Tidies in the background: a book was read in, its details were edited,
+    or tidying was turned on. Does nothing if one is about to start."""
+    if getattr(app.state, "library_tidy_due", False):
+        return
+    app.state.library_tidy_due = True
+    task = asyncio.create_task(_tidy_later(app))
+    app.state.background_tasks.add(task)
+    task.add_done_callback(app.state.background_tasks.discard)
+
+
+async def _tidy_later(app: FastAPI) -> None:
+    try:
+        await asyncio.sleep(TIDY_DELAY_S)
+    finally:
+        app.state.library_tidy_due = False
+    async with _sync_lock(app):
+        try:
+            await _tidy_locked(app, await resolve_configured_library(app.state.db))
+        except library_scan.LibraryScanError:
+            return  # no folder, or not in reach: the next sync does it
+        except Exception:
+            _log.warning("tidying the library folder failed", exc_info=True)
+    await _announce_tidy(app)
+
+
+async def _announce_tidy(app: FastAPI) -> None:
+    await app.state.bus.publish(GLOBAL_TOPIC, "library.tidy", {})
+
+
+async def tidy_preview(app: FastAPI) -> library_tidy.LibraryTidy:
+    db: Database = app.state.db
+    library_path = await resolve_configured_library(db)
+    on, agreed = await _tidy_settings(db, library_path)
+    plan = await library_tidy.plan(db, library_path)
+    return library_tidy.LibraryTidy(
+        enabled=on,
+        confirmed=agreed,
+        moves=[library_tidy.TidyMove(title=m.title, from_path=m.from_path, to_path=m.to_path) for m in plan.moves],
+        pending=plan.pending,
+        pdf=plan.pdf,
+        calibre=plan.calibre,
+        undoable=await library_tidy.moved_files(db, library_path),
+    )
+
+
+async def tidy_now(app: FastAPI) -> library_tidy.LibraryTidyResult:
+    """The user agreed: tidy this folder now, and by itself from now on."""
+    db: Database = app.state.db
+    async with _sync_lock(app):
+        library_path = await resolve_configured_library(db)
+        plan = await library_tidy.plan(db, library_path)
+        await _agree(db, library_path)
+        moved, failed = await library_tidy.apply(db, library_path, plan)
+    await _after_tidy(app)
+    return library_tidy.LibraryTidyResult(moved=moved, failed=failed)
+
+
+async def undo_tidy(app: FastAPI) -> library_tidy.LibraryTidyResult:
+    """Puts the old names back and turns tidying off, or they would be gone
+    again at the next sync."""
+    db: Database = app.state.db
+    async with _sync_lock(app):
+        library_path = await resolve_configured_library(db)
+        async with db.transaction() as tx:
+            await tx.execute("UPDATE settings SET organize_library = 0, tidied_folder = NULL WHERE id = 1")
+        restored, failed = await library_tidy.undo(db, library_path)
+    await _after_tidy(app)
+    return library_tidy.LibraryTidyResult(moved=restored, failed=failed)
+
+
+async def _after_tidy(app: FastAPI) -> None:
+    await app.state.bus.publish(GLOBAL_TOPIC, "settings.changed", {"reason": "settings"})
+    await _announce_tidy(app)
