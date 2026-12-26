@@ -91,6 +91,7 @@ def test_store_skips_a_damaged_voice(tmp_path):
         ("[He laughed.] Then he left.", "He laughed. Then he left."),
         ("\u201c(He laughed.) Yes.\u201d", "\u201cHe laughed. Yes.\u201d"),
         ("Book(s) she had read (twice)", "Books she had read, twice"),
+        ("他（笑着）说：“好。”", "他，笑着，说：“好。”"),
         ("()", "()"),
     ],
 )

@@ -356,6 +356,9 @@ export interface Sentence {
   block_id: string;
   char_start: number;
   char_end: number;
+  /** The next part of the long sentence before it. Missing in a book read in
+   * before this existed. */
+  continues?: boolean;
 }
 
 /** Italic or bold text; offsets into the block's own `text`. */
@@ -472,6 +475,14 @@ export interface DocRemovedEvent {
   doc_id: string;
 }
 
+export interface DocLearningEvent {
+  doc_id: string;
+  learning: boolean;
+  /** It can have got a voice in its language with it. */
+  engine_id: string | null;
+  voice_id: string | null;
+}
+
 export interface DocPositionEvent {
   doc_id: string;
   position_sentence_id: string | null;
@@ -491,6 +502,11 @@ export interface WordTiming {
   e: number;
   char_start: number;
   char_end: number;
+  /** Where to pause after this word without cutting a sound: only with
+   * `&stops=1`, and when it is known (see `player/stopTimes.ts`). */
+  stop?: number;
+  /** How long the voice itself is silent there, seconds. */
+  quiet?: number;
 }
 
 /** Body of `GET /api/docs/{id}/audio/{chunk_id}.json`. `char_start`/`char_end`

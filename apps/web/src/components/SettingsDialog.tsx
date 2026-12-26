@@ -13,6 +13,7 @@ import {
   IconNavPlayback,
   IconNavSettings,
   IconNavStats,
+  IconNavWords,
   IconTextCleanup,
   IconVoices,
 } from "../ui/icons";
@@ -25,6 +26,7 @@ import { PerformanceSetting } from "./PerformanceSetting";
 import { PlaybackSetting } from "./PlaybackSetting";
 import { StorageSetting } from "./StorageSetting";
 import { TextToSkipSetting } from "./TextToSkipSetting";
+import { LanguagesSetting } from "./LanguagesSetting";
 import { VoicesSetting } from "./VoicesSetting";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import "../settings.css";
@@ -34,6 +36,7 @@ export type CategoryId =
   | "voices"
   | "playback"
   | "skip"
+  | "languages"
   | "library"
   | "storage"
   | "backup"
@@ -55,6 +58,7 @@ const SECTIONS: { title: string; categories: Category[] }[] = [
       { id: "voices", label: "Voices", Icon: IconVoices },
       { id: "playback", label: "Playback", Icon: IconNavPlayback },
       { id: "skip", label: "Text to skip", Icon: IconTextCleanup },
+      { id: "languages", label: "Languages", Icon: IconNavWords },
     ],
   },
   {
@@ -361,6 +365,8 @@ export function SettingsDialog({
         return <PlaybackSetting saver={saver} />;
       case "skip":
         return <TextToSkipSetting saver={saver} />;
+      case "languages":
+        return <LanguagesSetting saver={saver} />;
       case "library":
         return <LibrarySetting saver={saver} />;
       case "storage":

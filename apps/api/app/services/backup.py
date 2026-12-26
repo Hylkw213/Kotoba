@@ -972,6 +972,10 @@ def _fix_database(staging: Path, data_dir: Path, info: BackupInfo, library: Path
                 if not isinstance(v, str) or (v and ("/" in v or not _safe_name(v))):
                     raise BackupError(_DAMAGED)
 
+        for reference, language in db.execute("SELECT reference_document_id, language FROM book_references"):
+            if (reference is not None and reference not in ids) or not re.fullmatch(r"[a-z]{1,3}", str(language)):
+                raise BackupError(_DAMAGED)
+
         # Books that came without their text are read again from their file, by
         # the same startup repair as an import that was interrupted.
         for (doc_id,) in db.execute("SELECT id FROM documents WHERE status = 'ready'").fetchall():

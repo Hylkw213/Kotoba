@@ -418,3 +418,40 @@ export function IconEnginesCustom({ className }: IconProps): React.ReactElement 
     </Svg16>
   );
 }
+
+/** Two arrows, one each way: change places. */
+export function IconSwap({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M2.5 5.5h10M10 3l2.5 2.5L10 8M13.5 10.5h-10M6 8l-2.500 2.500L6 13" />
+    </Svg16>
+  );
+}
+
+/** Two overlapping speech marks, one with a letter: a translation. */
+export function IconTranslation({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M1.5 3.5h7M5 2v1.5M7 3.5C6.3 6.200 4.500 8 2 9M3.200 5.500C4 7.200 5.300 8.300 7 9M8 14l3-7.500L14 14M9 11.600h4" />
+    </Svg16>
+  );
+}
+
+/** A bookmarked page of words: the nav's word list. */
+export function IconNavWords({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <path d="M5 4.500h11a2.500 2.500 0 0 1 2.500 2.500v12.500H7.500A2.500 2.500 0 0 1 5 17z" />
+      <path d="M5 17a2.500 2.500 0 0 1 2.500-2.500h11M9 8.500h5.500M9 11.500h3" />
+    </StrokeSvg>
+  );
+}
+
+/** A loudspeaker: hear this word or sentence. */
+export function IconSpeaker({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M2.500 6.200v3.600h2.300L8 12.500v-9L4.800 6.200zM10.500 6a3 3 0 0 1 0 4M12.500 4a6 6 0 0 1 0 8" />
+    </Svg16>
+  );
+}

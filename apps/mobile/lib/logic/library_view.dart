@@ -26,6 +26,9 @@ const shelfNotStarted = 'not-started';
 /// desktop's "Prepared" shelf).
 const shelfPrepared = 'prepared';
 
+/// The books to learn a language with: there by itself while there are any.
+const shelfLearning = 'learning';
+
 /// Books that play without the computer (downloaded, or partly saved).
 /// Not a desktop shelf: it depends on this phone, so it takes the set of
 /// such books ([filterShelf]'s `onPhone`).
@@ -36,6 +39,7 @@ const smartShelves = <(String, String)>[
   (shelfFinished, 'Finished'),
   (shelfNotStarted, 'Not started'),
   (shelfPrepared, 'Prepared'),
+  (shelfLearning, 'Language learning'),
 ];
 
 /// Whether the computer has prepared all of [d]: it was asked for the whole
@@ -70,6 +74,7 @@ bool inShelf(
 }) {
   if (shelf == null) return true;
   if (shelf == shelfOnPhone) return onPhone.contains(d.id);
+  if (shelf == shelfLearning) return d.learning;
   if (shelf == shelfPrepared) return isPrepared(d, queued: queued);
   final started =
       (d.readingProgress ?? 0) > 0 ||

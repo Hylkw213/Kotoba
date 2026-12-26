@@ -29,6 +29,7 @@ imports torch, so it's plain-Python testable.
 from __future__ import annotations
 
 import random
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -58,7 +59,18 @@ def words_coverage_ok(
     return n_words >= threshold * expected_words
 
 
-def duration_in_bounds(duration_s: float, n_chars: int) -> bool:
+# Chinese and Japanese characters: each takes about as long to say as 2.5
+# letters (textpipe's `_budget` sizes chunks by the same number).
+_CJK_RE = re.compile(r"[\u3005-\u3007\u3041-\u309f\u30a1-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+LETTERS_PER_CJK_CHAR = 2.5
+
+
+def spoken_length(text: str) -> float:
+    """How long `text` is to say, in letters."""
+    return len(text) + (LETTERS_PER_CJK_CHAR - 1) * len(_CJK_RE.findall(text))
+
+
+def duration_in_bounds(duration_s: float, n_chars: float) -> bool:
     """Plan bounds: reject if slower than 1/6 s/char or faster than 1/60 s/char."""
     if n_chars <= 0:
         return duration_s == 0
@@ -164,7 +176,7 @@ def synthesize_with_guard[R](
     guard. Returns the first attempt that passes, or the best-scoring
     attempt (marked `degraded=True`) if none do.
     """
-    n_chars = len(text)
+    n_chars = spoken_length(text)
     rng = rng or random.SystemRandom()
     current_seed = seed
 

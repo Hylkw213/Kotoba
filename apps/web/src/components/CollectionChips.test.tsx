@@ -43,6 +43,15 @@ describe("CollectionChips", () => {
     expect(onChange).toHaveBeenCalledWith("c:k");
   });
 
+  it("has Learning by itself, while there is a book to learn with", () => {
+    const books = [{ ...docs[0], learning: true }, docs[1]];
+    const onChange = vi.fn();
+    act(() => root.render(<CollectionChips docs={books} value={null} onChange={onChange} />));
+    const learning = [...container.querySelectorAll("button")].find((b) => b.textContent === "Language learning1")!;
+    act(() => learning.click());
+    expect(onChange).toHaveBeenCalledWith("learning");
+  });
+
   it("clicking the active chip clears the selection", () => {
     const onChange = vi.fn();
     act(() => root.render(<CollectionChips docs={docs} value="c:k" onChange={onChange} />));

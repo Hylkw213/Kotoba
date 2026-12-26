@@ -102,6 +102,7 @@ void main() {
         BookMenuAction.finish,
         BookMenuAction.download,
         BookMenuAction.prepare,
+        BookMenuAction.learn,
         BookMenuAction.collections,
         BookMenuAction.edit,
         BookMenuAction.reextract,

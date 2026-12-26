@@ -336,6 +336,20 @@ describe("EngineVoicePicker language chips", () => {
     expect(names(container)).toEqual(["Dora"]);
   });
 
+  it("opens at the model that speaks the book's language when the current one doesn't", async () => {
+    const dutch = { ...multiLangEngine(), id: "kitten", display_name: "Kitten TTS" };
+    dutch.voices = [{ ...dutch.voices[0], id: "nl_sanne", name: "Sanne", language: "nl", language_label: "Dutch" }];
+    state.engines = [multiLangEngine(), dutch];
+    state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart", language: "nl" };
+
+    await act(async () => {
+      root.render(<EngineVoicePicker onClose={() => {}} />);
+    });
+
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain("Kitten TTS");
+    expect(names(container)).toEqual(["Sanne"]);
+  });
+
   it("says plainly when no voice speaks the book's language at all", async () => {
     state.engines = [multiLangEngine()];
     state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart", language: "nl" };

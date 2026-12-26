@@ -957,6 +957,16 @@ async def test_upload_reuse_returns_the_book_made_from_the_same_file(client, dat
         await _poll_status(client, doc_id)
 
 
+async def test_upload_reuse_reads_a_file_that_failed_before_again(client):
+    first = (await _upload(client, OUTLINE_PDF, "outline.pdf", reuse=True)).json()
+    await _poll_status(client, first["id"])
+    await write(client.app.state.db, "UPDATE documents SET status = 'failed' WHERE id = ?", (first["id"],))
+    again = await _upload(client, OUTLINE_PDF, "outline.pdf", reuse=True)
+    assert again.status_code == 201
+    assert again.json()["id"] != first["id"]
+    await _poll_status(client, again.json()["id"])
+
+
 async def test_upload_reuse_ignores_books_in_the_trash(client):
     first = (await _upload(client, OUTLINE_PDF, "outline.pdf", reuse=True)).json()
     await _poll_status(client, first["id"])

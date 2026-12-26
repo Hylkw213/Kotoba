@@ -31,7 +31,7 @@ from app.config import get_docs_dir
 from app.db import Database
 from app.models import VoiceId, is_valid_voice_id
 from app.services.documents import fetch_doc_row, skip_kinds, with_skipped, with_skipped_sync
-from app.services import audio_store, chunk_pause, chunk_store, generation, mixed_voices
+from app.services import audio_store, chunk_pause, chunk_store, generation, mixed_voices, word_stops
 from app.services.background import track_acquire
 from app.services.engines import EngineManager
 from app.services.scheduler import TRANSIENT_ERROR_PREFIX
@@ -612,12 +612,20 @@ async def get_chunk_timings(
     e: str = Depends(valid_engine),
     v: str = Depends(valid_voice),
     s: float = Query(...),
+    stops: bool = Query(False),
 ) -> Response:
+    """The chunk's word timings. `stops`: with where a player can stop after
+    each word (`stop`, see `word_stops`); audio made before word times were
+    good enough for that gets them first, which can take a few seconds."""
     await fetch_doc_row(request.app.state.db, doc_id)
     chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
         try:
-            meta = await asyncio.to_thread(audio_store.load_sidecar, audio_store.json_path(doc_id, e, v, s, chunk_id))
+            if stops:
+                app = request.app.state
+                meta = await word_stops.with_stops(app.db, app.engines, doc_id, chunk, e, v, s)
+            else:
+                meta = await asyncio.to_thread(audio_store.load_sidecar, audio_store.json_path(doc_id, e, v, s, chunk_id))
         except FileNotFoundError:
             return await _not_ready_response(request, doc_id, chunk_id, e, v, s)
         # Additive: the length of the audio the `.opus`/`.webm` routes serve

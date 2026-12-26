@@ -65,12 +65,16 @@ with you.
   or MP3.
 - **Library folder**: point Kotoba at a folder of PDFs, EPUBs and MOBIs and
   it imports them.
+- **Learn a language**: a book with its translation beside it, matched
+  sentence by sentence; click a word to look it up offline and save it,
+  export your words to Anki, and listen with a pause or a repeat after each
+  sentence.
 - **Four voice models**: Kokoro by default; Kitten TTS, Zonos 3 or (with
   a graphics card) VoxCPM2 for more languages (Dutch and German among
   them) or more natural voices. When you prepare a book you pick the
   model, seeing how long each would take, and download it right there.
 - **Offline after first run**: the only network use is downloading the
-  runtime and each voice model once. Kotoba looks for a new version only
+  runtime, and each voice model, dictionary and language model once. Kotoba looks for a new version only
   when you press **Check for updates** in Settings, or once a week if you
   turn that on (it's off by default).
 - **AMD ROCm GPU optional**: used automatically when present, with a CPU

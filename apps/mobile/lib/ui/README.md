@@ -8,8 +8,8 @@ screen builds one of these by hand.
 | Level | Folder | Parts |
 |---|---|---|
 | tokens | `lib/theme/tokens.dart` (generated: `docs/design-system.md`), `kotoba_theme.dart` | colours, text styles, button and sheet themes |
-| atoms | `atoms/` | `PlayButton`, `TouchIconButton`, `OptionButton`, `DangerTextButton`, `IconLabelButton` |
-| molecules | `molecules/` | `NoticeBanner`, `showConfirmDialog`, `showTextInputDialog`, `showSheet`, `showTopSheet`, `DropdownChip`, `showMessage` / `messageSnackBar` |
+| atoms | `atoms/` | `PlayButton`, `TouchIconButton`, `OptionButton`, `DangerTextButton`, `IconLabelButton`, `TurtleIcon` |
+| molecules | `molecules/` | `NoticeBanner`, `showConfirmDialog`, `showTextInputDialog`, `showSheet`, `showTopSheet`, `DropdownChip`, `showMessage` / `messageSnackBar`, `TaskProgress` |
 
 - **`PlayButton(playing, onPressed, busy, large)`**: the round filled
   play/pause button (mini player, player, the computer's remote). `busy`
@@ -21,6 +21,7 @@ screen builds one of these by hand.
 - **`DangerTextButton`**: a text button that deletes, in the error colour.
 - **`IconLabelButton(icon, label, active)`**: an icon over a short label
   (the player's speed, chapters, sleep, bookmark row).
+- **`TurtleIcon(active)`**: the desktop's turtle, which Material lacks.
 - **`NoticeBanner(message, icon, isError, edgeToEdge, actionLabel)`**: a
   notice with one action; `edgeToEdge` under an app bar, otherwise an
   inset card (the player).
@@ -42,3 +43,5 @@ screen builds one of these by hand.
   message (snackbar) replacing the one before; `top` floats it at the top
   (the player). `messageSnackBar` is the same snackbar for a caller that
   holds its own `ScaffoldMessengerState`.
+- **`TaskProgress(label, fraction)`**: what the computer is doing now, with a
+  bar under it; without a fraction the bar just moves.

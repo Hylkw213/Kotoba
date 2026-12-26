@@ -13,6 +13,7 @@ import 'package:kotoba_companion/connect/models.dart';
 import 'package:kotoba_companion/protocol/book_text.dart';
 import 'package:kotoba_companion/protocol/bookmark.dart';
 import 'package:kotoba_companion/protocol/bundle.dart';
+import 'package:kotoba_companion/protocol/learning.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/text_models.dart';
 
@@ -351,5 +352,155 @@ void main() {
       'offset_s': c.offsetS,
       'autoplay': c.autoplay,
     });
+  });
+
+  test('adding a book to learn with', () {
+    final j = _object('reference');
+    final r = ReferenceState.fromJson(j)!;
+    _same(j, {
+      'document_id': r.docId,
+      'language': r.language,
+      'status': r.status.name,
+    });
+    // Empty for a finished machine translation, but by these names.
+    expect(
+      j.keys,
+      containsAll([
+        'stage',
+        'pct',
+        'error',
+        'covered',
+        'reference_document_id',
+        'reference_title',
+      ]),
+    );
+    expect(j['kind'], 'translation');
+    expect(r.machine, isTrue);
+
+    final models = [
+      for (final m in _load('learning_models') as List)
+        LearningAsset.fromJson(m as Map<String, dynamic>),
+    ];
+    // By these names the page says what is downloaded first.
+    expect(models.map((m) => m.id), containsAll(['matcher', 'translator']));
+    final mj = _first('learning_models');
+    _same(mj, {
+      'id': models.first.id,
+      'downloaded': models.first.downloaded,
+      'size_mb': models.first.sizeMb,
+      'license': models.first.license,
+    });
+
+    final dj = _object('dictionary');
+    final d = DictionaryChoice.fromJson(dj);
+    _same(dj, {
+      'language': d.language,
+      'installed': d.installed,
+      'name': d.name,
+      'size_mb': d.sizeMb,
+    });
+    // What KotobaApi.dictionaryProgress reads.
+    expect(
+      _first('dictionaries').keys,
+      containsAll(['learning', 'reading', 'installed', 'progress', 'error']),
+    );
+  });
+
+  test('language learning', () {
+    final ref = ReferenceText.fromJson(_object('reference_text'));
+    expect((ref.machine, ref.language), (true, 'en'));
+    expect(ref.matches.single.sentences, ['s1']);
+    expect(ref.matches.single.text, 'Learning Chinese.');
+    final again = ReferenceText.fromJson(ref.toJson());
+    expect(again.matches.single.text, 'Learning Chinese.');
+
+    // An edition whose gap a machine filled in; "no counterpart" isn't one.
+    // Saved by an older version: nobody knows, so nothing is said.
+    final old = ReferenceText.fromJson(const {
+      'kind': 'edition',
+      'matches': [
+        [
+          ['s1'],
+          <String>[],
+          'By a person.',
+          null,
+        ],
+      ],
+    });
+    expect(old.isMachines('s1'), isFalse);
+    final edition = ReferenceText.fromJson(const {
+      'kind': 'edition',
+      'language': 'en',
+      'matches': [
+        [
+          ['s1'],
+          ['r1'],
+          'By a person.',
+          0.9,
+        ],
+        [
+          ['s2'],
+          <String>[],
+          'By a machine.',
+          1.0,
+        ],
+        [
+          ['s3'],
+          <String>[],
+          '',
+          null,
+        ],
+        // Marked by hand as missing, then translated.
+        [
+          ['s4'],
+          <String>[],
+          'By a machine, too.',
+          null,
+        ],
+      ],
+    });
+    for (final r in [edition, ReferenceText.fromJson(edition.toJson())]) {
+      expect(
+        [
+          for (final s in ['s1', 's2', 's3', 's4']) r.isMachines(s),
+        ],
+        [false, true, false, true],
+      );
+    }
+
+    final words = chapterWordsFromJson(_object('chapter_words'))['s1']!;
+    expect(
+      [for (final t in words) (t.start, t.end, t.lemma, t.reading)],
+      [(0, 2, '学习', 'xuéxí'), (2, 4, '中文', 'zhōngwén')],
+    );
+    expect(tokenAt(words, 1)!.lemma, '学习');
+    expect(tokenAt(words, 4), isNull);
+
+    final found = WordLookup.fromJson(_object('word_lookup'));
+    expect(found.dictionaryInstalled, isTrue);
+    expect(found.saved!.known, isTrue);
+    expect(found.entries.single.kind, 'verb');
+    expect(found.short(), 'to learn, study');
+    DictionaryEntry said(String word, List<String> brief) =>
+        DictionaryEntry(word, null, null, brief, brief: brief);
+    expect(
+      found.short([
+        said('ser', ['to be']),
+        said('era', ['age']),
+      ]),
+      'to be',
+    );
+    expect(
+      found.short([
+        said('cinco', ['five']),
+        said('cinco', ['five']),
+      ]),
+      'five',
+    );
+
+    final j = _first('words');
+    final w = SavedWord.fromJson(j);
+    expect(w.toJson(), {for (final k in w.toJson().keys) k: j[k]});
+    expect(w.toJson().values, isNot(contains(null)));
   });
 }

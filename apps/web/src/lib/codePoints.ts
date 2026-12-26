@@ -6,6 +6,7 @@
  * strings with it. The phone does the same (`code_points.dart`, #272).
  *
  * No offset goes back to the api: positions and bookmarks are sentence ids. */
+import type { ChapterWords, WordMatches } from "../api/learning";
 import type { Chunk, DocumentText, WordTiming } from "../api/types";
 
 /** `text`'s offsets from code points to units; null when they are the same. */
@@ -70,4 +71,32 @@ export function chunksInUnits(chunks: Chunk[], text: DocumentText): Chunk[] {
 export function wordsInUnits(words: WordTiming[], chunkText: string | undefined): WordTiming[] {
   const units = chunkText ? unitsOf(chunkText) : null;
   return units ? words.map((w) => ({ ...w, char_start: units(w.char_start), char_end: units(w.char_end) })) : words;
+}
+
+/** A chapter's words, which count from the start of their sentence, in units.
+ * `text` is the book's, from `textInUnits`. */
+export function chapterWordsInUnits(words: ChapterWords, text: DocumentText | null): ChapterWords {
+  const sentences = { ...words.sentences };
+  let changed = false;
+  for (const block of text?.blocks ?? []) {
+    if (!/[\ud800-\udfff]/.test(block.text)) continue;
+    for (const s of block.sentences) {
+      const tokens = Object.hasOwn(sentences, s.id) ? sentences[s.id] : null;
+      const units = tokens && unitsOf(block.text.slice(s.char_start - block.char_start, s.char_end - block.char_start));
+      if (!units) continue;
+      changed = true;
+      sentences[s.id] = tokens.map(([start, end, ...rest]) => [units(start), units(end), ...rest]);
+    }
+  }
+  return changed ? { ...words, sentences } : words;
+}
+
+/** Which words of `sentences` are which of `translation`, in units. */
+export function matchesInUnits(found: WordMatches, sentences: string[], translation: string): WordMatches {
+  const there = unitsOf(translation);
+  return found.map((pairs, i) => {
+    const here = unitsOf(sentences[i] ?? "");
+    if (!here && !there) return pairs;
+    return pairs.map(([start, from, to, sure]) => [here?.(start) ?? start, there?.(from) ?? from, there?.(to) ?? to, sure]);
+  });
 }

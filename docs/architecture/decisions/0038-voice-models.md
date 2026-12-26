@@ -68,6 +68,10 @@ the time in front of you, before preparing starts.
   aligner also tells the guard when a take stopped early (the last word heard
   is short of 80% of the text). The guard retries those takes like any other
   failure (`SynthAttempt.complete`). Kokoro keeps its native timings.
+  (Since #325 only Zonos 3 and VoxCPM2 need it: Kitten predicts how long each
+  sound lasts, as Kokoro does, and `engines/common/spoken_words.py` turns that
+  into word times. The aligner now also gives Whisper the text itself to time,
+  not only what it heard. That took the typical error from 65 to about 25 ms.)
 - **Non-English books.** When a book's language isn't spoken by its engine,
   `auto_pick_voice` moves it to the first engine that is on and has a voice
   in that language (Kokoro first). If only a model that is off speaks it, the

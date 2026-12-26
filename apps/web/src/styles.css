@@ -286,6 +286,27 @@ body.is-resizing * {
   }
 }
 
+/* The menus are wider than what is left of their buttons: from the edge. */
+@media (max-width: 640px) {
+  .reader-topbar { position: relative; }
+  .reader-topbar .chapters-menu { position: static; }
+  .reader-topbar .chapters-menu-popover { top: 100%; right: var(--space-4); max-width: calc(100% - 16px); }
+}
+
+/* No room for all of it next to each other: the buttons get their own row. */
+@media (max-width: 560px) {
+  .reader-topbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 var(--space-5);
+    height: auto;
+    padding: var(--space-3) var(--space-5) var(--space-3) var(--space-7);
+  }
+  .reader-topbar-end { grid-column: 1 / -1; justify-self: stretch; }
+  .reader-topbar .reading-settings { max-height: calc(100vh - 192px); }
+  /* Close stays in the corner. */
+  .reader-topbar-end > :last-child { margin-left: auto; }
+}
+
 .reader {
   flex: 1;
   min-height: 0;
@@ -609,6 +630,24 @@ body.is-resizing * {
   text-underline-offset: 0.2em;
 }
 
+/* Where a click on a word looks it up, only that word lights up
+ * (TextView.tsx). See-through: the line of its level stays visible. */
+::highlight(look-up-word) {
+  background-color: color-mix(in srgb, var(--voice-1) 32%, transparent);
+}
+
+/* The word under the mouse in the other language (useMatchingWords.ts), like
+ * the word itself. Fainter when the dictionary doesn't confirm it. */
+::highlight(match-word) {
+  color: var(--text);
+  background-color: color-mix(in srgb, var(--voice-1) 32%, transparent);
+}
+::highlight(match-word-maybe) {
+  color: var(--text);
+  text-decoration: underline dotted 2px var(--voice-1);
+  text-underline-offset: 0.2em;
+}
+
 .current-word {
   text-decoration: underline;
   text-decoration-thickness: 1px;
@@ -645,6 +684,11 @@ body.is-resizing * {
 .reader-column[data-highlight-sentence="off"] .sentence.current-sentence:hover {
   background: var(--fill-subtle);
   color: inherit;
+}
+
+[data-look-up] .sentence:not(.current-sentence):hover,
+.reader-column[data-highlight-sentence="off"] [data-look-up] .sentence.current-sentence:hover {
+  background: none;
 }
 
 .reader-column[data-highlight-word="off"] .current-word {
@@ -887,7 +931,8 @@ body.is-resizing * {
   min-width: 0;
 }
 
-.library-tab-sync-error { margin-bottom: var(--space-7); }
+.library-first-actions { display: flex; flex-wrap: wrap; gap: var(--space-5); }
+.library-tab-sync-error, .add-books-status { margin-bottom: var(--space-7); }
 
 /* ---- tidying the library folder (TidyLibrary.tsx) ---- */
 
@@ -904,23 +949,7 @@ body.is-resizing * {
 
 /* ---- upload ---- */
 
-.upload-drop {
-  position: relative;
-  margin: 0 0 var(--space-9);
-  padding: var(--space-7) var(--space-7);
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-xl);
-  text-align: center;
-  font-size: var(--font-size-md);
-  color: var(--text-muted);
-  transition: border-color 120ms ease-out, background-color 120ms ease-out;
-}
-
-.upload-drop.dragging {
-  border-color: var(--text-muted);
-  background: var(--bg-raised);
-  color: var(--text);
-}
+.upload-drop { margin: 0 0 var(--space-9); }
 
 .upload-choose {
   color: var(--text);
@@ -967,6 +996,8 @@ body.is-resizing * {
   grid-column: 1 / -1;
   min-width: 0;
 }
+
+.library-intro { grid-column: 1 / -1; margin: 0; }
 
 .library-heading {
   margin: var(--space-2) 0 calc(-1 * var(--space-4));

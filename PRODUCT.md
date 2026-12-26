@@ -23,7 +23,9 @@ their own machine. Kotoba extracts clean text, splits it into segments,
 synthesizes them with a local TTS engine (Kokoro by default), and plays
 them back while highlighting the spoken text. Audio streams as soon as
 the first segments are ready. Whole books can be exported as M4B/MP3 or
-synced to a phone. Success means a book goes from a file to listening
+synced to a phone. It is also a reader for learning a language: a book
+in the language being learned, read aloud, with its translation beside it
+and its words a click away (ADR 0050). Success means a book goes from a file to listening
 with no friction, and the app stays out of the way while it plays.
 
 ## Positioning
@@ -42,6 +44,9 @@ Usage, from most to least common:
   they return to it.
 - **Reading along.** The user follows the word highlighting, now and
   then.
+- **Learning a language.** The user reads and listens to a book in a
+  language they are learning, sentence by sentence: looks at the
+  translation, looks up a word, saves it, hears the sentence again.
 - **Commuting.** Every so often the user sends many books to the phone
   companion (Flutter, Android, QR pairing) to listen on the commute.
 - **Choosing the next book.** The user browses a library folder of
@@ -50,7 +55,8 @@ Usage, from most to least common:
 
 ## Capabilities and Constraints
 
-- Tabs/areas today: Documents, Library (folder of PDF/EPUB, rescan),
+- Tabs/areas today: Words (saved words, once there is a book to learn
+  with), Documents (uploads), Library (folder of PDF/EPUB, rescan),
   Downloads/exports; reader with synced highlighting; player bar (seek,
   volume, speed); generation queue/panel; engine & voice picker;
   settings (video memory, preparing books, library folder, EPUB options); phone pairing panel;
@@ -89,7 +95,10 @@ Usage, from most to least common:
 
 ## Product Principles
 
-1. **Listening first.** The app's main job is the playing state. What's
+1. **Listening first.** The app's main job is the playing state. The
+   learning tools stay out of the way of someone who only listens: nothing
+   of them shows, beyond one item in a book's menu and a button in a book in a
+   language they don't read, until a book is added to learn with. What's
    playing, how far along it is, and play/pause must be obvious from
    across the room.
 2. **The books are the content.** Covers and text carry the visual

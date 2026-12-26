@@ -342,4 +342,5 @@ async def test_a_transaction_is_useless_once_it_ended(tmp_path):
 def test_only_db_py_and_backup_commit():
     app = Path(__file__).resolve().parents[1] / "app"
     commits = {p.relative_to(app).as_posix() for p in app.rglob("*.py") if ".commit()" in p.read_text(encoding="utf-8")}
-    assert commits == {"db.py", "services/backup.py"}  # backup: its own connections
+    # backup: its own connections; dictionary: writes its own file, never the library
+    assert commits == {"db.py", "services/backup.py", "services/learning/dictionary.py"}

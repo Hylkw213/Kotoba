@@ -100,6 +100,7 @@ function makeFixture(): { doc: Document; text: DocumentText; chunks: Chunk[] } {
     engine_id: "kokoro",
     voice_id: "af_heart",
     speed: 1.0,
+    learning: false,
     skip_captions: false,
     skip_footnotes: false,
     skip_tables: false,

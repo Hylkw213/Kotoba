@@ -18,6 +18,7 @@ import pytest
 ENGINES = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ENGINES))
 
+from common import spoken_words  # noqa: E402
 from common.backend import UnknownVoiceError  # noqa: E402
 
 
@@ -63,8 +64,18 @@ def test_kitten_catalog_lists_each_language_with_its_own_voices():
         kitten.split_voice_id("ja_yuki")
 
 
-def test_kitten_info_is_aligned():
-    assert kitten.Backend().info().timing_source == "aligned"
+def test_kitten_info_is_native():
+    assert kitten.Backend().info().timing_source == "native"
+
+
+def test_kitten_words_are_divided_over_the_chunks_it_speaks():
+    T = spoken_words.Token
+    tokens = [T("Hallo", "halo"), T("daar", "dar", ""), T(".", "."), T("1999", "nen ten")]
+    a, b = kitten.per_chunk(tokens, ["halo dar. nen", "ten"])
+    assert [(t.text, t.phonemes, t.whitespace) for t in a] == [
+        ("Hallo", "halo", " "), ("daar", "dar", ""), (".", ".", " "), ("1999", "nen", ""),
+    ]
+    assert [(t.text, t.phonemes) for t in b] == [("", "ten")]
 
 
 def test_zonos_languages_without_a_preset_get_native_voices():
@@ -73,6 +84,7 @@ def test_zonos_languages_without_a_preset_get_native_voices():
     assert [(v.name, v.gender) for v in dutch] == [("Femke", "female"), ("Joris", "male")]
     spanish = [v.name for v in voices if v.language == "es"]
     assert spanish == ["Ximena", "Rodrigo"]
+    assert [v.name for v in voices if v.language == "zh"] == ["Meilin", "Haoran"]
     for v in voices:
         code, name = zonos.split_voice_id(v.id)
         assert code == v.language and name == v.name

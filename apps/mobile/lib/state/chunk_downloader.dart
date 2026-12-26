@@ -5,12 +5,15 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../logic/download_text.dart';
+import '../player/learning_model.dart' show writeReference;
 import '../player/text_source.dart' show writeTextSidecar;
 import '../protocol/book_text.dart';
 import '../protocol/download_api.dart';
+import '../protocol/kotoba_api.dart' show TransferStalled;
 import '../protocol/models.dart';
 import '../protocol/text_models.dart';
 import '../storage/chunk_store.dart';
+import '../storage/json_file.dart';
 import 'transfer_slots.dart';
 
 enum BookDownloadStatus {
@@ -68,6 +71,7 @@ class BookDownloader extends ChangeNotifier {
     this.onRequest,
     this.onStale,
     this.onNewVoice,
+    this.savedText,
     this.staleAfter = const Duration(hours: 24),
     this.poll = const Duration(seconds: 4),
     this.pollMax = const Duration(seconds: 60),
@@ -125,8 +129,14 @@ class BookDownloader extends ChangeNotifier {
     onTextVersion?.call();
   }
 
-  /// Whether the book's text is on the phone (and not being saved now).
-  bool get hasText => _extrasDone && !_extrasRunning;
+  /// Whether the book's text is on the phone (and nothing that goes with it
+  /// is being saved now).
+  bool get hasText => _textDone && !_extrasRunning;
+
+  /// The book's text as the phone's [TextLibrary] has it (or gets it now),
+  /// when that is the computer's current one: it is copied, not fetched twice.
+  final Future<({String chunks, String book})?> Function(DocSummary doc)?
+  savedText;
 
   /// When the phone asked for this download (started, resumed, restarted
   /// for a new voice).
@@ -216,13 +226,15 @@ class BookDownloader extends ChangeNotifier {
   bool _stopped = false;
   bool _discard = false; // being deleted: write nothing more
   Future<void> _extras = Future<void>.value();
-  bool _extrasRunning = false;
+  bool _extrasRunning = false; // the pictures and the cover
+  int _extrasTries = 0; // in a row, that failed
   int _persistBusy = 0;
   bool _paused = false;
   bool _restored = false;
   bool _kicked = false; // `synthesis/all` sent on this connection
   DateTime _kickedAt = DateTime.fromMillisecondsSinceEpoch(0);
-  bool _extrasDone = false;
+  bool _textDone = false;
+  bool _picturesDone = false;
   Completer<void>? _wake;
   bool _dirty = false; // book.json / size cache behind the saved parts
   DateTime _persistedAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -581,7 +593,7 @@ class BookDownloader extends ChangeNotifier {
         } catch (e) {
           slots?.release(this);
           if (_stopped) break;
-          if (e is TransferCancelled) continue;
+          if (e is TransferCancelled || e is TransferStalled) continue;
           if (isOutOfSpace(e)) {
             // The phone is full, not the connection: wait for space.
             error = null;
@@ -599,7 +611,7 @@ class BookDownloader extends ChangeNotifier {
               _timeouts = 0;
               onTransportError?.call(e);
             }
-          } else if (e is! ApiException) {
+          } else if (e is! ApiException && e is! FileSystemException) {
             onTransportError?.call(e);
           }
           error = e is ApiException && e.status == 409
@@ -611,7 +623,10 @@ class BookDownloader extends ChangeNotifier {
                 ? BookDownloadStatus.waiting
                 : BookDownloadStatus.offline,
           );
-          await _sleep(retry);
+          // The computer answered, and will say the same in a moment.
+          await _sleep(
+            e is ApiException && e.status != 401 ? _nextPoll() : retry,
+          );
         }
       }
     } finally {
@@ -649,6 +664,8 @@ class BookDownloader extends ChangeNotifier {
     _persistBusy++;
     return _persisting = _persisting.then((_) async {
       try {
+        // The parts first: size.json vouches for them.
+        await store.flush();
         if (_discard) return;
         await store.writeManifest(m, folder: folder);
         await store.writeSizeCache(folder, bytes, parts);
@@ -682,12 +699,14 @@ class BookDownloader extends ChangeNotifier {
     final saved = _manifest = await store.manifest(_folder);
     _ownText = main != null && saved != null && !_sameText(main, saved);
     // The book's text was saved by an earlier run: don't fetch it (several
-    // MB for a big book) again at every app start.
-    _extrasDone =
+    // MB for a big book) again at every app start. Its pictures are looked
+    // through once more (only the missing ones are fetched).
+    _textDone =
         await File(store.bookTextPath(_textFolder)).exists() &&
         await File(store.textChunksPath(_textFolder)).exists();
     if (await _restoreFinished()) return;
     await _write(() => store.deleteStaleTemps(_folder));
+    await _write(() => store.dropDamaged(_folder));
     _saved = await store.savedIds(_folder);
     final m = _manifest;
     var bytes = await store.cachedSize(_folder, _saved!.length);
@@ -820,7 +839,7 @@ class BookDownloader extends ChangeNotifier {
     // once used to clog every connection before any part came through.
     await _chunkList();
     if (_stopped) return false;
-    if (_manifest == null || _manifest!.chunks.isEmpty || !_extrasDone) {
+    if (_manifest == null || _manifest!.chunks.isEmpty || !_textDone) {
       final go = await _takeTurn();
       if (go != true) return go == null;
       // Not "Queued" any more: it holds a turn.
@@ -831,7 +850,8 @@ class BookDownloader extends ChangeNotifier {
     try {
       doc = await a.getDoc(docId);
     } catch (e) {
-      if (m == null) rethrow;
+      // Gone from the computer: no other request will do better.
+      if (m == null || e is ApiException && e.notFound) rethrow;
     }
     if (_stopped) return false;
     final voiceChanged =
@@ -871,7 +891,16 @@ class BookDownloader extends ChangeNotifier {
       reached = true;
       onRequest?.call();
     }
-    if (!_extrasDone) _extras = _saveExtras(a, doc?.textVersion);
+    // The text before any audio: with it the book can be read, by the phone
+    // voice too, while the audio comes in part by part. The pictures come
+    // alongside the audio.
+    if (!_textDone) {
+      await _saveText(a, doc);
+      if (_stopped) return false;
+    }
+    if (_textDone && !_picturesDone && !_extrasRunning) {
+      _extras = _savePictures(a);
+    }
 
     // What the computer has finished.
     final dur = await a.getDurations(docId, book.engineId, book.voiceId);
@@ -913,6 +942,15 @@ class BookDownloader extends ChangeNotifier {
       // pictures are in, so books setting up don't pile onto the link).
       if (_extrasRunning) await _extras;
       slots?.release(this);
+      if (_stopped || _paused) return false;
+      // Nothing looks at a finished book again, so it isn't finished while
+      // its text or a picture is still to come (a request that failed). A
+      // few tries only: the computer may never have it.
+      if (!_textDone || !_picturesDone) {
+        if (++_extrasTries < 4) return false;
+      } else {
+        _extrasTries = 0;
+      }
       if (progress.preparing == 0) return await _finish();
       if (!prepare) {
         // Sent as it is: what the computer had is here.
@@ -955,6 +993,16 @@ class BookDownloader extends ChangeNotifier {
     if (status != BookDownloadStatus.storageFull) {
       _setStatus(BookDownloadStatus.transferring);
     }
+    final before = progress.saved + _failedIds.length;
+    // False when none of it came: listed as ready, but not there when asked
+    // for (just cleaned up on the computer). Looked at again in a while, not
+    // over and over.
+    bool gotSome() {
+      if (progress.saved + _failedIds.length > before) return true;
+      slots?.release(this);
+      return false;
+    }
+
     var part = todo.take(batch).toList();
     if (_bundles != false) {
       // Everything already known to be ready goes in back-to-back
@@ -971,15 +1019,15 @@ class BookDownloader extends ChangeNotifier {
             _bundles = false; // an older desktop: part by part from now on
             break;
           }
-          return true; // look again
+          return gotSome(); // look again
         }
         _bundles = true;
         at += part.length;
         await _persist(force: _paused || _stopped);
         _recount(book, ready);
         _notify();
-        if (_stopped || _paused || at >= todo.length) return true;
-        if (_now().difference(lookedAt) >= relook) return true;
+        if (_stopped || _paused || at >= todo.length) return gotSome();
+        if (_now().difference(lookedAt) >= relook) return gotSome();
         part = todo.skip(at).take(batch).toList();
       }
     }
@@ -1009,7 +1057,7 @@ class BookDownloader extends ChangeNotifier {
     if (failedHere.isNotEmpty) throw failedHere.first;
     _recount(book, ready);
     _notify();
-    return true;
+    return gotSome();
   }
 
   /// Waits for one of the [slots] (showing "Queued" meanwhile). True when
@@ -1056,7 +1104,8 @@ class BookDownloader extends ChangeNotifier {
         final bytes = await store.sizeBytes(docId);
         _staged = false;
         _ownText = false;
-        _extrasDone = await File(store.bookTextPath(docId)).exists();
+        _textDone = await File(store.bookTextPath(docId)).exists();
+        _picturesDone = false;
         _manifest = old = main;
         _saved = ids;
         _bytes = bytes;
@@ -1084,7 +1133,7 @@ class BookDownloader extends ChangeNotifier {
     if (old != null && old.chunks.isNotEmpty) {
       final same = _sameText(old, m);
       // The text saved with the old chunk list no longer goes with it.
-      if (!same) _extrasDone = false;
+      if (!same) _textDone = _picturesDone = false;
       if (voiceChanged) _ownText = _staged && !same;
       final ids = {for (final c in chunks) c.id};
       final drop = {
@@ -1184,6 +1233,7 @@ class BookDownloader extends ChangeNotifier {
     final m = _manifest!;
     await _persisting;
     await _write(() async {
+      await store.flush();
       await store.writeManifest(m, folder: _folder);
       await store.writeSizeCache(_folder, _bytes, _saved!.length);
     });
@@ -1300,42 +1350,107 @@ class BookDownloader extends ChangeNotifier {
     _notify();
   }
 
-  /// The book's text (read-along, chapters, pictures) and cover, saved once.
-  Future<void> _saveExtras(DownloadApi a, int? version) async {
+  /// The book's text (read-along, chapters), saved once. A failure other
+  /// than a full phone is left for the next look: the audio needn't wait.
+  Future<void> _saveText(DownloadApi a, DocSummary? doc) async {
     final folder = _textFolder;
-    _extrasDone = true;
-    _extrasRunning = true;
     try {
+      final have = doc == null ? null : await savedText?.call(doc);
+      if (have != null) {
+        try {
+          final chunks = await File(have.chunks).readAsString();
+          final book = await File(have.book).readAsString();
+          await _write(() async {
+            await ChunkStore.writeText(store.textChunksPath(folder), chunks);
+            await ChunkStore.writeText(store.bookTextPath(folder), book);
+          });
+          if (_stopped) return;
+          _textDone = true;
+          noteTextVersion(doc!.textVersion);
+          return;
+        } on FileSystemException catch (e) {
+          if (isOutOfSpace(e)) rethrow;
+          // Gone meanwhile: fetched below.
+        }
+      }
       final text = await a.getTextChunks(docId);
       await _write(() => writeTextSidecar(store.textChunksPath(folder), text));
       final b = await a.getBookText(docId);
       if (_stopped) return;
       if (!b.isEmpty) {
-        final f = File(store.bookTextPath(folder));
-        await _write(() async {
-          await f.parent.create(recursive: true);
-          await f.writeAsString(jsonEncode(b.withVersion(version).toJson()));
-        });
+        await _write(
+          () => ChunkStore.writeText(
+            store.bookTextPath(folder),
+            jsonEncode(b.withVersion(doc?.textVersion).toJson()),
+          ),
+        );
       }
-      noteTextVersion(version);
-      await saveBookImages(
-        a,
-        store,
-        docId,
-        b.images,
-        stopped: () => _stopped,
-        write: _write,
-      );
+      if (_stopped) return;
+      _textDone = true;
+      noteTextVersion(doc?.textVersion);
+    } catch (e) {
+      if (isOutOfSpace(e)) rethrow;
+    }
+  }
+
+  /// The translation of a book being learned, beside its text. Optional:
+  /// without it the book is still complete.
+  Future<void> _saveTranslation(DownloadApi a) async {
+    try {
+      final r = await a.getReferenceText(docId);
+      if (_stopped) return;
+      await _write(() => writeReference(store.textChunksPath(_textFolder), r));
+    } catch (e) {
+      if (isOutOfSpace(e)) rethrow;
+    }
+  }
+
+  /// The pictures of the saved text and the cover (the missing ones), and
+  /// the translation.
+  Future<void> _savePictures(DownloadApi a) async {
+    _extrasRunning = true;
+    try {
       final cover = await a.cover(docId);
       final save = saveCover;
       if (cover != null && save != null) await _write(() => save(cover));
+      final path = store.bookTextPath(_textFolder);
+      if (await File(path).exists()) {
+        final b = await readJsonFile(path, _imagesFromJson);
+        await saveBookImages(
+          a,
+          store,
+          docId,
+          b,
+          stopped: () => _stopped,
+          write: _write,
+        );
+      }
+      // Last, and beside the audio: most books have none, and nothing may
+      // wait for it.
+      await _saveTranslation(a);
+      _picturesDone = true;
     } catch (_) {
-      _extrasDone = false; // try again next cycle
+      // Tried again at the next look.
     } finally {
       _extrasRunning = false;
     }
   }
+
+  /// A complete book that never got its text (or lost it) gets it now.
+  Future<void> fetchMissingText(DocSummary doc) async {
+    final a = api();
+    if (a == null || !isComplete || _running || _textDone || _extrasRunning) {
+      return;
+    }
+    try {
+      await _saveText(a, doc);
+      if (_textDone && !_stopped) await _savePictures(a);
+    } catch (_) {} // the phone is full
+  }
 }
+
+List<BookImage> _imagesFromJson(Object? j) =>
+    BookText.fromJson(j as Map<String, dynamic>).images;
 
 /// The audio that stays on the phone while a new voice comes in.
 class _KeptAudio {

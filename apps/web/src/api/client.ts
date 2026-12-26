@@ -63,7 +63,7 @@ export const OPEN_TIMEOUT_MS = 30_000;
 /** Thrown (as an `ApiError` with status 0) when a request exceeds its timeout. */
 export const TIMEOUT_MESSAGE = "Kotoba's engine didn't respond in time.";
 
-async function request<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
   if (timeoutMs == null) return requestInner<T>(path, init);
   // The timer covers the body read too: a stream that stalls mid-body must
   // reject as well. Aborting rejects both fetch() and res.text().
@@ -105,17 +105,19 @@ async function requestInner<T>(path: string, init?: RequestInit): Promise<T> {
   }
 }
 
+/** Into the library folder, too, when there is one. A book made from this very
+ * file is answered instead of added again. */
 export async function uploadDocument(file: File): Promise<Document> {
   const form = new FormData();
   form.append("file", file);
-  return request<Document>("/api/docs", { method: "POST", body: form });
+  return request<Document>("/api/docs?library=true&reuse=true", { method: "POST", body: form });
 }
 
 export function listDocuments(): Promise<Document[]> {
   return request<Document[]>("/api/docs");
 }
 
-const JSON_HEADERS = { "content-type": "application/json" };
+export const JSON_HEADERS = { "content-type": "application/json" };
 
 export function listCollections(): Promise<Collection[]> {
   return request<Collection[]>("/api/collections");

@@ -280,6 +280,22 @@ VOICE_CLIP_S = 20
 VOICE_CLIP_RATE = 24000
 
 
+def pcm_to_wav(pcm: bytes, rate: int) -> bytes:
+    """Mono 16-bit samples as a WAV file."""
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return out.getvalue()
+
+
+async def opus_to_pcm(opus: bytes, rate: int) -> bytes:
+    """Mono 16-bit samples."""
+    return await _run_ffmpeg(["-i", "pipe:0", "-ac", "1", "-ar", str(rate), "-f", "s16le", "pipe:1"], opus)
+
+
 async def voice_clip_wav(path: Path) -> bytes:
     """The first `VOICE_CLIP_S` seconds of sound in a media file, as a mono
     16-bit WAV. Reads a file, not a pipe: an m4a's index is often at its end.
@@ -302,13 +318,7 @@ async def voice_clip_wav(path: Path) -> bytes:
     if not pcm:
         raise RuntimeError("no sound")
     # Not ffmpeg's own WAV: written to a pipe, its header has no length.
-    out = io.BytesIO()
-    with wave.open(out, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(VOICE_CLIP_RATE)
-        w.writeframes(pcm)
-    return out.getvalue()
+    return pcm_to_wav(pcm, VOICE_CLIP_RATE)
 
 
 async def pad_opus_to_file(opus_bytes: bytes, out_path: Path, pad_ms: int, container: Literal["webm", "ogg"]) -> None:
@@ -478,6 +488,8 @@ async def write(
             "speed": speed,
             "duration_s": synth.duration_s,
             "timing_source": timing_source,
+            # A guess is worth another try when better times are needed.
+            "times": 1 if timing_source == "interpolated" else TIMES_VERSION,
             "words": words,
             "text_hash": text_hash,
             "degraded": degraded,
@@ -780,6 +792,10 @@ async def reset_missing_audio(
 # -- sidecar format ---------------------------------------------------------
 
 SIDECAR_VERSION = 2
+# How good the word times are (`times` in a sidecar). 2: every engine's come
+# from the sound itself. Older ones (no `times`) are renewed when they are
+# needed, see `word_stops`.
+TIMES_VERSION = 2
 _WORD_KEYS = frozenset(("char_start", "char_end", "s", "e", "w"))
 
 

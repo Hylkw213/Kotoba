@@ -317,6 +317,23 @@ void main() {
       },
     );
 
+    test('learning turned on or off on the computer is told', () async {
+      var told = 0;
+      svc = ConnectService(
+        api: () => api,
+        isConnected: () => true,
+        player: player,
+        onLearningChanged: () => told++,
+        delay: (d) async => delays.add(d),
+      );
+      addTearDown(svc.dispose);
+      svc.start();
+      await settle();
+      api.send('doc.learning', {'doc_id': 'd1', 'learning': true});
+      await settle();
+      expect(told, 1);
+    });
+
     test('doc.position from the computer reloads the library, throttled; '
         "the phone's own pushes are skipped (#246)", () async {
       var reloads = 0;

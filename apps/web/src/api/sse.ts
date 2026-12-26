@@ -37,6 +37,7 @@ interface SharedConnection {
    * handler can't stop another's from running. */
   listenersByEvent: Map<string, Set<SSEHandler<any>>>;
   errorHandlers: Set<(ev: Event) => void>;
+  reconnectHandlers: Set<() => void>;
 }
 
 const connections = new Map<string, SharedConnection>();
@@ -58,7 +59,14 @@ function getOrCreateConnection(url: string): SharedConnection {
     closeTimer: null,
     listenersByEvent: new Map(),
     errorHandlers: new Set(),
+    reconnectHandlers: new Set(),
   };
+
+  let opened = false;
+  source.addEventListener("open", () => {
+    if (opened) for (const handler of conn.reconnectHandlers) handler();
+    opened = true;
+  });
 
   source.addEventListener("error", (ev) => {
     for (const handler of conn.errorHandlers) {
@@ -108,6 +116,8 @@ export function subscribeToEvents(
   url: string,
   handlers: Record<string, SSEHandler<any>>,
   onError?: (ev: Event) => void,
+  /** The connection is back after a drop: what was sent meanwhile is lost. */
+  onReconnect?: () => void,
 ): SSESubscription {
   const conn = getOrCreateConnection(url);
   conn.refCount += 1;
@@ -123,6 +133,8 @@ export function subscribeToEvents(
     conn.errorHandlers.add(onError);
   }
 
+  if (onReconnect) conn.reconnectHandlers.add(onReconnect);
+
   let closed = false;
   return {
     close: () => {
@@ -135,6 +147,8 @@ export function subscribeToEvents(
       if (onError) {
         conn.errorHandlers.delete(onError);
       }
+
+      if (onReconnect) conn.reconnectHandlers.delete(onReconnect);
 
       conn.refCount -= 1;
       if (conn.refCount <= 0 && conn.closeTimer === null) {

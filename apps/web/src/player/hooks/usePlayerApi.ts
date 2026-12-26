@@ -9,7 +9,7 @@ import { isReadable } from "../../lib/readable";
 import { useReaderStore } from "../../store/reader";
 import type { PlayerApi } from "../PlayerContext";
 import { browseChapter, recenter } from "../chapterSync";
-import { chapterNav, pause, play, seekRelativeSentence, seekToSentence, skipByInterval, toggle } from "../playerActions";
+import { chapterNav, pause, play, saySlowly, seekRelativeSentence, seekToSentence, skipByInterval, toggle } from "../playerActions";
 import { getSkipState, type PlayerRuntime } from "../playerRuntime";
 import { isBlockSkipped } from "../textIndex";
 import { toggleBookmarkAtCurrentSpot } from "../bookmarkActions";
@@ -25,6 +25,7 @@ function createPlayerMethods(rt: PlayerRuntime): PlayerMethods {
     toggle: () => toggle(rt),
     seekToSentence: (id, charOffset) => seekToSentence(rt, id, charOffset),
     seekRelativeSentence: (dir) => seekRelativeSentence(rt, dir),
+    saySlowly: () => saySlowly(rt),
     skip: (dir) => skipByInterval(rt, dir),
     toggleBookmarkHere: () => void toggleBookmarkAtCurrentSpot(rt),
     nextChapter: () => chapterNav(rt, 1),

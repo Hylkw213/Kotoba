@@ -9,6 +9,7 @@ function makeActions(overrides: Partial<KeyboardShortcutActions> = {}): Keyboard
     seekRelativeSentence: vi.fn(),
     skip: vi.fn(),
     bookmark: vi.fn(),
+    saySlowly: vi.fn(),
     prevChapter: vi.fn(),
     nextChapter: vi.fn(),
     getSpeed: vi.fn(() => 1.0),

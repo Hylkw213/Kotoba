@@ -390,6 +390,10 @@ export class MediaElementEngine {
    * non-positive value, same tolerance as `AudioEngine`/`playbackMath.ts`
    * give a bad rate elsewhere in this app, rather than handing the
    * browser a value it would reject. */
+  get playbackRate(): number {
+    return this.playbackRateValue;
+  }
+
   setPlaybackRate(rate: number): void {
     this.playbackRateValue = rate > 0 && Number.isFinite(rate) ? rate : 1;
     if (this.element) this.element.playbackRate = this.playbackRateValue;

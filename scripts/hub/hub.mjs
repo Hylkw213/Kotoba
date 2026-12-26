@@ -214,6 +214,32 @@ function linkPythonSource(dir, wtPath, packages) {
 
 const engine = { proc: null, status: "stopped", error: null };
 
+const KOKORO_PACKAGES = { common: "engines/common", engine_kokoro: "engines/kokoro" };
+
+function startKokoro(name, py, port, extraPackages = null) {
+  return startProc(name, "engine", PYTHON, ["-m", "common.run"], {
+    cwd: path.join(STATE, name),
+    env: {
+      PYTHONUTF8: "1",
+      PYTHONPATH: extraPackages ? `${py}${path.delimiter}${extraPackages}` : py,
+      HF_HOME: path.join(MODELS, "hf"),
+      ENGINE_MODULE: "engine_kokoro.engine",
+      ENGINE_HOST: "127.0.0.1",
+      ENGINE_PORT: String(port),
+      ENGINE_DEVICE: "cpu",
+    },
+  });
+}
+
+/** Whether a branch changes the Kokoro engine: then it gets one of its own. */
+async function changesEngine(wtPath) {
+  try {
+    const base = (await run("git", ["-C", wtPath, "merge-base", "HEAD", "origin/main"])).stdout.trim();
+    const { stdout } = await run("git", ["-C", wtPath, "diff", "--name-only", base, "--", ...Object.values(KOKORO_PACKAGES)]);
+    return stdout.split("\n").some((f) => f && !f.includes("/tests/"));
+  } catch { return false; }
+}
+
 async function ensureEngine() {
   if (engine.status === "running" && (await portOpen(ENGINE_PORT))) return;
   if (engine.starting) return engine.starting;
@@ -222,19 +248,8 @@ async function ensureEngine() {
     engine.status = "starting";
     engine.error = null;
     const py = path.join(STATE, "_engine", "py");
-    linkPythonSource(py, LATEST, { common: "engines/common", engine_kokoro: "engines/kokoro" });
-    engine.proc = startProc("_engine", "engine", PYTHON, ["-m", "common.run"], {
-      cwd: path.join(STATE, "_engine"),
-      env: {
-        PYTHONUTF8: "1",
-        PYTHONPATH: py,
-        HF_HOME: path.join(MODELS, "hf"),
-        ENGINE_MODULE: "engine_kokoro.engine",
-        ENGINE_HOST: "127.0.0.1",
-        ENGINE_PORT: String(ENGINE_PORT),
-        ENGINE_DEVICE: "cpu",
-      },
-    });
+    linkPythonSource(py, LATEST, KOKORO_PACKAGES);
+    engine.proc = startKokoro("_engine", py, ENGINE_PORT);
     savePids();
     const ok = await waitFor(() => portOpen(ENGINE_PORT), 90_000, engine.proc);
     engine.status = ok ? "running" : "failed";
@@ -421,9 +436,31 @@ async function startWorktree(name) {
       if (code !== 0) throw new Error(`npm ci failed: see the setup log`);
       fs.writeFileSync(lockHashFile, lockHash);
     }
+    // What this branch's api needs on top of the installed app's runtime.
+    r.step = "python packages";
+    const packages = path.join(dir, "packages");
+    const extra = startProc(name, "setup", path.join(HERE, "api-packages.sh"), [wt.path, PYTHON, packages], { cwd: dir, env: {} });
+    r.procs.setup = extra;
+    const extraDone = await extra.exited;
+    delete r.procs.setup;
+    if (r.status !== "starting") return;
+    if (extraDone.code !== 0) throw new Error("couldn't install this branch's python packages: see the setup log");
     r.step = "engine";
-    await ensureEngine();
-    if (engine.status !== "running") throw new Error(engine.error || "the engine isn't running");
+    let enginePort = ENGINE_PORT;
+    if (wt.path !== LATEST && (await changesEngine(wt.path))) {
+      enginePort = wt.ports.engine;
+      if (await portOpen(enginePort)) throw new Error(`port ${enginePort} (engine) is already taken`);
+      const enginePy = path.join(dir, "engine-py");
+      linkPythonSource(enginePy, wt.path, KOKORO_PACKAGES);
+      r.procs.engine = startKokoro(name, enginePy, enginePort, packages);
+      savePids();
+      if (!(await waitFor(() => portOpen(enginePort), 90_000, r.procs.engine))) {
+        throw new Error("this branch's own engine didn't start: see the engine log");
+      }
+    } else {
+      await ensureEngine();
+      if (engine.status !== "running") throw new Error(engine.error || "the engine isn't running");
+    }
     if (r.status !== "starting") return;
 
     r.step = "api and Vite";
@@ -441,14 +478,14 @@ async function startWorktree(name) {
       cwd: dir,
       env: {
         PYTHONUTF8: "1",
-        PYTHONPATH: py,
+        PYTHONPATH: `${py}${path.delimiter}${packages}`,
         HF_HOME: path.join(MODELS, "hf"),
         DATA_DIR: path.join(dir, "data"),
         MODELS_DIR: MODELS,
         STATIC_DIR: path.join(dir, "no-static"),
         KOTOBA_LOG_DIR: dir,
         HOST_HOME: HOME,
-        ENGINE_URL_KOKORO: `http://127.0.0.1:${ENGINE_PORT}`,
+        ENGINE_URL_KOKORO: `http://127.0.0.1:${enginePort}`,
         NLTK_DATA: path.join(MODELS, "nltk_data"),
         HF_HUB_OFFLINE: "1",
         // Every voice model the hub can run (the desktop app's list on

@@ -150,7 +150,10 @@ For each started worktree:
 
 The hub proxies `<name>.localhost:7000` to them: `/api/*` to the api, the
 rest (and the HMR websocket) to Vite. One **Kokoro engine**, run from the
-main checkout's `engines/`, serves every worktree.
+main checkout's `engines/`, serves every worktree, except a branch that
+changes `engines/kokoro` or `engines/common`: that one gets an engine of its
+own. Python packages a branch adds to the api are installed in its own folder
+(`api-packages.sh`), next to the installed app's runtime.
 
 The other **voice models** (Kitten TTS, Zonos 3, VoxCPM2) are offered as in
 the desktop app on Linux: download one in a worktree (from a book's Prepare dialog) and the hub
@@ -187,10 +190,8 @@ the same between runs, in `slots.json`). `KOTOBA_HUB_PORT`,
 - What only the Electron shell offers (`window.kotobaDesktop`): folder
   picker, phone pairing, updates, the overlay, first-run setup. The web app
   falls back as in any browser; for those, use the real app.
-- An engine change in a worktree: the shared engines run main's code.
-  Use `just dev-app` in that worktree.
-- A worktree whose api needs Python packages the runtime doesn't have yet
-  (a new dependency) won't start: see its api log.
+- A change to another voice model's engine than Kokoro: those run main's
+  code. Use `just dev-app` in that worktree.
 
 The hub's pages share `hub.css` (colours, buttons, status dots, tabs, switch,
 dialog), after the apps' atomic design (`docs/ui-atomic-design.md`): a page

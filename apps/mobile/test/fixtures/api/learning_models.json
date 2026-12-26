@@ -1,0 +1,22 @@
+[
+  {
+    "id": "matcher",
+    "name": "Edition matcher",
+    "description": "Finds which sentences of two editions belong together, in any pair of 109 languages.",
+    "license": "Apache-2.0",
+    "size_mb": 485,
+    "downloaded": false,
+    "progress": null,
+    "error": null
+  },
+  {
+    "id": "translator",
+    "name": "Translator",
+    "description": "Translates a book on this computer when you have no edition in a language you read.",
+    "license": "Apache-2.0",
+    "size_mb": 2960,
+    "downloaded": false,
+    "progress": null,
+    "error": null
+  }
+]

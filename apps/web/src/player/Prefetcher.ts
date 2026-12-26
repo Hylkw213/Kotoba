@@ -454,7 +454,8 @@ export class Prefetcher {
     }
     this.lastPriorityKey = key;
     this.lastPriorityAt = now;
-    void this.deps.postPriority(this.deps.docId, ids);
+    // A hint only; fetching the audio says it when there is no connection.
+    this.deps.postPriority(this.deps.docId, ids).catch(() => {});
   }
 
   private _ensureFetching(chunkId: string): void {

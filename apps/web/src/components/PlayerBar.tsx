@@ -8,6 +8,8 @@ import { isActivePlaybackState, nextPlayableChunkId } from "../player/playerRunt
 import type { PlayerApi } from "../player/PlayerContext";
 import { skipBackS, skipForwardS } from "../player/skipIntervals";
 import { SpeedControl } from "./SpeedControl";
+import { PaceChoice } from "./PaceChoice";
+import { useLearningStore } from "../store/learning";
 import { SleepTimerControl } from "./SleepTimerControl";
 import { ExportDialog } from "./ExportDialog";
 import { BookmarkButton } from "./BookmarkButton";
@@ -26,6 +28,7 @@ import {
   RecenterGlyph,
   SentenceBackGlyph,
   SentenceForwardGlyph,
+  TurtleGlyph,
   SkipBackGlyph,
   SkipForwardGlyph,
   SlidersGlyph,
@@ -325,6 +328,8 @@ export function PlayerBar({
   onOpenReader?: () => void;
 } = {}) {
   const player = usePlayer();
+  const learning = useLearningStore((s) => s.language !== null && s.docId !== null);
+  const turtle = useLearningStore((s) => s.turtle?.how ?? null);
   const doc = useReaderStore((s) => s.currentDoc);
   const skipCredits = useReaderStore((s) => s.settings?.skip_credits ?? true);
   const skipBack = useReaderStore((s) => skipBackS(s.settings));
@@ -847,7 +852,19 @@ export function PlayerBar({
           plays (device, volume), then More, last as overflow menus are. */}
       <div className="player-bar-actions">
         <div className="player-bar-group">
-          <SpeedControl speed={doc.speed} onChange={(v) => void player.setSpeed(v)} />
+          {learning && (
+            <IconButton
+              variant="quiet"
+              className="player-bar-icon player-bar-turtle"
+              label={turtle === "slow" ? "Say it word by word" : "Say this sentence again slowly"}
+              title={turtle === "slow" ? "Say it word by word (S)" : "Say this sentence again slowly (S)"}
+              aria-pressed={turtle !== null}
+              onClick={() => player.saySlowly()}
+            >
+              <TurtleGlyph />
+            </IconButton>
+          )}
+          <SpeedControl speed={doc.speed} onChange={(v) => void player.setSpeed(v)} above={learning ? <PaceChoice /> : undefined} />
           <Button variant="quiet"
             ref={voiceButtonRef}
             className="player-bar-voice"

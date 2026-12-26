@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Chunk, DocumentText } from "../api/types";
+import { useLearningStore } from "../store/learning";
 import { attachKeyboardShortcuts } from "../player/keyboardShortcuts";
 import { TextView } from "./TextView";
 
@@ -19,12 +20,13 @@ const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: fals
   } }));
 const player = vi.hoisted(() => ({
   seekToSentence: vi.fn(),
+  pause: vi.fn(),
   isBlockSkipped: (_id: string) => false,
   wordsForChunk: (_id: string): unknown[] | undefined => undefined,
 }));
 
 vi.mock("../store/audio", () => ({
-  useAudioStore: (selector: (s: typeof state) => unknown) => selector(state),
+  useAudioStore: Object.assign((selector: (s: typeof state) => unknown) => selector(state), { getState: () => ({ playbackState: "idle" }) }),
 }));
 vi.mock("../store/reader", () => ({
   useReaderStore: (selector: (s: typeof readerState) => unknown) => selector(readerState),
@@ -65,6 +67,8 @@ function makeText(): DocumentText {
     blocks,
   };
 }
+
+let inFrame = false;
 
 describe("TextView DOM behavior", () => {
   let root: Root;
@@ -137,6 +141,158 @@ describe("TextView DOM behavior", () => {
     // block c1-b1 starts at global offset 21 ("Sentence c1-b0 here." + 1)
     expect(player.seekToSentence).toHaveBeenCalledWith("c1-b1-s", 30);
     expect(readerState.followingPlayback).toBe(true);
+  });
+
+  it("in a book to learn from, the first click starts reading; after that a click looks the word up and a double-click reads from there", async () => {
+    const before = useLearningStore.getState();
+    useLearningStore.setState({
+      language: "en",
+      prefs: { ...before.prefs, lookUp: true },
+      words: { c1: { language: "en", lemmas: ["here"], sentences: { "c1-b1-s": [[15, 19, 0, null]] } } } as never,
+    });
+    await render();
+    const el = container.querySelector<HTMLElement>('[data-sentence-id="c1-b1-s"]')!;
+    const at = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let last: Node = el;
+    while (at.nextNode()) if (at.currentNode.textContent?.includes("here")) last = at.currentNode;
+    const doc = document as unknown as { caretPositionFromPoint?: unknown };
+    doc.caretPositionFromPoint = () => ({ offsetNode: last, offset: last.textContent!.indexOf("here") + 1 });
+    const click = (detail: number) => act(() => void el.dispatchEvent(new MouseEvent("click", { bubbles: true, detail })));
+    try {
+      click(1);
+      expect(useLearningStore.getState().openWord).toBeNull();
+      expect(player.seekToSentence).toHaveBeenCalledWith("c1-b1-s", 21 + 16);
+      player.seekToSentence.mockClear();
+      click(1);
+      expect(useLearningStore.getState().openWord?.lemma).toBe("here");
+      expect(player.seekToSentence).not.toHaveBeenCalled();
+      // The browser has selected the word by then.
+      window.getSelection()!.selectAllChildren(el);
+      click(2);
+      expect(useLearningStore.getState().openWord).toBeNull();
+      expect(player.seekToSentence).toHaveBeenCalledWith("c1-b1-s", 21 + 16);
+      expect(window.getSelection()!.isCollapsed).toBe(true);
+    } finally {
+      delete doc.caretPositionFromPoint;
+      act(() => useLearningStore.setState(before, true));
+    }
+  });
+
+  describe("the words of a book to learn from", () => {
+    // "Sentence c1-b1 here.": three words, the last one read ひあ.
+    const tokens = [[0, 8, 0, null, "N3"], [9, 14, 1, null, "name"], [15, 19, 2, "ひあ", "N5"]];
+    const words = { c1: { language: "ja", lemmas: ["sentence", "c1-b1", "here"], sentences: { "c1-b1-s": tokens } } } as never;
+    const before = useLearningStore.getState();
+    const highlights = new Map<string, Range[]>();
+    const doc = document as unknown as { caretPositionFromPoint?: unknown; elementFromPoint?: unknown };
+    const sentence = () => container.querySelector<HTMLElement>('[data-sentence-id="c1-b1-s"]')!;
+    /** Moves the mouse over the sentence, with the caret before `letter` of `node`. */
+    const point = async (node: Node, letter: number) => {
+      doc.caretPositionFromPoint = () => ({ offsetNode: node, offset: letter });
+      await act(async () => {
+        node.parentElement!.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+        node.parentElement!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 5, clientY: 5 }));
+        await new Promise((done) => requestAnimationFrame(() => done(null)));
+      });
+    };
+    const lit = () => [...highlights].map(([name, ranges]) => [name, ranges.map(String).join()]);
+
+    beforeEach(() => {
+      vi.stubGlobal("CSS", { highlights });
+      vi.stubGlobal("Highlight", class extends Array<Range> {});
+      useLearningStore.setState({
+        began: true, language: "ja", words, matches: new Map([["c1-b1-s", [["c1-b1-s"], ["r"], "Translated.", 1] as never]]),
+        text: { kind: "edition", language: "en" } as never, prefs: { ...before.prefs, layout: "beside", lookUp: true },
+      });
+    });
+    afterEach(() => {
+      highlights.clear();
+      vi.unstubAllGlobals();
+      delete doc.caretPositionFromPoint;
+      act(() => useLearningStore.setState(before, true));
+    });
+
+    it("lights up only the word under the mouse, with its reading", async () => {
+      await render();
+      const ruby = sentence().querySelector("ruby")!;
+      await point(ruby.firstChild!, 1);
+      expect(lit()).toEqual([["look-up-word", "hereひあ"]]);
+      await point(ruby.querySelector("rt")!.firstChild!, 2);
+      expect(lit()).toEqual([["look-up-word", "hereひあ"]]);
+      expect(container.querySelectorAll(".counterpart")).toHaveLength(0);
+      expect(sentence().closest("[data-look-up]")).not.toBeNull();
+      // The translation still shows what it belongs to.
+      await point(container.querySelector(".reference-sentence")!.firstChild!, 1);
+      expect(sentence().classList.contains("counterpart")).toBe(true);
+    });
+
+    it("lights up a word the spoken words cut in two", async () => {
+      const b = text.blocks[1];
+      readerState.chunks = [{ id: "ch1", char_start: b.char_start, char_end: b.char_end, sentence_ids: ["c1-b1-s"] }];
+      player.wordsForChunk = () => [
+        { word: "Sent", start: 0, end: 1, char_start: 0, char_end: 4 },
+        { word: "ence", start: 1, end: 2, char_start: 4, char_end: 8 },
+      ];
+      Object.assign(state, { currentSentenceId: "c1-b1-s", currentChunkId: "ch1", currentWordIndex: 0 });
+      await render();
+      const parts = [...sentence().querySelectorAll(".word-level.level-3")];
+      expect(parts.map((e) => [e.textContent, e.classList.contains("word-goes-on")])).toEqual([["Sent", false], ["ence", true]]);
+      await point(parts[1].firstChild!, 2);
+      expect(lit()).toEqual([["look-up-word", "Sentence"]]);
+    });
+
+    it("shows that the first click starts reading: the sentence lights up, not the word", async () => {
+      useLearningStore.setState({ began: false });
+      await render();
+      expect(container.querySelector("[data-look-up]")).toBeNull();
+      await point(sentence().querySelector("ruby")!.firstChild!, 1);
+      expect(highlights.has("look-up-word")).toBe(false);
+      act(() => useLearningStore.getState().begin());
+      expect(container.querySelector("[data-look-up]")).not.toBeNull();
+    });
+
+    it("reads from the line under the mouse with the button beside it", async () => {
+      await render();
+      const box = { left: 100, right: 300, top: 10, bottom: 30, width: 200, height: 20 } as DOMRect;
+      const rects = Range.prototype.getClientRects;
+      Range.prototype.getClientRects = () => [box] as unknown as DOMRectList;
+      try {
+        const first = document.createTreeWalker(sentence(), NodeFilter.SHOW_TEXT).nextNode()!;
+        doc.caretPositionFromPoint = () => ({ offsetNode: first, offset: 0 });
+        await act(async () => {
+          sentence().dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 200, clientY: 20 }));
+          await new Promise((done) => requestAnimationFrame(() => done(null)));
+        });
+        const start = container.querySelector<HTMLButtonElement>('[aria-label="Read from this line"]')!;
+        expect([start.style.left, start.style.top]).toEqual(["70px", "8px"]);
+        act(() => start.click());
+        expect(player.seekToSentence).toHaveBeenCalledWith("c1-b1-s", 21);
+        expect(container.querySelector('[aria-label="Read from this line"]')).toBeNull();
+      } finally {
+        Range.prototype.getClientRects = rects;
+      }
+    });
+
+    it("keeps the sentence's own highlight when a click doesn't look words up", async () => {
+      useLearningStore.setState({ prefs: { ...useLearningStore.getState().prefs, lookUp: false } });
+      await render();
+      expect(container.querySelector("[data-look-up]")).toBeNull();
+      await point(sentence().querySelector("ruby")!.firstChild!, 1);
+      expect(highlights.has("look-up-word")).toBe(false);
+      expect(sentence().classList.contains("counterpart")).toBe(true);
+    });
+
+    it("draws the level under a word and colours a name, unless switched off", async () => {
+      await render();
+      const marked = () => [...sentence().querySelectorAll(".word-level, .word-name")].map((e) => [e.className, e.textContent]);
+      expect(marked()).toEqual([["word-level level-3", "Sentence"], ["word-name", "c1-b1"], ["word-level level-1", "hereひあ"]]);
+      act(() => useLearningStore.getState().setPrefs({ levels: false }));
+      expect(marked()).toEqual([]);
+      act(() => useLearningStore.getState().setPrefs({ levels: true }));
+      act(() => useLearningStore.setState({ language: "zh" }));
+      expect(marked()).toEqual([]);
+      window.localStorage.removeItem("reader.learning");
+    });
   });
 
   it("ignores a click that ends a text selection", async () => {
@@ -290,7 +446,12 @@ describe("TextView DOM behavior", () => {
 
   it("going to the voice's chapter while following scrolls to the sentence being read", async () => {
     const raf = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
-      (cb as FrameRequestCallback)(0);
+      // Runs at once; not the frames it asks for in turn (a place that is held).
+      if (!inFrame) {
+        inFrame = true;
+        (cb as FrameRequestCallback)(0);
+        inFrame = false;
+      }
       return 0;
     });
     try {
@@ -330,7 +491,7 @@ describe("TextView DOM behavior", () => {
   it("keyboard shortcuts keep working while the view is mounted (document-level)", async () => {
     await render();
     const actions = {
-      toggle: vi.fn(), seekRelativeSentence: vi.fn(), skip: vi.fn(), bookmark: vi.fn(), prevChapter: vi.fn(), nextChapter: vi.fn(),
+      toggle: vi.fn(), seekRelativeSentence: vi.fn(), skip: vi.fn(), bookmark: vi.fn(), saySlowly: vi.fn(), prevChapter: vi.fn(), nextChapter: vi.fn(),
       getSpeed: () => 1, setSpeed: vi.fn(), toggleHelp: vi.fn(), isHelpOpen: () => false, closeHelp: vi.fn(),
       toggleFocus: vi.fn(), isFocusMode: () => false, exitFocus: vi.fn(), toggleSidebar: vi.fn(),
     };

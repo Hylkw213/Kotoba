@@ -9,6 +9,7 @@ import 'package:kotoba_companion/player/logic/stream_plan.dart';
 import 'package:kotoba_companion/protocol/book_text.dart';
 import 'package:kotoba_companion/protocol/bundle.dart';
 import 'package:kotoba_companion/protocol/download_api.dart';
+import 'package:kotoba_companion/protocol/learning.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/stream_source.dart';
 import 'package:kotoba_companion/protocol/text_models.dart';
@@ -32,7 +33,7 @@ StreamChunk ch(int i, {bool skipped = false}) => StreamChunk(
 
 /// What part [i] sounds like in [voice] (so a test can tell voices apart).
 int voiceByte(String voice, int i) => switch (voice) {
-  'af' => i,
+  'af' => 1 + i, // never 0: zeros are a damaged part
   'bf' => 100 + i,
   _ => 200 + i,
 };
@@ -220,9 +221,11 @@ class FakeDesktop implements DownloadApi {
       TextChunk(id: c.id, index: c.index, text: 'text ${c.index}'),
   ];
 
+  ReferenceText? reference;
   @override
-  Future<BookText> getBookText(String docId) async =>
-      throw StateError('no text');
+  Future<ReferenceText?> getReferenceText(String docId) async => reference;
+  @override
+  Future<BookText> getBookText(String docId) async => const BookText();
 
   @override
   Future<Uint8List?> cover(String docId) async => null;
@@ -329,6 +332,39 @@ void main() {
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('kotoba_chunks');
     store = ChunkStore(tmp);
+  });
+
+  test(
+    'where to stop between the words is kept with a saved part (#325)',
+    () async {
+      const word = ChunkWord(0, 1, 0, 3, exact: true, stop: 1.02, quiet: 0.1);
+      await store.saveChunk(
+        'd',
+        'c0',
+        opus: Uint8List(1),
+        durationS: 2.5,
+        words: const [word],
+      );
+      final w = (await store.readWords('d', 'c0'))!.single;
+      expect((w.stop, w.quiet, w.exact), (1.02, 0.1, true));
+    },
+  );
+
+  test('a saved part gets its stops later, its length stays (#325)', () async {
+    await store.saveChunk(
+      'd',
+      'c0',
+      opus: Uint8List(1),
+      durationS: 2.5,
+      words: const [ChunkWord(0, 1, 0, 3, exact: true)],
+    );
+    const better = [ChunkWord(0, 1, 0, 3, exact: true, stop: 1.02, quiet: 0)];
+    await store.saveWords('d', 'c0', better);
+    expect((await store.readWords('d', 'c0'))!.single.stop, 1.02);
+    expect((await store.readMeta('d', 'c0'))!.durationS, 2.5);
+    // Not a part that isn't here: nothing is left behind.
+    await store.saveWords('d', 'c9', better);
+    expect(await store.readWords('d', 'c9'), isNull);
   });
   // dispose() stops a downloader without waiting, and stop() starts a last
   // manifest save; a test that ends with dispose() can leave that write

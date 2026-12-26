@@ -44,6 +44,7 @@ from app.services import audio_store
 from tests.conftest import read_sse
 from tests.dbwrite import write
 from tests.fake_engine import FakeEngine, make_transport
+from tests.test_learning_words import make_dictionary
 
 FIXTURES = Path(__file__).parents[3] / "apps/mobile/test/fixtures/api"
 UPDATE = os.environ.get("UPDATE_PHONE_FIXTURES") == "1"
@@ -112,9 +113,9 @@ def _dump(value: Any) -> Any:
 def _phone_settings() -> list[str]:
     """The desktop passes only these on to the phone."""
     js = (Path(__file__).parents[2] / "desktop/src/phone/server.js").read_text(encoding="utf-8")
-    m = re.search(r"const PHONE_SETTINGS = (\[[^\]]+\]);", js)
-    assert m is not None
-    names = json.loads(m[1])
+    lists = re.findall(r"const PHONE_(?:READ_)?SETTINGS = (\[[^\]]+\]);", js)
+    assert len(lists) == 2
+    names = [name for found in lists for name in json.loads(found)]
     assert not set(names) - Settings.model_fields.keys()
     return names
 
@@ -175,6 +176,46 @@ def _bundle(tmp_path: Path) -> dict[str, Any]:
     return {"timings": json.loads(meta), "bundle": {"base64": base64.b64encode(frames).decode()}}
 
 
+async def _learning(client) -> dict[str, Any]:
+    """Language learning: a book's translation and words, a look-up, the list."""
+    db = client.app.state.db
+    await client.put("/api/settings", json={"languages_read": ["en"]})
+    text = json.loads((get_docs_dir() / "doc1" / "text.json").read_text(encoding="utf-8"))
+    chapter, block = text["chapters"][0], text["blocks"][0]
+    block |= {"kind": "text", "text": "学习中文。", "char_start": 0, "char_end": 5, "chapter_id": chapter["id"]}
+    block["sentences"] = [block["sentences"][0] | {"id": "s1", "text": block["text"], "char_start": 0, "char_end": 5}]
+    chapter["block_ids"] = [block["id"]]
+    book = get_docs_dir() / "zh1"
+    book.mkdir()
+    (book / "text.json").write_text(json.dumps(text | {"chapters": [chapter], "blocks": [block]}), encoding="utf-8")
+    (book / "reference.json").write_text(json.dumps({
+        "kind": "translation", "language": "en", "reference_document_id": None,
+        "chapters": {}, "matches": [[["s1"], ["r1"], "Learning Chinese.", 0.9]],
+    }), encoding="utf-8")
+    await write(db, "INSERT INTO documents (id, title, filename, status, created_at, language, learning) "
+                    "VALUES ('zh1', 'A Chinese book', 'z.epub', 'ready', '2026-01-01', 'zh', 1)")
+    await write(db, "INSERT INTO book_references (document_id, language, status, created_at, updated_at) "
+                    "VALUES ('zh1', 'en', 'ready', '2026-01-01', '2026-01-01')")
+    made = [("学习", "xuéxí", "verb", ["to learn", "to study"], 1.0), ("中文", "zhōng wén", None, ["Chinese"], 1.0)]
+    make_dictionary("zh", "en", made)
+    saved = {"status": "known", "saved": True, "surface": "学习", "reading": "xuéxí", "definition": "to learn",
+             "note": "a note", "document_id": "zh1", "sentence_id": "s1", "sentence": "学习中文。", "reference": "Learning Chinese."}
+    assert (await client.put("/api/words/zh/学习", json=saved)).status_code == 200
+    out = {
+        "reference": (await client.get("/api/docs/zh1/reference")).json(),
+        "learning_models": (await client.get("/api/learning/models")).json(),
+        "dictionary": (await client.get("/api/learning/dictionaries/zh")).json(),
+        "dictionaries": [d for d in (await client.get("/api/learning/dictionaries")).json() if d["learning"] == "zh"],
+        "reference_text": (await client.get("/api/docs/zh1/reference/text")).json(),
+        "chapter_words": (await client.get("/api/docs/zh1/words", params={"chapter": chapter["id"]})).json(),
+        "word_lookup": (await client.get("/api/words/lookup", params={"language": "zh", "word": "学习"})).json(),
+        "words": (await client.get("/api/words", params={"saved": True})).json(),
+    }
+    for word in (out["words"][0], out["word_lookup"]["saved"]):
+        word["created_at"] = word["updated_at"] = word["synced_at"] = "2026-01-02T03:04:00+00:00"
+    return out
+
+
 async def _engines(client, tmp_path: Path, monkeypatch) -> dict[str, Any]:
     monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
     # The phone leaves out a mix of voices that isn't installed.
@@ -220,6 +261,7 @@ async def answers(client, tmp_path, monkeypatch) -> dict[str, Any]:
         | await _text_and_chunks(client)
         | await _engines(client, tmp_path, monkeypatch)
         | await _remote(client)
+        | await _learning(client)
     )
 
 

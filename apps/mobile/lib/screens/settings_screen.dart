@@ -19,6 +19,7 @@ import '../state/download_manager.dart';
 import 'pair_screen.dart';
 import 'phone_voice_screen.dart';
 import 'start_screen.dart';
+import 'words_screen.dart';
 import '../ui/ui.dart';
 
 class _Section extends StatelessWidget {
@@ -158,6 +159,19 @@ class SettingsScreen extends StatelessWidget {
                     PhoneVoiceSettingTile(voices: deps.player!.phoneVoices!),
                   if (deps.player?.listening != null)
                     ListeningStatsTile(repository: deps.player!.listening!),
+                  if (app.languagesLearning.isNotEmpty)
+                    ListTile(
+                      key: const Key('saved-words'),
+                      title: const Text('Saved words'),
+                      subtitle: const Text(
+                        'From the books you are learning a language with',
+                      ),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const WordsScreen(),
+                        ),
+                      ),
+                    ),
                 ],
               ),
               if (deps.reading case final reading?) ...[

@@ -46,7 +46,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 49
+SCHEMA_VERSION = 51
 
 # Zonos voices renamed in schema 46: languages without a Zonos preset of their
 # own were read with the English presets, which read them with an English
@@ -130,6 +130,50 @@ CREATE TABLE IF NOT EXISTS collection_items (
     PRIMARY KEY (collection_id, document_id)
 );
 CREATE INDEX IF NOT EXISTS idx_collection_items_doc ON collection_items (document_id);
+"""
+
+
+# "Language learning": same statements as in schema.sql.
+_LEARNING_DDL = """
+CREATE TABLE IF NOT EXISTS book_references (
+    document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    reference_document_id TEXT REFERENCES documents(id) ON DELETE CASCADE,
+    language TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'waiting',
+    error TEXT,
+    chapters_json TEXT NOT NULL DEFAULT '{}',
+    fixes_json TEXT NOT NULL DEFAULT '[]',
+    covered REAL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS words (
+    language TEXT NOT NULL,
+    lemma TEXT NOT NULL,
+    status TEXT NOT NULL,
+    saved INTEGER NOT NULL DEFAULT 0,
+    surface TEXT,
+    reading TEXT,
+    definition TEXT,
+    note TEXT,
+    document_id TEXT REFERENCES documents(id) ON DELETE SET NULL,
+    document_title TEXT,
+    sentence_id TEXT,
+    sentence TEXT,
+    reference TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    synced_at TEXT NOT NULL,
+    PRIMARY KEY (language, lemma)
+);
+CREATE INDEX IF NOT EXISTS idx_words_synced ON words (synced_at);
+CREATE TABLE IF NOT EXISTS word_splits (
+    language TEXT NOT NULL,
+    text TEXT NOT NULL,
+    parts_json TEXT NOT NULL,
+    PRIMARY KEY (language, text)
+);
 """
 
 
@@ -338,6 +382,22 @@ async def open_db(db_path: Path, *, allow_newer: bool = False) -> Database:
         await reader.close()
         raise
     return Database(reader, writer)
+
+
+async def _add_column(conn: aiosqlite.Connection, table: str, column: str, kind: str) -> None:
+    cur = await conn.execute(f"PRAGMA table_info({table})")
+    if column not in {r[1] for r in await cur.fetchall()}:
+        await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+
+
+async def _add_tidy(conn: aiosqlite.Connection) -> None:
+    await _add_column(conn, "settings", "organize_library", "INTEGER NOT NULL DEFAULT 0")
+    await _add_column(conn, "settings", "tidied_folder", "TEXT")
+    await _add_column(conn, "documents", "placed_path", "TEXT")
+    await conn.execute(
+        "CREATE TABLE IF NOT EXISTS library_moves (id INTEGER PRIMARY KEY, folder TEXT NOT NULL, "
+        "from_path TEXT NOT NULL, to_path TEXT NOT NULL, moved_at TEXT NOT NULL)"
+    )
 
 
 async def _migrate(conn: aiosqlite.Connection, *, allow_newer: bool = False) -> None:
@@ -1014,19 +1074,33 @@ async def _migrate(conn: aiosqlite.Connection, *, allow_newer: bool = False) -> 
         # Tidying the library folder (app/services/library_tidy.py, ADR 50):
         # the setting, the folder it was agreed to for, what each book was
         # named, and every rename so it can be undone.
-        for table, column, kind in (
-            ("settings", "organize_library", "INTEGER NOT NULL DEFAULT 0"),
-            ("settings", "tidied_folder", "TEXT"),
-            ("documents", "placed_path", "TEXT"),
-        ):
-            cur = await conn.execute(f"PRAGMA table_info({table})")
-            if column not in {r[1] for r in await cur.fetchall()}:
-                await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
-        await conn.execute(
-            "CREATE TABLE IF NOT EXISTS library_moves (id INTEGER PRIMARY KEY, folder TEXT NOT NULL, "
-            "from_path TEXT NOT NULL, to_path TEXT NOT NULL, moved_at TEXT NOT NULL)"
-        )
+        await _add_tidy(conn)
         await conn.execute("PRAGMA user_version = 49")
+        await conn.commit()
+
+    if version < 50:
+        # "Language learning" (#325): reference editions, words, and the
+        # languages the user reads. See schema.sql.
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "languages_read_json" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings ADD COLUMN languages_read_json TEXT NOT NULL DEFAULT '[]'")
+        await conn.executescript(_LEARNING_DDL)
+        await conn.execute("PRAGMA user_version = 50")
+        await conn.commit()
+
+    if version < 51:
+        # `documents.learning`: the books in Learning; and
+        # `documents.to_library`: added in the app, to be put in the library
+        # folder (services/library_add.py).
+        # A database of a test build of #325 had learning as its version 49
+        # and never got the tidying.
+        await _add_tidy(conn)
+        cur = await conn.execute("PRAGMA table_info(documents)")
+        if "learning" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE documents ADD COLUMN learning INTEGER NOT NULL DEFAULT 0")
+            await conn.execute("UPDATE documents SET learning = 1 WHERE id IN (SELECT document_id FROM book_references)")
+        await _add_column(conn, "documents", "to_library", "INTEGER NOT NULL DEFAULT 0")
+        await conn.execute("PRAGMA user_version = 51")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

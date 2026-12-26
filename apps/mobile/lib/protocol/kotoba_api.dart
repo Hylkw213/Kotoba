@@ -8,6 +8,7 @@ import '../connect/sse_parser.dart';
 import 'book_text.dart';
 import 'bundle.dart';
 import 'bookmark.dart';
+import 'learning.dart';
 import 'listening_session.dart';
 import 'models.dart';
 import 'reverse_pool.dart';
@@ -30,6 +31,34 @@ class KotobaApi {
   HttpClient? _client;
 
   static const _base = 'http://kotoba-desktop';
+
+  /// When bytes of a transfer last came in (or went out).
+  DateTime? _movedAt;
+  void _moved() => _movedAt = DateTime.now();
+
+  final _reads = <_Read>{};
+
+  /// Ends the transfers that got nothing for [idle] (as [TransferStalled]).
+  /// After the link was gone for a while, a socket from before can stay
+  /// silent for as long again, while a new one works at once: called when
+  /// the desktop answers on a new one.
+  void dropStalled(Duration idle) {
+    final now = DateTime.now();
+    for (final t in _reads.toList()) {
+      if (now.difference(t.at) >= idle) t.stop();
+    }
+  }
+
+  /// The body of [res], chunk by chunk.
+  _Read _body(HttpClientResponse res, Duration stall) =>
+      _Read(this, StreamIterator(res), stall);
+
+  /// Whether a transfer moved within [d]: then the desktop is there,
+  /// however long another request has to wait on the busy link.
+  bool movedWithin(Duration d) {
+    final at = _movedAt;
+    return at != null && DateTime.now().difference(at) < d;
+  }
 
   HttpClient get _http {
     final c = _client;
@@ -635,16 +664,23 @@ class KotobaApi {
   }
 
   /// Word timings of a synthesized chunk, or null while it is not ready.
+  /// [stops]: with where to stop after each word; can take a few seconds.
   Future<List<ChunkWord>?> chunkWords(
     String docId,
     String chunkId,
     String engineId,
-    String voiceId,
-  ) async {
+    String voiceId, {
+    bool stops = false,
+  }) async {
     final res = await _send(
       'GET',
       '/api/docs/$docId/audio/$chunkId.json',
-      query: {'e': engineId, 'v': voiceId, 's': '1.0'},
+      query: {
+        'e': engineId,
+        'v': voiceId,
+        's': '1.0',
+        if (stops) 'stops': 'true',
+      },
       timeout: const Duration(seconds: 20),
     );
     final body = await _readBody(res).timeout(const Duration(seconds: 20));
@@ -711,9 +747,9 @@ class KotobaApi {
       throw ApiException(res.statusCode, await _readBody(res, idle: stall));
     }
     final b = BytesBuilder(copy: false);
-    final it = StreamIterator(res);
+    final it = _body(res, stall);
     try {
-      while (await it.moveNext().timeout(stall)) {
+      while (await it.moveNext()) {
         b.add(it.current);
       }
     } finally {
@@ -761,9 +797,9 @@ class KotobaApi {
       throw ApiException(res.statusCode, body);
     }
     final parser = BundleParser();
-    final it = StreamIterator(res);
+    final it = _body(res, stall);
     try {
-      while (await it.moveNext().timeout(stall)) {
+      while (await it.moveNext()) {
         for (final p in parser.add(it.current)) {
           onPart(p);
         }
@@ -852,6 +888,248 @@ class KotobaApi {
 
   Future<void> deleteBookmark(String id, {String? deletedAt}) =>
       _json('DELETE', '/api/bookmarks/$id', query: {'deleted_at': ?deletedAt});
+
+  // --- language learning (#325) ---
+
+  /// The translation beside a book; null when it has none (or not yet).
+  Future<ReferenceText?> getReferenceText(String docId) async {
+    try {
+      final j = await _json(
+        'GET',
+        '/api/docs/$docId/reference/text',
+        timeout: const Duration(seconds: 30),
+      );
+      return ReferenceText.fromJson(j as Map<String, dynamic>);
+    } on ApiException catch (e) {
+      if (e.notFound || e.status == 409) return null;
+      rethrow;
+    }
+  }
+
+  /// What stands beside a book, or null for nothing.
+  Future<ReferenceState?> getReference(String docId) async =>
+      ReferenceState.fromJson(
+        await _json(
+          'GET',
+          '/api/docs/$docId/reference',
+          timeout: const Duration(seconds: 20),
+        ),
+      );
+
+  /// Puts another book ([bookId]) beside it, or has it translated into
+  /// [translateTo]: exactly one of them.
+  Future<ReferenceState?> setReference(
+    String docId, {
+    String? bookId,
+    String? translateTo,
+  }) async => ReferenceState.fromJson(
+    await _json(
+      'PUT',
+      '/api/docs/$docId/reference',
+      jsonBody: {
+        'reference_document_id': ?bookId,
+        'translate_to': ?translateTo,
+      },
+      timeout: const Duration(seconds: 20),
+    ),
+  );
+
+  Future<void> removeReference(String docId) => _json(
+    'DELETE',
+    '/api/docs/$docId/reference',
+    timeout: const Duration(seconds: 20),
+  );
+
+  /// Matches (or translates) once more after it failed.
+  Future<void> retryReference(String docId) => _json(
+    'POST',
+    '/api/docs/$docId/reference/retry',
+    timeout: const Duration(seconds: 20),
+  );
+
+  /// Learning on or off for a book.
+  Future<void> setLearning(String docId, bool on) => _json(
+    'PATCH',
+    '/api/docs/$docId/settings',
+    jsonBody: {'learning': on},
+    timeout: const Duration(seconds: 20),
+  );
+
+  /// Not "Listen only": the computer doesn't delete it once it is closed.
+  Future<void> keepBook(String docId) => _json(
+    'PATCH',
+    '/api/docs/$docId/settings',
+    jsonBody: {'ephemeral': false},
+    timeout: const Duration(seconds: 20),
+  );
+
+  /// The models that match and translate books.
+  Future<List<LearningAsset>> learningModels() async => [
+    for (final m
+        in await _json(
+              'GET',
+              '/api/learning/models',
+              timeout: const Duration(seconds: 20),
+            )
+            as List)
+      LearningAsset.fromJson(m as Map<String, dynamic>),
+  ];
+
+  /// The dictionary for the words of [language], there or not; null when
+  /// there is none.
+  Future<DictionaryChoice?> dictionaryFor(String language) async {
+    final j = await _json(
+      'GET',
+      '/api/learning/dictionaries/$language',
+      timeout: const Duration(seconds: 20),
+    );
+    return j is Map<String, dynamic> ? DictionaryChoice.fromJson(j) : null;
+  }
+
+  /// The computer gets a dictionary; [dictionaryProgress] says how far it is.
+  Future<void> installDictionary(String learning, String reading) => _json(
+    'PUT',
+    '/api/learning/dictionaries/$learning/$reading',
+    timeout: const Duration(seconds: 20),
+  );
+
+  Future<DictionaryProgress?> dictionaryProgress(
+    String learning,
+    String reading,
+  ) async {
+    final all =
+        await _json(
+              'GET',
+              '/api/learning/dictionaries',
+              timeout: const Duration(seconds: 20),
+            )
+            as List;
+    for (final d in all.whereType<Map<String, dynamic>>()) {
+      if (d['learning'] == learning && d['reading'] == reading) {
+        return (
+          installed: d['installed'] == true,
+          percent: (d['progress'] as num?)?.toDouble(),
+          error: d['error'] as String?,
+        );
+      }
+    }
+    return null;
+  }
+
+  /// The words of each sentence of a chapter, by sentence id.
+  Future<Map<String, List<WordToken>>> chapterWords(
+    String docId,
+    String chapterId,
+  ) async => chapterWordsFromJson(
+    await _json(
+          'GET',
+          '/api/docs/$docId/words',
+          query: {'chapter': chapterId},
+          timeout: const Duration(seconds: 30),
+        )
+        as Map<String, dynamic>,
+  );
+
+  /// [reading], [before] and [after] tell which of several words written the
+  /// same is meant (Chinese and Japanese).
+  Future<WordLookup> lookUp(
+    String language,
+    String word,
+    String lemma, {
+    String? reading,
+    String before = '',
+    String after = '',
+  }) async => WordLookup.fromJson(
+    await _json(
+          'GET',
+          '/api/words/lookup',
+          query: {
+            'language': language,
+            'word': word,
+            'lemma': lemma,
+            'reading': ?reading,
+            if (before.isNotEmpty) 'before': before,
+            if (after.isNotEmpty) 'after': after,
+          },
+          timeout: const Duration(seconds: 20),
+        )
+        as Map<String, dynamic>,
+  );
+
+  Future<List<SavedWord>> savedWords() async => [
+    for (final w
+        in await _json(
+              'GET',
+              '/api/words',
+              query: {'saved': 'true'},
+              timeout: const Duration(seconds: 20),
+            )
+            as List)
+      SavedWord.fromJson(w as Map<String, dynamic>),
+  ];
+
+  /// Which word of [translation] says [word], which stands between [before]
+  /// and [after]; null when none is likely to.
+  Future<SaidHere?> findInTranslation({
+    required String before,
+    required String word,
+    required String after,
+    required String language,
+    required String translation,
+    required String translationLanguage,
+    required List<String> meanings,
+    required String meaningsLanguage,
+  }) async {
+    final j = await _json(
+      'POST',
+      '/api/words/in-sentence',
+      jsonBody: {
+        'before': before,
+        'word': word,
+        'after': after,
+        'language': language,
+        'translation': translation,
+        'translation_language': translationLanguage,
+        'meanings': meanings.take(80).toList(),
+        'meanings_language': meaningsLanguage,
+      },
+      timeout: const Duration(seconds: 30),
+    );
+    return j is Map<String, dynamic> ? SaidHere.fromJson(j) : null;
+  }
+
+  /// Saves a word, or changes only what [body] names of it.
+  Future<void> putWord(
+    String language,
+    String lemma,
+    Map<String, Object?> body,
+  ) => _json(
+    'PUT',
+    '/api/words/$language/${Uri.encodeComponent(lemma)}',
+    jsonBody: body,
+    timeout: const Duration(seconds: 20),
+  );
+
+  /// A word or sentence out loud (Ogg/Opus); slow the first time.
+  Future<Uint8List> say(String language, String text, {String? docId}) async {
+    final res = await _send(
+      'GET',
+      '/api/learning/say',
+      query: {'language': language, 'text': text, 'doc_id': ?docId},
+      timeout: const Duration(seconds: 60),
+    );
+    if (res.statusCode != 200) {
+      throw ApiException(
+        res.statusCode,
+        await _readBody(res, idle: kStallTimeout),
+      );
+    }
+    final b = BytesBuilder(copy: false);
+    await for (final c in res.timeout(kStallTimeout)) {
+      b.add(c);
+    }
+    return b.takeBytes();
+  }
 
   // --- listening stats ---
 
@@ -999,11 +1277,11 @@ class KotobaApi {
     );
     var done = have;
     var lastReport = DateTime.fromMillisecondsSinceEpoch(0);
-    final it = StreamIterator(res);
+    final it = _body(res, stall);
     final off = cancel?.listen(() => unawaited(it.cancel()));
     try {
       // moveNext completes false when cancelled mid-wait.
-      while (await it.moveNext().timeout(stall)) {
+      while (await it.moveNext()) {
         if (cancel?.isCancelled ?? false) break;
         final chunk = it.current;
         sink.add(chunk);
@@ -1092,6 +1370,7 @@ class KotobaApi {
               throw TimeoutException('Desktop stopped accepting data', stall);
             },
           );
+          _moved();
         }
       } finally {
         await it.cancel();
@@ -1155,4 +1434,50 @@ ContentRange? parseContentRange(String? v) {
 String sanitizeMultipartFilename(String s) {
   final c = s.replaceAll(RegExp(r'[\x00-\x1f\x7f"\\]'), '_');
   return c.isEmpty ? 'book' : c;
+}
+
+/// A transfer ended because nothing came in over its connection while the
+/// desktop answered on another ([KotobaApi.dropStalled]): ask again.
+class TransferStalled implements Exception {
+  @override
+  String toString() => 'TransferStalled';
+}
+
+/// A response being read: a [TimeoutException] after [stall] without a
+/// chunk, a [TransferStalled] once [KotobaApi.dropStalled] ended it.
+class _Read implements StreamIterator<List<int>> {
+  _Read(this._api, this._it, this.stall) {
+    _api._reads.add(this);
+  }
+  final KotobaApi _api;
+  final StreamIterator<List<int>> _it;
+  final Duration stall;
+  DateTime at = DateTime.now();
+  bool _stopped = false;
+
+  void stop() {
+    _stopped = true;
+    unawaited(cancel());
+  }
+
+  @override
+  List<int> get current => _it.current;
+
+  @override
+  Future<bool> moveNext() async {
+    // A cancel mid-wait makes the inner one complete with false.
+    final more = await _it.moveNext().timeout(stall);
+    if (_stopped) throw TransferStalled();
+    if (more) {
+      at = DateTime.now();
+      _api._moved();
+    }
+    return more;
+  }
+
+  @override
+  Future<void> cancel() async {
+    _api._reads.remove(this);
+    await _it.cancel();
+  }
 }

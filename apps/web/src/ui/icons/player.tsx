@@ -60,6 +60,13 @@ export const SentenceForwardGlyph = (p: P) => (
     <path d="M19.5 12H9a5 5 0 0 0-5 5v1" />
   </Stroke>
 );
+export const TurtleGlyph = (p: P) => (
+  <Stroke {...p}>
+    <path d="M4 15.5a6.5 6.5 0 0 1 13 0z" />
+    <path d="M17 13.5c.3-2 1.2-3 2.5-3a2 2 0 0 1 2 2c0 1.9-1.6 3-4.5 3" />
+    <path d="M6.5 15.5V18M14.5 15.5V18M8.5 15.5l2-3.5 2 3.5" />
+  </Stroke>
+);
 export const MoreGlyph = (p: P) => (
   <Fill {...p} size={p.size ?? 18}>
     <circle cx="5" cy="12" r="1.8" />

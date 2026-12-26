@@ -23,6 +23,7 @@ import 'player_host.dart';
 import 'reading_sheet.dart';
 import 'logic/speed.dart';
 import 'skip_icon.dart';
+import 'turtle_button.dart';
 import 'read_along_model.dart' show TextStatus;
 import 'read_along_view.dart';
 import 'small_window.dart';
@@ -307,7 +308,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             color: cs.onSurfaceVariant,
                           ),
                         ),
-                        onPressed: () => showReadingSheet(context, reading),
+                        onPressed: () => showReadingSheet(
+                          context,
+                          reading,
+                          hasTranslation: c.learning?.reference != null,
+                          machine: c.learning?.reference?.machine ?? false,
+                          learning: c.learning?.language(),
+                          canPace: c.listening != null,
+                          noVoice: c.learning?.noVoice ?? false,
+                        ),
                       ),
                     const DevicesButton(),
                     PopupMenuButton<Object>(
@@ -879,6 +888,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: Row(
           children: [
             Expanded(child: _speedAction(context)),
+            if (_turtle() case final turtle?)
+              Expanded(child: Center(child: turtle)),
             Expanded(child: Center(child: _skipBackButton())),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -951,6 +962,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ],
             ),
     );
+  }
+
+  /// Only in a book in a language being learned.
+  Widget? _turtle() {
+    final l = c.listening;
+    return l == null || c.learning?.language() == null
+        ? null
+        : TurtleButton(listening: l);
   }
 
   Widget _skipBackButton() => TouchIconButton(
@@ -1031,37 +1050,44 @@ class _PlayerScreenState extends State<PlayerScreen> {
     required bool foldable,
   }) {
     const gap = SizedBox(width: 4);
+    final turtle = _turtle();
     return [
       ListenableBuilder(
         listenable: c,
         builder: (context, _) => _seekAndTimes(context, cs),
       ),
       const SizedBox(height: 2),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          TouchIconButton(
-            key: const Key('prev-chapter'),
-            tooltip: 'Previous chapter',
-            iconSize: 24,
-            size: 44,
-            icon: const Icon(Icons.skip_previous_rounded),
-            onPressed: c.hasChapters ? c.previousChapter : null,
-          ),
-          _skipBackButton(),
-          gap,
-          _playButton(cs),
-          gap,
-          _skipForwardButton(),
-          TouchIconButton(
-            key: const Key('next-chapter'),
-            tooltip: 'Next chapter',
-            iconSize: 24,
-            size: 44,
-            icon: const Icon(Icons.skip_next_rounded),
-            onPressed: c.hasChapters ? c.nextChapter : null,
-          ),
-        ],
+      // The turtle makes it wider than a small phone.
+      FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            ?turtle,
+            TouchIconButton(
+              key: const Key('prev-chapter'),
+              tooltip: 'Previous chapter',
+              iconSize: 24,
+              size: 44,
+              icon: const Icon(Icons.skip_previous_rounded),
+              onPressed: c.hasChapters ? c.previousChapter : null,
+            ),
+            _skipBackButton(),
+            gap,
+            _playButton(cs),
+            gap,
+            _skipForwardButton(),
+            TouchIconButton(
+              key: const Key('next-chapter'),
+              tooltip: 'Next chapter',
+              iconSize: 24,
+              size: 44,
+              icon: const Icon(Icons.skip_next_rounded),
+              onPressed: c.hasChapters ? c.nextChapter : null,
+            ),
+            if (turtle != null) const SizedBox(width: 48), // Play in the middle
+          ],
+        ),
       ),
       const SizedBox(height: 4),
       // Always on screen, one line: what is set (speed, a running timer)

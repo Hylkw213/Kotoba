@@ -130,6 +130,13 @@ vi.mock("./api/sse", () => ({
   globalEventsUrl: () => "/api/events",
 }));
 
+const mockSavedWords = vi.fn(async (): Promise<unknown[]> => []);
+vi.mock("./api/learning", () => ({ listReferences: async () => [], listSavedWords: () => mockSavedWords() }));
+vi.mock("./components/AddToLearningDialog", () => ({
+  AddToLearningDialog: ({ files }: { files?: File[] }) => <div data-testid="add-learning">{files?.map((f) => f.name).join()}</div>,
+}));
+vi.mock("./components/WordsTab", () => ({ WordsTab: () => <div data-testid="words" /> }));
+
 vi.mock("./api/client", () => ({
   syncLibrary: (...args: unknown[]) => mockSyncLibrary(...args),
   getLibraryStatus: (...args: unknown[]) => mockGetLibraryStatus(...args),
@@ -223,6 +230,7 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     engine_id: null,
     voice_id: null,
     speed: 1,
+    learning: false,
     skip_captions: false,
     skip_footnotes: false,
     skip_tables: false,
@@ -477,7 +485,7 @@ describe("App library page nav (All books / Uploads / Queue)", () => {
     // The unconfigured empty state (LibraryTab is real here) -- see the
     // dedicated describe block below for its own assertions.
     expect(container.querySelector(".ui-empty-state-title")?.textContent).toBe(
-      "No library folder configured",
+      "No books yet",
     );
   });
 
@@ -495,7 +503,20 @@ describe("App library page nav (All books / Uploads / Queue)", () => {
     expect(window.localStorage.getItem("panels.sidebarTab")).toBe("queue");
   });
 
+  it("has Uploads only while there are books in the folder and books that aren't", async () => {
+    const has = async (...docs: ReturnType<typeof testDoc>[]) => {
+      mockDocuments = docs;
+      await act(async () => root.render(<App key={docs.length} />));
+      return navItem("Uploads") !== undefined;
+    };
+    const inFolder = testDoc({ id: "a", library_book_id: "a.epub" });
+    expect(await has()).toBe(false);
+    expect(await has(inFolder)).toBe(false);
+    expect(await has(inFolder, testDoc({ id: "b", library_book_id: null, status: "ready" }))).toBe(true);
+  });
+
   it('switching back to "Uploads" restores upload + the Library grid', async () => {
+    mockDocuments = [testDoc({ id: "a", library_book_id: "a.epub" }), testDoc({ id: "b", library_book_id: null, status: "ready" })];
     await act(async () => {
       root.render(<App />);
     });
@@ -657,7 +678,7 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
     window.localStorage.clear();
   });
 
-  it("shows the unconfigured empty state with an Open Settings button when no library_folder_path is set", async () => {
+  it("shows the unconfigured empty state with ways to add a book when no library_folder_path is set", async () => {
     mockSettings = { ...baseSettings(), library_folder_path: null };
     await act(async () => {
       root.render(<App />);
@@ -667,8 +688,9 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
     });
 
     expect(container.querySelector(".ui-empty-state-title")?.textContent).toBe(
-      "No library folder configured",
+      "No books yet",
     );
+    expect(container.querySelector('.library-first-actions input[type="file"]')).toBeTruthy();
     const openSettingsButton = container.querySelector<HTMLButtonElement>(".library-tab-open-settings");
     expect(openSettingsButton).toBeTruthy();
 
@@ -743,10 +765,51 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
     });
 
     expect(capturedLibraryProps?.emptyMessage).toBe(
-      "No books found in /home/me/Books — add books there (PDF, EPUB, MOBI, Word, text or Markdown), then Rescan now in Settings.",
+      "No books found in /home/me/Books — add one here (PDF, EPUB, MOBI, Word, text or Markdown), or put books in that folder and choose Rescan now in Settings.",
     );
+    // Every book, uploads too.
     expect(capturedLibraryProps?.filter?.(testDoc({ library_book_id: "x.epub" }))).toBe(true);
-    expect(capturedLibraryProps?.filter?.(testDoc({ library_book_id: null }))).toBe(false);
+    expect(capturedLibraryProps?.filter?.(testDoc({ library_book_id: null }))).toBe(true);
+  });
+
+  const chip = () => [...document.querySelectorAll<HTMLButtonElement>(".collection-chip")].find((b) => b.textContent!.startsWith("Language learning"));
+  const navLabels = () => [...document.querySelectorAll(".nav-item")].map((b) => b.textContent);
+  const drop = () => {
+    const e = new Event("drop", { bubbles: true, cancelable: true });
+    Object.assign(e, { dataTransfer: { types: ["Files"], files: [new File(["a"], "a.epub")] } });
+    document.body.dispatchEvent(e);
+  };
+
+  it("has the Learning collection and Words once a book is learned with, uploads without a folder too", async () => {
+    mockDocuments = [testDoc({ id: "es", learning: true }), testDoc({ id: "en" })];
+    await act(async () => root.render(<App />));
+    await act(async () => switchToLibraryTab());
+    expect(navLabels()).toContain("Words");
+    expect(document.querySelector('[data-testid="add-learning"]')).toBeNull();
+    await act(async () => chip()!.click());
+    expect(capturedLibraryProps?.filter?.(mockDocuments[0])).toBe(true);
+    expect(capturedLibraryProps?.filter?.(mockDocuments[1])).toBe(false);
+    // Books dropped here are books to learn with.
+    await act(async () => drop());
+    expect(document.querySelector('[data-testid="add-learning"]')?.textContent).toBe("a.epub");
+  });
+
+  it("shows every book again when the last one to learn with is gone", async () => {
+    window.localStorage.setItem("library.shelf", "learning");
+    mockDocuments = [testDoc({ id: "en" })];
+    await act(async () => root.render(<App />));
+    await act(async () => switchToLibraryTab());
+    expect(chip()).toBeUndefined();
+    expect(navLabels()).not.toContain("Words");
+    expect(capturedLibraryProps?.filter?.(mockDocuments[0])).toBe(true);
+    // Nor does a book added later bring the collection back on screen.
+    expect(window.localStorage.getItem("library.shelf")).toBeNull();
+  });
+
+  it("keeps Words while there are saved words", async () => {
+    mockSavedWords.mockResolvedValueOnce([{}]);
+    await act(async () => root.render(<App />));
+    expect(navLabels()).toContain("Words");
   });
 });
 
@@ -994,7 +1057,7 @@ describe("App settings.changed (#205)", () => {
     mockLoadSettings.mockReset();
     mockLoadLibrary.mockReset();
     await act(async () => {
-      mockSseHandlers.get("/api/events")!["settings.changed"]({ reason });
+      for (const handlers of mockSseSubscriptions) handlers["settings.changed"]?.({ reason });
     });
   }
 

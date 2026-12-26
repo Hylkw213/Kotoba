@@ -369,3 +369,24 @@ def test_author_name_rule_does_not_hit_real_chapters(tmp_path):
     doc2 = make_doc([("Cover", []), ("THUCYDIDES", prose(80)), ("Introduction", long_body()), ("Chapter 1", long_body())])
     bs2 = find_body_start(doc2, epub)
     assert bs2 and bs2.chapter_id == "ch-1"
+
+
+# ---- Chinese and Japanese --------------------------------------------------
+
+
+def test_chapters_without_spaces_are_not_empty():
+    # Counted by spaces, 13 paragraphs are 13 words: a chapter with nothing in it.
+    body = ["親譲りの無鉄砲で小供の時から損ばかりしている。小学校に居る時分学校の二階から飛び降りて一週間ほど腰を抜かした事がある。"] * 13
+    assert find_body_start(make_doc([("一", body), ("二", body), ("三", body * 3)])) is None
+    assert find_body_start(make_doc([("鉄砲", body), ("赤シャツ", body), ("山嵐", body * 3)])) is None
+
+
+def test_skips_chinese_and_japanese_packaging():
+    body = ["話表美猴王得了姓名，怡然踴躍，對菩提前作禮啟謝。那祖師即命大眾引孫悟空出二門外。"] * 40
+    for first in ("封面", "目錄", "目 次", "版权信息", "奥付"):
+        bs = find_body_start(make_doc([(first, ["第一回", "第二回"]), ("第一回 靈根育孕", body), ("第二回", body)]))
+        assert bs and bs.chapter_id == "ch-1", first
+    for title in ("序", "自序", "はじめに", "第三章", "十二", "楔子"):
+        assert is_reading_title(title), title
+    for title in ("目次", "序盤の海", "一人の男"):
+        assert not is_reading_title(title), title

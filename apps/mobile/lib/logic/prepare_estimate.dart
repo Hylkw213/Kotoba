@@ -163,6 +163,11 @@ const _names = {
 /// "nl-NL" -> "Dutch"; the tag itself for a language not listed.
 String languageName(String tag) => _names[primaryLanguage(tag)] ?? tag;
 
+/// The languages to choose from, by name, with [extra] among them.
+List<String> languageChoices([Iterable<String?> extra = const []]) =>
+    {..._names.keys, for (final t in extra) ?primaryLanguage(t)}.toList()
+      ..sort((a, b) => languageName(a).compareTo(languageName(b)));
+
 /// [engine]'s voices that can read a book in [language] (all of them when
 /// it is unknown).
 List<EngineVoice> voicesFor(EngineInfo? engine, String? language) {

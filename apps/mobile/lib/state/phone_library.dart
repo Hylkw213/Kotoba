@@ -96,8 +96,12 @@ class PhoneLibrary extends ChangeNotifier {
   }
 
   /// Puts [doc] in the Library (again at the top when it was there).
-  Future<void> add(DocSummary doc) {
+  ///
+  /// A bare [doc] (no filename: a row of the computer's queue, a file it
+  /// sent) knows only the title, and never replaces what is known already.
+  Future<void> add(DocSummary doc) async {
     final had = _books[doc.id];
+    if (had != null && doc.filename.isEmpty) return;
     _books[doc.id] = (doc: doc, addedAt: had?.addedAt ?? DateTime.now());
     _docs = null;
     if (had == null) notifyListeners();

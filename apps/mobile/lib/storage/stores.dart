@@ -73,6 +73,7 @@ class DesktopStore {
     await _prefs.remove(_pendingKey);
     await _prefs.remove(_libraryKey);
     await _prefs.remove(_versionKey);
+    await _prefs.remove(_learningKey);
   }
 
   /// The desktop's version of Kotoba when it was last in reach: null = not
@@ -102,6 +103,13 @@ class DesktopStore {
   /// chapter"), cached so Settings shows it, and can change it, offline.
   bool get startAtBody => _prefs.getBool('start_at_body') ?? true;
   Future<void> saveStartAtBody(bool v) => _prefs.setBool('start_at_body', v);
+
+  /// The languages being learned ("es"), set on the desktop.
+  static const _learningKey = 'languages_learning';
+  List<String> get languagesLearning =>
+      _prefs.getStringList(_learningKey) ?? const [];
+  Future<void> saveLanguagesLearning(List<String> v) =>
+      _prefs.setStringList(_learningKey, v);
 
   /// The desktop's global `auto_rewind` setting, cached so it applies while
   /// offline (default on until the desktop says otherwise).
@@ -141,6 +149,9 @@ class UploadItem {
   UploadStatus status;
   String? error;
   double progress; // not persisted
+
+  /// The book it became on the computer, once sent (not persisted).
+  String? docId;
   final DateTime addedAt;
 
   /// When the first upload attempt started (persisted, survives re-queueing).

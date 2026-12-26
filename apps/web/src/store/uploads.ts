@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import type { Document } from "../api/types";
+import { addToCollection } from "../api/client";
+import { useCollectionsStore } from "./collections";
 import { useReaderStore } from "./reader";
 
 /** The message shown for an upload that failed. `uploadAndTrack` throws
@@ -118,7 +120,11 @@ export const useUploadsStore = create<UploadsState>((set, get) => ({
 
 /** Adds the files of a drop or a file picker, and opens the book when it was
  * a single one that was read in, as a single upload always did. */
-export async function addAndOpen(files: File[], open: (docId: string) => void): Promise<void> {
+export async function addAndOpen(files: File[], open: (docId: string) => void, collectionId: string | null = null): Promise<void> {
   const run = await useUploadsStore.getState().addFiles(files);
+  if (collectionId && run.added.length > 0) {
+    await Promise.all(run.added.map((d) => addToCollection(collectionId, d.id).catch(() => {})));
+    await Promise.all([useCollectionsStore.getState().load(), useReaderStore.getState().loadLibrary()]);
+  }
   if (files.length === 1 && run.added.length === 1) open(run.added[0].id);
 }

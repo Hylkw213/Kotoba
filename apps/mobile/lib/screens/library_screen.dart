@@ -31,6 +31,7 @@ import '../widgets/error_state.dart';
 import '../widgets/prepare_sheet.dart';
 import '../widgets/skeleton.dart';
 import 'book_menu.dart';
+import 'learning_pair_screen.dart';
 import '../ui/ui.dart';
 import '../widgets/confirm_stop.dart';
 import 'home_shell.dart' show homeTab, kDownloadsTab, kLibraryTab;
@@ -101,6 +102,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// when the phone has such books, else All books (#344). Not fixed at
   /// the first frame: what is saved on the phone is still being looked at.
   AudioFilter? _audio;
+
+  /// What the filter was before the Learning shelf set it to All books;
+  /// null when it didn't, or another was chosen since.
+  ({AudioFilter? was})? _audioBefore;
 
   /// The books added on this phone and files waiting for the computer at
   /// the last build: a new one shows All books ([_audio]).
@@ -405,6 +410,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ].join(' · ');
   }
 
+  /// The file of a book added on this phone, to send to the computer.
+  BookFile _localFile(LocalBooks local, DocSummary d) => (
+    path: local.bookFile(d.id).path,
+    name: d.filename,
+    mime: (bookFormat(d.filename) ?? BookFormat.epub).mime,
+  );
+
   /// The menu of a book in the Library.
   Future<void> _phoneMenu(Deps deps, DocSummary d) async {
     final dm = deps.downloads;
@@ -433,6 +445,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (export != null && export.isRunning) PhoneBookAction.stopFile,
       if (failed != null) PhoneBookAction.retryFile,
       if (export != null && export.isFailed) PhoneBookAction.dismissFile,
+      if (connected)
+        if (d.learning) ...[
+          PhoneBookAction.translation,
+          PhoneBookAction.unlearn,
+        ] else if (d.isReady)
+          PhoneBookAction.learn,
       if (local && deps.app.isPaired) PhoneBookAction.send,
       PhoneBookAction.remove,
     ];
@@ -464,6 +482,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await dm.pauseBook(d.id);
       case PhoneBookAction.resume:
         await dm.resumeBook(d.id);
+      case PhoneBookAction.learn when local:
+        return _learnWith(deps, file: _localFile(dm.local, d));
+      case PhoneBookAction.learn:
+      case PhoneBookAction.translation:
+        return _learnWith(deps, book: d);
+      case PhoneBookAction.unlearn:
+        return _unlearn(deps, d);
       case PhoneBookAction.stopFile:
         final e = export!;
         final stop = await confirmStopExport(
@@ -482,10 +507,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       case PhoneBookAction.dismissFile:
         deps.tracker.dismiss(export!.jobId);
       case PhoneBookAction.send:
+        final f = _localFile(dm.local, d);
         final problem = await deps.uploads.enqueue(
-          dm.local.bookFile(d.id).path,
-          name: d.filename,
-          mime: (bookFormat(d.filename) ?? BookFormat.epub).mime,
+          f.path,
+          name: f.name,
+          mime: f.mime,
           opened: true,
         );
         if (mounted) _say(problem ?? deps.uploads.addedMessage([d.filename]));
@@ -848,6 +874,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       case BookMenuAction.download:
         await _send(deps, [d]);
         return;
+      case BookMenuAction.learn:
+      case BookMenuAction.translation:
+        return _learnWith(deps, book: d);
+      case BookMenuAction.unlearn:
+        return _unlearn(deps, d);
       case BookMenuAction.collections:
         final changed = await showAddToCollectionSheet(
           context,
@@ -974,8 +1005,66 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  /// Adds a book to learn a language with, or shows [book]'s translation.
+  /// [file] is a book only the phone has.
+  Future<void> _learnWith(Deps deps, {DocSummary? book, BookFile? file}) async {
+    final library = deps.downloads.library;
+    Set<String> learned() => {
+      for (final d in library.docs)
+        if (d.learning) d.id,
+    };
+    final before = learned();
+    final open = await showLearningPair(context, book: book, file: file);
+    if (!mounted) return;
+    await _load();
+    if (!mounted) return;
+    // A new one has no audio yet: it must not land out of sight.
+    if (_phone && learned().difference(before).isNotEmpty) {
+      setState(() => _audio = AudioFilter.all);
+    }
+    if (open == null) return;
+    // As it is now: learning is on for it.
+    final now = _computer.docs?.where((d) => d.id == open.id).firstOrNull;
+    final doc = now ?? open;
+    unawaited(library.add(doc));
+    unawaited(deps.downloads.texts.fetch(doc));
+    await _resume(deps, doc);
+  }
+
+  /// Takes [d] out of Learning; false when the computer couldn't be told.
+  Future<void> _unlearn(Deps deps, DocSummary d) async {
+    Future<bool> set(bool on) async {
+      try {
+        await deps.app.api!.setLearning(d.id, on);
+      } catch (e) {
+        deps.app.noteTransportError(e);
+        if (mounted) _say(_noComputer);
+        return false;
+      }
+      deps.player?.refreshLearning();
+      if (mounted) unawaited(_load());
+      return true;
+    }
+
+    if (!await set(false) || !mounted) return;
+    _say(
+      'Removed from Language learning',
+      actionLabel: 'Undo',
+      onAction: () => unawaited(set(true)),
+    );
+  }
+
   Future<void> _pick() async {
     final deps = Deps.of(context);
+    if (deps.app.isPaired) {
+      final what = await showAddBookMenu(
+        context,
+        connected: deps.app.isConnected,
+        toComputer: !_phone,
+      );
+      if (what == null || !mounted) return;
+      if (what == AddBookAction.learn) return _learnWith(deps);
+    }
     final said = await pickBooks(
       deps.uploads,
       deps.downloads.local,
@@ -1278,6 +1367,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       SliverToBoxAdapter(
         child: _ShelfChips(
           docs: heard,
+          // Beside the audio filter: a book to learn with is there for
+          // its text and translation first.
+          learning: _phone && shelf != shelfLearning
+              ? docs.where((d) => d.learning).length
+              : null,
           collections: _collections,
           onPhone: onPhone,
           queued: queued,
@@ -1294,14 +1388,41 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ),
                   ],
                   value: audio,
-                  onChanged: (v) => setState(() => _audio = v),
+                  onChanged: (v) => setState(() {
+                    _audio = v;
+                    _audioBefore = null;
+                  }),
                 )
               : null,
           value: shelf,
-          onChanged: (v) => setState(() => _shelf = v),
+          onChanged: (v) => setState(() {
+            if (_phone && v == shelfLearning) {
+              _audioBefore = (was: _audio);
+              _audio = AudioFilter.all;
+            } else if (_audioBefore case final b?) {
+              _audio = b.was;
+              _audioBefore = null;
+            }
+            _shelf = v;
+          }),
           onManage: _phone || offline ? null : () => _manageCollections(deps),
         ),
       ),
+      if (shelf == shelfLearning && !offline)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: const Key('shelf-add-learning'),
+                onPressed: () => _learnWith(deps),
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Add a language book'),
+              ),
+            ),
+          ),
+        ),
       if ((shelf != null || audio != AudioFilter.all) && inView.isEmpty)
         SliverToBoxAdapter(
           child: Padding(
@@ -1741,8 +1862,13 @@ class _ShelfChips extends StatelessWidget {
     this.onPhone = const {},
     this.queued = const {},
     this.audio,
+    this.learning,
     this.onManage,
   });
+
+  /// How many books the Learning shelf has, when that isn't counted in
+  /// [docs].
+  final int? learning;
 
   /// In the Library: the audio filter, leading the row in place of All
   /// (the shelves filter within it).
@@ -1786,6 +1912,7 @@ class _ShelfChips extends StatelessWidget {
         }
       }
     }
+    if (learning case final n?) counts[shelfLearning] = n;
     Widget chip(String? key, String label) {
       final n = counts[key] ?? 0;
       return Padding(

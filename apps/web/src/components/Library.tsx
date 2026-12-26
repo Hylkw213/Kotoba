@@ -1,6 +1,7 @@
 import {
   CoverCheck,
   EmptyState,
+  Hint,
   IconButton,
   Menu,
   MenuItem,
@@ -17,7 +18,7 @@ import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import type { Document, Engine, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
 import { formatRelativeDate } from "../lib/relativeDate";
-import { languageName } from "../lib/language";
+import { languageName, primaryLanguage } from "../lib/language";
 import { isReadable } from "../lib/readable";
 import { CoverThumb } from "./CoverThumb";
 import { EditDetailsDialog } from "./EditDetailsDialog";
@@ -26,6 +27,9 @@ import { AddBooksToCollectionDialog } from "./AddBooksToCollectionDialog";
 import { SelectionBar } from "./SelectionBar";
 import { Toast, type ToastMessage } from "./Toast";
 import { PrepareDialog } from "./PrepareDialog";
+import { knownText, useBookWords } from "../lib/useBookWords";
+import { AddToLearningDialog } from "./AddToLearningDialog";
+import { EditionDialog } from "./EditionDialog";
 import { useModelsStore } from "../store/models";
 import { sectionsFor, seriesLabel, type LibrarySort } from "../lib/libraryGrouping";
 import { useAudioStore } from "../store/audio";
@@ -35,6 +39,7 @@ import {
   IconClose,
   IconEdit,
   IconFolder,
+  IconTranslation,
   IconEllipsis,
   IconMoveUp,
   IconPauseMini,
@@ -300,7 +305,9 @@ export function Library({
   emptyMessage = "No documents yet — upload a book or document to get started.",
   header,
   heading,
+  intro,
   sort = "recent",
+  note,
   selecting: selectingProp,
   onSelectingChange,
 }: {
@@ -322,9 +329,14 @@ export function Library({
   /** A section heading ("All books") rendered above the cards, after
    * `header`, spanning every column. */
   heading?: string;
+  /** A line under `heading`: what these books are. */
+  intro?: string;
   /** Ordering / grouping: "recent" keeps the API's newest-first order;
    * "author" and "series" add section headers (`lib/libraryGrouping.ts`). */
   sort?: LibrarySort;
+  /** One more line under a book (the Learning collection: its translation,
+   * with how many of its words are known). */
+  note?: (doc: Document) => { text: string; title?: string };
   /** Selection mode (multi-select + bulk actions). Controlled when both
    * props are given; otherwise the grid keeps the state itself (the
    * Library page does: a book is pressed, held or Ctrl/Shift-clicked). Either way the window event
@@ -568,6 +580,9 @@ export function Library({
   const hasOtherModel = useModelsStore((s) => s.models.some((m) => m.optional));
   const hasPrepareChoice = hasOtherModel || engines.some((e) => e.voices.length > 1);
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const [learningDocId, setLearningDocId] = useState<string | null>(null);
+  const [pairingDocId, setPairingDocId] = useState<string | null>(null);
+  const bookWords = useBookWords();
   const [collectingDocId, setCollectingDocId] = useState<string | null>(null);
   const openMenuRef = useRef<HTMLDivElement | null>(null);
   useOutsidePress(openMenuRef, openMenuDocId != null, () => setOpenMenuDocId(null));
@@ -646,6 +661,11 @@ export function Library({
             {heading}
           </SectionTitle>
         ))}
+      {intro && !selecting && (
+        <Hint size="md" className="library-intro">
+          {intro}
+        </Hint>
+      )}
       {sections.flatMap((section) => [
         ...(section.heading != null
           ? [
@@ -870,6 +890,45 @@ export function Library({
                 >
                   Edit details
                 </MenuItem>
+                {doc.status === "ready" && !doc.learning && (
+                  <MenuItem
+                    data-action="learning"
+                    title="Learn its language: with a translation, looking up words and listening modes"
+                    onClick={() => {
+                      setOpenMenuDocId(null);
+                      setLearningDocId(doc.id);
+                    }}
+                    icon={<IconTranslation />}
+                  >
+                    Add to Language learning…
+                  </MenuItem>
+                )}
+                {doc.status === "ready" && doc.learning && (
+                  <>
+                    <MenuItem
+                      data-action="learning-translation"
+                      title="Another edition or a machine translation, beside the text"
+                      onClick={() => {
+                        setOpenMenuDocId(null);
+                        setPairingDocId(doc.id);
+                      }}
+                      icon={<IconTranslation />}
+                    >
+                      Translation…
+                    </MenuItem>
+                    <MenuItem
+                      data-action="learning-remove"
+                      title="The book, its translation and your words are kept"
+                      onClick={() => {
+                        setOpenMenuDocId(null);
+                        void updateDocumentSettingsById(doc.id, { learning: false });
+                      }}
+                      icon={<IconUndo />}
+                    >
+                      Remove from Language learning
+                    </MenuItem>
+                  </>
+                )}
                 <MenuItem
                   data-action="add-to-collection"
                   onClick={() => {
@@ -944,6 +1003,22 @@ export function Library({
             <span className="library-item-title">{doc.title}</span>
             {seriesLabel(doc) && <span className="library-item-series">{seriesLabel(doc)}</span>}
             {cardMeta(doc, prepared, doc.id === currentDocId)}
+            {note && (
+              <span className="library-item-series" title={note(doc).title}>
+                {note(doc).text}
+              </span>
+            )}
+            {!note && doc.learning && (
+              <span className="library-item-series">{doc.language ? `Learning ${languageName(primaryLanguage(doc.language)!)}` : "Language learning"}</span>
+            )}
+            {note && bookWords[doc.id] && (
+              <span
+                className="library-item-series"
+                title={`${bookWords[doc.id].different_known} of ${bookWords[doc.id].different} different words`}
+              >
+                {knownText(bookWords[doc.id])}
+              </span>
+            )}
           </div>
         </div>
         );
@@ -1000,6 +1075,13 @@ export function Library({
           onClose={() => setEditingDocId(null)}
         />
       )}
+      {learningDocId != null && (
+        <AddToLearningDialog
+          docId={learningDocId}
+          onClose={() => setLearningDocId(null)}
+        />
+      )}
+      {pairingDocId != null && <EditionDialog docId={pairingDocId} onClose={() => setPairingDocId(null)} />}
       {collectingDocId != null && allDocuments.find((d) => d.id === collectingDocId) && (
         <AddToCollectionDialog
           doc={allDocuments.find((d) => d.id === collectingDocId)!}

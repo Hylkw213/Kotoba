@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'book_text.dart';
 import 'bundle.dart';
 import 'kotoba_api.dart';
+import 'learning.dart';
 import 'models.dart';
 import 'text_models.dart';
 
@@ -59,6 +60,9 @@ abstract class DownloadApi {
   });
   Future<List<TextChunk>> getTextChunks(String docId);
   Future<BookText> getBookText(String docId);
+
+  /// The translation beside the book; null without one.
+  Future<ReferenceText?> getReferenceText(String docId);
   Future<Uint8List?> cover(String docId);
 
   /// One of the book's pictures; null when the desktop has none by that name.
@@ -118,6 +122,9 @@ class KotobaDownloadApi implements DownloadApi {
       api.getTextChunks(docId);
   @override
   Future<BookText> getBookText(String docId) => api.getBookText(docId);
+  @override
+  Future<ReferenceText?> getReferenceText(String docId) =>
+      api.getReferenceText(docId);
   @override
   Future<Uint8List?> cover(String docId) => api.cover(docId);
   @override

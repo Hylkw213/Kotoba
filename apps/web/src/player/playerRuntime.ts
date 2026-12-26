@@ -54,6 +54,11 @@ export interface PlayerRuntime {
   synthSpeedX: number | null;
   /** Pause/seek bookkeeping for auto-rewind on resume -- see `autoRewind.ts`. */
   resume: ResumeState;
+  /** A pause between two sentences made by a listening mode
+   * (`useLearnerListening`): the engine is paused, the app shows "playing". */
+  gap: { cancel: () => void } | null;
+  /** Goes up with every seek, by hand or by a listening mode. */
+  moves: number;
 }
 
 export function createPlayerRuntime(): PlayerRuntime {
@@ -70,6 +75,8 @@ export function createPlayerRuntime(): PlayerRuntime {
     browsingChapter: false,
     synthSpeedX: null,
     resume: { kind: "new" },
+    gap: null,
+    moves: 0,
   };
 }
 

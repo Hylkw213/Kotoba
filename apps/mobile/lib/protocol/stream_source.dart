@@ -409,6 +409,15 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
     return folder == null ? null : store.readWords(folder, chunkId);
   }
 
+  /// Keeps better timings of a chunk in [voice] with its saved audio.
+  Future<void> keepWords(String chunkId, List<ChunkWord> words) async {
+    final folder = _folder;
+    if (folder == null) return;
+    try {
+      await store.saveWords(folder, chunkId, words);
+    } catch (_) {} // asked for again next time
+  }
+
   @override
   Future<int?> nextSaved(int from) async {
     final folder = _folder;

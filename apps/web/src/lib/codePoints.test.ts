@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { ChapterWords } from "../api/learning";
 import type { Block, Chunk, DocumentText, WordTiming } from "../api/types";
-import { chunksInUnits, textInUnits, wordsInUnits } from "./codePoints";
+import { chapterWordsInUnits, chunksInUnits, matchesInUnits, textInUnits, wordsInUnits } from "./codePoints";
 
 const len = (s: string) => [...s].length;
 
@@ -92,5 +93,29 @@ describe("wordsInUnits", () => {
     expect("😀 Hola".slice(w.char_start, w.char_end)).toBe("Hola");
     expect(wordsInUnits(words, "a Hola")).toBe(words);
     expect(wordsInUnits(words, undefined)).toBe(words);
+  });
+});
+
+describe("the words of a book to learn with", () => {
+  it("are the words after an emoji", () => {
+    const text = textInUnits(book(["😀 Hola amigo.", "Veo 😀 la casa."], ["Fin."]));
+    const words = {
+      language: "es",
+      lemmas: ["amigo", "casa", "fin"],
+      sentences: { "b0:s0": [[7, 12, 0, null]], "b0:s1": [[9, 13, 1, null, "name"]], "b1:s0": [[0, 3, 2, null]] },
+    } as ChapterWords;
+    const { sentences } = chapterWordsInUnits(words, text);
+    const said = text.blocks.flatMap((b) =>
+      b.sentences.flatMap((s) => sentences[s.id].map(([from, to]) => b.text.slice(s.char_start - b.char_start + from, s.char_start - b.char_start + to))),
+    );
+    expect(said).toEqual(["amigo", "casa", "Fin"]);
+    expect(sentences["b0:s1"][0][4]).toBe("name");
+    expect(chapterWordsInUnits(words, null)).toBe(words);
+  });
+
+  it("are matched with the translation's", () => {
+    const [[[start, from, to]]] = matchesInUnits([[[2, 6, 11, 1]]], ["😀 casa"], "A 😀 😀 house");
+    expect(start).toBe(3);
+    expect("A 😀 😀 house".slice(from, to)).toBe("house");
   });
 });

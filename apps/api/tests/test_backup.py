@@ -258,6 +258,8 @@ def rewrite(
     {"manifest": {"library_files": 3}},
     {"sql": "UPDATE documents SET id = '../../x' WHERE id = 'doc-b'"},
     {"sql": "UPDATE documents SET voice_id = '../../../x'"},
+    {"sql": "INSERT INTO book_references (document_id, reference_document_id, language, created_at, updated_at) VALUES ('doc-a', '../../x', 'en', '', '')"},
+    {"sql": "INSERT INTO book_references (document_id, language, created_at, updated_at) VALUES ('doc-a', '../../x', '', '')"},
     {"sql": "CREATE TRIGGER t AFTER UPDATE ON settings BEGIN DELETE FROM documents; END"},
     {"sql": "PRAGMA user_version = 0"},
     {"add": {"docs/doc-a/audio/mix.json": b'{"parts": {"c1": ["kokoro", "../../x"]}}'}},

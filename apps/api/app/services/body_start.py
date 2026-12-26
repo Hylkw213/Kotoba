@@ -22,7 +22,7 @@ from typing import Any
 from app.db import Database
 from app.services.events import GLOBAL_TOPIC
 
-BODY_START_VERSION = 2
+BODY_START_VERSION = 3
 
 _log = logging.getLogger(__name__)
 

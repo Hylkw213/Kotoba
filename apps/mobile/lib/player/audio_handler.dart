@@ -131,21 +131,26 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
       );
     }
     final processing = _processing(c);
+    // Its bar stands still between two sentences; stops between words are too
+    // short to tell the system about.
+    final speed = (c.listening?.betweenSentences ?? false) ? 0.0 : c.heardSpeed;
     // The system extrapolates the position while playing, so only republish on
     // state changes or when the real position strays (seek, chapter jump).
     final expected =
         _publishedMs +
-        (c.playing ? (_since.elapsedMilliseconds * c.speed).round() : 0);
+        (c.playing
+            ? (_since.elapsedMilliseconds * (_lastSpeed ?? 1)).round()
+            : 0);
     final drifted = (c.positionMs - expected).abs() > 1500;
     if (c.playing == _lastPlaying &&
-        c.speed == _lastSpeed &&
+        speed == _lastSpeed &&
         processing == _lastProcessing &&
         c.hasChapters == _lastChapters &&
         !drifted) {
       return;
     }
     _lastPlaying = c.playing;
-    _lastSpeed = c.speed;
+    _lastSpeed = speed;
     _lastProcessing = processing;
     _lastChapters = c.hasChapters;
     _publishedMs = c.positionMs;
@@ -175,7 +180,7 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
         processingState: processing,
         playing: c.playing,
         updatePosition: Duration(milliseconds: c.positionMs),
-        speed: c.speed,
+        speed: speed,
       ),
     );
   }

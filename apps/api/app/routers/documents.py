@@ -31,7 +31,7 @@ from app.models import (
     SentencePositions,
 )
 from app.services import audio_store, book_details, chunk_store, doc_language, export, generation, library_sync, mixed_voices, reading_progress, trash
-from app.services.background import track_acquire, track_background
+from app.services.background import track_acquire, track_background, track_background_task
 from app.services.documents import (
     DOC_COLS,
     create_document_from_source,
@@ -132,11 +132,14 @@ def _same_source(new_source: Path, doc_ids: list[str]) -> str | None:
 
 @router.post("", response_model=Document, status_code=201)
 async def upload_document(
-    request: Request, response: Response, file: UploadFile = File(...), reuse: bool = False
+    request: Request, response: Response, file: UploadFile = File(...), reuse: bool = False, library: bool = False
 ) -> Document:
     """`reuse=true` ("Open with > Kotoba", `apps/desktop/src/openfiles.js`):
-    if a book that isn't in the Trash was made from this very file, answer
-    200 with that book instead of adding a copy."""
+    if a book that isn't in the Trash and could be read was made from this very file, answer
+    200 with that book instead of adding a copy.
+
+    `library=true`: the file also goes into the library folder, when there is
+    one (`services/library_add.py`)."""
     filename = file.filename or "upload.pdf"
     content_type = (file.content_type or "").lower()
     ext = source_extension(filename)
@@ -209,15 +212,24 @@ async def upload_document(
     finally:
         await file.close()
 
+    db: Database = request.app.state.db
+    if library:
+        row = await (await db.execute("SELECT library_folder_path FROM settings WHERE id = 1")).fetchone()
+        to_library = row is not None and bool(row["library_folder_path"])
+    else:
+        to_library = False
     if reuse:
-        db: Database = request.app.state.db
         cur = await db.execute(
-            "SELECT id FROM documents WHERE deleted_at IS NULL ORDER BY created_at DESC, id"
+            "SELECT id FROM documents WHERE deleted_at IS NULL AND status != 'failed' ORDER BY created_at DESC, id"
         )
         doc_ids = [r["id"] for r in await cur.fetchall()]
         existing = await asyncio.to_thread(_same_source, stored_source_path, doc_ids)
         if existing is not None:
             delete_doc_dir(doc_dir)
+            if to_library:
+                async with db.transaction() as tx:
+                    await tx.execute("UPDATE documents SET to_library = 1 WHERE id = ? AND library_book_id IS NULL", (existing,))
+                track_background_task(request.app, library_sync.put_added(request.app))
             response.status_code = 200
             return row_to_document(await fetch_doc_row(db, existing), await starts_at_body(db))
 
@@ -227,6 +239,7 @@ async def upload_document(
         doc_dir=doc_dir,
         stored_source_path=stored_source_path,
         filename=filename,
+        to_library=to_library,
     )
 
 
@@ -549,7 +562,14 @@ async def update_document_settings(
     db: Database = request.app.state.db
     row = await fetch_doc_row(db, doc_id)
 
+    was_learning = bool(row["learning"])
     engines_mgr = request.app.state.engines
+    if update.learning and not was_learning and not (update.engine_id or update.voice_id) and row["audio_mode"] != "full":
+        # To learn a language you hear it as it is spoken: a book that never
+        # got a voice in its language gets one now, if there is one.
+        choice = await doc_language.choose_voice(db, engines_mgr, doc_id, doc_language.effective(row))
+        if choice is not None:
+            update = update.model_copy(update={"engine_id": choice.engine_id, "voice_id": choice.voice_id})
     target_engine_id = update.engine_id if update.engine_id is not None else row["engine_id"]
 
     if update.engine_id is not None and update.engine_id not in engines_mgr.configs:
@@ -580,6 +600,7 @@ async def update_document_settings(
         "skip_front_matter",
         "skip_references",
         "finished",
+        "learning",
         "ephemeral",
     ):
         value = getattr(update, name)
@@ -649,6 +670,15 @@ async def update_document_settings(
 
     row = await fetch_doc_row(db, doc_id)
     doc = row_to_document(row, await starts_at_body(db))
+    if was_learning != doc.learning:
+        # The phone can add a book to Learning too, with the computer's window open.
+        # And the other way round: the phone may have the book open.
+        for topic in (GLOBAL_TOPIC, REMOTE_TOPIC):
+            await request.app.state.bus.publish(
+                topic,
+                "doc.learning",
+                {"doc_id": doc_id, "learning": doc.learning, "engine_id": doc.engine_id, "voice_id": doc.voice_id},
+            )
 
     if doc.engine_id:
         # Acquiring a (possibly cold) engine can take a while (first-run
@@ -685,6 +715,7 @@ async def update_document_details(doc_id: str, update: DocumentDetailsUpdate, re
             request.app.state.scheduler.text_changed(doc_id)
         if changed and row["audio_mode"] == "full":
             await generation.revoice(request.app, doc_id)  # a downloaded book: make the changed parts again
+        await request.app.state.editions.language_changed(doc_id)
     row = await fetch_doc_row(db, doc_id)
     return row_to_document(row, await starts_at_body(db))
 

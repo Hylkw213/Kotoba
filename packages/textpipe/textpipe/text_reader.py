@@ -15,7 +15,9 @@ import re
 from html import escape
 from pathlib import Path
 
+from . import aozora
 from .generated_book import BookFileError, GeneratedBook, read_limited, remove_control_chars
+from .language import cjk_chapter, join_lines
 
 _NOT_TEXT = "This isn't a text file (it contains binary data)"
 
@@ -33,6 +35,31 @@ def _japanese_share(text: str) -> float:
     and next to nothing of another encoding read as if it were Japanese."""
     other = [c for c in text[:200_000] if c > "\x7f"]
     return sum(1 for c in other if "\u3041" <= c <= "\u309f") / len(other) if other else 0.0
+
+
+# The commonest characters of Chinese, in both scripts, and its punctuation:
+# a third or more of any text, and hardly any of another encoding read as if
+# it were Chinese.
+_COMMON_CHINESE = frozenset(
+    "，。、：；？！「」『』“”《》…的一是不了人我在有他這这中大來来上國国個个到說说們们為为子和你地出道也時时年得就那要下以生會会"
+    "自著着去之過过家學学對对可她里裡後后小麼么心多天而能好都然沒没日於于起還还發发成事只作當当想看文無无開开手曰其者所又"
+)
+
+
+def _chinese_share(text: str) -> float:
+    other = [c for c in text[:200_000] if c > "\x7f"]
+    return sum(1 for c in other if c in _COMMON_CHINESE) / len(other) if other else 0.0
+
+
+def _decode_chinese(data: bytes) -> str | None:
+    """GBK (its successor GB 18030) or Big5, whichever makes it Chinese."""
+    best = (0.12, "")
+    for encoding in ("gb18030", "big5hkscs"):
+        text = data.decode(encoding, "replace")
+        # Some damaged characters don't make it another encoding.
+        if text.count("\ufffd") * 100 < len(text):
+            best = max(best, (_chinese_share(text), text))
+    return best[1] or None
 
 
 def _decode(data: bytes) -> str:
@@ -60,6 +87,8 @@ def _decode(data: bytes) -> str:
             continue
         if _japanese_share(text) > 0.2:
             return text
+    if (chinese := _decode_chinese(data)) is not None:
+        return chinese
     try:
         return data.decode("cp1252")
     except UnicodeDecodeError:
@@ -68,7 +97,7 @@ def _decode(data: bytes) -> str:
 
 def decode_text(data: bytes) -> str:
     """The text of ``data``: UTF-8, UTF-16/32 with a byte order mark,
-    Shift-JIS/EUC-JP, or else Windows-1252. Raises ``BookFileError`` when it
+    Shift-JIS/EUC-JP, GBK/Big5, or else Windows-1252. Raises ``BookFileError`` when it
     isn't text at all."""
     text = _decode(data)
     if _is_binary(text):
@@ -95,7 +124,6 @@ _CHAPTERS = (
 )
 _NUMBERED_RE = re.compile(rf"(?P<word>{_PARTS}|{_CHAPTERS})\s+{_NUMBER}\b(?P<rest>.*)", re.IGNORECASE)
 _PART_RE = re.compile(rf"(?:{_PARTS})\b", re.IGNORECASE)
-_CJK_HEADING_RE = re.compile(r"第\s*[0-9０-９〇一二三四五六七八九十百]+\s*(?P<word>[章話回部巻卷節节编編篇])(?P<rest>.*)")
 _NAMED_RE = re.compile(
     r"(?:(?:table of )?contents|prologue|epilogue|preface|foreword|introduction|afterword|conclusion|"
     r"appendix(?: [a-z0-9]+)?|"
@@ -120,9 +148,9 @@ def _numbered_heading(line: str) -> tuple[bool, bool] | None:
     line = line.strip()
     if len(line) > _MAX_HEADING_LINE:
         return None
-    cjk = _CJK_HEADING_RE.fullmatch(line)
+    cjk = cjk_chapter(line)
     if cjk:
-        return cjk["word"] in "部巻卷编編篇", not cjk["rest"].strip()
+        return cjk["word"] in "部巻卷编編篇", not (cjk["rest"] or "").strip()
     m = _NUMBERED_RE.fullmatch(line)
     if not m:
         return None
@@ -221,11 +249,9 @@ def _join(lines: list[str]) -> str:
         # "waistcoat-" / "pocket": texts are cut off at hyphens that are
         # there anyway, and at dashes written "--".
         no_space = not out or (out[-1] in "-—" and len(out) > 1 and not out[-2].isspace())
-        # Japanese and Chinese have no spaces to lose at a line end.
-        if out and line and out[-1] >= "\u3000" and line[0] >= "\u3000":
-            no_space = True
-        out += line if no_space else f" {line}"
-    return out
+        out += line if no_space else f"\n{line}"
+    # Japanese and Chinese have no spaces to lose at a line end.
+    return join_lines(out).replace("\n", " ")
 
 
 def _inline(text: str) -> str:
@@ -236,6 +262,10 @@ class TextBook(GeneratedBook):
     def __init__(self, path: str | Path):
         super().__init__(path)
         text = decode_text(read_limited(path))
+        if aozora.is_aozora(text):
+            self._read_aozora(aozora.read(text))
+            self.finish()
+            return
         header, text, license_text = _split_gutenberg(text)
         if header:
             self._read_gutenberg_header(header)
@@ -245,6 +275,19 @@ class TextBook(GeneratedBook):
             self.add_heading(2, "Project Gutenberg License")
             self._add_notice(license_text)
         self.finish()
+
+    def _read_aozora(self, book: aozora.AozoraText) -> None:
+        if book.title:
+            self.dc["title"] = [book.title]
+            self.dc["creator"] = [book.author]
+        self.dc["language"] = ["ja"]
+        for level, line in book.lines:
+            if level:
+                self.add_heading(level, escape(line, quote=False))
+            else:
+                self.add(f"<p>{escape(line, quote=False)}</p>")
+        for line in book.source:
+            self.add(f'<section epub:type="copyright-page">{escape(line)}</section>')
 
     def _add_notice(self, text: str) -> None:
         """Legal text: kept, but skipped with the front matter."""

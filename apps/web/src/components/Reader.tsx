@@ -1,3 +1,4 @@
+import { useLearningStore } from "../store/learning";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   useReaderStore,
@@ -10,11 +11,14 @@ import type {
 import { TextView } from "./TextView";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { RecenterButton } from "./RecenterButton";
+import { StartHint } from "./StartHint";
 import { BannerSlot } from "./bannerSlot";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { BookmarksHost } from "./BookmarksHost";
 import { BookmarksMenu } from "./BookmarksMenu";
 import { BookSearch } from "./BookSearch";
+import { LearningHost } from "./LearningHost";
+import { LearningMenu } from "./LearningMenu";
 import { ReadingSettingsMenu } from "./ReadingSettings";
 import { usePlayer } from "../player/PlayerContext";
 import { CoverThumb } from "./CoverThumb";
@@ -394,6 +398,7 @@ export function Reader({
   const opening = currentDoc ?? documents.find((d) => d.id === currentDocId) ?? null;
 
   const docId = currentDoc?.id ?? null;
+  const place = useLearningStore((s) => (s.place?.docId === docId ? s.place.sentenceId : null));
 
   // Refresh synthesis coverage whenever a different document opens ("on
   // open" — see the Library's own 10s poll for the ongoing/background
@@ -568,7 +573,7 @@ export function Reader({
                     text={text}
                     docId={docId}
                     hidden={listenMode === "listen"}
-                    startAt={pdfView.startAt}
+                    startAt={pdfView.startAt ?? place}
                     spotRef={pageSpotRef}
                   />
                 </Suspense>
@@ -576,7 +581,7 @@ export function Reader({
             ) : (
               <div className="reader-column-wrap" hidden={listenMode === "listen"}>
                 {chapterId && (
-                  <TextView text={text} chapterId={chapterId} docId={docId ?? undefined} startAt={pdfView.startAt} />
+                  <TextView text={text} chapterId={chapterId} docId={docId ?? undefined} startAt={pdfView.startAt ?? place} />
                 )}
                 {textPartial && (
                   <p className="reader-more-coming" role="status">
@@ -587,18 +592,21 @@ export function Reader({
                 )}
               </div>
             )}
+            {listenMode !== "listen" && !showPages && <StartHint />}
             {listenMode !== "listen" && <RecenterButton text={text} chapterId={chapterId} />}
           </div>
         </div>,
         <>
           <BookmarksMenu />
           <BookSearch />
+          <LearningMenu pages={showPages || listenMode === "listen"} />
           {listenMode !== "listen" && <ReadingSettingsMenu pages={showPages} />}
           <ChaptersMenu chapters={text.chapters} activeChapterId={chapterId} />
         </>,
       )}
       <KeyboardShortcuts />
       <BookmarksHost />
+      <LearningHost />
     </>
   );
 }

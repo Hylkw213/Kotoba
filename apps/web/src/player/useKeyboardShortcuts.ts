@@ -16,6 +16,7 @@ export function useKeyboardShortcuts(actions: KeyboardShortcutActions, enabled: 
       seekRelativeSentence: (dir) => actionsRef.current.seekRelativeSentence(dir),
       skip: (dir) => actionsRef.current.skip(dir),
       bookmark: () => actionsRef.current.bookmark(),
+      saySlowly: () => actionsRef.current.saySlowly(),
       prevChapter: () => actionsRef.current.prevChapter(),
       nextChapter: () => actionsRef.current.nextChapter(),
       getSpeed: () => actionsRef.current.getSpeed(),

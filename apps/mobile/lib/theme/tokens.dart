@@ -48,6 +48,12 @@ abstract final class LightTokens {
   static const voice3 = Color(0xFF4FA98A);
   static const voice4 = Color(0xFFB07CC6);
   static const voice5 = Color(0xFFC9A63D);
+  static const level1 = Color(0xFF2E8B57);
+  static const level2 = Color(0xFF1B86C4);
+  static const level3 = Color(0xFFB58900);
+  static const level4 = Color(0xFFD9601A);
+  static const level5 = Color(0xFFC2185B);
+  static const wordName = Color(0xFF7B3FA0);
   static const backdrop = Color(0x40000000);
 }
 
@@ -97,6 +103,12 @@ abstract final class DarkTokens {
   static const voice3 = Color(0xFF4FA98A);
   static const voice4 = Color(0xFFB07CC6);
   static const voice5 = Color(0xFFC9A63D);
+  static const level1 = Color(0xFF5FC98B);
+  static const level2 = Color(0xFF5AB4F0);
+  static const level3 = Color(0xFFE3C04A);
+  static const level4 = Color(0xFFF28B4B);
+  static const level5 = Color(0xFFF26D9D);
+  static const wordName = Color(0xFFCFA3EA);
   static const backdrop = Color(0x80000000);
 }
 

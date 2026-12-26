@@ -44,6 +44,12 @@ def test_continuation_chunk_gets_small_pause():
     assert p["c2"] == CHUNK_PAUSE_MS
 
 
+def test_the_next_part_of_a_long_sentence_gets_a_small_pause():
+    p = tail_pauses_ms([_s(0, ["a"]), {**_s(1, ["b"]), "continues": True}, _s(2, ["c"])])
+    assert p["c0"] == CONTINUATION_PAUSE_MS
+    assert p["c1"] == CHUNK_PAUSE_MS
+
+
 def test_continuation_ignores_gap_and_spans_skipped_chunk():
     p = tail_pauses_ms([_s(0, ["a"]), _s(1, ["x"], 400), _s(2, ["a", "b"], 400)], skipped_ids={"c1"})
     assert p["c0"] == CONTINUATION_PAUSE_MS

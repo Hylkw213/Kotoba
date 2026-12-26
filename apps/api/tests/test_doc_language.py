@@ -11,6 +11,7 @@ import pytest
 
 from app import config
 from app.services import doc_language
+from app.services.events import REMOTE_TOPIC
 from tests.dbwrite import write
 
 SPANISH = (
@@ -453,10 +454,10 @@ async def test_upload_detects_language_and_picks_voice_once(client, monkeypatch)
 
 async def test_upload_uses_metadata_language(client, monkeypatch):
     monkeypatch.setattr(client.app.state.engines, "voices", FakeEngines().voices)
-    r = await client.post("/api/docs", files={"file": ("l.epub", _spanish_epub("pt-BR"), "application/epub+zip")})
+    r = await client.post("/api/docs", files={"file": ("l.epub", _spanish_epub("es-MX"), "application/epub+zip")})
     doc = await _wait_ready(client, r.json()["id"])
-    assert doc["language"] == "pt-BR"
-    assert doc["voice_id"] == "pf_dora"
+    assert doc["language"] == "es-MX"
+    assert doc["voice_id"] == "em_alex"
 
 
 async def test_doc_is_never_ready_in_the_old_voice(client, monkeypatch):
@@ -470,7 +471,7 @@ async def test_doc_is_never_ready_in_the_old_voice(client, monkeypatch):
         return VOICES
 
     monkeypatch.setattr(client.app.state.engines, "voices", slow_voices)
-    r = await client.post("/api/docs", files={"file": ("l.epub", _spanish_epub("pt-BR"), "application/epub+zip")})
+    r = await client.post("/api/docs", files={"file": ("l.epub", _spanish_epub("es-MX"), "application/epub+zip")})
     doc_id = r.json()["id"]
     for _ in range(3000):
         doc = (await client.get(f"/api/docs/{doc_id}")).json()
@@ -478,7 +479,7 @@ async def test_doc_is_never_ready_in_the_old_voice(client, monkeypatch):
             break
         await asyncio.sleep(0.01)
     assert doc["status"] == "ready", doc
-    assert doc["voice_id"] == "pf_dora"
+    assert doc["voice_id"] == "em_alex"
 
 
 class _Cfg:
@@ -672,3 +673,42 @@ async def test_the_chosen_language_reaches_a_re_extraction_and_survives_it(clien
     assert seen[0]["language"] == "nl"
     doc = (await client.get("/api/docs/d1")).json()
     assert (doc["language"], doc["detected_language"]) == ("nl", "en")
+
+
+async def test_books_added_before_a_model_spoke_their_language_get_a_voice(client, monkeypatch):
+    """A Dutch book was read in English for good when Zonos' voices weren't
+    known yet on the day it was added."""
+    db = client.app.state.db
+    for doc_id, voice in (("d1", "af_heart"), ("d2", "bf_emma"), ("d3", "af_heart"), ("d4", "af_heart")):
+        await _add_doc(db, doc_id, voice_id=voice)
+    await write(db, "UPDATE documents SET language = 'es' WHERE id != 'd3'")
+    await write(db, "UPDATE documents SET language = 'en' WHERE id = 'd3'")
+    await write(db, "UPDATE documents SET audio_mode = 'full' WHERE id = 'd4'")
+    monkeypatch.setattr(client.app.state.engines, "voices", FakeEngines().voices)
+    assert await doc_language.fit_voices(client.app) == 1
+    # Not one the user chose a voice for, nor a downloaded one.
+    assert [await _voice(db, d) for d in ("d1", "d2", "d3", "d4")] == ["em_alex", "bf_emma", "af_heart", "af_heart"]
+    assert await doc_language.fit_voices(client.app) == 0
+
+
+async def test_a_book_added_to_learning_gets_a_voice_in_its_language(client, monkeypatch):
+    db = client.app.state.db
+    await _add_doc(db, "d1")
+    await write(db, "UPDATE documents SET language = 'es' WHERE id = 'd1'")
+
+    async def voices(engine_id):
+        return VOICES
+
+    monkeypatch.setattr(client.app.state.engines, "voices", voices)
+    sub = await client.app.state.bus.subscribe("*")
+    phone = await client.app.state.bus.subscribe(REMOTE_TOPIC)
+    r = await client.patch("/api/docs/d1/settings", json={"learning": True})
+    assert (r.json()["learning"], r.json()["voice_id"]) == (True, "em_alex")
+    # The computer's window hears of it, also when the phone did it.
+    event, data = await asyncio.wait_for(sub.queue.get(), timeout=5)
+    while event != "doc.learning":
+        event, data = await asyncio.wait_for(sub.queue.get(), timeout=5)
+    assert (data["doc_id"], data["learning"], data["voice_id"]) == ("d1", True, "em_alex")
+    assert await asyncio.wait_for(phone.queue.get(), timeout=5) == (event, data)
+    await client.app.state.bus.unsubscribe(REMOTE_TOPIC, phone)
+    await client.app.state.bus.unsubscribe("*", sub)

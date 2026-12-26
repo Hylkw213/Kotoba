@@ -224,14 +224,70 @@ def _split_glued_ellipses(text: str, spans: list[tuple[int, int]]) -> list[tuple
     return out
 
 
+_OPENERS = "「『（《〈【“‘"
+_CLOSERS = "」』）》〉】"
+
+
+def _brackets_with_their_sentence(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Without a space after the full stop (Chinese, Japanese) a cut can land
+    on the wrong side of a bracket: 行った。「 | ちょっと."""
+    out: list[tuple[int, int]] = []
+    for s, e in spans:
+        if out and out[-1][1] == s:
+            before, cut = out[-1][0], s
+            while cut - 1 > before and text[cut - 1] in _OPENERS:
+                cut -= 1
+            while cut == s and s < e - 1 and text[s] in _CLOSERS:
+                s = cut = s + 1
+            out[-1] = (before, cut)
+            s = cut
+        out.append((s, e))
+    return out
+
+
+_HAN, _KANA = r"\u3400-\u4dbf\u4e00-\u9fff", r"\u3040-\u30ff"
+# Chinese: a full stop, question or exclamation mark ends a sentence, also
+# within a quotation (曰:「學而時習之,不亦說乎? | 有朋自遠方來…). Files often
+# have the ASCII marks.
+_CHINESE_END_RE = re.compile(rf"(?:[。！？]|(?<=[{_HAN}」』”])[?!])+[」』）》〉】”’]*")
+# Japanese: only a full stop, and not one in a quotation that the sentence
+# goes on after (「行った。」と言った).
+_JAPANESE_END_RE = re.compile(r"。+(?![。」』）》〉】”’])")
+_KANA_RE = re.compile(rf"[{_KANA}]")
+_HAN_RE = re.compile(rf"[{_HAN}]")
+_WORD_RE = re.compile(r"\w")
+
+
+def _split_at_full_stops(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The model often leaves several Chinese or Japanese sentences in one,
+    most of all in classical texts and quotations. Their full stops have no
+    other use, so each one ends a sentence."""
+    if not _HAN_RE.search(text):
+        return spans
+    end_re = _JAPANESE_END_RE if _KANA_RE.search(text) else _CHINESE_END_RE
+    out: list[tuple[int, int]] = []
+    for s, e in spans:
+        pos = s
+        for m in end_re.finditer(text, s, e):
+            # Nothing but brackets left is no sentence.
+            if m.end() < e and _WORD_RE.search(text, m.end(), e):
+                out.append((pos, m.end()))
+                pos = m.end()
+                while text[pos].isspace():
+                    pos += 1
+        out.append((pos, e))
+    return out
+
+
 def split_sentences(text: str) -> list[tuple[int, int]]:
     """Return non-overlapping, monotonically increasing (start, end) char
     offsets into ``text``, one per detected sentence, trimmed of
     surrounding whitespace. Empty/whitespace-only input returns []."""
     if not text or not text.strip():
         return []
-    spans = _join_mid_word_cuts(text, _split_backend(text))
-    return _split_glued_ellipses(text, _join_unfinished(text, spans))
+    spans = _join_unfinished(text, _join_mid_word_cuts(text, _split_backend(text)))
+    spans = _brackets_with_their_sentence(text, _split_glued_ellipses(text, spans))
+    return _split_at_full_stops(text, spans)
 
 
 # A text this long takes a thread more than a second. It gets all threads, a

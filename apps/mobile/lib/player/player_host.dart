@@ -28,6 +28,10 @@ import 'phone_voice_source.dart';
 import '../state/phone_voices.dart';
 import '../state/text_library.dart';
 import '../state/voice_choices.dart';
+import '../state/reading_settings.dart';
+import '../storage/words_cache.dart';
+import 'learner_listening.dart';
+import 'learning_model.dart';
 import 'text_source.dart';
 
 /// Reads a download's timeline sidecar; null when absent or unreadable.
@@ -80,6 +84,7 @@ class PlayerHost extends ChangeNotifier
     this.downloadsFor,
     this.bookmarks,
     this.listening,
+    this.reading,
     this.bookmarkPollEvery = const Duration(seconds: 60),
     this.listenGrace = const Duration(minutes: 10),
   }) : _backendFactory = backendFactory ?? JustAudioBackend.new,
@@ -100,11 +105,15 @@ class PlayerHost extends ChangeNotifier
       await bookmarks?.clear();
       await listening?.clearComputer();
       await voiceChoices?.clear();
+      await forgetSavedWords();
     };
   }
 
   final AppState app;
   final PlayerStore store;
+
+  /// How the text looks and learners listen; null: the defaults.
+  final ReadingPrefs? reading;
 
   /// Set after the first frame on a real phone ([attachSession]).
   MediaSession? session;
@@ -245,7 +254,10 @@ class PlayerHost extends ChangeNotifier
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _foreground = true;
-      if (app.isConnected) unawaited(bookmarks?.sync());
+      if (app.isConnected) {
+        unawaited(bookmarks?.sync());
+        refreshLearning();
+      }
       _onPlayState();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
@@ -265,8 +277,24 @@ class PlayerHost extends ChangeNotifier
       unawaited(bookmarks?.sync() ?? Future<void>.value());
       unawaited(listening?.sync() ?? Future<void>.value());
       nowPlaying.onConnected();
+      refreshLearning();
     }
     _wasConnected = c;
+  }
+
+  /// Learning was turned on or off for a book that may be open.
+  void refreshLearning() {
+    for (final c in [current, preview]) {
+      unawaited(c?.refreshLearning());
+    }
+  }
+
+  /// The computer has another translation for [docId], or more of it.
+  void referenceChanged(String docId) {
+    unawaited(texts?.referenceChanged(docId));
+    for (final c in [current, preview]) {
+      if (c?.download.docId == docId) unawaited(c!.learning?.load());
+    }
   }
 
   /// Opens the book that was played last, at its saved position, and starts
@@ -438,6 +466,12 @@ class PlayerHost extends ChangeNotifier
           savedChunks: () => readTextSidecar(textSidecarPath(d.path)),
         ),
       ),
+      learning: LearningModel(
+        docId: d.docId,
+        api: () => app.isConnected ? app.api : null,
+        language: () => app.learningLanguage(c.knownDoc ?? texts?.doc(d.docId)),
+        textPath: textSidecarPath(d.path),
+      ),
       fetchDoc: () async =>
           app.isConnected ? await app.api!.getDoc(d.docId) : null,
       beforeFirstPlay: asPreview
@@ -510,17 +544,21 @@ class PlayerHost extends ChangeNotifier
         : null;
     // The text saved with the audio, else the library's copy of it.
     final texts = this.texts;
-    final useTexts = saved == null && texts != null && texts.has(doc.id);
+    // (Also while a download that just started doesn't have its own yet.)
+    final savedText =
+        saved != null && File(saved.bookTextPath(doc.id)).existsSync()
+        ? saved
+        : null;
+    final useTexts = savedText == null && texts != null && texts.has(doc.id);
     final book = BookTextLoader(
       api: () => own == null ? _textApi() : null,
       docId: doc.id,
       cachePath:
           own?.bookTextPath(doc.id) ??
-          saved?.bookTextPath(doc.id) ??
-          (useTexts ? texts.bookTextPath(doc.id) : null),
-      savedChunks: saved == null
+          (useTexts ? texts.bookTextPath(doc.id) : saved?.bookTextPath(doc.id)),
+      savedChunks: savedText == null
           ? null
-          : () => readTextSidecar(saved.textChunksPath(doc.id)),
+          : () => readTextSidecar(savedText.textChunksPath(doc.id)),
     );
     late final PlayerController c;
     PhoneVoiceSource? voice;
@@ -546,14 +584,36 @@ class PlayerHost extends ChangeNotifier
       book: book,
       cachePath:
           own?.chunksPath(doc.id) ??
-          saved?.textChunksPath(doc.id) ??
-          (useTexts ? texts.chunksPath(doc.id) : null),
+          (useTexts ? texts.chunksPath(doc.id) : saved?.textChunksPath(doc.id)),
       preferApi: useTexts,
       localWords: (id) async {
         final v = voice;
         return v == null ? parts?.words(id) : v.words(id);
       },
     );
+    final learning = own != null
+        ? null
+        : LearningModel(
+            docId: doc.id,
+            api: api,
+            language: () {
+              // The copy saved with the audio doesn't say what is learned.
+              final d = c.knownDoc ?? doc;
+              return app.learningLanguage(
+                d.language == null ? texts?.doc(d.id) ?? d : d,
+              );
+            },
+            // The library's copy is kept up to date with the computer's
+            // (a translation made after the download comes there).
+            textPath:
+                texts != null &&
+                    texts.has(doc.id) &&
+                    File(
+                      learningSidecarPath(texts.chunksPath(doc.id)),
+                    ).existsSync()
+                ? texts.chunksPath(doc.id)
+                : text.cachePath,
+          );
     final voices = phoneVoices;
     if (voices != null) {
       voice = PhoneVoiceSource(
@@ -599,6 +659,21 @@ class PlayerHost extends ChangeNotifier
       shakeToExtendEnabled: () => app.shakeToExtend,
       accelerometer: _accelerometer,
       textSource: text,
+      learning: learning,
+      listening: learning == null
+          ? null
+          : LearnerListening(
+              learning: learning,
+              soundTaken: soundTaken(),
+              settings: () => reading?.reading ?? const ReadingSettings(),
+              onStops: (id, words) => unawaited(parts?.keepWords(id, words)),
+              onNoVoice: () {
+                final r = reading;
+                if (r == null) return;
+                r.reading = r.reading.copyWith(bilingual: false);
+                learning.noVoice = true;
+              },
+            ),
       knownDoc: doc,
       fetchDoc: () async => await api()?.getDoc(doc.id),
       beforeFirstPlay: asPreview ? () => _promote(c, 'stream', doc.id) : null,

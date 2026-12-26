@@ -26,6 +26,8 @@ class ConnectService extends ChangeNotifier {
     this.deviceName,
     this.resendState,
     this.onBookmarksChanged,
+    this.onReferenceChanged,
+    this.onLearningChanged,
     this.bookmarkDebounce = const Duration(milliseconds: 500),
     this.ownDeviceId,
     this.onPositionChanged,
@@ -45,6 +47,8 @@ class ConnectService extends ChangeNotifier {
     required ConnectPlayer player,
     void Function()? resendState,
     void Function()? onBookmarksChanged,
+    void Function(String docId)? onReferenceChanged,
+    void Function()? onLearningChanged,
     void Function()? onPositionChanged,
   }) => ConnectService(
     api: () => app.isConnected ? app.api : null,
@@ -55,6 +59,8 @@ class ConnectService extends ChangeNotifier {
     deviceName: () => app.deviceName,
     resendState: resendState,
     onBookmarksChanged: onBookmarksChanged,
+    onReferenceChanged: onReferenceChanged,
+    onLearningChanged: onLearningChanged,
     ownDeviceId: () => app.credentials?.deviceId,
     onPositionChanged: onPositionChanged,
   );
@@ -68,6 +74,12 @@ class ConnectService extends ChangeNotifier {
   /// The phone's current name, sent on the remote stream so the desktop shows
   /// it rather than the name stored at pairing.
   final String? Function()? deviceName;
+
+  /// A book on the computer got another translation, more of it, or none.
+  final void Function(String docId)? onReferenceChanged;
+
+  /// A book was put in Learning, or taken out of it.
+  final void Function()? onLearningChanged;
 
   /// Re-sends the phone's playback state to the desktop (forced). Called when
   /// the remote stream opens (the desktop may have restarted and forgotten
@@ -286,12 +298,25 @@ class ConnectService extends ChangeNotifier {
         _bookmarkTimer = Timer(bookmarkDebounce, () {
           if (!_disposed) onBookmarksChanged?.call();
         });
+      case 'reference.changed':
+        final id = changedReference(j);
+        if (id != null) onReferenceChanged?.call(id);
+      case 'doc.learning':
+        onLearningChanged?.call();
       case 'doc.position':
         final from = j is Map ? j['device_id'] : null;
         if (from != null && from == ownDeviceId?.call()) return;
         _positionChanged();
     }
   }
+
+  /// The book whose translation has another text; null for a mere step of
+  /// the progress.
+  @visibleForTesting
+  static String? changedReference(Object? data) => switch (data) {
+    {'doc_id': final String id, 'text_changed': true} => id,
+    _ => null,
+  };
 
   /// The first change reloads at once; more within [positionThrottle] make
   /// one more reload when it is over.

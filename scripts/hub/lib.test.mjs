@@ -33,7 +33,7 @@ test("uniqueNames", () => {
 
 test("assignSlots keeps known slots and fills gaps", () => {
   assert.deepEqual(assignSlots(["a", "b", "c"], { b: 0, gone: 2 }), { b: 0, gone: 2, a: 1, c: 3 });
-  assert.deepEqual(portsFor(3, 7100), { vite: 7106, api: 7107 });
+  assert.deepEqual(portsFor(3, 7100), { vite: 7106, api: 7107, engine: 8103 });
 });
 
 test("routeHost", () => {

@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import * as api from "../api/client";
+import { AddBooksButton, AddBooksStatus } from "./AddBooks";
+import { AddToLearningDialog } from "./AddToLearningDialog";
 import type { LibraryStatus } from "../api/types";
 import { useReaderStore } from "../store/reader";
 import { ContinueRow } from "./ContinueRow";
@@ -9,7 +11,7 @@ import { CollectionChips } from "./CollectionChips";
 import { TidyNotice } from "./TidyLibrary";
 import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import { useCollectionsStore } from "../store/collections";
-import { loadStoredShelf, matchesShelf, storeShelf, type ShelfContext, type ShelfSelection } from "../lib/collections";
+import { activeShelf as shelfShown, loadStoredShelf, matchesShelf, storeShelf, type ShelfContext, type ShelfSelection } from "../lib/collections";
 import {
   LIBRARY_SORT_LABELS,
   loadStoredSort,
@@ -17,13 +19,14 @@ import {
   storeSort,
   type LibrarySort,
 } from "../lib/libraryGrouping";
+import { learningLine, referenceStatusText } from "../lib/referenceStatus";
+import { useReferences } from "../lib/useReferences";
 import { normalizeForSearch } from "../lib/bookSearch";
 import { Button, EmptyState, ErrorText, PageHeader, SearchField, Select, TextInput } from "../ui";
 
-/** "Library" sidebar tab: the auto-imported contents of the folder
- * configured in Settings (`settings.library_folder_path`) -- every
- * document whose `library_book_id` is set (see `App.tsx`'s "Documents"
- * tab for the inverse). There is no manual per-book import step anymore
+/** "All books" sidebar tab: every book, both the auto-imported contents of
+ * the folder configured in Settings (`settings.library_folder_path`) and the
+ * uploads (which `App.tsx`'s "Uploads" tab shows by themselves). There is no manual per-book import step anymore
  * (see the old `PROGRESS.md` in git history): saving a library folder path in Settings, and
  * Settings' "Rescan now", both call `POST /api/library/sync`, which pulls
  * in every book under the folder that isn't already a document (the api
@@ -38,6 +41,9 @@ export function LibraryTab({
   onSelect,
   onOpenSettings,
   fullPage = false,
+  dropped,
+  onDropped,
+  onAdd,
 }: {
   currentDocId: string | null;
   onSelect: (docId: string) => void;
@@ -46,6 +52,11 @@ export function LibraryTab({
    * with the search field beside it and the sections get their headings.
    * Otherwise (beside the reader) a compact toolbar. */
   fullPage?: boolean;
+  /** Books dropped on the page: added once, on Learning with its dialog. */
+  dropped?: File[] | null;
+  onDropped?: () => void;
+  /** Reads new books in; `collectionId`: and puts them in there. */
+  onAdd?: (files: File[], collectionId: string | null) => void;
 }) {
   const settings = useReaderStore((s) => s.settings);
   const loadSettings = useReaderStore((s) => s.loadSettings);
@@ -58,6 +69,26 @@ export function LibraryTab({
   const [sort, setSort] = useState<LibrarySort>(loadStoredSort);
   const [shelf, setShelf] = useState<ShelfSelection>(loadStoredShelf);
   const collections = useCollectionsStore((s) => s.collections);
+  const references = useReferences();
+  /** New books, into the collection that is shown. They are on none of the
+   * other shelves ("Finished"), so all books are shown then. */
+  const addHere = (files: File[]) => {
+    const into = shelf?.startsWith("c:") ? shelf.slice(2) : null;
+    if (!into) {
+      setShelf(null);
+      storeShelf(null);
+    }
+    setQuery("");
+    onAdd?.(files, into);
+  };
+  /** The open dialog: which one it is, and the files it started with. */
+  const [adding, setAdding] = useState<{ id: number; files?: File[] } | null>(null);
+  useEffect(() => {
+    if (!dropped) return;
+    onDropped?.();
+    if (shelfShown(shelf, documents, collections.map((c) => c.id)) === "learning") setAdding((a) => ({ id: (a?.id ?? 0) + 1, files: dropped }));
+    else addHere(dropped);
+  }, [dropped]); // eslint-disable-line react-hooks/exhaustive-deps
   // Set while the library folder doesn't answer (a network share that hangs
   // or dropped); the api syncs it again by itself once it does (#251).
   const [unreachable, setUnreachable] = useState<string | null>(null);
@@ -93,6 +124,16 @@ export function LibraryTab({
     return () => sub.close();
   }, [loadLibrary]);
 
+  // Gone with its last book: back to all books, also when another is added.
+  const learningGone = shelf === "learning" && documents.length > 0 && !documents.some((d) => d.learning);
+  useEffect(() => {
+    if (!learningGone) return;
+    setShelf(null);
+    storeShelf(null);
+  }, [learningGone]);
+
+  const learn = () => setAdding((a) => ({ id: (a?.id ?? 0) + 1 }));
+  const dialog = adding && <AddToLearningDialog key={adding.id} files={adding.files} onClose={() => setAdding(null)} />;
   const title = fullPage ? (
     <PageHeader title="Library" />
   ) : null;
@@ -109,21 +150,28 @@ export function LibraryTab({
     );
   }
 
-  if (!settings.library_folder_path) {
+  if (!settings.library_folder_path && documents.length === 0) {
     return (
       <>
         {title}
         {banner}
       <EmptyState
-        title="No library folder configured"
+        title="No books yet"
         action={
-          onOpenSettings && (
-            <Button className="library-tab-open-settings" onClick={onOpenSettings}>
-            Open Settings
-          </Button>
-          )
+          <div className="library-first-actions">
+            {onAdd && <AddBooksButton primary onFiles={addHere} onLearn={learn} />}
+            {onOpenSettings && (
+              <Button className="library-tab-open-settings" onClick={onOpenSettings}>
+                Choose a library folder
+              </Button>
+            )}
+          </div>
         }
-      />
+      >
+        Add a book here or drop it on this page. With a library folder, every book in it shows up by itself.
+      </EmptyState>
+      <AddBooksStatus />
+      {dialog}
       </>
     );
   }
@@ -133,16 +181,20 @@ export function LibraryTab({
     progress: synthesisProgress,
   };
 
-  // A selected collection that no longer exists (deleted) shows everything.
-  const activeShelf: ShelfSelection =
-    shelf?.startsWith("c:") && !collections.some((c) => `c:${c.id}` === shelf) ? null : shelf;
+  const activeShelf = shelfShown(shelf, documents, collections.map((c) => c.id));
+  const learning = activeShelf === "learning";
+  const add = learning ? (
+    <Button onClick={learn}>Add language book…</Button>
+  ) : (
+    onAdd && <AddBooksButton onFiles={addHere} onLearn={learn} />
+  );
   const libraryFolderPath = settings.library_folder_path;
   const ql = normalizeForSearch(query.trim());
   const emptyMessage = ql
     ? "No books match your search."
     : activeShelf
       ? "No books on this shelf."
-      : `No books found in ${libraryFolderPath} — add books there (PDF, EPUB, MOBI, Word, text or Markdown), then Rescan now in Settings.`;
+      : `No books found in ${libraryFolderPath} — add one here (PDF, EPUB, MOBI, Word, text or Markdown), or put books in that folder and choose Rescan now in Settings.`;
 
   const sortSelect = (
     <Select
@@ -169,6 +221,7 @@ export function LibraryTab({
       {fullPage ? (
         <>
         <PageHeader title="Library">
+            {add}
             {sortSelect}
             <SearchField className="library-tab-search" value={query} onChange={setQuery} label="Search library" />
           </PageHeader>
@@ -184,8 +237,10 @@ export function LibraryTab({
             aria-label="Search library"
           />
           {sortSelect}
+          {add}
         </div>
       )}
+      <AddBooksStatus />
       {unreachable ? (
         <ErrorText className="library-tab-sync-error" role="status">
           {unreachable}. Kotoba syncs it again as soon as it answers.
@@ -194,7 +249,7 @@ export function LibraryTab({
       <TidyNotice />
       <CollectionChips
         context={shelfContext}
-        docs={documents.filter((d) => d.library_book_id != null)}
+        docs={documents}
         value={activeShelf}
         onChange={(sel) => {
           setShelf(sel);
@@ -204,7 +259,7 @@ export function LibraryTab({
       <Library
         currentDocId={currentDocId}
         onSelect={onSelect}
-        filter={(d) => d.library_book_id != null && matchesShelf(d, activeShelf, shelfContext) && (!ql || matchesLibraryQuery(d, ql))}
+        filter={(d) => matchesShelf(d, activeShelf, shelfContext) && (!ql || matchesLibraryQuery(d, ql))}
         emptyMessage={emptyMessage}
         header={(selection) => (
           <ContinueRow
@@ -215,9 +270,23 @@ export function LibraryTab({
             selection={selection}
           />
         )}
-        heading={fullPage ? "All books" : undefined}
+        heading={fullPage ? (learning ? "Language learning" : "All books") : undefined}
+        intro={
+          learning
+            ? "Books in a language you are learning, with a translation beside the text. Click a word in a book to see what it means."
+            : undefined
+        }
         sort={sort}
+        note={
+          learning
+            ? (d) => {
+                const r = references[d.id];
+                return r ? { text: learningLine(d.language, r), title: referenceStatusText(r) } : { text: learningLine(d.language, null) };
+              }
+            : undefined
+        }
       />
+      {dialog}
     </div>
   );
 }

@@ -718,7 +718,7 @@ def _run_pipeline_in_worker(
     args only — no queue/DB/event-loop objects other than the Manager queue
     proxy, which is designed to cross process boundaries).
     """
-    from textpipe import pipeline
+    from textpipe import language, pipeline
     from textpipe.types import PipelineOptions
 
     opts = PipelineOptions(**opts_dict)
@@ -774,7 +774,7 @@ def _run_pipeline_in_worker(
     )
     _write_new_outputs(document_text, chunks, outdir)
 
-    total_words = sum(len(b.text.split()) for b in document_text.blocks)
+    total_words = sum(language.count_words(b.text) for b in document_text.blocks)
     return {
         "title": document_text.title,
         "page_count": document_text.page_count,

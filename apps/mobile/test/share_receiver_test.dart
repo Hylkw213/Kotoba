@@ -221,6 +221,11 @@ void main() {
         {...file('a.pdf', pdf), 'meta': meta.path},
       ]);
       expect(meta.existsSync(), isFalse);
+      // The copy goes once it is sent.
+      await sent(um);
+      for (var i = 0; i < 100 && tmp.listSync().isNotEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
       expect(tmp.listSync(), isEmpty);
     });
 

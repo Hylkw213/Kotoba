@@ -113,6 +113,7 @@ LOOKAHEAD_REFILL_BELOW_S = 5 * 60.0
 # Speech-rate estimate for a chunk not synthesized yet:
 # `len(normalized_text) / this` seconds (Kokoro at 1.0x is ~14-16 chars/s).
 ESTIMATED_CHARS_PER_S = 15.0
+ESTIMATED_CJK_CHARS_PER_S = 6.0
 
 # A failed/pending `chunk_audio.error` is tagged with this prefix when the
 # failure was engine-side (unreachable, or a reachable engine erroring)

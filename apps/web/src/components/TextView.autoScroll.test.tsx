@@ -67,6 +67,8 @@ function makeText(): DocumentText {
   };
 }
 
+let inFrame = false;
+
 describe("TextView auto-scroll-to-follow (Spotify synced-lyrics style)", () => {
   let root: Root;
   let container: HTMLDivElement;
@@ -190,7 +192,12 @@ describe("TextView auto-scroll-to-follow (Spotify synced-lyrics style)", () => {
 
   it("re-centres on the focus-mode toggle, which reflows the column under the reader", async () => {
     const rafSpy = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
-      (cb as FrameRequestCallback)(0);
+      // Runs at once; not the frames it asks for in turn (a place that is held).
+      if (!inFrame) {
+        inFrame = true;
+        (cb as FrameRequestCallback)(0);
+        inFrame = false;
+      }
       return 0;
     });
     try {
@@ -219,7 +226,12 @@ describe("TextView auto-scroll-to-follow (Spotify synced-lyrics style)", () => {
 
   it("re-centres on a recenterNonce bump even while a manual scroll has paused following", async () => {
     const rafSpy = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
-      (cb as FrameRequestCallback)(0);
+      // Runs at once; not the frames it asks for in turn (a place that is held).
+      if (!inFrame) {
+        inFrame = true;
+        (cb as FrameRequestCallback)(0);
+        inFrame = false;
+      }
       return 0;
     });
     try {

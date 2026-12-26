@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 from common.guard import (  # noqa: E402
     SynthAttempt,
     duration_in_bounds,
+    spoken_length,
     synthesize_with_guard,
     word_coverage,
 )
@@ -134,3 +135,11 @@ def test_incomplete_attempt_is_retried_and_flagged():
     outcome = synthesize_with_guard(never, text, "aligned", seed=1)
     assert len(calls) == 3 and outcome.degraded
     assert outcome.retries == 2  # how many ran, not which take was best
+
+
+def test_chinese_and_japanese_take_longer_per_character():
+    text = "他在北京大学的东门等我们。"
+    ok = len(text) / 4.5  # a calm reading: 4 to 5 characters a second
+    assert not duration_in_bounds(ok, len(text))
+    assert duration_in_bounds(ok, spoken_length(text))
+    assert spoken_length("Hello, world.") == 13

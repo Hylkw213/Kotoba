@@ -373,6 +373,8 @@ class EngineManager:
         self.parked: set[str] = set()
         self._known: dict[str, dict[str, Any]] = {}
         self._known_path: Path | None = None  # `keep_known_in`
+        # Called when an engine turns out to speak a language it didn't before.
+        self.on_voices_known: Callable[[], None] | None = None
         # Called before an engine is loaded (`_acquire_instance`): waits for
         # a parked voice model's process to start. Set by VoiceModels.
         self.on_demand: Callable[[str], Awaitable[None]] | None = None
@@ -1215,8 +1217,13 @@ class EngineManager:
             if merged.get("voices"):
                 known = {k: merged.get(k) for k in _KNOWN_FIELDS}
                 if self._known.get(cfg.id) != known:
+                    spoken = [
+                        {v.get("language") for v in k.get("voices") or []} for k in (self._known.get(cfg.id, {}), known)
+                    ]
                     self._known[cfg.id] = known
                     self._save_known()
+                    if spoken[1] - spoken[0] and self.on_voices_known:
+                        self.on_voices_known()
         elif cfg.id in self.parked:
             # Stopped on purpose: idle, with what it said when it last ran.
             merged.update(self._known.get(cfg.id, {}))

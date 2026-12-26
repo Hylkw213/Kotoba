@@ -21,6 +21,8 @@ import 'logic/timeline_map.dart';
 import 'now_playing_reporter.dart';
 import 'player_store.dart';
 import 'read_along_model.dart';
+import 'learner_listening.dart';
+import 'learning_model.dart';
 import 'text_source.dart';
 
 /// Everything about one loaded book: playback, persistence, sleep timer and
@@ -45,10 +47,13 @@ class PlayerController extends ChangeNotifier {
     this.shakeToExtendEnabled,
     this.accelerometer,
     TextSource? textSource,
+    this.learning,
+    this.listening,
     DateTime Function()? now,
     this.saveEvery = const Duration(seconds: 5),
     this.pushEvery = const Duration(minutes: 1),
   }) : _now = now ?? DateTime.now {
+    listening?.attach(this);
     final t = timeline;
     map = t == null ? null : _mapOf(t);
     if (textSource != null) {
@@ -132,6 +137,10 @@ class PlayerController extends ChangeNotifier {
   final DateTime Function() _now;
   TimelineMap? map;
 
+  /// Its translation and words, for language learning (#325).
+  final LearningModel? learning;
+  final LearnerListening? listening;
+
   /// The book text shown under the player (null: no text source).
   ReadAlongModel? readAlong;
 
@@ -151,6 +160,30 @@ class PlayerController extends ChangeNotifier {
   bool hasPlayed = false;
   BackendState state = BackendState.idle;
   double speed = 1.0;
+
+  /// The speed it is read at now: a learner's pace can change it for a while
+  /// ([readAt]) without touching the one the user chose.
+  double get heardSpeed => _readAt ?? speed;
+  double? _readAt;
+
+  Future<void> readAt(double? v) async {
+    if (_closed || (v ?? speed) == heardSpeed) return;
+    _readAt = v == speed ? null : v;
+    await backend.setSpeed(heardSpeed);
+  }
+
+  /// How fast the place in the book moves on now: not at all in a learner's
+  /// pause, which still shows as playing.
+  double get movingSpeed => (listening?.inGap ?? false) ? 0 : heardSpeed;
+
+  /// A learner's pause began or ended.
+  void gapChanged() {
+    if (!_closed) notifyListeners();
+  }
+
+  /// Whether the phone's own voice reads this part of the text.
+  bool readsWithPhone(String chunkId) =>
+      _phoneBackend?.readsWithPhone(chunkId) ?? false;
 
   /// Why the book can't play, in words a person can act on.
   String? error;
@@ -232,7 +265,7 @@ class PlayerController extends ChangeNotifier {
   /// so a part the phone voice reads starts at the saved sentence. The same
   /// goes for a place saved without seconds: the start of its sentence.
   int? _placeIn(TimelineSegment seg, String sentenceId, double offsetS) {
-    final phone = _phoneBackend?.readsWithPhone(seg.chunkId) ?? false;
+    final phone = readsWithPhone(seg.chunkId);
     if (!phone &&
         (offsetS > 0 ||
             seg.sentenceIds.isEmpty ||
@@ -256,7 +289,7 @@ class PlayerController extends ChangeNotifier {
     if (sentenceId == null || m == null || readAlong?.index != null) return;
     for (final s in m.segments) {
       if (!s.sentenceIds.contains(sentenceId)) continue;
-      if ((_phoneBackend?.readsWithPhone(s.chunkId) ?? false) ||
+      if (readsWithPhone(s.chunkId) ||
           offsetS <= 0 && s.sentenceIds.first != sentenceId) {
         await _textLoaded?.timeout(
           const Duration(seconds: 2),
@@ -283,9 +316,7 @@ class PlayerController extends ChangeNotifier {
         : idx!.entries[at.entry].sentenceId(at.sentence);
     return (
       sentenceId: sentence ?? hit.segment.sentenceId,
-      offsetS: _leavingVoice || (_phoneBackend?.readsWithPhone(id) ?? false)
-          ? 0
-          : offsetS,
+      offsetS: _leavingVoice || readsWithPhone(id) ? 0 : offsetS,
     );
   }
 
@@ -359,6 +390,7 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> init() async {
     _textLoaded = readAlong?.load(map);
+    unawaited(learning?.load());
     _subs
       ..add(backend.positionStream.listen(_onPosition))
       ..add(backend.playingStream.listen(_onPlaying))
@@ -375,6 +407,7 @@ class PlayerController extends ChangeNotifier {
       return;
     }
     speed = store.speed(download.exportId);
+    _readAt = null;
     await backend.setSpeed(speed);
     final saved = store.position(download.exportId);
     var localMs = 0;
@@ -457,6 +490,7 @@ class PlayerController extends ChangeNotifier {
     }
     map = _mapOf(sb.timeline);
     speed = store.speed(download.exportId);
+    _readAt = null;
     await backend.setSpeed(speed);
     DocSummary? doc;
     try {
@@ -493,6 +527,7 @@ class PlayerController extends ChangeNotifier {
       _savableMs = positionMs;
     }
     _afterPositionChange();
+    listening?.onPosition();
     // The player reports every frame; the UI only needs ~10 updates a second
     // (seeks and jumps always get through).
     final delta = positionMs - prev;
@@ -528,6 +563,8 @@ class PlayerController extends ChangeNotifier {
 
   void _onPlaying(bool p) {
     if (_closed || p == playing) return;
+    // A learner's pause between two sentences: the book is still playing.
+    if (!p && (listening?.inGap ?? false)) return;
     playing = p;
     if (p) {
       hasPlayed = true;
@@ -566,6 +603,11 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> play() async {
     if (_closed) return;
+    // In a learner's pause: Play cuts it short.
+    if (listening?.inGap ?? false) {
+      listening!.cancel();
+      return backend.play();
+    }
     final first = beforeFirstPlay;
     if (first != null && !_firstPlayDone) {
       _firstPlayDone = true;
@@ -597,7 +639,7 @@ class PlayerController extends ChangeNotifier {
     final target = rewindTargetMs(
       positionMs: positionMs,
       // Wall-clock listening time is `speed` times as much audio time.
-      rewindMs: (wall * (speed > 0 ? speed : 1.0)).round(),
+      rewindMs: (wall * (heardSpeed > 0 ? heardSpeed : 1.0)).round(),
       chapterStartMs: m != null && ci >= 0 ? m.chapters[ci].startMs : null,
       snap: _snapToSentenceStart,
     );
@@ -620,7 +662,31 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> pause() async {
-    if (!_closed) await backend.pause();
+    if (_closed) return;
+    if (listening?.inGap ?? false) {
+      // The audio is paused already: only what the player shows is left.
+      listening!.cancel();
+      _onPlaying(false);
+      return;
+    }
+    await backend.pause();
+  }
+
+  /// Goes to [ms] by itself, not because the user moved ([seekTo]).
+  Future<void> stepTo(int ms) async {
+    if (_closed) return;
+    positionMs = ms;
+    _resetSavable();
+    await backend.seek(Duration(milliseconds: ms));
+    _afterPositionChange();
+    notifyListeners();
+  }
+
+  /// Stops between two sentences until Play is pressed; that is no reason to
+  /// go back a little.
+  Future<void> stopAtSentence() async {
+    await pause();
+    _resume.moved();
   }
 
   Future<void> togglePlay() => playing ? pause() : play();
@@ -628,12 +694,17 @@ class PlayerController extends ChangeNotifier {
   Future<void> seekTo(int ms) async {
     // The player screen can still take a tap while the player shuts down.
     if (_closed) return;
+    final goOn = listening?.inGap ?? false;
+    listening
+      ?..cancel()
+      ..moved();
     final max = durationMs > 0 ? durationMs : ms;
     positionMs = ms.clamp(0, max);
     _resetSavable();
     _userMoved = true;
     _resume.moved(); // the user picked a spot: no rewind on the next play
     await backend.seek(Duration(milliseconds: positionMs));
+    if (goOn) await backend.play();
     _afterPositionChange(userSeek: true);
     _reportNowPlaying();
     notifyListeners();
@@ -661,6 +732,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> setSpeed(double v) async {
     if (_closed) return;
     speed = v;
+    _readAt = null; // the learner's pace is set again at the next word
     await backend.setSpeed(v);
     await store.saveSpeed(download.exportId, v);
     _reportNowPlaying();
@@ -710,6 +782,24 @@ class PlayerController extends ChangeNotifier {
     _choiceDoc = doc;
     _choicePhone = saved;
     notifyListeners();
+  }
+
+  /// The computer is in reach (again): learning can have been turned on or
+  /// off for the book since it was opened, and its translation read there.
+  Future<void> refreshLearning() async {
+    final l = learning;
+    if (_closed || l == null || fetchDoc == null) return;
+    DocSummary? doc;
+    try {
+      doc = await fetchDoc!().timeout(const Duration(seconds: 4));
+    } catch (_) {}
+    if (_closed) return;
+    if (doc != null && doc.learning != (knownDoc?.learning ?? false)) {
+      knownDoc = doc;
+      l.languageChanged();
+      notifyListeners();
+    }
+    if (l.language() != null && l.reference == null) await l.load();
   }
 
   /// Continue from the phone's position ([desktop] false) or the desktop's.
@@ -929,7 +1019,11 @@ class PlayerController extends ChangeNotifier {
   void _sleepTick() {
     if (_closed) return;
     _syncShake();
-    final t = sleep.tick(now: _now(), positionMs: positionMs, speed: speed);
+    final t = sleep.tick(
+      now: _now(),
+      positionMs: positionMs,
+      speed: heardSpeed,
+    );
     if (t.expired) {
       _sleepTimer?.cancel();
       _sleepTimer = null;
@@ -951,7 +1045,11 @@ class PlayerController extends ChangeNotifier {
     if (v == _volume) return;
     _volume = v;
     unawaited(backend.setVolume(v));
+    listening?.setVolume(v);
   }
+
+  /// 1, or less while the sleep timer fades.
+  double get volume => _volume;
 
   // ---- lifecycle ------------------------------------------------------
 
@@ -961,6 +1059,7 @@ class PlayerController extends ChangeNotifier {
     _savePosition();
     _pushPosition();
     _closed = true;
+    await listening?.dispose();
     final told = [..._onClose];
     _onClose.clear();
     for (final f in told) {
@@ -981,6 +1080,7 @@ class PlayerController extends ChangeNotifier {
     } catch (_) {}
     onClosed?.call();
     readAlong?.dispose();
+    learning?.dispose();
     dispose();
   }
 

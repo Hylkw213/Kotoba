@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   SPEED_MAX,
   SPEED_MIN,
@@ -10,8 +11,9 @@ import { Button, IconButton, Popover, SegmentedControl, Slider, useDropdown } fr
 import { MinusGlyph, PlusGlyph } from "../ui/icons";
 
 /** The player bar's speed control: a "1.25×" button opening a popover with a
- * 0.05-step slider, − / + nudges and the preset chips. */
-export function SpeedControl({ speed, onChange }: { speed: number; onChange: (speed: number) => void }) {
+ * 0.05-step slider, − / + nudges and the preset chips. `above`: what
+ * a book in Learning has over them, its pace. */
+export function SpeedControl({ speed, onChange, above }: { speed: number; onChange: (speed: number) => void; above?: ReactNode }) {
   const menu = useDropdown<HTMLDivElement>();
   const { open } = menu;
 
@@ -34,6 +36,7 @@ export function SpeedControl({ speed, onChange }: { speed: number; onChange: (sp
       </Button>
       {open && (
         <Popover className="player-bar-popover player-bar-speed-popover" label="Playback speed" onClose={menu.close}>
+          {above}
           <div className="player-bar-speed-value" aria-live="polite">
             {formatSpeedValue(speed)}×
           </div>

@@ -87,6 +87,8 @@ class Document(BaseModel):
     language: str | None = None
     detected_language: str | None = None
     language_override: str | None = None
+    # The user learns its language with this book (off until turned on).
+    learning: bool = False
     # The imported file's path relative to the library folder root, set
     # only for documents auto-imported from the configured library folder
     # (see app/services/library_sync.py -- via `POST /api/library/sync` or
@@ -182,6 +184,7 @@ class DocumentSettingsUpdate(BaseModel):
     skip_front_matter: bool | None = None
     skip_references: bool | None = None
     finished: bool | None = None
+    learning: bool | None = None
     # Only `false` is accepted ("Keep this book") -- a kept document can't
     # be turned back into a listen-only one (400, see update_settings).
     ephemeral: bool | None = None
@@ -287,6 +290,10 @@ class Settings(BaseModel):
     # GLOBAL: when a book changes voice, the parts already heard keep theirs
     # (services/mixed_voices.py). Counts from the next voice change on.
     keep_earlier_voices: bool = True
+    # Language learning (#325), primary subtags ("es"): the languages the
+    # user reads already, and (read only) those of the books in Learning.
+    languages_read: list[str] = Field(default_factory=list)
+    languages_learning: list[str] = Field(default_factory=list)
     # GLOBAL: books in the library folder are named after their title
     # (services/library_tidy.py). Off unless the user turns it on; then a folder
     # with books in it is still only touched after `POST /api/library/tidy`.
@@ -327,6 +334,8 @@ class SettingsUpdate(BaseModel):
     # routers/settings.py::update_settings).
     parallel_prepare: int | None = Field(default=None, ge=1, le=24)
     keep_earlier_voices: bool | None = None
+    # Replaces the whole list.
+    languages_read: list[str] | None = Field(default=None, max_length=30)
     organize_library: bool | None = None
     opus_bitrate_kbps: OpusBitrate | None = None
     # Replaces the whole map (absent/None = unchanged, {} = all automatic).

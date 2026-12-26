@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/logic/prepare_estimate.dart';
 import 'package:kotoba_companion/phone_speaker.dart';
+import 'package:kotoba_companion/player/learning_model.dart';
 import 'package:kotoba_companion/player/logic/stream_plan.dart';
 import 'package:kotoba_companion/player/logic/wav.dart';
 import 'package:kotoba_companion/player/phone_voice_source.dart';
@@ -15,6 +16,7 @@ import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/player/stream_backend.dart';
 import 'package:kotoba_companion/player/text_source.dart';
 import 'package:kotoba_companion/protocol/book_text.dart';
+import 'package:kotoba_companion/protocol/learning.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/stream_source.dart';
 import 'package:kotoba_companion/protocol/text_models.dart';
@@ -755,6 +757,34 @@ void main() {
       expect(Directory('${tmp.path}/texts/a').existsSync(), isFalse);
     });
 
+    test(
+      'learning turned on later is known offline, with its translation',
+      () async {
+        DocSummary learn(bool on, {int v = 1}) =>
+            DocSummary.fromJson({...doc('a', v: v).toJson(), 'learning': on});
+        final d = _Counting([ch(0)])
+          ..reference = const ReferenceText(
+            language: 'nl',
+            machine: false,
+            matches: [
+              (sentences: ['b0:s0'], text: 'Een.'),
+            ],
+          );
+        final lib = TextLibrary(baseDir: tmp, api: () => d);
+        final file = File(learningSidecarPath(lib.chunksPath('a')));
+        await lib.sync([learn(false)]);
+        expect(file.existsSync(), isFalse);
+        await lib.sync([learn(true)]);
+        expect(d.asked, ['a'], reason: 'the text itself is still right');
+        final later = TextLibrary(baseDir: tmp, api: () => null);
+        expect(later.doc('a')!.learning, isTrue);
+        expect(file.existsSync(), isTrue);
+        // Another text: the old translation's sentences are not in it.
+        d.reference = null;
+        await lib.sync([learn(true, v: 2)]);
+        expect(file.existsSync(), isFalse);
+      },
+    );
     test('the Library\'s books come first, and stay when the computer '
         'drops them (#344)', () async {
       final d = _Counting([ch(0)]);

@@ -71,6 +71,8 @@ TEXTS = {
     "tr": "14 Mart 1879'da saat 6.45'te Doktor Siobhán Nguyen-Okafor, Kahramanmaraş ve Afyonkarahisar'ın 2.350 haritasını Çaykovski'ye 17 liraya sattı.",
     "hi": "14 मार्च 1879 को सुबह 6:45 बजे डॉक्टर सियोभान न्गुयेन-ओकाफ़ोर ने तिरुवनंतपुरम और विशाखापत्तनम के 2,350 नक्शे त्चाइकोव्स्की को 17 रुपये में बेचे।",
     "ko": "1879년 3월 14일 오전 6시 45분, 시오반 응우옌오카포 박사는 의정부와 횡성의 지도 2,350장을 차이콥스키에게 17원에 팔았다.",
+    "ja": "1879年3月14日午前6時45分、シボーン・グエン＝オカフォー博士は、我孫子と太秦の地図2350枚をチャイコフスキーに17円で売った。",
+    "zh": "1879年3月14日早上6点45分，西沃恩·阮·奥卡福博士把2350张六安和乐清的地图卖给了柴可夫斯基，收了17块银元。",
     "sw": "Saa 6:45 tarehe 14 Machi 1879, Daktari Siobhán Nguyen-Okafor aliuza ramani 2,350 za Kilimanjaro na Ngorongoro kwa Tchaikovsky kwa shilingi 17.",
 }
 ALIASES = {"en": "en-US", "pt-PT": "pt", "nb": "no"}

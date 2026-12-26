@@ -39,5 +39,18 @@
   {"id": "im_nicola", "name": "Nicola", "gender": "male", "description": "Smooth, steady male voice", "language": "it", "language_label": "Italian"},
   {"id": "pf_dora", "name": "Dora", "gender": "female", "description": "Clear, natural female voice", "language": "pt-BR", "language_label": "Brazilian Portuguese"},
   {"id": "pm_alex", "name": "Alex", "gender": "male", "description": "Warm, steady male voice", "language": "pt-BR", "language_label": "Brazilian Portuguese"},
-  {"id": "pm_santa", "name": "Santa", "gender": "male", "description": "Jolly, booming male voice", "language": "pt-BR", "language_label": "Brazilian Portuguese"}
+  {"id": "pm_santa", "name": "Santa", "gender": "male", "description": "Jolly, booming male voice", "language": "pt-BR", "language_label": "Brazilian Portuguese"},
+  {"id": "jf_alpha", "name": "Alpha", "gender": "female", "description": "Clear, natural female voice", "language": "ja", "language_label": "Japanese"},
+  {"id": "jf_gongitsune", "name": "Gongitsune", "gender": "female", "description": "Calm storytelling female voice", "language": "ja", "language_label": "Japanese"},
+  {"id": "jf_nezumi", "name": "Nezumi", "gender": "female", "description": "Light female voice", "language": "ja", "language_label": "Japanese"},
+  {"id": "jf_tebukuro", "name": "Tebukuro", "gender": "female", "description": "Gentle storytelling female voice", "language": "ja", "language_label": "Japanese"},
+  {"id": "jm_kumo", "name": "Kumo", "gender": "male", "description": "Steady male voice", "language": "ja", "language_label": "Japanese"},
+  {"id": "zf_xiaobei", "name": "Xiaobei", "gender": "female", "description": "Bright female voice", "language": "zh", "language_label": "Chinese"},
+  {"id": "zf_xiaoni", "name": "Xiaoni", "gender": "female", "description": "Soft female voice", "language": "zh", "language_label": "Chinese"},
+  {"id": "zf_xiaoxiao", "name": "Xiaoxiao", "gender": "female", "description": "Clear female voice", "language": "zh", "language_label": "Chinese"},
+  {"id": "zf_xiaoyi", "name": "Xiaoyi", "gender": "female", "description": "Lively female voice", "language": "zh", "language_label": "Chinese"},
+  {"id": "zm_yunjian", "name": "Yunjian", "gender": "male", "description": "Deep male voice", "language": "zh", "language_label": "Chinese"},
+  {"id": "zm_yunxi", "name": "Yunxi", "gender": "male", "description": "Clear male voice", "language": "zh", "language_label": "Chinese"},
+  {"id": "zm_yunxia", "name": "Yunxia", "gender": "male", "description": "Light male voice", "language": "zh", "language_label": "Chinese"},
+  {"id": "zm_yunyang", "name": "Yunyang", "gender": "male", "description": "Steady male voice", "language": "zh", "language_label": "Chinese"}
 ]

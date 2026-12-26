@@ -42,6 +42,7 @@ PASSAGE = {
     "cs": "Ráno bylo chladné a nad řekou ležela mlha. Anna si oblékla kabát, vzala košík a vydala se na trh.",
     "da": "Morgenen var kold, og tågen lå over floden. Anna tog sin frakke på, tog kurven og gik mod torvet.",
     "fi": "Aamu oli kylmä, ja sumu lepäsi joen yllä. Anna puki takin päälleen, otti korin ja lähti torille.",
+    "ja": "朝は寒く、川の上には霧がかかっていました。花子さんはコートを着て、かごを持ち、市場へ向かって歩いていきました。",
     "nl": "De ochtend was koud en de mist hing boven de rivier. Anna trok haar jas aan, pakte de mand en liep naar de markt.",
     "no": "Morgenen var kald, og tåken lå over elven. Anna tok på seg kåpen, tok kurven og gikk mot torget.",
     "pl": "Poranek był chłodny, a nad rzeką wisiała mgła. Anna włożyła płaszcz, wzięła koszyk i ruszyła na targ.",
@@ -60,6 +61,8 @@ PICKS: dict[str, int] = {
     "da_Mads": 201,
     "fi_Aino": 2,
     "fi_Eero": 10,
+    "ja_Haruka": 9,
+    "ja_Kenji": 20,
     "nl_Femke": 1,
     "nl_Joris": 3,
     "no_Ingrid": 33,
@@ -89,8 +92,14 @@ def main() -> None:
         sys.exit("needs a GPU: the seeds were picked on one")
     local = snapshot(zonos.REPO_ID, zonos.REVISION, None, lambda *_: None, 0, 100)
     model = AutoModel.from_pretrained(local, trust_remote_code=True).to("cuda").eval()
+    # The voices there are stay as they are; --all makes them again.
     codes: dict[str, np.ndarray] = {}
+    if OUT.exists() and "--all" not in sys.argv:
+        with np.load(OUT) as old:
+            codes = {k: old[k] for k in old.files if k in PICKS}
     for voice_id, seed in sorted(PICKS.items()):
+        if voice_id in codes:
+            continue
         code = voice_id.partition("_")[0]
         with torch.inference_mode():
             out = model.generate(PASSAGE[code], language=zonos.LANGUAGES[code], seed=seed)

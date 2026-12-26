@@ -6,6 +6,15 @@ How to use Kotoba day to day. For installing, see the
 
 ## Adding books
 
+Choose **Add book… > Books to listen to** at the top of the library, or drop files anywhere in the
+window. With a library folder (see below) the book's file is put in that folder
+too, as soon as it is read in, so it holds every book. Nothing in the folder is
+overwritten, and a book you have already isn't added twice. If the folder can't
+be reached the book is in Kotoba at once and in the folder later. With a
+collection open, the new book goes into it. **Uploads** is only in the sidebar
+while some of your books aren't in the folder; to put such a book there, add its
+file again.
+
 **PDF, EPUB, MOBI, Word, text and Markdown**: all are dropped/uploaded the same
 way; each document's Library entry shows its format as a badge and, for anything
 but a PDF, "N sections" in place of "N pages" (`page_count` there counts the
@@ -29,8 +38,8 @@ text of a Project Gutenberg file counts as front matter.
 **Markdown** (`.md`, `.markdown`): headings become chapters and a link is read as
 its text. Code blocks are shown, but not read. Pictures are left out.
 
-From the phone you can send all of these too: with **Send a book** in its
-Library, by sharing a file to Kotoba, or with **Open with > Kotoba** in a file
+From the phone you can send all of these too: with **Send a book** among
+the computer's books (tap its name in the phone's Library), by sharing a file to Kotoba, or with **Open with > Kotoba** in a file
 manager or browser. The phone keeps a copy and sends it when your computer is
 in reach; until then it is listed at the top of the phone's Library. Word, text
 and Markdown need a newer Kotoba than 0.2.0 on the computer; with an older one
@@ -201,6 +210,7 @@ isn't in a text field):
 | `J` / `L` | Skip back / forward by the skip interval (15 s / 30 s by default) |
 | `Shift+←` / `Shift+→` | Previous / next chapter |
 | `B` | Bookmark the sentence being played (`Shift+B` hides / shows the sidebar) |
+| `S` | Say the sentence again slowly, then word by word (a book in Language learning) |
 | `↑` / `↓` | Speed up / down (0.1 per press, `Shift` for 0.05) |
 | `?` | Toggle this shortcut list |
 
@@ -301,6 +311,152 @@ on the desktop, Listening on the phone). They are global settings
 (`skip_back_s`, `skip_forward_s`), applied at once, and cached on the phone
 so they work, and can be changed, offline (like auto-rewind). Skipping moves by seconds of real listening time, so
 at 2x a 30 s skip covers a minute of the book.
+
+## Learning a language
+
+Read and listen to a book in the language you are learning, with a language
+you already read next to it. Each book is either a normal book or one to learn
+with, and opens that way from everywhere. No other book changes.
+
+Start with **Add book… > A book to learn a language with**, or **Add to Language
+learning…** in the menu of a book you have. With your
+first such book the **Language learning** collection appears above **All books**, next
+to your own collections. It always has exactly the books you learn with, so you
+can't rename or delete it, and it goes away with the last one. It shows how each
+translation is doing and how many of the words you know, and has **Add
+language book…** for the next one.
+
+The dialog to add a book has two places next to each other: the book in the
+language you are learning, and the same book in a language you read.
+
+- **You have both**: drop the two files (PDF, EPUB) on the Language learning
+  collection or the dialog at once. Kotoba reads them and sees which is which, by the languages you
+  read. You can also fill the places one by one, with a file or a book from
+  your library, and swap them with the arrows. If it got a language wrong,
+  choose the right one under the book.
+- **You have one**: choose **Use a machine translation**, or **Add without a
+  translation**: looking up words and the listening modes work too.
+
+Then it shows how the matching or translating is coming along, and offers the
+dictionary for that language. **Start reading** works at once; the
+translation comes in when it is there. When hardly any sentences match,
+Kotoba says that these don't look like the same book, and you can choose
+another.
+
+The menu of a book you learn with has **Translation…** to change the
+translation or correct it, and **Remove from Language learning**, which makes it a normal
+book again and keeps its translation and your words. In the open book, **Learn
+Spanish with this book** under the translation button does the same, and turns
+it back on. A normal book has that button when it is in a language you don't
+read and a voice speaks. Which languages you read is set in **Settings > Languages**.
+
+- **The book in another language**: Kotoba matches the chapters and then the
+  sentences. The first time it downloads a model for this (485 MB). Under
+  **Chapters** you can correct a chapter that was matched wrongly. For one sentence, right-click it and
+  choose **Correct the translation…**. Your corrections are kept when the
+  books are read in again.
+- **Machine translation**, for when you have no such edition. It is made on
+  your computer (the model is 3 GB) and takes half an hour to a few hours for
+  a novel. You can read what is done meanwhile. It is clearly worse than a
+  published translation, most of all from Chinese and Japanese.
+
+The translation button at the top of the open book shows it **Beside** the
+text, **Under** each sentence, or **On tap**: hidden until you click the button behind a
+sentence. **Beside** keeps the two in step: a
+sentence starts on a new line where they would drift apart. A long sentence goes in parts, cut at its commas, and so does its
+translation; a book you added before this gets them when you re-extract it. How
+well two editions match depends on the translation. A free or
+shortened one has sentences without a counterpart.
+
+**Words.** In a book you are learning from, a click on a word opens what it
+means, with its base form and, for Chinese and Japanese, its reading. With an
+edition or a translation, **In this sentence** shows which word of it says the
+one you clicked, and that one of its meanings is on top, marked *here*. With
+"probably" the dictionary doesn't confirm it, so take it as a good guess;
+often a translation has no single word for it, and then Kotoba says that.
+Below the meanings are its kanji or characters and other sentences with it,
+from the dictionary and from the chapter. How much there is depends on the
+dictionary: Japanese has the most. When it
+is part of a saying or a longer word there, that comes first. The speaker
+button says just the word. The first time, Kotoba offers to download the
+dictionary; Chinese words are only told apart well once it is there. When
+there is none in your language it falls back to English and says so. **Save** keeps the word
+with its sentence and translation; you can add a note. Say how well you know
+it with **New / Learning / Known**. For Chinese and Japanese, **Not the right
+word?** splits a word or joins it with the next.
+
+**Where a click starts reading.** Until a book has been read aloud since you
+opened it, a click in the text starts there; the note above the text says so,
+and **Look up words instead** skips it if you only want to read. From then on
+a click looks the word up. To read on from another place, press ▶, which
+appears in the margin beside the line under your mouse. Double-clicking a
+word, or **Read from here** in its popup or the right-click menu, does it too. With **Click a word to look it up** off, one
+click does it.
+
+The word under your mouse lights up: that is the one a click looks up. With an
+edition or a translation next to it, the same word lights up there too, and
+the other way round. While the book is read out loud, the translation shows
+the whole sentence. A dotted line means "probably"; when Kotoba isn't
+sure enough, only the sentence lights up. Turn it off with **Show the same word
+in the translation**.
+
+**JLPT level under words**, for Japanese: the line under a word shows how hard
+it is, from N5 (easy, green) to N1 (hard, pink). The colours are listed below
+the switch, and the popup of a word says its level too. Names are purple. Particles,
+endings and numbers have no line, and neither has a word that is not on the
+lists. There is no official list, so take the level as a good guess.
+
+**Words** in the sidebar lists what you saved. It is there once you have a book
+to learn with. Hear a word or its sentence,
+open its book at the sentence, or choose **Export** for an Anki deck with the audio of
+each sentence, or a CSV file. Kotoba has no flashcards of its own.
+
+**Colour new and learning words** marks them in the text. The library shows
+how much of the words of each such book you know. **I know them all** marks a
+chapter's new words as known at once.
+
+**Pace.** Click the speed in the player bar, or the same button, to choose how
+fast the book is read:
+
+| Pace | What you hear |
+|---|---|
+| Words | A stop after every word, then the whole sentence |
+| Slow | 0.8x, with a short stop after every few words and a pause after the sentence |
+| Relaxed | 0.9x, with a short pause after the sentence |
+| Normal | As the voice reads it |
+| Fast | 1.25x |
+
+It is remembered for each language, and you can still move the speed. The
+turtle button (`S`) says the current sentence again slowly; press it again to
+hear it word by word, and once more for slowly again. Where Kotoba doesn't know exactly when each word is said,
+it reads slower instead of stopping. The phone doesn't have the pace yet.
+
+**Listening.** Under the same button: **Pause after a sentence**, **Say each
+sentence** 2, 3 or 5 times, and **Read the translation out loud too** (needs a
+voice that speaks that language). To repeat a part, select it, right-click
+and choose **Repeat the selection**.
+A change counts at once, also in the middle of a pause. A slow pace has a pause
+of its own; **Off** turns that off too. Going on past the repeated part ends the
+repeating.
+
+**From the phone** you add a book the same way: **+ > Add a language book**
+in its Library, or **Add to Language learning…** in a book's menu. **Choose both files**
+takes the book in two languages at once and Kotoba sees which is which; you can
+also take either of them from the library, or have a machine translation made.
+Your computer does the work, so it has to be in reach; it goes on when you put
+the phone away. **Translation…** in the book's menu shows how far it is, and is
+where you choose another one.
+
+**On the phone** the translation stands under the text, also offline for a
+downloaded book. Tapping a word looks it up on the computer, so it needs the
+connection; without it, a tap reads from there as always. The listening modes
+are in the **Aa** sheet of a book you stream or downloaded (not of an M4B or
+MP3 file), and **Settings > Saved words** has your list.
+
+Kokoro, Zonos 3 and VoxCPM2 read Chinese and Japanese. Kokoro is what a book
+starts with. Its makers rate those voices below the English ones (Japanese a
+C, Chinese a D), so listen to the others too and choose the one you like for each language in
+**Settings > Voices**.
 
 ## Phone voice
 
