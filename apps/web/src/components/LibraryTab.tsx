@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import * as api from "../api/client";
-import { AddBooksButton, AddBooksStatus } from "./AddBooks";
+import { AddBooksButton, AddBooksDialog, AddBooksStatus } from "./AddBooks";
 import { AddToLearningDialog } from "./AddToLearningDialog";
 import type { LibraryStatus } from "../api/types";
 import { useReaderStore } from "../store/reader";
@@ -76,13 +76,15 @@ export function LibraryTab({
   const [shelf, setShelf] = useState<ShelfSelection>(loadStoredShelf);
   const collections = useCollectionsStore((s) => s.collections);
   const references = useReferences();
-  /** New books, into the collection that is shown. They are on none of the
+  /** New books, into the collection that is shown or the one that was chosen
+   * for them, which is then shown. Without one they are on none of the
    * other shelves ("Finished"), so all books are shown then. */
-  const addHere = (files: File[]) => {
-    const into = shelf?.startsWith("c:") ? shelf.slice(2) : null;
-    if (!into) {
-      setShelf(null);
-      storeShelf(null);
+  const shownCollection = shelf?.startsWith("c:") ? shelf.slice(2) : null;
+  const addHere = (files: File[], into = shownCollection) => {
+    if (into !== shownCollection || !into) {
+      const next: ShelfSelection = into ? `c:${into}` : null;
+      setShelf(next);
+      storeShelf(next);
     }
     setQuery("");
     onAdd?.(files, into);
@@ -139,7 +141,14 @@ export function LibraryTab({
   }, [learningGone]);
 
   const learn = () => setAdding((a) => ({ id: (a?.id ?? 0) + 1 }));
-  const dialog = adding && <AddToLearningDialog key={adding.id} files={adding.files} onClose={() => setAdding(null)} />;
+  /** Files just chosen, not added yet. */
+  const [chosen, setChosen] = useState<File[] | null>(null);
+  const dialog = (
+    <>
+      {adding && <AddToLearningDialog key={adding.id} files={adding.files} onClose={() => setAdding(null)} />}
+      {chosen && <AddBooksDialog chosen={chosen} shown={shownCollection} onAdd={addHere} onClose={() => setChosen(null)} />}
+    </>
+  );
   const title = fullPage ? (
     <PageHeader title="Library" />
   ) : null;
@@ -165,7 +174,7 @@ export function LibraryTab({
         title="No books yet"
         action={
           <div className="library-first-actions">
-            {onAdd && <AddBooksButton primary onFiles={addHere} onLearn={learn} />}
+            {onAdd && <AddBooksButton primary onFiles={setChosen} onLearn={learn} />}
             {onOpenSettings && (
               <Button className="library-tab-open-settings" onClick={onOpenSettings}>
                 Choose a library folder
@@ -189,11 +198,7 @@ export function LibraryTab({
 
   const activeShelf = shelfShown(shelf, documents, collections.map((c) => c.id));
   const learning = activeShelf === "learning";
-  const add = learning ? (
-    <Button onClick={learn}>Add language book…</Button>
-  ) : (
-    onAdd && <AddBooksButton onFiles={addHere} onLearn={learn} />
-  );
+  const add = onAdd && <AddBooksButton onFiles={setChosen} onLearn={learn} />;
   const libraryFolderPath = settings.library_folder_path;
   const ql = normalizeForSearch(query.trim());
   const emptyMessage = ql

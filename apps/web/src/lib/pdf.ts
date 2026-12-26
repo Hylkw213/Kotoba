@@ -18,6 +18,13 @@ export interface OpenPdf {
   close: () => void;
 }
 
+/** A PDF that is read in pieces: its size, its first piece, and the rest. */
+interface PdfSource {
+  total: number;
+  initial: Uint8Array<ArrayBuffer>;
+  read: (begin: number, end: number) => Promise<ArrayBuffer>;
+}
+
 async function fetchRange(url: string, begin: number, end: number, signal: AbortSignal): Promise<Response> {
   const res = await fetch(url, { headers: { Range: `bytes=${begin}-${end - 1}` }, signal });
   if (!res.ok) throw new Error(`couldn't read the PDF (${res.status})`);
@@ -28,23 +35,38 @@ async function fetchRange(url: string, begin: number, end: number, signal: Abort
  * part of the file that can't be read later on. */
 export async function openPdf(docId: string, signal: AbortSignal, onError: (err: unknown) => void): Promise<OpenPdf> {
   const url = docSourceUrl(docId);
+  return open(signal, onError, async (inner) => {
+    const first = await fetchRange(url, 0, CHUNK_BYTES, inner);
+    const initial = new Uint8Array(await first.arrayBuffer());
+    return {
+      total: Number(/\/(\d+)$/.exec(first.headers.get("content-range") ?? "")?.[1] ?? initial.length),
+      initial,
+      read: async (begin, end) => (await fetchRange(url, begin, end, inner)).arrayBuffer(),
+    };
+  });
+}
+
+/** The same for a file on this computer that isn't in the library (yet). */
+export function openPdfFile(file: Blob, signal: AbortSignal, onError: (err: unknown) => void): Promise<OpenPdf> {
+  const read = (begin: number, end: number) => file.slice(begin, end).arrayBuffer();
+  return open(signal, onError, async () => ({ total: file.size, initial: new Uint8Array(await read(0, CHUNK_BYTES)), read }));
+}
+
+async function open(signal: AbortSignal, onError: (err: unknown) => void, start: (signal: AbortSignal) => Promise<PdfSource>): Promise<OpenPdf> {
   const abort = new AbortController();
   const stop = () => abort.abort();
   signal.addEventListener("abort", stop, { once: true });
   let worker: Worker | null = null;
   try {
     signal.throwIfAborted();
-    const [pdfjs, first] = await Promise.all([import("pdfjs-dist"), fetchRange(url, 0, CHUNK_BYTES, abort.signal)]);
-    const initial = new Uint8Array(await first.arrayBuffer());
-    const total = Number(/\/(\d+)$/.exec(first.headers.get("content-range") ?? "")?.[1] ?? initial.length);
+    const [pdfjs, { total, initial, read }] = await Promise.all([import("pdfjs-dist"), start(abort.signal)]);
     signal.throwIfAborted();
 
     // Own fetches instead of PDF.js's: it uses `fetch` for http(s) only, and
     // the desktop app's pages are on kotoba://.
     class ApiTransport extends pdfjs.PDFDataRangeTransport {
       requestDataRange(begin: number, end: number) {
-        fetchRange(url, begin, end, abort.signal)
-          .then((res) => res.arrayBuffer())
+        read(begin, end)
           .then((buf) => this.onDataRange(begin, new Uint8Array(buf)))
           .catch((err) => {
             if (!abort.signal.aborted) onError(err);
