@@ -11,7 +11,8 @@ window per worktree (issue #300).
   its commits. Below it the other worktrees, by whose move it is, each
   with where its work is: **uncommitted**, **N commits not landed**, or
   **on dev / on main** (then it can be removed, and the page gives the
-  `git worktree remove` command once its agent has stopped). A land is
+  `git worktree remove` command once its agent has stopped; a land does
+  that by itself, except for what was still in use). A land is
   found by what the commits change (`git patch-id`) or, failing that, the
   commit subject, since a land or a squash merge makes a new commit.
   **Start & open** starts one and opens it in a new tab; for one that
@@ -94,7 +95,7 @@ scripts/hub/hub up --issue 300 \
   --summary "The player bar's buttons are in three groups now ..."
 ```
 
-It starts the hub in the background if it isn't running (log in
+It starts the hub in the background, from the `dev` worktree, if it isn't running (log in
 `~/.local/state/kotoba-hub/hub.log`), saves the **brief** (title and
 summary), starts the worktree and prints its address once it answers.
 A brief needs both: the hub refuses one without them.
