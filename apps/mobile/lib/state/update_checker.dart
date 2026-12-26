@@ -29,7 +29,7 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
 
   static const _repo = 'Hylkw213/Kotoba';
 
-  /// GitHub leaves drafts and pre-releases (`latest-build`) out of this one.
+  /// GitHub leaves drafts and pre-releases (the test builds) out of this one.
   static final latestUrl = Uri.parse(
     'https://api.github.com/repos/$_repo/releases/latest',
   );

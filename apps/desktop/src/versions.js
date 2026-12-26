@@ -3,7 +3,7 @@
 //
 // - The list: GitHub's releases for this repository, only published plain
 //   vX.Y.Z tags from 1.0 on that carry a release.json (0.x releases have
-//   none), newest first, each with the library format (`schema`) its
+//   none), and the test builds while "Show test builds" is on; newest first, each with the library format (`schema`) its
 //   release.json gives.
 // - The library's format comes from the api (/api/health `library.schema`).
 //   A release with the same format installs normally; a newer format is fine
@@ -19,22 +19,22 @@
 // No electron import; everything is injected.
 "use strict";
 
-const { parseVersion, isNewer, plainNotes } = require("./updates");
+const { parseVersion, isNewer, plainNotes, parseTestBuilds } = require("./updates");
 const { parseManifest, downloadBase } = require("./updateinstall");
-const { getGithubJson } = require("./github");
+const { REPO, getGithubJson } = require("./github");
 
-const REPO = "Hylkw213/Kotoba";
 const RELEASES_URL = `https://api.github.com/repos/${REPO}/releases?per_page=100`;
 // At most this many releases are looked at (each needs its release.json).
 const MAX_RELEASES = 40;
 
 
 // The releases GitHub lists that can be installed from here, newest first:
-// { version, url, notes }. release.json's presence is taken from the assets;
+// { version, url, notes }, with `testBuilds` the test builds among them. release.json's presence is taken from the assets;
 // its contents are read separately.
-function parseReleaseList(json) {
+function parseReleaseList(json, { testBuilds = false } = {}) {
   if (!Array.isArray(json)) return [];
-  const out = [];
+  /** @type {{ version: string, url: string, notes: string, testBuild?: boolean }[]} */
+  const out = testBuilds ? parseTestBuilds(json) : [];
   for (const r of json) {
     if (!r || typeof r !== "object" || r.draft || r.prerelease) continue;
     const v = parseVersion(r.tag_name);
@@ -77,19 +77,22 @@ function shouldClearForced(settings, health) {
  * @param {string} deps.currentVersion
  * @param {() => Promise<number | null>} deps.librarySchema  from /api/health
  * @param {any} deps.installer  src/updateinstall.js
- * @param {(version: string) => Promise<string>} deps.backup  makes a backup, resolves to its path
+ * @param {(version: string, opts: { forced: boolean }) => Promise<string>} deps.backup  makes a backup, resolves to its path
+ * @param {(file: string) => Promise<void>} [deps.discardBackup]  after one that didn't
+ * @param {() => Promise<void>} [deps.pruneBackups]  after an install that worked
  * @param {(patch: object) => void} deps.writeSettings
+ * @param {() => boolean} [deps.testBuilds]  "Show test builds" is on
  * @param {() => number} [deps.now]
  * @param {(message: string) => void} [deps.log]
  */
-function createVersions({ fetch, currentVersion, librarySchema, installer, backup, writeSettings, now = Date.now, log = () => {} }) {
+function createVersions({ fetch, currentVersion, librarySchema, installer, backup, pruneBackups = async () => {}, discardBackup = async () => {}, writeSettings, testBuilds = () => false, now = Date.now, log = () => {} }) {
   let listed = new Map(); // version -> entry, from the last list()
   const getJson = (url, accept) => getGithubJson(fetch, url, accept, { log, label: "versions" });
 
   // The button. -> { versions: [...], librarySchema }
   async function list() {
     const [releases, lib] = await Promise.all([
-      getJson(RELEASES_URL, "application/vnd.github+json").then(parseReleaseList),
+      getJson(RELEASES_URL, "application/vnd.github+json").then((json) => parseReleaseList(json, { testBuilds: testBuilds() })),
       librarySchema().catch(() => null),
     ]);
     const entries = await Promise.all(
@@ -121,14 +124,20 @@ function createVersions({ fetch, currentVersion, librarySchema, installer, backu
     installer.report({ phase: "backup", version, error: null, code: null, received: 0, total: 0 });
     let backupFile;
     try {
-      backupFile = await backup(version);
+      backupFile = await backup(version, { forced });
     } catch (err) {
       log(`backup before installing ${version} failed: ${err && err.message}`);
       installer.report({ phase: "error", error: `The backup before installing failed, so nothing was installed: ${err && err.message}`, code: "backup" });
       return installer.state();
     }
     const st = await installer.install(version);
-    if (st.phase === "ready") {
+    if (st.phase !== "ready") {
+      // Nothing was installed: that backup is of no use, and one for every
+      // try would pile up.
+      await discardBackup(backupFile).catch((err) => log(`removing the unused backup failed: ${err && err.message}`));
+      return st;
+    }
+    try {
       // Remembered across the restart; cleared when a version that knows the
       // library's format runs again (shouldClearForced).
       writeSettings(
@@ -136,7 +145,12 @@ function createVersions({ fetch, currentVersion, librarySchema, installer, backu
           ? { allowNewerLibrary: true, forcedDowngrade: { version, backup: backupFile, at: now() } }
           : { allowNewerLibrary: undefined, forcedDowngrade: undefined },
       );
+    } catch (err) {
+      // Installed all the same. Only a forced one needs the flag to start.
+      log(`saving after installing ${version} failed: ${err && err.message}`);
+      if (forced) throw err;
     }
+    await pruneBackups();
     return { ...st, backup: backupFile };
   }
 

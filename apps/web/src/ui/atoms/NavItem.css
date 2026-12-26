@@ -25,6 +25,21 @@
   .ui-nav-item-icon svg { width: 16px; height: 16px; }
   .ui-nav-item--selected .ui-nav-item-icon { color: var(--text); }
 
+  .ui-nav-item-badge {
+    margin-left: auto;
+    min-width: 18px;
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-lg);
+    background: var(--bg-selected);
+    color: var(--text-muted);
+    font-size: var(--font-size-xs);
+    font-weight: var(--weight-bold);
+    line-height: 18px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .ui-nav-item--selected .ui-nav-item-badge { background: var(--border); color: var(--text); }
+
   @media (prefers-reduced-motion: reduce) {
     .ui-nav-item { transition: none; }
   }

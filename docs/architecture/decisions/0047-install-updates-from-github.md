@@ -4,7 +4,7 @@ Date: 2026-12-22
 
 ## Status
 
-Accepted. Amends ADR 39 ("it only informs") and settles what it left open
+Accepted. Its test builds are published differently since ADR 51. Amends ADR 39 ("it only informs") and settles what it left open
 ("installing updates automatically would need signed packages and a decision
 of its own"). Part 3 of the in-app updates (#319); #318 publishes the
 `release.json` this relies on.

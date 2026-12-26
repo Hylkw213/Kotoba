@@ -171,9 +171,11 @@ installer and are only used by Kotoba.
 
 ### Newer builds and building from source
 
-The [Latest build](https://github.com/Hylkw213/Kotoba/releases/tag/latest-build)
-pre-release has the newest Linux and Windows packages from `main` (less
-tested than a version release). To build Kotoba yourself, see
+The [releases page](https://github.com/Hylkw213/Kotoba/releases) also has
+**test builds**, marked *Pre-release*: Linux and Windows packages of what's
+coming next, made every night something changed (less tested than a version
+release). The app offers them too, once you turn on Settings > General >
+Updates > Advanced > **Show test builds**. To build Kotoba yourself, see
 [docs/development.md](docs/development.md#build-and-install-the-app-from-a-clone-arch).
 GPU setup is in [docs/configuration.md](docs/configuration.md).
 

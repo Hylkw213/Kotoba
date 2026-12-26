@@ -26,9 +26,8 @@
 const crypto = require("node:crypto");
 const nodeFs = require("node:fs");
 const path = require("node:path");
-const { HEADERS, OFFLINE, BUSY } = require("./github");
+const { REPO, HEADERS, OFFLINE, BUSY, isTestVersion, releaseTag } = require("./github");
 
-const REPO = "Hylkw213/Kotoba";
 const MANIFEST_TIMEOUT_MS = 15 * 1000;
 // A download that receives nothing for this long has stalled.
 const STALL_MS = 60 * 1000;
@@ -43,7 +42,8 @@ const NO_MANIFEST = "This release has no list of its files, so Kotoba can't inst
 const NO_FILE = "This release has no package for this kind of install. Download it from GitHub instead.";
 const MISMATCH = "The download didn't match what the release lists, so it was deleted. Try again.";
 const STALLED = "The download stopped. Check your internet connection and try again.";
-const TEST_CHANGED = "A newer test build came out since the check. Check for updates again.";
+const DISK_FULL = "There isn't enough free disk space for the new version. Free some space and try again.";
+const TEST_GONE = "This test build is no longer on GitHub: newer ones replaced it. Check for updates again.";
 
 function failure(message, code) {
   const err = /** @type {Error & { code?: string }} */ (new Error(message));
@@ -104,11 +104,7 @@ function parseManifest(json, version) {
   return { version, schema: Number.isSafeInteger(json.schema) ? json.schema : null, files };
 }
 
-// A test build (X.Y.Z-dev.N, #321) comes from the rolling `latest-build`
-// release; a release from its own vX.Y.Z tag.
-const isTestVersion = (version) => /-dev\.\d+$/.test(version);
-const downloadBase = (version) =>
-  `https://github.com/${REPO}/releases/download/${isTestVersion(version) ? "latest-build" : `v${version}`}`;
+const downloadBase = (version) => `https://github.com/${REPO}/releases/download/${releaseTag(version)}`;
 
 /**
  * @param {object} deps
@@ -165,6 +161,8 @@ function createInstaller({
       log(`release.json failed: ${err && err.message}`);
       throw failure(OFFLINE, "offline");
     }
+    // Only the newest test builds are kept.
+    if (res.status === 404 && isTestVersion(version)) throw failure(TEST_GONE, "gone");
     if (res.status === 404) throw failure(NO_MANIFEST, "no-manifest");
     const json = res.ok ? await res.json().catch(() => null) : null;
     if (!json) {
@@ -172,9 +170,6 @@ function createInstaller({
       throw failure(BUSY, "busy");
     }
     const manifest = parseManifest(json, version);
-    // latest-build is rebuilt in place: it may be a newer one by now.
-    if (!manifest && isTestVersion(version) && json && typeof json.version === "string" && json.version !== version)
-      throw failure(TEST_CHANGED, "changed");
     if (!manifest) throw failure(NO_MANIFEST, "no-manifest");
     return manifest;
   }
@@ -198,13 +193,16 @@ function createInstaller({
     const hash = crypto.createHash("sha256");
     const fh = await fs.open(dest, "wx", 0o600);
     let received = 0;
+    let writing = false; // whose error it is: the disk's or the connection's
     try {
       for await (const chunk of res.body) {
         if (signal.aborted) throw signal.reason;
         received += chunk.length;
         if (received > file.size) throw failure(MISMATCH, "mismatch");
         hash.update(chunk);
+        writing = true;
         await fh.write(chunk);
+        writing = false;
         st.received = received;
         if (now() - lastProgress >= PROGRESS_MS) {
           lastProgress = now();
@@ -212,11 +210,29 @@ function createInstaller({
         }
         onChunk();
       }
+    } catch (err) {
+      if (signal.aborted) throw signal.reason; // cancelled or stalled; the stream says neither
+      if (writing || (err && err.code === "mismatch")) throw err;
+      log(`download stopped: ${err && err.message}`);
+      throw failure(STALLED, "stopped");
     } finally {
       await fh.close();
     }
     if (signal.aborted) throw signal.reason;
     if (received !== file.size || hash.digest("hex") !== file.sha256) throw failure(MISMATCH, "mismatch");
+  }
+
+  const installerDir = path.join(tempDir, "kotoba-update");
+  const swapFile = () => path.join(path.dirname(appImagePath), `.${path.basename(appImagePath)}.update`);
+
+  // At startup: what earlier updates left. The Windows installer that made
+  // this version (or was never run), or half an AppImage. An installer that
+  // is still busy can't be deleted; the next start does it.
+  let cleaning = Promise.resolve();
+  function cleanup() {
+    const left = kind === "nsis" ? installerDir : kind === "appimage" && appImagePath ? swapFile() : null;
+    if (left) cleaning = fs.rm(left, { recursive: true, force: true }).catch((err) => log(`update leftovers stay for now: ${err && err.message}`));
+    return cleaning;
   }
 
   // Where the download goes: next to the AppImage (so the rename is one
@@ -229,11 +245,10 @@ function createInstaller({
       } catch {
         throw failure(`Kotoba can't write to ${dir}, so it can't replace itself there. Download the new version instead.`, "unwritable");
       }
-      return path.join(dir, `.${path.basename(appImagePath)}.update`);
+      return swapFile();
     }
-    const dir = path.join(tempDir, "kotoba-update");
-    await fs.mkdir(dir, { recursive: true });
-    return path.join(dir, file.name);
+    await fs.mkdir(installerDir, { recursive: true });
+    return path.join(installerDir, file.name);
   }
 
   // Download, check and (AppImage) put in place `version`. Resolves to the
@@ -254,6 +269,7 @@ function createInstaller({
       stall = setTimer(() => ac.abort(failure(STALLED, "stalled")), STALL_MS);
     };
     try {
+      await cleaning;
       const manifest = await getManifest(version);
       const file = manifest.files.find((f) => f.kind === kind);
       if (!file) throw failure(NO_FILE, "no-file");
@@ -269,13 +285,15 @@ function createInstaller({
         log(`installed ${version} over ${appImagePath}`);
       } else {
         log(`downloaded and checked the ${version} installer`);
+        // Another version downloaded before it won't be run any more.
+        if (ready && ready.file && ready.file !== dest) await fs.rm(ready.file, { force: true }).catch(() => {});
       }
       ready = { version, file: dest };
       launched = false;
       set({ phase: "ready", received: file.size });
     } catch (err) {
       if (dest) await fs.rm(dest, { force: true }).catch(() => {});
-      const e = /** @type {any} */ (err);
+      const e = /** @type {any} */ (err && /** @type {any} */ (err).code === "ENOSPC" ? failure(DISK_FULL, "disk-full") : err);
       const cancelled = ac.signal.aborted && !(e && e.code === "stalled");
       log(`install ${version}: ${cancelled ? "cancelled" : e && e.message}`);
       set(cancelled ? { phase: "idle", version: null, error: null, code: null } : { phase: "error", error: e.code ? e.message : BUSY, code: e.code || "busy" });
@@ -308,6 +326,7 @@ function createInstaller({
   return {
     state,
     install,
+    cleanup,
     cancel,
     // A step before the download (#320: "backup") or its failure, shown
     // like the installer's own.

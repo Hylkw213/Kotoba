@@ -61,7 +61,7 @@ the tokens in `tokens.css` ([docs/design-system.md](../../../../docs/design-syst
 - **`<TextButton truncate muted>`**: clickable text that reads as text (a
   book title that opens the book). Underlined on hover; its size and weight
   come from where it sits.
-- **`<NavItem icon selected>`**: a row in a side list of places (the
+- **`<NavItem icon selected badge>`**: a row in a side list of places (the
   sidebar, the settings categories). `aria-current="page"`, or
   `aria-selected` with `role="tab"`.
 - **`<Chip selected count dashed>`**: a rounded filter or choice (the

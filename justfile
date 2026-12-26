@@ -192,6 +192,10 @@ generate-phone-fixtures:
 check-api-types:
     ./scripts/check-api-types.sh
 
+# Publish a test build of dev now, instead of waiting for tonight's (ADR 51).
+test-build:
+    gh workflow run package.yml --ref dev
+
 # Optional: run any recipe on arch-server against a snapshot of this working
 # tree (uncommitted edits included) in the separate ~/aldea/Kotoba-dev
 # checkout there -- e.g. `just remote test` for the full suite on the GPU

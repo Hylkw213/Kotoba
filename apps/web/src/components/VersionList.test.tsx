@@ -109,6 +109,7 @@ describe("VersionList", () => {
     expect(warning.textContent).toContain("may not open");
     expect(warning.textContent).toContain("Documents › Kotoba backups");
     expect(warning.textContent).toContain("install Kotoba 1.2.0 again");
+    expect(warning.textContent).toContain("If 1.0.0 doesn't start, download 1.2.0 from");
     expect(warning.textContent).toContain("don't check it at all");
 
     const confirm = () => named("Force install 1.0.0")[0];

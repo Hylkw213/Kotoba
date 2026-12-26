@@ -1,9 +1,9 @@
 name: Package
 
 # Builds the desktop app's install packages (AppImage, .deb, .pacman and
-# the .tar.gz the AUR package repackages) on a version tag or a manual
-# run (Actions > Package > Run workflow, or `gh workflow run package.yml`),
-# with the same script a manual release uses (scripts/release-app.sh).
+# the .tar.gz the AUR package repackages) on a version tag, every night
+# that `dev` changed, or on a manual run (`just test-build`), with the same
+# script a manual release uses (scripts/release-app.sh).
 # Not on every push: each run's packages are ~1 GB, and the account's
 # Actions storage quota is 0.5 GB. The workflow artifacts only carry the
 # files to the release jobs below and are kept for a day; get packages
@@ -21,7 +21,7 @@ name: Package
 # can't read the key (see apps/mobile/README.md, "Signing"). It never falls back to the debug key,
 # so a debug-signed APK can't end up in anyone's hands: without the
 # secrets it builds no APK (a warning on the run, not a failure), and the
-# release and latest-build simply have no APK.
+# release simply has no APK.
 #
 # A version tag (pushed by `scripts/release.sh <version>`) additionally
 # creates a DRAFT GitHub Release with the four Linux packages, the Windows
@@ -31,19 +31,15 @@ name: Package
 # apps/desktop/package.json's version and apps/mobile/pubspec.yaml's. The
 # AUR stays a manual step (scripts/release-aur.sh) after publishing.
 #
-# A manual run on main also refreshes the `latest-build` pre-release: one
-# GitHub Release whose tag is moved to the new commit and whose files are
-# replaced, under fixed names, so this link always gets the newest build:
-#   https://github.com/<repo>/releases/download/latest-build/Kotoba-windows-x64-setup.exe
-# It is a pre-release and never marked "Latest", so /releases/latest and
-# the README badge keep pointing at the last version tag.
-#
-# The repository has immutable releases on: once a release is published,
-# its files and tag can't change (version releases are created as drafts,
-# so their files go up before that). `latest-build` was created before the
-# setting was turned on, so it stays mutable and can be refreshed in place.
-# Never delete it: a new one would be immutable (the refresh would fail),
-# and the tag name of a deleted release can't be reused.
+# Test builds (ADR 51): the nightly run builds `dev`, if it changed since the
+# last one, and publishes it as a pre-release of its own, `test-X.Y.Z-dev.N`
+# (scripts/publish-test-build.sh; the newest ten are kept). A manual run on
+# dev or main does the same at once; on another branch it only builds. The
+# app offers them while "Show test builds" is on. They are pre-releases and
+# never marked "Latest", so /releases/latest and the README badge keep
+# pointing at the last version tag. One release per build, because the
+# repository has immutable releases on: a published release's files and tag
+# can't change, so nothing can be refreshed in place.
 #
 # Every package gets a build provenance attestation: check a download with
 #   gh attestation verify <file> --repo <repo>
@@ -56,17 +52,19 @@ name: Package
 # `schema` is SCHEMA_VERSION from apps/api/app/db.py; a file's kind is one of
 # appimage, nsis, deb, pacman, tar.gz (from its name). A version release lists
 # all five; it goes into the draft with the packages, so it is there before
-# publishing makes the release immutable. latest-build's lists its fixed
-# names, with a pre-release version: the next minor after package.json's,
-# -dev.<run number> (0.2.0 -> 0.3.0-dev.57), which the linux and windows jobs
-# also stamp into the app they build on main (app.getVersion(), About), so a
-# test build knows it is one. scripts/release-manifest.py writes both, and
+# publishing makes the release immutable. A test build's has all but the
+# tar.gz, with a pre-release version: the next minor after package.json's,
+# -dev.<run number> (1.0.0 -> 1.1.0-dev.57), which the linux and windows jobs
+# also stamp into the app they build, so a test build knows it is one.
+# scripts/release-manifest.py writes both, and
 # a manual release runs the same:
 #   scripts/release-manifest.py dist --version <version> > release.json
 
 on:
   push:
     tags: ['v*']
+  schedule:
+    - cron: '23 2 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -85,12 +83,48 @@ permissions:
 # builds download everything fresh; slower, but nothing comes from a cache.
 
 jobs:
+  # What to build: `kind` is release (a version tag), test (a test build),
+  # build (packages only) or skip (nothing new tonight).
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      kind: ${{ steps.plan.outputs.kind }}
+      sha: ${{ steps.plan.outputs.sha }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      # A scheduled run starts on main, but the test builds come from dev.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'dev' || github.sha }}
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha="$(git rev-parse HEAD)"
+          version=
+          case "$GITHUB_EVENT_NAME $GITHUB_REF" in
+            "push "*) kind=release ;;
+            "schedule "*)
+              kind="test"
+              if [ "$(scripts/publish-test-build.sh --last)" = "$sha" ]; then kind=skip; fi ;;
+            *" refs/heads/main" | *" refs/heads/dev") kind="test" ;;
+            *) kind=build ;;
+          esac
+          if [ "$kind" = test ]; then version="$(scripts/release-manifest.py --dev-version "$GITHUB_RUN_NUMBER")"; fi
+          { echo "kind=$kind"; echo "sha=$sha"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+          echo "::notice::$kind $version ($sha)"
+
   linux:
+    needs: plan
+    if: needs.plan.outputs.kind != 'skip'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
       # Fail before the 10+ minute build if the tag and the app version disagree.
       - name: Check tag matches version
@@ -118,14 +152,12 @@ jobs:
       - name: Host programs
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libarchive-tools
 
-      # A run on main builds the latest-build test build: give it its
-      # pre-release version (see the top of this file).
+      # So the app knows it is a test build (see the top of this file).
       - name: Test-build version
-        if: github.ref == 'refs/heads/main'
-        run: |
-          version="$(scripts/release-manifest.py --dev-version "$GITHUB_RUN_NUMBER")"
-          (cd apps/desktop && npm version "$version" --no-git-tag-version --allow-same-version)
-          echo "::notice::test build $version"
+        if: needs.plan.outputs.kind == 'test'
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: cd apps/desktop && npm version "$VERSION" --no-git-tag-version --allow-same-version
 
       - name: Build packages
         run: scripts/release-app.sh
@@ -134,7 +166,7 @@ jobs:
         id: name
         run: |
           version="$(node -p 'require("./apps/desktop/package.json").version')"
-          echo "suffix=${version}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "suffix=${version}-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
 
       # One artifact per format, so you only download the one you install.
       # ~120-150 MB each; kept a day (they only feed the release jobs).
@@ -168,11 +200,14 @@ jobs:
           retention-days: 1
 
   windows:
+    needs: plan
+    if: needs.plan.outputs.kind != 'skip'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
       - name: Check tag matches version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -199,14 +234,12 @@ jobs:
       - name: Host programs
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wine64 wine unzip msitools p7zip-full cabextract
 
-      # A run on main builds the latest-build test build: give it its
-      # pre-release version (see the top of this file).
+      # So the app knows it is a test build (see the top of this file).
       - name: Test-build version
-        if: github.ref == 'refs/heads/main'
-        run: |
-          version="$(scripts/release-manifest.py --dev-version "$GITHUB_RUN_NUMBER")"
-          (cd apps/desktop && npm version "$version" --no-git-tag-version --allow-same-version)
-          echo "::notice::test build $version"
+        if: needs.plan.outputs.kind == 'test'
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: cd apps/desktop && npm version "$VERSION" --no-git-tag-version --allow-same-version
 
       - name: Build installer
         run: scripts/build-windows-app.sh
@@ -215,7 +248,7 @@ jobs:
         id: name
         run: |
           version="$(node -p 'require("./apps/desktop/package.json").version')"
-          echo "suffix=${version}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "suffix=${version}-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -227,7 +260,7 @@ jobs:
 
   # Off for now: the phone app isn't released yet (no signing key). To
   # turn it back on, remove this `if` and add `android` back to the
-  # `needs` of `release` and `latest-build`.
+  # `needs` of `release`.
   android:
     if: false
     runs-on: ubuntu-latest
@@ -400,93 +433,41 @@ jobs:
             dist/*-windows-x64-setup.exe \
             "${apk[@]}"
 
-  # On a manual run on main: refresh the `latest-build` pre-release (see the
-  # top of this file). Waits for the desktop builds only; the APK is
-  # added when the android job built one (it needs the signing secrets),
-  # so a failed APK build doesn't hold back the Windows and Linux builds.
-  latest-build:
-    if: >-
-      always() && github.ref == 'refs/heads/main' &&
-      needs.linux.result == 'success' && needs.windows.result == 'success'
-    needs: [linux, windows]
+  # A test build: its own pre-release (see the top of this file).
+  test-build:
+    if: needs.plan.outputs.kind == 'test'
+    needs: [plan, linux, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # One refresh at a time, never cancelled halfway (a half-replaced set
-    # of files would sit there until the next push).
-    concurrency:
-      group: latest-build
-      cancel-in-progress: false
     permissions:
-      contents: write # move the tag, edit the release, upload files
+      contents: write # create the pre-release, delete old ones
       id-token: write # attestations: sign with the run's OIDC identity
       attestations: write
     steps:
-      # For scripts/release-manifest.py and the schema version it reads.
+      # The whole history: the notes say what changed since the last one.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: Kotoba-*
           path: dist
           merge-multiple: true
-
-      # Fixed names, so the download links never change between builds.
-      - name: Rename
-        run: |
-          mkdir out
-          cp dist/*-windows-x64-setup.exe out/Kotoba-windows-x64-setup.exe
-          cp dist/*.AppImage out/Kotoba-x86_64.AppImage
-          cp dist/*.deb out/Kotoba-x86_64.deb
-          if ls dist/*.apk >/dev/null 2>&1; then cp dist/*.apk out/Kotoba.apk; fi
-          ls -l out
-
-      # The same version the linux and windows jobs stamped into the app.
       - name: release.json
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          version="$(scripts/release-manifest.py --dev-version "$GITHUB_RUN_NUMBER")"
-          scripts/release-manifest.py out --version "$version" --require appimage,nsis,deb > release.json
-          mv release.json out/
-          cat out/release.json
-
+          rm -f dist/*.tar.gz # only the AUR package uses it
+          scripts/release-manifest.py dist --version "$VERSION" --require appimage,nsis,deb,pacman > release.json
+          mv release.json dist/
+          cat dist/release.json
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: out/*
-
+          subject-path: dist/*
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          TAG: latest-build
-        run: |
-          short="${GITHUB_SHA::7}"
-          notes="$(cat <<NOTES
-          Built automatically from \`main\` at ${short} on $(date -u +'%Y-%m-%d %H:%M UTC'). Newer than the last version release and less tested: for trying out what's coming, not for everyday use.
-
-          **Windows:** download \`Kotoba-windows-x64-setup.exe\` and run it. The installer isn't signed yet, so Windows SmartScreen warns: click **More info**, then **Run anyway**. See the README's Windows section.
-
-          **Linux:** \`Kotoba-x86_64.AppImage\` or \`Kotoba-x86_64.deb\`.
-          NOTES
-          )"
-
-          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            # Move the tag to this commit (a lightweight tag: just the ref).
-            gh api -X PATCH "repos/$REPO/git/refs/tags/$TAG" \
-              -f sha="$GITHUB_SHA" -F force=true >/dev/null
-          else
-            gh release create "$TAG" --repo "$REPO" --target "$GITHUB_SHA" \
-              --title "Latest build" --notes "" --prerelease --latest=false
-          fi
-          gh release edit "$TAG" --repo "$REPO" \
-            --title "Latest build ($short)" --notes "$notes" \
-            --prerelease --latest=false
-          # release.json last: until it is replaced, the app still sees the
-          # old build's list, and a download of a file replaced meanwhile
-          # fails its check (it then says to try again) instead of installing.
-          pkgs=(); for f in out/*; do [ "$f" = out/release.json ] || pkgs+=("$f"); done
-          gh release upload "$TAG" --repo "$REPO" --clobber "${pkgs[@]}"
-          gh release upload "$TAG" --repo "$REPO" --clobber out/release.json
-          # An APK from an older build would claim to be this one.
-          if [ ! -f out/Kotoba.apk ]; then
-            gh release delete-asset "$TAG" Kotoba.apk --repo "$REPO" -y 2>/dev/null || true
-          fi
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: scripts/publish-test-build.sh dist "$VERSION"

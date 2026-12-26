@@ -1875,25 +1875,6 @@ body.is-resizing * {
   min-width: 190px;
 }
 
-.nav-badge {
-  margin-left: auto;
-  min-width: 18px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--bg-selected);
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-  font-weight: var(--weight-bold);
-  line-height: 18px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.nav-item[aria-current="page"] .nav-badge {
-  background: var(--border);
-  color: var(--text);
-}
-
 /* ---- Trash ---- */
 
 .trash-item {

@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createVersions, parseReleaseList, schemaFit, shouldClearForced, RELEASES_URL } = require("../src/versions");
-const { autoBackup } = require("../src/backup");
+const { autoBackup, autoBackupName, pruneAutoBackups } = require("../src/backup");
 const { downloadBase } = require("../src/updateinstall");
 
 const rel = (tag, extra = {}) => ({ tag_name: tag, draft: false, prerelease: false, body: `- ${tag}`, assets: [{ name: "release.json" }], ...extra });
@@ -28,6 +28,12 @@ test("the list: releases from 1.0 on with a release.json, newest first", () => {
   );
   assert.equal(list[0].url, "https://github.com/Hylkw213/Kotoba/releases/tag/v1.10.0");
   assert.equal(list[0].notes, "• v1.10.0");
+  const withTests = [rel("v1.2.0"), rel("test-1.3.0-dev.7", { prerelease: true }), rel("v1.3.0")];
+  assert.deepEqual(parseReleaseList(withTests).map((r) => r.version), ["1.3.0", "1.2.0"]);
+  assert.deepEqual(
+    parseReleaseList(withTests, { testBuilds: true }).map((r) => [r.version, !!r.testBuild]),
+    [["1.3.0", false], ["1.3.0-dev.7", true], ["1.2.0", false]],
+  );
   assert.deepEqual(parseReleaseList({ message: "rate limited" }), []);
 });
 
@@ -50,7 +56,7 @@ test("the forced-downgrade flag goes once a version that knows the format runs",
 
 // GitHub with releases 1.0.0 (format 40), 1.1.0 (44), 1.2.0 (44), 1.3.0
 // (46); this copy is 1.2.0 on a format-44 library.
-function setup({ current = "1.2.0", library = 44, backupFails = false } = {}) {
+function setup({ current = "1.2.0", library = 44, backupFails = false, installFails = false } = {}) {
   const s = { requests: [], steps: [], settings: {} };
   const formats = { "1.0.0": 40, "1.1.0": 44, "1.2.0": 44, "1.3.0": 46 };
   const fetch = async (url) => {
@@ -69,7 +75,7 @@ function setup({ current = "1.2.0", library = 44, backupFails = false } = {}) {
     },
     install: async (version) => {
       s.steps.push(`install:${version}`);
-      st = { phase: "ready", version };
+      st = { phase: installFails ? "error" : "ready", version };
       return st;
     },
   };
@@ -78,11 +84,14 @@ function setup({ current = "1.2.0", library = 44, backupFails = false } = {}) {
     currentVersion: current,
     librarySchema: async () => library,
     installer,
-    backup: async (version) => {
+    backup: async (version, { forced }) => {
       s.steps.push(`backup:${version}`);
+      s.forced = forced;
       if (backupFails) throw new Error("disk full");
       return `/home/u/Documents/Kotoba backups/kotoba-before-${version}.zip`;
     },
+    pruneBackups: async () => void (s.pruned = true),
+    discardBackup: async (file) => void (s.discarded = file),
     writeSettings: (patch) => (s.settings = { ...s.settings, ...patch }),
     now: () => 1000,
   });
@@ -146,7 +155,19 @@ test("a forced downgrade: backup, install, then the flag the older app starts wi
   assert.equal(st.phase, "ready");
   assert.deepEqual(s.steps, ["report:backup", "backup:1.0.0", "install:1.0.0"]);
   assert.equal(s.settings.allowNewerLibrary, true);
+  assert.equal(s.forced, true); // its backup is never cleaned up
   assert.deepEqual(s.settings.forcedDowngrade, { version: "1.0.0", backup: "/home/u/Documents/Kotoba backups/kotoba-before-1.0.0.zip", at: 1000 });
+});
+
+test("the backup of an install that didn't work goes again", async () => {
+  const { s, versions } = setup({ installFails: true });
+  assert.equal((await versions.install("1.3.0")).phase, "error");
+  assert.equal(s.discarded, "/home/u/Documents/Kotoba backups/kotoba-before-1.3.0.zip");
+  assert.ok(!s.pruned);
+  const ok = setup();
+  await ok.versions.install("1.3.0");
+  assert.equal(ok.s.discarded, undefined);
+  assert.ok(ok.s.pruned);
 });
 
 test("a failed backup installs nothing", async () => {
@@ -154,6 +175,7 @@ test("a failed backup installs nothing", async () => {
   await versions.list();
   const st = await versions.install("1.0.0", { confirm: "1.0.0" });
   assert.equal(st.phase, "error");
+  assert.ok(!s.pruned);
   assert.match(st.error, /backup before installing failed.*disk full/);
   assert.deepEqual(s.steps, ["report:backup", "backup:1.0.0", "report:error"]);
   assert.equal(s.settings.allowNewerLibrary, undefined);
@@ -196,4 +218,26 @@ test("the automatic backup waits until the api is done, and reports a failure", 
     autoBackup({ request: async () => ({ status: 409, body: { detail: "A backup or restore is already running." } }), get: async () => ({}), dir: "/d", name: "b.zip", fs }),
     /already running/,
   );
+});
+
+test("old automatic backups go; the last one from a release, forced ones and the user's own stay", async () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "kotoba-prune-"));
+  const day = (d) => new Date(2027, 0, d, 9, 5);
+  const name = (version, current, d, forced = false) => autoBackupName({ version, current, forced, date: day(d) });
+  assert.equal(name("1.2.0-dev.7", "1.1.0", 3), "kotoba-before-1.2.0-dev.7-from-1.1.0-2027-01-03-090500.zip");
+  const kept = [
+    name("1.2.0-dev.7", "1.1.0", 3), // the way back to 1.1.0
+    name("1.0.0", "1.1.0", 1, true),
+    "kotoba-backup-2027-01-01.zip",
+    "kotoba-before-the-move.zip",
+    "kotoba-before-1.0.5-2027-01-01-0905.zip", // passed as `keep`
+    ...[6, 7, 8, 9, 10].map((d) => name(`1.2.0-dev.${d + 5}`, `1.2.0-dev.${d + 4}`, d)),
+  ];
+  const gone = ["kotoba-before-1.1.0-2027-01-02-0905.zip", name("1.2.0-dev.9", "1.2.0-dev.8", 4), name("1.2.0-dev.10", "1.2.0-dev.9", 5)];
+  for (const f of [...kept, ...gone]) fs.writeFileSync(path.join(dir, f), "");
+  await pruneAutoBackups({ dir, keep: [path.join(dir, "kotoba-before-1.0.5-2027-01-01-0905.zip")] });
+  assert.deepEqual(fs.readdirSync(dir).sort(), kept.sort());
+  await pruneAutoBackups({ dir: path.join(dir, "missing") }); // never throws
 });

@@ -46,6 +46,8 @@ const startFailMod = require("./src/startfailure");
 const schemeMod = require("./src/scheme");
 const securityMod = require("./src/security");
 const themeMod = require("./src/theme");
+const settingsFileMod = require("./src/settingsfile");
+const relaunchMod = require("./src/relaunch");
 const updatesMod = require("./src/updates");
 const updateInstallMod = require("./src/updateinstall");
 const versionsMod = require("./src/versions");
@@ -235,16 +237,11 @@ function settingsFile() {
 }
 
 function readSettings() {
-  try {
-    return JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
-  } catch {
-    return {};
-  }
+  return settingsFileMod.readSettingsFile(settingsFile());
 }
 
 function writeSettings(patch) {
-  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
-  fs.writeFileSync(settingsFile(), JSON.stringify({ ...readSettings(), ...patch }, null, 2));
+  settingsFileMod.writeSettingsFile(settingsFile(), { ...readSettings(), ...patch });
 }
 
 // Light or dark (Settings -> "Appearance", src/theme.js).
@@ -1110,6 +1107,7 @@ function installer() {
       },
       log: (m) => console.log(`[kotoba] ${m}`),
     });
+    updateInstaller.cleanup();
   }
   return updateInstaller;
 }
@@ -1139,7 +1137,8 @@ function clearForcedDowngrade() {
 let versionList = null; // src/versions.js: "All versions", only on a click (#320)
 function versions() {
   if (!versionList) {
-    const two = (n) => String(n).padStart(2, "0");
+    const backupMod = require("./src/backup");
+    const backupDir = () => path.join(app.getPath("documents"), "Kotoba backups");
     versionList = versionsMod.createVersions({
       fetch: (url, opts) => net.fetch(url, opts),
       currentVersion: app.getVersion(),
@@ -1148,16 +1147,25 @@ function versions() {
         return body && body.library && Number.isSafeInteger(body.library.schema) ? body.library.schema : null;
       },
       installer: installer(),
-      backup: (version) => {
-        const d = new Date();
-        return require("./src/backup").autoBackup({
+      backup: (version, { forced }) =>
+        backupMod.autoBackup({
           request: apiPost,
           get: apiGet,
-          dir: path.join(app.getPath("documents"), "Kotoba backups"),
-          name: `kotoba-before-${version}-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.zip`,
+          dir: backupDir(),
+          name: backupMod.autoBackupName({ version, current: app.getVersion(), forced }),
+        }),
+      discardBackup: (file) => fs.promises.rm(file, { force: true }),
+      pruneBackups: () => {
+        // A forced downgrade's backup made by 1.0.0, which didn't name it so.
+        const { forcedDowngrade } = readSettings();
+        return backupMod.pruneAutoBackups({
+          dir: backupDir(),
+          keep: forcedDowngrade && forcedDowngrade.backup ? [forcedDowngrade.backup] : [],
+          log: (m) => console.log(`[kotoba] ${m}`),
         });
       },
       writeSettings,
+      testBuilds: () => updateChecker().state().testBuilds,
       log: (m) => console.log(`[kotoba] ${m}`),
     });
   }
@@ -1171,6 +1179,7 @@ const UPDATE_HANDLERS = {
   get: () => updateChecker().state(),
   check: () => updateChecker().check().catch((err) => ({ error: err.message })),
   setWeekly: (on) => updateChecker().setWeekly(on === true),
+  skip: (version) => updateChecker().skip(version),
   setTestBuilds: (on) => updateChecker().setTestBuilds(on === true),
   // Every version the user can pick (#320).
   versions: () => versions().list().catch((err) => ({ error: err.message })),
@@ -1192,7 +1201,7 @@ const UPDATE_HANDLERS = {
     const inst = installer();
     if (!inst.pending()) return false;
     const args = [...process.argv.slice(1, process.argv.length - OWN_ARGS.length), ...openFilesMod.argsWithoutFiles(OWN_ARGS, process.cwd())];
-    if (inst.state().kind === "appimage") app.relaunch({ execPath: process.env.APPIMAGE, args });
+    if (inst.state().kind === "appimage") relaunchMod.relaunch({ app, args });
     else restartIntoInstaller = true;
     shutdown();
     return true;
@@ -1236,7 +1245,7 @@ const COMPUTE_HANDLERS = {
     return true;
   },
   restart: () => {
-    app.relaunch({ args: [...process.argv.slice(1, process.argv.length - OWN_ARGS.length), ...openFilesMod.argsWithoutFiles(OWN_ARGS, process.cwd())] });
+    relaunchMod.relaunch({ app, args: [...process.argv.slice(1, process.argv.length - OWN_ARGS.length), ...openFilesMod.argsWithoutFiles(OWN_ARGS, process.cwd())] });
     shutdown();
     return true;
   },

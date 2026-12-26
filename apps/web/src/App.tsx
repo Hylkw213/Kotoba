@@ -46,6 +46,8 @@ import { PhonePanel } from "./components/PhonePanel";
 import { SetupDialog } from "./components/SetupDialog";
 import { WelcomeDialog } from "./components/WelcomeDialog";
 import { UpdateToast } from "./components/UpdateToast";
+import { UPDATES_GROUP_ID } from "./components/UpdatesSetting";
+import { useAvailableUpdate } from "./components/useAvailableUpdate";
 import { Toast } from "./components/Toast";
 import { NowPlayingBar, useNowPlaying } from "./components/NowPlayingBar";
 import { activeDevice, showPhoneBar, useConnectStore } from "./connect/connectStore";
@@ -181,15 +183,12 @@ function SideNavItem({
       icon={icon}
       selected={current}
       aria-label={badge && badge.count > 0 ? `${label}, ${badge.label}` : undefined}
+      badge={badge?.count}
+      badgeClassName="nav-badge"
       data-action={action}
       onClick={onClick}
     >
       <span className="nav-label">{label}</span>
-      {badge && badge.count > 0 && (
-        <span className="nav-badge" aria-hidden="true">
-          {badge.count}
-        </span>
-      )}
     </NavItem>
   );
 }
@@ -207,6 +206,7 @@ function TabHeader({ title, children }: { title: string; children?: ReactNode })
 export default function App() {
   const [hashDocId, setHashDocId] = useState(() => parseDocIdFromHash(window.location.hash));
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const availableUpdate = useAvailableUpdate();
   const [settingsTarget, setSettingsTarget] = useState<{ category: "performance" | "general"; scrollTo?: string } | null>(null);
   const [phoneOpen, setPhoneOpen] = useState(false);
   // "Documents" (upload + the cover-grid of ad-hoc uploads) is the
@@ -561,7 +561,13 @@ export default function App() {
           />
         ))}
         <div className="nav-section">Other</div>
-        <SideNavItem icon={<IconNavSettings />} label="Settings" action="settings" onClick={() => setSettingsOpen(true)} />
+        <SideNavItem
+          icon={<IconNavSettings />}
+          label="Settings"
+          action="settings"
+          badge={availableUpdate ? { count: 1, label: `Kotoba ${availableUpdate} is available` } : undefined}
+          onClick={() => setSettingsOpen(true)}
+        />
         {phoneAvailable && (
           <SideNavItem icon={<IconNavPhone />} label="Phone" action="phone" onClick={() => setPhoneOpen(true)} />
         )}
@@ -623,7 +629,7 @@ export default function App() {
       <Toast toast={noticeToast} onClose={closeNotice} />
       <UpdateToast
         onView={() => {
-          setSettingsTarget({ category: "general" });
+          setSettingsTarget({ category: "general", scrollTo: UPDATES_GROUP_ID });
           setSettingsOpen(true);
         }}
       />

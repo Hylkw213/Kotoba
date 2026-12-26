@@ -446,7 +446,7 @@ describe("App library page nav (All books / Uploads / Queue)", () => {
     await act(async () => {
       root.render(<App />);
     });
-    const badge = nav().querySelector('[data-action="queue"] .nav-badge')!;
+    const badge = nav().querySelector('[data-action="queue"] .ui-nav-item-badge')!;
     expect(badge.textContent).toBe("3");
     expect(badge.getAttribute("aria-hidden")).toBe("true");
     expect(nav().querySelector('[data-action="queue"]')!.getAttribute("aria-label")).toBe("Queue, 3 books");

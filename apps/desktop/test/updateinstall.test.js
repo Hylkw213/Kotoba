@@ -277,21 +277,86 @@ test("only plain versions are installed", async () => {
   assert.equal(g.requests.length, 0);
 });
 
-test("a test build comes from latest-build; a newer one since the check is said plainly", async () => {
-  const TEST = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/latest-build/release.json"), "utf8"));
-  const base = "https://github.com/Hylkw213/Kotoba/releases/download/latest-build";
+test("a test build comes from its own pre-release; one that is gone is said plainly", async () => {
+  const TEST = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/test-build/release.json"), "utf8"));
+  const base = "https://github.com/Hylkw213/Kotoba/releases/download/test-1.3.0-dev.7";
   assert.equal(downloadBase("1.3.0-dev.7"), base);
   const requests = [];
   const fetch = async (url) => {
     requests.push(url);
     if (url === `${base}/release.json`) return { ok: true, status: 200, json: async () => TEST };
+    if (!url.startsWith(base)) return { ok: false, status: 404 };
     return { ok: true, status: 200, body: (async function* () { yield new Uint8Array(PAYLOAD); })() };
   };
   const { file } = appImage();
   let st = await createInstaller({ fetch, kind: "appimage", appImagePath: file, tempDir: tmp() }).install("1.3.0-dev.7");
   assert.equal(st.phase, "ready");
-  assert.deepEqual(requests, [`${base}/release.json`, `${base}/Kotoba-latest-x86_64.AppImage`]);
+  assert.deepEqual(requests, [`${base}/release.json`, `${base}/Kotoba-1.3.0-dev.7-x86_64.AppImage`]);
   st = await createInstaller({ fetch, kind: "appimage", appImagePath: appImage().file, tempDir: tmp() }).install("1.3.0-dev.6");
-  assert.equal(st.code, "changed");
-  assert.match(st.error, /newer test build/);
+  assert.equal(st.code, "gone");
+  assert.match(st.error, /no longer on GitHub/);
+});
+
+test("what earlier updates left is gone at startup, and only that", async () => {
+  const temp = tmp();
+  const dir = path.join(temp, "kotoba-update");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "Kotoba-1.1.0-windows-x64-setup.exe"), "old");
+  fs.writeFileSync(path.join(temp, "other"), "x");
+  await createInstaller({ fetch: github().fetch, kind: "nsis", tempDir: temp }).cleanup();
+  assert.deepEqual(fs.readdirSync(temp), ["other"]);
+
+  const { file, dir: appDir } = appImage();
+  fs.writeFileSync(path.join(appDir, ".Kotoba.AppImage.update"), "half");
+  await createInstaller({ fetch: github().fetch, kind: "appimage", appImagePath: file, tempDir: temp }).cleanup();
+  assert.deepEqual(fs.readdirSync(appDir), ["Kotoba.AppImage"]);
+  assert.deepEqual(fs.readdirSync(temp), ["other"]);
+  await createInstaller({ fetch: github().fetch, kind: "deb", tempDir: temp }).cleanup();
+});
+
+test("a stalled or dropped download, and a full disk, say so; the old version stays", async () => {
+  const manifest = { version: "1.2.0", schema: 44, files: [{ name: "K.AppImage", kind: "appimage", size: 100, sha256: "a".repeat(64) }] };
+  const withBody = (body) => async (url, { signal }) =>
+    url.endsWith("release.json") ? { ok: true, status: 200, json: async () => manifest } : { ok: true, status: 200, body: body(signal) };
+  const run = async (body, extra = {}) => {
+    const { file, dir } = appImage();
+    const st = await createInstaller({ fetch: withBody(body), kind: "appimage", appImagePath: file, tempDir: tmp(), ...extra }).install("1.2.0");
+    assert.equal(st.phase, "error");
+    assert.equal(fs.readFileSync(file, "utf8"), "old version");
+    assert.deepEqual(fs.readdirSync(dir), ["Kotoba.AppImage"]);
+    return st;
+  };
+  // Like Electron's fetch: an aborted body throws its own error, not the reason.
+  let stall = () => {};
+  const stalled = run(
+    async function* (signal) {
+      yield new Uint8Array(4);
+      setTimeout(stall, 5);
+      await new Promise((r) => signal.addEventListener("abort", r));
+      throw new Error("net::ERR_ABORTED");
+    },
+    { setTimer: (fn) => (stall = fn), clearTimer: () => {} },
+  );
+  assert.match((await stalled).error, /download stopped/);
+  const dropped = await run(async function* () {
+    yield new Uint8Array(4);
+    throw new Error("net::ERR_CONNECTION_RESET");
+  });
+  assert.match(dropped.error, /Check your internet connection/);
+  const full = await run(
+    async function* () {
+      yield new Uint8Array(4);
+    },
+    {
+      fs: {
+        ...fs.promises,
+        open: async (...a) => {
+          const fh = await fs.promises.open(.../** @type {[string]} */ (a));
+          return { write: async () => { throw Object.assign(new Error("ENOSPC: no space left"), { code: "ENOSPC" }); }, close: () => fh.close() };
+        },
+      },
+    },
+  );
+  assert.equal(full.code, "disk-full");
+  assert.match(full.error, /free disk space/);
 });

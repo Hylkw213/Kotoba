@@ -152,13 +152,9 @@ whose extraction failed, logging a traceback each time.
   espeak-ng included; Settings > Performance shows the Windows CPU-only
   text. Still GPU-worded on Windows: that page's heading ("How much of your
   GPU and video memory...") and "Engines per book".
-- **Latest build link.** A manual run of the Package workflow on main
-  (`gh workflow run package.yml`) refreshes the `latest-build`
-  pre-release (`.github/workflows/package.yml`), with fixed file names, so
-  `releases/download/latest-build/Kotoba-windows-x64-setup.exe` always gets
-  the newest installer. Works (first published at 752fb83), but the repo
-  is private, so the link 404s for anyone not logged in with access until
-  it's public.
+- **Test builds.** Every night `dev` changed, the Package workflow publishes
+  the installer in a pre-release of its own (ADR 51); it replaced the single
+  `latest-build` pre-release.
 - **Code signing**, so SmartScreen stops warning.
 - **Lock freshness.** `lock-desktop-runtime.sh --check` fails whenever an
   upstream patch release lands (fastapi 0.165.0 -> 0.165.1, later
