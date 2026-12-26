@@ -6,6 +6,8 @@
 //        worktree is and what changed), starts the worktree and
 //        prints its address once it answers.
 //   hub note …same flags…    Updates the brief without starting anything.
+//   hub check                Clicks through this worktree's app in a hidden browser
+//                            and fails if a page crashes (check.mjs).
 //   hub status               This worktree's state and brief.
 //   hub down                 Stops this worktree.
 //   hub list                 Every worktree, one line each.
@@ -29,6 +31,8 @@ const USAGE = `usage: scripts/hub/hub <command>, from inside a Kotoba worktree
                  start the hub if needed, save this worktree's brief, start it,
                  print its address
   note ...       the same flags: update the brief, start nothing
+  check          open every page, settings category and book in a hidden
+                 browser; exits 1 if one crashes
   status         this worktree's state and brief
   down           stop this worktree
   list           every worktree
@@ -154,6 +158,15 @@ async function main() {
 
   const name = await myName();
   if (cmd === "down") { await call("POST", `/api/worktrees/${name}/stop`); console.log(`${name} stopped`); return 0; }
+  if (cmd === "check") {
+    const s = await call("GET", `/api/worktrees/${name}/brief`);
+    if (s.status !== "running") throw new Error(`${name} isn't running: start it with \`scripts/hub/hub up\``);
+    const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+    const { check } = await import("./check.mjs");
+    const { visited, crashes } = await check(s.url, { root, log: (line) => console.log(line) });
+    console.log(crashes.length ? `\n${crashes.length} of ${visited} steps failed` : `\nall ${visited} steps fine`);
+    return crashes.length ? 1 : 0;
+  }
   if (cmd === "status") { printBrief(await call("GET", `/api/worktrees/${name}/brief`)); return 0; }
   if (cmd === "feedback") {
     for (;;) {

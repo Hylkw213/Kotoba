@@ -1,7 +1,8 @@
 """Books added in the app go into the library folder, like those the user puts
 there: one place with every book, in files of their own.
 
-An upload with `library=true` is marked (`documents.to_library`). Once the book
+An upload with `library=true` is marked (`documents.to_library`), and so is an
+older one the user moves there (`POST /api/docs/{id}/to-library`). Once the book
 is read in, its file is copied into the folder and from then on it is a library
 book like any other. A folder that isn't there right now (a network share, a
 USB disk) only makes that later: `services/library_sync.py` tries again with

@@ -1131,6 +1131,16 @@ describe('"listen only" (ephemeral) documents', () => {
     expect(deletes()).toEqual([]);
   });
 
+  it("moving one to the library folder keeps it when it is closed", async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ ...listenOnly, ephemeral: false }), { status: 202 }),
+    );
+    await useReaderStore.getState().moveToLibrary(listenOnly.id);
+    useReaderStore.getState().closeDocument();
+    expect(deletes()).toEqual([]);
+    expect(useReaderStore.getState().documents.map((d) => d.id)).toEqual([listenOnly.id, kept.id]);
+  });
+
   it("the player's late position save for a discarded document is skipped, not 404'd", async () => {
     useReaderStore.getState().closeDocument();
     await useReaderStore

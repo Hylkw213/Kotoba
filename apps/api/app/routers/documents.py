@@ -252,6 +252,27 @@ async def read_document_next(doc_id: str, request: Request) -> None:
     read_next(doc_id)
 
 
+@router.post("/{doc_id}/to-library", response_model=Document, status_code=202)
+async def move_to_library(doc_id: str, request: Request) -> Document:
+    """An uploaded book becomes a library book: its file is put in the library
+    folder in the background (`services/library_add.py`). `library.placed` says
+    when, `library.not_placed` that it didn't work (every sync tries again). One kept to listen to once is kept for good from here on. Does
+    nothing for a book that is in the folder already; 409 without a folder."""
+    db: Database = request.app.state.db
+    async with db.transaction() as tx:
+        row = await fetch_doc_row(tx, doc_id)
+        waiting = row["library_book_id"] is None
+        if waiting:
+            settings = await (await tx.execute("SELECT library_folder_path FROM settings WHERE id = 1")).fetchone()
+            if settings is None or not settings["library_folder_path"]:
+                raise HTTPException(409, "no library folder is set; choose one in Settings first")
+            await tx.execute("UPDATE documents SET to_library = 1, ephemeral = 0 WHERE id = ?", (doc_id,))
+            row = await fetch_doc_row(tx, doc_id)
+    if waiting:
+        track_background_task(request.app, library_sync.put_added(request.app, asked=doc_id))
+    return row_to_document(row, await starts_at_body(db))
+
+
 @router.post("/{doc_id}/reextract", response_model=Document, status_code=202)
 async def reextract_document(doc_id: str, request: Request) -> Document:
     """Re-runs text extraction against a document's already-stored
