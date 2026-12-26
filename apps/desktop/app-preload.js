@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
   // Opens the app's log folder in the system file manager (no path is
   // passed; the main process knows the directory). Resolves "" or an error.
   openLogFolder: () => ipcRenderer.invoke("kotoba:open-logs"),
+  // The same for the library folder saved in Settings.
+  openLibraryFolder: () => ipcRenderer.invoke("kotoba:open-library"),
   // "Open with > Kotoba": take() -> {docId, changed}, once: the book to show
   // (or null), and whether the library has new books. onChanged(cb): there
   // is something to take; returns an unsubscribe function.

@@ -29,6 +29,8 @@ import type {
   Job,
   LanguageImpact,
   LibraryStatus,
+  LibraryTidy,
+  LibraryTidyResult,
   LibrarySyncResult,
   Pace,
   PositionUpdate,
@@ -601,6 +603,22 @@ export function syncLibrary(): Promise<LibrarySyncResult> {
  * `library.status` event says when it changes. */
 export function getLibraryStatus(): Promise<LibraryStatus> {
   return request<LibraryStatus>("/api/library/status");
+}
+
+/** `GET /api/library/tidy` -- what naming the books in the library folder
+ * after their titles would rename. The `library.tidy` event says it may have changed. */
+export function getLibraryTidy(): Promise<LibraryTidy> {
+  return request<LibraryTidy>("/api/library/tidy");
+}
+
+/** Renames them, and new books from now on. */
+export function tidyLibrary(): Promise<LibraryTidyResult> {
+  return request<LibraryTidyResult>("/api/library/tidy", { method: "POST" });
+}
+
+/** Puts every old name back and turns tidying off. Counts files, not books. */
+export function undoLibraryTidy(): Promise<LibraryTidyResult> {
+  return request<LibraryTidyResult>("/api/library/tidy/undo", { method: "POST" });
 }
 
 // ---- Synthesis coverage ----

@@ -6,6 +6,7 @@ import { ContinueRow } from "./ContinueRow";
 import { Library } from "./Library";
 import { BannerSlot } from "./bannerSlot";
 import { CollectionChips } from "./CollectionChips";
+import { TidyNotice } from "./TidyLibrary";
 import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import { useCollectionsStore } from "../store/collections";
 import { loadStoredShelf, matchesShelf, storeShelf, type ShelfContext, type ShelfSelection } from "../lib/collections";
@@ -190,6 +191,7 @@ export function LibraryTab({
           {unreachable}. Kotoba syncs it again as soon as it answers.
         </ErrorText>
       ) : null}
+      <TidyNotice />
       <CollectionChips
         context={shelfContext}
         docs={documents.filter((d) => d.library_book_id != null)}

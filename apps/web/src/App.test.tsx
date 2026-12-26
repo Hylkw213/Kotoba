@@ -87,6 +87,7 @@ function baseSettings(): Settings {
     opus_bitrate_kbps: 24,
     downloads_paused: false,
     keep_earlier_voices: true,
+    organize_library: false,
   };
 }
 
@@ -132,6 +133,7 @@ vi.mock("./api/sse", () => ({
 vi.mock("./api/client", () => ({
   syncLibrary: (...args: unknown[]) => mockSyncLibrary(...args),
   getLibraryStatus: (...args: unknown[]) => mockGetLibraryStatus(...args),
+  getLibraryTidy: async () => ({ enabled: true, confirmed: true, moves: [], pending: 0, pdf: 0, calibre: 0, undoable: 0 }),
 }));
 
 vi.mock("./components/NowPlayingBar", () => ({

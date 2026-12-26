@@ -67,6 +67,7 @@ vi.mock("../api/client", async (importOriginal) => {
     getGpuStatus: () => getGpuStatus(),
     getEnginePool: () => getEnginePool(),
     syncLibrary: () => syncLibrary(),
+    getLibraryTidy: async () => ({ enabled: true, confirmed: true, moves: [], pending: 0, pdf: 0, calibre: 0, undoable: 0 }),
     getStorageAudio: async () => ({
       total_bytes: 0,
       docs: [],
@@ -108,6 +109,7 @@ function baseSettings(): Settings {
     opus_bitrate_kbps: 24,
     downloads_paused: false,
     keep_earlier_voices: true,
+    organize_library: false,
   };
 }
 

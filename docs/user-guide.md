@@ -58,6 +58,28 @@ reading". The other chapters appear by themselves; if playback gets to the end
 of what there is, it waits and then goes on. Downloading, exporting and the
 phone need the complete book.
 
+**Keep the folder tidy** (Settings > Storage, off by default) names each file
+after the book's title: `Steve Jobs.epub`. Turning it on first shows every old
+and new name; nothing is renamed until you agree. Books you add later are then
+done by themselves, and so is a book whose title you change with **Edit
+details**.
+
+- Books stay in the folder they are in.
+- Other formats of the book and KOReader's `.sdr` folder are renamed along with
+  it, so your reading positions are kept.
+- Two books with the same title: the second becomes `Title (2).epub`.
+- Not renamed: books managed by Calibre, PDFs until you set their title with
+  **Edit details**, Word, text and Markdown files, and any book you rename
+  yourself afterwards.
+- **Put the old names back**, below the switch, undoes every rename and turns it
+  off.
+
+**Open folder** in Settings > Library shows the folder in your file manager.
+
+Kotoba's database, prepared audio and voice models are never in this folder. They
+are in `~/.local/share/kotoba` (Windows: `%LOCALAPPDATA%\Kotoba`). A
+`metadata.db` in your library folder belongs to Calibre.
+
 (In the Docker/source setup, the api container bind-mounts your home
 directory read-write, so any path under it works with no `.env` change; see
 `docker-compose.yml`.)

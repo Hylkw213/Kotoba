@@ -46,7 +46,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 48
+SCHEMA_VERSION = 49
 
 # Zonos voices renamed in schema 46: languages without a Zonos preset of their
 # own were read with the English presets, which read them with an English
@@ -1008,6 +1008,25 @@ async def _migrate(conn: aiosqlite.Connection, *, allow_newer: bool = False) -> 
         if "enabled_engines_json" in {r[1] for r in await cur.fetchall()}:
             await conn.execute("ALTER TABLE settings DROP COLUMN enabled_engines_json")
         await conn.execute("PRAGMA user_version = 48")
+        await conn.commit()
+
+    if version < 49:
+        # Tidying the library folder (app/services/library_tidy.py, ADR 50):
+        # the setting, the folder it was agreed to for, what each book was
+        # named, and every rename so it can be undone.
+        for table, column, kind in (
+            ("settings", "organize_library", "INTEGER NOT NULL DEFAULT 0"),
+            ("settings", "tidied_folder", "TEXT"),
+            ("documents", "placed_path", "TEXT"),
+        ):
+            cur = await conn.execute(f"PRAGMA table_info({table})")
+            if column not in {r[1] for r in await cur.fetchall()}:
+                await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS library_moves (id INTEGER PRIMARY KEY, folder TEXT NOT NULL, "
+            "from_path TEXT NOT NULL, to_path TEXT NOT NULL, moved_at TEXT NOT NULL)"
+        )
+        await conn.execute("PRAGMA user_version = 49")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

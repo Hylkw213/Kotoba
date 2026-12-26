@@ -21,6 +21,8 @@ export interface KotobaDesktopBridge {
    * process knows the directory; no path is passed. Resolves "" or an error
    * message. Optional like `setOverlay`. */
   openLogFolder?(): Promise<string>;
+  /** The same for the library folder saved in Settings. */
+  openLibraryFolder?(): Promise<string>;
   /** Files opened with Kotoba from the file manager. Optional like the
    * others. */
   openedFiles?: OpenedFilesBridge;

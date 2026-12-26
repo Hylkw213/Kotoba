@@ -83,6 +83,7 @@ const baseSettings: Settings = {
   opus_bitrate_kbps: 24,
   downloads_paused: false,
   keep_earlier_voices: true,
+  organize_library: false,
 };
 
 describe("useReaderStore", () => {

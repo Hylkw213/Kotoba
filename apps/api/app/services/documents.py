@@ -12,7 +12,7 @@ import asyncio
 import datetime
 import json
 from pathlib import Path
-from typing import cast, get_args
+from typing import Any, cast, get_args
 
 import aiosqlite
 from fastapi import FastAPI, HTTPException
@@ -152,6 +152,17 @@ async def fetch_doc_row(
     return row
 
 
+async def _extract(app: FastAPI, *, db: Database, doc_id: str, **kwargs: Any) -> None:
+    """`run_extraction`, and then a library book's file can get its name:
+    only now is the title known (services/library_tidy.py)."""
+    from app.services import library_sync  # it imports this module
+
+    await run_extraction(db=db, doc_id=doc_id, **kwargs)
+    row = await (await db.execute("SELECT library_book_id FROM documents WHERE id = ?", (doc_id,))).fetchone()
+    if row is not None and row["library_book_id"]:
+        library_sync.tidy_soon(app)
+
+
 async def create_document_from_source(
     app: FastAPI,
     *,
@@ -246,7 +257,8 @@ async def create_document_from_source(
 
     track_background_task(
         app,
-        run_extraction(
+        _extract(
+            app,
             db=db,
             bus=app.state.bus,
             doc_id=doc_id,
@@ -303,7 +315,8 @@ async def requeue_interrupted_extractions(app: FastAPI) -> int:
     for row, stored_source_path in sources:
         track_background_task(
             app,
-            run_extraction(
+            _extract(
+                app,
                 db=db,
                 bus=app.state.bus,
                 doc_id=row["id"],

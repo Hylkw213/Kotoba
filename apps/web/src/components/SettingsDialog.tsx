@@ -142,6 +142,12 @@ function LibrarySetting({ saver }: { saver: SettingsSaver }) {
     await handleLibraryPathCommit(chosen);
   }
 
+  async function handleOpenLibraryFolder(): Promise<void> {
+    setLibraryError(null);
+    const problem = await desktop?.openLibraryFolder?.().catch((e: unknown) => (e instanceof Error ? e.message : String(e)));
+    if (problem) setLibraryError(problem);
+  }
+
   function handleClearLibraryFolder(): void {
     if (librarySaving) return;
     setLibraryPathDraft("");
@@ -181,6 +187,15 @@ function LibrarySetting({ saver }: { saver: SettingsSaver }) {
                   onClick={handleClearLibraryFolder}
                 >
                   Clear
+                </Button>
+              )}
+              {libraryPathDraft && desktop.openLibraryFolder && (
+                <Button
+                  className="settings-library-open-button"
+                  disabled={librarySaving}
+                  onClick={() => void handleOpenLibraryFolder()}
+                >
+                  Open folder
                 </Button>
               )}
               <Button
