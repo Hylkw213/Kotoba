@@ -5,6 +5,7 @@
  * testable without a real EventSource.
  */
 
+import { chunksInUnits } from "../lib/codePoints";
 import { isReadable } from "../lib/readable";
 import { create } from "zustand";
 import { loadStoredFocusMode, storeFocusMode } from "../lib/focusMode";
@@ -77,6 +78,10 @@ export function chapterIdForSentence(text: DocumentText, sentenceId: string | nu
  * it's leaving *after* the store has moved on, which would 404 against a
  * document that no longer exists. */
 const discardedIds = new Set<string>();
+
+/** Books this client moved to the Trash: the player still saves the position
+ * of one it had loaded, and the api no longer knows it. */
+const trashedIds = new Set<string>();
 
 /** Books THIS client is deleting: their `doc.deleted` echo (which can come
  * before the DELETE's own answer) is not "moved on another device". */
@@ -434,6 +439,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       // closed this one) while we awaited; a late reply must not overwrite
       // the store that now belongs to the newer `currentDocId`.
       if (get().currentDocId !== id) return;
+      trashedIds.delete(id); // it is there again: restored on another device
       set({ currentDoc: doc });
       if (isReadable(doc)) {
         const [text, chunksResp] = await Promise.all([
@@ -443,7 +449,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
         if (get().currentDocId !== id) return; // superseded while fetching text/chunks
         set({
           text,
-          chunks: chunksResp.chunks,
+          chunks: chunksInUnits(chunksResp.chunks, text),
           readiness: chunksResp.readiness,
           textPartial: doc.status !== "ready",
           // Land on the saved position's OWN chapter, not always chapter 0 —
@@ -501,11 +507,13 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   removeDocument: async (id: string) => {
     ownDeletes.add(id);
+    trashedIds.add(id);
     setTimeout(() => ownDeletes.delete(id), OWN_DELETE_MEMORY_MS);
     try {
       await api.deleteDocument(id);
     } catch (err) {
       ownDeletes.delete(id);
+      trashedIds.delete(id);
       throw err;
     }
     set((s) => {
@@ -535,6 +543,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   restoreDocument: async (id: string) => {
     await api.restoreDocument(id);
+    trashedIds.delete(id);
     await Promise.all([get().loadLibrary(), get().loadTrash()]);
   },
 
@@ -629,7 +638,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     update: PositionUpdate,
     opts?: { keepalive?: boolean },
   ) => {
-    if (discardedIds.has(id)) return;
+    if (discardedIds.has(id) || trashedIds.has(id)) return;
     lastOwnPositionWrite = {
       docId: id,
       sentenceId: update.position_sentence_id ?? null,
@@ -661,7 +670,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       currentDoc: doc,
       documents: s.documents.map((d) => (d.id === docId ? doc : d)),
       text,
-      chunks: chunksResp.chunks,
+      chunks: chunksInUnits(chunksResp.chunks, text),
       readiness: chunksResp.readiness,
       textPartial: false,
       extraction: null,

@@ -88,8 +88,11 @@ def _new_pool(background: bool = False) -> ThreadPoolExecutor:
         _worker.busy = True
         if background and sys.platform == "linux":
             # Linux has a priority per thread. These threads end with the
-            # pool: raising it again afterwards isn't allowed.
-            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), _BACKGROUND_NICE)
+            # pool: raising it again afterwards isn't allowed. For the same
+            # reason a priority that is lower already stays as it is.
+            thread = threading.get_native_id()
+            if os.getpriority(os.PRIO_PROCESS, thread) < _BACKGROUND_NICE:
+                os.setpriority(os.PRIO_PROCESS, thread, _BACKGROUND_NICE)
 
     return ThreadPoolExecutor(_threads(), thread_name_prefix="sentences", initializer=start)
 
@@ -227,7 +230,8 @@ def split_sentences(text: str) -> list[tuple[int, int]]:
     surrounding whitespace. Empty/whitespace-only input returns []."""
     if not text or not text.strip():
         return []
-    return _split_glued_ellipses(text, _join_mid_word_cuts(text, _split_backend(text)))
+    spans = _join_mid_word_cuts(text, _split_backend(text))
+    return _split_glued_ellipses(text, _join_unfinished(text, spans))
 
 
 # A text this long takes a thread more than a second. It gets all threads, a
@@ -281,6 +285,47 @@ def _join_mid_word_cuts(text: str, spans: list[tuple[int, int]]) -> list[tuple[i
             out[-1] = (out[-1][0], e)
         else:
             out.append((s, e))
+    return out
+
+
+# What a sentence can end on, with any closing quotes and brackets after it.
+_END_RE = re.compile(r"[.!?…:;—–。！？：；｡؟۔।](?:\s?[\"'”’“»«›‹)\]」』）】》〉])*$")
+_ENDS_RE = re.compile(r"[.!?…。！？｡]")
+_CLOSED_QUOTE_RE = re.compile(r"[」』]$")
+# 「…」と言いました: "said" and the like, not a new sentence that starts with
+# one of the common words in と.
+_QUOTED_RE = re.compile(r"と(?!ても|ころ|うとう|きどき|きに|にかく|もかく|もに|つぜん|たん|なり|もだち)")
+_HANGUL_OR_KANA_RE = re.compile(r"[\uac00-\ud7a3\u3040-\u30ff]")
+
+
+def _join_unfinished(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """wtpsplit sometimes cuts in the middle of a sentence ("lief so schnell |
+    sie konnte", 북풍과 해가 | 누가). Where nothing before the cut can end a
+    sentence, the two go together again when the text shows that it goes on:
+
+    - a small letter follows, in a text that has capitals;
+    - Korean or Japanese, in a text that does end its sentences with a mark;
+    - Japanese: と after a closing quote (「…」 | と言いました)."""
+    has_capitals = any(c.isupper() for c in text)
+    has_ends = bool(_ENDS_RE.search(text))
+    out: list[tuple[int, int]] = []
+    for s, e in spans:
+        if out and "\n" not in text[out[-1][1] : s]:
+            start, end = out[-1]
+            before = text[max(start, end - 8) : end]
+            closed_quote = bool(_CLOSED_QUOTE_RE.search(before))
+            if closed_quote:
+                goes_on = bool(_QUOTED_RE.match(text, s))
+            elif _END_RE.search(before) or before[-1] in "「『（":
+                goes_on = False
+            else:
+                goes_on = (has_capitals and text[s].islower()) or (
+                    has_ends and bool(_HANGUL_OR_KANA_RE.search(text, start, e))
+                )
+            if goes_on:
+                out[-1] = (start, e)
+                continue
+        out.append((s, e))
     return out
 
 

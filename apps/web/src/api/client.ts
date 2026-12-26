@@ -1,6 +1,7 @@
 /** Typed fetch wrappers for the M2 `/api/docs` endpoints, plus the M3
  * audio/engine/synthesis endpoints (see the pinned M3 API contract). */
 
+import { textInUnits } from "../lib/codePoints";
 import type {
   AudioMode,
   Bookmark,
@@ -158,10 +159,13 @@ export function restoreDocument(id: string): Promise<Document> {
   return request<Document>(`/api/docs/${id}/restore`, { method: "POST" });
 }
 
-export function getDocumentText(id: string): Promise<DocumentText> {
-  return request<DocumentText>(`/api/docs/${id}/text`, undefined, OPEN_TIMEOUT_MS);
+/** The offsets in it are UTF-16 units, not the api's code points. */
+export async function getDocumentText(id: string): Promise<DocumentText> {
+  return textInUnits(await request<DocumentText>(`/api/docs/${id}/text`, undefined, OPEN_TIMEOUT_MS));
 }
 
+/** The offsets are the api's code points: `chunksInUnits` turns them into
+ * string indexes, for which it needs the text. */
 export function getDocumentChunks(id: string): Promise<ChunksResponse> {
   return request<ChunksResponse>(`/api/docs/${id}/chunks`, undefined, OPEN_TIMEOUT_MS);
 }

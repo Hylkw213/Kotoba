@@ -38,9 +38,9 @@ _HEADING_KINDS = {"title", "section-header"}
 # Cut-point tiers for split_long_text, best first. Each regex's match END is
 # the cut offset (the left piece keeps the punctuation).
 _CUT_TIERS = [
-    re.compile(r"[;:\u2014\u2013]\s*|\s+-\s+"),
+    re.compile(r"[;:\u2014\u2013]\s*|\s+-\s+|[。！？；：]+[」』”’）]*"),
     re.compile(r",\s+(?=(?:and|but|which|or|so|yet|because|while|although|though|whereas)\b)"),
-    re.compile(r",\s+|(?:\.\.\.|\u2026)\s*"),
+    re.compile(r",\s+|(?:\.\.\.|\u2026)\s*|[，、」』]|,(?=[\u4e00-\u9fff])"),
 ]
 # A cut must leave each side at least this fraction of the ideal piece size.
 _MIN_SIDE = 0.5
