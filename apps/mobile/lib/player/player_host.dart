@@ -666,7 +666,6 @@ class PlayerHost extends ChangeNotifier
               learning: learning,
               soundTaken: soundTaken(),
               settings: () => reading?.reading ?? const ReadingSettings(),
-              onStops: (id, words) => unawaited(parts?.keepWords(id, words)),
               onNoVoice: () {
                 final r = reading;
                 if (r == null) return;

@@ -5,7 +5,9 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { sentenceText } from "../lib/bookmarks";
 import { useBookmarksStore } from "../store/bookmarks";
+import { letterAt, offsetIn } from "../lib/textPoint";
 import { usePlayer } from "../player/PlayerContext";
+import { getSentenceMap } from "../player/playerRuntime";
 import { useLearningStore } from "../store/learning";
 import { useReaderStore } from "../store/reader";
 import { Menu, MenuItem, MenuSeparator, useOutsidePress } from "../ui";
@@ -14,6 +16,8 @@ interface MenuState {
   x: number;
   y: number;
   sentenceId: string;
+  /** The letter of the book under the pointer, when that is known. */
+  charOffset?: number;
   endSentenceId: string | null;
   quote: string;
   /** Every sentence it is about. */
@@ -25,6 +29,15 @@ interface MenuState {
 function sentenceIdOf(node: EventTarget | null): string | null {
   const el = node instanceof Element ? node : node instanceof Node ? node.parentElement : null;
   return el?.closest("[data-sentence-id]")?.getAttribute("data-sentence-id") ?? null;
+}
+
+/** Only in the text itself: on a page, a sentence is a few boxes over it. */
+function letterUnder(e: ReactMouseEvent, sentenceId: string): number | undefined {
+  const el = e.target instanceof Element ? e.target.closest(".sentence") : null;
+  const place = el && letterAt(e.clientX, e.clientY);
+  const offset = place && offsetIn(el, place);
+  const start = getSentenceMap().get(sentenceId)?.char_start;
+  return offset === null || start === undefined ? undefined : start + offset;
 }
 
 /** Ids of the rendered sentences the (non-collapsed) selection touches, in
@@ -66,6 +79,7 @@ export function useSentenceContextMenu(
         x: e.clientX,
         y: e.clientY,
         sentenceId: first,
+        charOffset: useSelection ? undefined : letterUnder(e, clicked),
         ids,
         endSentenceId: last !== first ? last : null,
         quote: ids.map((id) => sentenceText(text, id)).join(" "),
@@ -111,7 +125,7 @@ export function useSentenceContextMenu(
             <MenuItem
               onSelect={run(() => {
                 useReaderStore.getState().setFollowingPlayback(true);
-                player.seekToSentence(state.sentenceId);
+                player.seekToSentence(state.sentenceId, state.charOffset);
               })}
             >
               Read from here

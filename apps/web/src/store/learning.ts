@@ -14,8 +14,7 @@ import { useReaderStore } from "./reader";
 const inUnits = (words: ChapterWords) => chapterWordsInUnits(words, useReaderStore.getState().text);
 
 export type LearningLayout = "off" | "beside" | "under" | "tap";
-/** "off": what the pace does; "none": nothing, also when the pace would. */
-export type PauseAfter = "off" | "none" | "2" | "5" | "length" | "wait";
+export type PauseAfter = "off" | "2" | "5" | "length" | "wait";
 
 /** How the user likes it, for every book. */
 export interface LearningPrefs {
@@ -47,7 +46,7 @@ export const LEARNING_DEFAULTS: LearningPrefs = {
 
 const CHOICES: Partial<Record<keyof LearningPrefs, readonly string[]>> = {
   layout: ["off", "beside", "under", "tap"],
-  pauseAfter: ["off", "none", "2", "5", "length", "wait"],
+  pauseAfter: ["off", "2", "5", "length", "wait"],
   repeat: ["1", "2", "3", "5"],
 };
 
@@ -142,6 +141,9 @@ interface LearningState {
   matches: Map<string, Match>;
   /** Chapter id -> its words; null while loading (or not to be had). */
   words: Record<string, ChapterWords | null>;
+  /** Chapters whose words could not be had the last time: a click there has
+   * no word to look up. */
+  wordsFailed: ReadonlySet<string>;
   statuses: StatusMap;
   /** Sentences whose translation was opened ("on tap"). */
   revealed: ReadonlySet<string>;
@@ -165,6 +167,8 @@ interface LearningState {
   loadReferenceText: () => Promise<void>;
   loadWords: (chapterId: string) => void;
   reloadWords: () => void;
+  /** Asks again for the words that could not be had. */
+  retryWords: () => void;
   loadStatuses: () => Promise<void>;
   setStatus: (lemma: string, status: api.WordStatus | "new") => Promise<void>;
   toggleRevealed: (sentenceId: string) => void;
@@ -186,6 +190,7 @@ function retryIn(what: string): number {
 /** The server said nothing (no connection, or it is starting), so nothing
  * about the book either. */
 const noAnswer = (err: unknown) => !(err instanceof ApiError) || err.status === 0 || err.status >= 500;
+const without = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => (set.has(id) ? new Set([...set].filter((x) => x !== id)) : set);
 /** The newest request for the reference text: an older answer can come later. */
 let textRequest = 0;
 
@@ -194,6 +199,7 @@ const EMPTY = {
   text: null,
   matches: new Map<string, Match>(),
   words: {},
+  wordsFailed: new Set<string>(),
   statuses: {},
   revealed: new Set<string>(),
   loop: null,
@@ -309,7 +315,7 @@ export const useLearningStore = create<LearningState>((set, get) => ({
       .then(inUnits)
       .then((found) => {
         failures.delete(`${docId}/${chapterId}`);
-        if (get().docId === docId && get().language === language) set((s) => ({ words: { ...s.words, [chapterId]: found } }));
+        if (get().docId === docId && get().language === language) set((s) => ({ words: { ...s.words, [chapterId]: found }, wordsFailed: without(s.wordsFailed, chapterId) }));
       })
       .catch((err) => {
         // Asked again when the chapter comes on screen the next time.
@@ -319,7 +325,7 @@ export const useLearningStore = create<LearningState>((set, get) => ({
         set((s) => {
           const rest = { ...s.words };
           delete rest[chapterId];
-          return { words: rest };
+          return { words: rest, wordsFailed: new Set([...s.wordsFailed, chapterId]) };
         });
       });
   },
@@ -336,6 +342,10 @@ export const useLearningStore = create<LearningState>((set, get) => ({
         .then((found) => get().docId === docId && get().language === language && set((s) => ({ words: { ...s.words, [chapterId]: found } })))
         .catch(() => {});
     }
+  },
+
+  retryWords: () => {
+    for (const chapterId of get().wordsFailed) get().loadWords(chapterId);
   },
 
   loadStatuses: async () => {

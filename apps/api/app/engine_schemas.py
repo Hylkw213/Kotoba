@@ -171,16 +171,6 @@ class SynthesizeResponse(BaseModel):
     meta: SynthesizeMeta
 
 
-class AlignRequest(BaseModel):
-    text: str  # what is said in the audio
-    language: str | None = None  # e.g. "nl"; null lets the recognizer guess
-    audio_wav_b64: str  # mono 16-bit
-
-
-class AlignResponse(BaseModel):
-    words: list[WordTiming]
-
-
 class LoadAccepted(BaseModel):
     accepted: bool = True
 

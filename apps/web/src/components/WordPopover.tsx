@@ -7,9 +7,10 @@ import * as api from "../api/learning";
 import type { Lookup, SavedWord, SaidHere } from "../api/learning";
 import { byMachine, isUnspaced, levelStep, sentencePlace } from "../lib/learning";
 import { languageName } from "../lib/language";
-import { errorMessage, useAsyncAction } from "../lib/useAsyncAction";
+import { useAsyncAction } from "../lib/useAsyncAction";
 import { useVoicePreview } from "../lib/useVoicePreview";
 import { usePlayer } from "../player/PlayerContext";
+import { getSentenceMap } from "../player/playerRuntime";
 import { useLearningStore, type OpenWord } from "../store/learning";
 import { useReaderStore } from "../store/reader";
 import {
@@ -102,9 +103,10 @@ export function WordPopover({ open }: { open: OpenWord }) {
   /** undefined: still looking. */
   const [here, setHere] = useState<SaidHere | null | undefined>(undefined);
   const action = useAsyncAction();
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
 
   const load = useCallback(() => {
+    setFailed(false);
     const { text } = useReaderStore.getState();
     const around = text ? sentencePlace(text, open.sentenceId)?.text : undefined;
     const place = {
@@ -117,7 +119,7 @@ export function WordPopover({ open }: { open: OpenWord }) {
         setSaved(found.saved?.saved ? found.saved : null);
         setNote(found.saved?.note ?? "");
       },
-      (e) => setFailed(errorMessage(e)),
+      () => setFailed(true),
     );
   }, [language, open]);
   useEffect(load, [load]);
@@ -234,7 +236,14 @@ export function WordPopover({ open }: { open: OpenWord }) {
         ))}
 
         <div className="word-popover-body">
-          {failed && <ErrorText>{failed}</ErrorText>}
+          {failed && (
+            <div className="word-popover-failed">
+              <ErrorText role="alert">Couldn't look this word up.</ErrorText>
+              <Button size="sm" onClick={load}>
+                Try again
+              </Button>
+            </div>
+          )}
           {!lookup && !failed && <Hint role="status">Looking it up…</Hint>}
           {lookup && (entries.length > 0 || lookup.phrases.length > 0) && (
             <div className="word-meanings">
@@ -279,7 +288,7 @@ export function WordPopover({ open }: { open: OpenWord }) {
             </Hint>
           )}
 
-          {translation && !failed && (
+          {translation && (
             <InSentence here={here} translation={translation} machine={machine} explained={entries.length > 0} />
           )}
           {lookup && <Characters list={lookup.characters} language={language} />}
@@ -320,7 +329,9 @@ export function WordPopover({ open }: { open: OpenWord }) {
             onClick={() => {
               close(false);
               useReaderStore.getState().setFollowingPlayback(true);
-              player.seekToSentence(open.sentenceId);
+              // From the word itself: a sentence can be many lines long.
+              const start = getSentenceMap().get(open.sentenceId)?.char_start;
+              player.seekToSentence(open.sentenceId, start === undefined ? undefined : start + open.token[0]);
             }}
           >
             <IconPlay width={12} height={12} /> Read from here

@@ -8,9 +8,8 @@
 - **Saved words on the phone** refresh when the computer comes in reach, show
   which ones you know, and say when one can't be read out loud. (#325)
 - **Learning without the computer**: a downloaded book resumed out of reach
-  keeps its translation, paces and turtle, and stops between words as exactly as
-  it did with the computer; books that aren't downloaded keep their translation
-  too. (#325)
+  keeps its translation, paces and turtle; books that aren't downloaded keep their
+  translation too. (#325)
 - The sleep timer fades the spoken translation along with the book, and the text
   stays at the sentence when the phone's text size changes. (#325)
 - **Get a dictionary from the phone**: a tapped word whose language has no

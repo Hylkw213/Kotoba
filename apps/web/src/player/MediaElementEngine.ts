@@ -815,6 +815,8 @@ export class MediaElementEngine {
     this._cancelHold();
     if (!opts?.force && isBuffered(this.entries, chunkId)) {
       const entry = this.entries.find((e) => e.chunkId === chunkId);
+      // Its audio is here, so what the offset waits for is too.
+      offsetS = opts?.resolveOffsetS?.() ?? offsetS;
       if (entry && this.element) {
         this.element.currentTime = seekTargetTimeS(entry, offsetS);
       }

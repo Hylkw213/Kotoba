@@ -9,7 +9,8 @@ import "./Field.css";
 
 type FieldSize = { /** sm 30px (a settings row), md 32px (a dialog or page header, like a Button). */ size?: "sm" | "md" };
 
-const fieldClass = (size: FieldSize["size"], className?: string) =>
+/** The look of a field, for a part that isn't one of these elements. */
+export const fieldClass = (size: FieldSize["size"], className?: string) =>
   cx("ui-field", size === "sm" && "ui-field--sm", className);
 
 /** A one-line text box: a name, a path, a number. Set `aria-invalid` to mark

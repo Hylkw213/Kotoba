@@ -99,6 +99,12 @@ export function seekToSentence(
   const chunk = clickChunk ?? sentenceChunk;
   const token = ++seekToken;
   const decoded = decodedChunks.get(chunk.id)?.words;
+  if (charOffset === undefined && !decoded && rt.engine.getBufferedChunkIds().includes(chunk.id)) {
+    // Its audio is still loaded, its word times are not: without them the
+    // sentence would start where the part does, sentences too early.
+    const start = getSentenceMap().get(sentenceId)?.char_start;
+    if (start !== undefined && start > chunk.char_start) charOffset = start;
+  }
   if (charOffset === undefined || decoded) {
     performSeek(rt, sentenceId, sentenceChunk, chunk, charOffset, decoded, opts.keepPaused);
     return;
@@ -156,9 +162,18 @@ function performSeek(
   useAudioStore.getState().setPositionOffset(offset);
   rt.prefetcher?.resetDeliveryAnchor(chunk.id);
   rt.lastPlayheadChunk = chunk.id;
-  // Not loaded yet: where the sentence starts comes with its audio.
-  const later = !words && chunk.id === sentenceChunk.id && sentence && sentence.char_start > chunk.char_start;
-  if (later) rt.engine.seekToChunk(chunk.id, offset, { resolveOffsetS: () => startOfSentence(chunk, sentence) });
+  // Not loaded yet: where the word or the sentence starts comes with its audio.
+  const inChunk = chunk.id === sentenceChunk.id;
+  const later = !words && (charOffset ?? (inChunk ? sentence?.char_start : undefined) ?? 0) > chunk.char_start;
+  if (later) {
+    rt.engine.seekToChunk(chunk.id, offset, {
+      resolveOffsetS: () => {
+        const now = decodedChunks.get(chunk.id)?.words;
+        const word = now && charOffset !== undefined ? matchWordAtOffset(chunk.text, charOffset - chunk.char_start, now) : null;
+        return word?.word.s ?? (inChunk && sentence ? startOfSentence(chunk, sentence) : 0);
+      },
+    });
+  }
   else rt.engine.seekToChunk(chunk.id, offset);
   rt.prefetcher?.setPlayhead(chunk.id);
   // Expected behavior: clicking a sentence seeks AND starts playback if the
@@ -205,7 +220,7 @@ export function saySlowly(rt: PlayerRuntime): void {
     }
   }
   const again = turtle?.sentenceId === sentenceId;
-  setTurtle({ sentenceId, how: again && turtle.how === "slow" ? "words" : "slow", pauseAfter: again ? turtle.pauseAfter : !active });
+  setTurtle({ sentenceId, how: again && turtle.how === "slow" ? "slower" : "slow", pauseAfter: again ? turtle.pauseAfter : !active });
   seekToSentence(rt, sentenceId);
 }
 

@@ -71,22 +71,3 @@ def test_endpoints_map_status_codes():
     r = c.post("/voices/blends", json={"name": "Mix", "components": [
         {"voice": "a", "weight": 1}, {"voice": "b", "weight": 2}]})
     assert r.status_code == 201 and r.json()["blend"][1]["weight"] == 2
-
-
-def test_align_times_audio_made_before(monkeypatch):
-    import numpy as np
-
-    from common import align
-    from common.audio import pcm16_to_wav_b64
-
-    body = {"text": "Hallo daar", "language": "nl", "audio_wav_b64": pcm16_to_wav_b64(np.zeros(24000, np.int16), 24000)}
-    monkeypatch.setattr(align, "is_here", lambda: False)
-    assert TestClient(create_app(_Plain()), base_url="http://127.0.0.1").post("/align", json=body).status_code == 501
-
-    class Aligned(_Plain):
-        def info(self): return _info(False).model_copy(update={"timing_source": "aligned"})
-
-    monkeypatch.setattr(align, "recognize", lambda *_: [])
-    c = TestClient(create_app(Aligned()), base_url="http://127.0.0.1")
-    assert [w["w"] for w in c.post("/align", json=body).json()["words"]] == ["Hallo", "daar"]
-    assert c.post("/align", json={**body, "audio_wav_b64": "x"}).status_code == 400

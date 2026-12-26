@@ -36,10 +36,10 @@ describe("seekToSentence word clicks", () => {
     h.chunks = [chunk("k1", 0, 0, 20, "One two three four; "), chunk("k2", 1, 20, 40, "five six seven eight.")];
     h.decoded.clear();
   });
-  const rt = () => ({ engine: { getState: () => "playing", seekToChunk: vi.fn(), play: vi.fn() }, prefetcher: null }) as never;
+  const rt = () => ({ engine: { getState: () => "playing", seekToChunk: vi.fn(), play: vi.fn(), getBufferedChunkIds: (): string[] => [] }, prefetcher: null }) as never;
 
   it("keepPaused: a seek while paused moves the spot but does not start playback", () => {
-    const r = { engine: { getState: () => "paused", seekToChunk: vi.fn(), play: vi.fn() }, prefetcher: null };
+    const r = { engine: { getState: () => "paused", seekToChunk: vi.fn(), play: vi.fn(), getBufferedChunkIds: (): string[] => [] }, prefetcher: null };
     seekToSentence(r as never, "s1", undefined, { keepPaused: true });
     expect(r.engine.seekToChunk).toHaveBeenCalled();
     expect(r.engine.play).not.toHaveBeenCalled();
@@ -86,13 +86,35 @@ describe("seekToSentence word clicks", () => {
     expect(r.engine.seekToChunk).toHaveBeenCalledTimes(1);
   });
 
+  it("a sentence whose audio is loaded without its word times gets those first", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ words: [{ w: "One", s: 0, e: 0.3, char_start: 0, char_end: 3 }, { w: "five", s: 2.5, e: 2.8, char_start: 20, char_end: 24 }] }),
+    })));
+    h.chunks = [{ ...chunk("k1", 0, 0, 40, "One two three four; five six seven eight."), sentence_ids: ["s0", "s2"] }];
+    const r = { engine: { getState: () => "playing", seekToChunk: vi.fn(), play: vi.fn(), getBufferedChunkIds: () => ["k1"] }, prefetcher: null };
+    seekToSentence(r as never, "s2");
+    await flush();
+    expect(r.engine.seekToChunk.mock.calls).toEqual([["k1", 2.5]]);
+  });
+
+  it("a word whose audio isn't made yet starts at the word once it is", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false })));
+    const r = rt() as { engine: { seekToChunk: ReturnType<typeof vi.fn> } };
+    seekToSentence(r as never, "s1", 26);
+    await flush();
+    const { resolveOffsetS } = r.engine.seekToChunk.mock.calls[0][2];
+    h.decoded.set("k2", { words: [{ w: "five", s: 0, e: 0.3, char_start: 0, char_end: 4 }, { w: "six", s: 0.5, e: 0.8, char_start: 5, char_end: 8 }] });
+    expect(resolveOffsetS()).toBe(0.5);
+  });
+
   it("failed fetch: one seek to the clicked chunk's start", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false })));
     const r = rt() as { engine: { seekToChunk: ReturnType<typeof vi.fn> } };
     seekToSentence(r as never, "s1", 26);
     await flush();
     expect(r.engine.seekToChunk).toHaveBeenCalledTimes(1);
-    expect(r.engine.seekToChunk).toHaveBeenCalledWith("k2", 0);
+    expect(r.engine.seekToChunk).toHaveBeenCalledWith("k2", 0, { resolveOffsetS: expect.any(Function) });
   });
 
   it("latest click wins over an in-flight fetch", async () => {

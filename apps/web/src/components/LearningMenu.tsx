@@ -8,12 +8,11 @@ import type { ReactNode } from "react";
 import { hasLevels, hasReadings, languagesRead, LEVELS, levelStep, newWords } from "../lib/learning";
 import { languageName, primaryLanguage } from "../lib/language";
 import * as api from "../api/learning";
-import { currentPace, useLearningStore, type LearningLayout, type LearningPrefs, type PauseAfter } from "../store/learning";
+import { useLearningStore, type LearningLayout, type LearningPrefs, type PauseAfter } from "../store/learning";
 import { useReaderStore } from "../store/reader";
 import { Button, ErrorText, Hint, IconButton, LevelTag, Popover, SegmentedControl, Select, Switch, useDropdown } from "../ui";
 import { IconTranslation } from "../ui/icons";
 import { useAsyncAction } from "../lib/useAsyncAction";
-import { PACES } from "../player/pacing";
 import { referenceStatusText } from "../lib/referenceStatus";
 import { useSpeakable } from "../lib/useSpeakable";
 import { PaceChoice } from "./PaceChoice";
@@ -75,7 +74,6 @@ function LearningButton({ pages, on, bookId, bookLanguage }: { pages: boolean; o
   const chapterId = useReaderStore((s) => s.currentChapterId);
   const words = useLearningStore((s) => (chapterId ? s.words[chapterId] : null));
   const statuses = useLearningStore((s) => s.statuses);
-  const own = useLearningStore((s) => PACES[currentPace(s)].after);
   const known = useAsyncAction();
 
   const toggle = (key: "lookUp" | "matchWords" | "colours" | "readings" | "levels" | "bilingual", label: string) => (
@@ -171,11 +169,10 @@ function LearningButton({ pages, on, bookId, bookLanguage }: { pages: boolean; o
             <Select
               id="learning-pause"
               size="sm"
-              value={!own && prefs.pauseAfter === "none" ? "off" : prefs.pauseAfter}
+              value={prefs.pauseAfter}
               onChange={(e) => setPrefs({ pauseAfter: e.target.value as PauseAfter })}
             >
-              <option value="off">{own ? `${own} s (the pace)` : "Off"}</option>
-              {own && <option value="none">Off</option>}
+              <option value="off">Off</option>
               <option value="2">2 seconds</option>
               <option value="5">5 seconds</option>
               <option value="length">As long as the sentence</option>

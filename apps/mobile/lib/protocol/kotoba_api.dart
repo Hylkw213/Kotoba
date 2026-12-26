@@ -664,23 +664,16 @@ class KotobaApi {
   }
 
   /// Word timings of a synthesized chunk, or null while it is not ready.
-  /// [stops]: with where to stop after each word; can take a few seconds.
   Future<List<ChunkWord>?> chunkWords(
     String docId,
     String chunkId,
     String engineId,
-    String voiceId, {
-    bool stops = false,
-  }) async {
+    String voiceId,
+  ) async {
     final res = await _send(
       'GET',
       '/api/docs/$docId/audio/$chunkId.json',
-      query: {
-        'e': engineId,
-        'v': voiceId,
-        's': '1.0',
-        if (stops) 'stops': 'true',
-      },
+      query: {'e': engineId, 'v': voiceId, 's': '1.0'},
       timeout: const Duration(seconds: 20),
     );
     final body = await _readBody(res).timeout(const Duration(seconds: 20));

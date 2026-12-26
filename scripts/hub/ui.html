@@ -666,7 +666,7 @@ async function renderTab(w) {
     if (name !== selected || !t.isConnected) return;
     const others = list.filter((x) => x.name !== name && x.hasData);
     const stopped = w.status === "stopped" || w.status === "failed";
-    t.innerHTML = `<p class="muted" style="max-width:68ch">This worktree's own library and settings, in <code>${esc(info.path)}</code> (${esc(info.size || "empty")}). It starts with five test books: a novel PDF, a two-column paper, a scanned page (OCR) and two EPUBs.${stopped ? "" : " Stop the worktree to change it."}</p>
+    t.innerHTML = `<p class="muted" style="max-width:68ch">This worktree's own library and settings, in <code>${esc(info.path)}</code> (${esc(info.size || "empty")}). It starts with nine test books: a novel PDF, a two-column paper, a scanned page (OCR), two EPUBs, and two short novels in two languages each, for Language learning.${stopped ? "" : " Stop the worktree to change it."}</p>
       <div class="datarow"><button data-d="copy-real" ${stopped ? "" : "disabled"}>Copy my real library</button><span class="muted">from ~/.local/share/kotoba/data. A cheap copy on btrfs.</span></div>
       <div class="datarow"><button data-d="copy-from" ${stopped && others.length ? "" : "disabled"}>Copy from</button>
         <select id="from" aria-label="Worktree to copy from" ${others.length ? "" : "disabled"}>${others.length ? others.map((x) => `<option>${esc(x.name)}</option>`).join("") : "<option>no other worktree has data</option>"}</select></div>

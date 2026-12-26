@@ -57,7 +57,7 @@ describe("adding books in the library", () => {
     expect(button.className).not.toContain("primary");
     act(() => button.click());
     const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
-    expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining("Books to listen to"), expect.stringContaining("learn a language with")]);
+    expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining("Books to listen to"), expect.stringContaining("Language learning book")]);
     await act(async () => items[1].click());
     expect(box.textContent).toContain("learn");
     await choose();
@@ -98,5 +98,24 @@ describe("adding books in the library", () => {
     expect(box.textContent).toContain("Adding 2 of 3…");
     act(() => useUploadsStore.setState({ running: false, run: { added: [], failed: [{ name: "x.epub", reason: "not a valid EPUB" }] } }));
     expect(box.textContent).toContain("not a valid EPUB");
+  });
+});
+
+describe("sorting and grouping the library", () => {
+  const trigger = () => box.querySelector<HTMLButtonElement>(".library-tab-sort button")!;
+  const choices = () => [...box.querySelectorAll<HTMLButtonElement>('.library-tab-sort [role="menuitemradio"]')];
+
+  it.each([true, false])("offers the same choices, marks the one in use and remembers it (full page: %s)", async (fullPage) => {
+    await show({ fullPage });
+    expect(trigger().getAttribute("aria-label")).toBe("Sort library, Sort: Recently added");
+    act(() => trigger().click());
+    expect(choices().map((c) => c.textContent)).toEqual(["Sort: Recently added", "Group: Title", "Group: Author", "Group: Series"]);
+    expect(choices().map((c) => c.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false"]);
+    act(() => choices()[2].click());
+    expect(trigger().getAttribute("aria-label")).toBe("Sort library, Group: Author");
+    act(() => root.unmount());
+    root = createRoot(box);
+    await show({ fullPage });
+    expect(trigger().getAttribute("aria-label")).toBe("Sort library, Group: Author");
   });
 });

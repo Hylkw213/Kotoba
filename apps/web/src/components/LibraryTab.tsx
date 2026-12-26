@@ -22,7 +22,13 @@ import {
 import { learningLine, referenceStatusText } from "../lib/referenceStatus";
 import { useReferences } from "../lib/useReferences";
 import { normalizeForSearch } from "../lib/bookSearch";
-import { Button, EmptyState, ErrorText, PageHeader, SearchField, Select, TextInput } from "../ui";
+import { Button, EmptyState, ErrorText, PageHeader, SearchField, SelectMenu, TextInput } from "../ui";
+
+/** Sorting first, then the ways to group. */
+const SORT_OPTIONS = [
+  [["recent", `Sort: ${LIBRARY_SORT_LABELS.recent}`]],
+  (["title", "author", "series"] as const).map((k) => [k, `Group: ${LIBRARY_SORT_LABELS[k]}`] as const),
+] satisfies (readonly (readonly [LibrarySort, string])[])[];
 
 /** "All books" sidebar tab: every book, both the auto-imported contents of
  * the folder configured in Settings (`settings.library_folder_path`) and the
@@ -197,23 +203,16 @@ export function LibraryTab({
       : `No books found in ${libraryFolderPath} — add one here (PDF, EPUB, MOBI, Word, text or Markdown), or put books in that folder and choose Rescan now in Settings.`;
 
   const sortSelect = (
-    <Select
+    <SelectMenu
       className="library-tab-sort"
-      aria-label="Sort library"
+      label="Sort library"
+      options={SORT_OPTIONS}
       value={sort}
-      onChange={(e) => {
-        const next = e.target.value as LibrarySort;
+      onChange={(next) => {
         setSort(next);
         storeSort(next);
       }}
-    >
-      {(Object.keys(LIBRARY_SORT_LABELS) as LibrarySort[]).map((k) => (
-        <option key={k} value={k}>
-          {k === "recent" ? "Sort: " : "Group: "}
-          {LIBRARY_SORT_LABELS[k]}
-        </option>
-      ))}
-    </Select>
+    />
   );
 
   return (

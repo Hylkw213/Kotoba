@@ -265,6 +265,9 @@
 .player-bar-speed-popover:has(.pace-choice) { width: 392px; max-width: calc(100vw - 16px); }
 .player-bar-speed-popover .pace-choice { padding-bottom: var(--space-6); }
 
+/* ---- a word that could not be looked up ---- */
+.word-popover-failed { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+
 /* ---- where reading starts ---- */
 /* Over the text's top margin: it takes no room, so nothing moves when it goes. */
 .start-hint {

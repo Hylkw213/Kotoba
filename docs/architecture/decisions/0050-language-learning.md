@@ -121,14 +121,12 @@ translator or dictionary.
 - **Kokoro speaks Chinese and Japanese** with word timings of our own
   (`engines/kokoro/cjk.py`), since `misaki` gives none for them. Text without
   spaces is cut and joined by its own rules in textpipe.
-- **The pace stops between words instead of only slowing the voice.** Studies
-  of listening in a second language find that short pauses help, and that slower
-  speech helps less or not at all (Sugai, Yamane and Kanzaki 2016). The player
-  pauses the same audio at the word times (`player/pacing.ts`), so no audio is
-  made for it. A stop falls only where a word of the reader ends, and a particle
-  or a word too short to hear stays with its neighbour. Where exactly to
-  cut comes from the sound itself (`services/word_stops.py`). With guessed times it
-  doesn't stop. The pace is kept per language and sets the speed of its books.
+- **The pace only slows the voice.** It first stopped between words, because
+  studies of listening in a second language find that short pauses help more than
+  slower speech (Sugai, Yamane and Kanzaki 2016). By ear it didn't work: the
+  voice models leave a soft noise under the voice, so each silence sounded as if
+  the sound dropped out. The pace is kept per language and sets the speed of
+  its books; the turtle button is slower than that for one sentence.
 - **Listening modes step in at the end of a sentence** and pause the player
   while the app still shows "playing", so Pause, the lock screen and the
   sleep timer work as always. The desktop and the phone have the same modes.

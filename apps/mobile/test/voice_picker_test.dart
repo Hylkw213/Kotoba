@@ -111,9 +111,8 @@ class _Computer extends FakeApi {
     String d,
     String id,
     String e,
-    String v, {
-    bool stops = false,
-  }) async => null;
+    String v,
+  ) async => null;
   @override
   Future<List<TextChunk>> getTextChunks(String d) async => [
     for (var i = 0; i < 4; i++) part(i),

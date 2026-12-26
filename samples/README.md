@@ -99,6 +99,21 @@ reclassification (window = spine docs before the first TOC chapter's
 page; regex/prefix/printing-number/short-byline rules; first-block ->
 OPF-title promotion) rather than `epub.py`'s `epub:type`-based path.
 
+## `quijote-es.epub` / `quixote-en.epub`, `botchan-ja.epub` / `botchan-en.epub`
+Two pairs for Language learning, the same chapters in both languages; the
+worktree hub puts them in every preview. Each is about 20 KB, written with
+`packages/textpipe/tests/epub_builder.py`.
+
+- *Don Quijote*, part one, chapters I-III, by Miguel de Cervantes Saavedra:
+  the Spanish text (Gutenberg eBook #2000) and John Ormsby's English
+  translation of 1885 (#996).
+- 坊っちゃん, chapters 1-2, by Natsume Soseki: the Japanese text from Aozora
+  Bunko (https://www.aozora.gr.jp/, input by 真先芳秋), its readings kept as
+  `<ruby>`, and Yasotaro Mori's English translation of 1918 (Gutenberg #8868).
+
+The texts are public domain in the United States; the Gutenberg header and
+license text are left out, as in `book.pdf`.
+
 ## Size budget
 All PDF/EPUB files are committed to the repo; combined they're well under
 the "~5 MB per sample, prefer ~2 MB" budget.

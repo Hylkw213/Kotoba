@@ -9,7 +9,7 @@ The app is built from parts, smallest first (atomic design):
 | Level | Where | What | Examples |
 | --- | --- | --- | --- |
 | atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `TextButton`, `RowButton`, `NavItem`, `CoverCheck`, `FilePicker`, `Chip`, `MenuItem`, `ProgressRing`, `ProgressBar`, `SectionTitle`, `StatusDot`, `LevelTag`, `Hint`, `ErrorText`, `TextInput`, `Select`, `TextArea`, `Switch`, `Checkbox`, `Radio`, `Slider` |
-| molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl`, `NumberField`, `SearchField`, `PageHeader`, `SectionHeader`, `Card`, `Notice`, `DropArea`, `EmptyState`, `TaskProgress` |
+| molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl`, `SelectMenu`, `NumberField`, `SearchField`, `PageHeader`, `SectionHeader`, `Card`, `Notice`, `DropArea`, `EmptyState`, `TaskProgress` |
 | hooks | `ui/hooks/` | shared behaviour without a look | `useDropdown`, `useOutsidePress` |
 | organisms | `components/` | a feature: a dialog, a panel, a list | `ExportDialog`, `QueueTab`, `PlayerBar` |
 | pages | `App.tsx` | where the organisms sit | |
@@ -76,6 +76,11 @@ the tokens in `tokens.css` ([docs/design-system.md](../../../../docs/design-syst
 - **`<TextInput size>`, `<Select size>`, `<TextArea>`**: every text box and
   dropdown. `size` `sm` 30px (a settings row), `md` 32px. `aria-invalid`
   marks one wrong. On a settings card a `<Select>` is filled.
+- **`<SelectMenu label options value onChange size>`**: a `<Select>` that opens
+  the app's own `<Menu>`, with a ✓ at the chosen one, instead of the browser's
+  list (the library's sort). For a few choices on a page. Options are
+  `[value, label]` pairs in groups; a line goes between two groups. Same keys
+  as a native select.
 - **`<Switch checked onChange>`**: every on/off toggle (a real checkbox with
   `role="switch"`).
 - **`<Checkbox checked onChange indeterminate>`**: every checkbox (square,

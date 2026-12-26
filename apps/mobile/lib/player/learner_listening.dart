@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show ValueNotifier, listEquals;
+import 'package:flutter/foundation.dart' show ValueNotifier;
 
 import '../protocol/models.dart' show ApiException;
 import '../protocol/text_models.dart' show ChunkWord;
@@ -16,8 +16,8 @@ import 'voice_sample_player.dart' show VoiceSamplePlayer;
 /// Listening modes for language learners (#325), as on the desktop
 /// (`apps/web/src/player/learnerListening.ts`): a pause after each sentence,
 /// each sentence more than once, its translation read out after it. And the
-/// paces of `logic/pacing.dart`: stops inside a sentence, and the turtle
-/// button, which says one sentence again slowly.
+/// paces of `logic/pacing.dart`, and the turtle button, which says one
+/// sentence again slowly.
 ///
 /// It watches the position and steps in just before a sentence ends. A pause
 /// of its own is a gap: the player still shows "playing", so Pause during one
@@ -27,7 +27,6 @@ class LearnerListening {
     required this.learning,
     required this.settings,
     this.onNoVoice,
-    this.onStops,
     AudioBackend Function()? clipBackend,
     Stream<void>? soundTaken,
   }) : _makeClip = clipBackend ?? JustAudioBackend.new {
@@ -45,8 +44,6 @@ class LearnerListening {
   /// No voice on the computer reads the translation's language.
   final void Function()? onNoVoice;
 
-  /// Told the timings of a part with where to stop between its words.
-  final void Function(String chunkId, List<ChunkWord> words)? onStops;
   final AudioBackend Function() _makeClip;
 
   /// How long before a sentence's end to step in.
@@ -67,16 +64,10 @@ class LearnerListening {
   String? _at;
   int _times = 1;
 
-  /// The words of this sentence were said one by one already; now whole.
-  bool _spelled = false;
-
   /// On once the playhead is well before the sentence's end, so stepping in
   /// happens once each time it is heard.
   bool _armed = false;
   Timer? _stepIn;
-
-  /// The last stop made inside the sentence (ms of the book).
-  double _lastStop = -1;
 
   /// The sentence gone back to: late positions of the one after it are not
   /// a new sentence.
@@ -93,9 +84,6 @@ class LearnerListening {
 
   bool get inGap => _gap != null;
 
-  /// In a silence between sentences, not only a stop between two words.
-  bool get betweenSentences => _gap?.long ?? false;
-
   AudioBackend? _clip;
   final _clips = <String, Future<File?>>{};
 
@@ -103,15 +91,14 @@ class LearnerListening {
 
   /// The silence after a sentence of [lengthMs]; null: until Play.
   int? _pauseMs(double lengthMs) => switch (settings().pauseAfter) {
-    PauseAfter.none => 0,
-    PauseAfter.off => ((_pace.after ?? 0) * 1000).round(),
+    PauseAfter.off => 0,
     PauseAfter.short => 2000,
     // As long as the sentence took, and a breath: time to say it.
     PauseAfter.length => lengthMs.round() + 500,
     PauseAfter.untilPlay => null,
   };
 
-  bool get _inPieces =>
+  bool get _paced =>
       learning.language() != null &&
       (turtle.value != null || _pace != Pace.normal);
 
@@ -119,26 +106,13 @@ class LearnerListening {
   bool get _on {
     final s = settings();
     return learning.language() != null &&
-        (_inPieces || _pauseMs(0) != 0 || s.repeat > 1 || s.bilingual);
+        (_paced || _pauseMs(0) != 0 || s.repeat > 1 || s.bilingual);
   }
 
-  /// Where to stop inside a sentence, and the speed to read it at.
-  ({Stops? stops, double speed}) _within(bool exact) {
-    final book = _c.speed <= 0 ? 1.0 : _c.speed;
-    if (turtle.value case final t?) {
-      return exact
-          ? (stops: t.how.stops, speed: t.how.speed)
-          : (stops: null, speed: noStopsSpeed);
-    }
-    final p = _pace, at = book * p.speed;
-    if (p.stops == null || (p.stops == Stops.words && _spelled)) {
-      return (stops: null, speed: at);
-    }
-    if (exact) return (stops: p.stops, speed: at * p.rate);
-    return (
-      stops: null,
-      speed: p.stops == Stops.words ? at * noStopsSpeed : at,
-    );
+  /// The speed to read at now.
+  double get _speed {
+    final book = (_c.speed <= 0 ? 1.0 : _c.speed) * _pace.speed;
+    return turtle.value?.how.speedFor(book) ?? book;
   }
 
   /// Ends a gap without going on: Pause, a seek, the book closed.
@@ -167,7 +141,6 @@ class LearnerListening {
     if (part == null) return null;
     final next = [for (final e in idx.entries.skip(part).take(2)) e.id];
     ra.prefetchWords(next);
-    if (_inPieces) unawaited(_wantStops(next));
     final words = ra.wordsFor(hit.segment.chunkId);
     if (words == null || words.isEmpty) return null;
     final p = idx.locate(map, _c.positionMs, words: words);
@@ -184,7 +157,7 @@ class LearnerListening {
     final h = _here();
     if (h == null) {
       // The words' times are still on their way: at its speed already.
-      if (_at == null) unawaited(_c.readAt(_within(true).speed));
+      if (_at == null) unawaited(_c.readAt(_speed));
       return;
     }
     final (:idx, :p, :id, :words) = h;
@@ -199,8 +172,7 @@ class LearnerListening {
       _failedClips
         ..forEach(_clips.remove)
         ..clear();
-      _armed = _spelled = false;
-      _lastStop = -1;
+      _armed = false;
       _stepIn?.cancel();
       _stepIn = null;
     }
@@ -211,8 +183,8 @@ class LearnerListening {
         turtle.value = null; // the user went elsewhere
       }
     }
-    final how = _within(words.first.exact);
-    unawaited(_c.readAt(how.speed));
+    final speed = _speed;
+    unawaited(_c.readAt(speed));
     final entry = idx.entries[p.entry], map = _c.map!;
     final segment = map.locate(_c.positionMs)!.segment;
     final range = _c.readAlong!.book?.sentences[id];
@@ -220,41 +192,26 @@ class LearnerListening {
     // Each position moves the next moment to step in.
     _stepIn?.cancel();
     final pos = _c.positionMs;
-    if (how.stops case final stops?) {
-      if (pos < _lastStop - 100) _lastStop = -1; // back to the start
-      for (final s in _stops(idx, p.entry, p.sentence, id, words, stops)) {
-        final at = segment.startMs + s.at * 1000;
-        final wait = s.waitS(stops, how.speed);
-        if (at <= pos - 20 || at <= _lastStop + 100 || wait == 0) continue;
-        _after((at - pos) / how.speed, () {
-          if (!_reached(at)) return;
-          _lastStop = at;
-          unawaited(_breathe(at.round(), wait));
-        });
-        break;
-      }
-    }
     // It goes on in the next part of the text.
     if (range.end > entry.chunk.charEnd) return;
     final end = p.sentence + 1 < entry.sentences.length
         ? idx.seekMs(map, p.entry, p.sentence + 1, words: words)
         : segment.endMs;
     if (end == null) return;
-    final left = (end - stepInMs - pos) / how.speed;
+    final left = (end - stepInMs - pos) / speed;
     if (left > 60) {
       if (!_armed && settings().bilingual) {
         if (_translationAfter(id) case final t?) unawaited(_clipFor(t));
       }
       _armed = true;
     }
-    // A stop comes first: the positions after it bring the end.
-    if (!_armed || (_stepIn?.isActive ?? false)) return;
+    if (!_armed) return;
     _after(left, () {
       if (!_reached((end - stepInMs).toDouble())) return;
       _armed = false;
       // It can have begun in a part before this one.
       final start = _startOf(id) ?? segment.startMs;
-      unawaited(_step(id, (end - start) / how.speed));
+      unawaited(_step(id, (end - start) / speed));
     });
   }
 
@@ -270,106 +227,6 @@ class LearnerListening {
   /// user went elsewhere.
   bool _reached(double ms) => (_c.positionMs - ms).abs() < 700;
 
-  /// The stops of a sentence, worked out once.
-  List<Stop> _stops(
-    ReadAlongIndex idx,
-    int entry,
-    int sentence,
-    String id,
-    List<ChunkWord> words,
-    Stops how,
-  ) {
-    final e = idx.entries[entry], chapter = e.chunk.chapterId;
-    final language = learning.language() ?? '';
-    Set<int>? ends;
-    if (chapter != null && (language == 'zh' || language == 'ja')) {
-      final range = _c.readAlong!.book!.sentences[id]!;
-      final found = learning.wordEnds(chapter, id);
-      if (found == null) {
-        unawaited(
-          learning.wordsOf(chapter, id).then((_) {}, onError: (Object _) {}),
-        );
-      } else {
-        ends = {for (final n in found) range.start - e.chunk.charStart + n};
-      }
-    }
-    final key = [id, entry, how, identityHashCode(words), ends != null];
-    if (!listEquals(key, _knownFor)) {
-      final span = e.sentences[sentence];
-      _knownFor = key;
-      _known = stopsIn(
-        [
-          for (final w in words)
-            if (e.codePoints.unit(w.charStart) case final at
-                when at >= span.start && at < span.end)
-              w,
-        ],
-        how,
-        language,
-        e.chunk.text,
-        e.codePoints,
-        ends,
-      );
-    }
-    return _known;
-  }
-
-  List<Object>? _knownFor;
-  List<Stop> _known = const [];
-
-  /// Asks the computer where to stop between the words: it listens to the
-  /// sound for that, so it is asked only for a pace that stops, one part at
-  /// a time. Without it, it stops at the words' own times.
-  Future<void> _wantStops(List<String> chunks) async {
-    if (_asking) return;
-    final api = learning.api();
-    final voice = _c.preparedVoice?.call()?.split('/');
-    final ra = _c.readAlong;
-    if (api == null || voice == null || voice.length < 2 || ra == null) return;
-    if (_within(true).stops == null) return;
-    for (final id in chunks) {
-      final have = ra.wordsFor(id);
-      if (have == null || have.first.stop != null) continue;
-      if (_c.readsWithPhone(id)) continue;
-      final tried = _askedAt[id], now = DateTime.now();
-      if (tried != null && now.difference(tried).inSeconds < 20) continue;
-      _askedAt[id] = now;
-      _asking = true;
-      try {
-        final words = await api.chunkWords(
-          learning.docId,
-          id,
-          voice.first,
-          voice.skip(1).join('/'),
-          stops: true,
-        );
-        // The same audio still: the voice was not changed meanwhile.
-        if (words != null && identical(ra.wordsFor(id), have)) {
-          ra.setWords(id, words);
-          if (words.any((w) => w.stop != null)) onStops?.call(id, words);
-        }
-      } catch (_) {
-        // Out of reach or busy.
-      } finally {
-        _asking = false;
-      }
-      return;
-    }
-  }
-
-  bool _asking = false;
-  final _askedAt = <String, DateTime>{};
-
-  /// A stop between two words: quiet from exactly [atMs] on.
-  Future<void> _breathe(int atMs, double waitS) async {
-    final gap = _gap = _Gap();
-    await _c.backend.pause();
-    if (gap.over) return;
-    await _c.stepTo(atMs); // the pause can come a bit late
-    await gap.wait(Duration(milliseconds: (waitS * 1000).round()));
-    await _goOn(gap);
-  }
-
   Future<void> _goOn(_Gap gap) async {
     if (gap.over) return;
     _gap = null;
@@ -379,7 +236,7 @@ class LearnerListening {
   /// This soon after a sentence began, the one before it is meant.
   static const _justBegunMs = 800;
 
-  /// The turtle button: this sentence again, slowly; once more: word by word.
+  /// The turtle button: this sentence again, slowly; once more: slower still.
   Future<void> saySlowly() async {
     if (learning.language() == null || _pressed) return;
     _pressed = true;
@@ -434,14 +291,13 @@ class LearnerListening {
     final again = was?.sentence == id;
     turtle.value = (
       sentence: id,
-      how: again && was!.how == Turtle.slow ? Turtle.words : Turtle.slow,
+      how: again && was!.how == Turtle.slow ? Turtle.slower : Turtle.slow,
       pauseAfter: again ? was!.pauseAfter : !_c.playing,
     );
     _begun = false;
     _strayed = 0;
-    final part = _c.readAlong!.wordsFor(idx.entries[entry].id) ?? words;
     // Before its first sound.
-    await _c.readAt(_within(part.first.exact).speed);
+    await _c.readAt(_speed);
     await _c.seekTo(to);
     _comingBackTo(id);
     if (!_c.playing) await _c.play();
@@ -469,31 +325,19 @@ class LearnerListening {
     final ms = _startOf(id);
     if (ms == null) return;
     _comingBackTo(id);
-    _lastStop = -1;
     return _c.stepTo(ms);
   }
 
-  /// The end of a sentence that was said in pieces; true: nothing more now.
-  Future<bool> _afterPieces(String id) async {
-    if (turtle.value case final t? when t.sentence == id) {
-      turtle.value = null;
-      // Heard often enough: on with the next one, whatever the modes.
-      _spelled = true;
-      _times = _times < settings().repeat ? settings().repeat : _times;
-      await _c.readAt(_within(true).speed);
-      if (t.pauseAfter) await _c.stopAtSentence();
-      return t.pauseAfter;
-    }
-    if (_spelled || _pace.stops != Stops.words) return false;
-    _spelled = true;
-    final gap = _gap = _Gap();
-    await _c.backend.pause();
-    if (gap.over) return true;
-    await _c.readAt(_within(true).speed);
-    await _back(id); // already: Pause can come in between
-    await gap.wait(const Duration(milliseconds: 700));
-    await _goOn(gap);
-    return true;
+  /// The end of the turtle's sentence; true: nothing more now.
+  Future<bool> _afterTurtle(String id) async {
+    final t = turtle.value;
+    if (t == null || t.sentence != id) return false;
+    turtle.value = null;
+    // Heard often enough: on with the next one, whatever the modes.
+    _times = _times < settings().repeat ? settings().repeat : _times;
+    await _c.readAt(_speed);
+    if (t.pauseAfter) await _c.stopAtSentence();
+    return t.pauseAfter;
   }
 
   /// The translation read after [sentenceId]: only after the last of the
@@ -511,7 +355,7 @@ class LearnerListening {
   }
 
   Future<void> _step(String id, double lengthMs) async {
-    if (await _afterPieces(id)) return;
+    if (await _afterTurtle(id)) return;
     final s = settings();
     final say = s.bilingual && _times == 1 ? _translationAfter(id) : null;
     final again = _times < s.repeat;
@@ -520,7 +364,7 @@ class LearnerListening {
     if (again) _times++;
     if (say == null && pause == 0) return _back(id);
 
-    final gap = _gap = _Gap(long: true);
+    final gap = _gap = _Gap();
     await _c.backend.pause();
     if (gap.over) return;
     // Where to go on is set first: Pause or a skip during the silence then
@@ -621,8 +465,6 @@ class LearnerListening {
 
 /// A pause of the listening modes that can be ended early.
 class _Gap {
-  _Gap({this.long = false});
-  final bool long;
   final _ended = Completer<void>();
   bool get over => _ended.isCompleted;
   Future<void> get ended => _ended.future;

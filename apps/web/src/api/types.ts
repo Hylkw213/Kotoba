@@ -502,11 +502,6 @@ export interface WordTiming {
   e: number;
   char_start: number;
   char_end: number;
-  /** Where to pause after this word without cutting a sound: only with
-   * `&stops=1`, and when it is known (see `player/stopTimes.ts`). */
-  stop?: number;
-  /** How long the voice itself is silent there, seconds. */
-  quiet?: number;
 }
 
 /** Body of `GET /api/docs/{id}/audio/{chunk_id}.json`. `char_start`/`char_end`

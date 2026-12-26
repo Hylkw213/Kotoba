@@ -315,63 +315,20 @@ void main() {
     expect(b.playing, isTrue);
   });
 
-  const byWord = ReadingSettings(
-    paces: {'en': Pace.word},
-    pauseAfter: PauseAfter.none,
-  );
-
-  testWidgets('word by word, then the whole sentence', (t) async {
-    await open(t, byWord);
-    expect(b.speed, 0.8);
-    await playTo(t, 1400);
-    // Between "One" and "two.".
-    expect(b.playing, isFalse);
-    expect(c.playing, isTrue);
-    expect(b.position.inMilliseconds, 995);
-    await t.pump(const Duration(milliseconds: 550));
-    expect(b.playing, isTrue);
-    // The end: from the start again, at the book's own speed.
-    await playTo(t, 1960);
-    expect(b.playing, isFalse);
-    expect(b.position, Duration.zero);
-    expect(b.speed, 1);
-    await t.pump(const Duration(milliseconds: 750));
-    expect(b.playing, isTrue);
-    await playTo(t, 2400);
-    expect(c.positionMs, 2400, reason: 'whole this time, then on');
-    expect(b.speed, 0.8, reason: 'the next one word by word again');
+  testWidgets('a slow pace only slows the voice: it is never silent', (
+    t,
+  ) async {
+    await open(t, const ReadingSettings(paces: {'en': Pace.slowest}));
+    expect(b.speed, 0.6);
+    for (final ms in [700, 1400, 1960, 2400]) {
+      await playTo(t, ms);
+      expect(b.playing, isTrue, reason: 'at $ms ms');
+    }
+    expect((c.positionMs, b.speed), (2400, 0.6));
     expect(c.speed, 1, reason: "the user's own choice stays");
   });
 
-  testWidgets('Pause at a stop between words, and on from there', (t) async {
-    await open(t, byWord);
-    await playTo(t, 1400);
-    await c.pause();
-    expect(c.playing, isFalse);
-    await t.pump(const Duration(seconds: 3));
-    expect(b.playing, isFalse);
-    expect(c.positionMs, 995);
-  });
-
-  testWidgets('the breath of a pace, unless pauses are off', (t) async {
-    await open(t, const ReadingSettings(paces: {'en': Pace.relaxed}));
-    expect(b.speed, 0.9);
-    await playTo(t, 1960);
-    expect(b.playing, isFalse);
-    await t.pump(const Duration(milliseconds: 750));
-    expect(b.playing, isTrue);
-    await open(
-      t,
-      const ReadingSettings(
-        paces: {'en': Pace.relaxed, 'es': Pace.word},
-        pauseAfter: PauseAfter.none,
-      ),
-    );
-    await playTo(t, 2400);
-    expect(c.positionMs, 2400);
-  });
-
-  testWidgets('the turtle: slowly, once more word by word, then on', (t) async {
+  testWidgets('the turtle: slowly, once more slower still, then on', (t) async {
     await open(t, const ReadingSettings());
     b.emitPosition(1500);
     await t.pump(const Duration(milliseconds: 10));
@@ -380,18 +337,14 @@ void main() {
     expect((b.speed, b.position), (0.7, Duration.zero));
     await t.pump(const Duration(milliseconds: 10));
     await press(t);
-    expect(l.turtle.value?.how, Turtle.words);
-    expect(b.speed, 0.75);
+    expect(l.turtle.value?.how, Turtle.slower);
+    expect(b.speed, 0.5);
     await playTo(t, 1400);
-    expect(b.playing, isFalse);
-    // Pressed during a stop: slowly again, from the start.
+    expect(b.playing, isTrue);
     await press(t);
     expect(l.turtle.value?.how, Turtle.slow);
     expect((b.playing, b.position), (true, Duration.zero));
-    await t.pump(const Duration(seconds: 2));
-    expect(b.playing, isTrue);
-    await playTo(t, 1400); // the stop halfway
-    await t.pump(const Duration(milliseconds: 450));
+    await playTo(t, 1400);
     await playTo(t, 2400);
     expect(l.turtle.value, isNull);
     expect((b.playing, b.speed), (true, 1));
@@ -427,8 +380,7 @@ void main() {
     await press(t);
     await t.pump(const Duration(milliseconds: 10));
     expect(b.playing, isTrue);
-    await playTo(t, 1400); // the stop halfway
-    await t.pump(const Duration(milliseconds: 450));
+    await playTo(t, 1400);
     await playTo(t, 1980);
     await t.pump(const Duration(milliseconds: 10));
     expect((c.playing, b.speed), (false, 1));

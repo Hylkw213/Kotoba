@@ -292,12 +292,14 @@ class ReadAlongIndex {
 
   /// Playback time that starts sentence [sentence] of entry [entry]: from the
   /// word timings when known, else proportional to the characters before it.
-  /// Null when the chunk is not in the timeline.
+  /// Null when the chunk is not in the timeline. [at]: from the word at this
+  /// place in the entry's text instead.
   int? seekMs(
     TimelineMap? map,
     int entry,
     int sentence, {
     List<ChunkWord>? words,
+    int? at,
   }) {
     if (map == null || entry < 0 || entry >= entries.length) return null;
     final e = entries[entry];
@@ -311,11 +313,13 @@ class ReadAlongIndex {
     }
     if (seg == null) return null;
     final len = seg.endMs - seg.startMs;
-    final start = e.sentences[sentence].start;
-    if (sentence == 0 || start <= 0) return seg.startMs;
+    final start = at ?? e.sentences[sentence].start;
+    if ((at == null && sentence == 0) || start <= 0) return seg.startMs;
     if (words != null) {
       for (final w in words) {
-        if (e.codePoints.unit(w.charStart) >= start) {
+        final cp = e.codePoints;
+        if (cp.unit(w.charStart) >= start ||
+            (at != null && !w.sentence && cp.unit(w.charEnd) > at)) {
           return seg.startMs + (w.startS * 1000).round().clamp(0, len);
         }
       }
