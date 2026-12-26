@@ -22,3 +22,9 @@ export const FilePicker = forwardRef<
     </label>
   );
 });
+
+/** The file dialog for something that isn't a button of its own (a menu item):
+ * nothing to see, `ref.current.click()` opens it. */
+export const HiddenFileInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<HTMLInputElement>, "type">>(function HiddenFileInput(props, ref) {
+  return <input ref={ref} type="file" hidden {...props} />;
+});

@@ -9,6 +9,7 @@ import type {
   CoverReadyEvent,
   DocPreviewEvent,
   Document,
+  DocLearningEvent,
   DocPositionEvent,
   EngineStatusEvent,
   ExtractDoneEvent,
@@ -23,6 +24,7 @@ import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
 import { LibraryTab } from "./components/LibraryTab";
 import { QueueTab } from "./components/QueueTab";
+import { WordsTab } from "./components/WordsTab";
 import { OnDiskTab } from "./components/OnDiskTab";
 import { Trash } from "./components/Trash";
 import {
@@ -34,6 +36,7 @@ import {
   IconNavTrash,
   IconNavDisk,
   IconNavUploads,
+  IconNavWords,
   IconSidebar,
 } from "./ui/icons";
 import { ShellActionsContext } from "./shellActions";
@@ -55,6 +58,9 @@ import { isActivePlaybackState } from "./player/playerRuntime";
 import { attachLibrarySpace } from "./player/keyboardShortcuts";
 import { phoneBridge } from "./lib/desktop";
 import { useOpenedFiles } from "./lib/useOpenedFiles";
+import { storeShelf } from "./lib/collections";
+import { useLearningBook } from "./lib/useLearningBook";
+import { useHasWords } from "./lib/useHasWords";
 import { navigateToDoc, parseDocIdFromHash } from "./lib/navigate";
 import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
 import { useWindowDrop } from "./lib/useWindowDrop";
@@ -262,6 +268,7 @@ export default function App() {
   const onLibraryExtractFailed = useReaderStore((s) => s.onLibraryExtractFailed);
   const onCoverReady = useReaderStore((s) => s.onCoverReady);
   const onDocPreview = useReaderStore((s) => s.onDocPreview);
+  const onDocLearning = useReaderStore((s) => s.onDocLearning);
   const onDocPosition = useReaderStore((s) => s.onDocPosition);
   const loadEngines = useReaderStore((s) => s.loadEngines);
   const applyEngineStatus = useReaderStore((s) => s.applyEngineStatus);
@@ -291,14 +298,21 @@ export default function App() {
     void refreshGeneration();
   }, [loadLibrary, loadEngines, refreshGeneration]);
 
-  // Books dropped anywhere but the Uploads drop area: read in there, where
-  // the progress and the summary show; a single one then opens (#219).
+  // Books dropped anywhere in the window but the Uploads drop area: the
+  // library page takes them (#219), as it does with "Add book…". Dropped on
+  // the page itself they go where it is: a collection, or Learning.
+  const [dropped, setDropped] = useState<File[] | null>(null);
+  const addBooks = (files: File[], collectionId: string | null) => void addAndOpen(files, navigateToDoc, collectionId);
   useWindowDrop((files) => {
     setSettingsOpen(false);
     setPhoneOpen(false);
-    closeDocumentView();
-    selectSidebarTab("documents");
-    void addAndOpen(files, navigateToDoc);
+    if (sidebarTab === "documents" && !hashDocId) return addBooks(files, null);
+    if (sidebarTab !== "library" || hashDocId) {
+      storeShelf(null);
+      closeDocumentView();
+      selectSidebarTab("library");
+    }
+    setDropped(files);
   });
 
   // "Open with > Kotoba" in the file manager (desktop app).
@@ -368,8 +382,10 @@ export default function App() {
       // (its own step, past the point `onLibraryExtractDone`'s refetch
       // already ran) -- only published when a cover was actually written,
       // so there's no "missing cover" case to also handle here.
+      "library.placed": () => void loadLibrary(),
       "cover.ready": (data: CoverReadyEvent) => onCoverReady(data.doc_id),
       "doc.preview": (data: DocPreviewEvent) => void onDocPreview(data.doc_id),
+      "doc.learning": (data: DocLearningEvent) => onDocLearning(data),
       // Another client moved a reading position: patch the library card.
       "doc.position": (data: DocPositionEvent) => onDocPosition(data),
     });
@@ -383,6 +399,7 @@ export default function App() {
     onLibraryExtractFailed,
     onCoverReady,
     onDocPreview,
+    onDocLearning,
     onDocPosition,
     loadSettings,
     loadLibrary,
@@ -427,6 +444,13 @@ export default function App() {
     d.library_book_id == null &&
     (!uploadsQuery.trim() || d.title.toLowerCase().includes(uploadsQuery.trim().toLowerCase()));
 
+  useLearningBook();
+  const hasWords = useHasWords();
+  // Only while there are both: books in the library folder and books that
+  // aren't. (One being read in gets there by itself.)
+  const hasUploads = useReaderStore(
+    (s) => s.documents.some((d) => d.library_book_id != null) && s.documents.some((d) => d.library_book_id == null && d.status === "ready"),
+  );
   const phoneAvailable = phoneBridge() != null;
 
   /** The body of whichever tab is selected (the library page). */
@@ -455,6 +479,9 @@ export default function App() {
             onSelect={(docId) => navigateToDoc(docId)}
             onOpenSettings={() => setSettingsOpen(true)}
             fullPage
+            dropped={dropped}
+            onDropped={() => setDropped(null)}
+            onAdd={addBooks}
           />
         );
       case "queue":
@@ -470,6 +497,8 @@ export default function App() {
               }}
             />
         );
+      case "words":
+        return <WordsTab header={(tools) => <TabHeader title="Words">{tools}</TabHeader>} onOpenBook={navigateToDoc} />;
       case "disk":
         return (
           <OnDiskTab
@@ -492,9 +521,11 @@ export default function App() {
 
   const tabs: { tab: SidebarTab; label: string; icon: ReactNode }[] = [
     { tab: "library", label: "All books", icon: <IconNavBooks /> },
-    { tab: "documents", label: "Uploads", icon: <IconNavUploads /> },
+    ...(hasUploads || sidebarTab === "documents" ? [{ tab: "documents" as const, label: "Uploads", icon: <IconNavUploads /> }] : []),
     { tab: "queue", label: "Queue", icon: <IconNavQueue /> },
     { tab: "disk", label: "Storage", icon: <IconNavDisk /> },
+    // Nothing of learning shows for someone who only listens.
+    ...(hasWords || sidebarTab === "words" ? [{ tab: "words" as const, label: "Words", icon: <IconNavWords /> }] : []),
   ];
 
   // Picking a library page from beside an open book leaves the reader.
@@ -507,7 +538,7 @@ export default function App() {
   const goToTabRef = useRef(goToTab);
   goToTabRef.current = goToTab;
   useEffect(() => {
-    const known: SidebarTab[] = ["documents", "library", "queue", "disk", "trash"];
+    const known: SidebarTab[] = ["documents", "library", "queue", "disk", "words", "trash"];
     const onGoto = (e: Event) => {
       const detail = (e as CustomEvent).detail as string;
       // "downloads" is the old name of the queue tab.

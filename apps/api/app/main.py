@@ -31,7 +31,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from app.config import allow_newer_schema, get_api_token, get_data_dir, get_db_path, get_docs_dir, load_engine_configs
 from app import json_body, openapi_errors
 from app.db import open_db
-from app.routers import audio, bookmarks, collections, documents, engines, events, exports, library, phone, settings, stats, storage
+from app.routers import audio, bookmarks, collections, documents, engines, events, exports, learning, library, phone, settings, stats, storage
 from app.routers import backup as backup_router
 from app.routers import generation as generation_router
 from app.routers import lifecycle
@@ -49,6 +49,8 @@ from app.services.engine_scaler import EngineScaler
 from app.services.host_load import HostLoad, available_memory
 from app.services.engine_speed import EngineSpeed
 from app.services.engines import EngineManager
+from app.services.learning import dictionary
+from app.services.learning.editions import LearningEditions
 from app.services.voice_models import VoiceModels
 from app.services.events import EventBus
 from app.services.scheduler import Scheduler, reclassify_stale_degraded_chunks, reconcile_stale_synthesizing
@@ -272,6 +274,13 @@ async def lifespan(app: FastAPI):
     except Exception:
         _log.warning("going on with parts in another voice failed", exc_info=True)
 
+    # Reference editions being matched or translated go on where they were.
+    app.state.dictionary_jobs = {}
+    app.state.dictionary_tries = {}
+    await asyncio.to_thread(dictionary.clean_up)
+    app.state.editions = LearningEditions(app.state.db, app.state.bus)
+    await app.state.editions.start()
+
     app.state.library_sync_task = None
     settings_cur = await app.state.db.execute("SELECT library_folder_path, opus_bitrate_kbps FROM settings WHERE id = 1")
     settings_row = await settings_cur.fetchone()
@@ -317,6 +326,14 @@ async def lifespan(app: FastAPI):
         app.state.background_tasks.add(task)
         task.add_done_callback(app.state.background_tasks.discard)
     app.state.body_start_task = asyncio.create_task(body_start.run_backfill(app))
+    fitting: set[asyncio.Task] = app.state.background_tasks
+
+    def fit_voices() -> None:
+        task = asyncio.create_task(doc_language.run_fit_voices(app))
+        fitting.add(task)
+        task.add_done_callback(fitting.discard)
+
+    app.state.engines.on_voices_known = fit_voices
     app.state.language_task = asyncio.create_task(doc_language.run_backfill(app))
 
     try:
@@ -325,6 +342,7 @@ async def lifespan(app: FastAPI):
         shutdown_state.mark_shutting_down()
         unwatch_signals()
         await app.state.backup.stop()
+        await app.state.editions.stop()
         if app.state.library_sync_task is not None:
             app.state.library_sync_task.cancel()
             await asyncio.gather(app.state.library_sync_task, return_exceptions=True)
@@ -405,6 +423,7 @@ app.include_router(settings.router)
 app.include_router(library.router)
 app.include_router(bookmarks.router)
 app.include_router(collections.router)
+app.include_router(learning.router)
 app.include_router(stats.router)
 app.include_router(generation_router.router)
 app.include_router(backup_router.router)

@@ -284,6 +284,7 @@ void main() {
       () async {
         final r = await Rig.make();
         r.api.failNext = const SocketException('reset');
+        r.downloads.fileWait = const Duration(milliseconds: 20);
         const item = ExportItem(
           jobId: 'j1',
           status: 'done',
@@ -298,6 +299,28 @@ void main() {
         await r.downloads.retry('j1');
         expect(r.downloads.active, isEmpty);
         expect(r.downloads.forExport('j1'), isNotNull);
+      },
+    );
+
+    test(
+      'a file download goes on by itself once the computer is back',
+      () async {
+        final r = await Rig.make();
+        r.api.failNext = const SocketException('reset');
+        const item = ExportItem(
+          jobId: 'j1',
+          status: 'done',
+          progress: 100,
+          format: 'm4b',
+        );
+        final done = r.downloads.start(_doc, item);
+        await waitFor(() => r.app.status == ConnStatus.searching);
+        expect(r.downloads.active['j1']!.status, ActiveStatus.running);
+        r.app.status = ConnStatus.connected;
+        r.app.bumpLibrary(); // tells its listeners
+        await done;
+        expect(r.downloads.forExport('j1'), isNotNull);
+        expect(r.api.downloaded, ['j1', 'j1']);
       },
     );
 

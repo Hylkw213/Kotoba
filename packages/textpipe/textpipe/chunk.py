@@ -30,8 +30,9 @@ import re
 from dataclasses import dataclass
 from functools import lru_cache
 
+from .language import CJK_RE, is_cjk
 from .normalize import normalize
-from .types import Block, Chunk, PipelineOptions
+from .types import Block, Chunk, PipelineOptions, Sentence
 
 _HEADING_KINDS = {"title", "section-header"}
 
@@ -287,15 +288,41 @@ def _enforce_norm_limit(groups: list[list[Piece]], max_chunk_chars: int) -> list
 
 
 def _group_text(group: list[Piece]) -> str:
-    return " ".join(p.text for p in group)
+    """The pieces with a space between them; Chinese and Japanese ones as they
+    stand, so a place in the chunk stays the same place in the book."""
+    text = group[0].text
+    for before, piece in zip(group, group[1:]):
+        glued = piece.start == before.end and CJK_RE.match(piece.text)
+        text += piece.text if glued else f" {piece.text}"
+    return text
 
 
-def _group_sentence_ids(group: list[Piece]) -> list[str]:
+def _whole_sentences(sentences: list[Sentence]) -> list[list[Sentence]]:
+    """Each sentence with the parts it was cut into (`sentence_parts.py`)."""
+    out: list[list[Sentence]] = []
+    for s in sentences:
+        if s.continues and out:
+            out[-1].append(s)
+        else:
+            out.append([s])
+    return out
+
+
+def _group_sentence_ids(group: list[Piece], parts: dict[str, list[Sentence]]) -> list[str]:
     ids: list[str] = []
     for p in group:
-        if not ids or ids[-1] != p.sentence_id:
-            ids.append(p.sentence_id)
+        for s in parts[p.sentence_id]:
+            if s.char_start < p.end and s.char_end > p.start and s.id not in ids[-1:]:
+                ids.append(s.id)
     return ids
+
+
+def _budget(text: str, opts: PipelineOptions) -> tuple[int, int]:
+    """(max, min) characters per chunk. A Chinese or Japanese character takes
+    about as long to say as 2.5 letters."""
+    if is_cjk(text):
+        return int(opts.max_chunk_chars / 2.5), int(opts.min_chunk_chars / 2.5)
+    return opts.max_chunk_chars, opts.min_chunk_chars
 
 
 def chunk_block(
@@ -304,21 +331,22 @@ def chunk_block(
     """Build Chunk objects for one block's sentences. IDs/index are block-
     local (``<block.id>:<i>``, ``i``); pipeline.py renumbers them globally
     and fixes up the very first chunk's gap_before_ms to 0."""
+    max_chars, min_chars = _budget(block.text, opts)
     all_pieces: list[Piece] = []
-    for sentence in block.sentences:
-        text = document_text[sentence.char_start : sentence.char_end]
+    parts = {whole[0].id: whole for whole in _whole_sentences(block.sentences)}
+    for first, whole in parts.items():
+        start, end = whole[0].char_start, whole[-1].char_end
+        text = document_text[start:end]
         if not text.strip():
             continue
-        all_pieces.extend(_sentence_to_pieces(
-            sentence.id, sentence.char_start, sentence.char_end, text, opts.max_chunk_chars
-        ))
+        all_pieces.extend(_sentence_to_pieces(first, start, end, text, max_chars))
 
     if not all_pieces:
         return []
 
-    groups = _pack_pieces(all_pieces, opts.max_chunk_chars)
-    groups = _merge_short_tail(groups, opts.min_chunk_chars, opts.max_chunk_chars)
-    groups = _enforce_norm_limit(groups, opts.max_chunk_chars)
+    groups = _pack_pieces(all_pieces, max_chars)
+    groups = _merge_short_tail(groups, min_chars, max_chars)
+    groups = _enforce_norm_limit(groups, max_chars)
 
     is_heading = block.kind in _HEADING_KINDS
     chunks: list[Chunk] = []
@@ -335,7 +363,7 @@ def chunk_block(
                 index=i,
                 chapter_id=block.chapter_id,
                 block_id=block.id,
-                sentence_ids=_group_sentence_ids(group),
+                sentence_ids=_group_sentence_ids(group, parts),
                 char_start=group[0].start,
                 char_end=group[-1].end,
                 text=text,
@@ -343,6 +371,7 @@ def chunk_block(
                 text_hash=text_hash,
                 gap_before_ms=gap_before_ms,
                 is_heading=is_heading,
+                continues=group[0].start > parts[group[0].sentence_id][0].char_start,
                 language=language,
             )
         )

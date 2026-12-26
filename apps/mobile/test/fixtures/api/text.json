@@ -29,7 +29,8 @@
           "id": "id-926",
           "block_id": "block_id-682",
           "char_start": 912,
-          "char_end": 202
+          "char_end": 202,
+          "continues": true
         }
       ],
       "emphasis": [
@@ -63,7 +64,8 @@
           "id": "id-926",
           "block_id": "block_id-682",
           "char_start": 912,
-          "char_end": 202
+          "char_end": 202,
+          "continues": true
         }
       ],
       "emphasis": [],

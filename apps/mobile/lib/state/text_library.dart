@@ -5,9 +5,11 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../player/learning_model.dart' show learningSidecarPath, writeReference;
 import '../player/text_source.dart';
 import '../protocol/download_api.dart';
 import '../protocol/models.dart';
+import '../storage/chunk_store.dart';
 
 /// The text of every book in the library, kept on the phone so the phone
 /// voice can read any of them without the computer:
@@ -45,13 +47,32 @@ class TextLibrary extends ChangeNotifier {
     } catch (_) {} // fetched again
   }
 
-  Future<void> _save() async {
-    await _dir.create(recursive: true);
-    final tmp = File('${_index.path}.tmp');
-    await tmp.writeAsString(
-      jsonEncode([for (final d in _books.values) d.toJson()]),
+  Future<void> _saving = Future.value();
+
+  /// One write at a time: two books' texts can come in together.
+  Future<void> _save() {
+    final r = _saving.then(
+      (_) => ChunkStore.writeText(
+        _index.path,
+        jsonEncode([for (final d in _books.values) d.toJson()]),
+      ),
     );
-    await tmp.rename(_index.path);
+    _saving = r.then<void>((_) {}, onError: (Object _) {});
+    return r;
+  }
+
+  /// The files of [doc]'s current text, fetched when they aren't here yet;
+  /// null when they can't be had.
+  Future<({String chunks, String book})?> current(DocSummary doc) async {
+    await _fetch(doc);
+    final have = _books[doc.id];
+    if (have == null ||
+        doc.textVersion == null ||
+        have.textVersion != doc.textVersion ||
+        have.skips != doc.skips) {
+      return null;
+    }
+    return (chunks: chunksPath(doc.id), book: bookTextPath(doc.id));
   }
 
   bool has(String docId) => _books.containsKey(docId);
@@ -120,22 +141,34 @@ class TextLibrary extends ChangeNotifier {
     }
   }
 
+  final _fetching = <String, Future<bool>>{};
+
   /// The text of [doc] now (a book just sent to the phone), unless it is
-  /// here already.
-  Future<void> fetch(DocSummary doc) async {
-    // After a listing that is running: one book at a time.
-    await _running;
-    await _fetch(doc);
-  }
+  /// here already. It doesn't wait for a listing that is running: that goes
+  /// through every book of the computer's.
+  Future<void> fetch(DocSummary doc) async => _fetch(doc);
+
+  /// [_fetchNow], one at a time per book.
+  Future<bool> _fetch(DocSummary d) =>
+      _fetching[d.id] ??= _fetchNow(d).whenComplete(() {
+        _fetching.remove(d.id);
+      });
 
   /// False when nothing more can be fetched now (offline, the phone full).
-  Future<bool> _fetch(DocSummary d) async {
+  Future<bool> _fetchNow(DocSummary d) async {
     final have = _books[d.id];
     if (!d.isReady || !_safe.hasMatch(d.id)) return true;
     if (have != null &&
         have.textVersion == d.textVersion &&
         have.skips == d.skips) {
-      if (have.title != d.title || have.language != d.language) {
+      final learning = have.learning != d.learning;
+      // Not there yet the last time (it was still being made)?
+      if (d.learning &&
+          (learning ||
+              !await File(learningSidecarPath(chunksPath(d.id))).exists())) {
+        await _saveReference(d.id);
+      }
+      if (learning || have.title != d.title || have.language != d.language) {
         _books[d.id] = d;
         await _save();
       }
@@ -149,9 +182,13 @@ class TextLibrary extends ChangeNotifier {
       if (chunks.isEmpty) return true;
       await Directory(p.join(_dir.path, d.id)).create(recursive: true);
       await writeTextSidecar(chunksPath(d.id), chunks);
-      await File(
+      await ChunkStore.writeText(
         bookTextPath(d.id),
-      ).writeAsString(jsonEncode(text.withVersion(d.textVersion).toJson()));
+        jsonEncode(text.withVersion(d.textVersion).toJson()),
+      );
+      // Another text: the sentences the old translation names are gone.
+      await writeReference(chunksPath(d.id), null);
+      if (d.learning) await _saveReference(d.id);
       _books[d.id] = d;
       await _save();
       notifyListeners();
@@ -163,6 +200,26 @@ class TextLibrary extends ChangeNotifier {
       return false; // the connection went: the next listing goes on
     }
     return true;
+  }
+
+  /// The translation of a book being learned, to read beside it offline.
+  /// Optional: opening the book with the computer in reach gets it too.
+  Future<void> _saveReference(String docId) async {
+    try {
+      final r = await api()?.getReferenceText(docId);
+      if (r != null) await writeReference(chunksPath(docId), r);
+    } catch (_) {}
+  }
+
+  /// The computer has another translation for [docId], or more of it, or
+  /// none any more.
+  Future<void> referenceChanged(String docId) async {
+    if (!(_books[docId]?.learning ?? false)) return;
+    try {
+      final a = api();
+      if (a == null) return;
+      await writeReference(chunksPath(docId), await a.getReferenceText(docId));
+    } catch (_) {}
   }
 
   Future<void> _forget(String docId) async {

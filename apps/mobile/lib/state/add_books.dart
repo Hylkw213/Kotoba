@@ -67,13 +67,14 @@ Future<String?> pickBooks(
   UploadManager uploads,
   LocalBooks local, {
   bool toComputer = false,
-}) async {
-  final res = await FilePicker.pickFiles(
+}) async =>
+    addBooks(uploads, local, await pickBookFiles(), toComputer: toComputer);
+
+/// Lets the user choose files; none when they went back.
+Future<List<BookFile>> pickBookFiles() async => [
+  for (final f in await FilePicker.pickFiles(
     type: FileType.custom,
     allowedExtensions: bookExtensions,
-  );
-  return addBooks(uploads, local, toComputer: toComputer, [
-    for (final f in res)
-      if (f.path case final path?) (path: path, name: f.name, mime: null),
-  ]);
-}
+  ))
+    if (f.path case final path?) (path: path, name: f.name, mime: null),
+];

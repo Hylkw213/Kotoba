@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from app.db import SCHEMA_VERSION, open_db
 from tests.dbwrite import write
 
@@ -400,5 +402,37 @@ async def test_v45_zonos_english_voices_become_native(tmp_path):
             {"engine_id": "zonos", "voice_id": "sv_Astrid"},
             {"engine_id": "kokoro", "voice_id": "af_heart"},
         ]
+    finally:
+        await migrated.close()
+
+
+@pytest.mark.parametrize("version", [48, 49, 50])
+async def test_a_database_without_the_tidying_gets_it(tmp_path, version):
+    """Schemas 49-51: an older database, and those of test builds of #325, where
+    version 49 (50) was the learning and not the tidying of the library folder."""
+    path = tmp_path / "db.sqlite"
+    conn = await open_db(path)
+    try:
+        for table, column in (
+            ("settings", "organize_library"), ("settings", "tidied_folder"), ("documents", "placed_path"), ("documents", "to_library"),
+        ):
+            await write(conn, f"ALTER TABLE {table} DROP COLUMN {column}")
+        await write(conn, "DROP TABLE library_moves")
+        if version == 48:
+            await write(conn, "ALTER TABLE settings DROP COLUMN languages_read_json")
+            await write(conn, "ALTER TABLE documents DROP COLUMN learning")
+        await write(conn, "INSERT INTO documents (id, title, filename, created_at) VALUES ('d', 't', 't.pdf', '2026-01-01')")
+        await write(conn, f"PRAGMA user_version = {version}")
+    finally:
+        await conn.close()
+
+    migrated = await open_db(path)
+    try:
+        cur = await migrated.execute("SELECT learning, placed_path, to_library FROM documents")
+        assert tuple(await cur.fetchone()) == (0, None, 0)
+        cur = await migrated.execute("SELECT languages_read_json, organize_library, tidied_folder FROM settings")
+        assert tuple(await cur.fetchone()) == ("[]", 0, None)
+        cur = await migrated.execute("SELECT count(*) FROM library_moves")
+        assert (await cur.fetchone())[0] == 0
     finally:
         await migrated.close()

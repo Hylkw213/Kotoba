@@ -53,6 +53,17 @@ def test_metadata_language_still_wins_for_the_book(tmp_path):
     assert [ch.language for ch in text.chapters] == ["es", "en"]
 
 
+def test_a_label_the_text_contradicts_loses(tmp_path):
+    """A PDF printed from a browser has the browser's language in it."""
+    assert _book(tmp_path, [("Uno", SPANISH * 3), ("Dos", SPANISH)], language="en-US").language == "es"
+
+
+def test_a_label_that_cant_be_checked_stays(tmp_path):
+    # Afrikaans looks like Dutch here; "Hi." says nothing.
+    assert _book(tmp_path, [("Uno", SPANISH * 3)], language="af").language == "af"
+    assert _book(tmp_path, [("Tiny", "Hi.")], language="fr").language == "fr"
+
+
 def test_japanese_chapters_count_by_text_not_spaces(tmp_path):
     """A book half Japanese, half English by text: the Japanese, written
     without spaces, must not count as a handful of "words"."""

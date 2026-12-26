@@ -14,7 +14,7 @@ export const CONTINUE_LIMIT = 12;
 /** A book drops out of Continue after this many days without being touched. */
 export const CONTINUE_MAX_IDLE_DAYS = 14;
 
-/** Library books worth resuming: ready, not finished/trashed, with a
+/** Books worth resuming: ready, not finished/trashed, with a
  * started-but-not-done position, and touched (played / position saved) within
  * the last `CONTINUE_MAX_IDLE_DAYS` days of `now`. Books with no
  * `last_active_at` (progress only imported from a KOReader sidecar) can't
@@ -37,7 +37,6 @@ export function selectContinueItems(
   return docs
     .filter(
       (d) =>
-        d.library_book_id != null &&
         !d.finished &&
         d.deleted_at == null &&
         d.status === "ready" &&

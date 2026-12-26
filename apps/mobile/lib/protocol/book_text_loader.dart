@@ -4,6 +4,7 @@ import 'dart:io';
 import 'book_text.dart';
 import 'download_api.dart';
 import 'text_models.dart';
+import '../storage/chunk_store.dart';
 import '../storage/json_file.dart';
 
 /// Loads a book's [BookText] once (the desktop's text.json is large): from
@@ -71,9 +72,7 @@ class BookTextLoader {
       b = b.withVersion(now);
       if (path != null) {
         try {
-          final f = File(path);
-          await f.parent.create(recursive: true);
-          await f.writeAsString(jsonEncode(b.toJson()));
+          await ChunkStore.writeText(path, jsonEncode(b.toJson()));
         } catch (_) {}
       }
       return b;

@@ -118,6 +118,7 @@ def row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document:
         language=doc_language.effective(row),
         detected_language=row["language"],
         language_override=row["language_override"],
+        learning=bool(row["learning"]),
         library_book_id=row["library_book_id"],
         background_synthesis=bool(row["background_synthesis"]),
         has_cover=cover is not None,
@@ -158,9 +159,11 @@ async def _extract(app: FastAPI, *, db: Database, doc_id: str, **kwargs: Any) ->
     from app.services import library_sync  # it imports this module
 
     await run_extraction(db=db, doc_id=doc_id, **kwargs)
-    row = await (await db.execute("SELECT library_book_id FROM documents WHERE id = ?", (doc_id,))).fetchone()
+    row = await (await db.execute("SELECT library_book_id, to_library FROM documents WHERE id = ?", (doc_id,))).fetchone()
     if row is not None and row["library_book_id"]:
         library_sync.tidy_soon(app)
+    elif row is not None and row["to_library"]:
+        await library_sync.put_added(app)
 
 
 async def create_document_from_source(
@@ -171,6 +174,7 @@ async def create_document_from_source(
     stored_source_path: Path,
     filename: str,
     library_book_id: str | None = None,
+    to_library: bool = False,
 ) -> Document:
     """Shared tail of "I already have a source file written to disk at
     `stored_source_path` (`doc_dir / 'source.<ext>'`), now make it a
@@ -232,8 +236,8 @@ async def create_document_from_source(
             INSERT INTO documents
                 (id, title, filename, status, created_at, engine_id, voice_id, speed,
                  skip_captions, skip_footnotes, skip_tables, skip_front_matter, skip_references,
-                 library_book_id, ephemeral)
-            VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 library_book_id, ephemeral, to_library)
+            VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 doc_id,
@@ -250,6 +254,7 @@ async def create_document_from_source(
                 defaults["skip_references"],
                 library_book_id,
                 defaults["ephemeral"],
+                to_library,
             ),
         )
         # Read here: once the task has started it may be further along.

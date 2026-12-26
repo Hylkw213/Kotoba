@@ -7,6 +7,25 @@ Widget _host(Widget Function(BuildContext) child) => MaterialApp(
 );
 
 void main() {
+  testWidgets('TaskProgress says how far it is, when that is known', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host((_) => const TaskProgress(label: 'Matching', fraction: 0.426)),
+    );
+    expect(find.text('Matching 42%'), findsOneWidget);
+    await tester.pumpWidget(
+      _host((_) => const TaskProgress(label: 'Starting…')),
+    );
+    expect(find.text('Starting…'), findsOneWidget);
+    expect(
+      tester
+          .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+          .value,
+      isNull,
+    );
+  });
+
   testWidgets('showConfirmDialog: the action answers true, Cancel false', (
     tester,
   ) async {
@@ -167,6 +186,7 @@ void main() {
               label: '1.0×',
               onPressed: () {},
             ),
+            const TurtleIcon(active: true),
           ],
         ),
       ),
@@ -179,6 +199,7 @@ void main() {
     expect(find.widgetWithText(OutlinedButton, 'There'), findsOneWidget);
     expect(find.text('Delete'), findsOneWidget);
     expect(find.text('1.0×'), findsOneWidget);
+    expect(tester.getSize(find.byType(TurtleIcon)), const Size(24, 24));
   });
 
   testWidgets('showTopSheet: slides a page in from the top, back closes it', (

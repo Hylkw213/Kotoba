@@ -21,6 +21,7 @@ import type {
   DocumentDetailsUpdate,
   DocumentSettingsUpdate,
   DocumentText,
+  DocLearningEvent,
   DocPositionEvent,
   Engine,
   EngineStatusEvent,
@@ -284,6 +285,9 @@ export interface ReaderState {
    * a book the list doesn't have yet: a folder is imported book by book, and
    * the list itself is only fetched at the end. */
   onDocPreview: (docId: string) => Promise<void>;
+  /** `doc.learning` -- a book was made one to learn with, or a normal one
+   * again, here or on the phone. */
+  onDocLearning: (evt: DocLearningEvent) => void;
   /** `doc.position` -- another client (the phone) moved a document's
    * reading position. Patches that doc's list entry (the library card's
    * "N% read") and, if it is the open document, `currentDoc` (the player
@@ -423,9 +427,9 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     }
   },
 
-  uploadAndTrack: async (file: File) => {
+  uploadAndTrack: async (file) => {
     const doc = await api.uploadDocument(file);
-    set((s) => ({ documents: [doc, ...s.documents] }));
+    set((s) => ({ documents: [doc, ...s.documents.filter((d) => d.id !== doc.id)] }));
     return doc;
   },
 
@@ -835,6 +839,12 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   onDocRestored: async (_docId: string) => {
     await Promise.all([get().loadLibrary(), get().loadTrash()]);
   },
+
+  onDocLearning: ({ doc_id, ...found }: DocLearningEvent) =>
+    set((s) => ({
+      currentDoc: s.currentDoc?.id === doc_id ? { ...s.currentDoc, ...found } : s.currentDoc,
+      documents: s.documents.map((d) => (d.id === doc_id ? { ...d, ...found } : d)),
+    })),
 
   onDocPosition: (evt: DocPositionEvent) => {
     set((s) => ({

@@ -63,7 +63,7 @@ SAMPLE_RATE = 48000
 MAX_CHARS = 300
 VOICES_DIR = Path(__file__).parent / "voices"
 
-LANGUAGES = ["en-US", "en-GB", "da", "de", "es", "fi", "fr", "it", "ko", "nl", "no", "pl", "pt", "ru", "sv", "tr"]
+LANGUAGES = ["en-US", "en-GB", "da", "de", "es", "fi", "fr", "it", "ja", "ko", "nl", "no", "pl", "pt", "ru", "sv", "tr", "zh"]
 CLIPS: list[tuple[str, str, str, str]] = [
     ("narrator_f", "Clara", "female", "Calm, warm narrator"),
     ("narrator_m", "Henry", "male", "Deep, measured narrator"),
@@ -108,6 +108,7 @@ def split_voice_id(voice_id: str) -> tuple[str, str]:
     return code, clip
 
 
+_CJK = "\u3041-\u30ff\u4e00-\u9fff"
 _OPEN, _CLOSE = re.escape("([{（［｛【"), re.escape(")]}）］｝】")
 
 
@@ -117,6 +118,8 @@ def speakable(text: str) -> str:
     is between them."""
     if not re.search(f"[{_OPEN}{_CLOSE}]", text):
         return text
+    # Chinese and Japanese write no space around a bracket.
+    text = re.sub(rf"(?<=[{_CJK}])[{_OPEN}](?=\w)|(?<=\w)[{_CLOSE}](?=[{_CJK}])", "，", text)
     out = re.sub(rf"(?<=\w)[{_OPEN}](\w+)[{_CLOSE}]", r"\1", text)  # "book(s)"
     out = re.sub(rf"(?<=\w)\s+[{_OPEN}]\s*(?=\w)", ", ", out)
     out = re.sub(rf"[{_OPEN}]\s*", "", out)
@@ -136,6 +139,7 @@ DESIGN_TEXTS: dict[str, str] = {
     "fi": "Aamu oli hiljainen, eikä talo ollut vielä herännyt. Hän avasi ikkunan, katseli puutarhaan ja mietti, mitä päivä toisi tullessaan.",
     "fr": "Le matin était calme, et la maison ne s'était pas encore réveillée. Elle ouvrit la fenêtre, regarda le jardin et se demanda ce que la journée allait apporter.",
     "it": "La mattina era tranquilla e la casa non si era ancora svegliata. Lei aprì la finestra, guardò il giardino e si chiese che cosa avrebbe portato la giornata.",
+    "ja": "静かな朝で、家の中はまだ眠っていました。彼女は窓を開けて庭を眺め、今日はどんな一日になるのだろうと思いました。",
     "ko": "아침은 고요했고, 집은 아직 깨어나지 않았습니다. 그녀는 창문을 열고 정원을 바라보며 오늘은 어떤 하루가 될지 생각했습니다.",
     "nl": "De ochtend was stil en het huis was nog niet ontwaakt. Ze opende het raam, keek uit over de tuin en vroeg zich af wat de dag zou brengen.",
     "no": "Morgenen var stille, og huset hadde ennå ikke våknet. Hun åpnet vinduet, så ut over hagen og lurte på hva dagen ville bringe.",
@@ -144,6 +148,7 @@ DESIGN_TEXTS: dict[str, str] = {
     "ru": "Утро было тихим, и дом ещё не проснулся. Она открыла окно, посмотрела на сад и подумала о том, что принесёт этот день.",
     "sv": "Morgonen var stilla och huset hade ännu inte vaknat. Hon öppnade fönstret, såg ut över trädgården och undrade vad dagen skulle föra med sig.",
     "tr": "Sabah sessizdi ve ev henüz uyanmamıştı. Pencereyi açtı, bahçeye baktı ve günün ne getireceğini merak etti.",
+    "zh": "清晨很安静，屋子里的人都还没有醒来。她打开窗户，望着外面的花园，心里想着这一天会带来什么。",
 }
 
 

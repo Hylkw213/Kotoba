@@ -69,4 +69,9 @@
     padding: 0 var(--space-5);
     font-size: var(--font-size-md);
   }
+
+  /* The narrowest windows: five words in one track. */
+  @media (max-width: 420px) {
+    .ui-segmented--fill .ui-segmented-option { padding: 0; }
+  }
 }

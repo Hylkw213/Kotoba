@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocumentText } from "../api/types";
 import { TextView } from "./TextView";
+import { useLearningStore } from "../store/learning";
 import { useReadingStore } from "../store/reading";
 import { buildOffsets, estimateBlockHeight, indexAtOffset, mergeIntervals, visibleRange } from "./virtualWindow";
 
@@ -145,6 +146,7 @@ describe("TextView windowing", () => {
   it("keeps the sentence being read in view when the text size changes", async () => {
     state.currentSentenceId = "s1500";
     await render();
+    await act(async () => void (await new Promise((r) => setTimeout(r, 400)))); // landed
     scrollSpy.mockClear();
     await act(async () => {
       useReadingStore.getState().setReading({ size: 150 });
@@ -159,6 +161,17 @@ describe("TextView windowing", () => {
       await new Promise((r) => requestAnimationFrame(r));
     });
     expect(scrollSpy).not.toHaveBeenCalled();
+  });
+
+  it("goes back to the place it landed on when the text above it grows", async () => {
+    let top = 500;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, top, 620, 40));
+    state.currentSentenceId = "s1500";
+    await render();
+    scrollSpy.mockClear();
+    top = 4000; // readings and a translation came in above it
+    await act(async () => void (await new Promise((r) => setTimeout(r, 60))));
+    expect(scrollSpy.mock.contexts.map((e) => (e as HTMLElement).getAttribute("data-sentence-id"))).toContain("s1500");
   });
 
   it("moves the window when the user scrolls", async () => {
@@ -218,4 +231,17 @@ describe("TextView windowing", () => {
     expect(breaks.length).toBe(1);
     expect(breaks[0].closest("[data-bi]")?.getAttribute("data-bi")).toBe(String(N));
   });
+});
+
+it("asks for a book's words once the learning store is at that book", async () => {
+  const before = useLearningStore.getState();
+  const loadWords = vi.fn();
+  useLearningStore.setState({ docId: "old", language: "es", loadWords });
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<TextView text={bigText()} chapterId="c1" docId="new" />));
+  expect(loadWords).not.toHaveBeenCalled();
+  await act(async () => useLearningStore.setState({ docId: "new" }));
+  expect(loadWords).toHaveBeenCalledWith("c1");
+  act(() => root.unmount());
+  useLearningStore.setState(before, true);
 });

@@ -8,8 +8,8 @@ The app is built from parts, smallest first (atomic design):
 
 | Level | Where | What | Examples |
 | --- | --- | --- | --- |
-| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `TextButton`, `RowButton`, `NavItem`, `CoverCheck`, `FilePicker`, `Chip`, `MenuItem`, `ProgressRing`, `ProgressBar`, `SectionTitle`, `StatusDot`, `Hint`, `ErrorText`, `TextInput`, `Select`, `TextArea`, `Switch`, `Checkbox`, `Radio`, `Slider` |
-| molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl`, `NumberField`, `SearchField`, `PageHeader`, `SectionHeader`, `Card`, `Notice`, `EmptyState`, `TaskProgress` |
+| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `TextButton`, `RowButton`, `NavItem`, `CoverCheck`, `FilePicker`, `Chip`, `MenuItem`, `ProgressRing`, `ProgressBar`, `SectionTitle`, `StatusDot`, `LevelTag`, `Hint`, `ErrorText`, `TextInput`, `Select`, `TextArea`, `Switch`, `Checkbox`, `Radio`, `Slider` |
+| molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl`, `NumberField`, `SearchField`, `PageHeader`, `SectionHeader`, `Card`, `Notice`, `DropArea`, `EmptyState`, `TaskProgress` |
 | hooks | `ui/hooks/` | shared behaviour without a look | `useDropdown`, `useOutsidePress` |
 | organisms | `components/` | a feature: a dialog, a panel, a list | `ExportDialog`, `QueueTab`, `PlayerBar` |
 | pages | `App.tsx` | where the organisms sit | |
@@ -130,6 +130,8 @@ the tokens in `tokens.css` ([docs/design-system.md](../../../../docs/design-syst
   its children (a settings group).
 - **`<Notice status action onDismiss>`**: one line across a page
   about something going on. Failure of the user's own click is `<ErrorText>`.
+- **`<DropArea onFiles center>`**: where files can be dropped: a dashed frame
+  that lights up under a drag. Put a `<FilePicker>` in it too.
 - **`<EmptyState title action center>`**: what stands where a list or book
   would be: empty, loading (`role="status"`) or failed (`role="alert"`).
 - **`<ProgressBar value label size tone>`**: a thin bar, 0 to 100; `null` is
@@ -137,3 +139,5 @@ the tokens in `tokens.css` ([docs/design-system.md](../../../../docs/design-syst
 - **`<TaskProgress fraction label rateLabel etaS onCancel>`**: a long task: the
   bar with what it does, its speed, time left and Cancel.
 - **`<StatusDot tone>`**: `ok`, `busy`, `error` or `off`, before a name.
+- **`<LevelTag step>`**: how hard a word is (`N5`), over a line in the level's
+  colour. `step` 1 is the easiest, 5 the hardest.

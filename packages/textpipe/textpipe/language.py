@@ -279,6 +279,67 @@ _SCRIPT_RANGES: list[tuple[str, tuple[tuple[int, int], ...]]] = [
 ]
 
 
+# Chinese and Japanese, with their punctuation, and Thai: written without
+# spaces between words.
+CJK_RE = re.compile(r"[\u3000-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]")
+_THAI_RE = re.compile(r"[\u0e00-\u0e7f]")
+# How many letters take about as long to say as an English word does.
+_CJK_PER_WORD = 2.3
+_THAI_PER_WORD = 5.5
+
+
+_CJK = CJK_RE.pattern[1:-1]
+# Chinese puts these among its characters; they are in no CJK block.
+_CJK_COMPANY = "\u2014\u2018\u2019\u201c\u201d\u2026\u00b7"
+_LINE_END_RE = re.compile(
+    rf"(?<=[{_CJK}])[ \t\r]*\n[ \t\r\n]*(?=[{_CJK}{_CJK_COMPANY}])(?!\u3000)|(?<=[{_CJK_COMPANY}])[ \t\r]*\n[ \t\r\n]*(?=[{_CJK}])(?!\u3000)"
+)
+
+
+def join_lines(text: str) -> str:
+    """Takes out the line ends within Chinese and Japanese: these are written
+    without spaces, so one isn't the end of a word ("\u660e\n\u767d"). Korean has spaces
+    and isn't among them."""
+    return _LINE_END_RE.sub("", text)
+
+
+_CJK_CHAPTER_RE = re.compile(
+    r"\u7b2c\s*[0-9\uff10-\uff19\u3007\u96f6\u4e00\u4e8c\u4e24\u5169\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341\u767e\u5343\u5eff\u5345]+\s*"
+    r"(?P<word>[\u7ae0\u8a71\u8bdd\u56de\u90e8\u5dfb\u5377\u7bc0\u8282\u7de8\u7f16\u7bc7\u96c6])(?:(?P<rest>[\s\u3000:\uff1a\u3001\u300c\u300e\u3010].*))?"
+)
+
+
+def cjk_chapter(line: str) -> re.Match[str] | None:
+    """A line that is a chapter's number, with or without its title: \u7b2c\u4e8c\u56de.
+    `word` is what it counts, `rest` the title."""
+    line = line.strip()
+    if len(line) > 60 or line.endswith(("\u3002", "\uff0c", "\u3001", "\uff1b", "\uff1a")):
+        return None
+    return _CJK_CHAPTER_RE.fullmatch(line)
+
+
+def is_cjk(text: str) -> bool:
+    """Whether most of `text` is Chinese or Japanese writing."""
+    return 2 * len(CJK_RE.findall(text)) > len(text)
+
+
+def spoken_length(text: str) -> float:
+    """How long `text` is to say, in letters: a Chinese or Japanese character
+    takes about as long as 2.5 of them."""
+    return len(text) + 1.5 * len(CJK_RE.findall(text))
+
+
+def count_words(text: str) -> int:
+    """The words in `text`, by its spaces. Without spaces (Chinese, Japanese,
+    Thai): as many as take that long to say, since the listening time is
+    estimated from this."""
+    cjk, thai = len(CJK_RE.findall(text)), len(_THAI_RE.findall(text))
+    if not cjk and not thai:
+        return len(text.split())
+    rest = _THAI_RE.sub(" ", CJK_RE.sub(" ", text))
+    return round(len(rest.split()) + cjk / _CJK_PER_WORD + thai / _THAI_PER_WORD)
+
+
 def normalize_language_tag(raw: str | None) -> str | None:
     """Normalize language codes from various formats to canonical form.
 
@@ -447,3 +508,17 @@ def detect_language(text: str, *, max_words: int = 4000) -> str | None:
         return None
 
     return _best_by_stopwords(tokens, _STOPWORDS)
+
+
+# So close that the wrong one can win on a page of names.
+_LOOKALIKES = {frozenset(("no", "da"))}
+
+
+def label_is_wrong(label: str, found: str) -> bool:
+    """Whether a file's own language tag loses from the language its text is
+    in. A PDF printed from a browser has the browser's language, and
+    converters fill in their user's. Only for a tag `detect_language` could
+    have found itself: it takes Afrikaans for Dutch."""
+    own, other = label.split("-")[0].lower(), found.split("-")[0].lower()
+    known = {*_STOPWORDS, *_CYRILLIC_STOPWORDS, "hi", "ko", "el", "he", "th", "ja", "zh"}
+    return own != other and own in known and frozenset((own, other)) not in _LOOKALIKES

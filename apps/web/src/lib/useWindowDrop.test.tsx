@@ -52,3 +52,16 @@ it("leaves alone a drag that started in the app, like a book's cover (#336)", as
   fire(document.body, "drop", cover);
   expect(onFiles).toHaveBeenCalledWith(cover);
 });
+
+it("gives the files to a dialog over the page while it is up", async () => {
+  const page = vi.fn();
+  const dialog = vi.fn();
+  const books = [new File(["a"], "a.epub")];
+  await act(async () => root.render(<Probe onFiles={page} />));
+  await act(async () => root.render(<><Probe onFiles={page} /><Probe key="dialog" onFiles={dialog} /></>));
+  fire(document.body, "drop", books);
+  expect([page.mock.calls.length, dialog.mock.calls.length]).toEqual([0, 1]);
+  await act(async () => root.render(<Probe onFiles={page} />));
+  fire(document.body, "drop", books);
+  expect([page.mock.calls.length, dialog.mock.calls.length]).toEqual([1, 1]);
+});

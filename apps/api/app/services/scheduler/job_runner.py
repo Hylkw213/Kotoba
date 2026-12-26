@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from textpipe.language import spoken_length
+
 from app.db import Database
 from app.services import audio_store, chunk_store, disk_space, mixed_voices, timings
 from app.services import scheduler as tunables  # tunables are read at call time
@@ -73,7 +75,7 @@ def _duration_guard_degraded(text: str, duration_s: float) -> bool:
     `normalized_text` (see the GUARD_* comment in the package)."""
     if not audio_store.has_speakable_text(text):
         return False  # silent filler clip (see `audio_store.silent_synth`)
-    n = max(len(text), 1)
+    n = max(spoken_length(text), 1)
     return duration_s > n * tunables.GUARD_MAX_S_PER_CHAR or duration_s < n * tunables.GUARD_MIN_S_PER_CHAR
 
 

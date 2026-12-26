@@ -24,7 +24,7 @@ const text: DocumentText = {
 
 const readerState = vi.hoisted(() => ({
   chunks: [] as unknown[], focusMode: false, recenterNonce: 0, chapterNavNonce: 0, setVisibleChapter: (_id: string) => {}, followingPlayback: true,
-  setFollowingPlayback: () => {}, text: null as unknown,
+  setFollowingPlayback: vi.fn(), text: null as unknown,
 }));
 vi.mock("../store/audio", () => ({
   useAudioStore: (sel: (s: unknown) => unknown) => sel({ currentSentenceId: null, currentWordIndex: null, currentChunkId: null }),
@@ -38,6 +38,7 @@ vi.mock("../player/PlayerContext", () => ({
 const api = vi.hoisted(() => ({ createBookmark: vi.fn(), listBookmarks: vi.fn(), updateBookmark: vi.fn(), deleteBookmark: vi.fn() }));
 vi.mock("../api/client", async (orig) => ({ ...(await orig<object>()), ...api }));
 
+import { useLearningStore } from "../store/learning";
 import { useBookmarksStore } from "../store/bookmarks";
 import { TextView } from "./TextView";
 
@@ -114,5 +115,20 @@ describe("TextView bookmarks", () => {
     });
     const items = Array.from(container.querySelectorAll<HTMLElement>(".sentence-menu button")).map((b) => b.textContent);
     expect(items).toEqual(["Edit bookmark note…", "Remove bookmark"]);
+  });
+
+  it("repeats a sentence of a learning book, and follows the voice again", async () => {
+    const before = useLearningStore.getState();
+    useLearningStore.setState({ language: "es" });
+    await render();
+    const second = container.querySelector<HTMLElement>('[data-sentence-id="b0:s1"]')!;
+    await act(async () => {
+      second.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    const repeat = [...container.querySelectorAll<HTMLElement>(".sentence-menu button")].find((b) => b.textContent === "Repeat this sentence")!;
+    await act(async () => repeat.click());
+    expect(useLearningStore.getState().loop).toEqual({ start: "b0:s1", end: "b0:s1" });
+    expect(readerState.setFollowingPlayback).toHaveBeenCalledWith(true);
+    act(() => useLearningStore.setState(before, true));
   });
 });

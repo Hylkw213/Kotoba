@@ -17,6 +17,9 @@ enum BookMenuAction {
   dequeue,
   unprepare,
   download,
+  learn,
+  translation,
+  unlearn,
   collections,
   edit,
   reextract,
@@ -50,6 +53,11 @@ List<BookMenuAction> bookMenuActions(
       BookMenuAction.prepareNext,
     if (ready && queued != null) BookMenuAction.dequeue,
     if (ready && queued == null && prepared) BookMenuAction.unprepare,
+    if (doc.learning) ...[
+      BookMenuAction.translation,
+      BookMenuAction.unlearn,
+    ] else if (ready)
+      BookMenuAction.learn,
     BookMenuAction.collections,
     BookMenuAction.edit,
     if (doc.status != 'extracting') BookMenuAction.reextract,
@@ -65,6 +73,9 @@ String bookMenuLabel(BookMenuAction a) => switch (a) {
   BookMenuAction.dequeue => 'Remove from queue',
   BookMenuAction.unprepare => 'Remove from Prepared',
   BookMenuAction.download => 'Send to phone',
+  BookMenuAction.learn => 'Add to Language learning…',
+  BookMenuAction.translation => 'Translation…',
+  BookMenuAction.unlearn => 'Remove from Language learning',
   BookMenuAction.collections => 'Add to collection…',
   BookMenuAction.edit => 'Edit details',
   BookMenuAction.reextract => 'Re-extract text',
@@ -79,6 +90,9 @@ IconData _icon(BookMenuAction a) => switch (a) {
   BookMenuAction.dequeue => Icons.remove_circle_outline_rounded,
   BookMenuAction.unprepare => Icons.remove_circle_outline_rounded,
   BookMenuAction.download => Icons.send_to_mobile_outlined,
+  BookMenuAction.learn => Icons.school_outlined,
+  BookMenuAction.translation => Icons.translate_rounded,
+  BookMenuAction.unlearn => Icons.remove_circle_outline_rounded,
   BookMenuAction.collections => Icons.playlist_add_rounded,
   BookMenuAction.edit => Icons.edit_outlined,
   BookMenuAction.reextract => Icons.refresh_rounded,
@@ -93,6 +107,8 @@ String? _hint(BookMenuAction a) => switch (a) {
   BookMenuAction.download =>
     'The text and the audio made so far; the phone voice reads the rest',
   BookMenuAction.prepareNext => 'Moves it to the front of the queue',
+  BookMenuAction.learn => 'With a translation, and what each word means',
+  BookMenuAction.unlearn => 'Its translation and your words are kept',
   BookMenuAction.reextract => "Reads the book's file again, for new chapters",
   _ => null,
 };
@@ -134,6 +150,9 @@ enum PhoneBookAction {
   getRest('Get the rest of the audio', Icons.record_voice_over_outlined),
   pause('Pause download', Icons.pause_rounded),
   resume('Resume download', Icons.download_outlined),
+  learn('Add to Language learning…', Icons.school_outlined),
+  translation('Translation…', Icons.translate_rounded),
+  unlearn('Remove from Language learning', Icons.remove_circle_outline_rounded),
   stopFile('Stop making the file', Icons.stop_circle_outlined),
   retryFile('Try again', Icons.refresh_rounded),
   dismissFile('Forget the failed file', Icons.close_rounded),
@@ -216,6 +235,49 @@ Future<PhoneBookAction?> showPhoneBookMenu(
       ),
     );
   },
+);
+
+enum AddBookAction { send, learn }
+
+/// The add button: a book to listen to, which goes on this phone or
+/// ([toComputer]) to the computer, or one to learn a language with, for
+/// which the computer has to be in reach ([connected]).
+Future<AddBookAction?> showAddBookMenu(
+  BuildContext context, {
+  required bool connected,
+  bool toComputer = false,
+}) => showSheet<AddBookAction>(
+  context,
+  builder: (ctx) => Column(
+    key: const Key('add-book-menu'),
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      ListTile(
+        key: const Key('add-send'),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+        leading: Icon(
+          toComputer ? Icons.upload_file_rounded : Icons.menu_book_outlined,
+        ),
+        title: Text(toComputer ? 'Send a book' : 'Add a book'),
+        subtitle: const Text('To listen to and read'),
+        onTap: () => Navigator.pop(ctx, AddBookAction.send),
+      ),
+      ListTile(
+        key: const Key('add-learn'),
+        enabled: connected,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+        leading: const Icon(Icons.school_outlined),
+        title: const Text('Add a language book'),
+        subtitle: Text(
+          connected
+              ? 'In a language you are learning, with its translation'
+              : 'Needs your computer in reach',
+        ),
+        onTap: () => Navigator.pop(ctx, AddBookAction.learn),
+      ),
+      const SizedBox(height: 8),
+    ],
+  ),
 );
 
 enum UploadAction { retry, readHere, cancel }

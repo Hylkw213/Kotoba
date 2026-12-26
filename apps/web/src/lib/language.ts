@@ -20,6 +20,12 @@ export function sameLanguage(a: string | null | undefined, b: string | null | un
   return pa !== null && pa === primaryLanguage(b);
 }
 
+/** Whether a text starts with Chinese or Japanese writing: its characters are
+ * twice as wide and take longer to say, for estimates. */
+export function startsInCjk(text: string): boolean {
+  return /[\u3040-\u30ff\u3400-\u9fff]/.test(text.slice(0, 12));
+}
+
 /** A voice's language, defaulted like the wire schema does for a voice
  * that predates the field. */
 export function voiceLanguage(voice: Voice): string {

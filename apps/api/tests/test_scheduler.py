@@ -3351,6 +3351,14 @@ def test_duration_guard_never_flags_unspeakable_text():
     assert _duration_guard_degraded("hi", 30.0) is True
 
 
+def test_duration_guard_allows_for_slower_characters_in_chinese():
+    from app.services.scheduler import _duration_guard_degraded
+
+    text = "他在北京大学的东门等我们。"
+    assert _duration_guard_degraded(text, len(text) / 4.5) is False
+    assert _duration_guard_degraded(text, len(text) * 1.0) is True
+
+
 # ---- per-book audio mode (ADR 0033): stream/save cap the lookahead ---------
 
 

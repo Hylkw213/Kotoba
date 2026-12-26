@@ -45,6 +45,13 @@ engines. The contract
 server owns the load/unload lifecycle, the idle watchdog, and the two-lock
 concurrency scheme that overlaps one request's phonemization with another's
 GPU work (ADR 5). The guard sits between the server and the backend,
-bounding every attempt (ADR 6). The three engines without word timings of
-their own also share an aligner, which listens to each take to find them
-(ADR 38).
+bounding every attempt (ADR 6). Kokoro and Kitten predict how long each sound
+lasts, and `spoken_words` turns that into the times of the words. Zonos 3 and
+VoxCPM2 don't, so they share an aligner, which listens to each take to find
+them (ADR 38).
+
+A word's times are for the highlight. Where a player can stop between two words
+without cutting a sound is worked out by the api when it is asked for
+(`GET .../audio/{chunk}.json?stops=1`, `services/word_stops.py`): the quietest
+spot near the boundary. The same request gives audio made before this better
+word times, once, without making the audio again.

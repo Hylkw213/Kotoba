@@ -3,10 +3,11 @@
 FROM audiobook-engine-base
 
 # The model's own code comes with its weights (trust_remote_code); it needs
-# zyphra-textnorm and transformers. faster-whisper is the word aligner.
+# zyphra-textnorm and transformers. faster-whisper is the word aligner,
+# jieba and fugashi cut Chinese and Japanese into words for it.
 RUN pip install --no-cache-dir \
         "zyphra-textnorm==0.3.2" huggingface-hub numpy transformers safetensors \
-        scipy soundfile "faster-whisper==1.2.1" \
+        scipy soundfile "faster-whisper==1.2.1" jieba fugashi unidic-lite \
         fastapi "uvicorn[standard]" python-multipart
 
 COPY engines/common /app/common

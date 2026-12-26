@@ -57,7 +57,7 @@ async function fakeApi() {
       if (req.url.startsWith("/api/docs/d1/exports")) return json(res, 200, exportsOf.d1);
       if (req.url === "/api/settings") {
         if (req.method === "PUT" && body.toString().includes("bad_value")) return json(res, 422, { detail: [{ loc: ["body", "skip_back_s"], msg: "bad" }] });
-        return json(res, 200, { library_folder_path: "/home/u/Books", default_speed: 1.5, auto_rewind: true, skip_back_s: 15, skip_forward_s: 30, start_at_body: false });
+        return json(res, 200, { library_folder_path: "/home/u/Books", default_speed: 1.5, auto_rewind: true, skip_back_s: 15, skip_forward_s: 30, start_at_body: false, languages_learning: ["es"] });
       }
       if (req.url === "/api/docs/d1") return json(res, 200, { id: "d1", title: "Moby Dick" });
       if (req.url === "/api/docs/d1/settings" && req.method === "PATCH") {
@@ -265,20 +265,44 @@ test("allowlist: exact routes and id validation", () => {
   assert.ok(isAllowed("GET", "/api/settings"));
   assert.ok(isAllowed("PUT", "/api/settings"));
   assert.ok(!isAllowed("POST", "/api/settings"));
+  // Language learning: reading, looking up and the word list; not pairing.
+  assert.ok(isAllowed("GET", "/api/docs/abc/reference/text"));
+  assert.ok(isAllowed("GET", "/api/docs/abc/words"));
+  assert.ok(isAllowed("GET", "/api/words"));
+  assert.ok(isAllowed("GET", "/api/words/lookup"));
+  assert.ok(isAllowed("POST", "/api/words/in-sentence"));
+  assert.ok(!isAllowed("POST", "/api/words/matches"));
+  assert.ok(isAllowed("GET", "/api/learning/say"));
+  assert.ok(isAllowed("PUT", "/api/words/zh/%E5%AD%A6%E4%B9%A0"));
+  assert.ok(!isAllowed("PUT", "/api/words/zh/.."));
+  assert.ok(!isAllowed("PUT", "/api/words/zh/a/b"));
+  assert.ok(!isAllowed("GET", "/api/words/export/csv"));
+  assert.ok(isAllowed("PUT", "/api/docs/abc/reference"));
+  assert.ok(isAllowed("DELETE", "/api/docs/abc/reference"));
+  assert.ok(isAllowed("POST", "/api/docs/abc/reference/retry"));
+  assert.ok(!isAllowed("POST", "/api/docs/abc/reference/fixes"));
+  assert.ok(!isAllowed("PUT", "/api/docs/abc/reference/chapters"));
+  assert.ok(isAllowed("GET", "/api/learning/models"));
+  assert.ok(!isAllowed("PUT", "/api/learning/models/translator"));
+  assert.ok(!isAllowed("DELETE", "/api/learning/models/translator"));
+  assert.ok(isAllowed("GET", "/api/learning/dictionaries"));
+  assert.ok(isAllowed("GET", "/api/learning/dictionaries/es"));
+  assert.ok(isAllowed("PUT", "/api/learning/dictionaries/es/en"));
+  assert.ok(!isAllowed("DELETE", "/api/learning/dictionaries/es/en"));
   assert.ok(!isAllowed("DELETE", "/api/settings"));
   assert.ok(!isAllowed("GET", "/api/settings/x"));
   assert.ok(!isAllowed("GET", "/api/docs/abc/events"));
   assert.ok(!isAllowed("GET", "/api/docs/../settings"));
 });
 
-test("settings: a phone reads and writes only the four player settings", async (t) => {
+test("settings: a phone reads and writes only the player settings and the languages read", async (t) => {
   const { api, phone, pair } = await setup(t);
   const { res: paired } = await pair();
   const auth = authOf(paired.json);
 
   const got = await phone.request({ path: "/api/settings", headers: auth });
   assert.equal(got.status, 200);
-  assert.deepEqual(got.json, { auto_rewind: true, skip_back_s: 15, skip_forward_s: 30, start_at_body: false });
+  assert.deepEqual(got.json, { auto_rewind: true, skip_back_s: 15, skip_forward_s: 30, start_at_body: false, languages_learning: ["es"] });
 
   const put = await phone.request({
     method: "PUT",
@@ -370,10 +394,12 @@ test("voice samples: the shipped clip, read from disk; nothing else", async (t) 
   assert.equal(anon.status, 401);
 });
 
-test("pickDocSettings keeps only the voice model, voice and finished", () => {
+test("pickDocSettings keeps only what a phone may change", () => {
   const { pickDocSettings } = require("../src/phone/server");
   assert.deepEqual(pickDocSettings({ engine_id: "zonos", voice_id: "v1", finished: true, speed: 2 }), { engine_id: "zonos", voice_id: "v1", finished: true });
   assert.deepEqual(pickDocSettings({ finished: false }), { finished: false });
+  assert.deepEqual(pickDocSettings({ learning: true, ephemeral: false }), { learning: true, ephemeral: false });
+  assert.deepEqual(pickDocSettings({ learning: "yes", ephemeral: true }), {});
   assert.deepEqual(pickDocSettings({ engine_id: 3, voice_id: "a b", finished: 1 }), {});
   assert.deepEqual(pickDocSettings(null), {});
   assert.deepEqual(pickDocSettings([1]), {});
@@ -381,7 +407,7 @@ test("pickDocSettings keeps only the voice model, voice and finished", () => {
 
 test("pickPhoneSettings keeps only the phone's settings", () => {
   const { pickPhoneSettings } = require("../src/phone/server");
-  assert.deepEqual(pickPhoneSettings({ start_at_body: true, library_folder_path: "/", __proto__: { auto_rewind: true } }), { start_at_body: true });
+  assert.deepEqual(pickPhoneSettings({ start_at_body: true, languages_read: ["en"], languages_learning: ["es"], library_folder_path: "/", __proto__: { auto_rewind: true } }), { start_at_body: true, languages_read: ["en"] });
   assert.deepEqual(pickPhoneSettings(null), {});
   assert.deepEqual(pickPhoneSettings([1]), {});
 });

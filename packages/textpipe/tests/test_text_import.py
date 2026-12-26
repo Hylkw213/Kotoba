@@ -327,3 +327,64 @@ def test_damaged_zip_header_is_refused(tmp_path):
     for read_it in (check_file, run):
         with pytest.raises(ValueError, match="not a valid Word document"):
             read_it(path)
+
+
+# -- Chinese and Japanese ------------------------------------------------------
+
+CHINESE = "話表美猴王得了姓名，怡然踴躍，對菩提前作禮啟謝。那祖師即命大眾引孫悟空\n出二門外，教他灑掃應對、進退周旋之節。"
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "big5", "gb18030"])
+def test_a_chinese_file(tmp_path, encoding):
+    text = "\n\n".join(f"第{n}回  悟徹菩提真妙理\n\n{CHINESE}" for n in "一二三")
+    doc, _ = read(tmp_path, text.encode(encoding))
+    assert [t for _, t in chapters(doc)] == [f"第{n}回 悟徹菩提真妙理" for n in "一二三"]
+    assert blocks(doc, "text")[0] == CHINESE.replace("\n", "")
+    assert doc.language == "zh"
+
+
+def test_simplified_chinese_in_gbk(tmp_path):
+    doc, _ = read(tmp_path, "他们说这个地方的天气很好，我也想去看看。".encode("gbk"))
+    assert blocks(doc) == ["他们说这个地方的天气很好，我也想去看看。"]
+
+
+def test_korean_lines_keep_their_spaces(tmp_path):
+    line = "나는 어제 친구와 함께 도서관에 가서 오래된 책을 많이 읽었다"
+    doc, _ = read(tmp_path, f"{line}\n{line}\n{line}")
+    assert blocks(doc) == [f"{line} {line} {line}"]
+
+
+AOZORA = """坊っちゃん
+夏目漱石
+
+-------------------------------------------------------
+【テキスト中に現れる記号について】
+
+《》：ルビ
+（例）坊《ぼ》っちゃん
+-------------------------------------------------------
+
+［＃５字下げ］一［＃「一」は中見出し］
+
+　親譲《おやゆず》りの無鉄砲で、ある日の夕方｜折戸《おりど》の蔭にいた。
+　おくれんかな［＃「おくれんかな」に傍点］と※［＃「口＋它」、第3水準1-14-88］が※［＃「言＋墟のつくり」、U+8B43、10-1］。
+［＃改ページ］
+［＃５字下げ］二［＃「二」は中見出し］
+
+　二つ目。
+
+底本：「夏目漱石全集」筑摩書房
+入力：だれか
+"""
+
+
+@pytest.mark.parametrize("encoding", ["cp932", "utf-8"])
+def test_an_aozora_file(tmp_path, encoding):
+    doc, _ = read(tmp_path, AOZORA.encode(encoding))
+    assert doc.title == "坊っちゃん" and doc.language == "ja"
+    assert read_metadata(tmp_path / "book.txt")["author"] == "夏目漱石"
+    assert [t for _, t in chapters(doc)] == ["一", "二"]
+    text = blocks(doc, "text")
+    assert text[0] == "親譲りの無鉄砲で、ある日の夕方折戸の蔭にいた。"
+    assert text[1].startswith("おくれんかなと") and "譃" in text[1] and not set("［※《｜〓") & set(text[1])
+    assert text[2] == "二つ目。" and not any("底本" in t for t in text)

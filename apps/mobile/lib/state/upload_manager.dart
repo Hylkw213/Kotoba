@@ -176,14 +176,26 @@ class UploadManager extends ChangeNotifier {
     String? name,
     String? mime,
     bool opened = false,
+  }) async => (await add(path, name: name, mime: mime, opened: opened)).problem;
+
+  /// [enqueue], for a caller that follows the file: its [UploadItem.docId]
+  /// says which book it became.
+  Future<({UploadItem? item, String? problem})> add(
+    String path, {
+    String? name,
+    String? mime,
+    bool opened = false,
   }) async {
+    ({UploadItem? item, String? problem}) no(String why) =>
+        (item: null, problem: why);
     final fname = name ?? p.basename(path);
     final format = bookFormat(fname, mime);
     if (format == null) {
-      return fname.toLowerCase().endsWith('.doc') ||
-              mime == 'application/msword'
-          ? "Old Word documents (.doc) can't be read. Save it as .docx first."
-          : "Kotoba can't read ${quoted(fname)}. $supportedBooks";
+      return no(
+        fname.toLowerCase().endsWith('.doc') || mime == 'application/msword'
+            ? "Old Word documents (.doc) can't be read. Save it as .docx first."
+            : "Kotoba can't read ${quoted(fname)}. $supportedBooks",
+      );
     }
     // Cheap content check before queueing: the extension/mime is only a claim.
     final int size;
@@ -194,27 +206,32 @@ class UploadManager extends ChangeNotifier {
         final head = await raf.read(
           format.isText ? kTextSampleBytes : kBookMagicBytes,
         );
-        if (size == 0) return '${quoted(fname)} is empty.';
+        if (size == 0) return no('${quoted(fname)} is empty.');
         if (!(format.isText
             ? looksLikeText(head)
             : hasBookMagic(head, format))) {
-          return '${quoted(fname)} ${switch (format) {
-            BookFormat.docx => 'is damaged, has a password, or is no Word document.',
-            BookFormat.txt || BookFormat.md => "isn't a text file.",
-            _ => 'is damaged, or is no ${format.name.toUpperCase()}.',
-          }}';
+          return no(
+            '${quoted(fname)} ${switch (format) {
+              BookFormat.docx => 'is damaged, has a password, or is no Word document.',
+              BookFormat.txt || BookFormat.md => "isn't a text file.",
+              _ => 'is damaged, or is no ${format.name.toUpperCase()}.',
+            }}',
+          );
         }
       } finally {
         await raf.close();
       }
     } catch (_) {
-      return "Couldn't open ${quoted(fname)}.";
+      return no("Couldn't open ${quoted(fname)}.");
     }
     var safe = fname;
     if (!isBookFile(safe)) {
       safe = '$safe.${format.name}';
     }
-    if (opened && await _isWaiting(safe, size)) return null;
+    if (opened) {
+      final same = await _waitingAs(safe, size);
+      if (same != null) return (item: same, problem: null);
+    }
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final dest = File(p.join(stagingDir.path, '$stamp-$safe'));
     try {
@@ -224,25 +241,27 @@ class UploadManager extends ChangeNotifier {
       try {
         await dest.delete();
       } catch (_) {}
-      return "Couldn't save ${quoted(fname)} on this phone. Is there enough space?";
+      return no(
+        "Couldn't save ${quoted(fname)} on this phone. Is there enough space?",
+      );
     }
-    await queue.add(dest.path, safe, reuse: opened);
+    final item = await queue.add(dest.path, safe, reuse: opened);
     notifyListeners();
     flush();
-    return null;
+    return (item: item, problem: null);
   }
 
   static const supportedBooks =
       'It reads PDF, EPUB, MOBI, Word (.docx), text and Markdown files.';
 
-  Future<bool> _isWaiting(String name, int size) async {
+  Future<UploadItem?> _waitingAs(String name, int size) async {
     for (final i in List.of(items)) {
       if (i.status == UploadStatus.done || i.name != name) continue;
       try {
-        if (await File(i.path).length() == size) return true;
+        if (await File(i.path).length() == size) return i;
       } catch (_) {}
     }
-    return false;
+    return null;
   }
 
   /// What to say after [n] books were added: what happens to them now.
@@ -332,10 +351,24 @@ class UploadManager extends ChangeNotifier {
     await queue.save(); // persists firstAttemptAt before any bytes leave
     try {
       final f = File(i.path);
-      if (!await f.exists()) throw const FileSystemException('File is gone');
+      if (!await f.exists()) {
+        // Not a lost connection: trying again can never work.
+        i.status = UploadStatus.failed;
+        i.error = 'The file is no longer on this phone. Add it again.';
+        await queue.save();
+        notifyListeners();
+        return;
+      }
+      // Desktops that tell their version know this very file again (`reuse`);
+      // for older ones a book of the same name has to do.
+      final knowsFiles = app.desktopVersion?.isNotEmpty ?? false;
       // A previous attempt (crash / lost response) may have landed: look for
       // the book on the desktop before sending it again.
-      if (earlier != null && await _alreadyOnDesktop(api, i, earlier)) {
+      final landed = earlier == null || knowsFiles
+          ? null
+          : await _alreadyOnDesktop(api, i, earlier);
+      if (landed != null) {
+        i.docId = landed.id;
         i.status = UploadStatus.done;
         i.progress = 1;
         try {
@@ -345,22 +378,25 @@ class UploadManager extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      await api.uploadDocument(
+      final book = await api.uploadDocument(
         f,
         filename: i.name,
         mime: bookFormat(i.name)?.mime,
-        reuse: i.reuse,
+        reuse: i.reuse || (knowsFiles && earlier != null),
         onProgress: (d, t) {
           i.progress = t == null || t == 0 ? 0 : d / t;
           notifyListeners();
         },
       );
+      i.docId = book.id;
       i.status = UploadStatus.done;
       i.progress = 1;
       try {
         await f.delete();
       } catch (_) {}
+      _setbacks.remove(i.id);
     } on ApiException catch (e) {
+      if (await _notNow(i, e)) return;
       // The desktop looked at it and said no (not a transport problem).
       i.status = UploadStatus.failed;
       i.error = switch (e.status) {
@@ -380,9 +416,38 @@ class UploadManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Times in a row each file met a computer that couldn't answer just now.
+  final _setbacks = <String, int>{};
+
+  /// How long to wait before sending again after such an answer.
+  @visibleForTesting
+  Duration setbackWait = const Duration(seconds: 3);
+
+  /// Whether [e] says nothing about the file: this phone was removed (401),
+  /// or Kotoba on the computer is just starting (502-504). It stays in line
+  /// then; a few times at most for the latter.
+  Future<bool> _notNow(UploadItem i, ApiException e) async {
+    final starting = e.status >= 502 && e.status <= 504;
+    final n = _setbacks[i.id] ?? 0;
+    if (!e.unauthorized && (!starting || n >= 5)) {
+      _setbacks.remove(i.id);
+      return false;
+    }
+    i.status = UploadStatus.queued;
+    i.error = null;
+    await queue.save();
+    notifyListeners();
+    app.noteTransportError(e); // a 401 ends the connection
+    if (starting) {
+      _setbacks[i.id] = n + 1;
+      await Future<void>.delayed(setbackWait);
+    }
+    return true;
+  }
+
   /// A doc with this filename created after [since] (minus a little clock
   /// skew allowance) means the earlier attempt reached the desktop.
-  Future<bool> _alreadyOnDesktop(
+  Future<DocSummary?> _alreadyOnDesktop(
     KotobaApi api,
     UploadItem i,
     DateTime since,
@@ -396,9 +461,9 @@ class UploadManager extends ChangeNotifier {
     for (final d in docs) {
       final created = DateTime.tryParse(d.createdAt ?? '');
       if (created == null || created.toUtc().isBefore(cutoff)) continue;
-      if (want.contains(d.filename.toLowerCase())) return true;
+      if (want.contains(d.filename.toLowerCase())) return d;
     }
-    return false;
+    return null;
   }
 
   @override

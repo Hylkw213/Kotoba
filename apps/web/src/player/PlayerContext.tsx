@@ -20,6 +20,7 @@ import { usePositionPersistence } from "./hooks/usePositionPersistence";
 import { useTabLock } from "./hooks/useTabLock";
 import { useMediaSessionSync } from "./hooks/useMediaSessionSync";
 import { useScreenOverlay } from "./hooks/useScreenOverlay";
+import { useLearnerListening } from "./hooks/useLearnerListening";
 import { useListeningSessions } from "./hooks/useListeningSessions";
 import { usePlayerApi } from "./hooks/usePlayerApi";
 import { useConnectSync } from "../connect/useConnectSync";
@@ -37,6 +38,8 @@ export interface PlayerApi {
    * highlighted sentence (ArrowLeft/ArrowRight shortcuts) — a no-op past
    * either end of the document. */
   seekRelativeSentence: (dir: 1 | -1) => void;
+  /** Says the current sentence again slowly; pressed again, word by word; and so on. */
+  saySlowly: () => void;
   /** Skip back (-1) / forward (+1) by the `skip_back_s` / `skip_forward_s`
    * setting (the player bar's skip buttons, J / L). */
   skip: (dir: 1 | -1) => void;
@@ -131,6 +134,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useMediaSessionSync(rt);
   useScreenOverlay();
   useListeningSessions();
+  useLearnerListening(rt);
   useConnectSync(rt);
   useDocRemovedSync(rt);
   useDesktopReporter(rt);

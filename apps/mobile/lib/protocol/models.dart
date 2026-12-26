@@ -83,6 +83,7 @@ class DocSummary {
     this.totalWords,
     this.speed = 1,
     this.language,
+    this.learning = false,
     this.audioMode,
     this.preparedAt,
     this.textVersion,
@@ -144,6 +145,9 @@ class DocSummary {
   final int? totalWords;
   final double speed;
   final String? language;
+
+  /// Language learning is on for this book (turned on on the computer).
+  final bool learning;
 
   /// `stream`, `save` or `full` (the whole book was asked for: Prepare);
   /// null on an older desktop.
@@ -226,6 +230,7 @@ class DocSummary {
     totalWords: (j['total_words'] as num?)?.toInt(),
     speed: (j['speed'] as num?)?.toDouble() ?? 1,
     language: j['language'] as String?,
+    learning: (j['learning'] as bool?) ?? false,
     audioMode: j['audio_mode'] as String?,
     preparedAt: j['prepared_at'] as String?,
     textVersion: (j['text_version'] as num?)?.toInt(),
@@ -264,6 +269,7 @@ class DocSummary {
     'total_words': ?totalWords,
     'speed': speed,
     'language': ?language,
+    'learning': learning,
     'audio_mode': ?audioMode,
     'prepared_at': ?preparedAt,
     'text_version': ?textVersion,

@@ -72,7 +72,7 @@ export function assignSlots(names, known = {}) {
 }
 
 export function portsFor(slot, base) {
-  return { vite: base + 2 * slot, api: base + 2 * slot + 1 };
+  return { vite: base + 2 * slot, api: base + 2 * slot + 1, engine: base + 1000 + slot };
 }
 
 /** Which page a request's Host header asks for: { kind: "hub" } for

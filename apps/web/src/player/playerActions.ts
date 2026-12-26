@@ -5,6 +5,7 @@
  * state. */
 
 import { useReaderStore } from "../store/reader";
+import { useLearningStore } from "../store/learning";
 import { decodedChunks, useAudioStore } from "../store/audio";
 import { nextBrowsingState, nextChapterIdForNav } from "./chapterBrowsing";
 import { syncChapterForChunk, playingChunkChapterId } from "./chapterSync";
@@ -40,6 +41,7 @@ import { applyRewind, rewindForResume, snapToSentenceStart } from "./autoRewind"
  * auto-rewind (they chose a spot). Leaves "playing" alone: the next pause
  * records its own time. */
 function markMoved(rt: PlayerRuntime): void {
+  rt.moves += 1;
   if (rt.resume?.kind !== "playing") rt.resume = { kind: "moved" };
 }
 
@@ -107,6 +109,11 @@ export function seekToSentence(
   });
 }
 
+/** Where a sentence starts in its chunk's audio; 0 when that isn't loaded. */
+function startOfSentence(chunk: Chunk, s: { id: string; char_start: number; char_end: number }): number {
+  return offsetForSentenceInChunk(chunk, { id: s.id, charStart: s.char_start, charEnd: s.char_end }, decodedChunks.get(chunk.id)?.words);
+}
+
 function performSeek(
   rt: PlayerRuntime,
   sentenceId: string,
@@ -149,14 +156,21 @@ function performSeek(
   useAudioStore.getState().setPositionOffset(offset);
   rt.prefetcher?.resetDeliveryAnchor(chunk.id);
   rt.lastPlayheadChunk = chunk.id;
-  rt.engine.seekToChunk(chunk.id, offset);
+  // Not loaded yet: where the sentence starts comes with its audio.
+  const later = !words && chunk.id === sentenceChunk.id && sentence && sentence.char_start > chunk.char_start;
+  if (later) rt.engine.seekToChunk(chunk.id, offset, { resolveOffsetS: () => startOfSentence(chunk, sentence) });
+  else rt.engine.seekToChunk(chunk.id, offset);
   rt.prefetcher?.setPlayhead(chunk.id);
   // Expected behavior: clicking a sentence seeks AND starts playback if the
   // player wasn't already active -- but only when it wasn't. If it WAS
   // playing, `seekToChunk` already leaves the engine trying to reach the new
   // target on its own (`isPlaying` stays true across a seek), so calling
   // `play()` again would be a no-op at best.
-  if (!wasActive && !keepPaused) rt.engine.play();
+  if (!wasActive && !keepPaused) {
+    rt.gap?.cancel(); // a listening mode's pause between two sentences
+    rt.gap = null;
+    rt.engine.play();
+  }
 }
 
 export function seekRelativeSentence(rt: PlayerRuntime, dir: 1 | -1): void {
@@ -169,6 +183,30 @@ export function seekRelativeSentence(rt: PlayerRuntime, dir: 1 | -1): void {
   if (targetId && targetId !== curId) {
     seekToSentence(rt, targetId);
   }
+}
+
+/** This soon after a sentence began, the one before it is meant. */
+const JUST_BEGUN_S = 0.8;
+
+export function saySlowly(rt: PlayerRuntime): void {
+  const { language, turtle, setTurtle } = useLearningStore.getState();
+  const here = useAudioStore.getState().currentSentenceId;
+  if (!language || !here || !rt.engine) return;
+  const active = rt.gap !== null || isActivePlaybackState(rt.engine.getState());
+  let sentenceId = here;
+  if (turtle?.sentenceId !== here && active && !rt.gap) {
+    const pos = rt.engine.currentPosition();
+    const chunk = pos && getChunks().find((c) => c.id === pos.chunkId);
+    const s = getSentenceMap().get(here);
+    const ids = orderedSentenceIds(getChunks());
+    if (pos && chunk && s) {
+      const start = offsetForSentenceInChunk(chunk, { id: here, charStart: s.char_start, charEnd: s.char_end }, decodedChunks.get(chunk.id)?.words);
+      if (pos.offsetS - start < JUST_BEGUN_S && ids.indexOf(here) > 0) sentenceId = ids[ids.indexOf(here) - 1];
+    }
+  }
+  const again = turtle?.sentenceId === sentenceId;
+  setTurtle({ sentenceId, how: again && turtle.how === "slow" ? "words" : "slow", pauseAfter: again ? turtle.pauseAfter : !active });
+  seekToSentence(rt, sentenceId);
 }
 
 /** Media Session `seekbackward`/`seekforward` -- moves `deltaS` seconds
@@ -327,14 +365,24 @@ function maybeAutoRewind(rt: PlayerRuntime): void {
       return { chunkId: chunk.id, ...snapped };
     },
   });
-  if (target) seekToChunkOffset(rt, target.chunkId, target.offsetS, target.sentenceId ?? undefined);
+  if (!target) return;
+  const { moves } = rt;
+  seekToChunkOffset(rt, target.chunkId, target.offsetS, target.sentenceId ?? undefined);
+  rt.moves = moves; // not a place the user chose
 }
 
 export function pause(rt: PlayerRuntime): void {
   // Remember when an ACTIVE playback was paused (a pause of an already
   // paused player must not reset the clock, nor undo a cancelled rewind).
-  if (rt.engine && isActivePlaybackState(rt.engine.getState())) rt.resume = { kind: "paused", at: Date.now() };
+  if (rt.engine && (rt.gap || isActivePlaybackState(rt.engine.getState()))) rt.resume = { kind: "paused", at: Date.now() };
   useAudioStore.getState().setPositionOffset(0);
+  if (rt.gap) {
+    // Between two sentences: the engine already is paused, only quietly.
+    rt.gap.cancel();
+    rt.gap = null;
+    useAudioStore.getState().setPlaybackState("paused");
+    rt.mediaSession?.setPlaybackState("paused");
+  }
   rt.engine?.pause();
   persistPositionNow(rt);
 }
@@ -353,6 +401,7 @@ export function toggle(rt: PlayerRuntime): void {
  * a paused player reports/saves the new spot. */
 export function seekToChunkOffset(rt: PlayerRuntime, chunkId: string, offsetS: number, sentenceId?: string): void {
   const chunk = getChunks().find((c) => c.id === chunkId);
+  const target = sentenceId ? getSentenceMap().get(sentenceId) : undefined;
   if (!chunk || !rt.engine) return;
   markMoved(rt);
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
@@ -362,6 +411,8 @@ export function seekToChunkOffset(rt: PlayerRuntime, chunkId: string, offsetS: n
   useAudioStore.getState().setPositionOffset(offsetS);
   rt.prefetcher?.resetDeliveryAnchor(chunk.id);
   rt.lastPlayheadChunk = chunk.id;
-  rt.engine.seekToChunk(chunk.id, offsetS);
+  if (target && offsetS === 0 && target.char_start > chunk.char_start && !decodedChunks.has(chunk.id)) {
+    rt.engine.seekToChunk(chunk.id, 0, { resolveOffsetS: () => startOfSentence(chunk, target) });
+  } else rt.engine.seekToChunk(chunk.id, offsetS);
   rt.prefetcher?.setPlayhead(chunk.id);
 }

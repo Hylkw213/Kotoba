@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
@@ -6,11 +9,14 @@ import 'package:kotoba_companion/player/player_controller.dart';
 import 'package:kotoba_companion/player/player_host.dart';
 import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/state/app_state.dart';
+import 'package:kotoba_companion/state/text_library.dart';
+import 'package:kotoba_companion/storage/chunk_store.dart';
 import 'package:kotoba_companion/storage/download.dart';
 import 'package:kotoba_companion/storage/stores.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'player_test.dart' show FakeBackend;
+import 'stream_test.dart' show FakeStreamBackend;
 
 Download _dl(String id) => Download(
   exportId: id,
@@ -124,6 +130,53 @@ void main() {
     h.lastBook = () async => null;
     expect(await h.getChildren(AudioService.recentRootId), isEmpty);
   });
+
+  test(
+    'a saved book resumed offline is still one being learned (#325)',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final dir = Directory.systemTemp.createTempSync('kotoba_resume');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final chunks = ChunkStore(dir);
+      await chunks.writeManifest(
+        BookManifest(
+          docId: 'd1',
+          title: 'Book',
+          engineId: 'kokoro',
+          voiceId: 'ef_dora',
+          chunks: const [],
+        ),
+      );
+      Directory('${dir.path}/texts').createSync();
+      File('${dir.path}/texts/index.json').writeAsStringSync(
+        jsonEncode([
+          {
+            'id': 'd1',
+            'title': 'Book',
+            'status': 'ready',
+            'language': 'es',
+            'learning': true,
+          },
+        ]),
+      );
+      final store = PlayerStore(prefs);
+      await store.saveLastPlayed('stream', 'd1');
+      final host = PlayerHost(
+        app: AppState(
+          desktopStore: DesktopStore(prefs),
+          credentialStore: MemoryCredentialStore(),
+        ),
+        store: store,
+        chunkStore: chunks,
+        texts: TextLibrary(baseDir: dir, api: () => null),
+        streamBackendFactory: (_) => FakeStreamBackend(),
+      );
+      addTearDown(host.close);
+      await host.resumeLast();
+      expect(host.current!.learning!.language(), 'es');
+    },
+  );
 
   test('a book opened paused from the Library keeps the playing one loaded '
       'until it is played', () async {

@@ -9,6 +9,7 @@
  *   Space              play/pause
  *   ArrowLeft/Right    previous/next sentence
  *   j / l              skip back / forward by the skip setting (10-60 s)
+ *   s                  say the sentence again slowly (a book in Learning)
  *   b                  bookmark the current sentence, or remove its bookmark
  *   Shift+b            hide / show the sidebar
  *   Shift+Arrow(L/R)   previous/next chapter
@@ -37,6 +38,7 @@ export interface KeyboardShortcutActions {
   seekRelativeSentence: (dir: 1 | -1) => void;
   skip: (dir: 1 | -1) => void;
   bookmark: () => void;
+  saySlowly: () => void;
   prevChapter: () => void;
   nextChapter: () => void;
   getSpeed: () => number;
@@ -93,6 +95,10 @@ export function handleShortcutKeydown(e: KeyboardEvent, actions: KeyboardShortcu
       if (e.shiftKey) return;
       e.preventDefault();
       actions.skip(1);
+      return;
+    case "s":
+      e.preventDefault();
+      actions.saySlowly();
       return;
     case "b":
       e.preventDefault();

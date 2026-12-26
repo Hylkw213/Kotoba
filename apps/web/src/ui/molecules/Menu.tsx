@@ -62,7 +62,7 @@ function useAnchoredStyle(
       const height = Math.min(cap, el.scrollHeight);
       const down = below >= height || below >= above;
       const horizontal: CSSProperties =
-        align === "end" ? { right: Math.max(EDGE, window.innerWidth - a.right) } : { left: Math.max(EDGE, a.left) };
+        align === "end" ? { right: Math.max(EDGE, window.innerWidth - a.right) } : { left: Math.max(EDGE, Math.min(a.left, window.innerWidth - el.offsetWidth - EDGE)) };
       setStyle({
         position: "fixed",
         ...horizontal,
@@ -71,9 +71,14 @@ function useAnchoredStyle(
       });
     };
     place();
+    // Its content can come later (a word being looked up).
+    const grown = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    for (const child of panel.current?.children ?? []) grown?.observe(child);
+    if (panel.current) grown?.observe(panel.current);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => {
+      grown?.disconnect();
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };

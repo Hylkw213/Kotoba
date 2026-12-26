@@ -21,16 +21,13 @@ from fastapi import APIRouter, Header, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.services.events import GLOBAL_TOPIC, format_sse
+from app.services.events import GLOBAL_TOPIC, REMOTE_TOPIC, format_sse
 from app.json_body import StrictJSONRoute
 from app.text_input import PlainText, without_control
 
 router = APIRouter(route_class=StrictJSONRoute, prefix="/api/phone", tags=["phone"])
 desktop_router = APIRouter(route_class=StrictJSONRoute, prefix="/api/desktop", tags=["phone"])
 
-# Private topic: commands for the phone and desktop state, delivered live to
-# the open `GET /api/phone/remote` streams only (never queued).
-REMOTE_TOPIC = "phone-remote"
 # Must stay shorter than the desktop proxy's stream idle timeout (120 s).
 PING_INTERVAL_S = 15.0
 

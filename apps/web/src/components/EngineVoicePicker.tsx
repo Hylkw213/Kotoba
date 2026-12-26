@@ -226,14 +226,14 @@ export function EngineVoicePicker({
   // Only when choosing for the open book (not the Settings default).
   const mismatch = !selected && doc ? languageMismatch(doc, engines) : null;
   const bookLanguage = mismatch?.docLanguage ?? null;
-  const hasVoiceForBook =
-    !!bookLanguage &&
-    engines.some((e) =>
-      pickableVoices(e.voices, null).some((v) => sameLanguage(voiceLanguage(v), bookLanguage)),
-    );
+  const speaksBook = (e: Engine) =>
+    !!bookLanguage && pickableVoices(e.voices, null).some((v) => sameLanguage(voiceLanguage(v), bookLanguage));
+  const hasVoiceForBook = engines.some(speaksBook);
 
+  // Opened to give a book a voice in its language: at a model that has one.
   const [engineId, setEngineId] = useState<string | null>(
-    currentEngineId ?? engines.find(isEngineSelectable)?.id ?? engines[0]?.id ?? null,
+    (engines.find((e) => e.id === currentEngineId && speaksBook(e)) ?? engines.find((e) => isEngineSelectable(e) && speaksBook(e)))?.id ??
+      currentEngineId ?? engines.find(isEngineSelectable)?.id ?? engines[0]?.id ?? null,
   );
   const engine = engines.find((e) => e.id === engineId) ?? engines[0];
   /** The voices being blended; null = not blending. */

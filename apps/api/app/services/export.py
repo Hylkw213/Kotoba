@@ -67,6 +67,8 @@ from typing import Any, Awaitable, Callable
 import aiosqlite
 import httpx
 
+from textpipe.language import spoken_length
+
 from app.config import get_docs_dir
 from app.models import ExportTimeline, TimelineChapter, TimelineSegment
 from app.db import Database
@@ -176,7 +178,7 @@ def _same_file_key(p: Path) -> str:
 
 
 def _estimate_chunk_duration_s(chunk: dict[str, Any]) -> float:
-    return max(0.05, len(chunk.get("normalized_text", "")) * _EXPECTED_S_PER_CHAR)
+    return max(0.05, spoken_length(chunk.get("normalized_text", "")) * _EXPECTED_S_PER_CHAR)
 
 
 def cancel_export(job_id: str) -> bool:

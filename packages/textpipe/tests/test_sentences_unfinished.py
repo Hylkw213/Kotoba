@@ -45,7 +45,7 @@ def test_a_cut_in_the_middle_is_joined(monkeypatch, marked):
         "She said “no.” |then left. It was over.",
         "「待って！」|とても寒い日だった。",
         "「行こう」|「うん」",
-        "言いました。「|高いな」",
+        "言いました。|「高いな」",  # the bracket goes with its sentence
         "Chapter One |It rained.",
         "i went home |then i slept",
         "비가 왔다 |그는 집에 있었다",

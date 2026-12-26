@@ -69,6 +69,7 @@ LANGUAGES: dict[str, str] = {
     "fr": "fr_fr",
     "hi": "hi",
     "it": "it",
+    "ja": "ja",
     "ko": "ko",
     "nl": "nl",
     "no": "no",
@@ -79,12 +80,13 @@ LANGUAGES: dict[str, str] = {
     "sv": "sv",
     "tr": "tr",
     "uk": "uk",
+    "zh": "cmn",
 }
 
 # Letters per second asked for each pace. Left to itself a voice speaks at 13
 # to 17. Measured in English: the same 20 words take 12 s at 9 and 5.3 s at 20.
 PACES: dict[Pace, float] = {"very-slow": 9, "slow": 11, "calm": 13, "brisk": 17, "fast": 20}
-PACE_LANGUAGES = [code for code in LANGUAGES if code not in ("hi", "ko", "ru", "uk")]
+PACE_LANGUAGES = [code for code in LANGUAGES if code not in ("hi", "ja", "ko", "ru", "uk", "zh")]
 
 # The presets (from the repository's voices.json at REVISION), by the
 # language they were recorded in. Gimmick voices (anime, witch, ASMR) are
@@ -108,6 +110,7 @@ PRESETS: dict[str, list[tuple[str, str, str | None]]] = {
     "it": [("Ginevra", "female", None), ("Lorenzo", "male", None)],
     "ko": [("Seoyeon", "female", None), ("Minjun", "male", None)],
     "pt-BR": [("Leonor", "female", None), ("Thiago", "male", None)],
+    "zh": [("Meilin", "female", "Energetic"), ("Haoran", "male", "Energetic")],
 }
 # Voices for the languages without a preset, made by the model itself in that
 # language (see the module docstring). Their codes are `voices.npz`, under
@@ -116,6 +119,7 @@ NATIVE: dict[str, list[tuple[str, str, str | None]]] = {
     "cs": [("Tereza", "female", None), ("Jakub", "male", None)],
     "da": [("Freja", "female", None), ("Mads", "male", None)],
     "fi": [("Aino", "female", None), ("Eero", "male", None)],
+    "ja": [("Haruka", "female", None), ("Kenji", "male", None)],
     "nl": [("Femke", "female", None), ("Joris", "male", None)],
     "no": [("Ingrid", "female", None), ("Lars", "male", None)],
     "pl": [("Zofia", "female", None), ("Piotr", "male", None)],

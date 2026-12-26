@@ -7,8 +7,9 @@ import type { Document, SynthesisProgress } from "../api/types";
 
 export type SmartShelf = "in-progress" | "finished" | "not-started" | "prepared";
 
-/** `null` = All books, a smart shelf, or a collection id. */
-export type ShelfSelection = null | SmartShelf | `c:${string}`;
+/** "learning": the collection of the books to learn a language with. It is
+ * there by itself while there are any, and follows `Document.learning`. */
+export type ShelfSelection = null | SmartShelf | "learning" | `c:${string}`;
 
 export const SMART_SHELVES: { id: SmartShelf; label: string }[] = [
   { id: "in-progress", label: "In progress" },
@@ -66,6 +67,8 @@ export function matchesShelf(d: Document, sel: ShelfSelection, ctx?: ShelfContex
       return !started(d) && !isFinished(d);
     case "prepared":
       return ctx != null && isPrepared(d, ctx);
+    case "learning":
+      return d.learning;
     default:
       return (d.collection_ids ?? []).includes(sel.slice(2));
   }
@@ -73,12 +76,18 @@ export function matchesShelf(d: Document, sel: ShelfSelection, ctx?: ShelfContex
 
 export const collectionSelection = (id: string): ShelfSelection => `c:${id}`;
 
+/** The shelf that shows: a collection that is gone shows everything. */
+export function activeShelf(sel: ShelfSelection, docs: Document[], collectionIds: string[]): ShelfSelection {
+  if (sel === "learning") return docs.some((d) => d.learning) ? sel : null;
+  return sel?.startsWith("c:") && !collectionIds.includes(sel.slice(2)) ? null : sel;
+}
+
 const KEY = "library.shelf";
 
 export function loadStoredShelf(): ShelfSelection {
   try {
     const v = window.localStorage.getItem(KEY);
-    if (v === "in-progress" || v === "finished" || v === "not-started" || v === "prepared") return v;
+    if (v === "in-progress" || v === "finished" || v === "not-started" || v === "prepared" || v === "learning") return v;
     if (v?.startsWith("c:")) return v as ShelfSelection;
   } catch {
     /* display preference only */

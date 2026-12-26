@@ -58,6 +58,8 @@ async def test_get_settings_defaults(client):
         "preferred_voices": {},
         "favourite_voices": [],
         "keep_earlier_voices": True,
+        "languages_read": [],
+        "languages_learning": [],
         "organize_library": False,
     }
 

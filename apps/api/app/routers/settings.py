@@ -25,6 +25,7 @@ from typing import Any
 
 import aiosqlite
 from fastapi import APIRouter, HTTPException, Request
+from textpipe.language import normalize_language_tag
 
 from app import config
 from app.db import Database
@@ -36,7 +37,7 @@ from app.json_body import StrictJSONRoute
 router = APIRouter(route_class=StrictJSONRoute, prefix="/api/settings", tags=["settings"])
 
 
-def _row_to_settings(row: aiosqlite.Row) -> Settings:
+def _row_to_settings(row: aiosqlite.Row, learning: list[str]) -> Settings:
     return Settings(
         default_engine_id=row["default_engine_id"],
         default_voice_id=row["default_voice_id"],
@@ -60,6 +61,8 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         preferred_voices=_load_preferred_voices(row["preferred_voices_json"]),
         favourite_voices=_load_favourite_voices(row["favourite_voices_json"]),
         keep_earlier_voices=bool(row["keep_earlier_voices"]),
+        languages_read=json.loads(row["languages_read_json"]),
+        languages_learning=learning,
         organize_library=bool(row["organize_library"]),
     )
 
@@ -128,7 +131,7 @@ async def _fetch_row(db: Database) -> aiosqlite.Row:
 async def get_settings(request: Request) -> Settings:
     db: Database = request.app.state.db
     row = await _fetch_row(db)
-    return _row_to_settings(row)
+    return _row_to_settings(row, await doc_language.being_learned(db))
 
 
 def _check_vram_reserve(gpu: dict[str, Any], reserve_mb: int) -> None:
@@ -215,6 +218,12 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
             await _validate_preferred_voices(engines_mgr, update.preferred_voices)
         )
 
+    if update.languages_read is not None:
+        tags = [doc_language.primary(normalize_language_tag(c)) for c in update.languages_read]
+        if not all(tags):
+            raise HTTPException(400, "languages_read: unknown language")
+        fields["languages_read_json"] = json.dumps(list(dict.fromkeys(tags)))
+
     if update.favourite_voices is not None:
         # Not checked against the installed voices: a favourite outlives
         # its voice or model being removed. Duplicates are dropped.
@@ -299,4 +308,4 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         await request.app.state.bus.publish(GLOBAL_TOPIC, "settings.changed", {"reason": reason})
 
     row = await _fetch_row(db)
-    return _row_to_settings(row)
+    return _row_to_settings(row, await doc_language.being_learned(db))

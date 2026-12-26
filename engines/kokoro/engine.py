@@ -1,20 +1,15 @@
 """Kokoro-82M engine backend.
 
 Fast/default engine, coresident with a heavy engine (<1 GB VRAM). Word
-timings are native FOR ENGLISH ONLY: misaki's `en.G2P` (lang codes "a"/"b")
-returns tokens, and `frontend.join_timestamps` gives each one a
-`start_ts`/`end_ts` from the model's per-phoneme durations. Punctuation-only
-tokens (and, in principle, any token the aligner skips) never get a
-timestamp assigned — those are interpolated from neighbouring tokens here so
+timings are native for every language: the G2P gives a token per word, and
+`frontend.join_timestamps` gives each one a `start_ts`/`end_ts` from the
+model's per-phoneme durations. For English the tokens are misaki's `en.G2P`'s
+(lang codes "a"/"b"), for Chinese and Japanese they come from `cjk.py`, and
+for the languages espeak-ng does (es/fr/hi/it/pt-BR, lang codes
+"e"/"f"/"h"/"i"/"p"), which come back as one string of phonemes for the whole
+text, from `common/spoken_words.py`. Tokens without phonemes (some punctuation)
+get no timestamp: those are interpolated from neighbouring tokens here so
 `words[]` never contains a `None`.
-
-Every other language (es/fr/hi/it/pt-BR, lang codes "e"/"f"/"h"/"i"/"p")
-goes through `misaki.espeak.EspeakG2P` instead, which returns phonemes with
-no tokens, so `words[]` comes back empty for that chunk — the audio itself
-still synthesizes correctly, there is just no word-level highlighting data
-for it. `info().timing_source` stays `"native"` (it describes the engine's
-*capability*, and English is still native); this module-level limitation is
-the accurate per-request caveat.
 
 There is one `Frontend` (G2P, see `frontend.py`) per language actually used,
 cached in `self._frontends`, and one model for all of them.
@@ -50,12 +45,12 @@ import importlib.util
 import json
 import logging
 import os
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
+from common import spoken_words
 from common.backend import (
     EngineBackend,
     PreparedSynth,
@@ -93,15 +88,14 @@ REPO_ID = "hexgrad/Kokoro-82M"
 REVISION: str | None = "f3ff3571791e39611d31c381e3a41a3af07b4987"
 MODEL_FILE = "kokoro-v1_0.pth"
 VOICES_PATH = Path(__file__).parent / "voices.json"
-_WORDISH = re.compile(r"[A-Za-z0-9]")
 
 # The G2P is per language, keyed by this single-char code. Every voice id in
 # voices.json is prefixed with its code (`af_*`/`am_*` -> "a", `bf_*`/`bm_*`
 # -> "b", `ef_*`/`em_*` -> "e", ...), so the one a given voice needs is just
 # its id's first character — no separate "lang_code" field needed on the wire
 # `Voice` model.
-_ALL_LANG_CODES = "abefhip"  # a=en-US b=en-GB e=es f=fr h=hi i=it p=pt-BR
-_LANGUAGES = ["en-US", "en-GB", "es", "fr", "hi", "it", "pt-BR"]
+_ALL_LANG_CODES = "abefhijpz"  # a=en-US b=en-GB e=es f=fr h=hi i=it j=ja p=pt-BR z=zh
+_LANGUAGES = ["en-US", "en-GB", "es", "fr", "hi", "it", "ja", "pt-BR", "zh"]
 
 
 def _load_model(device: str, progress_cb: ProgressCallback):
@@ -236,76 +230,13 @@ def _split_segment(graphemes: str, phonemes: str, tokens: list) -> list[tuple[st
     return out
 
 
-def _has_alnum(text: str) -> bool:
-    return bool(_WORDISH.search(text))
-
-
-def _fill_timestamps(tokens: list, chunk_duration: float) -> list[tuple[float, float]]:
-    """Return a (start, end) pair per token, all floats, never None.
-
-    Tokens with native `start_ts`/`end_ts` (from `join_timestamps`) are kept
-    as-is; gaps (typically punctuation, whose phonemes are empty so the
-    aligner skips them) are filled by distributing the surrounding known
-    interval proportionally by character length.
-    """
-    n = len(tokens)
-    if n == 0:
-        return []
-
-    known = [
-        i for i, t in enumerate(tokens) if t.start_ts is not None and t.end_ts is not None
-    ]
-    if not known:
-        # No native timing at all (shouldn't normally happen) — spread
-        # proportionally across the whole chunk by character length.
-        total_len = sum(max(len(t.text), 1) for t in tokens) or 1
-        out: list[tuple[float, float]] = []
-        acc = 0.0
-        for t in tokens:
-            w = max(len(t.text), 1) / total_len
-            s, acc = acc, acc + w * chunk_duration
-            out.append((s, acc))
-        return out
-
-    out_: list[tuple[float, float] | None] = [None] * n
-    for i in known:
-        out_[i] = (tokens[i].start_ts, tokens[i].end_ts)
-
-    def spread(indices: list[int], start_bound: float, end_bound: float) -> None:
-        if not indices:
-            return
-        span = max(end_bound - start_bound, 0.0)
-        total_len = sum(max(len(tokens[j].text), 1) for j in indices) or 1
-        acc = start_bound
-        for j in indices:
-            w = max(len(tokens[j].text), 1) / total_len
-            s, acc = acc, acc + w * span
-            out_[j] = (s, acc)
-
-    first = known[0]
-    if first > 0:
-        spread(list(range(0, first)), 0.0, out_[first][0])
-
-    for a, b in zip(known, known[1:]):
-        if b - a > 1:
-            spread(list(range(a + 1, b)), out_[a][1], out_[b][0])
-
-    last = known[-1]
-    if last < n - 1:
-        spread(list(range(last + 1, n)), out_[last][1], chunk_duration)
-
-    return [x for x in out_]  # type: ignore[return-value]
-
-
 @dataclass
 class _KokoroPrepared(PreparedSynth):
     """`prepare`'s output: the request's text already phonemized.
 
     `segments` is one entry per phoneme string the model will be run on --
-    `(graphemes, phonemes, tokens)`, from `Frontend.segments`. For English
-    `tokens` are `misaki` `MToken`s whose
-    `start_ts`/`end_ts` the GPU phase fills in from `pred_dur`; for every
-    other language it's empty (see this module's docstring).
+    `(graphemes, phonemes, tokens)`, from `Frontend.segments`. The GPU phase
+    fills in the tokens' `start_ts`/`end_ts` from `pred_dur`.
     """
 
     lang_code: str = "a"
@@ -455,7 +386,9 @@ class Backend(EngineBackend):
             raise RuntimeError("engine not loaded")
         frontend = self._frontends.get(lang_code)
         if frontend is None:
-            frontend = self._frontends[lang_code] = Frontend(lang_code)
+            frontend = self._frontends[lang_code] = Frontend(
+                lang_code, english=self._frontends.get("a"), vocab=getattr(self._onnx or self._kmodel, "vocab", None)
+            )
         return frontend
 
     def unload(self) -> None:
@@ -517,7 +450,7 @@ class Backend(EngineBackend):
         expected_words = 0
         dropped = 0
         for graphemes, phonemes, tokens in prepared.segments:
-            n_seg_words = sum(1 for t in tokens if _has_alnum(t.text or ""))
+            n_seg_words = sum(1 for t in tokens if spoken_words.has_letter(t.text or ""))
             expected_words += n_seg_words
             audio_f32, pred_dur = self._infer(phonemes, pack, prepared.speed)
             if audio_f32 is None:
@@ -532,29 +465,8 @@ class Backend(EngineBackend):
             if tokens and pred_dur is not None:
                 join_timestamps(tokens, pred_dur)
 
-            spans = _fill_timestamps(tokens, chunk_duration)
-            for token, (s, e) in zip(tokens, spans):
-                token_text = token.text or ""
-                if not token_text:
-                    continue
-                idx = text.find(token_text, cursor)
-                if idx == -1:
-                    # Token text doesn't literally appear ahead of the cursor
-                    # (e.g. normalization drift) — best-effort placement.
-                    idx = cursor
-                char_start = idx
-                char_end = idx + len(token_text)
-                cursor = char_end
-                if _has_alnum(token_text):
-                    words.append(
-                        WordTiming(
-                            w=token_text,
-                            s=time_offset + s,
-                            e=time_offset + e,
-                            char_start=char_start,
-                            char_end=char_end,
-                        )
-                    )
+            found, cursor = spoken_words.word_timings(text, tokens, chunk_duration, time_offset, cursor)
+            words += found
             time_offset += chunk_duration
 
         if audio_chunks:
@@ -570,7 +482,7 @@ class Backend(EngineBackend):
             words=words,
             seed=seed,
             retries=0,
-            expected_words=expected_words if prepared.lang_code in "ab" else None,
+            expected_words=expected_words,
         )
 
     def synth(

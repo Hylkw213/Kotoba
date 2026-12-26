@@ -22,6 +22,31 @@ abstract class AudioBackend {
   Future<void> dispose();
 }
 
+/// Another app took the sound (a call), or the headphones went away. A player
+/// pauses by itself then, but only one that is playing.
+Stream<void> soundTaken() async* {
+  final AudioSession session;
+  try {
+    session = await AudioSession.instance;
+  } catch (_) {
+    return; // no audio session here (tests)
+  }
+  final out = StreamController<void>();
+  final subs = [
+    session.becomingNoisyEventStream.listen(out.add),
+    session.interruptionEventStream.listen((e) {
+      if (e.begin && e.type != AudioInterruptionType.duck) out.add(null);
+    }),
+  ];
+  try {
+    yield* out.stream;
+  } finally {
+    for (final s in subs) {
+      unawaited(s.cancel());
+    }
+  }
+}
+
 /// [AudioBackend] on `just_audio` (ExoPlayer).
 class JustAudioBackend implements AudioBackend {
   JustAudioBackend({AudioPlayer? player}) : _p = player ?? AudioPlayer() {

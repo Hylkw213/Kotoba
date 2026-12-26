@@ -17,6 +17,9 @@ from typing import Any, AsyncIterator
 
 KEEPALIVE_INTERVAL_S = 15.0
 GLOBAL_TOPIC = "*"
+# Private topic: commands for the phone and what it follows on the desktop,
+# delivered live to the open `GET /api/phone/remote` streams only (never queued).
+REMOTE_TOPIC = "phone-remote"
 
 # Events a client must not miss (they end a job's lifecycle). Everything
 # else (progress ticks, chunk.ready, status snapshots) is superseded by

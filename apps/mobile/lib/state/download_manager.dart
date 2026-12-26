@@ -14,6 +14,7 @@ import '../protocol/book_text_loader.dart';
 import '../protocol/download_api.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
+import '../player/learning_model.dart';
 import '../player/text_source.dart';
 import '../storage/chunk_store.dart';
 import '../storage/download.dart';
@@ -421,6 +422,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
         if (identical(books[docId], b)) unawaited(pauseBook(docId));
       },
       onNewVoice: () => onNewVoice?.call(docId),
+      savedText: texts.current,
       now: _now,
       slots: transferSlots,
       // One request at a time per book: [maxDownloading] books then use
@@ -494,6 +496,8 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   /// voice reads. The download then stops by itself ([sentAll]).
   Future<void> startBook(DocSummary doc, {bool prepare = true}) async {
     unawaited(library.add(doc));
+    // At once, also for a book that waits its turn to download.
+    if (doc.textVersion != null) unawaited(texts.fetch(doc));
     final have = books[doc.id];
     _pausedBooks.remove(doc.id);
     if (have != null) {
@@ -597,6 +601,9 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     try {
       for (final d in docs) {
         final b = books[d.id], now = d.textVersion;
+        if (b != null && b.isComplete && d.isReady) {
+          await b.fetchMissingText(d);
+        }
         if (b == null || now == null || now == b.textVersion) continue;
         if (!d.isReady || !b.hasText) continue;
         final api = app.api;
@@ -787,10 +794,10 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     // a binder call and a redraw of the shade).
     var notifiedAt = DateTime.fromMillisecondsSinceEpoch(0);
     try {
-      await api.download(
+      await _fetchFile(
         item.jobId,
         dest,
-        cancel: a.cancel,
+        a,
         onProgress: (done, total) {
           a.done = done;
           a.total = total;
@@ -821,6 +828,13 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
         await writeTextSidecar(
           textSidecarPath(dest.path),
           await api.getTextChunks(doc.id),
+        );
+      } catch (_) {}
+      // Its translation, for reading them side by side offline (optional).
+      try {
+        await writeReference(
+          textSidecarPath(dest.path),
+          await api.getReferenceText(doc.id),
         );
       } catch (_) {}
       // The book's pictures, for the read-along view offline (optional).
@@ -873,6 +887,71 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       await _keepAlive.end(); // balances the begin above (ref-counted)
       notifyListeners();
+    }
+  }
+
+  /// How long a file download that lost the computer waits for it before it
+  /// counts as stopped.
+  @visibleForTesting
+  Duration fileWait = const Duration(minutes: 10);
+
+  /// Downloads a file; when the connection drops it goes on from where it
+  /// was as soon as the computer is back. Gives up after three times in a
+  /// row without a byte.
+  Future<void> _fetchFile(
+    String exportId,
+    File dest,
+    ActiveDownload a, {
+    required ProgressCallback onProgress,
+  }) async {
+    var emptyTries = 0;
+    while (true) {
+      final before = a.done;
+      try {
+        final api = app.api;
+        if (api == null) throw const SocketException('not paired');
+        await api.download(
+          exportId,
+          dest,
+          cancel: a.cancel,
+          onProgress: onProgress,
+        );
+        return;
+      } catch (e) {
+        if (e is ApiException ||
+            e is TransferCancelled ||
+            e is FileSystemException) {
+          rethrow;
+        }
+        emptyTries = a.done > before ? 0 : emptyTries + 1;
+        if (emptyTries >= 3) rethrow;
+        if (e is! TransferStalled) app.noteTransportError(e);
+        if (!await _connectedAgain(a.cancel)) rethrow;
+      }
+    }
+  }
+
+  /// True once the computer is in reach, false after [fileWait] without it.
+  Future<bool> _connectedAgain(CancelToken cancel) async {
+    if (app.isConnected) return true;
+    final c = Completer<bool>();
+    void look() {
+      if (app.isConnected && !c.isCompleted) c.complete(true);
+    }
+
+    app.addListener(look);
+    final off = cancel.listen(() {
+      if (!c.isCompleted) c.completeError(TransferCancelled());
+    });
+    final t = Timer(fileWait, () {
+      if (!c.isCompleted) c.complete(false);
+    });
+    try {
+      return await c.future;
+    } finally {
+      t.cancel();
+      off();
+      app.removeListener(look);
     }
   }
 
@@ -934,6 +1013,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       '${d.path}.part',
       if (d.timelinePath != null) d.timelinePath!,
       textSidecarPath(d.path),
+      learningSidecarPath(textSidecarPath(d.path)),
     ]) {
       try {
         await File(path).delete();

@@ -11,9 +11,11 @@ import {
   Chip,
   CloseButton,
   CoverCheck,
+  DropArea,
   EmptyState,
   ErrorText,
   FilePicker,
+  HiddenFileInput,
   Hint,
   IconButton,
   IconLink,
@@ -38,6 +40,7 @@ import {
   SegmentedControl,
   Select,
   Slider,
+  LevelTag,
   StatusDot,
   Switch,
   TaskProgress,
@@ -187,7 +190,7 @@ function Parts() {
         <Select variant="quiet" aria-label="quiet select"><option>1.0×</option></Select>
         <TextArea placeholder="Several lines" aria-label="text area" rows={2} />
       </Part>
-      <Part name="Switch, Checkbox, Radio, CoverCheck, FilePicker">
+      <Part name="Switch, Checkbox, Radio, CoverCheck, FilePicker, HiddenFileInput">
         <Switch label="switch" checked={on} onChange={setOn} />
         <Switch label="disabled" checked={false} disabled onChange={noop} />
         <Checkbox aria-label="checkbox" checked={on} onChange={setOn} />
@@ -196,6 +199,7 @@ function Parts() {
         <Radio name="gallery" aria-label="two" />
         <span className="gallery-cover"><CoverCheck as="checkbox" checked={on} onChange={() => setOn(!on)} aria-label="cover" /></span>
         <FilePicker aria-label="file">Choose files</FilePicker>
+        <HiddenFileInput aria-label="hidden file" />
       </Part>
       <Part name="Slider">
         <Slider className="gallery-slider" label="hover knob" min={0} max={100} value={level} onChange={setLevel} />
@@ -228,6 +232,11 @@ function Parts() {
         </div>
         {(["ok", "busy", "error", "off"] as const).map((t) => (
           <Hint as="span" key={t} className="gallery-status"><StatusDot tone={t} /> {t}</Hint>
+        ))}
+      </Part>
+      <Part name="LevelTag">
+        {([1, 2, 3, 4, 5] as const).map((step) => (
+          <LevelTag key={step} step={step}>N{6 - step}</LevelTag>
         ))}
       </Part>
 
@@ -276,6 +285,12 @@ function Parts() {
           <Notice status="error" onDismiss={noop}>Kokoro — not answering</Notice>
           <Notice status="busy" onDismiss={noop}>Preparing is paused: the graphics card is full.</Notice>
           <Notice action={<Button size="sm">Keep this book</Button>}>This book is deleted when you close it.</Notice>
+        </div>
+      </Part>
+      <Part name="DropArea">
+        <div className="gallery-wide">
+          <DropArea onFiles={noop}>Drop books here or <FilePicker variant="link">choose files</FilePicker></DropArea>
+          <DropArea center onFiles={noop}>Drop the book here<FilePicker>Choose a file…</FilePicker></DropArea>
         </div>
       </Part>
       <Part name="EmptyState">

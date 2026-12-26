@@ -490,6 +490,8 @@ class VoiceModels:
                     await self.engines.acquire(engine_id)
                     self._loaded_once.add(engine_id)
                     self._last_used[engine_id] = time.monotonic()
+                    if self.engines.on_voices_known:
+                        self.engines.on_voices_known()  # downloaded: books can use it now
                     return
                 except asyncio.CancelledError:
                     raise

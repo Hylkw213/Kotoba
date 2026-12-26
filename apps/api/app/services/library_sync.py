@@ -48,7 +48,7 @@ from pydantic import BaseModel
 from app import config
 from app.config import get_docs_dir
 from app.db import Database, Reads
-from app.services import doc_files, koreader_sidecar, library_io, library_scan, library_tidy
+from app.services import doc_files, koreader_sidecar, library_add, library_io, library_scan, library_tidy
 from app.services.documents import create_document_from_source
 from app.services.events import GLOBAL_TOPIC
 from app.services.extraction import delete_doc_dir, sniff_format, source_extension, source_path
@@ -454,6 +454,7 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
     db: Database = app.state.db
     library_path = await resolve_configured_library(db)
     deduplicated = await _remove_duplicate_imports(app, db)
+    await _put_added_locked(app, library_path)
 
     book_ids = await library_io.run(library_path, library_scan.scan_library, library_path, progress=True)
 
@@ -515,6 +516,32 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
         positions_updated=positions_updated,
         moved=len(moved),
     )
+
+
+# ---- books added in the app (services/library_add.py) ------------------------
+
+
+async def _put_added_locked(app: FastAPI, library_path: Path) -> bool:
+    done = await library_add.put_added_books(app.state.db, library_path)
+    if done:
+        await app.state.bus.publish(GLOBAL_TOPIC, "library.placed", {"doc_ids": done})
+    return bool(done)
+
+
+async def put_added(app: FastAPI) -> None:
+    """A book added in the app was read in: its file goes into the library
+    folder. One that can't be reached gets it when it answers again."""
+    async with _sync_lock(app):
+        try:
+            if await _put_added_locked(app, await resolve_configured_library(app.state.db)):
+                tidy_soon(app)
+        except library_scan.LibraryUnreachable as exc:
+            await _set_status(app, LibraryStatus(reachable=False, detail=exc.detail))
+            _start_retry(app)
+        except library_scan.LibraryScanError:
+            return  # no folder (any more)
+        except Exception:
+            _log.warning("putting an added book in the library folder failed", exc_info=True)
 
 
 # ---- keeping the folder tidy (services/library_tidy.py) ----------------------

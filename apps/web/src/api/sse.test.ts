@@ -119,6 +119,19 @@ describe("subscribeToEvents", () => {
     expect(FakeEventSource.instances[0].closed).toBe(false);
   });
 
+  it("says when the connection is back, not when it opens first", () => {
+    const back = vi.fn();
+    const sub = subscribeToEvents("/api/events", {}, undefined, back);
+    const source = FakeEventSource.instances[0];
+    source.emit("open", "{}");
+    expect(back).not.toHaveBeenCalled();
+    source.emit("open", "{}");
+    expect(back).toHaveBeenCalledTimes(1);
+    sub.close();
+    source.emit("open", "{}");
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
   it("double close is a no-op", () => {
     const sub1 = subscribeToEvents("/api/docs/d1/events", { foo: vi.fn() });
     const sub2 = subscribeToEvents("/api/docs/d1/events", { bar: vi.fn() });

@@ -19,6 +19,7 @@ const baseDoc: Document = {
   engine_id: null,
   voice_id: null,
   speed: 1,
+  learning: false,
   skip_captions: false,
   skip_footnotes: false,
   skip_tables: false,

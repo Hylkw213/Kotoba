@@ -30,7 +30,7 @@ function doc(over: Partial<Document>): Document {
 }
 
 describe("selectContinueItems", () => {
-  it("keeps only started, unfinished, ready, library, non-trashed docs", () => {
+  it("keeps only started, unfinished, ready, non-trashed docs", () => {
     const at = daysAgo(1);
     const docs = [
       doc({ id: "ok", last_active_at: at }),
@@ -43,7 +43,7 @@ describe("selectContinueItems", () => {
       doc({ id: "ext", status: "extracting", last_active_at: at }),
       doc({ id: "pos", reading_progress: null, position_sentence_id: "s1", last_active_at: at }),
     ];
-    expect(selectContinueItems(docs, 12, NOW).map((d) => d.id).sort()).toEqual(["ok", "pos"]);
+    expect(selectContinueItems(docs, 12, NOW).map((d) => d.id).sort()).toEqual(["ok", "pos", "upload"]);
   });
 
   it("orders by last_active_at desc", () => {

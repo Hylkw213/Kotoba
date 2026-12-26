@@ -5,8 +5,10 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { sentenceText } from "../lib/bookmarks";
 import { useBookmarksStore } from "../store/bookmarks";
+import { usePlayer } from "../player/PlayerContext";
+import { useLearningStore } from "../store/learning";
 import { useReaderStore } from "../store/reader";
-import { Menu, MenuItem, useOutsidePress } from "../ui";
+import { Menu, MenuItem, MenuSeparator, useOutsidePress } from "../ui";
 
 interface MenuState {
   x: number;
@@ -14,6 +16,8 @@ interface MenuState {
   sentenceId: string;
   endSentenceId: string | null;
   quote: string;
+  /** Every sentence it is about. */
+  ids: string[];
   /** An existing bookmark that covers the clicked sentence. */
   existingId: string | null;
 }
@@ -41,6 +45,7 @@ export function useSentenceContextMenu(
   /** sentence id -> id of a bookmark covering it. */
   bookmarkBySentence: ReadonlyMap<string, string>,
 ): { onContextMenu: (e: ReactMouseEvent) => void; menu: ReactNode } {
+  const player = usePlayer();
   const [state, setState] = useState<MenuState | null>(null);
   const close = useCallback(() => setState(null), []);
 
@@ -61,6 +66,7 @@ export function useSentenceContextMenu(
         x: e.clientX,
         y: e.clientY,
         sentenceId: first,
+        ids,
         endSentenceId: last !== first ? last : null,
         quote: ids.map((id) => sentenceText(text, id)).join(" "),
         existingId: ids.length === 1 ? (bookmarkBySentence.get(clicked) ?? null) : null,
@@ -85,6 +91,7 @@ export function useSentenceContextMenu(
 
   let menu: ReactNode = null;
   if (state) {
+    const learning = useLearningStore.getState();
     const range = state.endSentenceId !== null;
     const run = (fn: () => void | Promise<unknown>) => () => {
       close();
@@ -99,6 +106,19 @@ export function useSentenceContextMenu(
         onClose={close}
         style={{ left: Math.min(state.x, window.innerWidth - 220), top: Math.min(state.y, window.innerHeight - 120) }}
       >
+        {learning.language && (
+          <>
+            <MenuItem
+              onSelect={run(() => {
+                useReaderStore.getState().setFollowingPlayback(true);
+                player.seekToSentence(state.sentenceId);
+              })}
+            >
+              Read from here
+            </MenuItem>
+            <MenuSeparator />
+          </>
+        )}
         {state.existingId ? (
           <>
             <MenuItem onSelect={run(() => useBookmarksStore.getState().openEditor({ mode: "edit", id: state.existingId! }))}>
@@ -131,6 +151,26 @@ export function useSentenceContextMenu(
             >
               {range ? "Bookmark selection with note…" : "Bookmark with note…"}
             </MenuItem>
+          </>
+        )}
+        {learning.language && (
+          <>
+            <MenuSeparator />
+            {learning.text?.kind === "edition" && (
+              <MenuItem onSelect={run(() => learning.setDialog({ kind: "match", sentenceIds: state.ids.slice(0, 20) }))}>
+                Correct the translation…
+              </MenuItem>
+            )}
+            <MenuItem
+              onSelect={run(() => {
+                learning.setLoop({ start: state.ids[0], end: state.ids[state.ids.length - 1] });
+                useReaderStore.getState().setFollowingPlayback(true);
+                player.seekToSentence(state.ids[0]);
+              })}
+            >
+              {range ? "Repeat the selection" : "Repeat this sentence"}
+            </MenuItem>
+            {learning.loop && <MenuItem onSelect={run(() => learning.setLoop(null))}>Stop repeating</MenuItem>}
           </>
         )}
       </Menu>

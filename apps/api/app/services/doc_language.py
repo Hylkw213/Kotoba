@@ -369,6 +369,49 @@ async def choose_voice(db: Database, engines: Any, doc_id: str, language: str | 
     return None
 
 
+async def fit_voices(app: Any) -> int:
+    """A voice in their own language for the books that were added before any
+    voice here spoke it: a voice model was downloaded since, or said for the
+    first time which voices it has. Only books nobody chose a voice for
+    (`choose_voice`), and not a downloaded one, which would be made again.
+    Returns how many changed."""
+    from app.services import mixed_voices
+
+    db: Database = app.state.db
+    cur = await db.execute(
+        "SELECT id, language, language_override FROM documents WHERE status = 'ready' AND deleted_at IS NULL "
+        "AND audio_mode IS NOT 'full'"
+    )
+    changed = 0
+    for row in await cur.fetchall():
+        choice = await choose_voice(db, app.state.engines, row["id"], effective(row))
+        if choice is None:
+            continue
+        async with mixed_voices.lock(app):
+            async with db.transaction() as tx:
+                stored = await store_voice(tx, row["id"], choice)
+            if stored and choice.old_engine_id and choice.old_voice_id:
+                old, new = (choice.old_engine_id, choice.old_voice_id), (choice.engine_id, choice.voice_id)
+                at = await (await db.execute("SELECT position_sentence_id FROM documents WHERE id = ?", (row["id"],))).fetchone()
+                await mixed_voices.change_voice(
+                    app, row["id"], old, new, chunk_id=None, sentence_id=at["position_sentence_id"] if at else None
+                )
+        changed += stored
+    return changed
+
+
+async def run_fit_voices(app: Any) -> None:
+    """In the background, when a model's voices become known: never raises."""
+    from app.services.events import GLOBAL_TOPIC
+
+    try:
+        if n := await fit_voices(app):
+            _log.info("%d book(s) got a voice in their own language", n)
+            await app.state.bus.publish(GLOBAL_TOPIC, "settings.changed", {"reason": "language"})
+    except Exception:
+        _log.warning("choosing voices for the books' languages failed", exc_info=True)
+
+
 async def backfill(db: Database, docs_dir: Path) -> int:
     """Brings ready documents extracted before `LANGUAGE_VERSION` up to
     date: chapter languages in text.json, and `documents.language` (see
@@ -417,3 +460,12 @@ async def run_backfill(app) -> None:
         raise
     except Exception:
         _log.warning("language backfill failed", exc_info=True)
+
+
+async def being_learned(db: Database) -> list[str]:
+    """The languages of the books in Learning (#325), primary subtags."""
+    rows = await db.execute_fetchall(
+        "SELECT DISTINCT COALESCE(language_override, language) AS language FROM documents "
+        "WHERE learning = 1 AND deleted_at IS NULL"
+    )
+    return sorted({p for r in rows if (p := primary(r["language"]))})

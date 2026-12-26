@@ -514,6 +514,13 @@
   }
 }
 
+@media (max-width: 640px) {
+  /* no room: the S key does the same */
+  .player-bar-turtle {
+    display: none;
+  }
+}
+
 @media (max-width: 720px) {
   .player-bar-voice {
     display: none;
@@ -604,4 +611,20 @@
   right: 50%;
   transform: translateX(50%);
   min-width: 160px;
+}
+
+/* Narrower than all the buttons together. What goes is within reach elsewhere:
+ * the title, the chapters and the bookmarks are in the reader's own bar, and
+ * a right-click on a sentence bookmarks it. A failure keeps its room. */
+@media (max-width: 560px) {
+  .player-bar:not(:has(.state-failed)) { grid-template-columns: 56px 1fr auto; }
+  .player-bar-left:not(:has(.state-failed)) .player-bar-meta,
+  .player-bar-left > .player-bar-icon,
+  .player-bar-transport > :is(:first-child, :last-child) { display: none; }
+  .player-bar-transport { gap: var(--space-2); }
+}
+
+@media (max-width: 420px) {
+  .player-bar:not(:has(.state-failed)) { grid-template-columns: 1fr auto; }
+  .player-bar-left:not(:has(.state-failed)) { display: none; }
 }

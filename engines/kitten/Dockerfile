@@ -5,7 +5,8 @@ FROM audiobook-engine-base
 # kittenml --no-deps: its declared deps include phonemizer (GPL-3.0), which
 # would load libespeak-ng in-process; engine_kitten runs the espeak-ng
 # program through engine_kokoro/espeak_cli.py instead (ADR 0026).
-# faster-whisper is the word aligner (engines/common/align.py).
+# faster-whisper is the word aligner (engines/common/align.py): only for audio
+# made before Kitten had word times of its own.
 RUN pip install --no-cache-dir \
         "misaki==0.9.4" num2words huggingface-hub numpy transformers \
         onnxruntime scipy safetensors soundfile "faster-whisper==1.2.1" \

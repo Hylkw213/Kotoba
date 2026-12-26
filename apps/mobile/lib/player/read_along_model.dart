@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -84,6 +85,43 @@ class ReadAlongModel extends ChangeNotifier {
       _loading = false;
     }
     notifyListeners();
+  }
+
+  Map<String, List<int>>? _entriesOf;
+  ReadAlongIndex? _entriesFor;
+
+  /// The whole text of sentence [id], which can run on into the next entry;
+  /// null when it is not in the text shown.
+  String? sentenceText(String id) {
+    final idx = index, range = book?.sentences[id];
+    if (idx == null || range == null) return null;
+    if (!identical(idx, _entriesFor)) {
+      _entriesFor = idx;
+      final of = _entriesOf = {};
+      for (final (i, e) in idx.entries.indexed) {
+        for (final s in e.chunk.sentenceIds) {
+          (of[s] ??= []).add(i);
+        }
+      }
+    }
+    final out = StringBuffer();
+    var at = range.start;
+    for (final i in _entriesOf![id] ?? const <int>[]) {
+      final e = idx.entries[i], from = e.chunk.charStart;
+      final start = math.max(at, from);
+      final end = math.min(range.end, e.chunk.charEnd);
+      if (end <= start) continue;
+      out
+        ..write(' ' * (start - at)) // what separates the two entries
+        ..write(
+          e.chunk.text.substring(
+            e.codePoints.unit(start - from),
+            e.codePoints.unit(end - from),
+          ),
+        );
+      at = end;
+    }
+    return out.isEmpty ? null : out.toString();
   }
 
   List<ChunkWord>? wordsFor(String chunkId) => _words[chunkId];

@@ -204,6 +204,7 @@ class CliEspeakBackend:
         self._binary = binary
         self._voice = voice
         self._remove_flags = language_switch == "remove-flags"
+        self._known: dict[str, str] = {}  # espeak's output for a word, see `prepare_words`
         self._phonemize_one = functools.lru_cache(maxsize=CACHE_SIZE)(self._phonemize_uncached)
 
     def phonemize(self, text: list[str]) -> list[str]:
@@ -220,6 +221,23 @@ class CliEspeakBackend:
                 return []
             out.append(ps)
         return out
+
+    def prepare_words(self, words: list[str]) -> None:
+        """Has espeak say `words`, each on its own, in one run instead of one
+        each. `phonemize` then finds them here."""
+        pieces = {p for w in words for p in _PUNCT_RE.split(w) if p and p.strip()} - self._known.keys()
+        # Text espeak would find more than one clause in is left out: its
+        # lines can't be told apart.
+        todo = [p for p in pieces if _to_ssml(p).count(_BREAK) == 1 and "\n" not in p]
+        if not todo:
+            return
+        lines = (self._run("".join(_to_ssml(p) for p in todo)) or "").split("\n")
+        # One line per clause, and empty ones after the last.
+        if len(lines) < len(todo) or any(lines[len(todo) :]):
+            return
+        if len(self._known) > 4 * CACHE_SIZE:
+            self._known.clear()
+        self._known.update(zip(todo, lines))
 
     # -- internals -------------------------------------------------------
 
@@ -275,6 +293,8 @@ class CliEspeakBackend:
         # No shell, and the text is on stdin, so text starting with '-' is
         # never an option. A NUL means nothing to espeak.
         text = text.replace("\0", " ")
+        if text in self._known:
+            return self._known[text]
         # SSML mode (-m) only so every clause can end in `<break/>`. The
         # CLI prints phonemes after espeak-ng's intonation pass, which
         # gives a clause with no primary stress one on its strongest
@@ -292,18 +312,21 @@ class CliEspeakBackend:
         # `--tie`, whose default is U+0361, not `--tie=<U+0361>`. The
         # trailing newline matters: without it espeak-ng's stdin reader
         # loses the last character.
+        return self._run(_to_ssml(text))
+
+    def _run(self, ssml: str) -> str | None:
         argv = [self._binary, "-q", "-m", "--ipa", "--tie", "-v", self._voice, "--stdin"]
         try:
-            proc = subprocess.run(argv, input=(_to_ssml(text) + "\n").encode("utf-8"), capture_output=True, timeout=TIMEOUT_S)
+            proc = subprocess.run(argv, input=(ssml + "\n").encode("utf-8"), capture_output=True, timeout=TIMEOUT_S)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            logger.warning("%s failed on %r: %s", ESPEAK_BIN, text[:80], exc)
+            logger.warning("%s failed on %r: %s", ESPEAK_BIN, ssml[:80], exc)
             return None
         if proc.returncode != 0:
             logger.warning(
                 "%s exited %d on %r: %s",
                 ESPEAK_BIN,
                 proc.returncode,
-                text[:80],
+                ssml[:80],
                 proc.stderr.decode("utf-8", "replace").strip()[:200],
             )
             return None

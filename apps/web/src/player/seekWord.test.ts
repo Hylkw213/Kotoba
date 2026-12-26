@@ -19,7 +19,7 @@ vi.mock("./playerRuntime", () => ({
   getChunks: () => h.chunks,
   getDoc: () => ({ id: "doc1" }),
   getText: vi.fn(),
-  getSentenceMap: () => new Map([["s1", { char_start: 0, char_end: 40 }]]),
+  getSentenceMap: () => new Map([["s1", { char_start: 0, char_end: 40 }], ["s2", { char_start: 20, char_end: 40 }]]),
   isActivePlaybackState: (s: string) => s === "playing",
   isChunkSkipped: vi.fn(),
 }));
@@ -57,6 +57,15 @@ describe("seekToSentence word clicks", () => {
     const r = rt() as { engine: { seekToChunk: ReturnType<typeof vi.fn> } };
     seekToSentence(r as never, "s1", 26); // "six" is global 25..28
     expect(r.engine.seekToChunk).toHaveBeenCalledWith("k2", 0.5);
+  });
+
+  it("a sentence whose audio isn't loaded starts where it does once that is there", () => {
+    h.chunks = [{ ...chunk("k1", 0, 0, 40, "One two three four; five six seven eight."), sentence_ids: ["s0", "s2"] }];
+    const r = rt() as { engine: { seekToChunk: ReturnType<typeof vi.fn> } };
+    seekToSentence(r as never, "s2");
+    const { resolveOffsetS } = r.engine.seekToChunk.mock.calls[0][2];
+    h.decoded.set("k1", { words: [{ w: "One", s: 0, e: 0.3, char_start: 0, char_end: 3 }, { w: "five", s: 2.5, e: 2.8, char_start: 20, char_end: 24 }] });
+    expect(resolveOffsetS()).toBe(2.5);
   });
 
   const flush = () => new Promise((r) => setTimeout(r, 0));

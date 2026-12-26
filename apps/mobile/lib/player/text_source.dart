@@ -6,6 +6,7 @@ import '../protocol/book_text_loader.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
 import '../protocol/text_models.dart';
+import '../storage/chunk_store.dart';
 import '../storage/json_file.dart';
 
 /// Where a downloaded export's book text is kept: next to the audio file.
@@ -13,9 +14,10 @@ String textSidecarPath(String audioPath) => '$audioPath.text.json';
 
 /// Writes [chunks] to [path] (the offline copy of the book's text).
 Future<void> writeTextSidecar(String path, List<TextChunk> chunks) async {
-  final f = File(path);
-  await f.parent.create(recursive: true);
-  await f.writeAsString(jsonEncode([for (final c in chunks) c.toJson()]));
+  await ChunkStore.writeText(
+    path,
+    jsonEncode([for (final c in chunks) c.toJson()]),
+  );
 }
 
 /// Reads a text sidecar; null when absent or unreadable.

@@ -18,9 +18,9 @@ engines:
     # but nothing deploys a pool any more -- see ADR 11.
     coresident: true
     default_voice: af_heart
-    description: Fast and clear. English, Spanish, French, Italian, Portuguese and Hindi.
+    description: Fast and clear. English, Spanish, French, Italian, Portuguese, Hindi, Japanese and Chinese.
     license: Apache-2.0
-    languages: [en-US, en-GB, es, fr, hi, it, pt-BR]
+    languages: [en-US, en-GB, es, fr, hi, it, ja, pt-BR, zh]
     download_mb: {gpu: 330, cpu: 330}
     speed: {gpu: 30, cpu: 5}
     # RAM one engine process holds once loaded (MB), the automatic pool's
@@ -54,9 +54,9 @@ engines:
     coresident: true
     default_voice: en-US_Savannah
     optional: true
-    description: More expressive, in 20 languages. Slower; best with a graphics card.
+    description: More expressive, in 22 languages. Slower; best with a graphics card.
     license: Apache-2.0
-    languages: [en-US, en-GB, cs, da, de, es, fi, fr, hi, it, ko, nl, "no", pl, pt-BR, ro, ru, sv, tr, uk]
+    languages: [en-US, en-GB, cs, da, de, es, fi, fr, hi, it, ja, ko, nl, "no", pl, pt-BR, ro, ru, sv, tr, uk, zh]
     download_mb: {gpu: 2545, cpu: 2545}
     speed: {gpu: 4, cpu: 1.5}
     cpu_per_engine: 3  # + the aligner (2 threads)
@@ -70,9 +70,9 @@ engines:
     default_voice: en-US_narrator_f
     optional: true
     gpu_only: true
-    description: The most natural voices, in 16 languages. Needs a graphics card with 8 GB free.
+    description: The most natural voices, in 18 languages. Needs a graphics card with 8 GB free.
     license: Apache-2.0
-    languages: [en-US, en-GB, da, de, es, fi, fr, it, ko, nl, "no", pl, pt, ru, sv, tr]
+    languages: [en-US, en-GB, da, de, es, fi, fr, it, ja, ko, nl, "no", pl, pt, ru, sv, tr, zh]
     download_mb: {gpu: 5110}
     speed: {gpu: 1.2}
     cpu_per_engine: 3  # + the aligner (2 threads)

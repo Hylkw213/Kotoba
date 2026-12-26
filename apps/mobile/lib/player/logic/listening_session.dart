@@ -89,7 +89,7 @@ class ListeningSessionTracker {
             .inMilliseconds
             .clamp(0, maxTick.inMilliseconds);
         live.listenedS += ms / 1000;
-        live.contentS += ms / 1000 * (s.speed > 0 ? s.speed : 1.0);
+        live.contentS += ms / 1000 * (s.speed >= 0 ? s.speed : 1.0);
       }
       live.lastTick = now;
       live.lastActive = now;

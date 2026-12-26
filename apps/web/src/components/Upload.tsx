@@ -1,8 +1,7 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { useReaderStore } from "../store/reader";
 import { addAndOpen, EXTENSIONS, MIME_TYPES, runSummary, useUploadsStore } from "../store/uploads";
-import { isDragFromPage } from "../lib/useWindowDrop";
-import { ErrorText, FilePicker } from "../ui";
+import { DropArea, ErrorText, FilePicker } from "../ui";
 
 export { uploadErrorMessage } from "../store/uploads";
 
@@ -19,10 +18,9 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
   const done = useUploadsStore((s) => s.done);
   const total = useUploadsStore((s) => s.total);
   const run = useUploadsStore((s) => s.run);
-  const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  async function handleFiles(files: FileList | null | undefined) {
+  async function handleFiles(files: Iterable<File> | null | undefined) {
     const list = files ? [...files] : [];
     if (inputRef.current) inputRef.current.value = "";
     await addAndOpen(list, onUploaded);
@@ -33,22 +31,7 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
   const summary = !running && (run.failed.length > 0 || run.added.length > 1) ? runSummary(run) : null;
 
   return (
-    <div
-      className={`upload-drop${dragging ? " dragging" : ""}`}
-      onDragOver={(e) => {
-        if (isDragFromPage()) return;
-        e.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={(e) => {
-        // Also tells the window-wide drop (`App.tsx`) that this one is handled.
-        e.preventDefault();
-        setDragging(false);
-        if (isDragFromPage()) return;
-        void handleFiles(e.dataTransfer.files);
-      }}
-    >
+    <DropArea className="upload-drop" onFiles={(files) => void handleFiles(files)}>
       {running ? (
         total > 1 ? `Uploading ${Math.min(done + 1, total)} of ${total}…` : "Uploading…"
       ) : (
@@ -82,6 +65,6 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
           )}
         </div>
       )}
-    </div>
+    </DropArea>
   );
 }
