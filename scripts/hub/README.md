@@ -26,6 +26,12 @@ window per worktree (issue #300).
   shows the worktree's name and its own coloured icon, and the pill in
   the bottom-left corner switches to another worktree.
 
+**Crash screen** (on the hub page for a running worktree, and in the pill's
+menu) opens that app at `/?crash`, which crashes it on purpose, so you can
+look at the "Something went wrong" screen. Reload there brings the app back.
+Only the dev server has it, not the released app
+(`apps/web/src/dev/crashOnPurpose.tsx`).
+
 Ctrl-C stops the hub and everything it started.
 
 ## The phone app
@@ -111,6 +117,13 @@ their own) is left out; the filter finds it.
 each file as a card with its diff (line numbers, added and removed
 lines), a **Viewed** box that folds it and is remembered until the file
 changes again, and large or generated files folded to start with.
+
+**`hub check`** opens the running worktree in a hidden browser and visits
+every page (also in a narrow window), settings category and book, and a
+book's menu and dialogs. It fails when one shows "Something went wrong", is
+empty, throws an uncaught error or gets a 5xx from the api, and prints the
+error and a screenshot. It changes nothing in the worktree's data. Run it
+before telling the maintainer a change is ready. It needs Chromium.
 
 Also: `hub status`, `hub down`, `hub list`, `hub serve` (the hub in the
 foreground, as `just hub` does).

@@ -528,9 +528,24 @@ async def _put_added_locked(app: FastAPI, library_path: Path) -> bool:
     return bool(done)
 
 
-async def put_added(app: FastAPI) -> None:
+async def put_added(app: FastAPI, asked: str | None = None) -> None:
     """A book added in the app was read in: its file goes into the library
-    folder. One that can't be reached gets it when it answers again."""
+    folder. One that can't be reached gets it when it answers again.
+
+    `asked`: the user just moved this book there, so they hear it
+    (`library.not_placed`) when that didn't work."""
+    await _put_added(app)
+    if asked is None:
+        return
+    row = await (await app.state.db.execute(
+        "SELECT title FROM documents WHERE id = ? AND to_library = 1 AND library_book_id IS NULL "
+        "AND status = 'ready' AND deleted_at IS NULL", (asked,)
+    )).fetchone()
+    if row is not None:
+        await app.state.bus.publish(GLOBAL_TOPIC, "library.not_placed", {"doc_id": asked, "title": row["title"]})
+
+
+async def _put_added(app: FastAPI) -> None:
     async with _sync_lock(app):
         try:
             if await _put_added_locked(app, await resolve_configured_library(app.state.db)):

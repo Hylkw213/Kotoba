@@ -23,3 +23,7 @@ it("opens a book at a saved word's place, only that time", () => {
   navigateToDoc("d1");
   expect(useLearningStore.getState().place).toBeNull();
 });
+
+it("a damaged link is no book", () => {
+  expect(parseDocIdFromHash("#/doc/%E0%A4%A")).toBeNull();
+});

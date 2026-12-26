@@ -1,68 +1,110 @@
-/* Error boundary screen: one calm centred card. Neutral palette only. */
+/* The crash screen: laid out here, its look comes from the parts in it. */
 
 .error-boundary {
-  min-height: 100vh;
+  box-sizing: border-box;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: var(--space-9);
+  min-height: 100vh;
+  /* From the top, not centred: opening the details moves nothing above them. */
+  padding: max(var(--space-11), 24vh) var(--space-9) var(--space-11);
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
 }
 
-.error-boundary-panel {
-  width: min(480px, 100%);
-  padding: var(--space-9) var(--space-9) var(--space-9);
-  background: var(--bg-raised);
+.error-boundary-mark {
+  flex: none;
+  width: 64px;
+  height: 64px;
+}
+
+.error-boundary-text {
+  flex: none;
+}
+
+/* As wide as its longest text, so "Copied" moves nothing. */
+.error-boundary-copy {
+  min-width: 128px;
+}
+
+.error-boundary-details {
+  width: min(640px, 100%);
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+}
+
+.error-boundary-details summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: fit-content;
+  margin: 0 auto;
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-2);
+  border-radius: var(--radius-lg);
+  list-style: none;
+  cursor: pointer;
+}
+
+.error-boundary-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.error-boundary-details summary:hover {
+  color: var(--text);
+}
+
+.error-boundary-details summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.error-boundary-details summary svg {
+  width: 16px;
+  height: 16px;
+  transition: transform 150ms ease-out;
+}
+
+.error-boundary-details[open] summary svg {
+  transform: rotate(90deg);
+}
+
+.error-boundary-report {
+  margin-top: var(--space-5);
+  padding: var(--space-7);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
 }
 
-.error-boundary-panel h1 {
-  margin: 0 0 var(--space-4);
-  font-size: var(--font-size-3xl);
-  font-weight: var(--weight-bold);
-  color: var(--text);
-}
-
 .error-boundary-message {
-  margin: 0 0 var(--space-7);
-  font-size: var(--font-size-lg);
-  line-height: var(--leading-normal);
-  color: var(--text-muted);
-  word-break: break-word;
-}
-
-.error-boundary-panel details {
-  margin-bottom: var(--space-8);
-  color: var(--text-muted);
+  margin: 0;
   font-size: var(--font-size-md);
-}
-
-.error-boundary-panel summary {
-  cursor: pointer;
-  width: fit-content;
-  border-radius: var(--radius-sm);
-}
-
-.error-boundary-panel summary:hover {
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-normal);
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
-.error-boundary-panel pre {
-  max-height: 40vh;
+/* One call per line: a wrapped stack can't be scanned. */
+.error-boundary-report pre {
+  max-height: 32vh;
+  margin: var(--space-5) 0 0;
   overflow: auto;
-  margin: var(--space-4) 0 0;
-  padding: var(--space-6);
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: var(--font-size-sm);
   line-height: var(--leading-normal);
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  white-space: pre-wrap;
-  word-break: break-word;
+  color: var(--text-muted);
+  white-space: pre;
+  scrollbar-width: thin;
 }
 
+.error-boundary-report pre:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .error-boundary-details summary svg {
+    transition: none;
+  }
+}

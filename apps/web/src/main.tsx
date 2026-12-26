@@ -4,6 +4,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { CrashOnPurpose } from "./dev/crashOnPurpose";
 import "@fontsource/opendyslexic/400.css";
 import "@fontsource/opendyslexic/700.css";
 import "./styles.css";
@@ -18,6 +19,7 @@ if (!rootEl) throw new Error("missing #root element");
 createRoot(rootEl).render(
   <StrictMode>
     <ErrorBoundary>
+      <CrashOnPurpose />
       <App />
     </ErrorBoundary>
   </StrictMode>,

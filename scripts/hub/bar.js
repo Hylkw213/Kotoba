@@ -46,7 +46,7 @@
     .sub{color:#b0b0b0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     a.row.me{background:#263a30}
     .foot{border-top:1px solid #333;margin-top:6px;padding:8px 8px 4px}
-    .foot a{color:#8fb9ff;text-decoration:none}
+    .foot a{display:block;padding:3px 0;color:#8fb9ff;text-decoration:none}
   </style>
   <div class="menu" id="menu" role="menu" aria-label="Kotoba worktrees"></div>
   <div class="bar">
@@ -77,7 +77,7 @@
     menu.innerHTML = GROUPS.map(([k, t]) => {
       const items = data.list.filter((w) => w.move === k || (k === "open" && ["done", "empty"].includes(w.move) && w.name === data.me)).sort((a, b) => pin(a) - pin(b));
       return items.length ? `<h2>${t}</h2>${items.map(rowHtml).join("")}` : "";
-    }).join("") + `<div class="foot"><a href="${esc(data.hub)}#${esc(data.me)}" role="menuitem">Open the hub: brief, changes, verdict</a></div>`;
+    }).join("") + `<div class="foot"><a href="${esc(data.hub)}#${esc(data.me)}" role="menuitem">Open the hub: brief, changes, verdict</a><a href="/?crash" role="menuitem" title="Crashes this app on purpose; Reload there brings it back">Show the crash screen</a></div>`;
   }
   // Its phone app: one click opens it (and starts it), in one tab per
   // worktree. The dot says whether it runs.

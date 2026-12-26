@@ -7,6 +7,7 @@ import asyncio
 import pytest
 
 from app.services import library_add, library_io, library_scan
+from app.services.events import GLOBAL_TOPIC
 from tests.dbwrite import write
 from tests.test_library import _build_epub_bytes, _configure_library, _wait_until_all_ready, fake_extraction  # noqa: F401
 
@@ -146,3 +147,44 @@ def test_a_file_that_comes_during_the_copy_is_not_overwritten(tmp_path):
 
     assert library_add._put(tmp_path / "Books", stored, "Postwar", {"Postwar.epub"}, progress=progress) == "Postwar (2).epub"
     assert (tmp_path / "Books" / "Postwar.epub").read_bytes() == b"theirs" and names(tmp_path / "Books") == ["Postwar (2).epub", "Postwar.epub"]
+
+
+async def test_an_upload_can_be_moved_to_the_folder_later(client, monkeypatch, folder, tmp_path):
+    await client.put("/api/settings", json={"default_ephemeral": True})
+    doc = await add(client, library="false")
+    await _wait_until_all_ready(client)
+    url = f"/api/docs/{doc['id']}/to-library"
+    assert (await client.post(url)).status_code == 409  # no folder
+
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    r = await client.post(url)
+    assert r.status_code == 202 and r.json()["ephemeral"] is False
+    (made,) = await placed(client)
+    assert made["id"] == doc["id"] and made["library_book_id"] == "Postwar.epub"
+    assert (await client.post(url)).status_code == 202  # there already
+    await asyncio.sleep(0.1)
+    assert names(folder) == ["Postwar.epub"]
+    assert (await client.post("/api/docs/doc-nope/to-library")).status_code == 404
+
+
+async def test_a_move_that_fails_is_said(client, monkeypatch, folder, tmp_path):
+    doc = await add(client)  # no folder yet
+    await _wait_until_all_ready(client)
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    real = library_add.os.rename
+
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(library_add.os, "rename", full)
+    sub = await client.app.state.bus.subscribe(GLOBAL_TOPIC)
+    await client.post(f"/api/docs/{doc['id']}/to-library")
+    async with asyncio.timeout(5):
+        name = ""
+        while name != "library.not_placed":
+            name, data = await sub.queue.get()
+    assert data["doc_id"] == doc["id"] and names(folder) == []
+    monkeypatch.setattr(library_add.os, "rename", real)
+    await client.post("/api/library/sync")  # and tried again
+    await placed(client)
+    assert names(folder) == ["Postwar.epub"]
