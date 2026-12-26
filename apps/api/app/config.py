@@ -31,6 +31,14 @@ def get_engine_uds() -> str | None:
     return os.environ.get("ENGINE_UDS") or None
 
 
+def allow_newer_schema() -> bool:
+    """`KOTOBA_ALLOW_NEWER_SCHEMA=1`: the desktop app sets it only after the
+    user forced a downgrade past a library format change (#317, #320). Then
+    a library from a newer Kotoba is opened anyway, with a loud warning,
+    instead of refused (db.NewerLibraryError)."""
+    return os.environ.get("KOTOBA_ALLOW_NEWER_SCHEMA") == "1"
+
+
 def get_max_upload_bytes() -> int:
     return int(os.environ.get("KOTOBA_MAX_UPLOAD_BYTES", str(1024**3)))
 
@@ -167,15 +175,15 @@ class EngineConfig(BaseModel):
     # `ENGINE_UDS_<ID>` env override. Empty means every replica uses the
     # global `ENGINE_UDS` transport (or plain TCP).
     uds_paths: list[str] = Field(default_factory=list)
-    # Voice models (ADR 0038). `optional`: off until the user turns it on
-    # in Settings (Kokoro is always on). `gpu_only`: never offered without
+    # Voice models (ADR 0038). `optional`: downloaded in Settings, its
+    # engine runs only while something needs it (Kokoro always runs). `gpu_only`: never offered without
     # a GPU. `download_mb`/`speed`: per device ("gpu"/"cpu"), for Settings
     # and the time estimate when preparing a book. `weights`: what it
     # downloads, for "is it downloaded" and "remove the download".
     description: str | None = None
     license: str | None = None
     # The languages its voices speak (as the engine's /info says once it
-    # runs), so Settings can say it while the model is off.
+    # runs), so Settings can say it before the model is downloaded.
     languages: list[str] = Field(default_factory=list)
     optional: bool = False
     gpu_only: bool = False
@@ -188,6 +196,17 @@ class EngineConfig(BaseModel):
     # cpu_count / cpu_per_engine of it (engine_scaler.py). None: no CPU
     # limit (Kokoro: its CPU phase is small, VRAM decides).
     cpu_per_engine: float | None = None
+    # RAM (MB) one engine process holds once loaded, per device ("gpu"/
+    # "cpu"): the automatic pool's first guess of what one more engine
+    # costs in RAM, until a loaded engine reports its own `ram_private_mb`
+    # (engine_scaler.py, #247). Unset: DEFAULT_RAM_MB.
+    ram_mb: dict[str, int] = Field(default_factory=dict)
+
+
+# What one engine process holds in RAM when engines.yaml doesn't say
+# (`EngineConfig.ram_mb`). Kokoro on ROCm measured 1.5 GB private (2.45 GB
+# RSS) for 1 GB of VRAM (#247): the torch + GPU runtime, whatever the model.
+DEFAULT_RAM_MB = 1600
 
 
 # Why a catalog entry can't run on this installation (`unavailable_reason`).

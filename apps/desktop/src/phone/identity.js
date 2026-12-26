@@ -51,7 +51,8 @@ function ensureDir(fs, dir) {
 }
 
 // Resolves { desktopId, cert, key, fingerprint }.
-async function loadOrCreate({ phoneDir, fs = nodeFs, generate = generateCert, randomUUID = crypto.randomUUID } = {}) {
+/** @param {{ phoneDir: string, fs?: typeof nodeFs, generate?: (desktopId: string) => Promise<{ cert: string, key: string }>, randomUUID?: () => string }} options */
+async function loadOrCreate({ phoneDir, fs = nodeFs, generate = generateCert, randomUUID = crypto.randomUUID }) {
   const file = path.join(phoneDir, FILE);
   try {
     const stored = JSON.parse(fs.readFileSync(file, "utf8"));

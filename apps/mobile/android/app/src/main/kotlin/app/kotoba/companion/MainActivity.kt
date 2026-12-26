@@ -130,6 +130,10 @@ class MainActivity : AudioServiceActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "deviceName" -> result.success(deviceName())
+                    // Media keys PLAY and PAUSE do what they say (#192).
+                    "separateMediaKeys" -> result.success(
+                        com.ryanheise.audioservice.KotobaMediaKeys.install()
+                    )
                     "openAppSettings" -> {
                         startActivity(
                             Intent(
@@ -181,13 +185,14 @@ class MainActivity : AudioServiceActivity() {
         if (readyEngine?.get() !== flutterEngine) {
             readyEngine = WeakReference(flutterEngine)
             dartReady = false
+            handedOver.clear() // a new engine: its Dart has none of them
         }
         shareChannel = MethodChannel(messenger, "app.kotoba.companion/share").also { ch ->
             ch.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "ready" -> {
                         dartReady = true
-                        val out = pending.toList()
+                        val out = pending.toList() + waitingFiles()
                         pending.clear()
                         result.success(out)
                     }
@@ -268,10 +273,50 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    // Received files are on disk (incomingDir) until Dart has added them and
+    // deletes them, so only problems wait in [pending]; "ready" lists the
+    // files. [handedOver] keeps a file that "ready" listed from also coming
+    // as "onShared".
     private fun deliver(files: List<Map<String, String?>>) {
-        if (files.isEmpty()) return
         val ch = shareChannel
-        if (dartReady && ch != null) ch.invokeMethod("onShared", files) else pending.addAll(files)
+        if (dartReady && ch != null) {
+            val out = files.filter { f -> f["path"]?.let { handedOver.add(it) } ?: true }
+            if (out.isNotEmpty()) ch.invokeMethod("onShared", out)
+        } else {
+            pending.addAll(files.filter { it["path"] == null })
+        }
+    }
+
+    // Not the cache dir: Android may clear that, and a file must survive the
+    // app being killed before Dart has added it (#190).
+    private fun incomingDir() = File(filesDir, "incoming")
+
+    // Files received but not yet added: this run's, and those of a run that
+    // was killed first. Only complete ones are named "<id>-<name>"; a copy in
+    // progress is "<id>.part", its type "<id>.mime".
+    private fun waitingFiles(): List<Map<String, String?>> {
+        File(cacheDir, "shared").deleteRecursively() // where they went before
+        val files = incomingDir().listFiles()?.sortedBy { it.name } ?: return emptyList()
+        val dayAgo = System.currentTimeMillis() - 24 * 3600 * 1000L
+        val out = mutableListOf<Map<String, String?>>()
+        for (f in files) {
+            val m = COMPLETE.matchEntire(f.name)
+            if (m == null) {
+                // "<id>.part" is a copy, cut off unless it is still being made;
+                // "<id>.mime" without its file or copy is one Dart has added.
+                val id = f.name.substringBefore('.')
+                if (files.any { it.name.startsWith("$id-") }) continue
+                val copying = files.any { it.name == "$id.part" }
+                if (f.name.endsWith(".part") && f.lastModified() >= dayAgo) continue
+                if (f.name.endsWith(".mime") && copying) continue
+                f.delete()
+                continue
+            }
+            if (!handedOver.add(f.absolutePath)) continue
+            val meta = File(f.parentFile, "${m.groupValues[1]}.mime")
+            out.add(received(f, m.groupValues[2], meta.takeIf { it.exists() }?.readText(), meta))
+        }
+        return out
     }
 
     private fun nameOf(uri: Uri): String? {
@@ -291,11 +336,14 @@ class MainActivity : AudioServiceActivity() {
         // app's own private files.
         if (uri.scheme != "content") throw SecurityException("unsupported uri scheme")
         val fname = (nameOf(uri) ?: "shared").replace('/', '_')
-        val dir = File(cacheDir, "shared").apply { mkdirs() }
-        val dest = File(dir, "${System.nanoTime()}-$fname")
+        val type = contentResolver.getType(uri) ?: mime
+        val dir = incomingDir().apply { mkdirs() }
+        val id = System.currentTimeMillis() * 1000 + seq.incrementAndGet() % 1000
+        val part = File(dir, "$id.part")
+        val dest = File(dir, "$id-$fname")
         try {
             contentResolver.openInputStream(uri)!!.use { ins ->
-                dest.outputStream().use { out ->
+                java.io.FileOutputStream(part).use { out ->
                     val buf = ByteArray(64 * 1024)
                     var total = 0L
                     while (true) {
@@ -305,14 +353,23 @@ class MainActivity : AudioServiceActivity() {
                         if (total > MAX_SHARE_BYTES) throw TooLarge()
                         out.write(buf, 0, n)
                     }
+                    out.fd.sync()
                 }
             }
+            if (type != null) File(dir, "$id.mime").writeText(type)
+            if (!part.renameTo(dest)) throw java.io.IOException("rename failed")
         } catch (e: Exception) {
-            dest.delete()
+            part.delete()
+            File(dir, "$id.mime").delete()
             throw e
         }
-        return mapOf("path" to dest.absolutePath, "name" to fname, "mime" to (contentResolver.getType(uri) ?: mime))
+        return received(dest, fname, type, File(dir, "$id.mime"))
     }
+
+    // What Dart gets for a received file. It deletes "path" and "meta" (the
+    // type, if any) once the book is added.
+    private fun received(file: File, name: String, mime: String?, meta: File) =
+        mapOf("path" to file.absolutePath, "name" to name, "mime" to mime, "meta" to meta.absolutePath)
 
     companion object {
         private const val MAX_SHARE_BYTES = 1L shl 30 // 1 GiB
@@ -323,6 +380,9 @@ class MainActivity : AudioServiceActivity() {
         private var dartReady = false
         private var readyEngine: WeakReference<FlutterEngine>? = null
         private val pending = mutableListOf<Map<String, String?>>()
+        private val handedOver = mutableSetOf<String>()
+        private val seq = java.util.concurrent.atomic.AtomicInteger()
+        private val COMPLETE = Regex("""(\d+)-(.+)""")
     }
 
     // Shows Android's "allow this app to run in the background" dialog; if

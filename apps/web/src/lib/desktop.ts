@@ -21,6 +21,8 @@ export interface KotobaDesktopBridge {
    * process knows the directory; no path is passed. Resolves "" or an error
    * message. Optional like `setOverlay`. */
   openLogFolder?(): Promise<string>;
+  /** The same for the library folder saved in Settings. */
+  openLibraryFolder?(): Promise<string>;
   /** Files opened with Kotoba from the file manager. Optional like the
    * others. */
   openedFiles?: OpenedFilesBridge;
@@ -67,6 +69,11 @@ export interface SetupStatus {
   detail?: string;
   /** Picking up an install an earlier launch didn't finish. */
   resumed?: boolean;
+  /** On an error: what happened and what to do, in plain words (shown),
+   * and the technical details (folded under "Show details"). When set, they
+   * take the place of `detail` (main.js's fail(), #244 and #253). */
+  advice?: string;
+  details?: string;
   /** On an error: a command to fix it, shown with a Copy button. */
   command?: string;
   buttons?: SetupButton[];
@@ -87,17 +94,68 @@ export interface AvailableUpdate {
   url: string;
   /** Plain text. */
   notes: string;
+  /** A test build (X.Y.Z-dev.N), not a release. */
+  testBuild?: boolean;
+  /** The user skipped it: still offered here, but no notice or mark. */
+  skipped?: boolean;
 }
 
 export interface UpdatesState {
   currentVersion: string;
-  /** The weekly check is on (off by default). */
+  /** This copy is a test build (X.Y.Z-dev.N). */
+  isTestBuild?: boolean;
+  /** "Show test builds" (Settings > Updates > Advanced), off by default. */
+  testBuilds?: boolean;
+  /** The automatic check is on (off by default): weekly, or daily with test builds. */
   weekly: boolean;
   /** Epoch milliseconds of the last check that got an answer. */
   checkedAt: number | null;
   available: AvailableUpdate | null;
   /** Set when a package manager installed this copy and should update it. */
   packageManager: "aur" | null;
+  /** Installing from inside the app (ADR 0047). Absent from an older desktop. */
+  install?: InstallState | null;
+}
+
+/** One release in Settings > Updates > All versions (#320). */
+export interface VersionEntry {
+  version: string;
+  url: string;
+  notes: string;
+  /** The library format its release.json gives, or null. */
+  schema: number | null;
+  /** How that format fits the library: "older" and "unknown" can only be forced. */
+  fit: "same" | "newer" | "older" | "unknown";
+  needsForce: boolean;
+  installed: boolean;
+  /** Only listed while "Show test builds" is on. */
+  testBuild?: boolean;
+}
+
+export interface VersionList {
+  /** Newest first. */
+  versions: VersionEntry[];
+  librarySchema: number | null;
+}
+
+/** How this copy was installed; only "appimage" and "nsis" install updates themselves. */
+export type InstallKind = "appimage" | "nsis" | "aur" | "deb" | "pacman" | "tar.gz";
+
+/** Where an in-app install is (`apps/desktop/src/updateinstall.js`). */
+export interface InstallState {
+  /** "backup": the library backup made before every install (#320). */
+  phase: "idle" | "backup" | "downloading" | "ready" | "error";
+  /** The version being (or that was) downloaded. */
+  version: string | null;
+  /** Bytes so far, of `total`. */
+  received: number;
+  total: number;
+  error: string | null;
+  /** "unwritable": the AppImage's folder can't be written to, so show the link. */
+  code: string | null;
+  kind: InstallKind | null;
+  /** This install can update itself. */
+  self: boolean;
 }
 
 export interface UpdatesBridge {
@@ -106,8 +164,21 @@ export interface UpdatesBridge {
   /** Asks GitHub for the latest release. */
   check(): Promise<UpdatesState | { error: string }>;
   setWeekly(on: boolean): Promise<UpdatesState>;
+  /** "Skip this version"; null takes it back. Optional: an older desktop has none. */
+  skip?(version: string | null): Promise<UpdatesState>;
+  /** Show test builds. Optional: an older desktop has none. */
+  setTestBuilds?(on: boolean): Promise<UpdatesState>;
   /** A weekly check found a new version. Returns an unsubscribe function. */
   onFound(cb: (update: AvailableUpdate) => void): () => void;
+  /** Download and check `version` (only on a click). Optional: an older desktop has none. */
+  install?(version: string, confirm?: string | null): Promise<InstallState | { error: string }>;
+  /** Every release from 1.0 on (#320). Asks GitHub. */
+  versions?(): Promise<VersionList | { error: string }>;
+  cancelInstall?(): Promise<InstallState>;
+  /** Start the downloaded version (Windows: run its installer). */
+  restart?(): Promise<boolean>;
+  /** The install state as it changes. Returns an unsubscribe function. */
+  onInstall?(cb: (state: InstallState) => void): () => void;
 }
 
 /** Where the speech engine runs: "auto" picks NVIDIA, then AMD, then CPU. */
@@ -140,6 +211,8 @@ export interface ChosenBackup {
   books: number;
   voices: number;
   audio: boolean;
+  /** Its finished books come back ready; without it every book is read again. */
+  with_text: boolean;
   library_files: number;
   had_library_folder: boolean;
   /** Where the library folder would go on this computer, or null. */

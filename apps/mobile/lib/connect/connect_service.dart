@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../protocol/kotoba_api.dart';
 import '../state/app_state.dart';
+import '../state/local_books.dart';
 import 'command_executor.dart';
 import 'connect_player.dart';
 import 'models.dart';
@@ -25,7 +26,12 @@ class ConnectService extends ChangeNotifier {
     this.deviceName,
     this.resendState,
     this.onBookmarksChanged,
+    this.onReferenceChanged,
+    this.onLearningChanged,
     this.bookmarkDebounce = const Duration(milliseconds: 500),
+    this.ownDeviceId,
+    this.onPositionChanged,
+    this.positionThrottle = const Duration(seconds: 10),
     this.backoffMin = const Duration(seconds: 1),
     this.backoffMax = const Duration(seconds: 30),
     Future<void> Function(Duration)? delay,
@@ -41,6 +47,9 @@ class ConnectService extends ChangeNotifier {
     required ConnectPlayer player,
     void Function()? resendState,
     void Function()? onBookmarksChanged,
+    void Function(String docId)? onReferenceChanged,
+    void Function()? onLearningChanged,
+    void Function()? onPositionChanged,
   }) => ConnectService(
     api: () => app.isConnected ? app.api : null,
     isConnected: () => app.isConnected,
@@ -50,6 +59,10 @@ class ConnectService extends ChangeNotifier {
     deviceName: () => app.deviceName,
     resendState: resendState,
     onBookmarksChanged: onBookmarksChanged,
+    onReferenceChanged: onReferenceChanged,
+    onLearningChanged: onLearningChanged,
+    ownDeviceId: () => app.credentials?.deviceId,
+    onPositionChanged: onPositionChanged,
   );
 
   final KotobaApi? Function() api;
@@ -62,6 +75,12 @@ class ConnectService extends ChangeNotifier {
   /// it rather than the name stored at pairing.
   final String? Function()? deviceName;
 
+  /// A book on the computer got another translation, more of it, or none.
+  final void Function(String docId)? onReferenceChanged;
+
+  /// A book was put in Learning, or taken out of it.
+  final void Function()? onLearningChanged;
+
   /// Re-sends the phone's playback state to the desktop (forced). Called when
   /// the remote stream opens (the desktop may have restarted and forgotten
   /// everything) and after every command.
@@ -72,6 +91,19 @@ class ConnectService extends ChangeNotifier {
   final void Function()? onBookmarksChanged;
   final Duration bookmarkDebounce;
   Timer? _bookmarkTimer;
+
+  /// This phone's device id: its own position pushes come back on the
+  /// stream too (`doc.position` with its `device_id`) and are skipped.
+  final String? Function()? ownDeviceId;
+
+  /// Called when another device (the computer) moved a book's place, at most
+  /// once per [positionThrottle]: the Library reloads, so its Continue card
+  /// follows (#246). A computer that is being listened to saves its place
+  /// every few seconds.
+  final void Function()? onPositionChanged;
+  final Duration positionThrottle;
+  Timer? _positionTimer;
+  bool _positionPending = false;
   final Duration backoffMin;
   final Duration backoffMax;
   final Future<void> Function(Duration) _delay;
@@ -266,7 +298,41 @@ class ConnectService extends ChangeNotifier {
         _bookmarkTimer = Timer(bookmarkDebounce, () {
           if (!_disposed) onBookmarksChanged?.call();
         });
+      case 'reference.changed':
+        final id = changedReference(j);
+        if (id != null) onReferenceChanged?.call(id);
+      case 'doc.learning':
+        onLearningChanged?.call();
+      case 'doc.position':
+        final from = j is Map ? j['device_id'] : null;
+        if (from != null && from == ownDeviceId?.call()) return;
+        _positionChanged();
     }
+  }
+
+  /// The book whose translation has another text; null for a mere step of
+  /// the progress.
+  @visibleForTesting
+  static String? changedReference(Object? data) => switch (data) {
+    {'doc_id': final String id, 'text_changed': true} => id,
+    _ => null,
+  };
+
+  /// The first change reloads at once; more within [positionThrottle] make
+  /// one more reload when it is over.
+  void _positionChanged() {
+    if (_positionTimer != null) {
+      _positionPending = true;
+      return;
+    }
+    onPositionChanged?.call();
+    _positionTimer = Timer(positionThrottle, () {
+      _positionTimer = null;
+      if (_positionPending && !_disposed) {
+        _positionPending = false;
+        _positionChanged();
+      }
+    });
   }
 
   // ---- sending to the desktop --------------------------------------------
@@ -311,7 +377,7 @@ class ConnectService extends ChangeNotifier {
   /// local player stays loaded (paused).
   Future<bool> transferToDesktop() async {
     final c = player.current;
-    if (c == null) return false;
+    if (c == null || LocalBooks.owns(c.download.docId)) return false;
     final wasPlaying = c.playing;
     await c.pause();
     final s = c.snapshot;
@@ -391,6 +457,7 @@ class ConnectService extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _bookmarkTimer?.cancel();
+    _positionTimer?.cancel();
     connectionChanges?.removeListener(_check);
     _stop();
     super.dispose();

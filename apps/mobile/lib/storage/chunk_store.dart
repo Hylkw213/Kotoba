@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
 import '../protocol/models.dart';
 import '../protocol/text_models.dart';
+import 'disk_flush.dart';
 import 'json_file.dart';
 
 /// One book's chunk list as saved next to its audio, so the book can be
@@ -161,11 +163,18 @@ class SavedIndex {
 /// as the doc id of every method here), and [promote] puts it in place.
 ///
 /// A chunk counts as saved once its `.opus` exists; files are written under
-/// a temporary name and renamed, the `.opus` last, so a crash never leaves a
-/// half chunk that looks saved.
+/// a temporary name and renamed, the `.opus` last, so the app dying never
+/// leaves a half chunk that looks saved. The phone itself dying (no power)
+/// can: parts are not flushed to the disk one by one (a flush takes a phone
+/// some 15 ms, which held a download at 2 MB/s whatever the Wi-Fi did), but
+/// together ([flush]), before `size.json` counts them. Those saved after
+/// that are looked at when the book is read again ([dropDamaged]).
 class ChunkStore {
-  ChunkStore(this.baseDir);
+  ChunkStore(this.baseDir, {this.flush = flushDisk});
   final Directory baseDir;
+
+  /// Has everything written so far on the disk when it completes.
+  final Future<void> Function() flush;
 
   static final _safe = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
 
@@ -382,7 +391,12 @@ class ChunkStore {
   /// Moves the text and pictures from the old folder to the new one.
   void _moveTextBack(String docId) {
     final dir = bookDir(docId), old = _oldDir(docId);
-    for (final n in const ['text.json', 'chunks.json', 'images']) {
+    for (final n in const [
+      'text.json',
+      'chunks.json',
+      'chunks.json.learning.json',
+      'images',
+    ]) {
       final from = p.join(old.path, n), to = p.join(dir.path, n);
       try {
         final type = FileSystemEntity.typeSync(from);
@@ -421,7 +435,11 @@ class ChunkStore {
     } catch (_) {}
   }
 
-  Future<void> _atomicWrite(File f, List<int> bytes, {bool sync = true}) async {
+  static Future<void> _atomicWrite(
+    File f,
+    List<int> bytes, {
+    bool sync = true,
+  }) async {
     final tmp = File('${f.path}.tmp');
     try {
       await tmp.writeAsBytes(bytes, flush: sync);
@@ -460,6 +478,24 @@ class ChunkStore {
     }
   }
 
+  List<int> _metaJson(double? durationS, List<ChunkWord>? words) => utf8.encode(
+    jsonEncode({
+      'duration_s': durationS,
+      if (words != null && words.any((w) => w.exact))
+        'timing_source': 'aligned',
+      if (words != null)
+        'words': [
+          for (final w in words)
+            {
+              's': w.startS,
+              'e': w.endS,
+              'char_start': w.charStart,
+              'char_end': w.charEnd,
+            },
+        ],
+    }),
+  );
+
   /// Saves one chunk; returns the bytes written.
   Future<int> saveChunk(
     String docId,
@@ -470,28 +506,11 @@ class ChunkStore {
   }) async {
     final dir = bookDir(docId);
     await dir.create(recursive: true);
-    final meta = utf8.encode(
-      jsonEncode({
-        'duration_s': durationS,
-        if (words != null)
-          'words': [
-            for (final w in words)
-              {
-                's': w.startS,
-                'e': w.endS,
-                'char_start': w.charStart,
-                'char_end': w.charEnd,
-              },
-          ],
-      }),
-    );
-    // Only the `.opus` (what marks the part saved) is synced to the disk: a
-    // `.json` a power cut left damaged reads as no word timings
-    // ([readMeta]), and each sync is a disk flush (~7 ms on the laptop's
-    // SSD one at a time). Renamed in this order either way, so a part
-    // never looks saved before its `.json` is written.
+    final meta = _metaJson(durationS, words);
+    // Not flushed (see the class). Renamed in this order, so a part never
+    // looks saved before its `.json` is written.
     await _atomicWrite(jsonFile(docId, chunkId), meta, sync: false);
-    await _atomicWrite(opusFile(docId, chunkId), opus);
+    await _atomicWrite(opusFile(docId, chunkId), opus, sync: false);
     final idx = _index.putIfAbsent(docId, SavedIndex.new);
     idx.ids.add(chunkId);
     if (durationS != null) idx.durations[chunkId] = durationS;
@@ -510,6 +529,27 @@ class ChunkStore {
       }
     }
     return out;
+  }
+
+  /// Removes the saved parts that a phone losing power left empty or cut
+  /// off; they are fetched again. Every part is checked for being empty,
+  /// those newer than the last [flush] (`size.json`) from start to end.
+  Future<void> dropDamaged(String docId) async {
+    final dir = bookDir(docId).path, size = _sizeFile(docId).path;
+    final Set<String> bad;
+    try {
+      bad = await Isolate.run(() => _damagedParts(dir, size));
+    } catch (_) {
+      return;
+    }
+    if (bad.isNotEmpty) await deleteParts(docId, bad);
+  }
+
+  /// Writes [text] to [path] so that it is either whole or not there.
+  static Future<void> writeText(String path, String text) async {
+    final f = File(path);
+    await f.parent.create(recursive: true);
+    await _atomicWrite(f, utf8.encode(text));
   }
 
   Future<Uint8List?> readOpus(String docId, String chunkId) async {
@@ -661,4 +701,52 @@ bool isOutOfSpace(Object e) {
   if (os != null && os.errorCode == 28) return true;
   final text = '${e.message} ${os?.message ?? ''}'.toLowerCase();
   return text.contains('no space left') || text.contains('not enough space');
+}
+
+Set<String> _damagedParts(String dir, String sizeFile) {
+  final d = Directory(dir);
+  if (!d.existsSync()) return const {};
+  final flushed = FileStat.statSync(sizeFile);
+  // A little earlier, for clocks that count in whole seconds.
+  final since = flushed.type == FileSystemEntityType.notFound
+      ? null
+      : flushed.modified.subtract(const Duration(seconds: 5));
+  final bad = <String>{};
+  for (final e in d.listSync()) {
+    if (e is! File || !e.path.endsWith('.opus')) continue;
+    try {
+      final s = e.statSync();
+      if (s.size == 0 ||
+          ((since == null || s.modified.isAfter(since)) &&
+              !isWholeOgg(e.readAsBytesSync()))) {
+        bad.add(p.basenameWithoutExtension(e.path));
+      }
+    } catch (_) {}
+  }
+  return bad;
+}
+
+/// Whether [b] is not an Ogg file that was cut off: its pages end where the
+/// file does. A file that isn't Ogg at all counts as whole, unless it is
+/// empty or zeros.
+bool isWholeOgg(Uint8List b) {
+  bool ogg(int at) =>
+      b[at] == 0x4F &&
+      b[at + 1] == 0x67 &&
+      b[at + 2] == 0x67 &&
+      b[at + 3] == 0x53;
+  if (b.length < 4) return b.isNotEmpty;
+  if (!ogg(0)) return b[0] != 0 || b[1] != 0 || b[2] != 0 || b[3] != 0;
+  var at = 0;
+  while (at < b.length) {
+    if (at + 27 > b.length || !ogg(at)) return false;
+    final segments = b[at + 26];
+    if (at + 27 + segments > b.length) return false;
+    var body = 0;
+    for (var i = 0; i < segments; i++) {
+      body += b[at + 27 + i];
+    }
+    at += 27 + segments + body;
+  }
+  return at == b.length;
 }

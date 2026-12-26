@@ -128,7 +128,10 @@ function proxyToSocket(request, { socketPath, token, url, httpRequest = http.req
     req.on("response", (res) => {
       responded = true;
       const nullBody = request.method === "HEAD" || [101, 204, 205, 304].includes(res.statusCode);
-      if (nullBody) res.resume();
+      // A reset while it is drained must not become an unhandled "aborted"
+      // error in the main process (#206); with a body, Readable.toWeb
+      // below listens for errors.
+      if (nullBody) res.on("error", () => {}).resume();
       else {
         // Mid-body drop: make sure the web stream errors instead of stalling.
         const abortBody = () => {
@@ -139,7 +142,7 @@ function proxyToSocket(request, { socketPath, token, url, httpRequest = http.req
           if (!res.complete) abortBody();
         });
       }
-      const response = new Response(nullBody ? null : Readable.toWeb(res), {
+      const response = new Response(nullBody ? null : /** @type {any} */ (Readable.toWeb(res)), {
         status: res.statusCode,
         statusText: res.statusMessage,
         headers: responseHeadersToForward(res.headers),
@@ -183,9 +186,9 @@ function proxyToDevServer(request, { devServer, url, httpRequest = http.request 
     req.on("error", fail);
     req.on("response", (res) => {
       const nullBody = request.method === "HEAD" || [101, 204, 205, 304].includes(res.statusCode);
-      if (nullBody) res.resume();
+      if (nullBody) res.on("error", () => {}).resume(); // (#206, as above)
       resolve(
-        new Response(nullBody ? null : Readable.toWeb(res), {
+        new Response(nullBody ? null : /** @type {any} */ (Readable.toWeb(res)), {
           status: res.statusCode,
           statusText: res.statusMessage,
           headers: responseHeadersToForward(res.headers),
@@ -394,6 +397,11 @@ function getOverSocket(socketPath, urlPath, { timeoutMs = 2000, httpRequest = ht
 // { status, body } (body parsed as JSON when it is JSON) or rejects. Used by
 // the engine scaler (src/scaler.js), which talks to the api from the main
 // process, not through the window.
+/**
+ * @param {any} socketPath
+ * @param {{ method?: string, path: string, token?: string, json?: any, timeoutMs?: number, httpRequest?: typeof http.request }} options
+ * @returns {Promise<{ status: number, body: any }>}
+ */
 function requestOverSocket(socketPath, { method = "GET", path: urlPath, token, json, timeoutMs = 5000, httpRequest = http.request }) {
   return new Promise((resolve, reject) => {
     const payload = json === undefined ? null : JSON.stringify(json);

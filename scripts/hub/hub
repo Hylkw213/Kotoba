@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Agents: how to put a worktree in front of the maintainer. See cli.mjs.
+exec node "$(dirname "$(readlink -f "$0")")/cli.mjs" "$@"

@@ -47,6 +47,7 @@ function rocmFlavor({ canAccess, renderNodes }) {
   return canAccess("/dev/kfd") && renderNodes().some(canAccess) ? "rocm" : "rocm-no-access";
 }
 
+/** @param {{ exists: Function, canAccess: Function, renderNodes: Function, env?: NodeJS.ProcessEnv, choice?: string }} host */
 function detect({ exists, canAccess, renderNodes, env = {}, choice = "auto" }) {
   if (FLAVORS.includes(env.KOTOBA_FLAVOR)) return { flavor: env.KOTOBA_FLAVOR };
   const hw = hardware({ exists });

@@ -45,10 +45,10 @@ describe("SpeedControl", () => {
     const trigger = container.querySelector(".player-bar-speed")!;
     expect(trigger.textContent).toBe("1.25×");
     click(trigger);
-    const chips = [...container.querySelectorAll(".player-bar-speed-chip")];
+    const chips = [...container.querySelectorAll(".player-bar-speed-presets .ui-segmented-option")];
     expect(chips.map((c) => c.textContent)).toEqual(["1.0×", "1.25×", "1.5×", "2.0×"]);
-    expect(chips[1].getAttribute("aria-pressed")).toBe("true");
-    click(chips[3]);
+    expect(chips[1].querySelector("input")!.checked).toBe(true);
+    click(chips[3].querySelector("input")!);
     expect(onChange).toHaveBeenLastCalledWith(2);
     click(container.querySelector('[aria-label="Faster"]')!);
     expect(onChange).toHaveBeenLastCalledWith(1.3);

@@ -1,3 +1,4 @@
+import { useLearningStore } from "../store/learning";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   useReaderStore,
@@ -10,15 +11,29 @@ import type {
 import { TextView } from "./TextView";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { RecenterButton } from "./RecenterButton";
+import { StartHint } from "./StartHint";
 import { BannerSlot } from "./bannerSlot";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { BookmarksHost } from "./BookmarksHost";
 import { BookmarksMenu } from "./BookmarksMenu";
 import { BookSearch } from "./BookSearch";
+import { LearningHost } from "./LearningHost";
+import { LearningMenu } from "./LearningMenu";
 import { ReadingSettingsMenu } from "./ReadingSettings";
 import { usePlayer } from "../player/PlayerContext";
 import { CoverThumb } from "./CoverThumb";
-import { IconChapters, IconClose, IconCollapse, IconExpand } from "./icons";
+import { IconChapters, IconClose, IconCollapse, IconExpand, IconPages, IconTextLines } from "../ui/icons";
+import {
+  Button,
+  EmptyState,
+  ErrorText,
+  IconButton,
+  Menu,
+  MenuItem,
+  Notice,
+  SegmentedControl,
+  useDropdown,
+} from "../ui";
 import { useAudioStore } from "../store/audio";
 import { chapterLengthsS, formatChapterLength } from "./chapterLengths";
 import { docCoverUrl } from "../api/client";
@@ -30,53 +45,58 @@ import { AudioModeButton, AudioModeCaption, useAudioModeToggle, type AudioModeTo
 
 function ListenModeTabs({ mode, onChange }: { mode: ListenMode; onChange: (mode: ListenMode) => void }) {
   return (
-    <div className="listen-mode-tabs" role="tablist" aria-label="How to listen">
-      {(
+    <SegmentedControl
+      kind="tabs"
+      className="listen-mode-tabs"
+      label="How to listen"
+      value={mode}
+      options={[
+        ["listen", "Listen"],
         [
-          ["listen", "Listen"],
-          ["read", "Read & Listen"],
-        ] as const
-      ).map(([value, label]) => (
-        <button
-          key={value}
-          type="button"
-          role="tab"
-          aria-selected={mode === value}
-          className={`listen-mode-tab${mode === value ? " active" : ""}`}
-          onClick={() => onChange(value)}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
+          "read",
+          // One inline span, so the space before "&" survives the flex
+          // button. The tail is left out in a narrow window (styles.css), so
+          // the header stays one row.
+          <span>
+            Read<span className="listen-mode-tab-tail"> &amp; Listen</span>
+          </span>,
+        ],
+      ]}
+      onChange={onChange}
+    />
   );
 }
 
 // Only PDFs need it.
 const PageView = lazy(() => import("./PageView").then((m) => ({ default: m.PageView })));
 
-/** For a PDF: its text, or its pages as they were printed. */
+/** For a PDF: its text, or its pages as they were printed. A narrow window
+ * shows one icon button that switches to the other view instead of the two
+ * tabs (styles.css), so the top bar stays one row. */
 function PdfViewTabs({ view, onChange }: { view: PdfView; onChange: (view: PdfView) => void }) {
+  const other: PdfView = view === "text" ? "pages" : "text";
   return (
-    <div className="listen-mode-tabs" role="tablist" aria-label="How to show the book">
-      {(
-        [
+    <>
+      <SegmentedControl
+        kind="tabs"
+        className="listen-mode-tabs pdf-view-tabs"
+        label="How to show the book"
+        value={view}
+        options={[
           ["text", "Text"],
           ["pages", "Pages"],
-        ] as const
-      ).map(([value, label]) => (
-        <button
-          key={value}
-          type="button"
-          role="tab"
-          aria-selected={view === value}
-          className={`listen-mode-tab${view === value ? " active" : ""}`}
-          onClick={() => view !== value && onChange(value)}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
+        ]}
+        onChange={(v) => v !== view && onChange(v)}
+      />
+      <IconButton
+        className="reader-icon-button pdf-view-toggle"
+        label={other === "pages" ? "Show the pages" : "Show the text"}
+        title={other === "pages" ? "Show the pages" : "Show the text"}
+        onClick={() => onChange(other)}
+      >
+        {other === "pages" ? <IconPages /> : <IconTextLines />}
+      </IconButton>
+    </>
   );
 }
 
@@ -133,25 +153,23 @@ function ReaderTopBar({
       </div>
       <div className="reader-topbar-end">
         {chapters}
-        <button
-          type="button"
+        <IconButton
           className="reader-icon-button reader-focus-button"
-          aria-label={focusMode ? "Leave focus mode" : "Focus mode: hide the sidebar"}
+          label={focusMode ? "Leave focus mode" : "Focus mode: hide the sidebar"}
           aria-pressed={focusMode}
           title={focusMode ? "Leave focus mode (Esc)" : "Focus mode (f)"}
           onClick={() => setFocusMode(!focusMode)}
         >
           {focusMode ? <IconCollapse /> : <IconExpand />}
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           className="reader-icon-button reader-close-button"
-          aria-label="Close document"
+          label="Close document"
           title="Close document"
           onClick={onClose}
         >
           <IconClose />
-        </button>
+        </IconButton>
       </div>
     </header>
   );
@@ -224,70 +242,26 @@ function ChaptersMenu({
   const chunks = useReaderStore((s) => s.chunks);
   const doc = useReaderStore((s) => s.currentDoc);
   const durations = useAudioStore((s) => s.chunkDurationsS);
-  const [open, setOpen] = useState(false);
+  const menu = useDropdown<HTMLDivElement>();
+  const open = menu.open;
   // Full length at 1x (not speed-adjusted); only computed while open.
   const lengthsS = useMemo(
     () => (open ? chapterLengthsS(chunks, durations, doc?.total_words ?? 0) : {}),
     [open, chunks, durations, doc?.total_words],
   );
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-
-  // Escape and outside-click close it.
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
-
-  // On open: current chapter into view and focused.
-  useEffect(() => {
-    if (!open) return;
-    const cur = listRef.current?.querySelector<HTMLElement>(".chapters-menu-item.active");
-    cur?.scrollIntoView?.({ block: "center" });
-    (cur ?? listRef.current?.querySelector<HTMLElement>(".chapters-menu-item"))?.focus({ preventScroll: true });
-  }, [open]);
-
-  function onListKey(e: React.KeyboardEvent) {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const items = Array.from(listRef.current?.querySelectorAll<HTMLElement>(".chapters-menu-item") ?? []);
-    const i = items.indexOf(document.activeElement as HTMLElement);
-    const next = e.key === "ArrowDown" ? Math.min(items.length - 1, i + 1) : Math.max(0, i - 1);
-    e.preventDefault();
-    items[next]?.focus();
-  }
-
   return (
-    <div className="chapters-menu" ref={rootRef}>
-      <button
-        ref={triggerRef}
-        type="button"
+    <div className="chapters-menu" ref={menu.wrapRef}>
+      <IconButton
+        ref={menu.triggerRef}
         className="reader-icon-button reader-chapters-button"
-        aria-label="Chapters"
+        label="Chapters"
         title="Chapters"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        {...menu.triggerProps}
       >
         <IconChapters />
-      </button>
-      {open && (
-        <div className="chapters-menu-popover" role="menu" aria-label="Chapters" ref={listRef} onKeyDown={onListKey}>
+      </IconButton>
+      {menu.open && (
+        <Menu className="chapters-menu-popover" label="Chapters" onClose={menu.close}>
           {chapters.map((ch) => {
             const lengthS = lengthsS[ch.id];
             // Front matter etc. that the skip settings jump over while playing.
@@ -296,30 +270,35 @@ function ChaptersMenu({
             const current = ch.id === activeChapterId;
             const otherLanguage = doc?.language_override ? null : otherChapterLanguage(ch.language, doc?.language);
             return (
-              <button
+              <MenuItem
                 key={ch.id}
-                type="button"
-                role="menuitem"
-                className={`chapters-menu-item${current ? " active" : ""}${skipped ? " skipped" : ""}`}
-                aria-current={current ? "true" : undefined}
-                onClick={() => {
-                  player.browseChapter(ch.id);
-                  setOpen(false);
-                  triggerRef.current?.focus();
+                className="chapters-menu-item"
+                current={current}
+                muted={skipped}
+                twoLines
+                onSelect={() => {
+                  player.browseChapter(ch.id, { follow: true });
+                  menu.close(true);
                 }}
                 title={otherLanguage ? `${ch.title} (${languageName(otherLanguage)})` : ch.title}
+                trailing={
+                  (otherLanguage || lengthS != null) && (
+                    <>
+                      {otherLanguage && (
+                        <span className="chapters-menu-language" aria-label={`in ${languageName(otherLanguage)}`}>
+                          {primaryLanguage(otherLanguage)}
+                        </span>
+                      )}
+                      {lengthS != null && <span className="chapters-menu-length">{formatChapterLength(lengthS)}</span>}
+                    </>
+                  )
+                }
               >
                 <span className="chapters-menu-item-title">{ch.title}</span>
-                {otherLanguage && (
-                  <span className="chapters-menu-language" aria-label={`in ${languageName(otherLanguage)}`}>
-                    {primaryLanguage(otherLanguage)}
-                  </span>
-                )}
-                {lengthS != null && <span className="chapters-menu-length">{formatChapterLength(lengthS)}</span>}
-              </button>
+              </MenuItem>
             );
           })}
-        </div>
+        </Menu>
       )}
     </div>
   );
@@ -369,19 +348,24 @@ function ListenOnlyBanner() {
   const updateSettings = useReaderStore((s) => s.updateSettings);
   const [error, setError] = useState<string | null>(null);
   return (
-    <div className="listen-only-banner" role="status">
-      <span>Listen only — this book is deleted when you close it.</span>
-      <button
-        type="button"
-        onClick={() => {
-          setError(null);
-          updateSettings({ ephemeral: false }).catch((err) => setError(String(err)));
-        }}
-      >
-        Keep this book
-      </button>
-      {error && <span className="listen-only-banner-error">{error}</span>}
-    </div>
+    <Notice
+      className="listen-only-banner"
+      role="status"
+      action={
+        <Button
+          size="sm"
+          onClick={() => {
+            setError(null);
+            updateSettings({ ephemeral: false }).catch((err) => setError(String(err)));
+          }}
+        >
+          Keep this book
+        </Button>
+      }
+    >
+      Listen only — this book is deleted when you close it.
+      {error && <ErrorText as="span" className="listen-only-banner-error">{error}</ErrorText>}
+    </Notice>
   );
 }
 
@@ -414,6 +398,7 @@ export function Reader({
   const opening = currentDoc ?? documents.find((d) => d.id === currentDocId) ?? null;
 
   const docId = currentDoc?.id ?? null;
+  const place = useLearningStore((s) => (s.place?.docId === docId ? s.place.sentenceId : null));
 
   // Refresh synthesis coverage whenever a different document opens ("on
   // open" — see the Library's own 10s poll for the ongoing/background
@@ -502,18 +487,23 @@ export function Reader({
   if (openError && currentDocId && (!currentDoc || !text)) {
     return frame(
       null,
-      <div className="reader-open-error" role="alert">
-        <h2>Couldn&apos;t open this book</h2>
-        <p>{openError}</p>
-        <div className="reader-open-error-actions">
-          <button type="button" className="reader-open-error-primary" onClick={() => void openDocument(currentDocId)}>
+      <EmptyState
+        center
+        role="alert"
+        title="Couldn&apos;t open this book"
+        action={
+          <>
+          <Button variant="primary" className="reader-open-error-primary" onClick={() => void openDocument(currentDocId)}>
             Try again
-          </button>
-          <button type="button" className="reader-open-error-secondary" onClick={onClose}>
+          </Button>
+          <Button className="reader-open-error-secondary" onClick={onClose}>
             Back to library
-          </button>
-        </div>
-      </div>,
+          </Button>
+        </>
+        }
+      >
+        {openError}
+      </EmptyState>,
     );
   }
 
@@ -530,7 +520,7 @@ export function Reader({
   }
 
   if (currentDoc.status === "failed") {
-    return frame(null, <div className="reader-error">Extraction failed: {currentDoc.error ?? "unknown error"}</div>);
+    return frame(null, <EmptyState center role="alert">Extraction failed: {currentDoc.error ?? "unknown error"}</EmptyState>);
   }
 
   if (!isReadable(currentDoc) || !text) {
@@ -553,7 +543,7 @@ export function Reader({
   // `PlayerBar` stuck on "Loading…" forever, since it never sees chunks).
   // Say so plainly instead.
   if (chunks.length === 0) {
-    return frame(null, <div className="reader-empty">No readable text in this document</div>);
+    return frame(null, <EmptyState center>No readable text in this document</EmptyState>);
   }
 
   const chapterId = currentChapterId ?? text.chapters[0]?.id;
@@ -583,7 +573,7 @@ export function Reader({
                     text={text}
                     docId={docId}
                     hidden={listenMode === "listen"}
-                    startAt={pdfView.startAt}
+                    startAt={pdfView.startAt ?? place}
                     spotRef={pageSpotRef}
                   />
                 </Suspense>
@@ -591,9 +581,9 @@ export function Reader({
             ) : (
               <div className="reader-column-wrap" hidden={listenMode === "listen"}>
                 {chapterId && (
-                  <TextView text={text} chapterId={chapterId} docId={docId ?? undefined} startAt={pdfView.startAt} />
+                  <TextView text={text} chapterId={chapterId} docId={docId ?? undefined} startAt={pdfView.startAt ?? place} />
                 )}
-                {textPartial && chapterId === text.chapters[text.chapters.length - 1]?.id && (
+                {textPartial && (
                   <p className="reader-more-coming" role="status">
                     The rest of this book is still being prepared
                     {extraction?.stage === "blocks" && extraction.pct != null ? ` (${Math.round(extraction.pct)}%)` : ""}. It
@@ -602,18 +592,21 @@ export function Reader({
                 )}
               </div>
             )}
+            {listenMode !== "listen" && !showPages && <StartHint />}
             {listenMode !== "listen" && <RecenterButton text={text} chapterId={chapterId} />}
           </div>
         </div>,
         <>
           <BookmarksMenu />
           <BookSearch />
+          <LearningMenu pages={showPages || listenMode === "listen"} />
           {listenMode !== "listen" && <ReadingSettingsMenu pages={showPages} />}
           <ChaptersMenu chapters={text.chapters} activeChapterId={chapterId} />
         </>,
       )}
       <KeyboardShortcuts />
       <BookmarksHost />
+      <LearningHost />
     </>
   );
 }

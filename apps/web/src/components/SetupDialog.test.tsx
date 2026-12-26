@@ -76,7 +76,7 @@ describe("SetupDialog", () => {
   it("shows an indeterminate bar when there's no fraction", async () => {
     await mount(fakeBridge({ phase: "progress", text: "Checking required programs…", fraction: null }));
     const bar = container.querySelector('[role="progressbar"]');
-    expect(bar?.classList.contains("setup-bar-indeterminate")).toBe(true);
+    expect(bar?.classList.contains("ui-progress-bar--indeterminate")).toBe(true);
     expect(bar?.hasAttribute("aria-valuenow")).toBe(false);
   });
 
@@ -112,6 +112,25 @@ describe("SetupDialog", () => {
     expect(b.action).toHaveBeenNthCalledWith(1, "retry", undefined);
     expect(b.action).toHaveBeenNthCalledWith(2, "quit", undefined);
     expect(b.action).toHaveBeenNthCalledWith(3, "copy", "sudo pacman -S ffmpeg");
+  });
+
+  it("shows the advice and folds the details when they come separately (#253)", async () => {
+    const b = fakeBridge({
+      phase: "error",
+      text: "No internet connection",
+      detail: "ignored when advice/details are given",
+      advice: "Kotoba couldn't reach the download server. Retry when you're back online.",
+      details: "error: Failed to fetch\n  Caused by: Network is unreachable (os error 101)\n\nDownloading numpy (15.7MiB)",
+    });
+    await mount(b);
+    expect(container.querySelector("h2")?.textContent).toBe("No internet connection");
+    expect(container.querySelector(".setup-intro")?.textContent).toBe(
+      "Kotoba couldn't reach the download server. Retry when you're back online.",
+    );
+    const details = container.querySelector("details.setup-error-details") as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(details.querySelector("pre")?.textContent?.startsWith("error: Failed to fetch")).toBe(true);
+    expect(container.textContent).not.toContain("ignored when");
   });
 
   it("shows 'ready' for the moment before the page reloads", async () => {

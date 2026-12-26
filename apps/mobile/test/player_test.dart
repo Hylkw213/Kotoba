@@ -274,6 +274,13 @@ void main() {
     await tester.tap(find.byKey(const Key('chapters')));
     await tester.pumpAndSettle();
     expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Chapters'),
+      ),
+      findsOneWidget,
+    ); // the sheet's title
+    expect(
       tester.widget<ListTile>(find.byKey(const Key('chapter-1'))).selected,
       isTrue,
     );
@@ -293,6 +300,8 @@ void main() {
     await openScreen(tester, c);
     await tester.tap(find.byKey(const Key('sleep')));
     await tester.pumpAndSettle();
+    expect(find.text('Sleep timer'), findsOneWidget);
+    expect(find.byKey(const Key('sleep-running')), findsNothing);
     expect(find.byKey(const Key('sleep-cancel')), findsNothing);
     await tester.tap(find.byKey(const Key('sleep-15')));
     await tester.pumpAndSettle();
@@ -300,6 +309,14 @@ void main() {
     expect(find.textContaining('14:'), findsOneWidget);
     await tester.tap(find.byKey(const Key('sleep')));
     await tester.pumpAndSettle();
+    // What runs now, at the top of the sheet.
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('sleep-running')),
+        matching: find.textContaining('Stops in 14:'),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(const Key('sleep-cancel')));
     await tester.pumpAndSettle();
     expect(c.sleep.active, isFalse);

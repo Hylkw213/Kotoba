@@ -2,7 +2,6 @@
  * spacing and width of the text, and how the spoken text is highlighted.
  * Everything applies at once, to every book (see `store/reading.ts`). */
 
-import { useEffect, useRef, useState } from "react";
 import {
   isDefaultReading,
   SIZE_MAX,
@@ -11,8 +10,7 @@ import {
   useReadingStore,
   type ReadingSettings,
 } from "../store/reading";
-import { Segmented } from "./Segmented";
-import { Switch } from "./settingsUi";
+import { Button, IconButton, Popover, SegmentedControl, Switch, useDropdown } from "../ui";
 
 /** `pages`: a PDF's own pages are shown, so only the sentence highlight
  * applies; what is about the text is left out. */
@@ -20,29 +18,8 @@ export function ReadingSettingsMenu({ pages = false }: { pages?: boolean }) {
   const reading = useReadingStore((s) => s.reading);
   const setReading = useReadingStore((s) => s.setReading);
   const resetReading = useReadingStore((s) => s.resetReading);
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
+  const menu = useDropdown<HTMLDivElement>();
+  const { open } = menu;
 
   const choice = <K extends "font" | "spacing" | "width" | "strength">(
     key: K,
@@ -52,7 +29,8 @@ export function ReadingSettingsMenu({ pages = false }: { pages?: boolean }) {
   ) => (
     <div className="reading-settings-row">
       <span className="reading-settings-label">{label}</span>
-      <Segmented
+      <SegmentedControl
+        size="sm"
         label={label}
         name={`reading-${key}`}
         value={reading[key]}
@@ -64,21 +42,20 @@ export function ReadingSettingsMenu({ pages = false }: { pages?: boolean }) {
   );
 
   return (
-    <div className="chapters-menu" ref={rootRef}>
-      <button
-        ref={triggerRef}
-        type="button"
+    <div className="chapters-menu" ref={menu.wrapRef}>
+      <IconButton
+        ref={menu.triggerRef}
         className="reader-icon-button reading-settings-button"
-        aria-label="Reading settings"
+        label="Reading settings"
         title="Text and highlighting"
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={menu.toggle}
       >
         <span aria-hidden="true">Aa</span>
-      </button>
+      </IconButton>
       {open && (
-        <div className="chapters-menu-popover reading-settings" role="dialog" aria-label="Reading settings">
+        <Popover className="chapters-menu-popover reading-settings" label="Reading settings" onClose={menu.close}>
           {!pages && (
             <>
               {choice("font", "Font", [
@@ -89,25 +66,23 @@ export function ReadingSettingsMenu({ pages = false }: { pages?: boolean }) {
               <div className="reading-settings-row" role="group" aria-label="Text size">
                 <span className="reading-settings-label">Size</span>
                 <div className="reading-settings-size">
-                  <button
-                    type="button"
+                  <Button size="sm" className="reading-settings-step"
                     aria-label="Smaller text"
                     disabled={reading.size <= SIZE_MIN}
                     onClick={() => setReading({ size: Math.max(SIZE_MIN, reading.size - SIZE_STEP) })}
                   >
                     −
-                  </button>
+                  </Button>
                   <output className="tabular" aria-live="polite">
                     {reading.size}%
                   </output>
-                  <button
-                    type="button"
+                  <Button size="sm" className="reading-settings-step"
                     aria-label="Larger text"
                     disabled={reading.size >= SIZE_MAX}
                     onClick={() => setReading({ size: Math.min(SIZE_MAX, reading.size + SIZE_STEP) })}
                   >
                     +
-                  </button>
+                  </Button>
                 </div>
               </div>
               {choice("spacing", "Line spacing", [
@@ -156,15 +131,15 @@ export function ReadingSettingsMenu({ pages = false }: { pages?: boolean }) {
             !reading.highlightSentence && (pages || !reading.highlightWord),
           )}
           <hr />
-          <button
-            type="button"
+          <Button
+            size="sm"
             className="reading-settings-reset"
             disabled={isDefaultReading(reading)}
             onClick={resetReading}
           >
             Reset
-          </button>
-        </div>
+          </Button>
+        </Popover>
       )}
     </div>
   );

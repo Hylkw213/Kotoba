@@ -2,8 +2,8 @@
 soft-deleted (`documents.deleted_at`, see `DELETE /api/docs/{id}` in
 routers/documents.py) past `TRASH_RETENTION_DAYS`, leaves one still within
 the window alone, and — for a library import — actually deletes the
-source file off the (temp, fixture) library folder while leaving
-`library_ignored` untouched so a later sync doesn't bring it back.
+source file off the (temp, fixture) library folder, but only while it is
+still the book that was imported (#263).
 """
 
 from __future__ import annotations
@@ -12,11 +12,14 @@ import asyncio
 import datetime
 import shutil
 
+import pytest
+
 from app.config import get_docs_dir
-from app.services import trash
-from tests.conftest import OUTLINE_PDF
+from app.services import doc_files, trash
+from tests.conftest import OUTLINE_PDF, PAPER_PDF
 from tests.test_documents import _poll_status
 from tests.test_library import fake_extraction  # noqa: F401 -- pytest fixture
+from tests.dbwrite import write
 
 
 def _iso(delta: datetime.timedelta) -> str:
@@ -35,11 +38,11 @@ async def _upload_and_delete(client) -> str:
 
 async def _backdate(client, doc_id: str, *, days_ago: float) -> None:
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "UPDATE documents SET deleted_at = ? WHERE id = ?",
         (_iso(-datetime.timedelta(days=days_ago)), doc_id),
     )
-    await db.commit()
 
 
 async def test_purge_expired_removes_only_documents_past_retention(client):
@@ -115,7 +118,7 @@ async def test_purge_expired_removes_library_source_file(client, monkeypatch, tm
 
     db = client.app.state.db
     cur = await db.execute("SELECT * FROM library_ignored WHERE library_book_id = ?", ("outline.pdf",))
-    assert await cur.fetchone() is not None, "library_ignored must outlive the purge"
+    assert await cur.fetchone() is None, "the name is free once the file is deleted (#263)"
 
     # A resync must not bring the purged book back.
     r = await client.post("/api/library/sync")
@@ -228,8 +231,7 @@ async def test_purge_sweeps_listen_only_documents_left_idle(client):
     long_ago = _iso(-datetime.timedelta(hours=trash.EPHEMERAL_IDLE_HOURS + 1))
     db = client.app.state.db
     # Idle: created long ago, never played.
-    await db.execute("UPDATE documents SET created_at = ? WHERE id IN (?, ?, ?)", (long_ago, idle_id, active_id, kept_id))
-    await db.commit()
+    await write(db, "UPDATE documents SET created_at = ? WHERE id IN (?, ?, ?)", (long_ago, idle_id, active_id, kept_id))
     # Active: also created long ago, but a position was written just now.
     r = await client.put(f"/api/docs/{active_id}/position", json={"position_sentence_id": None, "position_offset_s": 0})
     assert r.status_code == 200
@@ -275,7 +277,7 @@ async def test_one_undeletable_file_does_not_keep_a_document_in_the_trash(client
     result = await trash.purge_expired(client.app)
     assert (result.purged, result.errors) == (1, 0)
     assert await _row(client, doc_id) is None
-    assert [p.name for p in doc_dir.rglob("*") if p.is_file() and p.name != trash.LEFTOVER_MARKER] == ["locked.opus"]
+    assert [p.name for p in doc_dir.rglob("*") if p.is_file() and p.name != doc_files.LEFTOVER_MARKER] == ["locked.opus"]
 
     # Still locked: the next purge leaves it for later, without an error.
     assert (await trash.purge_expired(client.app)).errors == 0
@@ -298,6 +300,176 @@ async def test_deleting_a_listen_only_document_with_an_undeletable_file(client, 
 
 async def test_leftover_sweep_never_touches_a_document_that_exists(client):
     doc_id = await _upload_and_delete(client)  # in the trash, still restorable
-    (get_docs_dir() / doc_id / trash.LEFTOVER_MARKER).touch()
+    (get_docs_dir() / doc_id / doc_files.LEFTOVER_MARKER).touch()
     await trash.purge_expired(client.app)
     assert (get_docs_dir() / doc_id / "text.json").exists()
+
+
+async def test_a_failed_purge_removes_nothing(client):
+    doc_id = await _upload_and_delete(client)
+    await _backdate(client, doc_id, days_ago=trash.TRASH_RETENTION_DAYS + 1)
+    db = client.app.state.db
+    await write(db, "CREATE TRIGGER boom BEFORE DELETE ON jobs BEGIN SELECT RAISE(ABORT, 'boom'); END")
+    result = await trash.purge_expired(client.app)
+    assert (result.purged, result.errors) == (0, 1)
+    assert await _row(client, doc_id) is not None
+    assert (get_docs_dir() / doc_id / "text.json").exists()
+
+    await write(db, "DROP TRIGGER boom")
+    assert (await trash.purge_expired(client.app)).purged == 1
+    assert not (get_docs_dir() / doc_id).exists()
+
+
+async def test_a_crash_after_the_rows_are_gone_is_cleaned_up_later(client, monkeypatch, tmp_path):
+    book = tmp_path / "library" / "Book.pdf"
+    book.parent.mkdir()
+    shutil.copy(OUTLINE_PDF, book)  # the book the document was made from
+
+    async def folder(db):
+        return book.parent
+
+    monkeypatch.setattr(trash.library_sync, "resolve_configured_library", folder)
+    doc_id = await _upload_and_delete(client)
+    db = client.app.state.db
+    await write(db, "UPDATE documents SET library_book_id = 'Book.pdf' WHERE id = ?", (doc_id,))
+    await _backdate(client, doc_id, days_ago=trash.TRASH_RETENTION_DAYS + 1)
+
+    async def crash(*args):
+        raise RuntimeError("crash")
+
+    with monkeypatch.context() as m:
+        m.setattr(trash, "_delete_library_source", crash)
+        m.setattr(trash, "_sweep_leftovers", crash)
+        with pytest.raises(RuntimeError):
+            await trash.purge_expired(client.app)
+    assert await _row(client, doc_id) is None
+    assert book.exists() and (get_docs_dir() / doc_id).exists()
+
+    await trash.purge_expired(client.app)
+    assert not book.exists() and not (get_docs_dir() / doc_id).exists()
+
+
+async def test_a_document_restored_just_before_its_purge_stays(client):
+    doc_id = await _upload_and_delete(client)
+    row = await _row(client, doc_id)
+    assert (await client.post(f"/api/docs/{doc_id}/restore")).status_code == 200
+    assert await trash.purge_document(client.app.state.db, row) is False
+    assert (await client.get(f"/api/docs/{doc_id}")).status_code == 200
+    assert (get_docs_dir() / doc_id / "text.json").exists()
+    assert not (get_docs_dir() / doc_id / doc_files.LEFTOVER_MARKER).exists()
+
+
+# -- #263: the purge and library_ignored go by the file, not its name -------
+
+
+async def _import_and_trash(client, monkeypatch, tmp_path) -> tuple:
+    library_root = tmp_path / "my-library"
+    library_root.mkdir()
+    shutil.copy(OUTLINE_PDF, library_root / "book.pdf")
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+    r = await client.put("/api/settings", json={"library_folder_path": str(library_root)})
+    assert r.status_code == 200, r.text
+    r = await client.post("/api/library/sync")
+    assert r.json()["imported"] == 1, r.text
+    r = await client.get("/api/docs")
+    doc_id = next(d for d in r.json() if d["library_book_id"] == "book.pdf")["id"]
+    r = await client.delete(f"/api/docs/{doc_id}")
+    assert r.status_code == 204
+    return library_root / "book.pdf", doc_id
+
+
+async def _library_docs(client) -> list[dict]:
+    r = await client.get("/api/docs")
+    return [d for d in r.json() if d.get("library_book_id") == "book.pdf"]
+
+
+async def test_trashed_book_still_in_the_folder_stays_ignored(client, monkeypatch, tmp_path, fake_extraction):
+    book, _doc_id = await _import_and_trash(client, monkeypatch, tmp_path)
+    r = await client.post("/api/library/sync")
+    assert r.json()["imported"] == 0
+    assert await _library_docs(client) == []
+    assert book.exists()
+
+
+async def test_the_purge_leaves_another_book_saved_under_the_name(client, monkeypatch, tmp_path, fake_extraction):
+    book, doc_id = await _import_and_trash(client, monkeypatch, tmp_path)
+    shutil.copy(PAPER_PDF, book)  # another book, saved before any sync
+    await _backdate(client, doc_id, days_ago=trash.TRASH_RETENTION_DAYS + 1)
+
+    result = await trash.purge_expired(client.app)
+    assert result.purged == 1 and result.errors == 0
+    assert book.read_bytes() == PAPER_PDF.read_bytes(), "the purge deleted a different book"
+
+    r = await client.post("/api/library/sync")
+    assert r.json()["imported"] == 1, "the name must not stay ignored"
+    assert len(await _library_docs(client)) == 1
+
+
+async def test_another_book_under_a_trashed_name_is_imported(client, monkeypatch, tmp_path, fake_extraction):
+    book, doc_id = await _import_and_trash(client, monkeypatch, tmp_path)
+    shutil.copy(PAPER_PDF, book)
+
+    r = await client.post("/api/library/sync")
+    assert r.json()["imported"] == 1, r.text
+    [new] = await _library_docs(client)
+    assert new["id"] != doc_id
+    # The trashed document lets go of the name: the purge leaves the new
+    # file alone, and a later sync doesn't take the two for duplicates.
+    trashed = await _row(client, doc_id)
+    assert trashed["library_book_id"] is None and trashed["deleted_at"] is not None
+
+    await _backdate(client, doc_id, days_ago=trash.TRASH_RETENTION_DAYS + 1)
+    assert (await trash.purge_expired(client.app)).purged == 1
+    assert book.read_bytes() == PAPER_PDF.read_bytes()
+    r = await client.post("/api/library/sync")
+    assert r.json()["imported"] == 0 and r.json()["deduplicated"] == 0
+    assert [d["id"] for d in await _library_docs(client)] == [new["id"]]
+
+
+async def test_the_book_saved_again_after_the_purge_is_imported(client, monkeypatch, tmp_path, fake_extraction):
+    book, doc_id = await _import_and_trash(client, monkeypatch, tmp_path)
+    await _backdate(client, doc_id, days_ago=trash.TRASH_RETENTION_DAYS + 1)
+    await trash.purge_expired(client.app)
+    assert not book.exists()
+
+    shutil.copy(PAPER_PDF, book)
+    r = await client.post("/api/library/sync")
+    assert r.json()["imported"] == 1, r.text
+
+
+async def test_a_purge_that_cannot_reach_the_folder_keeps_the_book_ignored(
+    client, monkeypatch, tmp_path, fake_extraction
+):
+    book, doc_id = await _import_and_trash(client, monkeypatch, tmp_path)
+    await _backdate(client, doc_id, days_ago=trash.TRASH_RETENTION_DAYS + 1)
+
+    async def unreachable(db):
+        raise trash.library_scan.LibraryUnreachable(book.parent)
+
+    with monkeypatch.context() as m:
+        m.setattr(trash.library_sync, "resolve_configured_library", unreachable)
+        assert (await trash.purge_expired(client.app)).purged == 1
+    assert book.exists() and not (get_docs_dir() / doc_id).exists()
+
+    # The document's copy is gone, but the entry still knows the book.
+    r = await client.post("/api/library/sync")
+    assert r.json()["imported"] == 0
+    shutil.copy(PAPER_PDF, book)
+    r = await client.post("/api/library/sync")
+    assert r.json()["imported"] == 1, r.text
+
+
+async def test_an_entry_left_by_an_old_purge_frees_the_name(client, monkeypatch, tmp_path, fake_extraction):
+    """Before #263 the purge kept the entry, with nothing to know the book by."""
+    library_root = tmp_path / "my-library"
+    library_root.mkdir()
+    shutil.copy(OUTLINE_PDF, library_root / "book.pdf")
+    await write(
+        client.app.state.db,
+        "INSERT INTO library_ignored (library_book_id, ignored_at) VALUES ('book.pdf', '2026-01-01T00:00:00+00:00')",
+    )
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+    r = await client.put("/api/settings", json={"library_folder_path": str(library_root)})
+    assert r.status_code == 200, r.text
+    r = await client.post("/api/library/sync")
+    assert r.json()["imported"] == 1, r.text

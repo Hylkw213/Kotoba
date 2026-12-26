@@ -9,6 +9,8 @@ import '../logic/prepare_estimate.dart';
 import '../player/audio_backend.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
+import '../theme/tokens.dart';
+import '../ui/ui.dart';
 
 /// What the Prepare sheet was confirmed with: how many books went to the
 /// computer's queue, whether they go before the other books there, and
@@ -29,8 +31,8 @@ AudioBackend Function() prepareSampleBackend = JustAudioBackend.new;
 /// computer, then the books switch to that voice (when they aren't on it)
 /// and join the computer's queue.
 ///
-/// Only the models that are ready on the computer can be chosen: turning
-/// one on or downloading it is done there. Two switches cover what used to
+/// Only the models that are ready on the computer can be chosen:
+/// downloading one is done there. Two switches cover what used to
 /// be separate actions: Prepare first (to the front of the queue) and
 /// Download to this phone (the caller starts those downloads). Returns the
 /// choice, or null when the sheet was closed.
@@ -38,18 +40,10 @@ Future<PrepareChoice?> showPrepareSheet(
   BuildContext context,
   List<DocSummary> docs,
 ) {
-  return showModalBottomSheet<PrepareChoice>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (ctx) => SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
-        ),
-        child: PrepareSheet(docs: docs, api: Deps.of(context).app.api!),
-      ),
-    ),
+  return showSheet<PrepareChoice>(
+    context,
+    maxHeightFactor: 0.85,
+    builder: (ctx) => PrepareSheet(docs: docs, api: Deps.of(context).app.api!),
   );
 }
 
@@ -439,7 +433,7 @@ class _PrepareSheetState extends State<PrepareSheet> {
           SwitchListTile(
             key: const Key('prepare-download'),
             contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            title: const Text('Download to this phone'),
+            title: const Text('Send to this phone when it is ready'),
             value: _download,
             onChanged: _busy ? null : (v) => setState(() => _download = v),
           ),
@@ -576,9 +570,22 @@ class _PrepareSheetState extends State<PrepareSheet> {
         '$n ${n == 1 ? 'voice' : 'voices'}'
             '${language != null ? ' in ${languageName(language)}' : ''}',
       ),
-      for (final v in voices) _voiceTile(context, modelId, v, voices),
+      // The book's own voice first, then the user's own mixes and voices
+      // (#331): in a list of 29 they were out of sight at the end.
+      for (final v in [
+        ...voices.where((v) => _isCurrent(modelId, v)),
+        ...voices.where((v) => !_isCurrent(modelId, v) && v.isOwn),
+        ...voices.where((v) => !_isCurrent(modelId, v) && !v.isOwn),
+      ])
+        _voiceTile(context, modelId, v, voices),
     ];
   }
+
+  /// The voice every book in the sheet has now.
+  bool _isCurrent(String modelId, EngineVoice v) =>
+      _sameModel &&
+      modelId == _first.engineId &&
+      _docs.every((d) => d.voiceId == v.id);
 
   Widget _voiceTile(
     BuildContext context,
@@ -614,9 +621,7 @@ class _PrepareSheetState extends State<PrepareSheet> {
       title: Row(
         children: [
           Flexible(child: Text(name)),
-          if (_sameModel &&
-              modelId == _first.engineId &&
-              _docs.every((d) => d.voiceId == v.id)) ...[
+          if (_isCurrent(modelId, v)) ...[
             const SizedBox(width: 8),
             const _Tag('current'),
           ],
@@ -645,7 +650,7 @@ class _Tag extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       decoration: BoxDecoration(
         color: scheme.secondaryContainer,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(Radii.sm),
       ),
       child: Text(
         text,

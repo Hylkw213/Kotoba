@@ -11,10 +11,11 @@ vi.mock("../api/client");
 
 const IDLE: BackupStatus = {
   kind: null, state: "idle", done_bytes: 0, total_bytes: 0, error: null, window_settings: null, last_restore: null,
+  library_unreadable: [],
 };
 const FOUND: ChosenBackup = {
   name: "kotoba-backup-2026-12-19.zip", created_at: "2026-12-19T12:00:00Z", app_version: "0.3.0", books: 7, voices: 0, audio: false,
-  library_files: 0, had_library_folder: true, library_folder: "/home/bob/Books", library_folder_exists: true,
+  with_text: true, library_files: 0, had_library_folder: true, library_folder: "/home/bob/Books", library_folder_exists: true,
 };
 
 let container: HTMLDivElement;
@@ -73,11 +74,19 @@ describe("BackupSetting", () => {
     expect(container.textContent).toContain("The backup is done.");
   });
 
+  it("says only of an older backup that its books are read again (#207)", async () => {
+    bridge.choose.mockResolvedValue({ value: { ...FOUND, with_text: false } });
+    await show();
+    await click("Restore…");
+    expect(container.textContent).toContain("reads every book again");
+  });
+
   it("shows what is in a backup and asks before replacing anything", async () => {
     await show();
     await click("Restore…");
     expect(container.textContent).toContain("7 books");
     expect(container.textContent).toContain("This replaces the 3 books");
+    expect(container.textContent).not.toContain("reads every book again"); // #207: it brings the text
     expect(bridge.restore).not.toHaveBeenCalled();
     await click("Cancel");
     expect(bridge.restore).not.toHaveBeenCalled();
@@ -119,6 +128,14 @@ describe("BackupSetting", () => {
     await click("Restore…");
     expect(container.textContent).toContain(FOUND.name);
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("names the library books a backup left out", async () => {
+    status({ kind: "backup", state: "done", library_unreadable: ["Asimov/Foundation.epub"] });
+    await show();
+    expect(container.textContent).toContain("The backup is done.");
+    expect(container.textContent).toContain("One book in your library folder couldn't be read");
+    expect(container.textContent).toContain("Asimov/Foundation.epub");
   });
 
   it("shows errors from the file, the job and the last start", async () => {

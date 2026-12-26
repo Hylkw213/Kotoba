@@ -38,3 +38,11 @@ when a behaviour seems arbitrary — several of the decision records here are
 transcriptions of those comments. Migrations are hand-written against
 `PRAGMA user_version`, with `schema.sql` always holding the full current
 shape (ADR 14).
+
+### Reading and writing
+
+The api has two connections to the database: a read-only one that everything
+shares, and one for writing that is only reachable through
+`Database.transaction()` (`apps/api/app/db.py`), one transaction at a time.
+A change that fails or is cancelled halfway is never saved. The rules are in
+ADR 14.

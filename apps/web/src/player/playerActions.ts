@@ -5,6 +5,7 @@
  * state. */
 
 import { useReaderStore } from "../store/reader";
+import { useLearningStore } from "../store/learning";
 import { decodedChunks, useAudioStore } from "../store/audio";
 import { nextBrowsingState, nextChapterIdForNav } from "./chapterBrowsing";
 import { syncChapterForChunk, playingChunkChapterId } from "./chapterSync";
@@ -23,6 +24,7 @@ import {
   type PlayerRuntime,
 } from "./playerRuntime";
 import { walkSeekOffset } from "./playbackMath";
+import { wordsInUnits } from "../lib/codePoints";
 import { audioUrl } from "../api/client";
 import type { Chunk, WordTiming } from "../api/types";
 import { matchWordAtOffset } from "./wordMatch";
@@ -39,6 +41,7 @@ import { applyRewind, rewindForResume, snapToSentenceStart } from "./autoRewind"
  * auto-rewind (they chose a spot). Leaves "playing" alone: the next pause
  * records its own time. */
 function markMoved(rt: PlayerRuntime): void {
+  rt.moves += 1;
   if (rt.resume?.kind !== "playing") rt.resume = { kind: "moved" };
 }
 
@@ -56,7 +59,7 @@ function chunkAtOffset(chunks: ReturnType<typeof getChunks>, g: number) {
 /** Word timings for a chunk whose audio isn't decoded yet, straight from the
  * api's `.json` route (same URL the Prefetcher uses). Null on any failure
  * (not ready: 404/409/410, timeout, network). */
-async function fetchChunkWords(chunkId: string): Promise<WordTiming[] | null> {
+async function fetchChunkWords({ id: chunkId, text }: Chunk): Promise<WordTiming[] | null> {
   const d = getDoc();
   const key = useAudioStore.getState().settingsKey;
   if (!d || !key) return null;
@@ -66,7 +69,7 @@ async function fetchChunkWords(chunkId: string): Promise<WordTiming[] | null> {
     const res = await fetch(audioUrl(d.id, chunkId, key, "json"), { signal: ctl.signal });
     if (!res.ok) return null;
     const meta = (await res.json()) as { words?: WordTiming[] };
-    return meta.words ?? null;
+    return meta.words ? wordsInUnits(meta.words, text) : null;
   } catch {
     return null;
   } finally {
@@ -96,14 +99,25 @@ export function seekToSentence(
   const chunk = clickChunk ?? sentenceChunk;
   const token = ++seekToken;
   const decoded = decodedChunks.get(chunk.id)?.words;
+  if (charOffset === undefined && !decoded && rt.engine.getBufferedChunkIds().includes(chunk.id)) {
+    // Its audio is still loaded, its word times are not: without them the
+    // sentence would start where the part does, sentences too early.
+    const start = getSentenceMap().get(sentenceId)?.char_start;
+    if (start !== undefined && start > chunk.char_start) charOffset = start;
+  }
   if (charOffset === undefined || decoded) {
     performSeek(rt, sentenceId, sentenceChunk, chunk, charOffset, decoded, opts.keepPaused);
     return;
   }
-  void fetchChunkWords(chunk.id).then((words) => {
+  void fetchChunkWords(chunk).then((words) => {
     if (token !== seekToken || !rt.engine) return;
     performSeek(rt, sentenceId, sentenceChunk, chunk, charOffset, words ?? undefined, opts.keepPaused);
   });
+}
+
+/** Where a sentence starts in its chunk's audio; 0 when that isn't loaded. */
+function startOfSentence(chunk: Chunk, s: { id: string; char_start: number; char_end: number }): number {
+  return offsetForSentenceInChunk(chunk, { id: s.id, charStart: s.char_start, charEnd: s.char_end }, decodedChunks.get(chunk.id)?.words);
 }
 
 function performSeek(
@@ -118,7 +132,7 @@ function performSeek(
   if (!rt.engine) return;
   markMoved(rt);
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
-  syncChapterForChunk(rt, chunk.id);
+  syncChapterForChunk(rt, chunk.id, true);
   const wasActive = isActivePlaybackState(rt.engine.getState());
   const sentence = getSentenceMap().get(sentenceId);
   let offset = 0;
@@ -148,14 +162,30 @@ function performSeek(
   useAudioStore.getState().setPositionOffset(offset);
   rt.prefetcher?.resetDeliveryAnchor(chunk.id);
   rt.lastPlayheadChunk = chunk.id;
-  rt.engine.seekToChunk(chunk.id, offset);
+  // Not loaded yet: where the word or the sentence starts comes with its audio.
+  const inChunk = chunk.id === sentenceChunk.id;
+  const later = !words && (charOffset ?? (inChunk ? sentence?.char_start : undefined) ?? 0) > chunk.char_start;
+  if (later) {
+    rt.engine.seekToChunk(chunk.id, offset, {
+      resolveOffsetS: () => {
+        const now = decodedChunks.get(chunk.id)?.words;
+        const word = now && charOffset !== undefined ? matchWordAtOffset(chunk.text, charOffset - chunk.char_start, now) : null;
+        return word?.word.s ?? (inChunk && sentence ? startOfSentence(chunk, sentence) : 0);
+      },
+    });
+  }
+  else rt.engine.seekToChunk(chunk.id, offset);
   rt.prefetcher?.setPlayhead(chunk.id);
   // Expected behavior: clicking a sentence seeks AND starts playback if the
   // player wasn't already active -- but only when it wasn't. If it WAS
   // playing, `seekToChunk` already leaves the engine trying to reach the new
   // target on its own (`isPlaying` stays true across a seek), so calling
   // `play()` again would be a no-op at best.
-  if (!wasActive && !keepPaused) rt.engine.play();
+  if (!wasActive && !keepPaused) {
+    rt.gap?.cancel(); // a listening mode's pause between two sentences
+    rt.gap = null;
+    rt.engine.play();
+  }
 }
 
 export function seekRelativeSentence(rt: PlayerRuntime, dir: 1 | -1): void {
@@ -168,6 +198,30 @@ export function seekRelativeSentence(rt: PlayerRuntime, dir: 1 | -1): void {
   if (targetId && targetId !== curId) {
     seekToSentence(rt, targetId);
   }
+}
+
+/** This soon after a sentence began, the one before it is meant. */
+const JUST_BEGUN_S = 0.8;
+
+export function saySlowly(rt: PlayerRuntime): void {
+  const { language, turtle, setTurtle } = useLearningStore.getState();
+  const here = useAudioStore.getState().currentSentenceId;
+  if (!language || !here || !rt.engine) return;
+  const active = rt.gap !== null || isActivePlaybackState(rt.engine.getState());
+  let sentenceId = here;
+  if (turtle?.sentenceId !== here && active && !rt.gap) {
+    const pos = rt.engine.currentPosition();
+    const chunk = pos && getChunks().find((c) => c.id === pos.chunkId);
+    const s = getSentenceMap().get(here);
+    const ids = orderedSentenceIds(getChunks());
+    if (pos && chunk && s) {
+      const start = offsetForSentenceInChunk(chunk, { id: here, charStart: s.char_start, charEnd: s.char_end }, decodedChunks.get(chunk.id)?.words);
+      if (pos.offsetS - start < JUST_BEGUN_S && ids.indexOf(here) > 0) sentenceId = ids[ids.indexOf(here) - 1];
+    }
+  }
+  const again = turtle?.sentenceId === sentenceId;
+  setTurtle({ sentenceId, how: again && turtle.how === "slow" ? "slower" : "slow", pauseAfter: again ? turtle.pauseAfter : !active });
+  seekToSentence(rt, sentenceId);
 }
 
 /** Media Session `seekbackward`/`seekforward` -- moves `deltaS` seconds
@@ -219,7 +273,7 @@ export function seekByOffset(rt: PlayerRuntime, deltaS: number): void {
   if (!targetChunk) return;
   markMoved(rt);
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
-  syncChapterForChunk(rt, targetChunk.id);
+  syncChapterForChunk(rt, targetChunk.id, true);
   const wasActive = isActivePlaybackState(engine.getState());
   rt.prefetcher?.resetDeliveryAnchor(targetChunk.id);
   rt.lastPlayheadChunk = targetChunk.id;
@@ -253,6 +307,7 @@ export function chapterNav(rt: PlayerRuntime, dir: 1 | -1, opts: { keepPaused?: 
   const nextId = nextChapterIdForNav(text.chapters, playingChunkChapterId(), dir);
   if (!nextId) return;
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
+  useReaderStore.getState().setFollowingPlayback(true);
   useReaderStore.getState().setCurrentChapter(nextId);
   const firstBlock = text.blocks.find((b) => b.chapter_id === nextId);
   const firstSentence = firstBlock?.sentences[0];
@@ -264,6 +319,12 @@ export function chapterNav(rt: PlayerRuntime, dir: 1 | -1, opts: { keepPaused?: 
 export async function play(rt: PlayerRuntime): Promise<void> {
   const d = getDoc();
   if (!d) return;
+  // Playing again after browsing another chapter takes the reader back to
+  // the voice, as it did when the reader showed one chapter at a time.
+  if (rt.browsingChapter) {
+    useReaderStore.getState().setFollowingPlayback(true);
+    useReaderStore.getState().requestRecenter();
+  }
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "playFromStopped" });
   if (!d.engine_id || !d.voice_id) {
     const kokoro = useReaderStore.getState().engines.find((e) => e.id === "kokoro");
@@ -319,14 +380,24 @@ function maybeAutoRewind(rt: PlayerRuntime): void {
       return { chunkId: chunk.id, ...snapped };
     },
   });
-  if (target) seekToChunkOffset(rt, target.chunkId, target.offsetS, target.sentenceId ?? undefined);
+  if (!target) return;
+  const { moves } = rt;
+  seekToChunkOffset(rt, target.chunkId, target.offsetS, target.sentenceId ?? undefined);
+  rt.moves = moves; // not a place the user chose
 }
 
 export function pause(rt: PlayerRuntime): void {
   // Remember when an ACTIVE playback was paused (a pause of an already
   // paused player must not reset the clock, nor undo a cancelled rewind).
-  if (rt.engine && isActivePlaybackState(rt.engine.getState())) rt.resume = { kind: "paused", at: Date.now() };
+  if (rt.engine && (rt.gap || isActivePlaybackState(rt.engine.getState()))) rt.resume = { kind: "paused", at: Date.now() };
   useAudioStore.getState().setPositionOffset(0);
+  if (rt.gap) {
+    // Between two sentences: the engine already is paused, only quietly.
+    rt.gap.cancel();
+    rt.gap = null;
+    useAudioStore.getState().setPlaybackState("paused");
+    rt.mediaSession?.setPlaybackState("paused");
+  }
   rt.engine?.pause();
   persistPositionNow(rt);
 }
@@ -345,15 +416,18 @@ export function toggle(rt: PlayerRuntime): void {
  * a paused player reports/saves the new spot. */
 export function seekToChunkOffset(rt: PlayerRuntime, chunkId: string, offsetS: number, sentenceId?: string): void {
   const chunk = getChunks().find((c) => c.id === chunkId);
+  const target = sentenceId ? getSentenceMap().get(sentenceId) : undefined;
   if (!chunk || !rt.engine) return;
   markMoved(rt);
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
-  syncChapterForChunk(rt, chunk.id);
+  syncChapterForChunk(rt, chunk.id, true);
   const sentence = sentenceId ?? chunk.sentence_ids[0] ?? useAudioStore.getState().currentSentenceId;
   useAudioStore.getState().setPosition(chunk.id, sentence, null, offsetS);
   useAudioStore.getState().setPositionOffset(offsetS);
   rt.prefetcher?.resetDeliveryAnchor(chunk.id);
   rt.lastPlayheadChunk = chunk.id;
-  rt.engine.seekToChunk(chunk.id, offsetS);
+  if (target && offsetS === 0 && target.char_start > chunk.char_start && !decodedChunks.has(chunk.id)) {
+    rt.engine.seekToChunk(chunk.id, 0, { resolveOffsetS: () => startOfSentence(chunk, target) });
+  } else rt.engine.seekToChunk(chunk.id, offsetS);
   rt.prefetcher?.setPlayhead(chunk.id);
 }

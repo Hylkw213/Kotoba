@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import '../phone_speaker.dart';
 import '../protocol/book_text.dart';
+import '../protocol/code_points.dart';
 import '../protocol/models.dart';
 import '../protocol/stream_source.dart';
 import '../protocol/text_models.dart';
@@ -51,6 +52,7 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
     this.innerWords,
     this.onSpoken,
     bool? choice,
+    this.only = false,
   }) : _phone = choice ?? voices.mode == PhoneVoiceMode.always,
        _chosen = choice ?? voices.mode == PhoneVoiceMode.always;
 
@@ -60,6 +62,9 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
 
   /// The book's parts, from the phone or the computer.
   final Future<List<TextChunk>> Function() texts;
+
+  /// There is no other voice for this book, whatever the settings say.
+  final bool only;
 
   /// Whether the computer is in reach.
   final bool Function() online;
@@ -97,7 +102,7 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
   /// Who read each part that was handed out: the phone voice, or not.
   final _byPhone = <String, bool>{};
 
-  bool get _may => voices.mode != PhoneVoiceMode.off;
+  bool get _may => only || voices.mode != PhoneVoiceMode.off;
 
   // ---- the book ----------------------------------------------------------
 
@@ -368,6 +373,9 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
     final text = c.text;
     final sound = <Pcm>[];
     final words = <ChunkWord>[];
+    // Spans and the engine's ranges are string indexes; word timings count
+    // code points, as the desktop's do (#272).
+    final cp = CodePoints.forChunk(c);
     final starts = <({int char, double startS})>[];
     var at = 0.0; // seconds so far
     for (final s in exactSpans(c, _book) ?? splitSentences(text)) {
@@ -382,7 +390,13 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
         final pcm = said.$1, ranges = said.$2;
         if (ranges.isEmpty) {
           words.add(
-            ChunkWord(at, at + pcm.seconds, s.start, s.end, sentence: true),
+            ChunkWord(
+              at,
+              at + pcm.seconds,
+              cp.point(s.start),
+              cp.point(s.end),
+              sentence: true,
+            ),
           );
         }
         for (var i = 0; i < ranges.length; i++) {
@@ -394,8 +408,8 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
             ChunkWord(
               at + r.frame / pcm.rate,
               at + end,
-              a + r.start,
-              a + r.end,
+              cp.point(a + r.start),
+              cp.point(a + r.end),
             ),
           );
         }
@@ -473,6 +487,9 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
     final Object s = inner;
     return s is SavedChunks ? s.nextSaved(from) : null;
   }
+
+  @override
+  Future<void> release() => inner.release();
 
   @override
   Future<void> prioritize(List<String> chunkIds) async {

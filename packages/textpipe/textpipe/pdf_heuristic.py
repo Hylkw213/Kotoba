@@ -51,6 +51,7 @@ import math
 import re
 import unicodedata
 from array import array
+from collections.abc import Iterable
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -155,6 +156,7 @@ class _Line:
     bold: bool = False
     text: str = ""
     absorbed: bool = False
+    par: tuple | None = None  # OCR: Tesseract's paragraph
 
     @property
     def in_fig(self) -> bool:
@@ -279,6 +281,7 @@ class _PageData:
     form_figs: list = field(default_factory=list)  # bboxes of figure form XObjects
     frame: tuple | None = None  # user space -> this page's reading frame (affine)
     display_size: tuple = (0.0, 0.0)  # width, height as a viewer shows the page
+    region_blocks: list[_Block] = field(default_factory=list)  # pictures and tables
     turn: int = 0  # quarter turn the page was given for reading (Page.turn)
 
 
@@ -802,6 +805,11 @@ def _obj_box(raw_obj, m: Affine) -> tuple[float, float, float, float] | None:
     return _map_box(m, *box)
 
 
+def _box4(values: Iterable[float]) -> tuple[float, float, float, float]:
+    x0, y0, x1, y1 = values
+    return x0, y0, x1, y1
+
+
 def _clip(bb, w: float, h: float):
     if bb is None:
         return None
@@ -946,13 +954,15 @@ def _page_objects(page, pd: _PageData, obj_chars: Counter | None = None, native:
             return
         paths.append((bbox, weight))
 
+    frame = pd.frame
+    assert frame is not None  # set before a page's objects are read
     try:
         objs = list(page.get_objects(max_depth=1))
     except Exception:
         objs = []
     for obj in objs:
         try:
-            visit(obj.raw, obj.type, pd.frame, 0)
+            visit(obj.raw, obj.type, frame, 0)
         except Exception:
             continue
 
@@ -1051,7 +1061,7 @@ def _ocr_page_lines(page, width: float, height: float, lang: str, dpi: int = 300
         ln = _Line(chars).finish()
         for c in chars:
             c.sup = False
-        ln.par = key[:2]  # type: ignore[attr-defined]
+        ln.par = key[:2]
         lines.append(ln)
     return lines
 
@@ -1107,7 +1117,7 @@ def _wraps_into(p: _Line, ln: _Line, block_right: float, size: float) -> bool:
 
 def _continues(b: _Block, ln: _Line, pitch: float, body: float) -> bool:
     p = b.lines[-1]
-    if hasattr(ln, "par") and hasattr(p, "par"):
+    if ln.par is not None and p.par is not None:
         return ln.par == p.par  # OCR: trust Tesseract's paragraphing
     size = max(p.size, ln.size)
     if abs(p.size - ln.size) > max(0.6, 0.08 * size) and abs(p.tail_size - ln.head_size) > max(0.6, 0.08 * size):
@@ -1154,7 +1164,7 @@ def _text_words(b: _Block) -> int:
     n = 0
     for ln in b.lines:
         word: list[_Char] = []
-        for c in ln.chars + [None]:  # type: ignore[list-item]
+        for c in (*ln.chars, None):
             if c is not None and c.c.isalpha() and not (word and c.space_before):
                 word.append(c)
                 continue
@@ -1502,7 +1512,7 @@ def _boxes_for_page(pd: _PageData, page, attach_images: bool) -> list[Box]:
     # region blocks (pictures/tables) are placed before the first text block
     # that starts below their top edge, keeping text in stream order.
     out_blocks: list[_Block] = [b for b in pd.blocks]
-    regions = [b for b in pd.region_blocks] if hasattr(pd, "region_blocks") else []
+    regions = pd.region_blocks
     for rb in sorted(regions, key=lambda b: b.bbox[1]):
         pos = len(out_blocks)
         for k, b in enumerate(out_blocks):
@@ -1521,7 +1531,7 @@ def _boxes_for_page(pd: _PageData, page, attach_images: bool) -> list[Box]:
         box = Box(
             index=k,
             boxclass=b.kind,
-            bbox=tuple(round(v, 3) for v in b.bbox),
+            bbox=_box4(round(v, 3) for v in b.bbox),
             max_fontsize=(round(max(sizes)) if sizes else None),
             header_level=b.level if b.kind == "section-header" else 0,
             lines=lines,
@@ -1566,7 +1576,8 @@ def _drop_line_numbers(pd: _PageData) -> None:
             min((l for l in rows[row_of[id(n)]] if l is not n), key=lambda l: max(l.x0 - n.x1, n.x0 - l.x1), default=None)
             for n in group
         ]
-        if any(l is None or not any(ch.isalpha() for ch in l.text) for l in beside):
+        beside = [l for l in beside if l is not None and any(ch.isalpha() for ch in l.text)]
+        if len(beside) < len(group):
             continue
         x0, x1 = min(l.x0 for l in beside), max(l.x1 for l in beside)
         counted = [i for i, row in enumerate(rows) if any(l.x0 < x1 and l.x1 > x0 for l in row)]
@@ -1630,7 +1641,7 @@ def _leader_rows(pd: _PageData) -> None:
     if not toc and not numeric:
         return
     run: list[_Line] = []
-    regions = getattr(pd, "region_blocks", [])
+    regions = pd.region_blocks
 
     def close():
         # rows of figures alone (no leaders) need company: one numeric
@@ -1651,7 +1662,7 @@ def _leader_rows(pd: _PageData) -> None:
         else:
             close()
     close()
-    pd.region_blocks = regions  # type: ignore[attr-defined]
+    pd.region_blocks = regions
     pd.lines = [ln for ln in pd.lines if not ln.absorbed]
 
 
@@ -1808,7 +1819,7 @@ def _aligned_tables(pd: _PageData, body: float) -> None:
     cell is a line of its own and used to be read as a paragraph, or taken
     for a heading. The rows `_leader_rows` did find in such a table join it.
     Header rows go with their table."""
-    regions: list[_Block] = getattr(pd, "region_blocks", [])
+    regions: list[_Block] = pd.region_blocks
     loose = [l for l in pd.lines if not l.absorbed and l.text]
     loose_ids = {id(l) for l in loose}
     taken: set[int] = set()
@@ -1855,7 +1866,7 @@ def _aligned_tables(pd: _PageData, body: float) -> None:
             found.append(rb)
     for ln in loose:
         ln.absorbed = ln.absorbed or id(ln) in taken
-    pd.region_blocks = found  # type: ignore[attr-defined]
+    pd.region_blocks = found
     pd.lines = [ln for ln in pd.lines if not ln.absorbed]
 
 
@@ -1968,11 +1979,12 @@ def _region_blocks(pd: _PageData, body: float) -> None:
             continue
         for ln in absorbed:
             ln.absorbed = True
-        regions.append(_Block(lines=absorbed, kind="picture", image_bbox=tuple(bb)))
+        regions.append(_Block(lines=absorbed, kind="picture", image_bbox=_box4(bb)))
     # short labels set just above/below a picture and within its width
     # ("Scaled Dot-Product Attention" over a diagram) are part of the figure
     for rb in regions:
         bb = rb.image_bbox
+        assert bb is not None  # these were just made from a figure's box
         for ln in pd.lines:
             if ln.absorbed or _wlen(ln.text) > 60 or _CAPTION_RE.match(ln.text) or _heading_like(ln, body):
                 continue
@@ -2001,8 +2013,8 @@ def _region_blocks(pd: _PageData, body: float) -> None:
             continue
         for ln in inner:
             ln.absorbed = True
-        regions.append(_Block(lines=inner, kind="table", image_bbox=tuple(bb)))
-    pd.region_blocks = regions  # type: ignore[attr-defined]
+        regions.append(_Block(lines=inner, kind="table", image_bbox=_box4(bb)))
+    pd.region_blocks = regions
 
 
 _KANA_RE = re.compile(r"^[\u3040-\u30ff\u31f0-\u31ffー・\s]+$")
@@ -2194,7 +2206,7 @@ def extract_document(
                 _leader_rows(pd)
                 _aligned_tables(pd, body)
             else:
-                pd.region_blocks = []  # type: ignore[attr-defined]
+                pd.region_blocks = []
         pitch = _modal_pitch([d for d in datas if not d.ocred], body)
         for pd in datas:
             pd.blocks = _build_blocks(pd.lines, pitch, body)

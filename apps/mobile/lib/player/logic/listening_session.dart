@@ -11,6 +11,7 @@
 // closed, pairing reset) -- the sleep timer pauses through the ordinary
 // pause path. It is re-reported every [sessionFlush] while playing and when
 // playback pauses. Anything under [minSessionSeconds] is never reported.
+import '../../state/local_books.dart';
 import '../../protocol/listening_session.dart';
 
 const sessionGap = Duration(minutes: 2);
@@ -88,7 +89,7 @@ class ListeningSessionTracker {
             .inMilliseconds
             .clamp(0, maxTick.inMilliseconds);
         live.listenedS += ms / 1000;
-        live.contentS += ms / 1000 * (s.speed > 0 ? s.speed : 1.0);
+        live.contentS += ms / 1000 * (s.speed >= 0 ? s.speed : 1.0);
       }
       live.lastTick = now;
       live.lastActive = now;
@@ -139,7 +140,9 @@ class ListeningSessionTracker {
 
   void _flush(_Live cur, DateTime now) {
     if (cur.listenedS < minSessionSeconds) return;
-    final device = deviceId();
+    // The phone's own books count without a paired computer too.
+    final device =
+        deviceId() ?? (LocalBooks.owns(cur.docId) ? 'unpaired' : null);
     if (device == null) return;
     cur.lastSent = now;
     cur.dirty = false;

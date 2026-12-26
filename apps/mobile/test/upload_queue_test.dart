@@ -28,6 +28,16 @@ void main() {
     },
   );
 
+  test('sent files are not kept past a restart (#286)', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final q = UploadQueue(prefs);
+    (await q.add('/x/a.pdf', 'a.pdf')).status = UploadStatus.done;
+    await q.add('/x/b.pdf', 'b.pdf');
+    await q.save();
+    expect(UploadQueue(prefs).items.map((i) => i.name), ['b.pdf']);
+  });
+
   test('desktop record round-trips', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();

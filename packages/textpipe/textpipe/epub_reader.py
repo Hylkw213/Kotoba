@@ -56,7 +56,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
 
-from lxml import etree
+from lxml import etree  # pyright: ignore[reportAttributeAccessIssue] -- compiled, ships no types
 from lxml import html as lxml_html
 
 _log = logging.getLogger(__name__)
@@ -286,6 +286,7 @@ class EpubBook:
 
         self.opf_path = self._find_opf_path()
         opf_data = self.read_member(self.opf_path, limit=MAX_XML_BYTES, strict=True)
+        assert opf_data is not None  # `strict` raises instead
         opf = _parse_xml(opf_data, "package document (OPF)")
         if _local(opf.tag) != "package":
             raise EpubError("This EPUB's package document (OPF) has no <package> element")

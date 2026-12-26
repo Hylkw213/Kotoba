@@ -1,0 +1,34 @@
+name: Source branch
+
+# PRs into main come only from this repository's `dev` branch (the local
+# integration branch that scripts/dev-promote.sh pushes). Every other PR
+# into main fails this check, and the main ruleset requires it, so it
+# can't be merged. Single changes land on `dev` instead (CLAUDE.md,
+# "Getting changes into main"). `edited` reruns it when a PR's base changes.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  from-dev:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+          HEAD: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$BASE" != main ]; then
+            echo "Not a PR into main: nothing to check."
+            exit 0
+          fi
+          if [ "$HEAD" = dev ] && [ "$HEAD_REPO" = "$REPO" ]; then
+            echo "From $REPO:dev: allowed."
+            exit 0
+          fi
+          echo "::error::PRs into main must come from $REPO:dev, not $HEAD_REPO:$HEAD. Land the change on dev (scripts/dev-land.sh) and promote dev instead."
+          exit 1

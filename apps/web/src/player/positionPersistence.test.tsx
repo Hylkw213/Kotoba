@@ -92,6 +92,7 @@ function makeFixture(id: string, prefix: string, savedSentence: string | null): 
     engine_id: "kokoro",
     voice_id: "af_heart",
     speed: 1,
+    learning: false,
     skip_captions: false,
     skip_footnotes: false,
     skip_tables: false,

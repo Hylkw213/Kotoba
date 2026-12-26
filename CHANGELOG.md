@@ -3,8 +3,324 @@
 Notable changes, kept by hand. Newest entry first. The section for a
 version is also its GitHub release notes (`scripts/release.sh`).
 
+To add an entry, don't edit this file: add a file to `changelog.d/` (see
+`changelog.d/README.md`). A release moves those entries in here.
+
 ## Unreleased
 
+## 1.0.0 (2026-12-22)
+
+- **An older Kotoba no longer runs on a newer library**: opening a library
+  that a newer version of Kotoba has already upgraded now stops with "This
+  library is from a newer Kotoba", instead of quietly using it and risking
+  lost progress or bookmarks. Install the newer version again to keep using
+  it. (#317)
+- **Install the new version from inside the app**: on the AppImage and on
+  Windows, Settings > Updates has an Install button for a new release. Kotoba
+  downloads it from GitHub, checks it against the release's list of files and
+  their SHA-256, and puts it in place; "Restart to update" starts it, "Later"
+  leaves it for the next start (Windows: installs it when you quit). Nothing
+  downloads without the click. The .deb, .pacman, tar.gz and AUR installs keep
+  the link to the release. (#319)
+- **Install any version, an older one too**: on the AppImage and on Windows,
+  Settings > Updates > All versions lists every release from 1.0 on with its
+  notes. Each installs with a click, after a backup of your library (in
+  Documents › Kotoba backups). A version that uses an older library format can
+  only be forced: Kotoba says what may break and asks you to type the version
+  number first. (#320)
+- **Test builds, for those who want them**: Settings > Updates has a
+  collapsed Advanced part with a **Show test builds** switch, off by default.
+  Turned on (after a warning), checking for updates also offers the newest
+  test build, marked as one, and it installs like a release. Turning it off
+  only hides test builds again. A test build says so in Settings > Updates.
+  (#321)
+- **Desktop: stop timer lengths in minutes, and volume in a narrow window**:
+  the stop timer now lists 60, 90 and 120 minutes instead of "1 hr",
+  "1½ hr" and "2 hr", so every length is in minutes. When the window is
+  too narrow for the volume slider in the player bar, hovering the speaker
+  opens a vertical slider above it: drag up for louder. (#306)
+- **"Back to current" stands out and points the way**: the reader's floating
+  button is now filled like the play button, so it reads as a control over
+  the page text, and its arrow shows whether the sentence being read is
+  above or below (or in an earlier or later chapter). It rises in and
+  leaves more smoothly, and stays still with reduced motion. (#311)
+- **The player bar's bookmark button removes a bookmark too**: on a sentence
+  that has a bookmark the button is filled, and pressing it (or `B`) removes
+  the bookmark. Before, it only added one and did nothing on a bookmarked
+  sentence. (#313)
+- **Zonos 3 reads every language in that language**: Czech, Danish,
+  Dutch, Finnish, Norwegian, Polish, Romanian, Russian, Swedish, Turkish and
+  Ukrainian were read with the English voices, which Zonos reads as an
+  English speaker would, often past understanding. Each now has a woman's
+  and a man's voice of its own. A book that used an English voice reads on
+  in the new voice of the same gender; parts already made keep the old
+  sound until the book is made again.
+- **Desktop: a tidier player bar**: the controls on the right are in three
+  groups (speed, voice and stop timer; device and volume; then More, last),
+  and the bookmark button moved next to the book's title. A running stop
+  timer no longer puts its time on the button, which pushed the rest of the
+  bar aside: the stopwatch lights up and a ring around it empties instead,
+  with the exact time in its tooltip.
+- **Phone player controls say what they are**: the arrow under the player
+  is "More"/"Less", the three ways to save the book as a file are one
+  "Save as audio file…" entry with a sheet, the Chapters and Sleep sheets
+  have titles (Sleep says what the running timer does) and the last chapter
+  is no longer under the navigation bar. The sheet for playback on your
+  computer has the cover, the same speed control as the phone's player and
+  "Stop on <computer>". (#293)
+- **Phone Settings in one line each**: every option explains itself in one
+  short line (the update check took four); what the update check asks
+  GitHub now sits under About › Privacy. "Re-extract text" says what it does,
+  the Prepare sheet lists the book's own voice first, and the text settings
+  call line spacing "Spacing" so it fits beside its choices like the rest.
+  (#295)
+- **Phone: a book opens at once**: tapping a book in the Library shows the
+  player straight away, loading, instead of nothing for seconds on a slow
+  connection. When the phone voice stood in only because the computer was
+  slow to answer, the player goes back to the prepared audio by itself as
+  long as nothing has been heard yet. The voice sheet shows the computer's
+  voice that is playing under "Playing now", Android's voices are named by
+  their region ("United Kingdom 2" instead of "Phone voice 2"), and the
+  times read "≈" while the phone voice reads, since they are worked out from
+  the text. (#292)
+- **Phone Library and Downloads tidied**: book cards say "8% read" like the
+  Continue row; shelves with no books ("Prepared 0") are hidden; the
+  computer's name leaves the bar when the title folds, so it no longer cuts
+  the title to "Lib…"; the selection ring shows on white covers; Downloads
+  lists a book's chapter files under the book ("Chapters 2-3") instead of as
+  more rows with the same title, and its empty page points to ⋯ and Prepare.
+  (#294)
+- **No more upload list on the phone**: a file added on the phone shows as a
+  book in the Library while it is on its way to your computer, with what is
+  happening on its card ("Sending… 40%", "Waits for your computer",
+  "Couldn't send"). Tap it to try again, read an EPUB on the phone, or not
+  send it. Sent files are no longer listed: the computer's book takes their
+  place. The "Sending to your computer" card and its "Clear done" are gone.
+  (#286)
+- **Reader header stays one row in a narrow window**: "Read & Listen" shortens
+  to "Read" and a PDF's Text / Pages switch folds into one button, so the
+  book text no longer moves down. (#287)
+- **Right-click a book in the library** to open its menu, the same one as the
+  "⋯" button. (#287)
+- **Smaller fixes**: no more "NaN" warning while a book opens; the reader's
+  audio button says what it does; the player's "⋯" menu lists Voice only when
+  the bar has no Voice button of its own; Settings › Performance asks for the
+  video memory to keep free in GB, like its meter; the Storage page's "books
+  not prepared" sits with the total; Listening stats with nothing listened
+  shows only the message; the library grid fills the row in a narrower
+  window. (#287)
+- **Desktop: the sleep timer is now a stop timer**: a stopwatch button,
+  "Stop playing after", with "End of chapter" first and then 15, 30 or 45
+  minutes, 1, 1½ or 2 hours. Using the app near the end no longer starts the
+  timer over; "Cancel timer" stops it. The phone keeps its sleep timer.
+- **No more blank book titles on the phone**: a title made only of
+  invisible characters (zero-width spaces and the like) now counts as no
+  title, so the phone shows the file name, or "Untitled", instead. (#275)
+- **A damaged pairing link says so plainly**: pasting or scanning a pairing
+  link that was cut off or changed on the way showed an error like
+  "Unfinished UTF-8 octet sequence". The phone now says the link is
+  damaged and to copy it again from Kotoba's Phone panel or scan the code.
+  (#273)
+- **Phone library search ignores accents**: searching "cafe" now finds
+  "Café", and "emile" finds Émile Zola, in the title, file name, author
+  and series. It works the other way round too. (#276)
+- **Books still being prepared come last in the phone's author and series
+  sections**: sorted by author or series, a book the computer is still
+  preparing stays under its author or series, after the books there that are
+  ready, as it already came last in the other sorts. (#277)
+- **Read-along on the phone lines up after an emoji**: the highlighted word,
+  the sentences and the italics no longer move one character further along
+  for every emoji before them. (#272)
+- **Names with invisible characters and impossible listening times are
+  turned away**: a collection, book title, author, series, bookmark note
+  or voice name holding a control character (such as NUL) was saved and
+  then shown blank. It is now refused with a clear error; tabs and line
+  breaks still work. A listening session that ends before it starts, or
+  is dated before 2000 or in the future (year 9999), is refused too
+  instead of being counted in the stats. (#270)
+- **The library search ignores accents**: searching the library for "cafe"
+  now finds "Café", and "strasse" finds "Straße", in a book's title, author
+  or series, as the search inside a book and the phone's library already
+  do. The search inside a book now also treats ß, æ, œ, ø, ł, đ and ı as
+  ss, ae, oe, o, l, d and i, like the phone. (#283)
+- **The phone splits German, Arabic and French sentences like the computer
+  does**: in a book read in on the phone, "z. B.", "d. h." and "u. a." no
+  longer end a sentence, a sentence ends at the Arabic question mark (؟),
+  and a French closing guillemet (« … ») stays with its sentence instead of
+  starting the next one. Books already on the phone keep their sentences.
+  (#274)
+- **A book trashed on the phone leaves the desktop too**: the library drops
+  its card at once, a restore brings it back, and if it was the book playing,
+  it stops with "moved to the Trash on another device". Opening a book that
+  is gone says so in plain words. (#264)
+- **Moving a book to the Trash stops its export**: an export that was still
+  running kept the engine preparing the whole book while it sat in the Trash,
+  and an export interrupted by a shutdown started again on the next start.
+  Both are now cancelled when the book is trashed; finished exports stay.
+  (#265)
+- **Broken text and impossible positions are turned away with a clear
+  error**: a request holding a lone surrogate (half of a UTF-16 character)
+  in any text field gave a 500 Internal Server Error and saved nothing. It
+  is now a 422 that says what is wrong. A reading position, bookmark or
+  now-playing offset that isn't a number from zero up (NaN, Infinity or
+  below zero) is now refused too. Before, a NaN gave a 500, and an
+  Infinity was saved and read back as null. (#262)
+- **A phone that drops off shows as disconnected within about a minute**: when
+  a phone's Wi-Fi went off while Kotoba was open on it, the computer kept
+  showing it as connected (and what it was playing) for about 15 minutes.
+  It now drops a phone that has sent nothing and taken nothing for a
+  minute. A phone that is just quiet, or busy downloading a book, stays
+  connected. (#257)
+- **A data folder Kotoba can't write to is said so**: when it is read-only
+  (a read-only disk, or one Linux made read-only after an error) or belongs
+  to another user, the start screen says "Kotoba can't write to its data
+  folder" with what to check, instead of starting as if all were well. If it
+  happens while Kotoba runs, the player and the Queue page say so, and a
+  setting or an upload gives the same text instead of "Internal Server
+  Error". Preparing waits instead of retrying hundreds of times a second,
+  and a failure that repeats is logged once a minute. (#244)
+- **The logs stay small**: past 20 MB, `api.log` (and each engine's log)
+  starts again, keeping the output before it in `api.log.1`. (#244)
+- **The phone's Continue card follows the computer**: when the place in a
+  book moves on the computer, the phone's Library shows it within seconds
+  while connected. It kept the old place until a pull to refresh. (#246)
+- **A library folder on a network share that stops answering no longer
+  freezes Kotoba**: everything Kotoba does in the folder now has a time limit.
+  When the share hangs (Wi-Fi gone, NAS asleep) or has dropped, Rescan says
+  "The library folder … isn't answering (network share?)" instead of hanging
+  or showing "Internal Server Error". The rest of Kotoba keeps working, it
+  starts without waiting for the folder, and the library page says the folder
+  isn't answering. Kotoba syncs it again as soon as it answers. (#251)
+- **"Setup couldn't finish" says why**: when setting up the speech engine's
+  runtime fails, the screen now names the cause when it can tell, with what
+  to do: "No internet connection" (Retry when you're back online), "The disk
+  is full" (how much space setup needs, and where), a secure connection that
+  couldn't be made, or a folder Kotoba can't write to. The technical details
+  stay under "Show details", with the error first instead of after the list
+  of downloads. (#253)
+- **A full disk is said so**: when the disk with Kotoba's data folder is
+  full, the player and the Queue page say "The disk is full: free some
+  space for Kotoba to go on preparing audio", with the space that is free,
+  and preparing goes on by itself once there is room. An upload to a full
+  disk says the same instead of "Internal Server Error". A full disk no
+  longer makes the voice engine wait as if it were broken. (#243)
+- **Setup checks for free space before downloading**: setting up the speech
+  engine's runtime (about 9 GB for an AMD graphics card) now first checks
+  that the disk has room for it, and stops right away if it doesn't, instead
+  of downloading for minutes and then failing. (#253)
+- **The phone asks again about the computer's newer place when a book is
+  opened again**: closing the player keeps the book loaded in the mini player,
+  and opening it from Continue then went on at the phone's place without the
+  "Your phone and computer stopped at different places" question, even after
+  listening on the computer. It now checks the computer's place again, and
+  asks when the computer was used after the phone and the two are more than
+  30 s apart. (#215)
+- **Automatic engines stay within the computer's memory**: each engine on
+  the graphics card also needs about 1.5 GB of RAM, so with a big graphics
+  card on a 16 GB computer the automatic "Engines per book" could use up the
+  RAM. It now adds an engine only while RAM has room for it, and gives one
+  back when memory runs low, down to one engine. Settings > Performance
+  says when RAM is the limit, and warns when a number you set won't fit.
+  (#247)
+- **A deleted export no longer gets stuck on its way to the phone**: deleting
+  an export, or its book, after "Send to phone" takes it back from every
+  phone's inbox. A phone asking for an export that is gone is told so
+  ("export deleted") and lets it go, instead of trying again for as long as
+  it is connected. (#241)
+- **Desktop: "Video memory to keep free" can't be more than the graphics card
+  has**: Settings refuses it, and says so beside the field if an earlier one
+  is. When that setting is what leaves too little room, the "Synthesis
+  paused" notice now names it instead of blaming other apps. (#232)
+- **Changing a playing book's language no longer stops all audio**: the parts
+  spoken differently in the new language (numbers, abbreviations) were made
+  again and again from the old text, so playback stopped at the first of them
+  and no other book got audio until Kotoba was restarted. They are now made
+  once, from the new text. (#226)
+- **Phone: at the end of a book or file the player shows play**: it kept
+  showing pause, and Android kept the media notification on "playing", so it
+  couldn't be swiped away. (#214)
+- **Drop or choose many books at once**: every file dropped on Uploads, or
+  chosen in its file picker, is read in, one after another, with a summary
+  ("Added 48 books. 2 files couldn't be read: …"). Only the first was read
+  before. Books dropped anywhere else in the window are read in too; that did
+  nothing before. (#219)
+- **Renaming or moving a book in your library folder keeps it as it was**: its
+  place, bookmarks, stats and prepared audio stay, and it isn't added a second
+  time. A rescan finds it again by its content. (#222)
+- **A book with the wrong file extension is read anyway**: an EPUB named
+  `.pdf` (or any of PDF, EPUB, MOBI and Word under another one) is read as
+  what it is, from an upload or the library folder. A PDF that still can't be
+  read says so in words instead of "PDFium: Data format error". (#204)
+- **A restored library is ready at once**: backups now keep the text of every
+  finished book, so after a restore the books open where you left them instead
+  of being read again, which took about half an hour of a busy computer for 60
+  books. A backup made with an older Kotoba still restores; its books are read
+  again, and the restore dialog says so. Books are also read in about a tenth
+  faster. (#207)
+- **Phone: a finished file no longer overrides the computer's place**: a
+  player left at the end of a file kept saving and sending its place, so a
+  place moved on the computer after that was undone within a minute, and the
+  phone opened the book at its own place without asking. The phone now saves
+  and sends a place only when it has changed. (#215)
+- **A voice that part of a book uses can't be deleted**: a blend or other voice
+  of your own given to a stretch of a book (“Give these parts another
+  voice”) could be deleted, and the book then showed a raw error. Deleting
+  it is now refused until those parts get another voice, and a part that
+  can't be made says why in plain words. (#216)
+- **The voice picker says "GPU" or "CPU"**: an engine on an AMD graphics card
+  was shown as running on "cuda". (#218)
+- **Api: blend weights that aren't sane numbers are refused**: weights so large
+  that they add up past the float limit saved a blend of 0% and 0%, and NaN or
+  Infinity gave a 500. Both now get a clear error. (#217, #202)
+- **Backups keep which parts of a book are in which voice**: after a restore,
+  a book whose earlier parts kept their old voice is shown and played as it
+  was, instead of as one voice. (#198)
+- **A book in your library folder that Kotoba can't read no longer stops a
+  backup**: it is left out, and the backup names it when it is done. A file
+  Kotoba can't read is no longer reported as "isn't allowed to write the
+  backup there". (#199)
+- **Backups with your library folder are about half the size**: each book was
+  stored twice. Backups made before this still restore; an older Kotoba asks
+  to be updated to restore a new one. (#200)
+- **Settings changed elsewhere show up at once**: a setting saved in another
+  window, from the phone or by an api client, such as the library folder, now
+  shows in an open window without reloading it. (#205)
+- **Api: bad settings get a clear answer**: a number that isn't finite (NaN,
+  Infinity) gets a 422 and a NUL character in the library folder path a 400
+  with a message. Both used to give a 500. (#202, #203)
+- **Desktop: switching "Speech engine runs on" back downloads nothing**: the
+  runtime of the device you switched away from (several GB for a GPU) is kept,
+  so switching back to it starts at once. Only the last one is kept. (#201)
+- **Phone: the play and pause keys of a headset, car or watch** now only play
+  and only pause. Both used to switch between playing and pausing, so a car
+  that sends "pause" as it disconnects could start the book. The play/pause
+  key and a headset's single button still switch. (#192)
+- **Change voice without redoing the book**: the parts you've already heard keep
+  the voice you heard them in, and only the rest is made in the new one. The
+  Voice panel shows which voice reads which stretch, where you can also give a
+  stretch another voice, or use one voice for the whole book again. An export
+  asks whether you want it as you hear it or in one voice. This works between
+  voices of the same voice model; another model still reads the whole book. To
+  always have one voice, turn off **Settings > Voices > Keep earlier parts when
+  changing voice**. (#161)
+- **Storage page: voices and unused audio**: a book in several voices shows how
+  much of it is in each, and **Delete unused** removes audio in voices the book
+  doesn't play any more. (#161)
+- **All voices are equally loud**, in books, exports and voice samples. (#161)
+- **Phone: a book you open with Kotoba is no longer lost** when Android closes
+  the app in its first seconds: it is added the next time the app starts.
+  (#190)
+- **Phone: a very long book title no longer fills the screen** in the "Added"
+  message; it is cut short. (#189)
+- **Phone: start without a computer**: the app no longer has to be paired first.
+  Its first screen also offers **Add a book**: choose an EPUB and Android's own
+  voice reads it. Pair whenever you like, also later, from Settings; the books
+  on the phone and your place in them stay. (#106)
+- **Phone: read an EPUB without your computer**: when the computer is out of
+  reach, an EPUB you open or pick on the phone has a **Read on this phone**
+  button in the Library. The phone takes out the text itself and reads it with
+  the phone voice, with chapters, pictures and bookmarks. The file still goes to
+  your computer later. Books with copy protection can't be read. (#106)
 - **Phone: save only some chapters**: in the player's menu, **Save some
   chapters** makes one M4B or MP3 of the chapters you pick, such as the next few
   for a train ride. Your computer only has to make those. The file has its own
@@ -70,7 +386,8 @@ version is also its GitHub release notes (`scripts/release.sh`).
   audio. For this the phone keeps the text of every book in your library, after
   connecting once. Choose when to use it, and which voice, in Settings >
   Listening. Only voices that work offline are offered, so your books stay on
-  your own devices. (#97)
+  your own devices. Works with Google's and Samsung's speech engines. (#97,
+  #180)
 - **Phone: italics and bold while you read along**, as on the desktop, also
   offline. For EPUB and MOBI books. Books already on the phone get them the next
   time it is connected, without downloading the audio again; for a book added
@@ -206,6 +523,10 @@ version is also its GitHub release notes (`scripts/release.sh`).
   word (#66).
 - **Very long sentences** in Spanish, French, Hindi, Italian and Portuguese
   are read to the end by Kokoro. The end of one could be left out.
+- **Fixed: half of a change could be saved.** When something went wrong halfway,
+  such as while moving bookmarks to a book's new text or reordering the queue,
+  the part that was done could still end up in your library. Now all of it is
+  saved, or none. (#165)
 
 ## 0.2.0 (2026-12-15)
 

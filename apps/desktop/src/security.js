@@ -59,6 +59,11 @@ function isDevServerUrl(url, devServer) {
 // http(s), file:, ws: -- is cancelled in session.webRequest.onBeforeRequest.
 // Dev mode with a Vite server passes `devServer` (its origin) to also allow
 // http:/ws: to exactly that origin (HMR websocket, direct asset fetches).
+/**
+ * @param {string} url
+ * @param {string} [appUrl]
+ * @param {{ devServer?: string }} [options]
+ */
 function isAllowedRendererRequest(url, appUrl = "kotoba://app", { devServer } = {}) {
   if (devServer && isDevServerUrl(url, devServer)) return true;
   return url === appUrl || url.startsWith(`${appUrl}/`) || url.startsWith("blob:") || url.startsWith("data:") || url.startsWith("devtools://") || url.startsWith("chrome-devtools://");

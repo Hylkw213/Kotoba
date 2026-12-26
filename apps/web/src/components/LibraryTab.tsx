@@ -1,28 +1,42 @@
 import { useEffect, useState } from "react";
 import * as api from "../api/client";
+import { AddBooksButton, AddBooksDialog, AddBooksStatus } from "./AddBooks";
+import { AddToLearningDialog } from "./AddToLearningDialog";
+import type { LibraryStatus } from "../api/types";
 import { useReaderStore } from "../store/reader";
 import { ContinueRow } from "./ContinueRow";
 import { Library } from "./Library";
 import { BannerSlot } from "./bannerSlot";
-import { SearchField } from "./SearchField";
 import { CollectionChips } from "./CollectionChips";
+import { TidyNotice } from "./TidyLibrary";
 import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import { useCollectionsStore } from "../store/collections";
-import { loadStoredShelf, matchesShelf, storeShelf, type ShelfContext, type ShelfSelection } from "../lib/collections";
+import { activeShelf as shelfShown, loadStoredShelf, matchesShelf, storeShelf, type ShelfContext, type ShelfSelection } from "../lib/collections";
 import {
   LIBRARY_SORT_LABELS,
   loadStoredSort,
+  matchesLibraryQuery,
   storeSort,
   type LibrarySort,
 } from "../lib/libraryGrouping";
+import { learningLine, referenceStatusText } from "../lib/referenceStatus";
+import { useReferences } from "../lib/useReferences";
+import { normalizeForSearch } from "../lib/bookSearch";
+import { Button, EmptyState, ErrorText, PageHeader, SearchField, SelectMenu, TextInput } from "../ui";
 
-/** "Library" sidebar tab: the auto-imported contents of the folder
- * configured in Settings (`settings.library_folder_path`) -- every
- * document whose `library_book_id` is set (see `App.tsx`'s "Documents"
- * tab for the inverse). There is no manual per-book import step anymore
- * (see the old `PROGRESS.md` in git history): saving a library folder path in Settings, and the
- * "Rescan folder" button here, both call `POST /api/library/sync`, which
- * pulls in every book under the folder that isn't already a document.
+/** Sorting first, then the ways to group. */
+const SORT_OPTIONS = [
+  [["recent", `Sort: ${LIBRARY_SORT_LABELS.recent}`]],
+  (["title", "author", "series"] as const).map((k) => [k, `Group: ${LIBRARY_SORT_LABELS[k]}`] as const),
+] satisfies (readonly (readonly [LibrarySort, string])[])[];
+
+/** "All books" sidebar tab: every book, both the auto-imported contents of
+ * the folder configured in Settings (`settings.library_folder_path`) and the
+ * uploads (which `App.tsx`'s "Uploads" tab shows by themselves). There is no manual per-book import step anymore
+ * (see the old `PROGRESS.md` in git history): saving a library folder path in Settings, and
+ * Settings' "Rescan now", both call `POST /api/library/sync`, which pulls
+ * in every book under the folder that isn't already a document (the api
+ * also syncs once at startup).
  *
  * A folder can hold hundreds of books, so this keeps the old tab's
  * client-side title search (no server round trip -- filters the store's
@@ -33,6 +47,9 @@ export function LibraryTab({
   onSelect,
   onOpenSettings,
   fullPage = false,
+  dropped,
+  onDropped,
+  onAdd,
 }: {
   currentDocId: string | null;
   onSelect: (docId: string) => void;
@@ -41,6 +58,11 @@ export function LibraryTab({
    * with the search field beside it and the sections get their headings.
    * Otherwise (beside the reader) a compact toolbar. */
   fullPage?: boolean;
+  /** Books dropped on the page: added once, on Learning with its dialog. */
+  dropped?: File[] | null;
+  onDropped?: () => void;
+  /** Reads new books in; `collectionId`: and puts them in there. */
+  onAdd?: (files: File[], collectionId: string | null) => void;
 }) {
   const settings = useReaderStore((s) => s.settings);
   const loadSettings = useReaderStore((s) => s.loadSettings);
@@ -53,10 +75,31 @@ export function LibraryTab({
   const [sort, setSort] = useState<LibrarySort>(loadStoredSort);
   const [shelf, setShelf] = useState<ShelfSelection>(loadStoredShelf);
   const collections = useCollectionsStore((s) => s.collections);
-  const [selecting, setSelecting] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const [syncError, setSyncError] = useState<string | null>(null);
+  const references = useReferences();
+  /** New books, into the collection that is shown or the one that was chosen
+   * for them, which is then shown. Without one they are on none of the
+   * other shelves ("Finished"), so all books are shown then. */
+  const shownCollection = shelf?.startsWith("c:") ? shelf.slice(2) : null;
+  const addHere = (files: File[], into = shownCollection) => {
+    if (into !== shownCollection || !into) {
+      const next: ShelfSelection = into ? `c:${into}` : null;
+      setShelf(next);
+      storeShelf(next);
+    }
+    setQuery("");
+    onAdd?.(files, into);
+  };
+  /** The open dialog: which one it is, and the files it started with. */
+  const [adding, setAdding] = useState<{ id: number; files?: File[] } | null>(null);
+  useEffect(() => {
+    if (!dropped) return;
+    onDropped?.();
+    if (shelfShown(shelf, documents, collections.map((c) => c.id)) === "learning") setAdding((a) => ({ id: (a?.id ?? 0) + 1, files: dropped }));
+    else addHere(dropped);
+  }, [dropped]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Set while the library folder doesn't answer (a network share that hangs
+  // or dropped); the api syncs it again by itself once it does (#251).
+  const [unreachable, setUnreachable] = useState<string | null>(null);
 
   useEffect(() => {
     if (!settings) void loadSettings();
@@ -75,30 +118,39 @@ export function LibraryTab({
     return () => sub.close();
   }, []);
 
-  async function handleRescan(): Promise<void> {
-    if (syncing) return;
-    setSyncing(true);
-    setSyncError(null);
-    setSyncMessage(null);
-    try {
-      const result = await api.syncLibrary();
-      await loadLibrary();
-      setSyncMessage(
-        result.imported > 0
-          ? `Imported ${result.imported} new book${result.imported === 1 ? "" : "s"}`
-          : "Up to date",
-      );
-    } catch (err) {
-      setSyncError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSyncing(false);
-    }
-  }
+  useEffect(() => {
+    const show = (status: LibraryStatus) =>
+      setUnreachable(status.reachable ? null : (status.detail ?? "The library folder isn't answering"));
+    const sub = subscribeToEvents(globalEventsUrl(), {
+      "library.status": (status: LibraryStatus) => {
+        show(status);
+        // The sync that got through has imported what was new meanwhile.
+        if (status.reachable) void loadLibrary();
+      },
+    });
+    api.getLibraryStatus().then(show, () => {});
+    return () => sub.close();
+  }, [loadLibrary]);
 
+  // Gone with its last book: back to all books, also when another is added.
+  const learningGone = shelf === "learning" && documents.length > 0 && !documents.some((d) => d.learning);
+  useEffect(() => {
+    if (!learningGone) return;
+    setShelf(null);
+    storeShelf(null);
+  }, [learningGone]);
+
+  const learn = () => setAdding((a) => ({ id: (a?.id ?? 0) + 1 }));
+  /** Files just chosen, not added yet. */
+  const [chosen, setChosen] = useState<File[] | null>(null);
+  const dialog = (
+    <>
+      {adding && <AddToLearningDialog key={adding.id} files={adding.files} onClose={() => setAdding(null)} />}
+      {chosen && <AddBooksDialog chosen={chosen} shown={shownCollection} onAdd={addHere} onClose={() => setChosen(null)} />}
+    </>
+  );
   const title = fullPage ? (
-    <div className="page-header">
-      <h1 className="page-title">Library</h1>
-    </div>
+    <PageHeader title="Library" />
   ) : null;
   const banner = fullPage ? <BannerSlot /> : null;
 
@@ -108,24 +160,33 @@ export function LibraryTab({
       <>
         {title}
         {banner}
-        <p className="library-tab-message">Loading…</p>
+        <EmptyState role="status">Loading…</EmptyState>
       </>
     );
   }
 
-  if (!settings.library_folder_path) {
+  if (!settings.library_folder_path && documents.length === 0) {
     return (
       <>
         {title}
         {banner}
-      <div className="library-tab-empty-state">
-        <p className="library-tab-message">No library folder configured</p>
-        {onOpenSettings && (
-          <button type="button" className="library-tab-open-settings" onClick={onOpenSettings}>
-            Open Settings
-          </button>
-        )}
-      </div>
+      <EmptyState
+        title="No books yet"
+        action={
+          <div className="library-first-actions">
+            {onAdd && <AddBooksButton primary onFiles={setChosen} onLearn={learn} />}
+            {onOpenSettings && (
+              <Button className="library-tab-open-settings" onClick={onOpenSettings}>
+                Choose a library folder
+              </Button>
+            )}
+          </div>
+        }
+      >
+        Add a book here or drop it on this page. With a library folder, every book in it shows up by itself.
+      </EmptyState>
+      <AddBooksStatus />
+      {dialog}
       </>
     );
   }
@@ -135,78 +196,44 @@ export function LibraryTab({
     progress: synthesisProgress,
   };
 
-  // A selected collection that no longer exists (deleted) shows everything.
-  const activeShelf: ShelfSelection =
-    shelf?.startsWith("c:") && !collections.some((c) => `c:${c.id}` === shelf) ? null : shelf;
+  const activeShelf = shelfShown(shelf, documents, collections.map((c) => c.id));
+  const learning = activeShelf === "learning";
+  const add = onAdd && <AddBooksButton onFiles={setChosen} onLearn={learn} />;
   const libraryFolderPath = settings.library_folder_path;
-  const ql = query.trim().toLowerCase();
+  const ql = normalizeForSearch(query.trim());
   const emptyMessage = ql
     ? "No books match your search."
     : activeShelf
       ? "No books on this shelf."
-      : `No books found in ${libraryFolderPath} — add books there (PDF, EPUB, MOBI, Word, text or Markdown) and Rescan.`;
+      : `No books found in ${libraryFolderPath} — add one here (PDF, EPUB, MOBI, Word, text or Markdown), or put books in that folder and choose Rescan now in Settings.`;
 
   const sortSelect = (
-    <select
+    <SelectMenu
       className="library-tab-sort"
-      aria-label="Sort library"
+      label="Sort library"
+      options={SORT_OPTIONS}
       value={sort}
-      onChange={(e) => {
-        const next = e.target.value as LibrarySort;
+      onChange={(next) => {
         setSort(next);
         storeSort(next);
       }}
-    >
-      {(Object.keys(LIBRARY_SORT_LABELS) as LibrarySort[]).map((k) => (
-        <option key={k} value={k}>
-          {k === "recent" ? "Sort: " : "Group: "}
-          {LIBRARY_SORT_LABELS[k]}
-        </option>
-      ))}
-    </select>
-  );
-
-  const rescan = (
-    <button
-      type="button"
-      className="library-tab-rescan"
-      disabled={syncing}
-      onClick={() => void handleRescan()}
-    >
-      {syncing ? "Rescanning…" : "Rescan folder"}
-    </button>
-  );
-
-  const selectButton = (
-    <button
-      type="button"
-      className="library-tab-select"
-      aria-pressed={selecting}
-      onClick={() => setSelecting(!selecting)}
-    >
-      {selecting ? "Done" : "Select"}
-    </button>
+    />
   );
 
   return (
     <div className="library-panel">
       {fullPage ? (
         <>
-        <div className="page-header">
-          <h1 className="page-title">Library</h1>
-          <div className="page-header-tools">
+        <PageHeader title="Library">
+            {add}
             {sortSelect}
-            {selectButton}
-            {rescan}
-            <SearchField value={query} onChange={setQuery} label="Search library" />
-          </div>
-        </div>
+            <SearchField className="library-tab-search" value={query} onChange={setQuery} label="Search library" />
+          </PageHeader>
         <BannerSlot />
         </>
       ) : (
         <div className="library-tab-toolbar">
-          <input
-            type="text"
+          <TextInput
             className="library-tab-search-input"
             placeholder="Search title…"
             value={query}
@@ -214,18 +241,19 @@ export function LibraryTab({
             aria-label="Search library"
           />
           {sortSelect}
-          {selectButton}
-          {rescan}
+          {add}
         </div>
       )}
-      {syncError ? (
-        <p className="library-tab-sync-error">{syncError}</p>
-      ) : syncMessage ? (
-        <p className="library-tab-sync-message">{syncMessage}</p>
+      <AddBooksStatus />
+      {unreachable ? (
+        <ErrorText className="library-tab-sync-error" role="status">
+          {unreachable}. Kotoba syncs it again as soon as it answers.
+        </ErrorText>
       ) : null}
+      <TidyNotice />
       <CollectionChips
         context={shelfContext}
-        docs={documents.filter((d) => d.library_book_id != null)}
+        docs={documents}
         value={activeShelf}
         onChange={(sel) => {
           setShelf(sel);
@@ -235,18 +263,35 @@ export function LibraryTab({
       <Library
         currentDocId={currentDocId}
         onSelect={onSelect}
-        filter={(d) => d.library_book_id != null && matchesShelf(d, activeShelf, shelfContext) && (!ql || matchesQuery(d, ql))}
+        filter={(d) => matchesShelf(d, activeShelf, shelfContext) && (!ql || matchesLibraryQuery(d, ql))}
         emptyMessage={emptyMessage}
-        header={<ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} hidden={ql !== "" || activeShelf != null} />}
-        heading={fullPage ? "All books" : undefined}
+        header={(selection) => (
+          <ContinueRow
+            docs={documents}
+            currentDocId={currentDocId}
+            onSelect={onSelect}
+            hidden={ql !== "" || activeShelf != null}
+            selection={selection}
+          />
+        )}
+        heading={fullPage ? (learning ? "Language learning" : "All books") : undefined}
+        intro={
+          learning
+            ? "Books in a language you are learning, with a translation beside the text. Click a word in a book to see what it means."
+            : undefined
+        }
         sort={sort}
-        selecting={selecting}
-        onSelectingChange={setSelecting}
+        note={
+          learning
+            ? (d) => {
+                const r = references[d.id];
+                return r ? { text: learningLine(d.language, r), title: referenceStatusText(r) } : { text: learningLine(d.language, null) };
+              }
+            : undefined
+        }
       />
+      {dialog}
     </div>
   );
 }
 
-function matchesQuery(d: { title: string; author?: string | null; series?: string | null }, ql: string): boolean {
-  return [d.title, d.author, d.series].some((v) => v?.toLowerCase().includes(ql));
-}

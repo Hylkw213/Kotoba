@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kotoba_companion/protocol/pair_uri.dart';
 import 'package:kotoba_companion/screens/pair_screen.dart';
 import 'package:kotoba_companion/theme/kotoba_theme.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -85,5 +86,17 @@ void main() {
     expect(find.byKey(const Key('scan-code')), findsOneWidget);
     expect(find.byType(MobileScanner), findsNothing);
     expect(find.text('Paste link instead'), findsOneWidget);
+  });
+
+  testWidgets('a damaged pasted link gets a plain message (#273)', (t) async {
+    await t.pumpWidget(const MaterialApp(home: PairScreen()));
+    await t.tap(find.byKey(const Key('toggle-paste')));
+    await t.pump();
+    await t.enterText(find.byType(TextField), 'kotoba-pair:?v=2&name=%E0%A4');
+    await t.tap(find.text('Pair'));
+    await t.pump();
+    final error = t.widget<Text>(find.byKey(const Key('pair-error')));
+    expect(error.data, PairUri.damaged);
+    expect(find.textContaining('UTF-8'), findsNothing);
   });
 }

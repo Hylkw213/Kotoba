@@ -46,12 +46,13 @@ def _clean_line(text: str, line: int) -> _Tracked:
     # NFKC works on a character with the combining marks after it.
     out: list[str] = []
     origins: list[_Origin] = []
+    wide = clean.keeps_wide(text)
     i = 0
     while i < len(text):
         j = i + 1
         while j < len(text) and unicodedata.combining(text[j]):
             j += 1
-        part = clean.clean_line_text(text[i:j])
+        part = clean.clean_line_text(text[i:j], wide)
         out.append(part)
         origins += [(line, i)] * len(part)
         i = j

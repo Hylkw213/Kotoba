@@ -1,9 +1,11 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect } from "react";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import type { Document, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
 import { CoverThumb } from "./CoverThumb";
-import { ProgressBar } from "./ProgressBar";
+import { formatDuration, formatTimeLeft } from "../lib/format";
+import { EmptyState, IconButton, ProgressBar, RowButton, SectionTitle, TaskProgress } from "../ui";
+import { Icon } from "../ui/icons";
 
 /** How often the panel re-fetches `GET /api/generation` while it's open.
  * The backend only PUBLISHES the `generation.queue` SSE event on queue
@@ -15,41 +17,9 @@ import { ProgressBar } from "./ProgressBar";
  * mutations. */
 const GENERATION_POLL_INTERVAL_MS = 3000;
 
-function Icon({ children }: { children: ReactNode }) {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      width="16"
-      height="16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {children}
-    </svg>
-  );
-}
 
 function formatCount(n: number): string {
   return n.toLocaleString("en-US");
-}
-
-/** "2h 40m" / "45m" / "30s" -- coarser than `ProgressBar`'s own ETA
- * formatting (which never needs hours: an export finishes in minutes, a
- * queued book can take hours), and never shows seconds once we're talking
- * minutes -- nobody needs "40m 12s left" for a number that's an estimate
- * to begin with. Exported for its own test coverage. */
-export function formatDuration(seconds: number): string {
-  const total = Math.max(0, Math.round(seconds));
-  if (total < 60) return `${total}s`;
-  const totalMinutes = Math.round(total / 60);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return hours === 0 ? `${minutes}m` : `${hours}h ${minutes}m`;
 }
 
 /** Same hash-routing `App.tsx`'s `navigateToDoc` uses -- duplicated rather
@@ -107,10 +77,10 @@ function NowGenerating({ item, note }: { item: GenerationItem; note?: string }) 
   // Only what the backend actually reports: counts always, an ETA only
   // when `eta_s` is present -- never invented.
   const parts = [`${formatCount(item.ready)} of ${formatCount(item.total)} chunks`];
-  if (item.eta_s != null) parts.push(`about ${formatDuration(item.eta_s)} left`);
+  const left = formatTimeLeft(item.eta_s);
+  if (left) parts.push(left);
   return (
-    <button
-      type="button"
+    <RowButton
       className="generation-now"
       onClick={() => openDoc(item.doc_id)}
       aria-label={`Open ${item.title}`}
@@ -129,15 +99,15 @@ function NowGenerating({ item, note }: { item: GenerationItem; note?: string }) 
             jumped to the front (it isn't queued at all). */}
         {note && <div className="generation-now-note">{note}</div>}
         <div className="generation-now-title">{item.title}</div>
-        <ProgressBar fraction={item.fraction} label={parts.join(" · ")} />
+        <TaskProgress textFirst fraction={item.fraction} label={parts.join(" · ")} />
       </div>
-    </button>
+    </RowButton>
   );
 }
 
 /** One row in the "Queue" list -- everything BEHIND the active item.
  * `onOpen` is a separate sibling button from the ↑/↓/Generate next/✕
- * controls (not a wrapping `<button>` around them) since a `<button>`
+ * controls (not one row button wrapped around them) since a button
  * can't legally contain other buttons. */
 function QueueRow({
   item,
@@ -159,8 +129,7 @@ function QueueRow({
   const pct = Math.round(item.fraction * 100);
   return (
     <li className="generation-queue-item">
-      <button
-        type="button"
+      <RowButton
         className="generation-queue-open"
         onClick={() => openDoc(item.doc_id)}
         aria-label={`Open ${item.title}`}
@@ -174,62 +143,56 @@ function QueueRow({
           {/* Reuses the library card's own thin-progress-bar classes per
               B7 rather than inventing a parallel look. */}
           <div className="library-item-progress library-item-progress-synthesis">
-            <div className="library-item-progress-track">
-              <div className="library-item-progress-fill" style={{ width: `${pct}%` }} />
-            </div>
+            <ProgressBar className="library-item-progress-track" value={pct} />
             <span className="library-item-progress-label">
               {formatCount(item.remaining)} chunk{item.remaining === 1 ? "" : "s"} left
             </span>
           </div>
         </div>
-      </button>
+      </RowButton>
       <div className="generation-queue-controls">
-        <button
-          type="button"
+        <IconButton
           className="generation-queue-btn"
-          aria-label={`Move ${item.title} up in the queue`}
+          label={`Move ${item.title} up in the queue`}
           disabled={!canMoveUp}
           title="Move up"
           onClick={onMoveUp}
         >
-          <Icon>
+          <Icon weight={1.7}>
             <path d="M8 13V3.5M4 7.2l4-3.9 4 3.9" />
           </Icon>
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           className="generation-queue-btn"
-          aria-label={`Move ${item.title} down in the queue`}
+          label={`Move ${item.title} down in the queue`}
           disabled={!canMoveDown}
           title="Move down"
           onClick={onMoveDown}
         >
-          <Icon>
+          <Icon weight={1.7}>
             <path d="M8 3v9.5M4 8.8l4 3.9 4-3.9" />
           </Icon>
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           className="generation-queue-btn generation-queue-btn-next"
-          aria-label={`Generate ${item.title} next`}
+          label={`Generate ${item.title} next`}
           title="Generate next"
           onClick={onGenerateNext}
         >
-          <Icon>
+          <Icon weight={1.7}>
             <path d="M3 2.5h10M8 14V6M4.6 9l3.4-3.4L11.4 9" />
           </Icon>
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           className="generation-queue-btn generation-queue-btn-remove"
-          aria-label={`Remove ${item.title} from the queue`}
+          label={`Remove ${item.title} from the queue`}
           title="Remove from queue"
           onClick={onRemove}
         >
-          <Icon>
+          <Icon weight={1.7}>
             <path d="M4 4l8 8M12 4l-8 8" />
           </Icon>
-        </button>
+        </IconButton>
       </div>
     </li>
   );
@@ -298,15 +261,14 @@ function GeneratedBooksSection({
 
   return (
     <div className="generation-generated-section">
-      <h3 className="generation-heading generation-generated-heading">Generated books</h3>
+      <SectionTitle size="label" className="generation-heading generation-generated-heading">Generated books</SectionTitle>
       <ul className="generation-queue-list">
         {rows.map(({ doc, progress }) => {
           const pct = Math.round(progress.fraction * 100);
           const generated = progress.ready + progress.degraded;
           return (
             <li key={doc.id} className="generation-queue-item">
-              <button
-                type="button"
+              <RowButton
                 className="generation-queue-open"
                 onClick={() => openDoc(doc.id)}
                 aria-label={`Open ${doc.title}`}
@@ -327,9 +289,7 @@ function GeneratedBooksSection({
                       finished book being prominently visible here is the
                       entire reason this section exists. */}
                   <div className="library-item-progress library-item-progress-synthesis">
-                    <div className="library-item-progress-track">
-                      <div className="library-item-progress-fill" style={{ width: `${pct}%` }} />
-                    </div>
+                    <ProgressBar className="library-item-progress-track" value={pct} />
                     <span
                       className="library-item-progress-label"
                       title={`${formatCount(generated)} / ${formatCount(progress.total)} chunks generated`}
@@ -338,7 +298,7 @@ function GeneratedBooksSection({
                     </span>
                   </div>
                 </div>
-              </button>
+              </RowButton>
               {/* Nothing left to generate once fully covered -- same
                   "hide once 100%" rule `Library.tsx`'s ⋯ menu and
                   the Reader sidebar used to apply. Plain
@@ -356,14 +316,13 @@ function GeneratedBooksSection({
                   render -- no separate removal logic needed. */}
               {progress.fraction < 1 && (
                 <div className="generation-queue-controls">
-                  <button
-                    type="button"
+                  <IconButton
                     className="generation-queue-btn generation-generated-generate-btn"
-                    aria-label={`Generate ${doc.title}`}
+                    label={`Generate ${doc.title}`}
                     onClick={() => void enqueueGeneration(doc.id)}
                   >
                     Generate
-                  </button>
+                  </IconButton>
                 </div>
               )}
             </li>
@@ -415,7 +374,7 @@ export function GenerationPanel() {
   }, [readyDocsKey]);
 
   if (!generation) {
-    return <p className="library-tab-message">Loading…</p>;
+    return <EmptyState role="status">Loading…</EmptyState>;
   }
 
   const activeItem = generation.items.find((i) => i.state === "generating");
@@ -441,7 +400,7 @@ export function GenerationPanel() {
     <div className="generation-panel">
       <GlobalStateLine generation={generation} />
       {(activeItem || generation.playing_item) && (
-        <h3 className="generation-heading">Now making audio</h3>
+        <SectionTitle size="label" className="generation-heading">Now making audio</SectionTitle>
       )}
       {activeItem && <NowGenerating item={activeItem} />}
       {/* The playing-but-unqueued doc (see `GenerationState.playing_item`'s
@@ -452,16 +411,15 @@ export function GenerationPanel() {
         <NowGenerating item={generation.playing_item} note="Generating because you're listening" />
       )}
       {generation.items.length === 0 ? (
-        <p className="generation-empty">
+        <EmptyState className="generation-empty">
           Nothing queued.
-          <span className="generation-empty-hint">
+          
             Open a book's ⋯ menu and choose <em>Download audiobook</em> to queue one.
-          </span>
-        </p>
+          </EmptyState>
       ) : (
         queuedItems.length > 0 && (
           <>
-          <h3 className="generation-heading">Up next</h3>
+          <SectionTitle size="label" className="generation-heading">Up next</SectionTitle>
           <ul className="generation-queue-list">
             {queuedItems.map((item) => {
               const fullIdx = generation.items.findIndex((i) => i.doc_id === item.doc_id);

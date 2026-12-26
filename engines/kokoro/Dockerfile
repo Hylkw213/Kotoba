@@ -7,7 +7,8 @@ FROM audiobook-engine-base
 # espeakng-loader (both GPL-3.0), which load libespeak-ng into the engine
 # process. engine_kokoro/espeak_cli.py runs the `espeak-ng` program (from
 # engines/base) as a separate process instead. Of [en]'s other deps, only
-# num2words and spacy are needed (spacy-curated-transformers is for
+# num2words and spacy are needed (then Chinese and Japanese: jieba to
+# mojimoji, for engine_kokoro/cjk.py) (spacy-curated-transformers is for
 # misaki's trf=True model, which the engine doesn't use). kokoro itself
 # declares `misaki[en]`, so it goes in with --no-deps and its remaining
 # deps are listed here (torch comes from engines/base), plus attrs: kokoro's
@@ -17,6 +18,8 @@ FROM audiobook-engine-base
 RUN pip install --no-cache-dir \
         "misaki==0.9.4" num2words spacy \
         huggingface-hub loguru numpy transformers attrs onnxruntime \
+        jieba pypinyin cn2an ordered-set \
+        fugashi unidic-lite jaconv mojimoji \
         soundfile fastapi "uvicorn[standard]" python-multipart \
     && pip install --no-cache-dir --no-deps kokoro==0.9.4 \
     && python -c "import importlib.util as u, sys; bad = [m for m in ('phonemizer', 'espeakng_loader') if u.find_spec(m)]; sys.exit(f'GPL in-process espeak present: {bad}' if bad else 0)" \

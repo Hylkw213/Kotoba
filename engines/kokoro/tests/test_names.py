@@ -190,7 +190,6 @@ def test_g2p_end_to_end_foreign(g2p):
 def test_g2p_folded_fallback_for_ambiguous_letters():
     pytest.importorskip("misaki")
     pytest.importorskip("spacy")
-    from misaki import en
 
     calls = []
 

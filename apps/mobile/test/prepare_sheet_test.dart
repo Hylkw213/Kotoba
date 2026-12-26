@@ -11,7 +11,7 @@ import 'package:kotoba_companion/widgets/prepare_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'player_test.dart' show FakeBackend;
-import 'widget_test.dart' show FakeApi, makeDeps;
+import 'widget_test.dart' show FakeApi, makeDeps, showComputer;
 
 DocSummary book(
   String id, {
@@ -95,6 +95,7 @@ class _Api extends FakeApi {
   _Api(this.docs);
   final List<DocSummary> docs;
   bool oldDesktop = false;
+  List<EngineInfo> engines = _engines;
   final voiceSet = <(String, String, String)>[];
   final queued = <String>[];
   final samples = <String>[];
@@ -109,7 +110,7 @@ class _Api extends FakeApi {
   }
 
   @override
-  Future<List<EngineInfo>> listEngines() async => _engines;
+  Future<List<EngineInfo>> listEngines() async => engines;
   @override
   Future<SynthesisProgress> synthesisProgress(
     String docId, {
@@ -147,7 +148,8 @@ class _Downloads extends DownloadManager {
     : super(prefs: prefs, baseDir: base.downloads.baseDir, app: base.app);
   final started = <String>[];
   @override
-  Future<void> startBook(DocSummary doc) async => started.add(doc.id);
+  Future<void> startBook(DocSummary doc, {bool prepare = true}) async =>
+      started.add(doc.id);
 }
 
 void main() {
@@ -213,13 +215,7 @@ void main() {
       d.app.api = api;
       await t.pumpWidget(KotobaApp(deps: d));
       await t.pumpAndSettle();
-      await t.tap(
-        find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Library'),
-        ),
-      );
-      await t.pumpAndSettle();
+      await showComputer(t);
       return (d, api);
     }
 
@@ -240,6 +236,47 @@ void main() {
       );
       return (tile.subtitle as Text?)?.data;
     }
+
+    testWidgets("the book's voice comes first in the list (#295)", (t) async {
+      await open(t, [book('a', title: 'Alpha', voice: 'bf_emma')]);
+      await selectAndPrepare(t, ['Alpha']);
+      expect(
+        t.getTopLeft(find.byKey(const Key('prepare-voice-bf_emma'))).dy,
+        lessThan(
+          t.getTopLeft(find.byKey(const Key('prepare-voice-af_heart'))).dy,
+        ),
+      );
+    });
+
+    testWidgets('the user\'s own voices come next (#331)', (t) async {
+      final (_, api) = await open(t, [
+        book('a', title: 'Alpha', voice: 'bf_emma'),
+      ]);
+      // The user's own mix, last in the engine's list.
+      api.engines = [
+        const EngineInfo(
+          id: 'kokoro',
+          defaultVoice: 'af_heart',
+          voices: [
+            EngineVoice(id: 'af_heart', name: 'Heart'),
+            EngineVoice(id: 'bf_emma', name: 'Emma', language: 'en-GB'),
+            EngineVoice(id: 'af_blend_1', name: 'Heart+', made: 'blend'),
+          ],
+        ),
+      ];
+      await selectAndPrepare(t, ['Alpha']);
+      double y(String id) =>
+          t.getTopLeft(find.byKey(Key('prepare-voice-$id'))).dy;
+      expect(y('bf_emma'), lessThan(y('af_blend_1')));
+      // Heart, the engine's first voice, only after it.
+      expect(find.byKey(const Key('prepare-voice-af_heart')), findsNothing);
+      await t.scrollUntilVisible(
+        find.byKey(const Key('prepare-voice-af_heart')),
+        100,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(y('af_blend_1'), lessThan(y('af_heart')));
+    });
 
     testWidgets('lists the ready models with times; switches and queues', (
       t,
@@ -373,6 +410,7 @@ void main() {
       );
       await t.pumpWidget(KotobaApp(deps: d));
       await t.pumpAndSettle();
+      await showComputer(t);
       await selectAndPrepare(t, ['Alpha', 'Beta']);
       await t.tap(find.byKey(const Key('prepare-download')));
       await t.pumpAndSettle();
@@ -380,7 +418,10 @@ void main() {
       await t.pumpAndSettle();
       expect(api.queued, ['a', 'b']);
       expect(downloads.started, ['a', 'b']);
-      expect(find.text('Preparing and downloading 2 books'), findsOneWidget);
+      expect(
+        find.text('Preparing 2 books; they come to this phone when ready'),
+        findsOneWidget,
+      );
       // The switch remembers its last position.
       expect(prepareDownloadDefault, isTrue);
     });

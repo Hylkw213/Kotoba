@@ -113,6 +113,7 @@ LOOKAHEAD_REFILL_BELOW_S = 5 * 60.0
 # Speech-rate estimate for a chunk not synthesized yet:
 # `len(normalized_text) / this` seconds (Kokoro at 1.0x is ~14-16 chars/s).
 ESTIMATED_CHARS_PER_S = 15.0
+ESTIMATED_CJK_CHARS_PER_S = 6.0
 
 # A failed/pending `chunk_audio.error` is tagged with this prefix when the
 # failure was engine-side (unreachable, or a reachable engine erroring)
@@ -125,6 +126,12 @@ TRANSIENT_ERROR_PREFIX = "[transient] "
 # unreachable/erroring engine failure.
 ENGINE_BACKOFF_BASE_S = 2.0
 ENGINE_BACKOFF_CAP_S = 30.0
+
+# How long every instance waits before trying again after a part's audio
+# couldn't be saved (a full or read-only disk, #243). Not the engine's
+# fault, so not its backoff: a fixed, short wait, so preparing goes on soon
+# after space is freed.
+STORAGE_RETRY_S = 10.0
 
 # Per-chunk re-arm of `[transient]`-failed chunks (capped exponential) and
 # the number of rounds before giving up for good. Covers `/health` staying
@@ -162,11 +169,11 @@ GUARD_MIN_S_PER_CHAR = 1 / 60
 # be imported after the names are defined.
 from app.services.scheduler.core import Scheduler  # noqa: E402
 from app.services.scheduler.job_runner import (  # noqa: E402
-    _duration_guard_degraded,
+    _duration_guard_degraded as _duration_guard_degraded,
     reclassify_stale_degraded_chunks,
     reconcile_stale_synthesizing,
 )
-from app.services.scheduler.queue_selection import _ReadyCache  # noqa: E402
+from app.services.scheduler.queue_selection import _ReadyCache as _ReadyCache  # noqa: E402
 
 __all__ = [
     "Scheduler",

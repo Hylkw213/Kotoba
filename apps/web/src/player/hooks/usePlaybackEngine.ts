@@ -15,6 +15,7 @@ import { mediaPositionStateFor, wholeDocumentPositionState } from "../playbackMa
 import { syncChapterForChunk } from "../chapterSync";
 import { StallWatchdog } from "../stallWatchdog";
 import { classifyStall, isAudioReady } from "../stallDiagnosis";
+import { startsInCjk } from "../../lib/language";
 import { HOLD_LOOKAHEAD, startHoldS, type UpcomingPart } from "../startHold";
 import {
   chunkInfoMapFor,
@@ -43,6 +44,7 @@ function getMediaSourceCtor(): typeof MediaSource {
 
 /** Length of a part that isn't made yet (the api's scheduler assumes the same). */
 const ESTIMATED_CHARS_PER_S = 15;
+const ESTIMATED_CJK_CHARS_PER_S = 6;
 
 /** Why the player looks wedged, or null if it is legitimately waiting.
  * "Wedged" = the audio the element needs next (the chunk at the playhead,
@@ -77,7 +79,7 @@ function upcomingParts(chunkId: string, count: number): UpcomingPart[] {
     const i = chunks.findIndex((c) => c.id === id);
     const text = chunks[i].normalized_text || chunks[i].text;
     out.push({
-      audioS: chunkDurationsS?.[i] ?? text.length / ESTIMATED_CHARS_PER_S,
+      audioS: chunkDurationsS?.[i] ?? text.length / (startsInCjk(text) ? ESTIMATED_CJK_CHARS_PER_S : ESTIMATED_CHARS_PER_S),
       ready: isAudioReady(readiness[id]) || chunkDurationsS?.[i] != null,
     });
   }
@@ -241,6 +243,12 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
     });
     rt.stallWatchdog = watchdog;
     engine.setListener((s) => {
+      if (rt.gap) {
+        // Still "playing" to everyone else, also while a seek made in the gap lands.
+        if (s !== "playing") return watchdog.onState(s);
+        rt.gap.cancel();
+        rt.gap = null;
+      }
       useAudioStore.getState().setPlaybackState(s);
       watchdog.onState(s);
       // Tell other tabs to pause the instant playback actually starts (not

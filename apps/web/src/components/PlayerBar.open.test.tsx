@@ -16,7 +16,7 @@ const player = {
   setSpeed: vi.fn(),
   seekRelativeSentence: vi.fn(),
   skip: vi.fn(),
-  bookmarkHere: vi.fn(),
+  toggleBookmarkHere: vi.fn(),
   seekToSentence: vi.fn(),
   prevChapter: vi.fn(),
   nextChapter: vi.fn(),
@@ -167,7 +167,7 @@ describe("PlayerBar onOpenReader", () => {
     expect(container.querySelector(".player-bar-status")!.textContent).toBe("Dutch isn't supported yet");
     act(() => useModelsStore.setState({ models: [{ ...vox, state: "off", unavailable: null }] as never }));
     expect(container.querySelector(".player-bar-status")!.textContent).toBe(
-      "Dutch: turn on VoxCPM2 in Settings › Voices",
+      "Dutch: prepare it with VoxCPM2",
     );
     act(() => useModelsStore.setState({ models: [] }));
   });
@@ -265,6 +265,21 @@ describe("PlayerBar onOpenReader", () => {
       const text = container.querySelector(".player-bar-status")?.textContent ?? "";
       expect(text).not.toContain("Stalled");
       expect(text).toContain("Waiting for audio to be made");
+    });
+
+    it("says the disk is full instead of waiting without a word (#243)", () => {
+      useReaderStore.setState({
+        generation: {
+          items: [], paused: false, vram_pressure: false, downloads_paused: false,
+          active_doc_id: null, playing_doc_id: "d1", playing_item: null,
+          rate_chunks_per_s: null, remaining_total: 0, eta_s: null,
+          disk_full: { message: "The disk is full: free some space for Kotoba to go on preparing audio (2 MB free).", free_bytes: 2097152 },
+        } as never,
+      });
+      bufferLong({ k1: "ready" }, ["k1"]);
+      const text = container.querySelector(".player-bar-status")?.textContent ?? "";
+      expect(text).toContain("The disk is full");
+      expect(text).not.toContain("Waiting for audio to be made");
     });
 
     it("still says stalled when the next chunk is ready but never made it into the buffer", () => {

@@ -5,20 +5,36 @@
     manifest.json        format, app and schema version, what's inside
     app.sqlite           a snapshot made with SQLite's backup API
     docs/<id>/source.*   each document's original file
-    docs/<id>/position.json  the sentence its reading position is at
-    docs/<id>/audio/...  prepared audio, and finished exports (optional); a
-                         book that has any brings its text, chunks, cover and
-                         images too, so it plays without being read again
+    docs/<id>/text.json, chunks.json, cover.*, images/...
+                         what a finished book was read into, so it comes back
+                         ready instead of being read again (#207)
+    docs/<id>/position.json  the sentence its reading position is at, for a
+                         book that goes in without its text
+    docs/<id>/audio/...  prepared audio, `mix.json` (which parts keep an older
+                         voice, `mixed_voices.py`) and finished exports
+                         (optional)
     library/<n>.<ext>    the books in the library folder (optional); their
-                         real names are in the manifest
+                         real names are in the manifest. A book that is the
+                         same as the `source.*` of the document imported from
+                         it is stored once, as that source: its manifest entry
+                         names `docs/<id>/source.<ext>` (version 4)
     voices/<engine>/...  the voices the user made: blends, and described,
                          cloned and paced ones (`own_voices.py`)
 
-A book's text, cover and pictures are made from its file, so they are left
-out: a restored book without text is `uploaded`, and the normal startup repair
-reads it again. Sentence ids can come out differently then (another Kotoba
-version), so bookmarks find their place by their quote and the reading
-position by `position.json` (`bookmarks.relocate_by_anchor`).
+A finished (`ready`) book brings its text, chunks, cover and pictures, so a
+restore gives it back as it was, with the exact sentence ids its bookmarks and
+reading position use. Reading 60 books in again took half an hour of every
+core (#207). A book still being imported, or one that failed, brings only its
+file. A restored book without text (one of those, or any book from a backup
+made before this: they left the text out unless the book had audio) is
+`uploaded`, and the normal startup repair reads it again. Sentence ids can
+come out differently then (another Kotoba version), so bookmarks find their
+place by their quote and the reading position by `position.json`
+(`bookmarks.relocate_by_anchor`). The archive's format didn't change for this:
+an older Kotoba already kept the text of books that had audio.
+
+A library book that can't be read is left out, named in the manifest
+(`library_unreadable`) and in the result, and logged; the backup goes on.
 
 Not in it: the runtime, voice models and the voices that come with them,
 tries of a voice that weren't saved, logs, caches, and the phone pairing
@@ -28,7 +44,8 @@ tries of a voice that weren't saved, logs, caches, and the phone pairing
 files' times are listed *before* the snapshot and compared when each file is
 copied, so a book whose text was replaced in between is noticed, and the
 backup starts over (its sentence ids must match the saved positions, also
-for `position.json`). Books still being imported are exempt: they are
+for `position.json`). That covers the text of every finished book. Books
+still being imported are exempt: they are
 extracted again after a restore, like after any restart. Voices are read after
 the snapshot, so every voice a book uses is there; a damaged one is left out.
 
@@ -83,7 +100,9 @@ _log = logging.getLogger(__name__)
 FORMAT = "kotoba-backup"
 # 2: books without prepared audio come without their text
 # 3: the voices the user made (an older Kotoba refuses names it doesn't know)
-FORMAT_VERSION = 3
+# 4: a library book can be stored as its document's source (an older Kotoba
+#    would leave it out)
+FORMAT_VERSION = 4
 
 STAGING = "restore-staging"
 PREVIOUS = "before-restore"
@@ -102,7 +121,9 @@ _MAX_ATTEMPTS = 4
 _MAX_VOICE_FILES = 2 * own_voices.MAX_VOICES * len(own_voices.CLIP_ENGINES) + len(own_voices.BLEND_ENGINES)
 
 _SOURCE_RE = re.compile(r"docs/[^/]+/source\.[a-z0-9]+")
+_LIBRARY_RE = re.compile(r"library/\d+\.\w+")
 _LOG = "extract.log"
+_MIX = "mix.json"
 
 _ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _WINDOWS_RESERVED = re.compile(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?")
@@ -120,6 +141,15 @@ class Cancelled(Exception):
 
 class _Changed(Exception):
     """A book's files changed after the database snapshot."""
+
+
+class _Unreadable(Exception):
+    """A file that goes in couldn't be read. `started`: part of it is in the
+    archive already."""
+
+    def __init__(self, path: Path, exc: OSError, *, started: bool) -> None:
+        super().__init__(f"{path}: {exc}")
+        self.path, self.exc, self.started = path, exc, started
 
 
 def _os_message(exc: OSError, doing: str) -> str:
@@ -197,6 +227,12 @@ def _core_files(docs: Path) -> dict[str, list[_File]]:
     return out
 
 
+def _with_text(status: str | None) -> bool:
+    """Whether a document's text goes in: when it is finished. One still being
+    imported is read again after a restore, like after any restart."""
+    return status == "ready"
+
+
 def _needed(files: list[_File], with_text: bool) -> list[_File]:
     """The files of one document that go in: its source, and what is made
     from that only `with_text` (or when there is no source to make it from)."""
@@ -228,10 +264,14 @@ def _position_anchor(doc_dir: Path, files: list[_File], sentence_id: str | None)
 
 
 def _audio_files(docs: Path, doc_id: str, exports: set[str]) -> Iterator[_File]:
-    """Finished parts (an `.opus` with its `.json`) and finished exports."""
+    """Finished parts (an `.opus` with its `.json`), the book's `mix.json`,
+    and finished exports."""
     files = list(_list_files(docs / doc_id / "audio", f"docs/{doc_id}/audio", doc_id))
     names = {f.name for f in files}
     for f in files:
+        if f.name == f"docs/{doc_id}/audio/{_MIX}":
+            yield f
+            continue
         stem, _, ext = f.name.rpartition(".")
         if ".pad" in f.name.rsplit("/", 1)[-1] or ext not in ("opus", "json"):
             continue  # made again on demand
@@ -252,25 +292,56 @@ def _library_folder(db: sqlite3.Connection, home: str | None) -> Path | None:
         return None
 
 
-def _library_files(folder: Path) -> list[tuple[str, Path, int]]:
-    out = []
+def _library_files(folder: Path) -> tuple[list[tuple[str, Path, int]], list[str]]:
+    """The books in the library folder that can be read, and those that can't."""
+    out, unreadable = [], []
     for book_id in library_scan.scan_library(folder):
         try:
             p = library_scan.resolve_book_path(folder, book_id)
-            out.append((book_id, p, p.stat().st_size))
-        except (library_scan.LibraryScanError, OSError):
-            _log.warning("backup: skipping unreadable library book %r", book_id)
+            # stat() works without read permission; opening it doesn't.
+            with open(p, "rb") as f:
+                out.append((book_id, p, os.fstat(f.fileno()).st_size))
+        except (library_scan.LibraryScanError, OSError) as exc:
+            _log.warning("backup: leaving out library book %r, which can't be read: %s", book_id, exc)
+            unreadable.append(book_id)
+    return out, unreadable
+
+
+def _library_sources(db: sqlite3.Connection) -> dict[str, str]:
+    """library book id -> the document imported from it."""
+    out: dict[str, str] = {}
+    for doc_id, book_id in db.execute(
+        "SELECT id, library_book_id FROM documents WHERE library_book_id IS NOT NULL ORDER BY deleted_at IS NOT NULL"
+    ):
+        out.setdefault(book_id, doc_id)
+    return out
+
+
+def _twins(
+    library: list[tuple[str, Path, int]], sources: dict[str, str], files: dict[str, list[_File]]
+) -> dict[str, tuple[str, Path]]:
+    """Archive name of a document's source -> the library book that may be the
+    same file (same size; the contents are compared while it is copied)."""
+    out: dict[str, tuple[str, Path]] = {}
+    for book_id, path, size in library:
+        doc_id = sources.get(book_id)
+        source = next((f for f in files.get(doc_id or "", []) if _SOURCE_RE.fullmatch(f.name)), None)
+        if source is not None and source.size == size:
+            out[source.name] = (book_id, path)
     return out
 
 
 def estimate(data_dir: Path, home: str | None) -> dict[str, Any]:
     """Sizes for the dialog. `audio_bytes` includes the text and pictures that
-    come along with it (compressed in the real file, so that is smaller)."""
+    come along with it for a book that isn't finished (compressed in the real
+    file, so that is smaller)."""
     docs = data_dir / "docs"
     db_path = data_dir / _DB
+    with closing(sqlite3.connect(db_path, timeout=30)) as db:
+        statuses = dict(db.execute("SELECT id, status FROM documents").fetchall())
     core = audio = 0
     for doc_id, files in _core_files(docs).items():
-        size = sum(f.size for f in _needed(files, False))
+        size = sum(f.size for f in _needed(files, _with_text(statuses.get(doc_id))))
         core += size
         sounds = 0
         for sub in ("audio", "exports"):
@@ -284,7 +355,9 @@ def estimate(data_dir: Path, home: str | None) -> dict[str, Any]:
     with closing(sqlite3.connect(db_path, timeout=30)) as db:
         books = db.execute("SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL").fetchone()[0]
         folder = _library_folder(db, home)
-    library = _library_files(folder) if folder else []
+        sources = _library_sources(db)
+    library = _library_files(folder)[0] if folder else []
+    twins = {book_id for book_id, _ in _twins(library, sources, _core_files(docs)).values()}
     voices = voice_bytes = 0
     for files, n in own_voices.collect():
         voices += n
@@ -294,7 +367,7 @@ def estimate(data_dir: Path, home: str | None) -> dict[str, Any]:
         "voices": voices,
         "base_bytes": core + voice_bytes + sum(p.stat().st_size for n in _DB_FILES if (p := data_dir / n).exists()),
         "audio_bytes": audio,
-        "library_bytes": sum(size for _, _, size in library),
+        "library_bytes": sum(size for book_id, _, size in library if book_id not in twins),
         "library_files": len(library),
     }
 
@@ -313,9 +386,11 @@ def create_backup(
     window_settings: dict[str, str],
     cancel: threading.Event,
     progress: Progress = lambda done, total: None,
-) -> None:
+) -> list[str]:
     """Writes the archive to `target`. Blocking. A failed or cancelled backup
-    leaves nothing behind, and a file that was already there as it was."""
+    leaves nothing behind, and a file that was already there as it was.
+    Returns the books in the library folder that couldn't be read, and so
+    aren't in it."""
     if not target.is_absolute() or target.suffix.lower() != ".zip":
         raise BackupError("Choose a file name that ends in .zip.")
     if target.resolve().is_relative_to(data_dir.resolve()):
@@ -325,7 +400,7 @@ def create_backup(
     try:
         for attempt in range(_MAX_ATTEMPTS):
             try:
-                _write_archive(
+                unreadable = _write_archive(
                     data_dir, part, snapshot, home, app_version, include_audio, include_library,
                     window_settings, cancel, progress,
                 )
@@ -338,7 +413,12 @@ def create_backup(
                     ) from exc
         _check(cancel)
         os.replace(part, target)
+        return unreadable
+    except _Unreadable as exc:
+        _log.error("backup: couldn't read %s: %s", exc.path, exc.exc)
+        raise BackupError(f"Couldn't read {exc.path} ({exc.exc.strerror or exc.exc}).") from exc
     except OSError as exc:
+        _log.error("backup: couldn't write %s: %s", target, exc)
         raise BackupError(_os_message(exc, "write the backup")) from exc
     finally:
         for p in (part, snapshot, Path(f"{snapshot}-wal"), Path(f"{snapshot}-shm"), Path(f"{snapshot}-journal")):
@@ -359,13 +439,14 @@ def _write_archive(
     data_dir: Path, part: Path, snapshot: Path, home: str | None, app_version: str,
     include_audio: bool, include_library: bool, window_settings: dict[str, str],
     cancel: threading.Event, progress: Progress,
-) -> None:
+) -> list[str]:
     docs = data_dir / "docs"
     core = _core_files(docs)  # before the snapshot: see the module docstring
     _check(cancel)
     _snapshot(data_dir / _DB, snapshot)
     with closing(sqlite3.connect(snapshot)) as db:
         rows = db.execute("SELECT id, status, deleted_at, position_sentence_id FROM documents").fetchall()
+        sources = _library_sources(db)
         library_path = db.execute("SELECT library_folder_path FROM settings WHERE id = 1").fetchone()
         exports = {
             PureWindowsPath(r[0]).name
@@ -373,13 +454,15 @@ def _write_archive(
         }
         folder = _library_folder(db, home) if include_library else None
 
+    library, unreadable = _library_files(folder) if folder else ([], [])
     must_match: list[_File] = []
     may_change: list[_File] = []
     anchors: dict[str, bytes] = {}
     for doc_id, status, _deleted, position in rows:
         audio = list(_audio_files(docs, doc_id, exports)) if include_audio else []
         all_files = core.get(doc_id, [])
-        files = _needed(all_files, bool(audio))
+        with_text = _with_text(status) or bool(audio)
+        files = _needed(all_files, with_text)
         if status in ("ready", "failed"):
             if doc_id not in core and (docs / doc_id).is_dir():
                 raise _Changed(doc_id)  # added between the listing and the snapshot
@@ -389,11 +472,12 @@ def _write_archive(
             if doc_id not in core:
                 raise _Changed(doc_id)
         may_change.extend(audio)
-        if len(files) < len(all_files) and not audio:
+        if not with_text and len(files) < len(all_files):
             if anchor := _position_anchor(docs / doc_id, all_files, position):
                 anchors[doc_id] = anchor
         _check(cancel)
-    library = _library_files(folder) if folder else []
+    twins = _twins(library, sources, core)
+    stored_as: dict[str, str] = {}  # library book id -> the source it is the same as
 
     manifest = {
         "format": FORMAT,
@@ -404,40 +488,87 @@ def _write_archive(
         "books": sum(1 for r in rows if r[2] is None),
         "voices": 0,  # counted below
         "audio": include_audio,
+        "text": True,  # finished books bring their text (#207)
         "library": folder is not None,
         "library_folder": library_path[0] if library_path else None,
         "home": home,
-        "library_files": [
-            {"name": book_id, "entry": f"library/{i}{p.suffix.lower()}"} for i, (book_id, p, _) in enumerate(library)
-        ],
+        "library_files": [],  # filled in below
+        "library_unreadable": unreadable,
         "window_settings": window_settings,
     }
     db_size = snapshot.stat().st_size
-    total = db_size + sum(f.size for f in must_match) + sum(f.size for f in may_change) + sum(s for _, _, s in library)
+    twin_ids = {book_id for book_id, _ in twins.values()}
+    total = (
+        db_size + sum(f.size for f in must_match) + sum(f.size for f in may_change)
+        + sum(s for book_id, _, s in library if book_id not in twin_ids)
+    )
     done = 0
 
-    def add(zf: zipfile.ZipFile, path: Path, name: str, expect: _File | None = None) -> None:
+    def read(src: Any, path: Path, started: bool) -> bytes:
+        try:
+            return src.read(_CHUNK)
+        except OSError as exc:
+            raise _Unreadable(path, exc, started=started) from exc
+
+    def add(zf: zipfile.ZipFile, path: Path, name: str, expect: _File | None = None, twin: Path | None = None) -> bool:
+        """Copies `path` in. True when `twin` has the same contents."""
         nonlocal done
-        with open(path, "rb") as src:
+        try:
+            src = open(path, "rb")
+        except FileNotFoundError:
+            raise
+        except OSError as exc:
+            raise _Unreadable(path, exc, started=False) from exc
+        with src:
             st = os.fstat(src.fileno())
             if expect and (st.st_size, st.st_mtime_ns) != (expect.size, expect.mtime_ns):
                 raise _Changed(expect.doc_id)
-            info = zipfile.ZipInfo.from_file(path, name, strict_timestamps=False)
-            info.external_attr = 0o600 << 16
-            # Audio, EPUBs, PDFs and pictures are compressed already.
-            text = path.suffix.lower() in (".json", ".sqlite", ".txt", ".md")
-            info.compress_type = zipfile.ZIP_DEFLATED if text else zipfile.ZIP_STORED
-            with zf.open(info, "w") as dst:
-                while block := src.read(_CHUNK):
-                    _check(cancel)
-                    dst.write(block)
-                    done += len(block)
-                    progress(min(done, total), total)
+            first = read(src, path, False)
+            same = twin is not None
+            other = None
+            if twin is not None:
+                try:
+                    other = open(twin, "rb")
+                except OSError:
+                    same = False
+            try:
+                info = zipfile.ZipInfo.from_file(path, name, strict_timestamps=False)
+                info.external_attr = 0o600 << 16
+                # Audio, EPUBs, PDFs and pictures are compressed already.
+                text = path.suffix.lower() in (".json", ".sqlite", ".txt", ".md")
+                info.compress_type = zipfile.ZIP_DEFLATED if text else zipfile.ZIP_STORED
+                with zf.open(info, "w") as dst:
+                    block = first
+                    while block:
+                        _check(cancel)
+                        dst.write(block)
+                        done += len(block)
+                        progress(min(done, total), total)
+                        if same and other is not None:
+                            try:
+                                same = other.read(len(block)) == block
+                            except OSError:
+                                same = False
+                        block = read(src, path, True)
+                if same and other is not None:
+                    try:
+                        same = other.read(1) == b""
+                    except OSError:
+                        same = False
+            finally:
+                if other is not None:
+                    other.close()
             # Files are replaced by a rename, but be sure nothing wrote into
             # this one while it was read.
             after = os.fstat(src.fileno())
             if expect and (after.st_size, after.st_mtime_ns) != (expect.size, expect.mtime_ns):
                 raise _Changed(expect.doc_id)
+            return same
+
+    def add_source(zf: zipfile.ZipFile, f: _File, expect: _File | None) -> None:
+        twin = twins.get(f.name)
+        if add(zf, f.path, f.name, expect, twin[1] if twin else None) and twin:
+            stored_as[twin[0]] = f.name
 
     progress(0, total)
     with zipfile.ZipFile(part, "w", allowZip64=True) as zf:
@@ -446,24 +577,42 @@ def _write_archive(
             for name, data in files.items():
                 zf.writestr(f"{_VOICES}/{name}", data, compress_type=zipfile.ZIP_DEFLATED)
             manifest["voices"] += n
-        zf.writestr("manifest.json", json.dumps(manifest, indent=1), compress_type=zipfile.ZIP_DEFLATED)
         add(zf, snapshot, _DB)
         for doc_id, anchor in anchors.items():
             zf.writestr(f"docs/{doc_id}/{bookmarks.ANCHOR_FILE}", anchor, compress_type=zipfile.ZIP_DEFLATED)
         for f in must_match:
             try:
-                add(zf, f.path, f.name, f)
+                add_source(zf, f, f)
             except FileNotFoundError:
                 raise _Changed(f.doc_id) from None
         for f in may_change:
             try:
-                add(zf, f.path, f.name)
+                add_source(zf, f, None)
             except FileNotFoundError:
                 pass  # audio cleaned up meanwhile: restore drops its row
-        for entry, (_, path, _size) in zip(manifest["library_files"], library):
-            add(zf, path, entry["entry"])
+        for i, (book_id, path, size) in enumerate(library):
+            _check(cancel)
+            if book_id in stored_as:
+                manifest["library_files"].append({"name": book_id, "entry": stored_as[book_id]})
+                continue
+            if book_id in twin_ids:
+                total += size  # not the same after all
+            entry = f"library/{i}{path.suffix.lower()}"
+            try:
+                add(zf, path, entry)
+            except (FileNotFoundError, _Unreadable) as exc:
+                if isinstance(exc, _Unreadable) and exc.started:
+                    raise
+                _log.warning("backup: leaving out library book %r, which can't be read: %s", book_id, exc)
+                unreadable.append(book_id)
+                total -= size
+                continue
+            manifest["library_files"].append({"name": book_id, "entry": entry})
+        # Last: it lists what really went in.
+        zf.writestr("manifest.json", json.dumps(manifest, indent=1), compress_type=zipfile.ZIP_DEFLATED)
     with open(part, "rb+") as f:
         os.fsync(f.fileno())
+    return unreadable
 
 
 # -- reading ---------------------------------------------------------------
@@ -480,6 +629,9 @@ class BackupInfo:
     library_folder: str | None
     home: str | None
     voices: int = 0
+    # Its finished books bring their text, so they aren't read again. Not in
+    # a backup made before #207.
+    with_text: bool = False
     library_files: list[dict[str, str]] = field(default_factory=list)
     window_settings: dict[str, str] = field(default_factory=dict)
 
@@ -524,6 +676,7 @@ def _read_info(zf: zipfile.ZipFile) -> BackupInfo:
             library_folder=str(m["library_folder"]) if m.get("library_folder") else None,
             home=str(m["home"]) if m.get("home") else None,
             voices=int(m.get("voices") or 0),  # not in version 2
+            with_text=bool(m.get("text")),
             library_files=files,
             window_settings={str(k): str(v) for k, v in (m.get("window_settings") or {}).items()},
         )
@@ -614,6 +767,7 @@ async def prepare_restore(
         )
         _check(cancel)
         await asyncio.to_thread(_check_voices, staging / _VOICES)
+        await asyncio.to_thread(_check_mixes, staging / "docs")
         await asyncio.to_thread(_check_database, staging / _DB)
         # The normal migrations, on the copy.
         db = await open_db(staging / _DB)
@@ -647,7 +801,9 @@ def _unpack(
         try:
             info = _read_info(zf)
             by_entry = {f["entry"]: f["name"] for f in info.library_files}
-            if any(not _safe_name(n) for n in by_entry.values()):
+            if any(not _safe_name(n) for n in by_entry.values()) or len(by_entry) != len(info.library_files):
+                raise BackupError(_DAMAGED)
+            if not all(_LIBRARY_RE.fullmatch(e) or _source_entry(e) for e in by_entry):
                 raise BackupError(_DAMAGED)
             library = None
             if library_folder:
@@ -656,6 +812,8 @@ def _unpack(
                     library = _resolve_library_target(library_folder, home, create=bool(by_entry))
 
             plan: list[tuple[zipfile.ZipInfo, Path]] = []
+            # A library book stored as a document's source: copied there after.
+            copies: list[tuple[Path, Path, int]] = []
             seen: set[str] = set()
             voice_files = 0
             sizes = {"data": 0, "library": 0}
@@ -669,15 +827,18 @@ def _unpack(
                 if e.filename == _DB or (parts[0] == "docs" and len(parts) >= 3 and _ID_RE.fullmatch(parts[1])):
                     plan.append((e, staging.joinpath(*parts)))
                     sizes["data"] += e.file_size
+                    if e.filename in by_entry and library is not None:
+                        copies.append((staging.joinpath(*parts), library / STAGING_LIBRARY / _staged(e.filename), e.file_size))
+                        sizes["library"] += e.file_size
                 elif parts[0] == _VOICES and len(parts) == 3 and (limit := own_voices.size_limit(parts[1], parts[2])):
                     if e.file_size > limit or (voice_files := voice_files + 1) > _MAX_VOICE_FILES:
                         raise BackupError(_DAMAGED)
                     plan.append((e, staging.joinpath(*parts)))
                     sizes["data"] += e.file_size
-                elif e.filename in by_entry and re.fullmatch(r"library/\d+\.\w+", e.filename):
+                elif e.filename in by_entry and _LIBRARY_RE.fullmatch(e.filename):
                     if library is not None:
                         # `.part`: a library scan meanwhile must not see it.
-                        plan.append((e, library / STAGING_LIBRARY / f"{parts[1]}.part"))
+                        plan.append((e, library / STAGING_LIBRARY / _staged(e.filename)))
                         sizes["library"] += e.file_size
                 else:
                     raise BackupError(_DAMAGED)
@@ -706,12 +867,34 @@ def _unpack(
                         dst.write(block)
                         done += len(block)
                         progress(done, total)
+            for src_path, dest, _size in copies:
+                dest = library_scan._long_path(dest)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with open(library_scan._long_path(src_path), "rb") as src, open(dest, "xb") as dst:
+                    while block := src.read(_CHUNK):
+                        _check(cancel)
+                        dst.write(block)
+                        done += len(block)
+                        progress(done, total)
             return info, library
         except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError) as exc:
             raise BackupError(_DAMAGED) from exc
 
 
 STAGING_LIBRARY = ".kotoba-restore"
+
+
+def _source_entry(entry: str) -> bool:
+    parts = entry.split("/")
+    return bool(_SOURCE_RE.fullmatch(entry)) and len(parts) == 3 and bool(_ID_RE.fullmatch(parts[1]))
+
+
+def _staged(entry: str) -> str:
+    """Name of a library book's file while it waits in `STAGING_LIBRARY`.
+    `library/<n>.<ext>` -> `<n>.<ext>.part`, `docs/<id>/source.<ext>` ->
+    `doc-<id>.part`: the two can't be the same."""
+    kind, name = entry.split("/")[:2]
+    return f"{name}.part" if kind == "library" else f"doc-{name}.part"
 
 
 def _remove_library_staging(folder: Path) -> None:
@@ -729,6 +912,35 @@ def _check_voices(top: Path) -> None:
         own_voices.check_unpacked(top)
     except (ValueError, FileNotFoundError) as exc:
         raise BackupError(_DAMAGED) from exc
+
+
+def _voice_ok(v: Any) -> bool:
+    return isinstance(v, str) and bool(v) and "/" not in v and _safe_name(v)
+
+
+def _check_mixes(docs: Path) -> None:
+    """Each book's `audio/mix.json` (`mixed_voices`): its voices become folder
+    names."""
+    for path in docs.glob(f"*/audio/{_MIX}"):
+        try:
+            data = json.loads(path.read_bytes())
+            maps = [data["parts"], data.get("pending") or {}]
+            loose = data.get("loose") or []
+            ok = (
+                all(isinstance(m, dict) for m in maps) and isinstance(loose, list)
+                and all(
+                    isinstance(c, str) and isinstance(v, list) and len(v) == 2 and all(map(_voice_ok, v))
+                    for m in maps for c, v in m.items()
+                )
+                and all(
+                    isinstance(x, list) and len(x) == 3 and isinstance(x[0], str) and all(map(_voice_ok, x[1:]))
+                    for x in loose
+                )
+            )
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise BackupError(_DAMAGED) from exc
+        if not ok:
+            raise BackupError(_DAMAGED)
 
 
 def _check_database(path: Path) -> None:
@@ -759,6 +971,10 @@ def _fix_database(staging: Path, data_dir: Path, info: BackupInfo, library: Path
             for (v,) in db.execute(f"SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL"):
                 if not isinstance(v, str) or (v and ("/" in v or not _safe_name(v))):
                     raise BackupError(_DAMAGED)
+
+        for reference, language in db.execute("SELECT reference_document_id, language FROM book_references"):
+            if (reference is not None and reference not in ids) or not re.fullmatch(r"[a-z]{1,3}", str(language)):
+                raise BackupError(_DAMAGED)
 
         # Books that came without their text are read again from their file, by
         # the same startup repair as an import that was interrupted.
@@ -823,7 +1039,7 @@ def _finish(
             root = Path(os.path.realpath(library))
             for f in info.library_files:
                 _check(cancel)
-                src = library_scan._long_path(library / STAGING_LIBRARY / f"{f['entry'].split('/')[1]}.part")
+                src = library_scan._long_path(library / STAGING_LIBRARY / _staged(f["entry"]))
                 dest = library.joinpath(*f["name"].split("/"))
                 if not src.is_file() or not Path(os.path.realpath(dest)).is_relative_to(root):
                     raise BackupError(_DAMAGED)

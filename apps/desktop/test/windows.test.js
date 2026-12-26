@@ -2,6 +2,8 @@
 // injected: loopback endpoints instead of unix sockets, the Windows data
 // dirs and venv layout, PATHEXT lookup, winget hints, taskkill.
 "use strict";
+// A disk with room for any runtime, so these tests don't depend on the machine's free space (#253).
+const plentyOfSpace = () => ({ bavail: 1e6, bsize: 1e6 });
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
@@ -81,7 +83,7 @@ test("runtime: Windows uses its own lock file and Scripts\\python.exe", () => {
   const lockDir = tmp();
   fs.writeFileSync(path.join(lockDir, "requirements-cpu-windows.txt"), "torch==2.14.1+cpu\n");
   fs.writeFileSync(path.join(lockDir, "requirements-cpu-models.txt"), "torch==2.9.1+cpu\n");
-  const rt = runtimeMod.createRuntime({ baseDir: "/rt", flavor: "cpu", lockDir, uv: "uv.exe", run: async () => ({ code: 0, out: "" }), platform: "win32" });
+  const rt = runtimeMod.createRuntime({ statfs: plentyOfSpace, baseDir: "/rt", flavor: "cpu", lockDir, uv: "uv.exe", run: async () => ({ code: 0, out: "" }), platform: "win32" });
   assert.equal(rt.python, path.join(rt.venvDir, "Scripts", "python.exe"));
 });
 
@@ -115,7 +117,7 @@ test("runtime: Windows install copies the bundled C++ runtime next to the real p
   for (const n of ["msvcp140.dll", "vcomp140.dll", "vcruntime140.dll"]) fs.writeFileSync(path.join(vc, n), `new ${n}`);
   fs.writeFileSync(path.join(vc, "README.txt"), "not a dll");
   const calls = [];
-  const rt = runtimeMod.createRuntime({ baseDir: tmp(), flavor: "cpu", lockDir, uv: "uv.exe", run: fakeUv(home, calls), platform: "win32", vcRuntimeDir: vc });
+  const rt = runtimeMod.createRuntime({ statfs: plentyOfSpace, baseDir: tmp(), flavor: "cpu", lockDir, uv: "uv.exe", run: fakeUv(home, calls), platform: "win32", vcRuntimeDir: vc });
   await rt.install(() => {});
   assert.deepEqual(fs.readdirSync(home).sort(), ["msvcp140.dll", "vcomp140.dll", "vcruntime140.dll"]);
   assert.equal(fs.readFileSync(path.join(home, "vcruntime140.dll"), "utf8"), "new vcruntime140.dll");
@@ -134,7 +136,7 @@ test("runtime: Windows ends what an older version left running before it replace
   fs.chmodSync(path.join(home, "msvcp140.dll"), 0o444); // writing it would fail, as with a DLL in use
   const order = [];
   const uv = fakeUv(home, []);
-  const rt = runtimeMod.createRuntime({
+  const rt = runtimeMod.createRuntime({ statfs: plentyOfSpace, statfs: plentyOfSpace,
     baseDir, flavor: "cpu", lockDir, uv: "uv.exe", platform: "win32", vcRuntimeDir: vc, log: () => {},
     stopLeftovers: (dir) => (order.push(`stop ${dir}`), [688]),
     run: (...a) => (order.push(a[1][0]), uv(...a)),
@@ -161,7 +163,7 @@ test("runtime: without a bundled C++ runtime (dev mode, Linux) nothing is copied
   fs.writeFileSync(path.join(lockDir, "requirements-cpu.txt"), "torch==2.9.1+cpu\n");
   fs.writeFileSync(path.join(lockDir, "requirements-cpu-models.txt"), "torch==2.9.1+cpu\n");
   const home = tmp();
-  const rt = runtimeMod.createRuntime({ baseDir: tmp(), flavor: "cpu", lockDir, uv: "uv", run: fakeUv(home, []), platform: "linux", vcRuntimeDir: null });
+  const rt = runtimeMod.createRuntime({ statfs: plentyOfSpace, baseDir: tmp(), flavor: "cpu", lockDir, uv: "uv", run: fakeUv(home, []), platform: "linux", vcRuntimeDir: null });
   await rt.install(() => {});
   assert.deepEqual(fs.readdirSync(home), []);
 });

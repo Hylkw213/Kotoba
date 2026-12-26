@@ -41,7 +41,7 @@ function createEngineScaler({
   minFreeRam = MIN_FREE_RAM_BYTES,
   healthyTimeoutMs = HEALTHY_TIMEOUT_MS,
   intervalMs = 3000,
-  log = () => {},
+  log = /** @type {(message: string) => void} */ (() => {}),
 }) {
   const extras = []; // { engineId, k, name, sock } in start order; launch engines are implicit
   let stopped = false;

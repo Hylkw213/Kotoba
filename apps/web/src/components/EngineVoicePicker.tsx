@@ -5,15 +5,27 @@ import { useModelsStore, visibleEngines } from "../store/models";
 import { usePlayerOptional } from "../player/PlayerContext";
 import * as api from "../api/client";
 import type { Engine, VoiceRef } from "../api/types";
-import { AVAILABILITY_LABEL, availabilityReason, gpuHint, isEngineSelectable, shortReason } from "./engineAvailability";
+import { AVAILABILITY_LABEL, availabilityReason, availabilityTone, gpuHint, isEngineSelectable, shortReason } from "./engineAvailability";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
-import { useModalFocus } from "../lib/useModalFocus";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { BlendForm, MAX_BLEND, type BlendPart } from "./BlendForm";
 import { CloneForm } from "./CloneForm";
 import { DesignForm } from "./DesignForm";
+import { MixedVoices } from "./MixedVoices";
 import { PaceForm } from "./PaceForm";
-import { IconClose, IconCheck, IconPlay, IconStar, IconStop, IconTrash } from "./modalIcons";
+import {
+  Button,
+  Chip,
+  EmptyState,
+  ErrorText,
+  IconButton,
+  Modal,
+  ModalHeader,
+  RowButton,
+  StatusDot,
+  TextInput,
+} from "../ui";
+import { IconCheck, IconPlay, IconStar, IconStop, IconTrash } from "../ui/icons";
 import { formatSize } from "../lib/prepareEstimate";
 import { useFavouriteVoices } from "../lib/useFavouriteVoices";
 import { useVoicePreview } from "../lib/useVoicePreview";
@@ -48,6 +60,16 @@ function cardStatusText(engine: Engine): string {
     default:
       return AVAILABILITY_LABEL[engine.availability];
   }
+}
+
+/** The engine's device as a listener reads it. PyTorch's ROCm build calls an
+ * AMD card `cuda` too, so showing `engine.device` as it is reads as NVIDIA on
+ * an AMD card (#218): say "GPU" or "CPU" instead. */
+export function deviceLabel(device: string): string {
+  const kind = device.toLowerCase().split(":")[0];
+  if (kind === "cpu") return "CPU";
+  if (kind === "cuda" || kind === "rocm" || kind === "hip" || kind === "mps" || kind === "xpu") return "GPU";
+  return device;
 }
 
 /** Whether `voice.gender` is already stated in `voice.description` (e.g.
@@ -129,8 +151,8 @@ function isOwnVoice(voice: Voice): boolean {
 }
 
 /** One section per language (the user's own voices in theirs, last), ordered by
- * `orderLanguageLabels`. */
-function sectionsOf(
+ * `orderLanguageLabels`. Also used by the Prepare dialog. */
+export function sectionsOf(
   voices: Engine["voices"],
   currentLabel: string | null,
   bookLabel: string | null,
@@ -185,16 +207,17 @@ export function EngineVoicePicker({
   selected?: { engineId: string; voiceId: string };
 }) {
   const allEngines = useReaderStore((s) => s.engines);
+  const keepEarlier = useReaderStore((s) => s.settings?.keep_earlier_voices ?? true);
   const models = useModelsStore((s) => s.models);
-  const setModelEnabled = useModelsStore((s) => s.setEnabled);
+  const downloadModel = useModelsStore((s) => s.download);
   const loadEngines = useReaderStore((s) => s.loadEngines);
   const doc = useReaderStore((s) => s.currentDoc);
   const player = usePlayerOptional();
 
   const currentEngineId = selected ? selected.engineId : doc?.engine_id ?? null;
   const currentVoiceId = selected ? selected.voiceId : doc?.voice_id ?? null;
-  // Voice models that are off aren't offered (ADR 0038), except the one
-  // this book or default already uses.
+  // Voice models that aren't downloaded aren't offered (ADR 0038), except
+  // the one this book or default already uses.
   const engines = useMemo(() => {
     const shown = visibleEngines(allEngines, models);
     const current = allEngines.find((e) => e.id === currentEngineId);
@@ -203,14 +226,14 @@ export function EngineVoicePicker({
   // Only when choosing for the open book (not the Settings default).
   const mismatch = !selected && doc ? languageMismatch(doc, engines) : null;
   const bookLanguage = mismatch?.docLanguage ?? null;
-  const hasVoiceForBook =
-    !!bookLanguage &&
-    engines.some((e) =>
-      pickableVoices(e.voices, null).some((v) => sameLanguage(voiceLanguage(v), bookLanguage)),
-    );
+  const speaksBook = (e: Engine) =>
+    !!bookLanguage && pickableVoices(e.voices, null).some((v) => sameLanguage(voiceLanguage(v), bookLanguage));
+  const hasVoiceForBook = engines.some(speaksBook);
 
+  // Opened to give a book a voice in its language: at a model that has one.
   const [engineId, setEngineId] = useState<string | null>(
-    currentEngineId ?? engines.find(isEngineSelectable)?.id ?? engines[0]?.id ?? null,
+    (engines.find((e) => e.id === currentEngineId && speaksBook(e)) ?? engines.find((e) => isEngineSelectable(e) && speaksBook(e)))?.id ??
+      currentEngineId ?? engines.find(isEngineSelectable)?.id ?? engines[0]?.id ?? null,
   );
   const engine = engines.find((e) => e.id === engineId) ?? engines[0];
   /** The voices being blended; null = not blending. */
@@ -236,26 +259,13 @@ export function EngineVoicePicker({
     };
   }, []);
 
-  // Read once, when the picker opens; not for the Settings default.
+  // Not for the Settings default.
   const docId = selected ? null : doc?.id ?? null;
-  const [prepared, setPrepared] = useState<api.PreparedVoice[]>([]);
-  useEffect(() => {
-    setPrepared([]);
-    if (!docId) return;
-    let live = true;
-    api
-      .getPreparedVoices(docId)
-      .then((voices) => live && setPrepared(voices))
-      .catch(() => {}); // only a hint: the picker works without it
-    return () => {
-      live = false;
-    };
-  }, [docId]);
   const isCurrent = (engineId: string, voiceId: string) => engineId === currentEngineId && voiceId === currentVoiceId;
-  const showPrepared = prepared.some((p) => !isCurrent(p.engine_id, p.voice_id));
 
-  useEscapeToClose(() => (deleting ? setDeleting(null) : blend ? stopBlending() : making ? stopMaking() : onClose()), { modal: !panel });
-  const modalRef = useModalFocus<HTMLDivElement>(".voice-row.selected .voice-row-select", !panel);
+  const stepBack = () => (deleting ? setDeleting(null) : blend ? stopBlending() : making ? stopMaking() : onClose());
+  // As a dialog, <Modal> handles Escape; the docked panel isn't one.
+  useEscapeToClose(stepBack, { modal: false, enabled: panel });
 
   // The panel is the next stop for the keyboard, but it doesn't trap it.
   const panelRef = useRef<HTMLElement | null>(null);
@@ -362,8 +372,8 @@ export function EngineVoicePicker({
     });
   }
 
-  async function turnModelOn(eId: string): Promise<void> {
-    await run(() => setModelEnabled(eId, true));
+  async function downloadModelFor(eId: string): Promise<void> {
+    await run(() => downloadModel(eId));
   }
 
   function togglePreview(eId: string, voice: Voice): void {
@@ -387,18 +397,18 @@ export function EngineVoicePicker({
 
   /** A row in a list across voice models: what it offers depends on its
    * model too. */
-  function refRow(ref: VoiceRef, note?: string) {
+  function refRow(ref: VoiceRef) {
     const r = resolveVoiceRef(ref, allEngines, models, index);
-    const about = [note, allEngines.length > 1 || r.state === "model-off" ? r.modelName : null].filter(Boolean).join(" \u00b7 ");
+    const about = allEngines.length > 1 || r.state === "model-off" ? r.modelName : undefined;
     return (
       <VoiceRow
         key={`${ref.engine_id}:${ref.voice_id}`}
         {...rowProps(ref.engine_id, r.voice)}
         selected={isCurrent(ref.engine_id, ref.voice_id)}
-        about={about || undefined}
+        about={about}
         state={r.state}
         modelAction={r.state === "model-off" ? modelActionLabel(r) : undefined}
-        onModelAction={() => void turnModelOn(ref.engine_id)}
+        onModelAction={() => void downloadModelFor(ref.engine_id)}
       />
     );
   }
@@ -426,12 +436,9 @@ export function EngineVoicePicker({
 
   const content = (
     <>
-        <div className="modal-header">
-          <h2>Voice</h2>
-          <button className="modal-close" aria-label="Close" onClick={onClose}><IconClose /></button>
-        </div>
+        <ModalHeader title="Voice" onClose={onClose} />
 
-        {error && <div className="settings-error voice-picker-error" role="alert">{error}</div>}
+        {error && <ErrorText as="div" className="settings-error voice-picker-error">{error}</ErrorText>}
         <div className="voice-picker-body">
           {mismatch && (
             <p className="settings-note voice-picker-language-note" role="note">
@@ -443,23 +450,25 @@ export function EngineVoicePicker({
                   ` No ${languageName(mismatch.docLanguage)} voice is installed yet.`}
             </p>
           )}
-          {showPrepared && !blend && (
-            <VoiceGroup title="Already prepared for this book">
-              {prepared.map((p) => refRow(p, formatMinutes(p.duration_s)))}
-            </VoiceGroup>
+          {docId && !blend && (
+            <MixedVoices
+              docId={docId}
+              voiceKey={`${currentEngineId}|${currentVoiceId}`}
+              voiceName={voiceName}
+              engines={engines}
+            />
           )}
           {favourites.length > 0 && !blend && (
             <VoiceGroup title="Favourites">{favourites.map((f) => refRow(f))}</VoiceGroup>
           )}
-          {engines.length === 0 && <p className="voice-picker-empty">No engines configured.</p>}
+          {engines.length === 0 && <EmptyState>No engines configured.</EmptyState>}
           {engines.length > 1 && (
             <div className="voice-picker-engines" role="tablist" aria-label="Engine">
               {engines.map((e) => (
-                <button
+                <Chip
                   key={e.id}
-                  type="button"
                   role="tab"
-                  aria-selected={e.id === engine?.id}
+                  selected={e.id === engine?.id}
                   className="voice-picker-engine-tab"
                   onClick={() => {
                     if (e.id === engine?.id) return;
@@ -469,24 +478,24 @@ export function EngineVoicePicker({
                     if (making) stopMaking();
                   }}
                 >
-                  <span className={`status-dot ${e.availability}`} />
+                  <StatusDot tone={availabilityTone(e.availability)} />
                   {e.display_name}
                   {e.id === currentEngineId && <span className="engine-card-current-badge">Current</span>}
-                </button>
+                </Chip>
               ))}
             </div>
           )}
           {engine && (
             <div className={`voice-picker-engine availability-${engine.availability}`}>
               <span className="engine-card-status">
-                <span className={`status-dot ${engine.availability}`} />
+                <StatusDot tone={availabilityTone(engine.availability)} />
                 {engines.length === 1 && <span className="voice-picker-engine-name">{engine.display_name}</span>}
                 {cardStatusText(engine)}
               </span>
               <span className="engine-card-meta">
                 {engine.license && <span>{engine.license}</span>}
                 <span>{gpuHint(engine)}</span>
-                {engine.loaded && engine.device && <span>{engine.device}</span>}
+                {engine.loaded && engine.device && <span>{deviceLabel(engine.device)}</span>}
                 {engine.loaded && typeof engine.vram_used_mb === "number" && (
                   <span>{Math.round(engine.vram_used_mb)} MB</span>
                 )}
@@ -495,6 +504,12 @@ export function EngineVoicePicker({
                 <span className="engine-card-reason" title={reason}>{shortReason(reason)}</span>
               )}
             </div>
+          )}
+          {docId && engine && currentEngineId && engine.id !== currentEngineId && (
+            <p className="settings-note voice-picker-language-note" role="note">
+              One book can't mix voice models. Pick a voice here and it reads the whole book, also the parts you've
+              already heard once you go back to them.
+            </p>
           )}
           {engine && selectable && (
             <VoiceList
@@ -506,7 +521,7 @@ export function EngineVoicePicker({
               blend={blend?.map((p) => p.id) ?? null}
               onToggleBlend={toggleBlendVoice}
               voicesMade={voicesMade}
-              scrollToCurrent={!showPrepared && favourites.length === 0}
+              scrollToCurrent={favourites.length === 0}
             />
           )}
         </div>
@@ -520,37 +535,47 @@ export function EngineVoicePicker({
                 : "This can't be undone."}
             </p>
             <div className="voice-picker-confirm-actions">
-              <button type="button" className="voice-picker-manage" autoFocus onClick={() => setDeleting(null)}>
+              <Button className="voice-picker-manage" autoFocus onClick={() => setDeleting(null)}>
                 Keep
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="primary"
                 className="settings-save"
                 onClick={() => void deleteOwnVoice(deleting.engineId, deleting.voice.id)}
               >
                 Delete
-              </button>
+              </Button>
             </div>
           </div>
         ) : confirm ? (
           <div className="voice-picker-confirm" role="alertdialog" aria-label="Download again in the new voice">
             <p>
               {doc?.prepared_at ? "This book is downloaded" : "This book is being downloaded"} in{" "}
-              <strong>{voiceName(currentEngineId, currentVoiceId)}</strong>. Switching downloads it again in{" "}
-              <strong>{voiceName(confirm.engineId, confirm.voiceId)}</strong>; the{" "}
-              {voiceName(currentEngineId, currentVoiceId)} audio is removed once that's complete.
+              <strong>{voiceName(currentEngineId, currentVoiceId)}</strong>.{" "}
+              {keepEarlier && confirm.engineId === currentEngineId ? (
+                <>
+                  What you've already heard stays as it is; the rest is downloaded again in{" "}
+                  <strong>{voiceName(confirm.engineId, confirm.voiceId)}</strong>. Audio you no longer hear is removed once
+                  that's complete.
+                </>
+              ) : (
+                <>
+                  Switching downloads it again in <strong>{voiceName(confirm.engineId, confirm.voiceId)}</strong>; the{" "}
+                  {voiceName(currentEngineId, currentVoiceId)} audio is removed once that's complete.
+                </>
+              )}
             </p>
             <div className="voice-picker-confirm-actions">
-              <button type="button" className="voice-picker-manage" onClick={() => setConfirm(null)}>
+              <Button className="voice-picker-manage" onClick={() => setConfirm(null)}>
                 Cancel
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="primary"
                 className="settings-save"
                 onClick={() => void apply(confirm.engineId, confirm.voiceId)}
               >
                 Download in {voiceName(confirm.engineId, confirm.voiceId)}
-              </button>
+              </Button>
             </div>
           </div>
         ) : (
@@ -614,24 +639,24 @@ export function EngineVoicePicker({
               ) : (
                 <div className="voice-picker-make">
                   {engine.supports_blends && (
-                    <button type="button" className="voice-picker-manage" onClick={startBlend}>
+                    <Button className="voice-picker-manage" onClick={startBlend}>
                       Blend voices
-                    </button>
+                    </Button>
                   )}
                   {designLanguages.length > 0 && (
-                    <button type="button" className="voice-picker-manage" onClick={() => setMaking("design")}>
+                    <Button className="voice-picker-manage" onClick={() => setMaking("design")}>
                       Describe a voice
-                    </button>
+                    </Button>
                   )}
                   {cloneLanguages.length > 0 && (
-                    <button type="button" className="voice-picker-manage" onClick={() => setMaking("clone")}>
+                    <Button className="voice-picker-manage" onClick={() => setMaking("clone")}>
                       Clone a voice
-                    </button>
+                    </Button>
                   )}
                   {paceVoices.length > 0 && (
-                    <button type="button" className="voice-picker-manage" onClick={() => setMaking("pace")}>
+                    <Button className="voice-picker-manage" onClick={() => setMaking("pace")}>
                       Change the pace
-                    </button>
+                    </Button>
                   )}
                 </div>
               )}
@@ -661,40 +686,27 @@ export function EngineVoicePicker({
     );
   }
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div
-        ref={modalRef}
-        className="modal voice-picker"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Voice"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {content}
-      </div>
-    </div>
+    <Modal
+      label="Voice"
+      className="voice-picker"
+      onClose={onClose}
+      onEscape={stepBack}
+      initialFocus=".voice-row.selected .voice-row-select"
+    >
+      {content}
+    </Modal>
   );
 }
 
 /** The docked panel's element id, for the player bar button's `aria-controls`. */
 export const VOICE_PANEL_ID = "voice-panel";
 
-/** "12 min", "<1 min", "2 h 5 min". */
-export function formatMinutes(seconds: number): string {
-  const min = Math.floor(seconds / 60);
-  if (min < 1) return "<1 min";
-  if (min < 60) return `${min} min`;
-  return min % 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min / 60} h`;
-}
-
 function modelActionLabel({ model, modelName }: ResolvedVoice): string {
-  if (model?.downloaded) return `Turn on ${modelName}`;
   const size = formatSize(model?.download_mb);
   return `Download ${modelName}${size ? ` \u00b7 ${size}` : ""}`;
 }
 
-function VoiceGroup({ title, children }: { title: string; children: ReactNode }) {
+export function VoiceGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="voice-picker-section voice-picker-group" role="group" aria-label={title}>
       <div className="voice-picker-section-name" aria-hidden="true">{title}</div>
@@ -705,8 +717,9 @@ function VoiceGroup({ title, children }: { title: string; children: ReactNode })
 
 /** One voice: ▶ sample (if there is one), the voice itself, its favourite
  * star and, when it can't be used yet, what to do about that. While
- * blending (`ticked` set) the row is a checkbox instead. */
-function VoiceRow({
+ * blending (`ticked` set) the row is a checkbox instead. Also the Prepare
+ * dialog's rows (#338). */
+export function VoiceRow({
   voice,
   selected,
   state,
@@ -748,21 +761,21 @@ function VoiceRow({
   const blending = ticked !== undefined;
   const highlighted = blending ? ticked : selected;
   return (
-    <div ref={rowRef} className={`voice-row${highlighted ? " selected" : ""}${ready ? "" : " not-installed"}`}>
+    <div ref={rowRef} className={`voice-row${highlighted ? " selected" : ""}${ready ? "" : " not-installed"}`} data-voice={voice.id}>
       {hasPreview ? (
-        <button
-          type="button"
+        <IconButton
+          round
           className="voice-row-preview"
-          aria-label={previewing ? `Stop preview of ${voice.name}` : `Preview ${voice.name}`}
+          label={previewing ? `Stop preview of ${voice.name}` : `Preview ${voice.name}`}
           onClick={onTogglePreview}
         >
           {previewing ? <IconStop /> : <IconPlay />}
-        </button>
+        </IconButton>
       ) : (
         <span className="voice-row-preview" aria-hidden="true" />
       )}
-      <button
-        type="button"
+      <RowButton
+        highlight={!highlighted}
         className="voice-row-select"
         role={blending ? "checkbox" : undefined}
         aria-checked={blending ? ticked : undefined}
@@ -782,41 +795,131 @@ function VoiceRow({
             {description}
           </span>
         )}
-      </button>
+      </RowButton>
       {modelAction && (
-        <button type="button" className="voice-manager-action voice-row-download" onClick={onModelAction}>
+        <Button className="voice-manager-action voice-row-download" onClick={onModelAction}>
           {modelAction}
-        </button>
+        </Button>
       )}
       {state === "waiting" && <span className="voice-row-state">Not ready yet</span>}
       {state === "unavailable" && <span className="voice-row-state">Not available</span>}
       {onDelete && !blending && (
-        <button
-          type="button"
+        <IconButton
+          size="sm"
+          round
           className="voice-row-icon"
-          aria-label={`Delete ${voice.name}`}
+          label={`Delete ${voice.name}`}
           title="Delete this voice"
           onClick={onDelete}
         >
           <IconTrash />
-        </button>
+        </IconButton>
       )}
-      <button
-        type="button"
+      <IconButton
+        size="sm"
+        round
         className="voice-row-icon voice-row-favourite"
-        aria-label={`Favourite ${voice.name}`}
+        label={`Favourite ${voice.name}`}
         aria-pressed={favourite}
         title={favourite ? "Remove from favourites" : "Add to favourites"}
         onClick={onToggleFavourite}
       >
         <IconStar on={favourite} />
-      </button>
+      </IconButton>
     </div>
   );
 }
 
-/** Search box, language chips and the voice rows for one engine. A
- * search looks through every language at once, under section headings. */
+/** The chip a voice is listed under: its language, or My voices. */
+export function sectionLabelOf(voice: Voice): string {
+  return isOwnVoice(voice) ? MINE : languageLabelOf(voice);
+}
+
+/** The search box, one chip per section (language, My voices) and the rows
+ * of the chosen section; a search looks through every section at once,
+ * under headings. The voice panel's list and the Prepare dialog's (#338)
+ * are both this. */
+export function VoiceBrowser({
+  sections,
+  initialChip,
+  renderRow,
+  jumpTo,
+  rowsClassName,
+}: {
+  /** From `sectionsOf`: the chips, in order. */
+  sections: [string, Engine["voices"]][];
+  /** The chip that starts selected (the first when null or gone). */
+  initialChip: string | null;
+  renderRow: (voice: Voice) => ReactNode;
+  /** Clears the search and shows `chip` whenever `key` is set or changes
+   * (0 = never). */
+  jumpTo?: { chip: string; key: number };
+  /** Wraps the rows (not the search or chips) in a box with this class, so
+   * a dialog can scroll the rows alone. */
+  rowsClassName?: string;
+}) {
+  const labels = sections.map(([l]) => l);
+  const count = sections.reduce((n, [, vs]) => n + vs.length, 0);
+  const [query, setQuery] = useState("");
+  const [chip, setChip] = useState<string | null>(initialChip ?? labels[0] ?? null);
+  const activeChip = chip && labels.includes(chip) ? chip : labels[0] ?? null;
+  const searching = query.trim() !== "";
+
+  const jumpKey = jumpTo?.key ?? 0;
+  const jumpChip = jumpTo?.chip ?? null;
+  useEffect(() => {
+    if (jumpKey === 0) return;
+    setQuery("");
+    setChip(jumpChip);
+  }, [jumpKey, jumpChip]);
+
+  const shown: [string, Engine["voices"]][] = searching
+    ? sections.map(([l, vs]) => [l, vs.filter((v) => matchesQuery(v, query))] as [string, Engine["voices"]]).filter(([, vs]) => vs.length > 0)
+    : sections.filter(([l]) => labels.length <= 1 || l === activeChip);
+
+  const rows = shown.map(([label, vs]) => (
+    <div key={label} className="voice-picker-section">
+      {searching && labels.length > 1 && <div className="voice-picker-section-name">{label}</div>}
+      {vs.map(renderRow)}
+    </div>
+  ));
+
+  return (
+    <div className="voice-picker-voices">
+      {count > 6 && (
+        <TextInput
+          type="search"
+          className="voice-picker-search"
+          placeholder="Search voices"
+          aria-label="Search voices"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      )}
+      {labels.length > 1 && !searching && (
+        <div className="voice-picker-chips" role="group" aria-label="Language">
+          {sections.map(([label, vs]) => (
+            <Chip
+              key={label}
+              className="voice-picker-chip"
+              selected={label === activeChip}
+              count={vs.length}
+              onClick={() => setChip(label)}
+            >
+              {label}
+            </Chip>
+          ))}
+        </div>
+      )}
+      {count === 0 && <EmptyState>No voices yet.</EmptyState>}
+      {searching && shown.length === 0 && <EmptyState>No voices match “{query.trim()}”.</EmptyState>}
+      {rowsClassName ? <div className={rowsClassName}>{rows}</div> : rows}
+    </div>
+  );
+}
+
+/** The voice panel's list for one engine: `VoiceBrowser` over its voices,
+ * starting on the open book's language or the current voice's. */
 function VoiceList({
   engine,
   currentVoiceId,
@@ -844,34 +947,18 @@ function VoiceList({
   // A blend is made of the engine's own voices, not of other blends.
   const voices = pickableVoices(engine.voices, currentVoiceId).filter((v) => !blend || !v.blend);
   const currentVoice = currentVoiceId != null ? voices.find((v) => v.id === currentVoiceId) : undefined;
-  const currentLabel = currentVoice ? (isOwnVoice(currentVoice) ? MINE : languageLabelOf(currentVoice)) : null;
+  const currentLabel = currentVoice ? sectionLabelOf(currentVoice) : null;
   const bookVoice = bookLanguage
     ? voices.find((v) => !isOwnVoice(v) && sameLanguage(voiceLanguage(v), bookLanguage))
     : undefined;
   const bookLabel = bookVoice ? languageLabelOf(bookVoice) : null;
   const sections = sectionsOf(voices, currentLabel === MINE ? null : currentLabel, bookLabel);
-  const labels = sections.map(([l]) => l);
-
-  const [query, setQuery] = useState("");
-  const [chip, setChip] = useState<string | null>(bookLabel ?? currentLabel ?? labels[0] ?? null);
-  const activeChip = chip && labels.includes(chip) ? chip : labels[0] ?? null;
-  const searching = query.trim() !== "";
-
-  useEffect(() => {
-    if (voicesMade === 0) return;
-    setQuery("");
-    setChip(MINE);
-  }, [voicesMade]);
 
   const selectedRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (scrollToCurrent) selectedRef.current?.scrollIntoView?.({ block: "nearest" });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on open only
   }, []);
-
-  const shown: [string, Engine["voices"]][] = searching
-    ? sections.map(([l, vs]) => [l, vs.filter((v) => matchesQuery(v, query))] as [string, Engine["voices"]]).filter(([, vs]) => vs.length > 0)
-    : sections.filter(([l]) => labels.length <= 1 || l === activeChip);
 
   function row(voice: Voice) {
     const isSelected = voice.id === currentVoiceId;
@@ -892,43 +979,11 @@ function VoiceList({
   }
 
   return (
-    <div className="voice-picker-voices">
-      {voices.length > 6 && (
-        <input
-          type="search"
-          className="voice-picker-search"
-          placeholder="Search voices"
-          aria-label="Search voices"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      )}
-      {labels.length > 1 && !searching && (
-        <div className="voice-picker-chips" role="group" aria-label="Language">
-          {sections.map(([label, vs]) => (
-            <button
-              key={label}
-              type="button"
-              className="voice-picker-chip"
-              aria-pressed={label === activeChip}
-              onClick={() => setChip(label)}
-            >
-              {label}
-              <span className="voice-picker-chip-count">{vs.length}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {voices.length === 0 && <p className="voice-picker-empty">No voices yet.</p>}
-      {searching && shown.length === 0 && <p className="voice-picker-empty">No voices match “{query.trim()}”.</p>}
-      {shown.map(([label, vs]) => (
-        <div key={label} className="voice-picker-section">
-          {searching && labels.length > 1 && (
-            <div className="voice-picker-section-name">{label}</div>
-          )}
-          {vs.map(row)}
-        </div>
-      ))}
-    </div>
+    <VoiceBrowser
+      sections={sections}
+      initialChip={bookLabel ?? currentLabel}
+      renderRow={row}
+      jumpTo={{ chip: MINE, key: voicesMade }}
+    />
   );
 }

@@ -11,6 +11,7 @@ import pytest
 from app.services import extraction, import_preview
 from app.services.events import GLOBAL_TOPIC
 from tests.conftest import OUTLINE_PDF
+from tests.dbwrite import write
 
 
 async def _upload(client, name="outline.pdf") -> str:
@@ -55,10 +56,10 @@ async def test_a_waiting_book_already_has_its_cover(client, monkeypatch):
 async def _row(db, doc_id, **values):
     values = {"title": "file name", "filename": "x.epub", "status": "uploaded", "created_at": "2026-01-01", **values}
     cols = ", ".join(values)
-    await db.execute(
+    await write(
+        db,
         f"INSERT INTO documents (id, {cols}) VALUES (?, {', '.join('?' * len(values))})", (doc_id, *values.values())
     )
-    await db.commit()
 
 
 @pytest.mark.parametrize(

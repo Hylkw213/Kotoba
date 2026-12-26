@@ -26,7 +26,7 @@ const LAYOUT = { key: "normal", textScale: 1, lineHeight: 1.65 };
 function Harness() {
   renders++;
   const ref = useRef<HTMLDivElement>(null);
-  const win = useBlockWindow(blocks, [], ref, "c1", false, LAYOUT);
+  const win = useBlockWindow(blocks, [], ref, LAYOUT);
   const shown: number[] = [];
   for (const [a, b] of win.intervals) for (let i = a; i <= b; i++) shown.push(i);
   return (

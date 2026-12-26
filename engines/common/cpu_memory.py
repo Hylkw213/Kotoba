@@ -34,12 +34,14 @@ CAPACITY = 64
 ARENAS = 2
 _M_ARENA_MAX = -8  # mallopt parameter, from glibc's malloc.h
 
-_libc: ctypes.CDLL | None | bool = False  # False: not looked up yet
+_libc: ctypes.CDLL | None = None
+_looked_up = False
 
 
 def _glibc() -> ctypes.CDLL | None:
-    global _libc
-    if _libc is False:
+    global _libc, _looked_up
+    if not _looked_up:
+        _looked_up = True
         try:
             lib = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6")
             lib.malloc_trim  # noqa: B018 - glibc only
@@ -47,7 +49,7 @@ def _glibc() -> ctypes.CDLL | None:
             _libc = lib
         except (OSError, AttributeError):
             _libc = None
-    return _libc  # type: ignore[return-value]
+    return _libc
 
 
 def limit(env: MutableMapping[str, str] = os.environ) -> None:

@@ -1,25 +1,28 @@
 import 'dart:async';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../state/phone_voices.dart';
-import '../protocol/friendly_error.dart';
+import '../epub/zip_file.dart' show EpubProblem;
 import '../protocol/models.dart';
 import '../state/app_state.dart';
-import '../state/share_receiver.dart';
+import '../state/computer_library.dart';
+import '../state/download_manager.dart' show ActiveStatus;
+import '../state/chunk_downloader.dart' show BookDownloader, BookDownloadStatus;
+import '../state/local_books.dart';
+import '../state/add_books.dart';
+import 'start_screen.dart';
 import '../state/upload_manager.dart';
 import '../storage/stores.dart';
 import '../logic/history.dart';
-import '../logic/library_cache.dart';
 import '../logic/library_view.dart';
 import '../player/left_off_text.dart' show phoneProgress;
 import '../player/logic/sync_decision.dart' show parseDesktopTime;
 import '../player/player_entry.dart';
 import '../player/player_host.dart' show PlayerHost;
 import '../player/player_store.dart' show SavedPosition;
-import '../state/chunk_downloader.dart' show BookDownloader;
+import '../theme/tokens.dart';
 import '../widgets/connection_banner.dart';
 import '../widgets/cover.dart';
 import '../storage/download.dart';
@@ -28,55 +31,139 @@ import '../widgets/error_state.dart';
 import '../widgets/prepare_sheet.dart';
 import '../widgets/skeleton.dart';
 import 'book_menu.dart';
-import 'home_shell.dart'
-    show homeTab, kDownloadsTab, kLibraryTab, librarySelecting;
+import 'learning_pair_screen.dart';
+import '../ui/ui.dart';
+import '../widgets/confirm_stop.dart';
+import 'home_shell.dart' show homeTab, kDownloadsTab, kLibraryTab;
+
+/// Which books a [LibraryScreen] lists (#344).
+enum LibraryKind {
+  /// The Library: the books on this phone, the same with the computer in
+  /// reach or not. Added here, or sent from the computer.
+  phone,
+
+  /// The computer's library, to get books from: a page that slides down
+  /// from the computer's name in the Library's bar.
+  computer,
+}
+
+/// The computer's books, shared by the Library and the computer's page.
+class ComputerScope extends InheritedWidget {
+  const ComputerScope({
+    super.key,
+    required this.computer,
+    required super.child,
+  });
+  final ComputerLibrary computer;
+
+  static ComputerLibrary? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ComputerScope>()?.computer;
+
+  @override
+  bool updateShouldNotify(ComputerScope old) => old.computer != computer;
+}
+
+/// Slides the computer's books down over the screen, to pick books to get
+/// (they are followed in Downloads).
+Future<void> openComputerBooks(BuildContext context) async {
+  final computer = ComputerScope.maybeOf(context);
+  // Only from the top: a second tap while it slides down opens no second
+  // page (the first is above this one already).
+  if (computer == null || ModalRoute.of(context)?.isCurrent == false) return;
+  await showTopSheet<void>(
+    context,
+    builder: (_) =>
+        LibraryScreen(kind: LibraryKind.computer, computer: computer),
+  );
+}
 
 class LibraryScreen extends StatefulWidget {
-  const LibraryScreen({super.key});
+  const LibraryScreen({
+    super.key,
+    this.kind = LibraryKind.phone,
+    required this.computer,
+  });
+  final LibraryKind kind;
+
+  /// The computer's books, shared by both tabs.
+  final ComputerLibrary computer;
+
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
 
 class _LibraryScreenState extends State<LibraryScreen> {
-  List<DocSummary>? _docs;
-  String? _error;
-  bool _loading = false;
-  int _seenVersion = -1;
-  bool _wasConnected = false;
   bool _searching = false;
   String _query = '';
   LibrarySort _sort = LibrarySort.recent;
-  List<PhoneCollection> _collections = const [];
   String? _shelf;
 
-  /// The computer's preparation queue (for the cards' "Up next · #2" and the
-  /// book menu's Prepare next / Remove from queue); null until read, or on
-  /// a desktop too old to share it.
-  DesktopQueue? _queue;
-  Timer? _queueTimer;
+  /// The Library's audio filter as chosen here. Until then: Full audio
+  /// when the phone has such books, else All books (#344). Not fixed at
+  /// the first frame: what is saved on the phone is still being looked at.
+  AudioFilter? _audio;
+
+  /// What the filter was before the Learning shelf set it to All books;
+  /// null when it didn't, or another was chosen since.
+  ({AudioFilter? was})? _audioBefore;
+
+  /// The books added on this phone and files waiting for the computer at
+  /// the last build: a new one shows All books ([_audio]).
+  Set<String>? _seenAdded;
+
+  bool get _phone => widget.kind == LibraryKind.phone;
+  ComputerLibrary get _computer => widget.computer;
+  List<PhoneCollection> get _collections => _computer.collections;
+  DesktopQueue? get _queue => _computer.queue;
 
   /// The last filtered and sorted lists, and what they were made from.
   ({int key, List<DocSummary> inView, List<DocSummary> shown})? _memo;
 
-  /// The books the Library works with (see [_sections]) and their inputs.
+  /// The books the screen works with (see [_sections]) and their inputs.
   ({int key, List<DocSummary> docs})? _docsMemo;
 
-  /// Selection mode (long-press a book, or the Select action): taps toggle
-  /// books instead of opening them, and the app bar offers Prepare on
-  /// computer (choose the voice model and voice) and Download.
+  /// Selection mode (the computer's books: hold one): taps toggle books
+  /// instead of opening them, and the action bar offers Send to phone,
+  /// Prepare and the rest.
   bool _selecting = false;
   final Set<String> _selected = {};
 
   /// The books the grid shows right now, for Select all.
   List<DocSummary> _shown = const [];
   final _scroll = ScrollController();
+
+  /// The large title has folded into the bar: no room left there for the
+  /// computer's name beside the actions ("Lib…").
+  final _collapsed = ValueNotifier(false);
+
+  @override
+  void initState() {
+    super.initState();
+    // 152dp large bar, 64dp folded.
+    _scroll.addListener(
+      () => _collapsed.value = _scroll.hasClients && _scroll.offset > 88,
+    );
+    // The computer's page follows its queue while it shows.
+    if (!_phone) {
+      _computer.watchQueue = true;
+      if (_computer.app.isConnected) unawaited(_computer.loadQueue());
+    }
+  }
+
+  /// From the computer's page: back to the shell, on Downloads, where what
+  /// was asked for is followed.
+  void _toDownloads() {
+    if (!_phone && mounted) Navigator.of(context).maybePop();
+    homeTab.value = kDownloadsTab;
+  }
+
   final _searchCtl = TextEditingController();
 
   @override
   void dispose() {
-    librarySelecting.value = false;
-    _queueTimer?.cancel();
+    if (!_phone) _computer.watchQueue = false;
     _scroll.dispose();
+    _collapsed.dispose();
     _searchCtl.dispose();
     super.dispose();
   }
@@ -89,24 +176,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   });
 
-  /// Tapping a book opens it in the player, paused where you left off: the
-  /// downloaded file when there is one, else what is saved plus streaming,
-  /// else a stream while connected.
-  /// There is no separate book page; downloads and other formats live in the
-  /// player's menu. A book that cannot play says why.
-  Future<void> _resume(Deps deps, DocSummary d) async {
+  Future<void> _load() => _computer.load();
+
+  /// Tapping a book opens it in the player where you left off ([autoplay]:
+  /// and plays it): the downloaded file when there is one, else what is
+  /// saved plus streaming, else a stream while connected, else the phone
+  /// voice. A book that cannot play says why.
+  Future<void> _resume(Deps deps, DocSummary d, {bool autoplay = false}) async {
+    if (LocalBooks.owns(d.id)) return _openLocal(deps, d);
     final dl = _downloadFor(deps, d.id);
     if (deps.player != null) {
-      if (dl != null) return openPlayer(context, dl, autoplay: false);
+      if (dl != null) return openPlayer(context, dl, autoplay: autoplay);
       if (deps.app.isConnected && d.isReady) {
         try {
-          return await openStreamPlayer(context, d, autoplay: false);
+          return await openStreamPlayer(context, d, autoplay: autoplay);
         } catch (e) {
           deps.app.noteTransportError(e);
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Could not start streaming')),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(messageSnackBar('Could not start streaming'));
           return;
         }
       }
@@ -116,53 +205,33 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final some = deps.downloads.chaptersFile(d.id);
       final parts = deps.downloads.books[d.id];
       if (some != null && !(parts?.hasPlayable ?? false)) {
-        return openPlayer(context, some, autoplay: false);
+        return openPlayer(context, some, autoplay: autoplay);
       }
     }
     if (deps.player != null && dl == null && d.isReady) {
       final saved = deps.downloads.books[d.id];
       final hasAudio = saved != null && saved.hasPlayable;
       final phone = !hasAudio && _phoneCanRead(deps, d.id);
-      if (phone) {
-        final voices = deps.player!.phoneVoices!;
-        await voices.load();
-        final language = d.language ?? deps.downloads.texts.doc(d.id)?.language;
-        final problem = voices.problemFor(language);
-        if (!mounted) return;
-        if (problem != null) {
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(
-                key: const Key('no-phone-voice'),
-                persist: false,
-                content: Text(problem.message(language)),
-                action: SnackBarAction(
-                  label: 'Voices',
-                  onPressed: () => unawaited(voices.openSettings()),
-                ),
-              ),
-            );
-          return;
-        }
-      }
+      if (phone && !await _hasPhoneVoice(deps, d)) return;
+      if (!mounted) return;
       if (!hasAudio && !phone) {
-        // Not on this phone and the computer is out of reach: say so rather
-        // than opening a player that can only spin.
+        // Nothing of it on this phone and the computer is out of reach: say
+        // so rather than opening a player that can only spin.
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Not downloaded — connect to your computer to listen',
-              ),
-              persist: false,
+            messageSnackBar(
+              deps.downloads.texts.has(d.id)
+                  ? 'The phone voice is off — turn it on in Settings to '
+                        'listen without your computer'
+                  : 'Its text isn’t on this phone yet — connect to your '
+                        'computer to listen',
             ),
           );
         return;
       }
       try {
-        return await openStreamPlayer(context, d, autoplay: false);
+        return await openStreamPlayer(context, d, autoplay: autoplay);
       } catch (e) {
         deps.app.noteTransportError(e);
         return;
@@ -171,36 +240,326 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _cannotPlay(deps, d);
   }
 
+  /// A book played from the computer's books: it starts at once, and is in the
+  /// Library from now on (#344).
+  Future<void> _play(Deps deps, DocSummary d) async {
+    if (!d.isReady || !deps.app.isConnected) return _cannotPlay(deps, d);
+    final dm = deps.downloads;
+    unawaited(dm.library.add(d));
+    unawaited(dm.texts.fetch(d));
+    await _resume(deps, d, autoplay: true);
+  }
+
+  /// Whether the phone has a voice for [d]; says so when it hasn't.
+  Future<bool> _hasPhoneVoice(Deps deps, DocSummary d) async {
+    final voices = deps.player!.phoneVoices!;
+    await voices.load();
+    final language = d.language ?? deps.downloads.texts.doc(d.id)?.language;
+    final problem = voices.problemFor(language);
+    if (problem == null || !mounted) return problem == null;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        messageSnackBar(
+          problem.message(language),
+          key: const Key('no-phone-voice'),
+          actionLabel: 'Voices',
+          onAction: () => unawaited(voices.openSettings()),
+        ),
+      );
+    return false;
+  }
+
+  // ---- the books on this phone ---------------------------------------------
+
+  ({List<DocSummary> library, List<DocSummary> local, List<DocSummary> all})?
+  _allMemo;
+
+  /// The books this screen lists: on the phone (its own, then the
+  /// computer's sent here), or the computer's.
+  List<DocSummary>? _allDocs(Deps deps) {
+    if (!_phone) return _computer.docs;
+    final library = deps.downloads.library.docs;
+    final local = deps.downloads.local.docs;
+    final memo = _allMemo;
+    if (memo != null &&
+        identical(memo.library, library) &&
+        identical(memo.local, local)) {
+      return memo.all;
+    }
+    final all = [...local, ...library];
+    _allMemo = (library: library, local: local, all: all);
+    return all;
+  }
+
+  Future<void> _openLocal(Deps deps, DocSummary d) async {
+    if (deps.player?.phoneVoices == null) return;
+    if (!await _hasPhoneVoice(deps, d) || !mounted) return;
+    await openStreamPlayer(context, d, autoplay: false);
+  }
+
+  /// How far reading each waiting file has come (by [UploadItem.id]).
+  final _reading = <String, double>{};
+
+  /// "Read on this phone": reads a waiting EPUB here and opens it. It stays
+  /// in the list, so the computer still gets it.
+  Future<void> _readHere(Deps deps, UploadItem i) async {
+    if (_reading.containsKey(i.id)) return;
+    setState(() => _reading[i.id] = 0);
+    DocSummary? doc;
+    try {
+      doc = await deps.downloads.local.add(
+        i.path,
+        filename: i.name,
+        onProgress: (v) {
+          if (mounted && _reading.containsKey(i.id)) {
+            setState(() => _reading[i.id] = v);
+          }
+        },
+      );
+    } on EpubProblem catch (e) {
+      if (mounted) _say(e.message);
+    } finally {
+      if (mounted) setState(() => _reading.remove(i.id));
+    }
+    // Not over something else that was opened meanwhile.
+    if (doc == null || !mounted) return;
+    if (ModalRoute.of(context)?.isCurrent != true ||
+        homeTab.value != kLibraryTab) {
+      return;
+    }
+    await _openLocal(deps, doc);
+  }
+
+  /// What is coming to this phone for the computer's book [docId], for its
+  /// card ("Downloading 40%"); null when nothing is.
+  String? _coming(Deps deps, String docId) {
+    final dm = deps.downloads;
+    for (final a in dm.active.values) {
+      if (a.docId != docId) continue;
+      if (a.status == ActiveStatus.failed) return 'Download stopped';
+      final f = a.fraction;
+      return f == null ? 'Downloading…' : 'Downloading ${(f * 100).round()}%';
+    }
+    final b = dm.books[docId];
+    if (b != null && !b.isComplete && !dm.sentAll(docId)) {
+      final p = b.shown;
+      return switch (b.status) {
+        BookDownloadStatus.paused => 'Download paused',
+        BookDownloadStatus.queued => 'Waiting to download',
+        BookDownloadStatus.offline => 'Waiting for your computer',
+        BookDownloadStatus.storageFull => 'This phone is full',
+        BookDownloadStatus.waiting => 'Being prepared on your computer',
+        _ =>
+          p.total == 0
+              ? 'Downloading…'
+              : 'Downloading ${(p.fraction * 100).round()}%',
+      };
+    }
+    for (final e in deps.tracker.exports) {
+      if (e.docId != docId) continue;
+      if (e.isRunning) {
+        return 'Making a file on computer ${percentLabel(e.fraction)}';
+      }
+      if (e.isFailed) return "Couldn't make the file";
+    }
+    return null;
+  }
+
+  /// Whether something of [docId] is on its way to this phone (its card
+  /// follows the progress).
+  bool _isComing(Deps deps, String docId) {
+    final dm = deps.downloads;
+    final b = dm.books[docId];
+    return dm.active.values.any((a) => a.docId == docId) ||
+        (b != null && !b.isComplete) ||
+        deps.tracker.exports.any(
+          (e) => e.docId == docId && (e.isRunning || e.isFailed),
+        );
+  }
+
+  /// Whether (nearly) all of [docId]'s audio from the computer is on this
+  /// phone: its whole file, or 95% of its parts. Then the phone voice has
+  /// next to nothing to read.
+  bool _hasFullAudio(Deps deps, String docId) {
+    if (LocalBooks.owns(docId)) return false;
+    if (_downloadFor(deps, docId) != null) return true;
+    final b = deps.downloads.books[docId];
+    if (b == null) return false;
+    final p = b.shown;
+    // Being saved again in another voice: the whole book in the old one
+    // still plays meanwhile.
+    return b.isComplete || b.replacing || (p.total > 0 && p.fraction >= .95);
+  }
+
+  /// Where a book in the Library stands, for the top of its menu.
+  String _phoneState(Deps deps, DocSummary d) {
+    if (LocalBooks.owns(d.id)) {
+      return "Added on this phone, read by the phone's own voice";
+    }
+    final dm = deps.downloads;
+    final b = dm.books[d.id];
+    final audio = _downloadFor(deps, d.id) != null || (b?.isComplete ?? false)
+        ? 'Its audio is on this phone'
+        : (b?.hasPlayable ?? false) || dm.chaptersFile(d.id) != null
+        ? 'Some of its audio is on this phone'
+        : 'Read by the phone voice without your computer';
+    return [
+      d.finished ? 'Finished' : progressText(d),
+      _coming(deps, d.id) ?? audio,
+    ].join(' · ');
+  }
+
+  /// The file of a book added on this phone, to send to the computer.
+  BookFile _localFile(LocalBooks local, DocSummary d) => (
+    path: local.bookFile(d.id).path,
+    name: d.filename,
+    mime: (bookFormat(d.filename) ?? BookFormat.epub).mime,
+  );
+
+  /// The menu of a book in the Library.
+  Future<void> _phoneMenu(Deps deps, DocSummary d) async {
+    final dm = deps.downloads;
+    final local = LocalBooks.owns(d.id);
+    final b = dm.books[d.id];
+    final connected = deps.app.isConnected;
+    // A file being made or sent, to stop, retry or forget.
+    final export = deps.tracker.exports
+        .where((e) => e.docId == d.id && (e.isRunning || e.isFailed))
+        .firstOrNull;
+    final transfer = dm.active.values
+        .where((x) => x.docId == d.id && x.status == ActiveStatus.failed)
+        .firstOrNull;
+    final failed = (export?.isFailed ?? false) || transfer != null
+        ? (export, transfer)
+        : null;
+    final actions = [
+      if (!local && connected && d.isReady)
+        d.finished ? PhoneBookAction.unfinish : PhoneBookAction.finish,
+      if (!local && b != null && !b.isComplete)
+        dm.sentAll(d.id)
+            ? PhoneBookAction.getRest
+            : dm.isPaused(d.id)
+            ? PhoneBookAction.resume
+            : PhoneBookAction.pause,
+      if (export != null && export.isRunning) PhoneBookAction.stopFile,
+      if (failed != null) PhoneBookAction.retryFile,
+      if (export != null && export.isFailed) PhoneBookAction.dismissFile,
+      if (connected)
+        if (d.learning) ...[
+          PhoneBookAction.translation,
+          PhoneBookAction.unlearn,
+        ] else if (d.isReady)
+          PhoneBookAction.learn,
+      if (local && deps.app.isPaired) PhoneBookAction.send,
+      PhoneBookAction.remove,
+    ];
+    final a = await showPhoneBookMenu(
+      context,
+      d,
+      state: _phoneState(deps, d),
+      actions: actions,
+    );
+    if (a == null || !mounted) return;
+    switch (a) {
+      case PhoneBookAction.finish:
+      case PhoneBookAction.unfinish:
+        final finish = a == PhoneBookAction.finish;
+        try {
+          await deps.app.api!.setFinished(d.id, finish);
+        } catch (e) {
+          deps.app.noteTransportError(e);
+          if (mounted) _say(_noComputer);
+          return;
+        }
+        if (!mounted) return;
+        _say(finish ? 'Marked as finished' : 'Marked as unfinished');
+        unawaited(_load());
+      case PhoneBookAction.getRest:
+        await dm.resumeBook(d.id);
+        if (mounted) _say('Your computer prepares the rest of it');
+      case PhoneBookAction.pause:
+        await dm.pauseBook(d.id);
+      case PhoneBookAction.resume:
+        await dm.resumeBook(d.id);
+      case PhoneBookAction.learn when local:
+        return _learnWith(deps, file: _localFile(dm.local, d));
+      case PhoneBookAction.learn:
+      case PhoneBookAction.translation:
+        return _learnWith(deps, book: d);
+      case PhoneBookAction.unlearn:
+        return _unlearn(deps, d);
+      case PhoneBookAction.stopFile:
+        final e = export!;
+        final stop = await confirmStopExport(
+          context,
+          message: e.message,
+          stage: e.stage,
+          fraction: e.fraction,
+        );
+        if (stop) await deps.tracker.cancel(e.jobId);
+      case PhoneBookAction.retryFile:
+        if (transfer != null) {
+          await dm.retry(transfer.exportId);
+        } else if (!await deps.tracker.retry(export!.jobId) && mounted) {
+          _say(_noComputer);
+        }
+      case PhoneBookAction.dismissFile:
+        deps.tracker.dismiss(export!.jobId);
+      case PhoneBookAction.send:
+        final f = _localFile(dm.local, d);
+        final problem = await deps.uploads.enqueue(
+          f.path,
+          name: f.name,
+          mime: f.mime,
+          opened: true,
+        );
+        if (mounted) _say(problem ?? deps.uploads.addedMessage([d.filename]));
+      case PhoneBookAction.remove:
+        if (!await confirmRemoveFromPhone(context, d, onComputer: !local)) {
+          return;
+        }
+        final host = deps.player;
+        final preview = host?.preview;
+        if (preview?.download.docId == d.id) await host!.dropPreview(preview!);
+        if (host?.current?.download.docId == d.id) await host!.close();
+        if (local) {
+          host?.bookmarks?.removeBook(d.id);
+          await host?.store.removePosition(PlayerHost.streamId(d.id));
+          await dm.local.remove(d.id);
+        } else {
+          await dm.removeFromPhone(d.id);
+        }
+        if (mounted) _say('Removed from this phone');
+    }
+  }
+
   void _cannotPlay(Deps deps, DocSummary d) {
     final failed = d.status == 'error' || d.status == 'failed';
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
+        messageSnackBar(
+          failed
+              ? 'This book could not be prepared on your computer'
+              : !d.isReady
+              ? 'Still being prepared on your computer'
+              : !deps.app.isConnected
+              ? 'Not on this phone — connect to your computer to listen'
+              : 'Could not start this book',
           key: const Key('cannot-play'),
-          persist: false,
-          content: Text(
-            failed
-                ? 'This book could not be prepared on your computer'
-                : !d.isReady
-                ? 'Still being prepared on your computer'
-                : !deps.app.isConnected
-                ? 'Not downloaded — connect to your computer to listen'
-                : 'Could not start this book',
-          ),
         ),
       );
   }
 
-  /// Selection mode downloads books, so it needs the computer.
-  bool get _canSelect => Deps.of(context).app.isConnected;
+  /// Selection mode is for what the computer does with books.
+  bool get _canSelect => !_phone && Deps.of(context).app.isConnected;
 
   void _startSelecting([String? docId]) {
     setState(() {
       _selecting = true;
       if (docId != null) _selected.add(docId);
     });
-    librarySelecting.value = true;
   }
 
   void _exitSelecting() {
@@ -208,7 +567,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _selecting = false;
       _selected.clear();
     });
-    librarySelecting.value = false;
   }
 
   void _toggle(String docId) => setState(() {
@@ -225,31 +583,55 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   });
 
-  /// Whether [docId] is on this phone already, or on its way.
-  bool _onPhone(Deps deps, String docId) {
+  /// Whether [docId] is in this phone's Library.
+  bool _onPhone(Deps deps, String docId) =>
+      deps.downloads.library.contains(docId);
+
+  /// Whether the whole of [docId]'s audio is on this phone, or on its way.
+  bool _audioComing(Deps deps, String docId) {
     if (_downloadFor(deps, docId) != null) return true;
-    final b = deps.downloads.books[docId];
-    return b != null && (b.isComplete || !deps.downloads.isPaused(docId));
+    final dm = deps.downloads;
+    final b = dm.books[docId];
+    return b != null && (b.isComplete || (b.prepare && !dm.isPaused(docId)));
   }
 
-  /// "Prepare on computer" in selection mode: the desktop's Prepare dialog
-  /// (voice model and voice, with how long each model takes) for every
-  /// selected book the computer has finished importing.
-  Future<void> _prepareSelected(Deps deps) async {
-    final ready = [
-      for (final d in _docs ?? const <DocSummary>[])
-        if (_selected.contains(d.id) && d.isReady) d,
-    ];
-    final messenger = ScaffoldMessenger.of(context);
+  List<DocSummary> _selectedReady() => [
+    for (final d in _computer.docs ?? const <DocSummary>[])
+      if (_selected.contains(d.id) && d.isReady) d,
+  ];
+
+  /// "Send to phone" in selection mode.
+  Future<void> _sendSelected(Deps deps) async {
+    final ready = _selectedReady();
     if (ready.isEmpty) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(
-            content: Text('None of these books is ready to prepare yet'),
-            persist: false,
-          ),
-        );
+      _say('None of these books is ready yet');
+      return;
+    }
+    _exitSelecting();
+    await _send(deps, ready);
+  }
+
+  /// Sends [docs] to this phone: their text and the audio made so far.
+  Future<void> _send(Deps deps, List<DocSummary> docs) async {
+    for (final d in docs) {
+      await deps.downloads.sendToPhone(d);
+    }
+    if (!mounted) return;
+    final n = docs.length;
+    _say(
+      n == 1 ? 'Sent to this phone' : '$n books sent to this phone',
+      actionLabel: 'Downloads',
+      onAction: _toDownloads,
+    );
+  }
+
+  /// "Prepare" in selection mode: the desktop's Prepare dialog (voice model
+  /// and voice, with how long each model takes) for every selected book the
+  /// computer has finished importing.
+  Future<void> _prepareSelected(Deps deps) async {
+    final ready = _selectedReady();
+    if (ready.isEmpty) {
+      _say('None of these books is ready to prepare yet');
       return;
     }
     final choice = await showPrepareSheet(context, ready);
@@ -258,22 +640,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
     await _afterPrepare(deps, ready, choice);
   }
 
-  /// After the Prepare sheet: start the downloads it asked for (books
-  /// already on this phone are left alone), reload the library (the voices
-  /// may have changed) and say what happens now.
+  /// After the Prepare sheet: send the books to this phone as they are
+  /// made, when it asked for that (books coming already are left alone),
+  /// reload the library (the voices may have changed) and say what happens
+  /// now.
   Future<void> _afterPrepare(
     Deps deps,
     List<DocSummary> docs,
     PrepareChoice choice,
   ) async {
-    var downloading = 0, here = 0;
+    var sending = 0, here = 0;
     if (choice.download) {
       for (final d in docs) {
-        if (_onPhone(deps, d.id)) {
+        if (_audioComing(deps, d.id)) {
           here++;
         } else {
           await deps.downloads.startBook(d);
-          downloading++;
+          sending++;
         }
       }
     }
@@ -282,17 +665,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
     String books(int n) => n == 1 ? '1 book' : '$n books';
     final n = choice.count;
     final parts = [
-      downloading > 0
-          ? 'Preparing and downloading ${books(n)}'
+      sending > 0
+          ? 'Preparing ${books(n)}; ${n == 1 ? 'it comes' : 'they come'} to '
+                'this phone when ready'
           : 'Preparing ${books(n)} on your computer',
-      if (here > 0) '$here already on this phone',
+      if (here > 0) '$here on this phone already',
     ];
     _say(
       parts.join(' · '),
-      action: SnackBarAction(
-        label: 'View',
-        onPressed: () => homeTab.value = kDownloadsTab,
-      ),
+      actionLabel: sending > 0 ? 'Downloads' : null,
+      onAction: sending > 0 ? _toDownloads : null,
     );
   }
 
@@ -305,143 +687,132 @@ class _LibraryScreenState extends State<LibraryScreen> {
         deps.downloads.texts.has(docId);
   }
 
-  /// Whether (some of) [docId] plays without the computer: a downloaded
-  /// file, or parts saved on the phone.
-  bool _playsOffline(Deps deps, String docId) =>
-      _downloadFor(deps, docId) != null ||
-      deps.downloads.chaptersFile(docId) != null ||
-      (deps.downloads.books[docId]?.hasPlayable ?? false);
+  Widget _tile(DocSummary d, {bool showSeries = false}) {
+    final deps = Deps.of(context);
+    final Widget Function() card = _phone
+        ? () => _phoneTile(deps, d, showSeries)
+        : () => _computerTile(deps, d, showSeries);
+    if (LocalBooks.owns(d.id)) return card();
+    // The Library is small, and a file can start coming any time: its cards
+    // always follow. Among the computer's books only those on their way do.
+    if (!_phone && !_isComing(deps, d.id)) return card();
+    return ListenableBuilder(
+      listenable: Listenable.merge([deps.downloads, deps.tracker]),
+      builder: (_, _) => card(),
+    );
+  }
 
-  Set<String> get _queuedIds => {
-    for (final i in _queue?.items ?? const <DesktopQueueItem>[]) i.docId,
-  };
+  /// A book in the Library: a tap plays it, holding it (or ⋯) shows what
+  /// can be done with it on this phone.
+  Widget _phoneTile(Deps deps, DocSummary d, bool showSeries) {
+    void menu() => unawaited(_phoneMenu(deps, d));
+    return DocCard(
+      doc: d,
+      showSeries: showSeries,
+      // A book added here is not on the computer: until it is started, its
+      // card says so.
+      status: LocalBooks.owns(d.id)
+          ? (d.startedOnPhone ? null : 'Only on this phone')
+          : _coming(deps, d.id),
+      onMore: menu,
+      onTap: () => _resume(deps, d),
+      longPressHint: 'show the menu',
+      onLongPress: menu,
+    );
+  }
 
-  Widget _tile(DocSummary d, {bool showSeries = false}) => DocCard(
+  /// A book on the computer: marked when it is on this phone too.
+  Widget _computerTile(Deps deps, DocSummary d, bool showSeries) => DocCard(
     doc: d,
     showSeries: showSeries,
-    onPhone: _playsOffline(Deps.of(context), d.id),
-    status: queueStatus(
-      _queue?.itemFor(d.id),
-      paused: (_queue?.paused ?? false) || (_queue?.downloadsPaused ?? false),
-    ),
-    onMore: _selecting ? null : () => _bookMenu(Deps.of(context), d),
+    onPhone: _onPhone(deps, d.id),
+    status:
+        _coming(deps, d.id) ??
+        queueStatus(
+          _queue?.itemFor(d.id),
+          paused:
+              (_queue?.paused ?? false) || (_queue?.downloadsPaused ?? false),
+        ),
+    onMore: _selecting ? null : () => _bookMenu(deps, d),
     selected: _selecting ? _selected.contains(d.id) : null,
-    onTap: _selecting
-        ? () => _toggle(d.id)
-        : () => _resume(Deps.of(context), d),
-    onLongPress: _selecting
-        ? () => _toggle(d.id)
-        : _canSelect
-        ? () => _startSelecting(d.id)
-        : null,
+    onTap: _selecting ? () => _toggle(d.id) : () => _play(deps, d),
+    onLongPress: _selecting ? () => _toggle(d.id) : () => _holdToSelect(d.id),
   );
 
-  /// Offline with nothing loaded yet: the library as last seen, else the
-  /// books saved on this phone.
-  void _loadCached(Deps deps) {
-    final cached = decodeLibraryCache(deps.app.desktopStore.cachedLibrary);
-    if (cached != null) {
-      _docs = cached.docs;
-      _collections = cached.collections;
-      return;
-    }
-    final seen = <String>{};
-    final books = <({String id, String title})>[
-      for (final d in deps.downloads.downloads)
-        if (seen.add(d.docId)) (id: d.docId, title: d.docTitle),
-      for (final b in deps.downloads.books.values)
-        if (seen.add(b.docId)) (id: b.docId, title: b.title),
-    ];
-    if (books.isNotEmpty) _docs = docsOnPhone(books);
+  /// A book pressed and held: selected when the computer is in reach (what
+  /// selected books are for happens there), else it says so. Never left to
+  /// the tap, which would open the book (#334).
+  void _holdToSelect(String docId) {
+    if (_canSelect) return _startSelecting(docId);
+    _say('Selecting books needs your computer. Connect to it first.');
   }
 
-  Future<void> _load() async {
-    final deps = Deps.of(context);
-    final app = deps.app;
-    if (_loading) return;
-    if (!app.isConnected) {
-      // Pull-to-refresh while disconnected: try to reconnect first.
-      await app.reconnect();
-      if (!app.isConnected) return;
-    }
-    _loading = true;
-    try {
-      final docs = await app.api!.listDocs();
-      // A book saved here whose voice changed on the computer comes again.
-      unawaited(deps.downloads.noteLibrary(docs));
-      // Collections are optional: an older desktop has no such route.
-      var collections = _collections;
-      try {
-        collections = await app.api!.listCollections();
-      } catch (_) {}
-      await _loadQueue();
-      // Kept for when the computer is out of reach.
-      await app.desktopStore.saveCachedLibrary(
-        encodeLibraryCache(docs, collections),
-      );
-      if (mounted) {
-        setState(() {
-          _docs = docs;
-          _collections = collections;
-          _error = null;
-        });
-      }
-    } catch (e) {
-      app.noteTransportError(e);
-      if (mounted) {
-        setState(
-          () => _error = e is ApiException
-              ? computerErrorText
-              : 'Make sure Kotoba is open on your computer.',
-        );
-      }
-    } finally {
-      _loading = false;
-    }
+  /// A file on its way to the computer, as a book: its name on a plain
+  /// cover, and on the meta line what is happening to it.
+  Widget _sendingTile(Deps deps, UploadItem i) {
+    final dot = i.name.lastIndexOf('.');
+    final doc = DocSummary(
+      id: 'sending:${i.id}',
+      title: dot > 0 ? i.name.substring(0, dot) : i.name,
+      filename: i.name,
+      format: bookFormat(i.name)?.name ?? '',
+      status: 'ready',
+      hasCover: false,
+    );
+    final reading = _reading[i.id];
+    void menu() => unawaited(_sendingMenu(deps, i, doc));
+    return DocCard(
+      key: Key('sending-${i.id}'),
+      doc: doc,
+      status: reading != null
+          ? 'Reading… ${(reading * 100).round()}%'
+          : deps.uploads.shortStatus(i),
+      onMore: menu,
+      onTap: menu,
+      longPressHint: 'show the menu',
+      onLongPress: menu,
+    );
   }
 
-  /// Reads the computer's preparation queue; while books are in it, again
-  /// every 10 s for as long as the Library is in view (the cards' "Preparing
-  /// 40%" moves on).
-  Future<void> _loadQueue() async {
-    _queueTimer?.cancel();
-    _queueTimer = null;
-    final api = Deps.of(context).app.api;
-    if (api == null) return;
-    DesktopQueue? q;
-    try {
-      q = await api.desktopQueue();
-    } catch (_) {
-      // An older desktop has no queue to share: the cards just don't say.
-    }
-    if (!mounted) return;
-    setState(() => _queue = q);
-    if (q != null && q.items.isNotEmpty) {
-      _queueTimer = Timer(const Duration(seconds: 10), () {
-        if (!mounted) return;
-        final app = Deps.of(context).app;
-        if (app.isConnected && homeTab.value == kLibraryTab) {
-          unawaited(_loadQueue());
-        } else {
-          // Picked up again by the next library load.
-          _queueTimer = null;
-        }
-      });
+  Future<void> _sendingMenu(Deps deps, UploadItem i, DocSummary doc) async {
+    final uploads = deps.uploads;
+    final waits =
+        i.status == UploadStatus.queued || i.status == UploadStatus.failed;
+    final a = await showUploadMenu(
+      context,
+      doc,
+      detail: uploads.longStatus(i),
+      actions: [
+        if (i.status == UploadStatus.failed) UploadAction.retry,
+        // Read here what the computer can't take now.
+        if (waits &&
+            deps.player?.phoneVoices != null &&
+            !uploads.app.isConnected &&
+            !_reading.containsKey(i.id) &&
+            LocalBooks.reads(bookFormat(i.name)))
+          UploadAction.readHere,
+        if (waits) UploadAction.cancel,
+      ],
+    );
+    if (a == null || !mounted) return;
+    switch (a) {
+      case UploadAction.retry:
+        await uploads.retry(i);
+      case UploadAction.readHere:
+        await _readHere(deps, i);
+      case UploadAction.cancel:
+        await uploads.remove(i);
     }
   }
 
-  void _say(String text, {SnackBarAction? action}) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(content: Text(text), action: action, persist: false),
-      );
-  }
+  void _say(String text, {String? actionLabel, VoidCallback? onAction}) =>
+      showMessage(context, text, actionLabel: actionLabel, onAction: onAction);
 
   static const _noComputer =
       "Couldn't reach your computer. Check that Kotoba is open.";
 
-  /// The book menu (the "⋯" under a cover): the desktop card's menu.
+  /// The book menu (the "⋯" under a cover) among the computer's books: the
+  /// desktop card's menu, and Send to phone.
   Future<void> _bookMenu(Deps deps, DocSummary d) async {
     final q = _queue?.itemFor(d.id);
     final a = await showBookMenu(
@@ -449,8 +820,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       d,
       connected: deps.app.isConnected,
       queued: q,
-      prepared: isPrepared(d, queued: _queuedIds),
+      prepared: isPrepared(d, queued: _computer.queuedIds),
       onPhone: _onPhone(deps, d.id),
+      audioOnPhone: _audioComing(deps, d.id),
     );
     if (a == null || !mounted) return;
     final api = deps.app.api;
@@ -474,14 +846,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (!mounted) return;
         _say(
           finish ? 'Marked as finished' : 'Marked as unfinished',
-          action: SnackBarAction(
-            label: 'Undo',
-            onPressed: () async {
-              if (await attempt(() => api.setFinished(d.id, !finish))) {
-                unawaited(_load());
-              }
-            },
-          ),
+          actionLabel: 'Undo',
+          onAction: () async {
+            if (await attempt(() => api.setFinished(d.id, !finish))) {
+              unawaited(_load());
+            }
+          },
         );
       case BookMenuAction.prepare:
         final choice = await showPrepareSheet(context, [d]);
@@ -502,16 +872,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
           );
         }
       case BookMenuAction.download:
-        await deps.downloads.startBook(d);
-        if (!mounted) return;
-        _say(
-          'Downloading to this phone',
-          action: SnackBarAction(
-            label: 'View',
-            onPressed: () => homeTab.value = kDownloadsTab,
-          ),
-        );
+        await _send(deps, [d]);
         return;
+      case BookMenuAction.learn:
+      case BookMenuAction.translation:
+        return _learnWith(deps, book: d);
+      case BookMenuAction.unlearn:
+        return _unlearn(deps, d);
       case BookMenuAction.collections:
         final changed = await showAddToCollectionSheet(
           context,
@@ -532,44 +899,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (!await confirmDeleteBook(context, d)) return;
         if (!await attempt(() => api.deleteDoc(d.id))) return;
         if (!mounted) return;
-        setState(
-          () => _docs = [
-            for (final x in _docs ?? const <DocSummary>[])
-              if (x.id != d.id) x,
-          ],
-        );
+        _computer.dropDocs({d.id});
         _say('Moved to the Trash on your computer');
     }
     if (mounted) unawaited(_load());
   }
 
-  /// "Mark as finished" in selection mode.
-  Future<void> _finishSelected(Deps deps) async {
-    final ids = [
-      for (final d in _shown)
-        if (_selected.contains(d.id) && d.isReady) d.id,
-    ];
-    if (ids.isEmpty) return;
-    try {
-      for (final id in ids) {
-        await deps.app.api!.setFinished(id, true);
-      }
-    } catch (e) {
-      deps.app.noteTransportError(e);
-      if (mounted) _say(_noComputer);
-      unawaited(_load());
-      return;
-    }
-    if (!mounted) return;
-    _exitSelecting();
-    _say(
-      '${ids.length == 1 ? '1 book' : '${ids.length} books'} marked as finished',
-    );
-    unawaited(_load());
-  }
-
-  /// Selection mode's More: Mark as unfinished, Remove from queue,
-  /// Re-extract text and Delete for every selected book.
+  /// Selection mode's More: Mark as finished or unfinished, Remove from
+  /// queue, Re-extract text and Delete for every selected book.
   Future<void> _moreSelected(Deps deps) async {
     final api = deps.app.api;
     if (api == null) return;
@@ -578,7 +915,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (_selected.contains(d.id)) d,
     ];
     if (docs.isEmpty) return;
-    final queued = _queuedIds;
+    final queued = _computer.queuedIds;
     final a = await showSelectionMore(
       context,
       count: docs.length,
@@ -598,9 +935,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       for (final d in docs) {
         switch (a) {
+          case SelectionMoreAction.finish:
           case SelectionMoreAction.unfinish:
             if (!d.isReady) continue;
-            await api.setFinished(d.id, false);
+            await api.setFinished(d.id, a == SelectionMoreAction.finish);
           case SelectionMoreAction.dequeue:
             if (!queued.contains(d.id)) continue;
             await api.dequeue(d.id);
@@ -620,16 +958,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     if (!mounted) return;
     if (a == SelectionMoreAction.delete) {
-      final gone = {for (final d in docs) d.id};
-      setState(
-        () => _docs = [
-          for (final x in _docs ?? const <DocSummary>[])
-            if (!gone.contains(x.id)) x,
-        ],
-      );
+      _computer.dropDocs({for (final d in docs) d.id});
     }
     _exitSelecting();
     _say(switch (a) {
+      SelectionMoreAction.finish => '${books(done)} marked as finished',
       SelectionMoreAction.unfinish => '${books(done)} marked as unfinished',
       SelectionMoreAction.dequeue => '${books(done)} removed from the queue',
       SelectionMoreAction.reextract =>
@@ -672,26 +1005,72 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  Future<void> _pick() async {
-    final uploads = Deps.of(context).uploads;
-    final messenger = ScaffoldMessenger.of(context);
-    final res = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: bookExtensions,
-    );
-    final added = <String>[], problems = <String>[];
-    for (final f in res) {
-      if (f.path == null) continue;
-      final problem = await uploads.enqueue(f.path!, name: f.name);
-      problem == null ? added.add(f.name) : problems.add(problem);
+  /// Adds a book to learn a language with, or shows [book]'s translation.
+  /// [file] is a book only the phone has.
+  Future<void> _learnWith(Deps deps, {DocSummary? book, BookFile? file}) async {
+    final library = deps.downloads.library;
+    Set<String> learned() => {
+      for (final d in library.docs)
+        if (d.learning) d.id,
+    };
+    final before = learned();
+    final open = await showLearningPair(context, book: book, file: file);
+    if (!mounted) return;
+    await _load();
+    if (!mounted) return;
+    // A new one has no audio yet: it must not land out of sight.
+    if (_phone && learned().difference(before).isNotEmpty) {
+      setState(() => _audio = AudioFilter.all);
     }
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          describeAdded(uploads, added, problems) ?? 'No book selected',
-        ),
-      ),
+    if (open == null) return;
+    // As it is now: learning is on for it.
+    final now = _computer.docs?.where((d) => d.id == open.id).firstOrNull;
+    final doc = now ?? open;
+    unawaited(library.add(doc));
+    unawaited(deps.downloads.texts.fetch(doc));
+    await _resume(deps, doc);
+  }
+
+  /// Takes [d] out of Learning; false when the computer couldn't be told.
+  Future<void> _unlearn(Deps deps, DocSummary d) async {
+    Future<bool> set(bool on) async {
+      try {
+        await deps.app.api!.setLearning(d.id, on);
+      } catch (e) {
+        deps.app.noteTransportError(e);
+        if (mounted) _say(_noComputer);
+        return false;
+      }
+      deps.player?.refreshLearning();
+      if (mounted) unawaited(_load());
+      return true;
+    }
+
+    if (!await set(false) || !mounted) return;
+    _say(
+      'Removed from Language learning',
+      actionLabel: 'Undo',
+      onAction: () => unawaited(set(true)),
     );
+  }
+
+  Future<void> _pick() async {
+    final deps = Deps.of(context);
+    if (deps.app.isPaired) {
+      final what = await showAddBookMenu(
+        context,
+        connected: deps.app.isConnected,
+        toComputer: !_phone,
+      );
+      if (what == null || !mounted) return;
+      if (what == AddBookAction.learn) return _learnWith(deps);
+    }
+    final said = await pickBooks(
+      deps.uploads,
+      deps.downloads.local,
+      toComputer: !_phone,
+    );
+    if (said != null) showAppMessage(said);
   }
 
   /// The file of the whole book; one with some chapters doesn't count.
@@ -700,7 +1079,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   /// The phone's newest saved listening position per doc: downloaded files
   /// (by export) and books saved part by part (`stream-<doc>`).
-  Map<String, _PhoneListening> _phoneListening(Deps deps) {
+  Map<String, _PhoneListening> _phoneListening(
+    Deps deps,
+    List<DocSummary> all,
+  ) {
     final store = deps.player?.store;
     final out = <String, _PhoneListening>{};
     if (store == null) return out;
@@ -716,19 +1098,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
     for (final d in deps.downloads.downloads) {
       take(d, null);
     }
-    for (final b in deps.downloads.books.values) {
+    final books = deps.downloads.books;
+    // Streamed or read with the phone voice: a place under the book's own
+    // id, with its saved parts when there are any.
+    for (final d in all) {
       take(
-        Download(
-          exportId: PlayerHost.streamId(b.docId),
-          docId: b.docId,
-          docTitle: '',
-          format: 'stream',
-          filename: '',
-          path: '',
-          sizeBytes: 0,
-          downloadedAt: DateTime.fromMillisecondsSinceEpoch(0),
-        ),
-        b,
+        LocalBooks.owns(d.id)
+            ? streamDownloadFor(d)
+            : Download(
+                exportId: PlayerHost.streamId(d.id),
+                docId: d.id,
+                docTitle: '',
+                format: 'stream',
+                filename: '',
+                path: '',
+                sizeBytes: 0,
+                downloadedAt: DateTime.fromMillisecondsSinceEpoch(0),
+              ),
+        books[d.id],
       );
     }
     return out;
@@ -744,9 +1131,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     int key,
   ) async {
     final out = <String, double>{};
+    final local = Deps.of(context).downloads.local;
     for (final MapEntry(key: id, value: l) in listening.entries) {
       try {
-        final f = await phoneProgress(l.download, l.position, parts: l.parts);
+        final f = LocalBooks.owns(id)
+            ? local.progressAt(id, l.position.sentenceId)
+            : await phoneProgress(l.download, l.position, parts: l.parts);
         if (f != null) out[id] = f;
       } catch (_) {
         // No timeline: the book just shows "In progress".
@@ -787,11 +1177,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       width < 600 ? 3 : (width / 160).floor().clamp(4, 8);
 
   /// The selected shelf, or null when it is gone (a collection deleted on
-  /// the desktop). Offline every shelf holds only books on this phone, so
-  /// "On this phone" is the same as "All" there.
+  /// the desktop, "On this phone" in the Library, where every book is).
   String? _activeShelf(Deps deps) {
     final s = _shelf;
-    if (s == shelfOnPhone && !deps.app.isConnected) return null;
+    if ((s == shelfOnPhone || s == shelfPrepared) && _phone) return null;
     if (s != null &&
         s.startsWith('c:') &&
         !_collections.any((c) => collectionShelf(c.id) == s)) {
@@ -834,28 +1223,52 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   List<Widget> _sections(Deps deps, List<DocSummary> all) {
-    final listening = _phoneListening(deps);
+    final listening = _phoneListening(deps, all);
     final phone = {
       for (final MapEntry(:key, :value) in listening.entries)
         key: value.position.updatedAt,
     };
     final searching = _query.trim().isNotEmpty;
+    final fullAudio = _phone
+        ? {
+            for (final d in all)
+              if (_hasFullAudio(deps, d.id)) d.id,
+          }
+        : const <String>{};
+    // A book just added here (read by the phone voice) or on its way to the
+    // computer must not land out of sight: the filter goes to All books.
+    if (_phone) {
+      final added = {
+        for (final d in deps.downloads.local.docs) d.id,
+        for (final u in deps.uploads.waiting) 'upload:${u.id}',
+      };
+      final seen = _seenAdded;
+      _seenAdded = added;
+      final effective =
+          _audio ?? (fullAudio.isEmpty ? AudioFilter.all : AudioFilter.full);
+      if (seen != null &&
+          effective == AudioFilter.full &&
+          added.any((a) => !seen.contains(a))) {
+        _audio = AudioFilter.all;
+      }
+    }
+    // The Library opens on the books with all their audio, when it has any.
+    final audio = !_phone
+        ? AudioFilter.all
+        : _audio ?? (fullAudio.isEmpty ? AudioFilter.all : AudioFilter.full);
     final shelf = _activeShelf(deps);
     final offline = !deps.app.isConnected;
-    final onPhone = {
-      for (final d in all)
-        if (_playsOffline(deps, d.id)) d.id,
-    };
-    final readable = {
-      if (offline)
-        for (final d in all)
-          if (_phoneCanRead(deps, d.id)) d.id,
-    };
+    final onPhone = _phone
+        ? const <String>{}
+        : {
+            for (final d in all)
+              if (_onPhone(deps, d.id)) d.id,
+          };
     final phoneKey = Object.hashAllUnordered([
       for (final e in phone.entries) Object.hash(e.key, e.value),
     ]);
     // The phone's percentages load in the background (timelines from disk);
-    // the Library rebuilds with them.
+    // the screen rebuilds with them.
     if (_phoneProgressKey != phoneKey) {
       _phoneProgressKey = phoneKey;
       if (listening.isEmpty) {
@@ -865,14 +1278,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         Future.microtask(() => _loadPhoneProgress(listening, phoneKey));
       }
     }
-    // Offline the Library is the books that play: every shelf, count,
-    // search and the Continue row see only those. Online it is everything.
-    // Either way, listening on this phone counts as started.
+    // Listening on this phone counts as started.
     final docsKey = Object.hash(
       identityHashCode(all),
       offline,
-      Object.hashAllUnordered(onPhone),
-      Object.hashAllUnordered(readable),
       phoneKey,
       identityHashCode(_phoneProgress),
     );
@@ -881,18 +1290,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (docsMemo != null && docsMemo.key == docsKey) {
       docs = docsMemo.docs;
     } else {
-      docs = _withPhoneListening(
-        offline
-            ? [
-                for (final d in all)
-                  if (onPhone.contains(d.id) || readable.contains(d.id)) d,
-              ]
-            : all,
-        listening,
-        offline: offline,
-      );
+      docs = _withPhoneListening(all, listening, offline: offline);
       _docsMemo = (key: docsKey, docs: docs);
     }
+    final audioCounts = {
+      for (final f in AudioFilter.values)
+        f: f == AudioFilter.all
+            ? docs.length
+            : docs
+                  .where((d) => f.admits(full: fullAudio.contains(d.id)))
+                  .length,
+    };
+    // A search looks through every book on the phone, whatever the audio.
+    final heard = audio == AudioFilter.all || searching
+        ? docs
+        : [
+            for (final d in docs)
+              if (audio.admits(full: fullAudio.contains(d.id))) d,
+          ];
+    final queued = _computer.queuedIds;
     // Filtering and sorting a big library is redone only when an input
     // changed (a rebuild for the selection or a player tick reuses it).
     final key = Object.hashAll([
@@ -900,29 +1316,43 @@ class _LibraryScreenState extends State<LibraryScreen> {
       shelf,
       _query,
       _sort,
-      Object.hashAllUnordered(_queuedIds),
+      Object.hashAllUnordered(queued),
+      Object.hashAllUnordered(onPhone),
+      Object.hashAllUnordered(fullAudio),
+      audio,
     ]);
     final memo = _memo;
     final List<DocSummary> inView, shown;
     if (memo != null && memo.key == key) {
       (inView, shown) = (memo.inView, memo.shown);
     } else {
-      inView = filterShelf(docs, shelf, onPhone: onPhone, queued: _queuedIds);
+      inView = filterShelf(heard, shelf, onPhone: onPhone, queued: queued);
       shown = sortDocs(filterDocs(inView, _query), _sort, phoneTimes: phone);
       _memo = (key: key, inView: inView, shown: shown);
     }
     _shown = shown;
-    final cont = searching || shelf != null || _selecting
+    // Files on their way to the computer lead the Library's "All" (not a
+    // shelf: the computer hasn't read them yet), and a search finds them by
+    // name.
+    final q = _query.trim().toLowerCase();
+    final sending = shelf != null || audio != AudioFilter.all || !_phone
+        ? const <UploadItem>[]
+        : [
+            for (final i in deps.uploads.waiting)
+              if (q.isEmpty || i.name.toLowerCase().contains(q)) i,
+          ];
+    // Continue goes with the audio filter, not with a shelf.
+    final cont = !_phone || searching || shelf != null
         ? const <DocSummary>[]
-        : continueDocs(docs, phoneTimes: phone, limit: 10);
-    if (searching && shown.isEmpty) {
+        : continueDocs(heard, phoneTimes: phone, limit: 10);
+    if (searching && shown.isEmpty && sending.isEmpty) {
       return [
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.all(48),
             child: Center(
               child: Text(
-                offline
+                _phone
                     ? 'No books on this phone match "${_query.trim()}".'
                     : 'No books match "${_query.trim()}".',
                 key: const Key('no-matches'),
@@ -934,27 +1364,79 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ];
     }
     return [
-      if (offline) const SliverToBoxAdapter(child: OfflineStrip()),
       SliverToBoxAdapter(
         child: _ShelfChips(
-          docs: docs,
+          docs: heard,
+          // Beside the audio filter: a book to learn with is there for
+          // its text and translation first.
+          learning: _phone && shelf != shelfLearning
+              ? docs.where((d) => d.learning).length
+              : null,
           collections: _collections,
-          // Offline "All" already is "On this phone": no chip of its own.
-          onPhone: offline ? const {} : onPhone,
-          queued: _queuedIds,
+          onPhone: onPhone,
+          queued: queued,
+          audio: _phone
+              ? DropdownChip<AudioFilter>(
+                  key: const Key('audio-filter'),
+                  options: [
+                    for (final f in AudioFilter.values)
+                      DropdownChipOption(
+                        f,
+                        f.label,
+                        description: f.description,
+                        count: audioCounts[f],
+                      ),
+                  ],
+                  value: audio,
+                  onChanged: (v) => setState(() {
+                    _audio = v;
+                    _audioBefore = null;
+                  }),
+                )
+              : null,
           value: shelf,
-          onChanged: (v) => setState(() => _shelf = v),
-          onManage: offline ? null : () => _manageCollections(deps),
+          onChanged: (v) => setState(() {
+            if (_phone && v == shelfLearning) {
+              _audioBefore = (was: _audio);
+              _audio = AudioFilter.all;
+            } else if (_audioBefore case final b?) {
+              _audio = b.was;
+              _audioBefore = null;
+            }
+            _shelf = v;
+          }),
+          onManage: _phone || offline ? null : () => _manageCollections(deps),
         ),
       ),
-      if (shelf != null && inView.isEmpty)
-        const SliverToBoxAdapter(
+      if (shelf == shelfLearning && !offline)
+        SliverToBoxAdapter(
           child: Padding(
-            padding: EdgeInsets.all(48),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: const Key('shelf-add-learning'),
+                onPressed: () => _learnWith(deps),
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Add a language book'),
+              ),
+            ),
+          ),
+        ),
+      if ((shelf != null || audio != AudioFilter.all) && inView.isEmpty)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.all(48),
             child: Center(
               child: Text(
-                'No books on this shelf.',
-                key: Key('empty-shelf'),
+                switch ((shelf, audio)) {
+                  (null, AudioFilter.full) =>
+                    'No book on this phone has all its audio yet.',
+                  (null, AudioFilter.partial) =>
+                    'Every book on this phone has all its audio.',
+                  _ => 'No books on this shelf.',
+                },
+                key: const Key('empty-shelf'),
                 textAlign: TextAlign.center,
               ),
             ),
@@ -966,13 +1448,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
           child: _ContinueRail(
             docs: cont,
             onTap: (d) => _resume(deps, d),
-            onLongPress: _canSelect ? (d) => _startSelecting(d.id) : null,
+            onLongPress: (d) => unawaited(_phoneMenu(deps, d)),
           ),
         ),
+        // What the grid below holds: the books in the audio filter.
         SliverToBoxAdapter(
-          child: _SectionHeader('All books', trailing: '${docs.length}'),
+          child: _SectionHeader(
+            _phone && audio != AudioFilter.all ? audio.label : 'All books',
+            trailing: '${sending.length + shown.length}',
+          ),
         ),
       ],
+      if (_grouped && sending.isNotEmpty)
+        _grid(
+          context,
+          sending.length,
+          (i, _) => _sendingTile(deps, sending[i]),
+        ),
       if (_grouped)
         for (final g in groupDocs(shown, _sort)) ...[
           SliverToBoxAdapter(
@@ -985,7 +1477,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         ]
       else
-        _grid(context, shown.length, (i, _) => _tile(shown[i])),
+        _grid(
+          context,
+          sending.length + shown.length,
+          (i, _) => i < sending.length
+              ? _sendingTile(deps, sending[i])
+              : _tile(shown[i - sending.length]),
+        ),
     ];
   }
 
@@ -1010,6 +1508,87 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ],
   );
 
+  /// What the Library shows with no books in it.
+  Widget _phoneEmpty(Deps deps) => !deps.app.isPaired
+      ? ErrorState(
+          key: const Key('library-no-books'),
+          icon: Icons.menu_book_outlined,
+          title: 'No books yet',
+          message:
+              "Add an EPUB or PDF and Android's own voice reads it. "
+              'Other files, and scans, need Kotoba on a computer.',
+          actionLabel: 'Add a book',
+          onAction: _pick,
+          secondaryLabel: 'Pair with your computer',
+          onSecondary: () => openPairScreen(context),
+        )
+      : ErrorState(
+          key: const Key('library-empty'),
+          icon: Icons.menu_book_outlined,
+          title: 'No books on this phone yet',
+          message:
+              "Get books from your computer: tap its name at the top. Or "
+              "add an EPUB or PDF and the phone's own voice reads it.",
+          actionLabel: 'Get books from your computer',
+          onAction: () => openComputerBooks(context),
+          secondaryLabel: 'Add a book',
+          onSecondary: _pick,
+        );
+
+  /// What the computer's books page shows when it can't list the computer's books
+  /// (null when it can).
+  Widget? _computerProblem(Deps deps, List<DocSummary>? docs) {
+    final app = deps.app;
+    if (!app.isPaired) {
+      return ErrorState(
+        key: const Key('computer-unpaired'),
+        icon: Icons.computer_outlined,
+        title: 'No computer paired',
+        message:
+            'Pair with Kotoba on your computer to get books from it, with '
+            'the audio it makes.',
+        actionLabel: 'Pair with your computer',
+        onAction: () => openPairScreen(context),
+      );
+    }
+    if (!app.isConnected && app.status != ConnStatus.connecting) {
+      return ErrorState(
+        key: const Key('library-unreachable'),
+        icon: Icons.wifi_off_rounded,
+        title: "Can't reach Kotoba on your computer",
+        message: 'Make sure Kotoba is open and on the same Wi-Fi.',
+        onRetry: _load,
+        secondaryLabel: 'See the books on this phone',
+        onSecondary: () => Navigator.of(context).maybePop(),
+      );
+    }
+    final error = _computer.error;
+    if (docs == null && error != null) {
+      return Semantics(
+        liveRegion: true,
+        child: ErrorState(
+          key: const Key('library-error'),
+          title: "Couldn't load the library",
+          message: error,
+          onRetry: _load,
+        ),
+      );
+    }
+    if (docs != null && docs.isEmpty) {
+      return ErrorState(
+        key: const Key('computer-empty'),
+        icon: Icons.menu_book_outlined,
+        title: 'No books on your computer yet',
+        message:
+            'Books you add to Kotoba on your computer show up here. You can '
+            'also send it a book or document from this phone.',
+        actionLabel: 'Send a book',
+        onAction: _pick,
+      );
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final deps = Deps.of(context);
@@ -1021,50 +1600,53 @@ class _LibraryScreenState extends State<LibraryScreen> {
       // few seconds, too often to rebuild on).
       listenable: Listenable.merge([
         deps.app,
+        _computer,
         deps.uploads,
         deps.downloads.phoneBooks,
+        deps.downloads.library,
+        deps.downloads.local,
+        deps.downloads.local.importing,
+        deps.downloads.texts,
         homeTab,
         ?deps.player,
         ?deps.player?.phoneVoices,
       ]),
       builder: (context, _) {
         final app = deps.app;
-        if (_docs == null && !app.isConnected) _loadCached(deps);
-        // Reload on (re)connect and after uploads finish.
-        if ((app.isConnected && !_wasConnected) ||
-            app.libraryVersion != _seenVersion) {
-          _seenVersion = app.libraryVersion;
-          if (app.isConnected) {
-            WidgetsBinding.instance.addPostFrameCallback((_) => _load());
-          }
-        }
-        // Lost the computer while selecting: nothing to download now.
+        // Lost the computer while selecting: nothing to do with them now.
         if (_selecting && !app.isConnected) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted && _selecting) _exitSelecting();
           });
         }
-        _wasConnected = app.isConnected;
-        final uploads = deps.uploads.items;
-        final docs = _docs;
+        final sending = _phone ? deps.uploads.waiting : const <UploadItem>[];
+        final docs = _allDocs(deps);
         final cs = Theme.of(context).colorScheme;
         final size = MediaQuery.sizeOf(context);
         final actions = <Widget>[
           // Below 360dp the computer's name would push the actions off.
-          if (!_searching) ConnectionDot(showName: size.width >= 360),
-          // Selecting is for downloading, which needs the computer.
-          if (!_searching && app.isConnected && (docs?.isNotEmpty ?? false))
+          if (!_searching && _phone)
+            ValueListenableBuilder(
+              valueListenable: _collapsed,
+              builder: (_, collapsed, _) => ConnectionDot(
+                showName: size.width >= 360 && !collapsed,
+                onTap: _phone ? () => openComputerBooks(context) : null,
+              ),
+            ),
+          if (!_searching && _canSelect && (docs?.isNotEmpty ?? false))
             IconButton(
               key: const Key('select-button'),
               tooltip: 'Select books',
               icon: const Icon(Icons.checklist_rounded),
               onPressed: _startSelecting,
             ),
-          if (!_searching)
+          if (!_searching && (_phone || app.isPaired))
             IconButton(
               key: const Key('send-book'),
-              tooltip: 'Send a book',
-              icon: const Icon(Icons.upload_file_rounded),
+              tooltip: _phone ? 'Add a book' : 'Send a book to your computer',
+              icon: Icon(
+                _phone ? Icons.add_rounded : Icons.upload_file_rounded,
+              ),
               onPressed: _pick,
             ),
           IconButton(
@@ -1090,14 +1672,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ],
           ),
         ];
+        final problem = _phone ? null : _computerProblem(deps, docs);
         // Built before the app bar: it sets `_shown`, which Select all reads.
-        final sections = docs == null || docs.isEmpty
+        final sections = problem != null || docs == null || docs.isEmpty
             ? const <Widget>[]
             : _sections(deps, docs);
         if (sections.isEmpty) _shown = const [];
         final n = _selected.length;
         final allSelected =
             _shown.isNotEmpty && _shown.every((d) => _selected.contains(d.id));
+        final title = Text(
+          _phone ? 'Library' : app.desktop?.name ?? 'Your computer',
+        );
+        // The computer's page goes back up the way it came.
+        final Widget? close = _phone
+            ? null
+            : IconButton(
+                key: const Key('computer-close'),
+                tooltip: 'Close',
+                icon: const Icon(Icons.expand_less_rounded),
+                onPressed: () => Navigator.of(context).maybePop(),
+              );
         final Widget bar = _selecting
             ? SliverAppBar(
                 key: const Key('selection-bar'),
@@ -1133,8 +1728,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   controller: _searchCtl,
                   autofocus: true,
                   textInputAction: TextInputAction.search,
-                  decoration: const InputDecoration(
-                    hintText: 'Search your books',
+                  decoration: InputDecoration(
+                    hintText: _phone
+                        ? 'Search your books'
+                        : "Search your computer's books",
                     border: InputBorder.none,
                   ),
                   onChanged: (v) => setState(() => _query = v),
@@ -1146,22 +1743,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
             : size.height < 480
             ? SliverAppBar(
                 pinned: true,
-                title: const Text('Library'),
+                leading: close,
+                title: title,
                 actions: actions,
               )
             : SliverAppBar.large(
                 pinned: true,
-                title: const Text('Library'),
+                leading: close,
+                title: title,
                 actions: actions,
               );
-        // Offline only the books on this phone are shown; with none, say so.
-        final unreachable =
-            !app.isConnected &&
-            app.status != ConnStatus.connecting &&
-            (docs == null ||
-                !docs.any(
-                  (d) => _playsOffline(deps, d.id) || _phoneCanRead(deps, d.id),
-                ));
+        final empty =
+            _phone &&
+            docs != null &&
+            docs.isEmpty &&
+            sending.isEmpty &&
+            deps.downloads.local.importing.value == null;
         return PopScope(
           // Back leaves selection mode, then closes search, then the app.
           canPop: !_selecting && !_searching,
@@ -1177,10 +1774,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             bottomNavigationBar: _selecting
                 ? _SelectionActions(
                     enabled: n > 0,
+                    onSend: () => _sendSelected(deps),
                     onPrepare: () => _prepareSelected(deps),
                     onMore: () => _moreSelected(deps),
                     onCollection: () => _collectSelected(deps),
-                    onFinished: () => _finishSelected(deps),
                   )
                 : null,
             body: RefreshIndicator(
@@ -1190,66 +1787,58 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
                   bar,
-                  if (uploads.isNotEmpty)
-                    SliverToBoxAdapter(child: _UploadsCard(deps.uploads)),
-                  if (_error != null && docs != null)
+                  if (!_phone &&
+                      problem == null &&
+                      _computer.error != null &&
+                      docs != null)
                     SliverToBoxAdapter(
                       child: ListTile(
                         leading: Icon(
                           Icons.error_outline_rounded,
                           color: cs.error,
                         ),
-                        title: Text(_error!),
+                        title: Text(_computer.error!),
                         trailing: TextButton(
                           onPressed: _load,
                           child: const Text('Try again'),
                         ),
                       ),
                     ),
-                  if (unreachable)
+                  if (_phone)
+                    SliverToBoxAdapter(
+                      child: ValueListenableBuilder(
+                        valueListenable: deps.downloads.local.importing,
+                        builder: (context, now, _) =>
+                            now == null || _reading.isNotEmpty
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  0,
+                                  16,
+                                  16,
+                                ),
+                                child: ImportingBook(now),
+                              ),
+                      ),
+                    ),
+                  // With no books to list, the files on their way are the
+                  // library for now (with books, they lead its grid).
+                  if (sending.isNotEmpty && sections.isEmpty)
+                    _grid(
+                      context,
+                      sending.length,
+                      (i, _) => _sendingTile(deps, sending[i]),
+                    ),
+                  if (problem != null)
+                    SliverFillRemaining(hasScrollBody: false, child: problem)
+                  else if (empty)
                     SliverFillRemaining(
                       hasScrollBody: false,
-                      child: ErrorState(
-                        key: const Key('library-unreachable'),
-                        icon: Icons.wifi_off_rounded,
-                        title: "Can't reach Kotoba on your computer",
-                        message:
-                            'Make sure Kotoba is open and on the same Wi-Fi.',
-                        onRetry: _load,
-                        secondaryLabel: 'See downloaded books',
-                        onSecondary: () => homeTab.value = kDownloadsTab,
-                      ),
-                    )
-                  else if (docs == null && _error != null)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Semantics(
-                        liveRegion: true,
-                        child: ErrorState(
-                          key: const Key('library-error'),
-                          title: "Couldn't load the library",
-                          message: _error!,
-                          onRetry: _load,
-                        ),
-                      ),
+                      child: _phoneEmpty(deps),
                     )
                   else if (docs == null)
                     _skeleton()
-                  else if (docs.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: ErrorState(
-                        key: const Key('library-empty'),
-                        icon: Icons.menu_book_outlined,
-                        title: 'No books yet',
-                        message:
-                            'Books you add to Kotoba on your computer show up '
-                            'here. You can also send a book or document from '
-                            'this phone.',
-                        actionLabel: 'Send a book',
-                        onAction: _pick,
-                      ),
-                    )
                   else
                     ...sections,
                 ],
@@ -1272,8 +1861,27 @@ class _ShelfChips extends StatelessWidget {
     required this.onChanged,
     this.onPhone = const {},
     this.queued = const {},
+    this.audio,
+    this.learning,
     this.onManage,
   });
+
+  /// How many books the Learning shelf has, when that isn't counted in
+  /// [docs].
+  final int? learning;
+
+  /// In the Library: the audio filter, leading the row in place of All
+  /// (the shelves filter within it).
+  final Widget? audio;
+
+  /// The smart shelves. The Library leaves out Prepared (made on the
+  /// computer): what counts there is Full audio, on the phone.
+  List<(String, String)> get _smart => audio == null
+      ? smartShelves
+      : [
+          for (final s in smartShelves)
+            if (s.$1 != shelfPrepared) s,
+        ];
   final List<DocSummary> docs;
   final List<PhoneCollection> collections;
 
@@ -1294,7 +1902,7 @@ class _ShelfChips extends StatelessWidget {
     final counts = <String?, int>{null: docs.length};
     final keys = [
       if (onPhone.isNotEmpty) shelfOnPhone,
-      for (final (k, _) in smartShelves) k,
+      for (final (k, _) in _smart) k,
       for (final c in collections) collectionShelf(c.id),
     ];
     for (final d in docs) {
@@ -1304,6 +1912,7 @@ class _ShelfChips extends StatelessWidget {
         }
       }
     }
+    if (learning case final n?) counts[shelfLearning] = n;
     Widget chip(String? key, String label) {
       final n = counts[key] ?? 0;
       return Padding(
@@ -1326,9 +1935,15 @@ class _ShelfChips extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
         children: [
-          chip(null, 'All'),
+          if (audio case final a?)
+            Padding(padding: const EdgeInsets.only(right: 8), child: a)
+          else
+            chip(null, 'All'),
           if (onPhone.isNotEmpty) chip(shelfOnPhone, 'On this phone'),
-          for (final (key, label) in smartShelves) chip(key, label),
+          // An empty smart shelf ("Prepared 0") is only noise; a
+          // collection, made by hand, stays.
+          for (final (key, label) in _smart)
+            if ((counts[key] ?? 0) > 0 || value == key) chip(key, label),
           for (final c in collections) chip(collectionShelf(c.id), c.name),
           if (onManage != null)
             Padding(
@@ -1421,7 +2036,7 @@ class _ContinueRail extends StatelessWidget {
             width: 140,
             child: InkWell(
               key: Key('continue-${d.id}'),
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(Radii.lg),
               onTap: () => onTap(d),
               onLongPress: onLongPress == null ? null : () => onLongPress!(d),
               child: Column(
@@ -1435,7 +2050,7 @@ class _ContinueRail extends StatelessWidget {
                     key: Key('continue-progress-${d.id}'),
                     value: fraction,
                     minHeight: 3,
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(Radii.xs),
                   ),
                   const SizedBox(height: 8),
                   Text(
@@ -1463,106 +2078,22 @@ class _ContinueRail extends StatelessWidget {
   }
 }
 
-class _UploadsCard extends StatelessWidget {
-  const _UploadsCard(this.uploads);
-  final UploadManager uploads;
-  @override
-  Widget build(BuildContext context) {
-    final items = uploads.items;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      'Sending to your computer',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                  ),
-                ),
-                if (items.any((i) => i.status == UploadStatus.done))
-                  TextButton(
-                    onPressed: uploads.clearFinished,
-                    child: const Text('Clear done'),
-                  ),
-              ],
-            ),
-            for (final i in items)
-              ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  i.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: switch (i.status) {
-                  UploadStatus.queued when uploads.isHeld(i) => const Text(
-                    'Waiting: Kotoba on your computer is too old for this '
-                    'kind of file. Update it there, and it is sent.',
-                  ),
-                  UploadStatus.queued => Text(i.error ?? 'Waiting to send'),
-                  UploadStatus.uploading => LinearProgressIndicator(
-                    value: i.progress,
-                  ),
-                  UploadStatus.done => const Text('Sent'),
-                  UploadStatus.failed => Text(
-                    i.error ?? "Couldn't send. Try again",
-                  ),
-                },
-                trailing: i.status == UploadStatus.failed
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: 'Try sending again',
-                            icon: const Icon(Icons.refresh_rounded),
-                            onPressed: () => uploads.retry(i),
-                          ),
-                          IconButton(
-                            tooltip: 'Remove from list',
-                            icon: const Icon(Icons.close_rounded),
-                            onPressed: () => uploads.remove(i),
-                          ),
-                        ],
-                      )
-                    : i.status == UploadStatus.queued
-                    ? IconButton(
-                        tooltip: 'Cancel sending',
-                        icon: const Icon(Icons.close_rounded),
-                        onPressed: () => uploads.remove(i),
-                      )
-                    : null,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// Selection mode's action bar, in the navigation bar's place: every bulk
 /// action as an icon over a word (the desktop's selection bar names them
 /// too), so nothing hides in an overflow menu.
 class _SelectionActions extends StatelessWidget {
   const _SelectionActions({
     required this.enabled,
+    required this.onSend,
     required this.onPrepare,
     required this.onMore,
     required this.onCollection,
-    required this.onFinished,
   });
   final bool enabled;
+  final VoidCallback onSend;
   final VoidCallback onPrepare;
   final VoidCallback onMore;
   final VoidCallback onCollection;
-  final VoidCallback onFinished;
 
   @override
   Widget build(BuildContext context) {
@@ -1629,10 +2160,17 @@ class _SelectionActions extends StatelessWidget {
               child: Row(
                 children: [
                   action(
+                    'send-selected',
+                    Icons.send_to_mobile_outlined,
+                    'Send',
+                    'Send to phone, with the audio made so far',
+                    onSend,
+                  ),
+                  action(
                     'prepare-selected',
                     Icons.record_voice_over_outlined,
                     'Prepare',
-                    'Prepare, and download to this phone',
+                    'Prepare, and send to this phone when ready',
                     onPrepare,
                   ),
                   action(
@@ -1641,13 +2179,6 @@ class _SelectionActions extends StatelessWidget {
                     'Collection',
                     'Add to collection',
                     onCollection,
-                  ),
-                  action(
-                    'selection-finished',
-                    Icons.check_circle_outline_rounded,
-                    'Finished',
-                    'Mark as finished',
-                    onFinished,
                   ),
                   action(
                     'selection-more',

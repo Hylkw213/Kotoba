@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../protocol/bookmark.dart';
 import '../state/bookmark_repository.dart';
+import '../ui/ui.dart';
 
 /// A bottom sheet to write, change or delete a bookmark's note. Saves on
 /// "Save"; "Delete" removes the bookmark. Reads and writes the local copy, so
@@ -11,10 +12,9 @@ Future<void> showBookmarkNoteSheet(
   BookmarkRepository repo,
   PhoneBookmark bookmark,
 ) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
+  return showSheet<void>(
+    context,
+    safeArea: false,
     builder: (ctx) => _NoteSheet(repo: repo, bookmark: bookmark),
   );
 }
@@ -82,11 +82,8 @@ class _NoteSheetState extends State<_NoteSheet> {
           const SizedBox(height: 12),
           Row(
             children: [
-              TextButton(
+              DangerTextButton(
                 key: const Key('note-delete'),
-                style: TextButton.styleFrom(
-                  foregroundColor: theme.colorScheme.error,
-                ),
                 onPressed: () {
                   widget.repo.remove(b.id);
                   // The sheet's own context is gone once it closes.
@@ -121,13 +118,10 @@ void showBookmarkDeleted(
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(
-      SnackBar(
-        content: const Text('Bookmark deleted'),
-        action: SnackBarAction(
-          key: const Key('bookmark-undo'),
-          label: 'Undo',
-          onPressed: () => repo.restore(b),
-        ),
+      messageSnackBar(
+        'Bookmark deleted',
+        actionLabel: 'Undo',
+        onAction: () => repo.restore(b),
       ),
     );
 }

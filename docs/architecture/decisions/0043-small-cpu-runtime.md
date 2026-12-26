@@ -11,7 +11,7 @@ voice model's packages were installed on first run.
 
 Since ADR 41 Kokoro runs on ONNX Runtime on a CPU, but the desktop app still
 installed PyTorch there, and everything Kitten TTS and Zonos 3 need: 1.9 GB,
-most of it for models that are off by default.
+most of it for models that most people never download.
 
 ## Decision
 
@@ -21,7 +21,8 @@ most of it for models that are off by default.
 - **Both come from one resolution.** `scripts/lock-desktop-runtime.sh`
   resolves everything together, resolves the base at those versions, and
   writes down the difference (`scripts/split-lock.py`).
-- **The second part is installed when a voice model is first turned on**, as
+- **The second part is installed when a voice model is first needed** (since
+  2026-12-23: when its engine is first wanted, ADR 38), as
   one set for all of them. Splitting it per model would save little: PyTorch
   is most of it, Kitten's text front end and Zonos both need it.
 - **It goes into a folder of its own** (`runtime/models-cpu-<hash>`), which
@@ -29,7 +30,7 @@ most of it for models that are off by default.
   Kokoro are running from is never changed, so reading goes on during the
   install, and a failed install can't break them.
 - **The desktop app installs, the api shows.** The app reports to
-  `PUT /api/engines/packages`; a model that is on is then "downloading" with
+  `PUT /api/engines/packages`; a model whose engine is wanted is then "downloading" with
   stage `installing`. Its download size in Settings includes the packages.
   A failed install is shown there and tried again after 30 seconds.
 - **GPU runtimes stay as they were**: Kokoro needs PyTorch there.
@@ -41,12 +42,12 @@ most of it for models that are off by default.
 ## Consequences
 
 - Measured on Linux: the runtime takes 0.6 GB (505 MB of packages, 110 MB
-  Python). Turning on a voice model adds 1.4 GB.
+  Python). Downloading a voice model adds 1.4 GB.
 - An update changes the lock file, so the app sets itself up again at the next
   start, which needs internet, and then deletes the old runtime. A voice model
-  that was on gets its packages after that start.
+  gets its packages again the next time it is needed.
 - ADR 41's fallback to the PyTorch model only helps where PyTorch is
   installed: not in the desktop app on a CPU any more. `KOKORO_RUNTIME=torch`
   doesn't work there either.
-- The packages stay when all voice models are turned off again. Removing a
+- The packages stay when no voice model is in use. Removing a
   model's download removes its weights only.

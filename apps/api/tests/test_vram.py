@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 
-import httpx
 import pytest
 
 from app.config import EngineConfig

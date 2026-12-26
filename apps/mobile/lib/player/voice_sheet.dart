@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import '../logic/prepare_estimate.dart';
 import '../phone_speaker.dart';
 import '../screens/phone_voice_screen.dart';
 import '../state/chunk_downloader.dart';
+import '../state/local_books.dart';
 import '../state/phone_voices.dart';
 import '../state/voice_choices.dart';
 import '../widgets/phone_voice_tile.dart';
@@ -14,6 +16,12 @@ import 'player_controller.dart';
 import 'player_entry.dart';
 import 'player_host.dart';
 import 'voice_sample_player.dart';
+import '../ui/ui.dart';
+
+/// The region of an Android voice's label ("English (United Kingdom)" ->
+/// "United Kingdom"), else the whole label.
+String androidVoiceRegion(String label) =>
+    RegExp(r'\(([^)]+)\)').firstMatch(label)?.group(1)?.trim() ?? label;
 
 /// The book's language, as far as the phone knows.
 String? bookLanguage(Deps deps, PlayerController c) =>
@@ -25,22 +33,11 @@ String? bookLanguage(Deps deps, PlayerController c) =>
 /// can be asked for ahead of time.
 Future<void> showVoiceSheet(BuildContext context, PlayerController c) {
   final route = ModalRoute.of(context)!;
-  return showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (ctx) => SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
-        ),
-        child: VoiceSheet(
-          controller: c,
-          deps: Deps.of(context),
-          playerRoute: route,
-        ),
-      ),
-    ),
+  return showSheet<void>(
+    context,
+    maxHeightFactor: 0.85,
+    builder: (ctx) =>
+        VoiceSheet(controller: c, deps: Deps.of(context), playerRoute: route),
   );
 }
 
@@ -69,8 +66,13 @@ class _VoiceSheetState extends State<VoiceSheet> {
   VoiceChoices get _choices => _host.voiceChoices!;
   PhoneVoices? get _voices => _host.phoneVoices;
   String get _docId => c.download.docId;
+
+  /// The phone's own book: the computer has no voices for it.
+  bool get _own => LocalBooks.owns(_docId);
   BookDownloader? get _book => deps.downloads.books[_docId];
-  late final String? _language = bookLanguage(deps, c);
+
+  /// Null while the phone doesn't know it: then every voice is listed.
+  late String? _language = bookLanguage(deps, c);
 
   ({String key, String amount})? _saved;
   bool _savedRead = false;
@@ -86,6 +88,20 @@ class _VoiceSheetState extends State<VoiceSheet> {
     unawaited(_readSaved());
     unawaited(_voices?.load());
     unawaited(_choices.refresh());
+    if (_language == null) unawaited(_askLanguage());
+  }
+
+  /// A book the player knows no details of (opened from a download, before
+  /// its text is saved): the computer says which language it is in, so the
+  /// list holds only the voices that can read it.
+  Future<void> _askLanguage() async {
+    final api = deps.app.api;
+    if (_own || api == null || !deps.app.isConnected) return;
+    try {
+      final doc = await api.getDoc(_docId);
+      if (!mounted || doc.language == null || doc.language!.isEmpty) return;
+      setState(() => _language = doc.language);
+    } catch (_) {} // listed unfiltered, as before
   }
 
   @override
@@ -206,10 +222,10 @@ class _VoiceSheetState extends State<VoiceSheet> {
           child: Text('Voice', style: Theme.of(context).textTheme.titleLarge),
         ),
         ..._news(),
+        ..._streaming(),
         _head('Ready on this phone'),
         if (_savedRead) ..._ready(),
-        const SizedBox(height: 8),
-        _computer(),
+        if (!_own) ...[const SizedBox(height: 8), _computer()],
       ],
     ),
   );
@@ -286,6 +302,30 @@ class _VoiceSheetState extends State<VoiceSheet> {
     ];
   }
 
+  /// The computer's voice playing now, when nothing below would show it:
+  /// streamed, not saved here, so it is neither "ready on this phone" nor in
+  /// the folded list (where it would be out of sight).
+  List<Widget> _streaming() {
+    final playing = c.phoneVoice.inUse ? null : c.preparedVoice?.call();
+    final b = _book;
+    if (playing == null ||
+        !_savedRead ||
+        playing == _saved?.key ||
+        (b != null && b.newVoiceReady && b.newVoice == playing)) {
+      return const [];
+    }
+    return [
+      _head('Playing now'),
+      _prepared(
+        playing,
+        'From your computer',
+        selected: true,
+        onSelect: () async => Navigator.of(context).pop(),
+      ),
+      const SizedBox(height: 8),
+    ];
+  }
+
   List<Widget> _ready() {
     final saved = _saved, b = _book;
     final voices = _voices;
@@ -333,7 +373,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
   );
 
   List<Widget> _android(PhoneVoices voices) {
-    if (voices.mode == PhoneVoiceMode.off) {
+    if (voices.mode == PhoneVoiceMode.off && !_own) {
       return [
         ListTile(
           key: const Key('voice-android-off'),
@@ -389,7 +429,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
           voices: voices,
           samples: _samples,
           name: _androidName(voices, v),
-          subtitle: v.label,
+          subtitle: 'Phone voice',
           selected: c.phoneVoice.inUse && v.id == now?.id,
           onSelect: () => unawaited(_useAndroid(v)),
           favourite: _choices.isFavourite(androidVoiceKey(v.id)),
@@ -406,26 +446,39 @@ class _VoiceSheetState extends State<VoiceSheet> {
     ];
   }
 
-  /// "Phone voice 2", numbered in the order Android gives them.
+  /// Android names no voice: "United Kingdom 2" says at least where it is
+  /// from (the list is the book's language already), numbered in the order
+  /// Android gives them when a region has several.
   String _androidName(PhoneVoices voices, AndroidVoice v) {
-    final all = voices.voicesFor(_language);
-    return all.length < 2 ? 'Phone voice' : 'Phone voice ${all.indexOf(v) + 1}';
+    final region = androidVoiceRegion(v.label);
+    final same = [
+      for (final o in voices.voicesFor(_language))
+        if (androidVoiceRegion(o.label) == region) o,
+    ];
+    return same.length < 2 ? region : '$region ${same.indexOf(v) + 1}';
   }
 
   Widget _computer() {
     final connected = deps.app.isConnected;
     final playing = c.phoneVoice.inUse ? null : c.preparedVoice?.call();
     final coming = _book?.newVoice;
+    final listed = _choices
+        .voicesFor(_language)
+        // Listed above, unless the computer has moved on from it.
+        .where(
+          (v) => v.key != coming && (v.key != _saved?.key || coming != null),
+        );
     final all = _choices.favouritesFirst(
-      _choices
-          .voicesFor(_language)
-          // Listed above, unless the computer has moved on from it.
-          .where(
-            (v) => v.key != coming && (v.key != _saved?.key || coming != null),
-          ),
+      // The user's own mixes and voices next: at the end of a model's
+      // voices they were out of sight.
+      [
+        ...listed.where((v) => v.voice.isOwn),
+        ...listed.where((v) => !v.voice.isOwn),
+      ],
       (v) => v.key,
     );
     final models = {for (final v in all) v.model.id};
+    final languages = {for (final v in all) primaryLanguage(v.voice.language)};
     return ExpansionTile(
       key: const Key('voice-computer'),
       tilePadding: const EdgeInsets.symmetric(horizontal: 24),
@@ -450,9 +503,11 @@ class _VoiceSheetState extends State<VoiceSheet> {
             key: Key('voice-${v.key}'),
             id: 'voice-${v.key}',
             name: _choices.nameOf(v.key),
-            subtitle: models.length > 1
-                ? v.model.displayName
-                : v.voice.description,
+            subtitle: _computerSubtitle(
+              v,
+              model: models.length > 1,
+              language: languages.length > 1,
+            ),
             samples: _samples,
             sampleKey: v.key,
             sample: _choices.canSample(v.key)
@@ -468,6 +523,21 @@ class _VoiceSheetState extends State<VoiceSheet> {
       ],
     );
   }
+}
+
+/// What tells a computer voice apart in the list: its model and its
+/// language when the list holds several, else its description.
+String? _computerSubtitle(
+  ComputerVoice v, {
+  required bool model,
+  required bool language,
+}) {
+  final parts = [
+    if (model) v.model.displayName,
+    if (language) v.voice.languageLabel ?? languageName(v.voice.language),
+    if (v.voice.isOwn) 'Your voice',
+  ];
+  return parts.isEmpty ? v.voice.description : parts.join(' · ');
 }
 
 /// Who reads the book, at the top of the player; opens the [VoiceSheet].

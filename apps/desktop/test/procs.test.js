@@ -209,6 +209,43 @@ test("procs: logs are written to <logDir>/<name>.log", async () => {
   assert.match(fs.readFileSync(path.join(dir, "logs", "api.log"), "utf8"), /Uvicorn running/);
 });
 
+test("procs: a log past its size limit starts again, the output before it in <name>.log.1 (#244)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-procs-test-"));
+  const children = [];
+  const specs = processSpecs({
+    python: "/py", apiSock: path.join(dir, "api.sock"), engineSock: path.join(dir, "engine.sock"),
+    pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h",
+  });
+  const procs = createProcs({
+    specs, venvDir: "/v", logDir: path.join(dir, "logs"), pidFile: path.join(dir, "pids.json"),
+    spawn: () => {
+      const c = fakeChild();
+      children.push(c);
+      return c;
+    },
+    kill: (pid) => {
+      const hit = children.find((c) => c.pid === -pid);
+      if (hit) setImmediate(() => hit.exit(null, "SIGTERM"));
+    },
+    apiSock: path.join(dir, "api.sock"), engineSock: path.join(dir, "engine.sock"),
+    healthGet: async () => ({ status: 503 }),
+    logMaxBytes: 1000,
+  });
+  procs.up();
+  const line = "Traceback: attempt to write a readonly database\n"; // 48 bytes
+  for (let i = 0; i < 100; i++) children[1].stderr.emit("data", Buffer.from(`${i} ${line}`));
+  children[1].stdout.emit("data", Buffer.from("the last line\n"));
+  await procs.down(1000);
+  await new Promise((r) => setTimeout(r, 20));
+  const log = fs.readFileSync(path.join(dir, "logs", "api.log"), "utf8");
+  const older = fs.readFileSync(path.join(dir, "logs", "api.log.1"), "utf8");
+  assert.ok(Buffer.byteLength(log) <= 1000, `api.log is ${Buffer.byteLength(log)} bytes`);
+  assert.ok(Buffer.byteLength(older) <= 1000, `api.log.1 is ${Buffer.byteLength(older)} bytes`);
+  assert.match(log, /the last line/);
+  assert.match(log, /output before this is in api\.log\.1/);
+  assert.match(older, /Traceback/);
+});
+
 test("procs: reload adds --reload and a --reload-dir per dir to the api only", () => {
   const base = { python: "/py", apiSock: "/r/api.sock", engineSock: "/r/engine.sock", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h" };
   const [engine, api] = processSpecs({ ...base, reload: { apiDirs: ["/repo/apps/api/app", "/repo/packages/textpipe/textpipe"] } });

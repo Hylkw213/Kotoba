@@ -71,26 +71,22 @@ void main() {
   });
 
   group('audio bundle', () {
-    test(
-      'parts arrive in order, split however the bytes come',
-      () async {
-        desk.bundleMode = 'serve';
-        final got = <BundlePart>[];
-        final ok = await api().chunkBundle(
-          'd1',
-          ['c0', 'c1', 'c2'],
-          'k',
-          'v',
-          got.add,
-        );
-        expect(ok, true);
-        expect(got.map((p) => p.id), ['c0', 'c1', 'c2']);
-        expect([for (final p in got) p.ready], [true, false, true]);
-        expect(got[2].audio!.length, 3002);
-        expect(got[0].meta, {'words': []});
-      },
-      skip: hasSsl ? false : opensslSkip,
-    );
+    test('parts arrive in order, split however the bytes come', () async {
+      desk.bundleMode = 'serve';
+      final got = <BundlePart>[];
+      final ok = await api().chunkBundle(
+        'd1',
+        ['c0', 'c1', 'c2'],
+        'k',
+        'v',
+        got.add,
+      );
+      expect(ok, true);
+      expect(got.map((p) => p.id), ['c0', 'c1', 'c2']);
+      expect([for (final p in got) p.ready], [true, false, true]);
+      expect(got[2].audio!.length, 3002);
+      expect(got[0].meta, {'words': []});
+    }, skip: hasSsl ? false : opensslSkip);
 
     test(
       'an older desktop (proxy or api 404) means fetch part by part',
@@ -107,18 +103,14 @@ void main() {
       skip: hasSsl ? false : opensslSkip,
     );
 
-    test(
-      'a missing book is an error, not an older desktop',
-      () async {
-        desk.bundleMode = 'docGone';
-        await expectLater(
-          api().chunkBundle('d1', ['c0'], 'k', 'v', (_) {}),
-          throwsA(isA<ApiException>().having((e) => e.status, 'status', 404)),
-        );
-        desk.bundleMode = 'serve';
-      },
-      skip: hasSsl ? false : opensslSkip,
-    );
+    test('a missing book is an error, not an older desktop', () async {
+      desk.bundleMode = 'docGone';
+      await expectLater(
+        api().chunkBundle('d1', ['c0'], 'k', 'v', (_) {}),
+        throwsA(isA<ApiException>().having((e) => e.status, 'status', 404)),
+      );
+      desk.bundleMode = 'serve';
+    }, skip: hasSsl ? false : opensslSkip);
   });
 
   group('api', () {
@@ -138,26 +130,22 @@ void main() {
       expect(d.single.isReady, isTrue);
     }, skip: hasSsl ? false : opensslSkip);
 
-    test(
-      'download resumes a .part with Range and renames',
-      () async {
-        final dest = File('${tmp.path}/book.m4b');
-        await File(
-          '${dest.path}.part',
-        ).writeAsBytes(desk.exportBytes.sublist(0, 30000));
-        int? lastTotal;
-        final f = await api().download(
-          'e1',
-          dest,
-          onProgress: (d, t) => lastTotal = t,
-        );
-        expect(f.path, dest.path);
-        expect(await dest.readAsBytes(), desk.exportBytes);
-        expect(File('${dest.path}.part').existsSync(), isFalse);
-        expect(lastTotal, desk.exportBytes.length);
-      },
-      skip: hasSsl ? false : opensslSkip,
-    );
+    test('download resumes a .part with Range and renames', () async {
+      final dest = File('${tmp.path}/book.m4b');
+      await File(
+        '${dest.path}.part',
+      ).writeAsBytes(desk.exportBytes.sublist(0, 30000));
+      int? lastTotal;
+      final f = await api().download(
+        'e1',
+        dest,
+        onProgress: (d, t) => lastTotal = t,
+      );
+      expect(f.path, dest.path);
+      expect(await dest.readAsBytes(), desk.exportBytes);
+      expect(File('${dest.path}.part').existsSync(), isFalse);
+      expect(lastTotal, desk.exportBytes.length);
+    }, skip: hasSsl ? false : opensslSkip);
 
     test(
       'download: a .part that is already complete (416 bytes */N) is finished',
@@ -201,101 +189,77 @@ void main() {
       skip: hasSsl ? false : opensslSkip,
     );
 
-    test(
-      'download: no response headers times out; .part is kept',
-      () async {
-        final dest = File('${tmp.path}/hang.m4b');
-        await File(
-          '${dest.path}.part',
-        ).writeAsBytes(desk.exportBytes.sublist(0, 500));
-        desk.downloadQuirk = 'hang';
-        try {
-          await expectLater(
-            api().download(
-              'e1',
-              dest,
-              stall: const Duration(milliseconds: 300),
-            ),
-            throwsA(isA<TimeoutException>()),
-          );
-        } finally {
-          desk.downloadQuirk = null;
-        }
-        expect(File('${dest.path}.part').lengthSync(), 500);
-      },
-      skip: hasSsl ? false : opensslSkip,
-    );
+    test('download: no response headers times out; .part is kept', () async {
+      final dest = File('${tmp.path}/hang.m4b');
+      await File(
+        '${dest.path}.part',
+      ).writeAsBytes(desk.exportBytes.sublist(0, 500));
+      desk.downloadQuirk = 'hang';
+      try {
+        await expectLater(
+          api().download('e1', dest, stall: const Duration(milliseconds: 300)),
+          throwsA(isA<TimeoutException>()),
+        );
+      } finally {
+        desk.downloadQuirk = null;
+      }
+      expect(File('${dest.path}.part').lengthSync(), 500);
+    }, skip: hasSsl ? false : opensslSkip);
 
-    test(
-      'download: a stalled body times out and stays resumable',
-      () async {
-        final dest = File('${tmp.path}/stall.m4b');
-        desk.downloadQuirk = 'stallBody';
-        try {
-          await expectLater(
-            api().download(
-              'e1',
-              dest,
-              stall: const Duration(milliseconds: 500),
-            ),
-            throwsA(isA<TimeoutException>()),
-          );
-        } finally {
-          desk.downloadQuirk = null;
-        }
-        expect(File('${dest.path}.part').lengthSync(), 20000);
-        await api().download('e1', dest); // resumes
-        expect(await dest.readAsBytes(), desk.exportBytes);
-      },
-      skip: hasSsl ? false : opensslSkip,
-    );
+    test('download: a stalled body times out and stays resumable', () async {
+      final dest = File('${tmp.path}/stall.m4b');
+      desk.downloadQuirk = 'stallBody';
+      try {
+        await expectLater(
+          api().download('e1', dest, stall: const Duration(milliseconds: 500)),
+          throwsA(isA<TimeoutException>()),
+        );
+      } finally {
+        desk.downloadQuirk = null;
+      }
+      expect(File('${dest.path}.part').lengthSync(), 20000);
+      await api().download('e1', dest); // resumes
+      expect(await dest.readAsBytes(), desk.exportBytes);
+    }, skip: hasSsl ? false : opensslSkip);
 
-    test(
-      'download: cancel aborts immediately while stalled',
-      () async {
-        final dest = File('${tmp.path}/cancel.m4b');
-        desk.downloadQuirk = 'stallBody';
-        final token = CancelToken();
-        try {
-          final f = api().download(
-            'e1',
-            dest,
-            cancel: token,
-            stall: const Duration(seconds: 20),
-          );
-          final check = expectLater(f, throwsA(isA<TransferCancelled>()));
-          await Future<void>.delayed(const Duration(milliseconds: 400));
-          token.cancel();
-          await check.timeout(const Duration(seconds: 3));
-        } finally {
-          desk.downloadQuirk = null;
-        }
-      },
-      skip: hasSsl ? false : opensslSkip,
-    );
+    test('download: cancel aborts immediately while stalled', () async {
+      final dest = File('${tmp.path}/cancel.m4b');
+      desk.downloadQuirk = 'stallBody';
+      final token = CancelToken();
+      try {
+        final f = api().download(
+          'e1',
+          dest,
+          cancel: token,
+          stall: const Duration(seconds: 20),
+        );
+        final check = expectLater(f, throwsA(isA<TransferCancelled>()));
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        token.cancel();
+        await check.timeout(const Duration(seconds: 3));
+      } finally {
+        desk.downloadQuirk = null;
+      }
+    }, skip: hasSsl ? false : opensslSkip);
 
-    test(
-      'concurrent requests use several pooled sockets at once',
-      () async {
-        desk.downloadDelay = const Duration(milliseconds: 300);
-        desk.maxConcurrentRequests = 0;
-        final a = api();
-        try {
-          final dests = [
-            for (var i = 0; i < 3; i++) File('${tmp.path}/par$i.m4b'),
-          ];
-          await Future.wait([for (final d in dests) a.download('e1', d)]);
-          for (final d in dests) {
-            expect(await d.readAsBytes(), desk.exportBytes);
-          }
-          expect(desk.maxConcurrentRequests, 3);
-        } finally {
-          desk.downloadDelay = Duration.zero;
-          a.close();
+    test('concurrent requests use several pooled sockets at once', () async {
+      desk.downloadDelay = const Duration(milliseconds: 300);
+      desk.maxConcurrentRequests = 0;
+      final a = api();
+      try {
+        final dests = [
+          for (var i = 0; i < 3; i++) File('${tmp.path}/par$i.m4b'),
+        ];
+        await Future.wait([for (final d in dests) a.download('e1', d)]);
+        for (final d in dests) {
+          expect(await d.readAsBytes(), desk.exportBytes);
         }
-      },
-      skip: hasSsl ? false : opensslSkip,
-    );
+        expect(desk.maxConcurrentRequests, 3);
+      } finally {
+        desk.downloadDelay = Duration.zero;
+        a.close();
+      }
+    }, skip: hasSsl ? false : opensslSkip);
 
     test('timeline: body, and null on 404', () async {
       expect(await api().timelineJson('e1'), isNotNull);

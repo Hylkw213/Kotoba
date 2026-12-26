@@ -1,0 +1,26 @@
+/* <PageHeader>. Tokens: ../tokens.css. */
+@layer ui {
+  .ui-page-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-6) var(--space-7);
+    margin: 0 0 var(--space-9);
+  }
+  .ui-page-title {
+    margin: 0;
+    font-size: var(--font-size-5xl);
+    font-weight: var(--weight-bold);
+    line-height: var(--leading-tight);
+    letter-spacing: -0.02em;
+  }
+  .ui-page-header-tools { display: flex; align-items: center; gap: var(--space-6); max-width: 100%; }
+  .ui-page-header-tools > * { flex: none; }
+  /* In a narrow window the search gives way, instead of leaving the page. */
+  .ui-page-header-tools > .ui-search-field { flex: 0 1 232px; min-width: 96px; }
+  @media (max-width: 520px) {
+    .ui-page-title { font-size: var(--font-size-4xl); }
+    .ui-page-header-tools { flex-wrap: wrap; width: 100%; }
+  }
+}

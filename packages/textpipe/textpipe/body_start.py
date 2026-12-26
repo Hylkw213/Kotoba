@@ -46,7 +46,8 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from .ebook import is_ebook, open_book
+from .ebook import AnyBook, is_ebook, open_book
+from .language import cjk_chapter, count_words, is_cjk
 from .types import Block, Chapter, DocumentText
 
 _log = logging.getLogger(__name__)
@@ -77,23 +78,26 @@ _TITLE_RULES: dict[str, tuple[int, list[str]]] = {
     "cover": (1500, [
         rf"(?:front\s+)?cover{_PAGE}", r"back\s+cover", r"jacket", r"omslag", r"umschlag",
         r"couverture", r"portada", r"cubierta", r"landing page", r"cover image",
+        r"封面", r"表紙", r"書影",
     ]),
     "title": (300, [
         rf"(?:main\s+|series\s+)?title{_PAGE}", rf"half[\s-]?title{_PAGE}", r"title and author",
         r"frontispiece", r"titelpagina", r"titelblad", r"titelseite", r"schmutztitel",
         r"page de titre", r"faux[\s-]titre", r"p[aá]gina de t[ií]tulo", r"portadilla", r"antiportada",
+        r"扉", r"扉頁", r"扉页", r"書名頁", r"书名页", r"本扉",
     ]),
     "copyright": (1200, [
         r"copyright(?:\s+(?:page|notice|information|and permissions|permissions|& permissions|and credits|acknowledg(?:e)?ments))?",
         r"imprint", r"legal(?:\s+notice)?", r"colophon", r"publisher'?s? (?:note|information)",
         r"credits", r"permissions", r"rights and permissions", r"colofon", r"impressum",
         r"mentions l[eé]gales", r"cr[eé]ditos", r"derechos de autor", r"copyright page",
+        r"版权(?:页|信息|声明)?", r"版權(?:頁|信息|聲明)?", r"著作権(?:表示)?", r"奥付",
     ]),
     "toc": (3500, [
         r"(?:detailed |brief |full |short )?(?:table of )?contents(?: in brief| at a glance| overview)?",
         r"table of contents(?: page)?", r"contents page",
         r"inhoud(?:sopgave)?", r"inhalt(?:sverzeichnis)?", r"table des mati[eè]res", r"sommaire",
-        r"[ií]ndice(?: general)?", r"contenido", r"toc",
+        r"[ií]ndice(?: general)?", r"contenido", r"toc", r"目\s*[次录錄]",
     ]),
     "dedication": (250, [
         rf"dedication{_PAGE}", r"dedicated to", r"opdracht", r"widmung", r"d[eé]dicace", r"dedicatoria",
@@ -175,6 +179,12 @@ _READING_TITLE_RE = re.compile(
     r"|part|book|volume|section|chapter|kapitel|hoofdstuk|chapitre|cap[ií]tulo|canto)\b.*"
 )
 _NUMERIC_TITLE_RE = re.compile(r"^(?:\d+|[ivxlcdm]+)(?:[.:)\s].*)?$")
+
+# A bare number, or a preface, prologue or introduction.
+_CJK_READING_TITLE_RE = re.compile(
+    r"[〇零一二三四五六七八九十百]+|[上中下](?:巻|卷|篇|編|编|部)?|(?:自|原|代)?序(?:[章文言幕曲]|にかえて)?|前言|引言|导言|導言|楔子|引子|緒言|绪言|緒論|绪论|"
+    r"はじめに|まえがき|前書き|はしがき|プロローグ"
+)
 
 _REFLECT_KEEP_RE = re.compile(
     r"^(?:(?:an? )?(?:author|editor|translator|publisher)(?:'s|s')? (?:note|preface|foreword)|"
@@ -267,6 +277,8 @@ def _doc_title_forms(doc_title: str) -> list[str]:
 
 
 def is_reading_title(title: str) -> bool:
+    if cjk_chapter(title) or _CJK_READING_TITLE_RE.fullmatch(title.strip()):
+        return True
     for v in _title_variants(title):
         if _READING_TITLE_RE.match(v) or _NUMERIC_TITLE_RE.match(v):
             return True
@@ -325,18 +337,18 @@ class _EpubInfo:
         self.landmarks: list[tuple[str, int]] = []  # (label, spine index)
         self.creators: list[str] = []
         self._types: dict[int, set[str]] = {}
-        self._book = None
+        self._book: AnyBook | None = None
         try:
             from .epub import spine_content_items
             from .epub_reader import parse_html_document, resolve_href
 
             self._parse = parse_html_document
-            self._book = open_book(path)
-            self._items = spine_content_items(self._book)
+            book = self._book = open_book(path)
+            self._items = spine_content_items(book)
             self.spine_paths = [it.path for it in self._items]
             index = {p: i for i, p in enumerate(self.spine_paths)}
-            self.creators = [c.strip() for c in self._book.metadata_values("creator") if c and c.strip()]
-            self._load_landmarks(index, resolve_href, parse_html_document)
+            self.creators = [c.strip() for c in book.metadata_values("creator") if c and c.strip()]
+            self._load_landmarks(book, index, resolve_href, parse_html_document)
             self.ok = True
         except Exception as exc:  # unreadable EPUB / PDF source: fewer signals, not an error
             _log.debug("body_start: no epub signals from %s (%s)", path, exc)
@@ -350,8 +362,7 @@ class _EpubInfo:
                 pass
             self._book = None
 
-    def _load_landmarks(self, index, resolve_href, parse_html_document) -> None:
-        book = self._book
+    def _load_landmarks(self, book: AnyBook, index, resolve_href, parse_html_document) -> None:
         # EPUB3 nav landmarks
         nav = next((it for it in book.items if it.is_nav), None)
         if nav is not None:
@@ -381,7 +392,7 @@ class _EpubInfo:
                     self.landmarks.append((f"guide {gt}", index[r[0]]))
 
     def types_for(self, spine_index: int) -> set[str]:
-        if not self.ok or not (0 <= spine_index < len(self._items)):
+        if self._book is None or not self.ok or not (0 <= spine_index < len(self._items)):
             return set()
         if spine_index not in self._types:
             try:
@@ -407,6 +418,7 @@ _COPYRIGHT_SIGS = [
     )
 ]
 _SENTENCE_RE = re.compile(r"\w{2,}[^.!?]*\s\w+[^.!?]*[.!?][\"”’')\]]*$")
+_CJK_SENTENCE_RE = re.compile(r"[。．.！？!?][」』）》〉】”’\"]*$")
 _TRAILING_PAGE_RE = re.compile(r"[\s.…·\-–—]*\d+\s*$|[\s.…·\-–—]*[ivxlc]+\s*$", re.IGNORECASE)
 _LEAD_NUM_RE = re.compile(r"^(?:(?:chapter|part|book|kapitel|hoofdstuk)\s+)?(?:\d+|[ivxlcdm]+)[.:)\s-]+", re.IGNORECASE)
 
@@ -429,6 +441,8 @@ def _readable(b: Block) -> bool:
 
 def _is_prose(text: str) -> bool:
     t = text.strip()
+    if is_cjk(t):
+        return count_words(t) >= 8 and bool(_CJK_SENTENCE_RE.search(t))
     return len(t.split()) >= 8 and bool(_SENTENCE_RE.search(t))
 
 
@@ -454,7 +468,7 @@ def _looks_like_contents(c: _Chap, other_titles: set[str]) -> bool:
     lines = [t for t in c.texts]
     if len(lines) < 4 or c.words > 4000:
         return False
-    short = [t for t in lines if len(t.split()) <= 14 and not re.search(r"[.!?][\"”’']?$", t.strip())]
+    short = [t for t in lines if count_words(t) <= 14 and not re.search(r"[.!?。！？][\"”’']?$", t.strip())]
     if len(short) / len(lines) < 0.8:
         return False
     matched = sum(1 for t in short if (n := _norm_toc_line(t)) and n in other_titles)
@@ -484,7 +498,7 @@ def _build_chaps(text: DocumentText) -> list[_Chap]:
     for ch in text.chapters:
         blocks = [by_id[i] for i in ch.block_ids if i in by_id]
         texts = [b.text.strip() for b in blocks if b.kind != "image" and b.text.strip()]
-        words = sum(len(b.text.split()) for b in blocks if b.kind != "image")
+        words = sum(count_words(b.text) for b in blocks if b.kind != "image")
         readable = next((b for b in blocks if _readable(b)), None)
         out.append(_Chap(ch, blocks, words, texts, readable))
     return out
@@ -521,7 +535,7 @@ def _rescue_inside(c: _Chap, cat: str) -> tuple[Block, int] | None:
     blocks = _text_blocks(c)
     before = 0
     for b in blocks:
-        n = len(b.text.split())
+        n = count_words(b.text)
         if (
             before > 0
             and n <= RESCUE_MAX_HEADING_WORDS
@@ -544,15 +558,15 @@ def _rescue_inside(c: _Chap, cat: str) -> tuple[Block, int] | None:
                 if start == 0:
                     break
                 prev = blocks[start - 1]
-                if len(prev.text.split()) <= 30 and _alpha_ratio(prev.text) >= 0.7 and not _is_prose_garbage(prev.text):
+                if count_words(prev.text) <= 30 and _alpha_ratio(prev.text) >= 0.7 and not _is_prose_garbage(prev.text):
                     start -= 1
                 else:
                     break
-            skipped_w = sum(len(x.text.split()) for x in blocks[:start])
+            skipped_w = sum(count_words(x.text) for x in blocks[:start])
             if skipped_w > INNER_SKIP_MAX_WORDS:
                 return None
             return blocks[start], skipped_w
-        pre += len(a.text.split())
+        pre += count_words(a.text)
         if pre > INNER_SKIP_MAX_WORDS + 600:
             break
     return None
@@ -561,6 +575,8 @@ def _rescue_inside(c: _Chap, cat: str) -> tuple[Block, int] | None:
 def _proseish(t: str) -> bool:
     """A long, mostly-alphabetic, mostly lower-case paragraph (tolerates a
     missing final period from OCR page splits / trailing footnote digits)."""
+    if is_cjk(t):
+        return count_words(t) >= 25 and _is_prose(t)
     words = t.split()
     if len(words) < 25 or _alpha_ratio(t) < 0.8:
         return False
@@ -721,7 +737,9 @@ def _find(text: DocumentText, chaps: list[_Chap], total_words: int, epub: _EpubI
     if target >= len(chaps):
         return None
 
-    skipped_words = sum(chaps[i].words for i in skipped) + (stop_verdict.inner_skipped_words if inner is not None else 0)
+    skipped_words = sum(chaps[i].words for i in skipped) + (
+        stop_verdict.inner_skipped_words if stop_verdict is not None and inner is not None else 0
+    )
     if skipped_words > MAX_SKIP_FRACTION * total_words:
         return None
 

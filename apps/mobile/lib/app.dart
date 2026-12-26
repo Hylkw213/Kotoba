@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
 import 'screens/home_shell.dart';
-import 'screens/pair_screen.dart';
+import 'screens/start_screen.dart';
 import 'state/app_state.dart';
 import 'state/download_manager.dart';
 import 'state/export_tracker.dart';
@@ -14,6 +14,7 @@ import 'state/reading_settings.dart';
 import 'theme/kotoba_theme.dart';
 import 'state/update_checker.dart';
 import 'state/upload_manager.dart';
+import 'ui/ui.dart';
 
 /// Dependency holder available to every screen.
 class Deps extends InheritedWidget {
@@ -70,7 +71,7 @@ final appMessenger = GlobalKey<ScaffoldMessengerState>();
 void showAppMessage(String text) =>
     (WidgetsBinding.instance..ensureVisualUpdate()).addPostFrameCallback((_) {
       appMessenger.currentState?.showSnackBar(
-        SnackBar(content: Text(text), duration: const Duration(seconds: 6)),
+        messageSnackBar(text, duration: const Duration(seconds: 6)),
       );
     }, debugLabel: 'showAppMessage');
 
@@ -122,11 +123,30 @@ class _Root extends StatelessWidget {
   const _Root();
   @override
   Widget build(BuildContext context) {
-    final app = Deps.of(context).app;
+    final deps = Deps.of(context);
+    final app = deps.app, downloads = deps.downloads;
     return ListenableBuilder(
-      listenable: app,
-      builder: (context, _) =>
-          app.isPaired ? const HomeShell() : const PairScreen(),
+      listenable: Listenable.merge([
+        app,
+        deps.uploads,
+        downloads.phoneBooks,
+        downloads.local,
+        downloads.library,
+      ]),
+      builder: (context, _) {
+        // Without a computer the app is there for what is on the phone.
+        final start =
+            !app.isPaired &&
+            downloads.local.docs.isEmpty &&
+            downloads.library.ids.isEmpty &&
+            deps.uploads.waiting.isEmpty &&
+            downloads.downloads.isEmpty &&
+            downloads.books.isEmpty;
+        return start
+            ? const StartScreen()
+            // Another computer (or none): nothing of the last one's library.
+            : HomeShell(key: ValueKey(app.desktop?.id));
+      },
     );
   }
 }

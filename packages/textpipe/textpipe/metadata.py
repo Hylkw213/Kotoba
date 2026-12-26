@@ -19,8 +19,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from .ebook import is_ebook, open_book
-from .epub_reader import EpubBook
+from .ebook import AnyBook, is_ebook, open_book
 
 _log = logging.getLogger(__name__)
 
@@ -41,7 +40,7 @@ def _parse_index(raw: str | None) -> float | None:
     return value
 
 
-def epub_series(book: EpubBook) -> tuple[str | None, float | None]:
+def epub_series(book: AnyBook) -> tuple[str | None, float | None]:
     """``(series, index)`` from a parsed EPUB, Calibre meta first."""
     calibre_name = calibre_index = None
     for attrs, _text in book.meta_elements:

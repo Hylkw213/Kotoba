@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../logic/history.dart';
 import '../logic/library_view.dart' show seriesLabel;
 import '../protocol/models.dart';
+import '../theme/tokens.dart';
 import 'cover.dart';
 
 /// A library grid cell: 2:3 cover (4dp corners, soft shadow), the title on up
@@ -22,7 +23,11 @@ class DocCard extends StatelessWidget {
     this.onPhone = false,
     this.onMore,
     this.status,
+    this.longPressHint = 'select books',
   });
+
+  /// What TalkBack says a long press does.
+  final String longPressHint;
   final DocSummary doc;
 
   /// The book's menu (the "⋯" under the cover); none while selecting.
@@ -72,7 +77,7 @@ class DocCard extends StatelessWidget {
     final card = InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(Radii.lg),
       child: LayoutBuilder(
         builder: (context, c) => Column(
           mainAxisSize: MainAxisSize.min,
@@ -123,14 +128,16 @@ class DocCard extends StatelessWidget {
                       decoration: const BoxDecoration(
                         shape: BoxShape.circle,
                         border: Border.fromBorderSide(
-                          BorderSide(color: Colors.black38),
+                          // Stronger than the cover's own edges, so the ring
+                          // still reads on a white cover.
+                          BorderSide(color: Colors.black54, width: 1.5),
                         ),
                       ),
                       child: Container(
                         key: Key('select-badge-${doc.id}'),
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: sel ? cs.primary : Colors.black12,
+                          color: sel ? cs.primary : Colors.black26,
                           border: Border.all(color: Colors.white, width: 2),
                         ),
                         padding: const EdgeInsets.all(2),
@@ -181,7 +188,9 @@ class DocCard extends StatelessWidget {
           : sel
           ? 'remove from selection'
           : 'add to selection',
-      onLongPressHint: sel == null ? 'select books' : null,
+      onLongPressHint: sel == null && onLongPress != null
+          ? longPressHint
+          : null,
       child: card,
     );
     final more = onMore;

@@ -34,7 +34,8 @@ Limitations:
 from __future__ import annotations
 
 import re
-import unicodedata
+from functools import cache
+from itertools import islice
 
 # Maps 3-letter ISO 639-2/T codes to 2-letter ISO 639-1 codes
 _LANG_3_TO_2 = {
@@ -95,7 +96,7 @@ _STOPWORDS = {
     "es": {
         "el", "la", "de", "que", "y", "en", "los", "del", "las", "por",
         "con", "para", "una", "su", "al", "lo", "como", "más", "o", "pero",
-        "este", "uno", "le", "ya", "o", "ese", "ha", "sí", "porque", "esta",
+        "este", "uno", "le", "ya", "ese", "ha", "sí", "porque", "esta",
         "son", "entre", "está", "cuando", "muy", "sin", "sobre", "ser",
         "tiene", "también", "me", "hasta", "hay", "donde", "han", "quién",
     },
@@ -108,7 +109,7 @@ _STOPWORDS = {
     },
     "it": {
         "il", "la", "di", "che", "e", "un", "una", "per", "non", "con",
-        "da", "si", "in", "lo", "è", "a", "le", "dei", "dei", "gli",
+        "da", "si", "in", "lo", "è", "a", "le", "dei", "gli",
         "se", "ho", "ha", "sono", "sei", "siamo", "siete", "hanno",
         "mi", "ti", "ci", "vi", "lui", "lei", "loro", "questo", "quello",
         "su", "dal", "dalla", "al", "alla", "così", "anche", "come",
@@ -118,17 +119,17 @@ _STOPWORDS = {
         "o", "a", "de", "que", "e", "do", "da", "em", "um", "uma",
         "para", "com", "não", "os", "as", "dos", "das", "mais", "por",
         "é", "está", "são", "estão", "sido", "ser", "tem", "tinha",
-        "temos", "tenho", "tinha", "tinham", "tenha", "tenham",
+        "temos", "tenho", "tinham", "tenha", "tenham",
         "ele", "ela", "eles", "elas", "eu", "tu", "nós", "vós",
         "meu", "teu", "seu", "nosso", "vosso", "este", "esse", "aquele",
     },
     "hi": {
         # Hindi stopwords using Devanagari script
-        "का", "और", "है", "की", "की", "में", "को", "कर", "से", "हैं",
-        "यह", "था", "हो", "हूँ", "हूं", "है", "होंगे", "होंगी", "होगा",
-        "होगी", "हो", "होता", "होती", "हुआ", "हुई", "हुए", "करना",
+        "का", "और", "है", "की", "में", "को", "कर", "से", "हैं",
+        "यह", "था", "हो", "हूँ", "हूं", "होंगे", "होंगी", "होगा",
+        "होगी", "होता", "होती", "हुआ", "हुई", "हुए", "करना",
         "करे", "करो", "किया", "किए", "करेगा", "करेगी", "करेंगे",
-        "नहीं", "ना", "न", "या", "एक", "ऐसे", "जो", "यह", "वह",
+        "नहीं", "ना", "न", "या", "एक", "ऐसे", "जो", "वह",
         "इस", "उस", "कोई", "कुछ", "जब", "कभी", "जहाँ", "वहाँ",
     },
 }
@@ -167,7 +168,7 @@ _STOPWORDS.update({
         "de", "så", "men", "fra", "ved", "kan", "eller", "sig", "sin", "sit",
         "havde", "når", "nu", "skulle", "også", "efter", "under", "dette",
         "være", "vi", "mig", "ham", "hende", "dem", "ud", "op", "hvad", "noget",
-        "meget", "blev", "efter",
+        "meget", "blev",
     },
     "no": {
         "og", "at", "det", "som", "en", "på", "er", "av", "for", "med",
@@ -278,6 +279,67 @@ _SCRIPT_RANGES: list[tuple[str, tuple[tuple[int, int], ...]]] = [
 ]
 
 
+# Chinese and Japanese, with their punctuation, and Thai: written without
+# spaces between words.
+CJK_RE = re.compile(r"[\u3000-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]")
+_THAI_RE = re.compile(r"[\u0e00-\u0e7f]")
+# How many letters take about as long to say as an English word does.
+_CJK_PER_WORD = 2.3
+_THAI_PER_WORD = 5.5
+
+
+_CJK = CJK_RE.pattern[1:-1]
+# Chinese puts these among its characters; they are in no CJK block.
+_CJK_COMPANY = "\u2014\u2018\u2019\u201c\u201d\u2026\u00b7"
+_LINE_END_RE = re.compile(
+    rf"(?<=[{_CJK}])[ \t\r]*\n[ \t\r\n]*(?=[{_CJK}{_CJK_COMPANY}])(?!\u3000)|(?<=[{_CJK_COMPANY}])[ \t\r]*\n[ \t\r\n]*(?=[{_CJK}])(?!\u3000)"
+)
+
+
+def join_lines(text: str) -> str:
+    """Takes out the line ends within Chinese and Japanese: these are written
+    without spaces, so one isn't the end of a word ("\u660e\n\u767d"). Korean has spaces
+    and isn't among them."""
+    return _LINE_END_RE.sub("", text)
+
+
+_CJK_CHAPTER_RE = re.compile(
+    r"\u7b2c\s*[0-9\uff10-\uff19\u3007\u96f6\u4e00\u4e8c\u4e24\u5169\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341\u767e\u5343\u5eff\u5345]+\s*"
+    r"(?P<word>[\u7ae0\u8a71\u8bdd\u56de\u90e8\u5dfb\u5377\u7bc0\u8282\u7de8\u7f16\u7bc7\u96c6])(?:(?P<rest>[\s\u3000:\uff1a\u3001\u300c\u300e\u3010].*))?"
+)
+
+
+def cjk_chapter(line: str) -> re.Match[str] | None:
+    """A line that is a chapter's number, with or without its title: \u7b2c\u4e8c\u56de.
+    `word` is what it counts, `rest` the title."""
+    line = line.strip()
+    if len(line) > 60 or line.endswith(("\u3002", "\uff0c", "\u3001", "\uff1b", "\uff1a")):
+        return None
+    return _CJK_CHAPTER_RE.fullmatch(line)
+
+
+def is_cjk(text: str) -> bool:
+    """Whether most of `text` is Chinese or Japanese writing."""
+    return 2 * len(CJK_RE.findall(text)) > len(text)
+
+
+def spoken_length(text: str) -> float:
+    """How long `text` is to say, in letters: a Chinese or Japanese character
+    takes about as long as 2.5 of them."""
+    return len(text) + 1.5 * len(CJK_RE.findall(text))
+
+
+def count_words(text: str) -> int:
+    """The words in `text`, by its spaces. Without spaces (Chinese, Japanese,
+    Thai): as many as take that long to say, since the listening time is
+    estimated from this."""
+    cjk, thai = len(CJK_RE.findall(text)), len(_THAI_RE.findall(text))
+    if not cjk and not thai:
+        return len(text.split())
+    rest = _THAI_RE.sub(" ", CJK_RE.sub(" ", text))
+    return round(len(rest.split()) + cjk / _CJK_PER_WORD + thai / _THAI_PER_WORD)
+
+
 def normalize_language_tag(raw: str | None) -> str | None:
     """Normalize language codes from various formats to canonical form.
 
@@ -344,12 +406,22 @@ def normalize_language_tag(raw: str | None) -> str | None:
     return lang_code
 
 
+@cache  # a book has few distinct letters, and this runs for 20,000 of them
 def _script_of(char: str) -> str | None:
     cp = ord(char)
     for name, ranges in _SCRIPT_RANGES:
         if any(lo <= cp <= hi for lo, hi in ranges):
             return name
     return None
+
+
+_WORD_RE = re.compile(r"\b\w+\b")
+
+
+def _first_words(text: str, max_words: int) -> list[str]:
+    """The first `max_words` words of `text`, lowercased, without reading
+    the rest of a long text."""
+    return [m.group().lower() for m in islice(_WORD_RE.finditer(text), max_words)]
 
 
 def _best_by_stopwords(tokens: list[str], stopwords: dict[str, set[str]]) -> str | None:
@@ -405,7 +477,7 @@ def detect_language(text: str, *, max_words: int = 4000) -> str | None:
     counts: dict[str, int] = {}
     letter_count = 0
     for char in text:
-        if unicodedata.category(char)[0] != "L":
+        if not char.isalpha():  # the same as Unicode category L*, but faster
             continue
         letter_count += 1
         script = _script_of(char)
@@ -424,15 +496,29 @@ def detect_language(text: str, *, max_words: int = 4000) -> str | None:
         if counts.get("arabic", 0) / letter_count >= 0.30:
             return None
         if counts.get("cyrillic", 0) / letter_count >= 0.30:
-            tokens = re.findall(r"\b\w+\b", text.lower())[:max_words]
+            tokens = _first_words(text, max_words)
             if len(tokens) < 20:
                 return None
             return _best_by_stopwords(tokens, _CYRILLIC_STOPWORDS)
 
     # Tokenize: split on whitespace/punctuation, take first max_words
-    tokens = re.findall(r"\b\w+\b", text.lower())[:max_words]
+    tokens = _first_words(text, max_words)
 
     if len(tokens) < 20:
         return None
 
     return _best_by_stopwords(tokens, _STOPWORDS)
+
+
+# So close that the wrong one can win on a page of names.
+_LOOKALIKES = {frozenset(("no", "da"))}
+
+
+def label_is_wrong(label: str, found: str) -> bool:
+    """Whether a file's own language tag loses from the language its text is
+    in. A PDF printed from a browser has the browser's language, and
+    converters fill in their user's. Only for a tag `detect_language` could
+    have found itself: it takes Afrikaans for Dutch."""
+    own, other = label.split("-")[0].lower(), found.split("-")[0].lower()
+    known = {*_STOPWORDS, *_CYRILLIC_STOPWORDS, "hi", "ko", "el", "he", "th", "ja", "zh"}
+    return own != other and own in known and frozenset((own, other)) not in _LOOKALIKES

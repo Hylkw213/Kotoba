@@ -35,6 +35,7 @@ const EXPORT_START_RE = new RegExp(`^/api/docs/(${ID})/exports$`);
 const DELIVERED_RE = new RegExp(`^/api/exports/(${ID})/delivered$`);
 const DOC_SETTINGS_RE = new RegExp(`^/api/docs/(${ID})/settings$`);
 const SAMPLE_RE = new RegExp(`^/phone/v1/voice-samples/(${ID})/(${ID})\\.opus$`);
+/** @type {[string, RegExp][]} */
 const ALLOWLIST = [
   ["GET", /^\/api\/health$/],
   ["GET", /^\/api\/docs$/],
@@ -55,7 +56,9 @@ const ALLOWLIST = [
   ["DELETE", /^\/api\/phone\/now-playing$/],
   // Kotoba Connect: the desktop's playback state, commands to the desktop
   // player, and the long-lived SSE stream the phone reads its commands from
-  // (the api pings every 15 s, well inside STREAM_IDLE_MS).
+  // (the api pings every 15 s, well inside STREAM_IDLE_MS). Those pings also
+  // keep STREAM_IDLE_MS and TCP keepalive from noticing a vanished phone:
+  // the dialer's liveness check does (src/phone/liveness.js, #257).
   ["GET", /^\/api\/desktop\/now-playing$/],
   ["POST", /^\/api\/desktop\/command$/],
   ["GET", /^\/api\/phone\/remote$/],
@@ -76,6 +79,9 @@ const ALLOWLIST = [
   ["GET", new RegExp(`^/api/docs/${ID}/synthesis$`)],
   ["GET", new RegExp(`^/api/docs/${ID}/audio/${ID}\\.(?:opus|webm|json)$`)],
   ["POST", new RegExp(`^/api/docs/${ID}/synthesis/priority$`)],
+  // ...and its end: the phone stopped listening, so the computer goes back
+  // to its queue instead of keeping the book first (#346).
+  ["POST", new RegExp(`^/api/docs/${ID}/synthesis/pause$`)],
   // Progressive download: many chunks (audio + word timings) per request.
   ["POST", new RegExp(`^/api/docs/${ID}/audio/bundle$`)],
   // Progressive download: synthesize the whole book in the background
@@ -93,7 +99,7 @@ const ALLOWLIST = [
   // the phone can't turn one on or download it), a voice's short sample
   // (made once on the computer, then cached), and the book's voice. The
   // settings PATCH is cut down to PHONE_DOC_SETTINGS (proxyDocSettings):
-  // the voice and "finished", no other per-book setting.
+  // the voice, "finished" and "learning", no other per-book setting.
   ["GET", /^\/api\/models$/],
   ["GET", new RegExp(`^/api/engines/${ID}/voices/${ID}/preview\\.opus$`)],
   ["PATCH", DOC_SETTINGS_RE],
@@ -117,31 +123,56 @@ const ALLOWLIST = [
   ["DELETE", new RegExp(`^/api/collections/${ID}/items/${ID}$`)],
   ["POST", new RegExp(`^/api/docs/${ID}/bookmarks$`)],
   ["DELETE", new RegExp(`^/api/bookmarks/${ID}$`)],
+  // Language learning: a book's translation and words, looking a word up,
+  // hearing it, and the word list. Also adding a book to learn with: what
+  // stands beside it (another book, or a machine translation), matching it
+  // again, which models that needs and how big they are, and getting the
+  // dictionary for a language. Correcting matches, removing a dictionary and
+  // managing the models stay on the desktop.
+  ["GET", new RegExp(`^/api/docs/${ID}/reference$`)],
+  ["PUT", new RegExp(`^/api/docs/${ID}/reference$`)],
+  ["DELETE", new RegExp(`^/api/docs/${ID}/reference$`)],
+  ["POST", new RegExp(`^/api/docs/${ID}/reference/retry$`)],
+  ["GET", /^\/api\/learning\/models$/],
+  ["GET", /^\/api\/learning\/dictionaries$/],
+  ["GET", /^\/api\/learning\/dictionaries\/[a-z]{2,3}$/],
+  ["PUT", /^\/api\/learning\/dictionaries\/[a-z]{2,3}\/[a-z]{2,3}$/],
+  ["GET", new RegExp(`^/api/docs/${ID}/reference/text$`)],
+  ["GET", new RegExp(`^/api/docs/${ID}/words$`)],
+  ["GET", /^\/api\/words$/],
+  ["GET", /^\/api\/words\/lookup$/],
+  ["POST", /^\/api\/words\/in-sentence$/],
+  ["PUT", /^\/api\/words\/[a-z]{2,3}\/(?!\.{1,2}$)[^/]{1,1800}$/],
+  ["GET", /^\/api\/learning\/say$/],
   // Listening stats: the phone syncs its offline sessions (upsert by uuid).
   ["POST", /^\/api\/stats\/sessions$/],
 ];
 
 // The settings a phone may read and write through /api/settings.
-const PHONE_SETTINGS = ["auto_rewind", "skip_back_s", "skip_forward_s", "start_at_body"];
+const PHONE_SETTINGS = ["auto_rewind", "skip_back_s", "skip_forward_s", "start_at_body", "languages_read"];
+// ... and those it may only read.
+const PHONE_READ_SETTINGS = ["languages_learning"];
 
 // The per-book settings a phone may change (PATCH /api/docs/{id}/settings):
-// the voice model and voice (the Prepare sheet), and "Mark as finished"
-// (the Library's book menu).
-const PHONE_DOC_SETTINGS = ["engine_id", "voice_id", "finished"];
+// the voice model and voice (the Prepare sheet), "Mark as finished" and
+// "Add to Learning" (the Library's book menu). `ephemeral` only as false: a
+// phone can keep a book that "Listen only" would delete, not mark one so.
+const PHONE_DOC_SETTINGS = ["engine_id", "voice_id", "finished", "learning", "ephemeral"];
 
 function pickDocSettings(obj) {
   const out = {};
   if (obj && typeof obj === "object" && !Array.isArray(obj)) {
     for (const k of ["engine_id", "voice_id"]) if (typeof obj[k] === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(obj[k])) out[k] = obj[k];
-    if (typeof obj.finished === "boolean") out.finished = obj.finished;
+    for (const k of ["finished", "learning"]) if (typeof obj[k] === "boolean") out[k] = obj[k];
+    if (obj.ephemeral === false) out.ephemeral = false;
   }
   return out;
 }
 
-function pickPhoneSettings(obj) {
+function pickPhoneSettings(obj, names = PHONE_SETTINGS) {
   const out = {};
   if (obj && typeof obj === "object" && !Array.isArray(obj)) {
-    for (const k of PHONE_SETTINGS) if (Object.hasOwn(obj, k)) out[k] = obj[k];
+    for (const k of names) if (Object.hasOwn(obj, k)) out[k] = obj[k];
   }
   return out;
 }
@@ -187,9 +218,7 @@ function byteLimit(limit) {
     transform(chunk, _enc, cb) {
       seen += chunk.length;
       if (seen > limit) {
-        const err = new Error("upload too large");
-        err.code = "TOO_BIG";
-        return cb(err);
+        return cb(Object.assign(new Error("upload too large"), { code: "TOO_BIG" }));
       }
       cb(null, chunk);
     },
@@ -237,7 +266,7 @@ function tokenBucket(rate, now = Date.now) {
 // ECONNRESET" (a 502 for the phone; seen in a stress test).
 const API_AGENT = new http.Agent({ keepAlive: false });
 
-function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = null, desktopName, appVersion, apiSocket, apiToken, emit = () => {}, httpRequest = http.request, timeouts = {}, samplesDirs = [] }) {
+function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = null, desktopName, appVersion, apiSocket, apiToken, emit = /** @type {(event: Record<string, any>) => void} */ (() => {}), httpRequest = http.request, timeouts = /** @type {Record<string, number>} */ ({}), samplesDirs = [] }) {
   const preAuthIdleMs = timeouts.preAuthIdleMs ?? PRE_AUTH_IDLE_MS;
   const streamIdleMs = timeouts.streamIdleMs ?? STREAM_IDLE_MS;
   const pairDeadlineMs = timeouts.pairDeadlineMs ?? PAIR_DEADLINE_MS;
@@ -434,7 +463,7 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
         } catch {}
         if (up.statusCode >= 200 && up.statusCode < 300) {
           if (parsed === null) return sendJson(res, 502, { detail: "Bad settings response" });
-          return sendJson(res, up.statusCode, pickPhoneSettings(parsed));
+          return sendJson(res, up.statusCode, pickPhoneSettings(parsed, [...PHONE_SETTINGS, ...PHONE_READ_SETTINGS]));
         }
         // Errors (422 etc.) only name fields the phone sent, so pass them on.
         sendJson(res, up.statusCode, parsed ?? { detail: "Settings request failed" });

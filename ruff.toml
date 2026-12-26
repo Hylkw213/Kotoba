@@ -1,0 +1,22 @@
+# `just types` and CI run `ruff check`. Only rules that point at bugs: no
+# formatting, no style.
+target-version = "py312"
+extend-exclude = ["apps/desktop/runtime", "apps/desktop/resources"]
+
+[lint]
+select = [
+    "F",       # unused or undefined names, a test defined twice
+    "E9",      # syntax errors
+    "PLE",     # certain errors
+    "B006",    # a mutable default argument
+    "B023",    # a closure over a loop variable
+    "B033",    # the same item twice in a set
+    "B904",    # `raise` in `except` without `from`
+    "RUF006",  # a task nothing keeps a reference to can vanish half done
+    "ASYNC221", # a blocking subprocess in async code
+]
+
+[lint.per-file-ignores]
+# pytest fixtures are imported by name and passed as arguments, and a
+# closure that is only called inside its own round of the loop is fine.
+"**/tests/**" = ["F811", "B023", "ASYNC221", "PLE2502", "PLE2515"]

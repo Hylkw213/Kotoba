@@ -86,4 +86,4 @@ def install(app: FastAPI) -> None:
             app.openapi_schema = add_error_responses(original())
         return app.openapi_schema
 
-    app.openapi = openapi  # type: ignore[method-assign]
+    app.openapi = openapi

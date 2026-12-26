@@ -56,7 +56,8 @@ done
 for f in engine_kokoro/data/cmudict.dict engine_kokoro/data/CMUDICT-LICENSE \
          textpipe/data/english_words.txt textpipe/data/CMUDICT-LICENSE \
          engine_voxcpm/voices/narrator_f.flac engine_voxcpm/voices/narrator_m.flac \
-         engine_voxcpm/voices/narrator_f_gb.flac engine_voxcpm/voices/narrator_m_gb.flac; do
+         engine_voxcpm/voices/narrator_f_gb.flac engine_voxcpm/voices/narrator_m_gb.flac \
+         engine_zonos/voices.npz; do
     [ -s "$OUT/python/$f" ] || { echo "FAIL: $f is missing from the assembled python source (is it committed?)" >&2; exit 1; }
 done
 

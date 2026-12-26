@@ -22,8 +22,10 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app.routers import documents as documents_router
+from app.config import get_docs_dir
+from app.services import documents as documents_service
 from app.services import library_scan, library_sync
+from tests.dbwrite import write
 
 
 def _build_epub_bytes() -> bytes:
@@ -264,11 +266,11 @@ async def _fake_run_extraction(*, db, bus, doc_id, doc_dir, source_file_path, op
         json.dumps({"title": title, "page_count": 1, "chapters": [], "blocks": []}), encoding="utf-8"
     )
     (doc_dir / "chunks.json").write_text(json.dumps([]), encoding="utf-8")
-    await db.execute(
+    await write(
+        db,
         "UPDATE documents SET status = 'ready', title = ?, page_count = ?, total_words = ? WHERE id = ?",
         (title, 1, 2, doc_id),
     )
-    await db.commit()
     await bus.publish(
         f"doc:{doc_id}",
         "extract.done",
@@ -278,7 +280,7 @@ async def _fake_run_extraction(*, db, bus, doc_id, doc_dir, source_file_path, op
 
 @pytest.fixture
 def fake_extraction(monkeypatch):
-    monkeypatch.setattr(documents_router, "run_extraction", _fake_run_extraction)
+    monkeypatch.setattr(documents_service, "run_extraction", _fake_run_extraction)
 
 
 async def _configure_library(client, monkeypatch, library_root, tmp_path) -> None:
@@ -332,7 +334,7 @@ async def test_sync_library_imports_every_book_including_nested(
 
     r = await client.post("/api/library/sync")
     assert r.status_code == 200, r.text
-    assert r.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0}
+    assert r.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0, "moved": 0}
 
     docs = await _wait_until_all_ready(client)
     assert len(docs) == 3
@@ -340,15 +342,31 @@ async def test_sync_library_imports_every_book_including_nested(
     assert {d["filename"] for d in docs} == {"Foundation.epub", "Second Foundation.epub", "Report.PDF"}
 
 
+async def test_sync_library_reads_a_book_by_its_content(
+    client, monkeypatch, library_root, tmp_path, fake_extraction
+):
+    """#204: an EPUB named `.pdf` in the library folder is read as an EPUB."""
+    (library_root / "Nonfiction" / "Report.PDF").write_bytes(_build_epub_bytes())
+    await _configure_library(client, monkeypatch, library_root, tmp_path)
+
+    r = await client.post("/api/library/sync")
+    assert r.status_code == 200, r.text
+    docs = await _wait_until_all_ready(client)
+    report = next(d for d in docs if d["library_book_id"].endswith("Report.PDF"))
+    assert report["filename"] == "Report.epub"
+    assert report["format"] == "epub"
+    assert [p.name for p in (get_docs_dir() / report["id"]).glob("source.*")] == ["source.epub"]
+
+
 async def test_sync_library_idempotent(client, monkeypatch, library_root, tmp_path, fake_extraction):
     await _configure_library(client, monkeypatch, library_root, tmp_path)
 
     r1 = await client.post("/api/library/sync")
-    assert r1.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0}
+    assert r1.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0, "moved": 0}
     await _wait_until_all_ready(client)
 
     r2 = await client.post("/api/library/sync")
-    assert r2.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0}
+    assert r2.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0, "moved": 0}
 
     r = await client.get("/api/docs")
     assert len(r.json()) == 3  # no duplicates
@@ -357,7 +375,7 @@ async def test_sync_library_idempotent(client, monkeypatch, library_root, tmp_pa
 async def test_sync_library_concurrent_calls_import_each_book_once(
     client, monkeypatch, library_root, tmp_path, fake_extraction
 ):
-    # Settings save + "Rescan folder" + startup sync used to overlap and
+    # Settings save + "Rescan now" + startup sync used to overlap and
     # each import the same books; syncs are now serialized per app.
     await _configure_library(client, monkeypatch, library_root, tmp_path)
 
@@ -386,17 +404,17 @@ async def test_sync_library_removes_duplicate_imports(
     db = client.app.state.db
     for dup_id, status in (("doc-dup-extracting", "extracting"), ("doc-dup-ready", "ready")):
         (get_docs_dir() / dup_id).mkdir(parents=True, exist_ok=True)
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO documents (id, filename, title, status, created_at, library_book_id) "
             "SELECT ?, filename, title, ?, '2999-01-01T00:00:00Z', library_book_id "
             "FROM documents WHERE id = ?",
             (dup_id, status, keep["id"]),
         )
-    await db.commit()
     assert len((await client.get("/api/docs")).json()) == 5
 
     r = await client.post("/api/library/sync")
-    assert r.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0, "deduplicated": 2, "positions_updated": 0}
+    assert r.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0, "deduplicated": 2, "positions_updated": 0, "moved": 0}
     docs = (await client.get("/api/docs")).json()
     assert len(docs) == 3
     assert {d["id"] for d in docs} >= {keep["id"]}
@@ -404,24 +422,76 @@ async def test_sync_library_removes_duplicate_imports(
     assert not (get_docs_dir() / "doc-dup-ready").exists()
 
 
+async def test_sync_library_keeps_a_renamed_or_moved_book(
+    client, monkeypatch, library_root, tmp_path, fake_extraction
+):
+    """#222: a book renamed, or moved into another folder, is matched to its
+    new file by content and keeps its document (position, bookmarks, audio),
+    instead of being imported again beside a book whose file is gone."""
+    await _configure_library(client, monkeypatch, library_root, tmp_path)
+    await client.post("/api/library/sync")
+    docs = await _wait_until_all_ready(client)
+    ids = {d["library_book_id"]: d["id"] for d in docs}
+
+    (library_root / "Authors" / "Someone").mkdir(parents=True)
+    (library_root / "Nonfiction" / "Report.PDF").rename(library_root / "Authors" / "Someone" / "The Report.pdf")
+    (library_root / "Fiction" / "Foundation.epub").rename(library_root / "Fiction" / "Foundation (1951).epub")
+    r = await client.post("/api/library/sync")
+    assert r.json() == {
+        "imported": 0, "skipped": 1, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0, "moved": 2,
+    }
+    docs = (await client.get("/api/docs")).json()
+    assert len(docs) == 3
+    by_id = {d["id"]: d for d in docs}
+    assert by_id[ids["Nonfiction/Report.PDF"]]["library_book_id"] == "Authors/Someone/The Report.pdf"
+    assert by_id[ids["Nonfiction/Report.PDF"]]["filename"] == "The Report.pdf"
+    assert by_id[ids["Fiction/Foundation.epub"]]["library_book_id"] == "Fiction/Foundation (1951).epub"
+
+    # The next sync finds nothing new.
+    r = await client.post("/api/library/sync")
+    assert r.json()["imported"] == 0 and r.json()["moved"] == 0 and r.json()["skipped"] == 3
+
+
+async def test_sync_library_imports_a_changed_file_and_leaves_a_trashed_book(
+    client, monkeypatch, library_root, tmp_path, fake_extraction
+):
+    """Only the same content counts as the same book, and a book in the
+    trash isn't moved: emptying the trash deletes its file in the folder."""
+    await _configure_library(client, monkeypatch, library_root, tmp_path)
+    await client.post("/api/library/sync")
+    docs = await _wait_until_all_ready(client)
+    ids = {d["library_book_id"]: d["id"] for d in docs}
+
+    report = library_root / "Nonfiction" / "Report.PDF"
+    (library_root / "Nonfiction" / "Report v2.PDF").write_bytes(report.read_bytes() + b"\n%% edited\n")
+    report.unlink()
+    assert (await client.delete(f"/api/docs/{ids['Fiction/Foundation.epub']}")).status_code in (200, 204)
+    (library_root / "Fiction" / "Foundation.epub").rename(library_root / "Fiction" / "Renamed.epub")
+    r = await client.post("/api/library/sync")
+    assert r.json()["moved"] == 0 and r.json()["imported"] == 2
+    docs = (await client.get("/api/docs")).json()
+    old = next(d for d in docs if d["id"] == ids["Nonfiction/Report.PDF"])
+    assert old["library_book_id"] == "Nonfiction/Report.PDF"
+
+
 async def test_sync_library_skips_unreadable_entry_without_failing(
     client, monkeypatch, library_root, tmp_path, fake_extraction
 ):
     await _configure_library(client, monkeypatch, library_root, tmp_path)
 
-    original_copyfile = shutil.copyfile
+    original_copy = library_sync._copy_book
 
-    def flaky_copyfile(src, dst):
+    def flaky_copy(src, dst, progress):
         if Path(src).name == "Foundation.epub":
             raise OSError("simulated unreadable file")
-        return original_copyfile(src, dst)
+        return original_copy(src, dst, progress)
 
-    monkeypatch.setattr(library_sync.shutil, "copyfile", flaky_copyfile)
+    monkeypatch.setattr(library_sync, "_copy_book", flaky_copy)
 
     r = await client.post("/api/library/sync")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body == {"imported": 2, "skipped": 0, "total": 3, "errors": 1, "deduplicated": 0, "positions_updated": 0}
+    assert body == {"imported": 2, "skipped": 0, "total": 3, "errors": 1, "deduplicated": 0, "positions_updated": 0, "moved": 0}
 
     docs = await _wait_until_all_ready(client)
     assert len(docs) == 2
@@ -445,16 +515,16 @@ async def test_startup_sync_imports_when_configured(data_dir, monkeypatch, libra
     fixture (which already drives the lifespan before the test body runs);
     it seeds the DB directly first, then drives the lifespan itself."""
     monkeypatch.setenv("HOST_HOME", str(tmp_path))
-    monkeypatch.setattr(documents_router, "run_extraction", _fake_run_extraction)
+    monkeypatch.setattr(documents_service, "run_extraction", _fake_run_extraction)
 
     from app.config import get_db_path
     from app.db import open_db
 
     seed_db = await open_db(get_db_path())
-    await seed_db.execute(
+    await write(
+        seed_db,
         "UPDATE settings SET library_folder_path = ? WHERE id = 1", (str(library_root),)
     )
-    await seed_db.commit()
     await seed_db.close()
 
     from app.main import app

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { IconClose, IconSearch } from "./icons";
+import { EmptyState, IconButton, Popover, RowButton, TextInput, useOutsidePress } from "../ui";
+import { IconClose, IconSearch } from "../ui/icons";
 import { usePlayer } from "../player/PlayerContext";
 import { useReaderStore } from "../store/reader";
 import { isModalOpen } from "../lib/modalState";
@@ -169,17 +170,8 @@ export function BookSearch() {
     return () => document.removeEventListener("keydown", onKey, true);
   }, [open, hits, active, close, jumpTo]);
 
-  // Close on a click outside the component (the trigger button is inside
-  // `rootRef`, so clicking it while open just re-toggles via its own
-  // onClick, as in `BookmarksMenu`).
-  useEffect(() => {
-    if (!open) return;
-    const onClick = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) close(true);
-    };
-    document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
-  }, [open, close]);
+  // A click outside closes it (the trigger is inside `rootRef`).
+  useOutsidePress(rootRef, open, () => close(true));
 
   const countText = busy
     ? "Searching…"
@@ -189,44 +181,43 @@ export function BookSearch() {
 
   return (
     <div className="book-search" ref={rootRef}>
-      <button
+      <IconButton
         ref={triggerRef}
         className="reader-icon-button book-search-button"
         title="Search this book (Ctrl+F)"
-        aria-label="Search this book (Ctrl+F)"
+        label="Search this book (Ctrl+F)"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={toggle}
       >
         <IconSearch />
-      </button>
+      </IconButton>
       {open && (
-        <div className="book-search-popover" role="dialog" aria-label="Search this book">
+        <Popover className="book-search-popover" label="Search this book">
           <div className="book-search-input-row">
-            <input
+            <TextInput
               ref={inputRef}
-              type="text"
               className="book-search-input"
               placeholder="Search this book…"
               aria-label="Search this book"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <button className="book-search-close" aria-label="Close search" onClick={() => close(true)}>
+            <IconButton size="sm" className="book-search-close" label="Close search" onClick={() => close(true)}>
               <IconClose />
-            </button>
+            </IconButton>
           </div>
           <div className="book-search-body" role={hits.length > 0 ? "listbox" : undefined} aria-label={hits.length > 0 ? "Search results" : undefined}>
-            {busy && <div className="book-search-empty">Searching…</div>}
+            {busy && <EmptyState className="book-search-empty" role="status">Searching…</EmptyState>}
             {!busy && query.trim().length > 0 && hits.length === 0 && (
-              <div className="book-search-empty">No matches in this book.</div>
+              <EmptyState className="book-search-empty">No matches in this book.</EmptyState>
             )}
             {!busy &&
               query.trim().length > 0 &&
               hits.map((hit, i) => {
                 const quote = buildQuote(hit.sentenceText, hit.matchStart, hit.matchEnd);
                 return (
-                  <button
+                  <RowButton highlight active={i === active}
                     key={hit.sentenceId}
                     ref={(el) => {
                       rowRefs.current[i] = el;
@@ -250,15 +241,15 @@ export function BookSearch() {
                       {quote.after}
                       {quote.truncatedAfter && "…"}
                     </span>
-                  </button>
+                  </RowButton>
                 );
               })}
             {!busy && query.trim().length === 0 && (
-              <div className="book-search-empty">Type to search this book’s text.</div>
+              <EmptyState className="book-search-empty">Type to search this book’s text.</EmptyState>
             )}
           </div>
           {query.trim().length > 0 && <div className="book-search-count">{countText}</div>}
-        </div>
+        </Popover>
       )}
     </div>
   );

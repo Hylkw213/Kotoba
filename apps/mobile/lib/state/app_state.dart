@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 
 import '../platform.dart';
 import '../protocol/kotoba_api.dart';
+import '../protocol/learning.dart' show primaryLanguage;
 import '../protocol/models.dart';
 import '../protocol/pair_uri.dart';
 import '../protocol/reverse_pool.dart';
@@ -153,6 +155,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// the desktop applies it).
   bool get startAtBody => desktopStore.startAtBody;
 
+  /// The languages being learned (#325), chosen on the desktop.
+  List<String> get languagesLearning => desktopStore.languagesLearning;
+
+  /// The language of [doc] while learning is on for it.
+  String? learningLanguage(DocSummary? doc) =>
+      doc != null && doc.learning ? primaryLanguage(doc.language) : null;
+
   /// Setting changes not yet on the desktop (api names, e.g. 'auto_rewind').
   Set<String> get pendingSettings => desktopStore.pendingSettings;
 
@@ -262,6 +271,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       startAtBody,
       desktopStore.saveStartAtBody,
     );
+    final learning = (j['languages_learning'] as List?)
+        ?.whereType<String>()
+        .toList();
+    if (learning != null && !listEquals(learning, languagesLearning)) {
+      await desktopStore.saveLanguagesLearning(learning);
+      changed = true;
+    }
     if (changed) notifyListeners();
   }
 
@@ -408,7 +424,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } on ApiException catch (e) {
       if (identical(api, a)) noteTransportError(e);
     } catch (e) {
-      if (identical(api, a) && status == ConnStatus.connected) {
+      if (identical(api, a) &&
+          status == ConnStatus.connected &&
+          !_justBusy(e)) {
         pool?.purgeIdle();
         noteTransportError(e);
       }
@@ -583,6 +601,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (status != ConnStatus.connected) {
         listenError = null;
         status = ConnStatus.connected;
+        a.dropStalled(const Duration(seconds: 2));
         notifyListeners();
         unawaited(syncSettings());
       }
@@ -728,6 +747,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   // ---- failures ----
 
+  /// Whether [e] is a request that timed out while a transfer was moving:
+  /// the link is full, not gone. Taking it for gone stopped every download,
+  /// which then all started again.
+  bool _justBusy(Object e) =>
+      e is TimeoutException &&
+      (api?.movedWithin(const Duration(seconds: 3)) ?? false);
+
   /// A request failed: a 401 means this phone was removed; any other
   /// transport error means the desktop probably went away.
   void noteTransportError(Object e) {
@@ -741,7 +767,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       }
       return;
     }
-    if (e is TransferCancelled) return;
+    if (e is TransferCancelled || _justBusy(e)) return;
     if (status == ConnStatus.connected) {
       pool?.clearHello();
       status = ConnStatus.searching;

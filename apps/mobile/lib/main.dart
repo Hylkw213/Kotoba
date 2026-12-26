@@ -88,13 +88,16 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     samplesDir: Directory('${base.path}/voice_samples'),
     onSent: (doc) => unawaited(downloads.noteVoice(doc)),
   );
+  final reading = ReadingPrefs(prefs);
   final player = PlayerHost(
+    reading: reading,
     app: app,
     voiceChoices: voiceChoices,
     beforeReopen: (docId) => downloads.books[docId]?.takeNewVoice(),
     store: PlayerStore(prefs),
     chunkStore: downloads.chunkStore,
     texts: downloads.texts,
+    local: downloads.local,
     phoneVoices: PhoneVoices(prefs: prefs, speaker: PlatformPhoneSpeaker())
       ..attachLifecycle(),
     findDownload: downloads.forExport,
@@ -126,6 +129,13 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     player: player,
     resendState: player.nowPlaying.onConnected,
     onBookmarksChanged: () => unawaited(player.bookmarks?.sync()),
+    onReferenceChanged: player.referenceChanged,
+    onLearningChanged: () {
+      player.refreshLearning();
+      app.bumpLibrary(); // the Learning shelf, and the copy kept offline
+    },
+    // The computer moved a book's place: the Continue card follows (#246).
+    onPositionChanged: app.bumpLibrary,
   )..start();
   player.onStartedPlaying = connect.phoneStartedPlaying;
   final updates = UpdateChecker(prefs: prefs);
@@ -138,7 +148,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     player: player,
     connect: connect,
     updates: updates,
-    reading: ReadingPrefs(prefs),
+    reading: reading,
     child: const SizedBox(),
   );
 
@@ -159,7 +169,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     player.attachSession(handler);
   }
   await app.init();
-  ShareReceiver(uploads)
+  ShareReceiver(uploads, local: downloads.local)
     ..onMessage = showAppMessage
     ..start();
   updates.start();

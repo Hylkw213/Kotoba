@@ -116,6 +116,7 @@ void main() {
     await d.app.desktopStore.saveCachedLibrary(
       encodeLibraryCache([_doc], const []),
     );
+    await t.runAsync(() => d.downloads.library.add(_doc));
     await openLibrary(t, d);
     expect(find.text('Alpha'), findsWidgets);
     await t.tap(find.text('Alpha').last);
@@ -133,6 +134,7 @@ void main() {
     await d.app.desktopStore.saveCachedLibrary(
       encodeLibraryCache([_doc], const []),
     );
+    await t.runAsync(() => d.downloads.library.add(_doc));
     await openLibrary(t, d);
     await t.tap(find.text('Alpha').last);
     await t.pumpAndSettle();
@@ -146,15 +148,19 @@ void main() {
     expect(speaker.settingsOpened, 1);
   });
 
-  testWidgets('off: such a book is not shown offline', (t) async {
+  testWidgets('off: such a book is in the Library, and says the phone voice '
+      'is off', (t) async {
     final (d, voices) = await _deps(FakeSpeaker());
     await voices.setMode(PhoneVoiceMode.off);
     await d.app.desktopStore.saveCachedLibrary(
       encodeLibraryCache([_doc], const []),
     );
+    await t.runAsync(() => d.downloads.library.add(_doc));
     await openLibrary(t, d);
-    expect(find.text('Alpha'), findsNothing);
-    expect(find.byKey(const Key('library-unreachable')), findsOneWidget);
+    await t.tap(find.text('Alpha').last);
+    await t.pumpAndSettle();
+    expect(find.byType(PlayerScreen), findsNothing);
+    expect(find.textContaining('The phone voice is off'), findsOneWidget);
   });
 
   testWidgets('settings: when, and which voice, with samples', (t) async {
@@ -226,10 +232,12 @@ void main() {
     expect(find.text('Phone voice'), findsOneWidget);
     expect(find.byKey(const Key('prepared-again')), findsNothing);
 
+    // Heard already: never by itself.
+    c.hasPlayed = true;
     b.set(const PhoneVoiceState(inUse: true, preparedAgain: true));
     await t.pump();
     await t.pump();
-    expect(b.switched, isEmpty); // never by itself
+    expect(b.switched, isEmpty);
     await t.tap(find.text('Switch back'));
     await t.pump();
     expect(b.switched, [false]);
@@ -243,4 +251,40 @@ void main() {
     );
     await t.runAsync(c.close);
   });
+
+  testWidgets(
+    'before anything was heard it goes back to the prepared audio by itself (#292)',
+    (t) async {
+      final b = _Backend();
+      late PlayerController c;
+      await t.runAsync(() async {
+        SharedPreferences.setMockInitialValues({});
+        c = PlayerController(
+          download: Download(
+            exportId: 'stream-d1',
+            docId: 'd1',
+            docTitle: 'Book',
+            format: 'stream',
+            filename: '',
+            path: '',
+            sizeBytes: 0,
+            downloadedAt: DateTime(2026),
+          ),
+          backend: b,
+          store: PlayerStore(await SharedPreferences.getInstance()),
+          knownDoc: _doc,
+        );
+        await c.init();
+      });
+      await t.pumpWidget(MaterialApp(home: PlayerScreen(controller: c)));
+      b.set(const PhoneVoiceState(inUse: true));
+      await t.pump();
+      expect(find.textContaining('≈'), findsWidgets);
+      b.set(const PhoneVoiceState(inUse: true, preparedAgain: true));
+      await t.pump();
+      await t.pump();
+      expect(b.switched, [false]);
+      await t.runAsync(c.close);
+    },
+  );
 }

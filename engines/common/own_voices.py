@@ -136,7 +136,7 @@ class OwnVoiceStore:
             language=meta["language"],
             language_label=label(meta["language"]),
             removable=True,
-            made=stem.partition("-")[0],  # type: ignore[arg-type]
+            made=stem.partition("-")[0],  # pyright: ignore[reportArgumentType] -- the stem starts with one of these; pydantic checks it
         )
 
     # -- from a description --------------------------------------------------

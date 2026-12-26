@@ -8,10 +8,12 @@ import 'package:sensors_plus/sensors_plus.dart';
 import '../connect/connect_player.dart';
 import '../protocol/book_text_loader.dart';
 import '../protocol/download_api.dart';
+import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
 import '../state/app_state.dart';
 import '../state/bookmark_repository.dart';
 import '../state/listening_repository.dart';
+import '../state/local_books.dart';
 import '../storage/chunk_store.dart';
 import '../storage/download.dart';
 import '../storage/json_file.dart';
@@ -26,6 +28,10 @@ import 'phone_voice_source.dart';
 import '../state/phone_voices.dart';
 import '../state/text_library.dart';
 import '../state/voice_choices.dart';
+import '../state/reading_settings.dart';
+import '../storage/words_cache.dart';
+import 'learner_listening.dart';
+import 'learning_model.dart';
 import 'text_source.dart';
 
 /// Reads a download's timeline sidecar; null when absent or unreadable.
@@ -71,12 +77,14 @@ class PlayerHost extends ChangeNotifier
     this.chunkStore,
     this.phoneVoices,
     this.texts,
+    this.local,
     this.voiceChoices,
     this.beforeReopen,
     this.findDownload,
     this.downloadsFor,
     this.bookmarks,
     this.listening,
+    this.reading,
     this.bookmarkPollEvery = const Duration(seconds: 60),
     this.listenGrace = const Duration(minutes: 10),
   }) : _backendFactory = backendFactory ?? JustAudioBackend.new,
@@ -95,13 +103,17 @@ class PlayerHost extends ChangeNotifier
     app.onPairingReset = () async {
       await store.clearAllPending();
       await bookmarks?.clear();
-      await listening?.clear();
+      await listening?.clearComputer();
       await voiceChoices?.clear();
+      await forgetSavedWords();
     };
   }
 
   final AppState app;
   final PlayerStore store;
+
+  /// How the text looks and learners listen; null: the defaults.
+  final ReadingPrefs? reading;
 
   /// Set after the first frame on a real phone ([attachSession]).
   MediaSession? session;
@@ -122,6 +134,9 @@ class PlayerHost extends ChangeNotifier
 
   /// The text of the books in the library, for the phone voice.
   final TextLibrary? texts;
+
+  /// The books this phone read by itself.
+  final LocalBooks? local;
 
   /// The computer's voices and what was asked of it (null in tests that do
   /// not need them).
@@ -239,7 +254,10 @@ class PlayerHost extends ChangeNotifier
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _foreground = true;
-      if (app.isConnected) unawaited(bookmarks?.sync());
+      if (app.isConnected) {
+        unawaited(bookmarks?.sync());
+        refreshLearning();
+      }
       _onPlayState();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
@@ -259,8 +277,24 @@ class PlayerHost extends ChangeNotifier
       unawaited(bookmarks?.sync() ?? Future<void>.value());
       unawaited(listening?.sync() ?? Future<void>.value());
       nowPlaying.onConnected();
+      refreshLearning();
     }
     _wasConnected = c;
+  }
+
+  /// Learning was turned on or off for a book that may be open.
+  void refreshLearning() {
+    for (final c in [current, preview]) {
+      unawaited(c?.refreshLearning());
+    }
+  }
+
+  /// The computer has another translation for [docId], or more of it.
+  void referenceChanged(String docId) {
+    unawaited(texts?.referenceChanged(docId));
+    for (final c in [current, preview]) {
+      if (c?.download.docId == docId) unawaited(c!.learning?.load());
+    }
   }
 
   /// Opens the book that was played last, at its saved position, and starts
@@ -278,6 +312,7 @@ class PlayerHost extends ChangeNotifier
         c = await open(d);
       } else {
         final doc =
+            local?.doc(last.id) ??
             await chunkStore?.manifest(last.id).then((m) => m?.toDoc()) ??
             await _fetchDoc(last.id) ??
             texts?.doc(last.id);
@@ -303,7 +338,8 @@ class PlayerHost extends ChangeNotifier
         return (id: last.id, docId: d.docId, title: d.docTitle);
       }
       final m = await chunkStore?.manifest(last.id);
-      final title = m?.title ?? texts?.doc(last.id)?.title;
+      final title =
+          m?.title ?? texts?.doc(last.id)?.title ?? local?.doc(last.id)?.title;
       if (title == null) return null;
       return (id: last.id, docId: last.id, title: title);
     } catch (_) {
@@ -312,7 +348,7 @@ class PlayerHost extends ChangeNotifier
   }
 
   Future<DocSummary?> _fetchDoc(String docId) async {
-    if (!app.isConnected) return null;
+    if (!app.isConnected || LocalBooks.owns(docId)) return null;
     try {
       return await app.api!.getDoc(docId);
     } catch (_) {
@@ -333,10 +369,17 @@ class PlayerHost extends ChangeNotifier
   /// playing stays loaded until this one is played (see [preview]).
   Future<PlayerController> open(Download d, {bool preview = false}) {
     final have = _loaded(d.exportId);
-    if (have != null) return Future.value(have);
+    if (have != null) return _again(have);
     final r = _opening.then((_) => _open(d, preview));
     _opening = r.then<void>((_) {}, onError: (Object _) {});
     return r;
+  }
+
+  /// A book opened again while still loaded: the computer may have moved on
+  /// since it was loaded, so the place question is checked again (#215).
+  Future<PlayerController> _again(PlayerController c) {
+    unawaited(c.recheckDesktop());
+    return Future.value(c);
   }
 
   /// Makes room for a new controller: the previous preview goes; [current]
@@ -423,6 +466,12 @@ class PlayerHost extends ChangeNotifier
           savedChunks: () => readTextSidecar(textSidecarPath(d.path)),
         ),
       ),
+      learning: LearningModel(
+        docId: d.docId,
+        api: () => app.isConnected ? app.api : null,
+        language: () => app.learningLanguage(c.knownDoc ?? texts?.doc(d.docId)),
+        textPath: textSidecarPath(d.path),
+      ),
       fetchDoc: () async =>
           app.isConnected ? await app.api!.getDoc(d.docId) : null,
       beforeFirstPlay: asPreview
@@ -444,10 +493,17 @@ class PlayerHost extends ChangeNotifier
 
   /// Streams [doc] from the desktop while it is still being synthesized (or
   /// returns the already-loaded controller for it). Needs a connection.
-  Future<PlayerController> openStream(DocSummary doc, {bool preview = false}) {
+  ///
+  /// With [waitForLoad] false it returns as soon as the player exists, while
+  /// the book still loads (the player shows that), so a tap answers at once.
+  Future<PlayerController> openStream(
+    DocSummary doc, {
+    bool preview = false,
+    bool waitForLoad = true,
+  }) {
     final have = _loaded(streamId(doc.id));
-    if (have != null) return Future.value(have);
-    final r = _opening.then((_) => _openStream(doc, preview));
+    if (have != null) return _again(have);
+    final r = _opening.then((_) => _openStream(doc, preview, waitForLoad));
     _opening = r.then<void>((_) {}, onError: (Object _) {});
     return r;
   }
@@ -469,11 +525,18 @@ class PlayerHost extends ChangeNotifier
     return n;
   }
 
-  Future<PlayerController> _openStream(DocSummary doc, bool asPreview) async {
+  Future<PlayerController> _openStream(
+    DocSummary doc,
+    bool asPreview, [
+    bool waitForLoad = true,
+  ]) async {
     final have = _loaded(streamId(doc.id));
     if (have != null) return have;
     final isPreview = await _makeRoom(asPreview);
     if (!asPreview) unawaited(store.saveLastPlayed('stream', doc.id));
+    // The computer doesn't know this book: nothing is asked of it or told.
+    final own = LocalBooks.owns(doc.id) ? local : null;
+    KotobaApi? api() => own == null && app.isConnected ? app.api : null;
     // One fetch of the book's text.json serves both the chapters and the
     // read-along view's exact sentences.
     final saved = chunkStore != null && chunkStore!.hasBook(doc.id)
@@ -481,26 +544,31 @@ class PlayerHost extends ChangeNotifier
         : null;
     // The text saved with the audio, else the library's copy of it.
     final texts = this.texts;
-    final useTexts = saved == null && texts != null && texts.has(doc.id);
+    // (Also while a download that just started doesn't have its own yet.)
+    final savedText =
+        saved != null && File(saved.bookTextPath(doc.id)).existsSync()
+        ? saved
+        : null;
+    final useTexts = savedText == null && texts != null && texts.has(doc.id);
     final book = BookTextLoader(
-      api: _textApi,
+      api: () => own == null ? _textApi() : null,
       docId: doc.id,
       cachePath:
-          saved?.bookTextPath(doc.id) ??
-          (useTexts ? texts.bookTextPath(doc.id) : null),
-      savedChunks: saved == null
+          own?.bookTextPath(doc.id) ??
+          (useTexts ? texts.bookTextPath(doc.id) : saved?.bookTextPath(doc.id)),
+      savedChunks: savedText == null
           ? null
-          : () => readTextSidecar(saved.textChunksPath(doc.id)),
+          : () => readTextSidecar(savedText.textChunksPath(doc.id)),
     );
     late final PlayerController c;
     PhoneVoiceSource? voice;
     final remote = ApiChunkSource(
-      api: () => app.isConnected ? app.api : null,
+      api: api,
       doc: doc,
       onTransportError: app.noteTransportError,
       book: book,
     );
-    final local = saved == null
+    final parts = saved == null
         ? null
         : LocalFirstChunkSource(
             store: saved,
@@ -509,31 +577,55 @@ class PlayerHost extends ChangeNotifier
             book: book,
           );
     final text = ApiTextSource(
-      api: () => app.isConnected ? app.api : null,
+      api: api,
       docId: doc.id,
       doc: doc,
       words: true,
       book: book,
       cachePath:
-          saved?.textChunksPath(doc.id) ??
-          (useTexts ? texts.chunksPath(doc.id) : null),
+          own?.chunksPath(doc.id) ??
+          (useTexts ? texts.chunksPath(doc.id) : saved?.textChunksPath(doc.id)),
       preferApi: useTexts,
       localWords: (id) async {
         final v = voice;
-        return v == null ? local?.words(id) : v.words(id);
+        return v == null ? parts?.words(id) : v.words(id);
       },
     );
+    final learning = own != null
+        ? null
+        : LearningModel(
+            docId: doc.id,
+            api: api,
+            language: () {
+              // The copy saved with the audio doesn't say what is learned.
+              final d = c.knownDoc ?? doc;
+              return app.learningLanguage(
+                d.language == null ? texts?.doc(d.id) ?? d : d,
+              );
+            },
+            // The library's copy is kept up to date with the computer's
+            // (a translation made after the download comes there).
+            textPath:
+                texts != null &&
+                    texts.has(doc.id) &&
+                    File(
+                      learningSidecarPath(texts.chunksPath(doc.id)),
+                    ).existsSync()
+                ? texts.chunksPath(doc.id)
+                : text.cachePath,
+          );
     final voices = phoneVoices;
     if (voices != null) {
       voice = PhoneVoiceSource(
-        inner: local ?? remote,
+        inner: own != null ? TextOnlySource(book) : parts ?? remote,
         voices: voices,
         language: doc.language ?? texts?.doc(doc.id)?.language,
         texts: text.loadChunks,
-        online: () => app.isConnected,
-        innerWords: local?.words,
+        online: () => own == null && app.isConnected,
+        innerWords: parts?.words,
         onSpoken: (id, words) => c.readAlong?.setWords(id, words),
-        choice: voices.choiceFor(doc.id),
+        choice: own != null ? true : voices.choiceFor(doc.id),
+        only: own != null,
       );
     }
     // While the book is open its saved audio isn't swapped for a new voice.
@@ -542,7 +634,7 @@ class PlayerHost extends ChangeNotifier
         _streamFactory?.call(doc) ??
         JustAudioStreamBackend(
           docId: doc.id,
-          source: voice ?? local ?? remote,
+          source: voice ?? parts ?? remote,
           player: _streamPlayer?.call(),
         );
     c = PlayerController(
@@ -558,8 +650,8 @@ class PlayerHost extends ChangeNotifier
       ),
       backend: backend,
       store: store,
-      syncer: syncer,
-      nowPlaying: nowPlaying,
+      syncer: own == null ? syncer : null,
+      nowPlaying: own == null ? nowPlaying : null,
       onStartedPlaying: () => onStartedPlaying?.call(),
       autoRewindEnabled: () => app.autoRewind,
       skipBackSeconds: () => app.skipBackS,
@@ -567,21 +659,41 @@ class PlayerHost extends ChangeNotifier
       shakeToExtendEnabled: () => app.shakeToExtend,
       accelerometer: _accelerometer,
       textSource: text,
+      learning: learning,
+      listening: learning == null
+          ? null
+          : LearnerListening(
+              learning: learning,
+              soundTaken: soundTaken(),
+              settings: () => reading?.reading ?? const ReadingSettings(),
+              onNoVoice: () {
+                final r = reading;
+                if (r == null) return;
+                r.reading = r.reading.copyWith(bilingual: false);
+                learning.noVoice = true;
+              },
+            ),
       knownDoc: doc,
-      fetchDoc: () async =>
-          app.isConnected ? await app.api!.getDoc(doc.id) : null,
+      fetchDoc: () async => await api()?.getDoc(doc.id),
       beforeFirstPlay: asPreview ? () => _promote(c, 'stream', doc.id) : null,
       onClosed: release,
-      preparedVoice: () => local?.voice ?? remote.voice,
+      preparedVoice: () => parts?.voice ?? remote.voice,
     );
     _install(c, asPreview: isPreview);
-    await c.init();
+    if (waitForLoad) {
+      await c.init();
+    } else {
+      // Its failures end up on the player (c.error); nothing to rethrow.
+      unawaited(c.init().catchError((Object _) {}));
+    }
     return c;
   }
 
   @override
   Future<PlayerController?> openDoc(String docId) async {
     try {
+      final own = local?.doc(docId);
+      if (own != null) return await openStream(own);
       final cur = current;
       if (cur != null && cur.download.docId == docId && cur.download.isWhole) {
         return cur;

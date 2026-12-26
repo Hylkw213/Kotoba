@@ -177,6 +177,22 @@ void main() {
       expect(out, isEmpty);
     });
 
+    test("unpaired, the phone's own books do count", () {
+      device = null;
+      SessionSample own() => const SessionSample(
+        docId: 'phone-1',
+        playing: true,
+        ended: false,
+        sentenceId: 'b0:s1',
+        speed: 1,
+      );
+      t.update(own(), now);
+      run(own(), 20);
+      t.endNow(now);
+      expect(out.last.docId, 'phone-1');
+      expect(out.last.listenedS, 20);
+    });
+
     test('a huge gap between samples is capped', () {
       t.update(play(), now);
       now = now.add(const Duration(hours: 3));

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ListenButton, type Listen } from "./ListenButton";
+import { Button, FilePicker, Select, TextInput } from "../ui";
 
 /** The voice panel's footer while cloning a voice: a recording, the language
  * to read in and a name. */
@@ -41,14 +42,16 @@ export function CloneForm({
         Choose a recording of one person speaking clearly, without music. 10 to 20 seconds is best. Only use a voice
         you have permission to copy.
       </p>
-      <input
-        type="file"
+      <FilePicker
+        size="sm"
         className="design-form-file"
         aria-label="Recording"
         accept="audio/*,video/*"
         onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-      />
-      <select
+      >
+        {file ? file.name : "Choose a recording…"}
+      </FilePicker>
+      <Select
         className="blend-form-name"
         aria-label="Language the voice reads"
         value={language}
@@ -57,9 +60,8 @@ export function CloneForm({
         {languages.map((l) => (
           <option key={l.code} value={l.code}>{l.label}</option>
         ))}
-      </select>
-      <input
-        type="text"
+      </Select>
+      <TextInput
         className="blend-form-name"
         placeholder="Name this voice"
         aria-label="Voice name"
@@ -75,12 +77,12 @@ export function CloneForm({
           make={() => onTry(file!, language)}
           disabled={!file || busy}
         />
-        <button type="button" className="voice-picker-manage" onClick={onCancel}>
+        <Button className="voice-picker-manage" onClick={onCancel}>
           Cancel
-        </button>
-        <button type="submit" className="settings-save" disabled={!ready}>
+        </Button>
+        <Button variant="primary" type="submit" className="settings-save" disabled={!ready}>
           {busy ? "Saving\u2026" : "Save and use"}
-        </button>
+        </Button>
       </div>
     </form>
   );

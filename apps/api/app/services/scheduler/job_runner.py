@@ -13,12 +13,15 @@ import datetime
 import logging
 import math
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-import aiosqlite
 import httpx
 
-from app.services import audio_store, chunk_store, timings
+from textpipe.language import spoken_length
+
+from app.db import Database
+from app.services import audio_store, chunk_store, disk_space, mixed_voices, timings
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.engines import EngineBadResponseError, EngineUnreachableError
 
@@ -26,6 +29,22 @@ if TYPE_CHECKING:
     from app.services.scheduler.core import Scheduler
 
 logger = logging.getLogger(__name__)
+
+
+def _chunk_index_lookup() -> Callable[[str], dict[str, dict[str, Any]]]:
+    """A lookup doc id -> its chunks by id that reads each book once (for
+    one pass over many rows); a book that can't be read has none."""
+    cache: dict[str, dict[str, dict[str, Any]]] = {}
+
+    def lookup(doc_id: str) -> dict[str, dict[str, Any]]:
+        if doc_id not in cache:
+            try:
+                cache[doc_id] = chunk_store.chunk_index_sync(doc_id)
+            except (OSError, ValueError):
+                cache[doc_id] = {}
+        return cache[doc_id]
+
+    return lookup
 
 
 def describe_exc(exc: BaseException) -> str:
@@ -56,7 +75,7 @@ def _duration_guard_degraded(text: str, duration_s: float) -> bool:
     `normalized_text` (see the GUARD_* comment in the package)."""
     if not audio_store.has_speakable_text(text):
         return False  # silent filler clip (see `audio_store.silent_synth`)
-    n = max(len(text), 1)
+    n = max(spoken_length(text), 1)
     return duration_s > n * tunables.GUARD_MAX_S_PER_CHAR or duration_s < n * tunables.GUARD_MIN_S_PER_CHAR
 
 
@@ -87,7 +106,7 @@ def _is_engine_side_exc(exc: Exception) -> bool:
     return isinstance(exc, httpx.HTTPStatusError) and exc.response is not None and exc.response.status_code >= 500
 
 
-async def reclassify_stale_degraded_chunks(db: aiosqlite.Connection) -> int:
+async def reclassify_stale_degraded_chunks(db: Database) -> int:
     """Idempotent startup migration: re-checks every `degraded` `chunk_audio`
     row's sidecar against the duration guard (bounded against
     `normalized_text`) and flips it to `ready` when the engine's own
@@ -101,15 +120,7 @@ async def reclassify_stale_degraded_chunks(db: aiosqlite.Connection) -> int:
     if not rows:
         return 0
 
-    chunk_cache: dict[str, dict[str, dict[str, Any]]] = {}
-
-    def _chunks_for(doc_id: str) -> dict[str, dict[str, Any]]:
-        if doc_id not in chunk_cache:
-            try:
-                chunk_cache[doc_id] = chunk_store.chunk_index_sync(doc_id)
-            except (OSError, ValueError):
-                chunk_cache[doc_id] = {}
-        return chunk_cache[doc_id]
+    _chunks_for = _chunk_index_lookup()
 
     fixed = 0
     for row in rows:
@@ -162,7 +173,7 @@ def _landed_from_disk(
     }
 
 
-async def reconcile_stale_synthesizing(db: aiosqlite.Connection) -> tuple[int, int]:
+async def reconcile_stale_synthesizing(db: Database) -> tuple[int, int]:
     """Idempotent startup repair: at startup nothing is being synthesized,
     so every `synthesizing` row is left over from a job the previous
     process never finished recording (app closed, or a job cancelled
@@ -187,15 +198,7 @@ async def reconcile_stale_synthesizing(db: aiosqlite.Connection) -> tuple[int, i
     if not rows:
         return (0, 0)
 
-    chunk_cache: dict[str, dict[str, dict[str, Any]]] = {}
-
-    def _chunks_for(doc_id: str) -> dict[str, dict[str, Any]]:
-        if doc_id not in chunk_cache:
-            try:
-                chunk_cache[doc_id] = chunk_store.chunk_index_sync(doc_id)
-            except (OSError, ValueError):
-                chunk_cache[doc_id] = {}
-        return chunk_cache[doc_id]
+    _chunks_for = _chunk_index_lookup()
 
     landed = reset = 0
     for row in rows:
@@ -222,7 +225,7 @@ async def reconcile_stale_synthesizing(db: aiosqlite.Connection) -> tuple[int, i
 
 
 async def repair_landed_rows(
-    db: aiosqlite.Connection, chunks: list[dict[str, Any]], doc_id: str, engine_id: str, voice_id: str
+    db: Database, chunks: list[dict[str, Any]], doc_id: str, engine_id: str, voice_id: str
 ) -> int:
     """`reconcile_stale_synthesizing` for one document, at runtime: every
     base-speed chunk of `chunks` whose row is `pending` (or missing) while
@@ -289,6 +292,8 @@ class JobRunner:
                 logger.debug("discarding job for %s/%s: vram_pressure", doc_id, chunk_id)
                 return
 
+            if await self._text_changed(doc_id, chunk, engine_id, voice_id, speed):
+                return
             await audio_store.set_status(s.db, doc_id, chunk_id, engine_id, voice_id, speed, "synthesizing")
             if audio_store.has_speakable_text(chunk["normalized_text"]):
                 await s.engines.acquire_instance(instance_id)
@@ -310,6 +315,8 @@ class JobRunner:
                 # The book may come back from the trash: without this its
                 # part would say `synthesizing` with nobody making it.
                 await self._requeue_cancelled(doc_id, chunk, engine_id, voice_id, speed)
+                return
+            if await self._text_changed(doc_id, chunk, engine_id, voice_id, speed):
                 return
             words, timing_source_out = timings.compute_words(
                 chunk_text=chunk["text"],
@@ -365,6 +372,8 @@ class JobRunner:
             # This instance works again: a later failure backs off from the
             # start, not from wherever an earlier run of failures left it.
             s._engine_backoff_delay.pop(instance_id, None)
+            # Audio was saved: if the disk was full, there is room again.
+            await disk_space.report_ok()
             # Throughput / activity telemetry for `recent_chunk_rate` and
             # `active_doc_ids`: every chunk of every doc, queued or playing.
             s._chunk_completions.append((time.monotonic(), engine_id))
@@ -439,11 +448,70 @@ class JobRunner:
             logger.warning("couldn't save audio for %s/%s: %s", doc_id, chunk_id, exc)
             await self.record_transient_failure(doc_id, chunk_id, instance_id, voice_id, speed, exc)
         except Exception as exc:  # noqa: BLE001
-            logger.exception("synthesis failed for %s/%s", doc_id, chunk_id)
+            if disk_space.is_storage_error(exc):
+                # A read-only database or folder (#244): no traceback per try.
+                logger.warning("couldn't record %s/%s: %s", doc_id, chunk_id, exc)
+            else:
+                logger.exception("synthesis failed for %s/%s", doc_id, chunk_id)
             await self.record_transient_failure(doc_id, chunk_id, instance_id, voice_id, speed, exc)
         finally:
-            reserved.discard(job["key"])
-            s._wake_instance(instance_id)
+            try:
+                # Parts of this book may change voice while they are made:
+                # the row says what is there in the end (#161). Also after a
+                # job that didn't land, in any book: a cancel that arrives
+                # while a failure is recorded left it `synthesizing`.
+                if speed == audio_store.BASE_SPEED and (landed is None or mixed_voices.has_mix(doc_id)):
+                    if not await asyncio.shield(
+                        mixed_voices.settle_row(s.db, doc_id, chunk_id, (engine_id, voice_id), unmark=True)
+                    ):
+                        s.forget_chunk(doc_id, chunk_id)
+            finally:
+                reserved.discard(job["key"])
+                if landed is None:
+                    # The part is free again: a sibling replica that is
+                    # fine takes it now, not after its idle poll. Else a
+                    # replica that fails fast keeps grabbing it back before
+                    # the healthy one ever looks (#248's flaky test).
+                    s._dispatcher.wake_siblings(instance_id)
+                s._wake_instance(instance_id)
+
+    async def _text_changed(
+        self, doc_id: str, chunk: dict[str, Any], engine_id: str, voice_id: str, speed: float
+    ) -> bool:
+        """Whether the part's spoken text changed since this job was handed
+        out (its book's language was changed, #226): its audio would say the
+        old text. Saved, it was deleted as stale by the next check against
+        the new chunks, the row still said `ready` (the player looped on a
+        part with no file) and the scheduler made it again, without end and
+        ahead of every other book. Not made then: the scheduler reads the
+        book's chunks again, and the part goes back to `pending` with an
+        attempt counted, so a part whose text never settles fails instead.
+        A part no longer in the book, or a book without chunks, is left to
+        the paths that handle those."""
+        try:
+            current = await chunk_store.chunk_by_id(doc_id, chunk["id"])
+        except (FileNotFoundError, ValueError):
+            return False
+        if current is None or current.get("text_hash") == chunk.get("text_hash"):
+            return False
+        s = self._s
+        chunk_id = chunk["id"]
+        logger.info("part %s/%s changed while it was made; making it again from its new text", doc_id, chunk_id)
+        s.invalidate_doc(doc_id)
+        attempts = await audio_store.increment_attempts(s.db, doc_id, chunk_id, engine_id, voice_id, speed)
+        if attempts >= tunables.MAX_ATTEMPTS:
+            error_text = "the text of this part kept changing while it was made"
+            await audio_store.set_status(
+                s.db, doc_id, chunk_id, engine_id, voice_id, speed, "failed", error=error_text
+            )
+            await s.bus.publish(
+                f"doc:{doc_id}", "chunk.failed",
+                {"chunk_id": chunk_id, "engine_id": engine_id, "voice_id": voice_id, "speed": speed, "error": error_text},
+            )
+            await s._notify_doc_stuck_if_settled(doc_id, engine_id, voice_id)
+        else:
+            await audio_store.set_status(s.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending")
+        return True
 
     async def _requeue_cancelled(
         self, doc_id: str, chunk: dict[str, Any], engine_id: str, voice_id: str, speed: float
@@ -475,16 +543,16 @@ class JobRunner:
 
         async def revert() -> None:
             db = self._s.db
-            await db.execute(
-                "UPDATE chunk_audio SET status='pending', error=NULL, updated_at=? "
-                "WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=? "
-                "AND status='synthesizing'",
-                (
-                    datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                    doc_id, chunk_id, engine_id, voice_id, speed,
-                ),
-            )
-            await db.commit()
+            async with db.transaction() as tx:
+                await tx.execute(
+                    "UPDATE chunk_audio SET status='pending', error=NULL, updated_at=? "
+                    "WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=? "
+                    "AND status='synthesizing'",
+                    (
+                        datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                        doc_id, chunk_id, engine_id, voice_id, speed,
+                    ),
+                )
 
         try:
             await asyncio.shield(revert())
@@ -518,27 +586,34 @@ class JobRunner:
         failure never reaches `MAX_ATTEMPTS`: it was never the chunk's
         fault, so it stays `pending` (paced by the backoff). Neither does a
         failed audio write (`audio_store.AudioWriteError`): it stays
-        `pending` and backs the instance off, so the scheduler keeps trying
-        every 30 s or so and carries on by itself once there is room. Anything else
+        `pending`, and every instance waits `STORAGE_RETRY_S` (not the
+        engine's backoff: the engine is fine), so the scheduler carries on by
+        itself once there is room. A full disk is also reported to
+        `disk_space`, which tells the user. Anything else
         keeps the untagged, eventually-permanent behavior and must not
         auto-resurrect just because the engine came back."""
         s = self._s
         engine_id = instance_id.split("#", 1)[0]
-        storage = isinstance(exc, audio_store.AudioWriteError)
-        engine_side = storage or _is_engine_side_exc(exc)
-        if engine_side:
-            # For a full or read-only disk too: every other part would fail
-            # the same way, so the queue waits a while before the next one.
-            s._note_engine_unreachable(instance_id)
-
-        if storage:
-            # Attempts untouched: once there is room again the part gets its
-            # full `MAX_ATTEMPTS` for real failures.
+        if isinstance(exc, audio_store.AudioWriteError) or disk_space.is_storage_error(exc):
+            # A full or read-only disk: every other part would fail the same
+            # way, so the queue waits a while before the next one. Not the
+            # engine's fault, so not its backoff (#243). Attempts untouched:
+            # once there is room again the part gets its full
+            # `MAX_ATTEMPTS` for real failures.
+            s._note_storage_failure()
+            await disk_space.report_storage_error(exc)
+            reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+            # Can fail the same way (a read-only database, #244): then the
+            # loop's `job_escaped` waits and logs it once.
             await audio_store.set_status(
                 s.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending",
-                error=f"{tunables.TRANSIENT_ERROR_PREFIX}{exc.strerror}",
+                error=f"{tunables.TRANSIENT_ERROR_PREFIX}{reason}",
             )
             return
+
+        engine_side = _is_engine_side_exc(exc)
+        if engine_side:
+            s._note_engine_unreachable(instance_id)
 
         if _is_engine_unreachable_exc(exc):
             await audio_store.increment_attempts(s.db, doc_id, chunk_id, engine_id, voice_id, speed)

@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
   // Opens the app's log folder in the system file manager (no path is
   // passed; the main process knows the directory). Resolves "" or an error.
   openLogFolder: () => ipcRenderer.invoke("kotoba:open-logs"),
+  // The same for the library folder saved in Settings.
+  openLibraryFolder: () => ipcRenderer.invoke("kotoba:open-library"),
   // "Open with > Kotoba": take() -> {docId, changed}, once: the book to show
   // (or null), and whether the library has new books. onChanged(cb): there
   // is something to take; returns an unsubscribe function.
@@ -51,10 +53,28 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
     get: () => ipcRenderer.invoke("kotoba:updates:get"),
     check: () => ipcRenderer.invoke("kotoba:updates:check"),
     setWeekly: (on) => ipcRenderer.invoke("kotoba:updates:setWeekly", on),
+    // "Skip this version": no notice or mark for it; null takes it back.
+    skip: (version) => ipcRenderer.invoke("kotoba:updates:skip", version),
+    // "Show test builds" (#321, off by default): the nightly ones, in the check and the list.
+    setTestBuilds: (on) => ipcRenderer.invoke("kotoba:updates:setTestBuilds", on),
     onFound: (cb) => {
       const handler = (_event, release) => cb(release);
       ipcRenderer.on("kotoba:updates:found", handler);
       return () => ipcRenderer.removeListener("kotoba:updates:found", handler);
+    },
+    // Installing (src/updateinstall.js, only on a click): install(version)
+    // downloads and checks it, resolving to the install state or {error};
+    // restart() starts the new version; onInstall(cb) gets the state as it
+    // changes (progress) and returns an unsubscribe function.
+    install: (version, confirm) => ipcRenderer.invoke("kotoba:updates:install", { version, confirm: confirm ?? null }),
+    // Every version from 1.0 on (#320): { versions, librarySchema } or {error}.
+    versions: () => ipcRenderer.invoke("kotoba:updates:versions"),
+    cancelInstall: () => ipcRenderer.invoke("kotoba:updates:cancelInstall"),
+    restart: () => ipcRenderer.invoke("kotoba:updates:restart"),
+    onInstall: (cb) => {
+      const handler = (_event, state) => cb(state);
+      ipcRenderer.on("kotoba:updates:install", handler);
+      return () => ipcRenderer.removeListener("kotoba:updates:install", handler);
     },
   },
   // Settings -> "Backup" (src/backup.js): each resolves to {value} or

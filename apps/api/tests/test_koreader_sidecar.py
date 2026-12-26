@@ -21,9 +21,10 @@ from pathlib import Path
 
 import pytest
 
-from app.routers import documents as documents_router
+from app.services import documents as documents_service
 from app.services import koreader_sidecar as ks
 from app.services import reading_progress
+from tests.dbwrite import write
 
 # ---- Lua parser ------------------------------------------------------------
 
@@ -389,16 +390,16 @@ async def _fake_run_extraction(*, db, bus, doc_id, doc_dir, source_file_path, op
     text, chunks = _fake_text_json(title)
     (doc_dir / "text.json").write_text(json.dumps(text), encoding="utf-8")
     (doc_dir / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
-    await db.execute(
+    await write(
+        db,
         "UPDATE documents SET status = 'ready', title = ?, page_count = 1, total_words = 40 WHERE id = ?",
         (title, doc_id),
     )
-    await db.commit()
 
 
 @pytest.fixture
 def fake_extraction(monkeypatch):
-    monkeypatch.setattr(documents_router, "run_extraction", _fake_run_extraction)
+    monkeypatch.setattr(documents_service, "run_extraction", _fake_run_extraction)
 
 
 def _sidecar_lua(percent: float) -> str:

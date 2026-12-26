@@ -69,7 +69,11 @@ class ChunkWord {
     this.charStart,
     this.charEnd, {
     this.sentence = false,
+    this.exact = false,
   });
+
+  /// The times come from the sound itself, not from the length of the text.
+  final bool exact;
 
   /// Stands for a whole sentence: a phone voice that doesn't say where its
   /// words are.
@@ -87,6 +91,7 @@ class ChunkWord {
           (w['e'] as num?)?.toDouble() ?? 0,
           (w['char_start'] as num).toInt(),
           (w['char_end'] as num).toInt(),
+          exact: const {'native', 'aligned'}.contains(j['timing_source']),
         ),
   ];
 }

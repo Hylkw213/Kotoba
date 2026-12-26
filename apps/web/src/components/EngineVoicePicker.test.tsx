@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine } from "../api/types";
 import { useAudioStore } from "../store/audio";
 import { useModelsStore } from "../store/models";
-import { EngineVoicePicker, groupVoicesByLanguage, matchesQuery, orderLanguageLabels, pickableVoices } from "./EngineVoicePicker";
+import { deviceLabel, EngineVoicePicker, groupVoicesByLanguage, matchesQuery, orderLanguageLabels, pickableVoices } from "./EngineVoicePicker";
 
 // `vi.hoisted` so `state` is initialized before the (hoisted) `vi.mock`
 // factory below runs, and mutable so individual tests/describe blocks can
@@ -40,7 +40,6 @@ const apiMock = vi.hoisted(() => ({
   preloadEngine: vi.fn(),
   paceVoice: vi.fn(),
   deleteVoice: vi.fn(),
-  getPreparedVoices: vi.fn(async () => [] as { engine_id: string; voice_id: string; duration_s: number }[]),
 }));
 vi.mock("../lib/voiceSamples", async (orig) => ({
   ...(await orig<typeof import("../lib/voiceSamples")>()),
@@ -59,7 +58,7 @@ vi.mock("../api/client", () => ({
   preloadEngine: apiMock.preloadEngine,
   paceVoice: apiMock.paceVoice,
   deleteVoice: apiMock.deleteVoice,
-  getPreparedVoices: apiMock.getPreparedVoices,
+  getMixedVoices: () => Promise.resolve({ kept: [], total_parts: 0, segments: [], waiting: [], mix_id: null, remake_parts: 0, remake_seconds: 0 }),
 }));
 // Mutable (like `state` above) so the "no PlayerProvider ancestor" test
 // below can swap in `null` -- mirrors what `usePlayerOptional()` actually
@@ -210,6 +209,19 @@ describe("EngineVoicePicker Escape handling", () => {
   });
 });
 
+describe("deviceLabel", () => {
+  it("says GPU for torch's cuda device, which is also what an AMD card is called under ROCm", () => {
+    expect(deviceLabel("cuda")).toBe("GPU");
+    expect(deviceLabel("cuda:0")).toBe("GPU");
+    expect(deviceLabel("mps")).toBe("GPU");
+  });
+
+  it("says CPU for the cpu device, and keeps anything else as it is", () => {
+    expect(deviceLabel("cpu")).toBe("CPU");
+    expect(deviceLabel("npu")).toBe("npu");
+  });
+});
+
 describe("groupVoicesByLanguage", () => {
   it("groups voices by language_label, preserving each group's order", () => {
     const groups = groupVoicesByLanguage(multiLangEngine().voices);
@@ -322,6 +334,20 @@ describe("EngineVoicePicker language chips", () => {
     expect(chips(container)).toEqual(["Spanish", "American English", "British English"]);
     expect(pressedChip(container)).toBe("Spanish");
     expect(names(container)).toEqual(["Dora"]);
+  });
+
+  it("opens at the model that speaks the book's language when the current one doesn't", async () => {
+    const dutch = { ...multiLangEngine(), id: "kitten", display_name: "Kitten TTS" };
+    dutch.voices = [{ ...dutch.voices[0], id: "nl_sanne", name: "Sanne", language: "nl", language_label: "Dutch" }];
+    state.engines = [multiLangEngine(), dutch];
+    state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart", language: "nl" };
+
+    await act(async () => {
+      root.render(<EngineVoicePicker onClose={() => {}} />);
+    });
+
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain("Kitten TTS");
+    expect(names(container)).toEqual(["Sanne"]);
   });
 
   it("says plainly when no voice speaks the book's language at all", async () => {
@@ -750,8 +776,9 @@ describe("EngineVoicePicker blends, search and downloaded books", () => {
     await click(Array.from(container.querySelectorAll(".voice-row-select")).find((b) => b.textContent?.includes("Sky")));
     expect(playerState.player!.setEngineVoice).not.toHaveBeenCalled();
     const box = container.querySelector(".voice-picker-confirm");
-    expect(box?.textContent).toContain("This book is downloaded in Heart. Switching downloads it again in Sky");
-    expect(box?.textContent).toContain("the Heart audio is removed once that's complete");
+    expect(box?.textContent).toContain(
+      "This book is downloaded in Heart. What you've already heard stays as it is; the rest is downloaded again in Sky",
+    );
 
     await click(Array.from(box!.querySelectorAll("button")).find((b) => b.textContent === "Cancel"));
     expect(container.querySelector(".voice-picker-confirm")).toBeNull();
@@ -830,7 +857,6 @@ describe("EngineVoicePicker as the docked panel", () => {
     state.currentDoc = { id: "d1", engine_id: "kokoro", voice_id: "af_heart", audio_mode: "save" };
     state.settings = { favourite_voices: [] };
     state.toggleFavouriteVoice.mockReset();
-    apiMock.getPreparedVoices.mockReset().mockResolvedValue([]);
     playerState.player = { setEngineVoice: vi.fn().mockResolvedValue(undefined), play: vi.fn(), pause: vi.fn() };
     useModelsStore.setState({ models: [] });
     useAudioStore.setState({ playbackState: "idle" });
@@ -895,24 +921,6 @@ describe("EngineVoicePicker as the docked panel", () => {
     expect(playerState.player!.play).not.toHaveBeenCalled();
   });
 
-  it("lists prepared voices only when another voice has audio", async () => {
-    apiMock.getPreparedVoices.mockResolvedValue([{ engine_id: "kokoro", voice_id: "af_heart", duration_s: 300 }]);
-    await render();
-    expect(group("Already prepared for this book")).toBeNull();
-    await act(async () => root.unmount());
-
-    root = createRoot(container);
-    apiMock.getPreparedVoices.mockResolvedValue([
-      { engine_id: "kokoro", voice_id: "af_heart", duration_s: 3900 },
-      { engine_id: "kokoro", voice_id: "am_adam", duration_s: 20 },
-    ]);
-    await render();
-    const rows = [...group("Already prepared for this book")!.querySelectorAll(".voice-row-select")];
-    expect(rows.map((r) => r.textContent)).toEqual(["Heart1 h 5 min", "Adam<1 min"]);
-    await click(rows[1]);
-    expect(playerState.player!.setEngineVoice).toHaveBeenCalledWith("kokoro", "am_adam");
-  });
-
   it("groups favourites across models, each with its usual action", async () => {
     await render();
     expect(group("Favourites")).toBeNull();
@@ -921,9 +929,9 @@ describe("EngineVoicePicker as the docked panel", () => {
     await act(async () => root.unmount());
 
     root = createRoot(container);
-    const setEnabled = vi.fn(async () => {});
+    const download = vi.fn(async () => {});
     useModelsStore.setState({
-      setEnabled,
+      download,
       models: [{ id: "kitten", display_name: "Kitten", enabled: false, downloaded: false, state: "off", download_mb: 300 }] as never,
     });
     state.settings = {
@@ -938,7 +946,7 @@ describe("EngineVoicePicker as the docked panel", () => {
     expect(rows).toHaveLength(3);
     expect(rows[0].querySelector('[aria-label="Preview Sanne"]')).not.toBeNull();
     await click([...rows[0].querySelectorAll("button")].find((b) => b.textContent!.startsWith("Download Kitten"))!);
-    expect(setEnabled).toHaveBeenCalledWith("kitten", true);
+    expect(download).toHaveBeenCalledWith("kitten");
     expect(rows[1].querySelector<HTMLButtonElement>(".voice-row-select")!.disabled).toBe(false);
     expect(rows[1].querySelector('[aria-label="Favourite Bella"]')!.getAttribute("aria-pressed")).toBe("true");
     expect(rows[2].textContent).toContain("Not available");

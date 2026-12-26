@@ -44,8 +44,8 @@ def test_join_lines_paragraph():
 
 
 def test_strip_bracket_citations():
-    assert clean.strip_citations("A claim [12] and another [3-5].") == "A claim  and another ."
-    assert clean.strip_citations("Multiple refs [3, 5, 9] here.") == "Multiple refs  here."
+    assert clean.strip_citations("A claim [12] and another [3-5].") == "A claim and another."
+    assert clean.strip_citations("Multiple refs [3, 5, 9] here.") == "Multiple refs here."
 
 
 def test_strip_author_year_citations():
@@ -177,3 +177,31 @@ def test_endless_words_are_fast():
         clean.count_words([text])
         clean.dehyphenate_join(text + "b-", "c")
     assert time.perf_counter() - started < 5
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("progression of the disease [3], [4].", "progression of the disease."),
+        ("strategies are essential [1]–[3].", "strategies are essential."),
+        ("based on [5], [6] patients", "based on patients"),
+        ("openCHA [5], an open-source agent", "openCHA, an open-source agent"),
+        ("as shown in [3], [4], and [5].", "as shown in."),
+        ("a report (Smith, 2020); (Jones & Lee, 2021a), individuals", "a report, individuals"),
+        ("glued [3]word and [4](so)", "glued word and (so)"),
+    ],
+)
+def test_citations_take_their_separators_along(text, expected):
+    assert clean.clean_box_text([text]) == expected
+    assert clean._clean_with_origins(text)[0] == expected
+
+
+def test_full_width_punctuation_stays_in_chinese_and_japanese():
+    assert clean.nfkc("夏天，一只？（是）！：；") == "夏天，一只？（是）！：；"
+    assert clean.nfkc("ＡＢ１２％，です") == "AB12%，です"
+    assert clean.nfkc("？") == "？"
+    assert clean.nfkc("Hello，you？") == "Hello,you?"
+    line = "ﬁＡ夏，天？"
+    text, origins = clean._clean_with_origins(line)
+    assert text == clean.clean_box_text([line]) == "fiA夏，天？"
+    assert origins == [0, 0, 1, 2, 3, 4, 5]

@@ -17,6 +17,7 @@ from app.services.engines import EngineUnreachableError, EngineVramWaitError
 from app.config import EngineConfig
 from tests.fake_engine import FakeEngine
 from tests.test_engines_router import _stop_background_poller
+from tests.dbwrite import write
 
 requires_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 
@@ -75,20 +76,20 @@ def _swap(client) -> VoiceEngine:
 
 
 async def _set_default(client, voice_id):
-    await client.app.state.db.execute(
+    await write(
+        client.app.state.db,
         "UPDATE settings SET default_engine_id = ?, default_voice_id = ? WHERE id = 1", (ENGINE_ID, voice_id)
     )
-    await client.app.state.db.commit()
 
 
 async def _add_doc(client, doc_id, voice_id, deleted_at=None):
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, created_at, engine_id, voice_id, deleted_at)"
         " VALUES (?, 't', 'f.pdf', '2026-01-01T00:00:00', ?, ?, ?)",
         (doc_id, ENGINE_ID, voice_id, deleted_at),
     )
-    await db.commit()
 
 
 async def test_install_proxies_and_refreshes_cache(client):
@@ -149,6 +150,17 @@ async def test_create_blend(client):
     assert "af_blend_2" in ids
 
 
+@pytest.mark.parametrize("weight", ["NaN", "Infinity", "-Infinity"])
+@pytest.mark.parametrize("path", ["/voices/blends", "/voices/blends/try"])
+async def test_blend_weight_not_finite_422(client, path, weight):
+    eng = _swap(client)
+    # json= can't send NaN (httpx writes strict JSON), so send the text as is.
+    body = '{"name": "Mix", "components": [{"voice": "af_heart", "weight": %s}, {"voice": "af_bella", "weight": 1}]}' % weight
+    r = await client.post(f"/api/engines/{ENGINE_ID}{path}", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == 422
+    assert not any(c[1].startswith("/voices/blends") for c in eng.calls)
+
+
 async def test_create_blend_empty_name_rejected(client):
     _swap(client)
     r = await client.post(f"/api/engines/{ENGINE_ID}/voices/blends", json={"name": "", "components": []})
@@ -172,11 +184,39 @@ async def test_delete_blend_used_by_book_409_but_trashed_ignored(client):
     r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/af_blend_1")
     assert r.status_code == 409 and "2 books" in r.json()["detail"]
     assert not eng.calls
-    await client.app.state.db.execute("UPDATE documents SET deleted_at = '2026-01-02' WHERE id IN ('d1','d2')")
-    await client.app.state.db.commit()
+    await write(client.app.state.db, "UPDATE documents SET deleted_at = '2026-01-02' WHERE id IN ('d1','d2')")
     r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/af_blend_1")
     assert r.status_code == 204
     assert ("DELETE", "/voices/af_blend_1") in eng.calls
+
+
+@pytest.mark.parametrize("where", ["parts", "pending", "loose"])
+async def test_delete_blend_used_by_a_stretch_409_but_trashed_ignored(client, where):
+    """#216: a stretch of a book in a blend (mixed voices), made or still to
+    make, counts as a use of it too."""
+    from app.config import get_docs_dir
+
+    eng = _swap(client)
+    await _set_default(client, "af_heart")
+    state = {"parts": {}, "pending": {}, "loose": []}
+    if where == "loose":
+        state["loose"] = [["hash", ENGINE_ID, "af_blend_1"]]
+    else:
+        state[where] = {"c1": [ENGINE_ID, "af_blend_1"]}
+    for doc_id in ("d1", "d2"):
+        await _add_doc(client, doc_id, "af_heart")
+        mix = get_docs_dir() / doc_id / "audio" / "mix.json"
+        mix.parent.mkdir(parents=True, exist_ok=True)
+        mix.write_text(json.dumps(state))
+    r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/af_blend_1")
+    assert r.status_code == 409 and r.json()["detail"].startswith("This voice is used by parts of 2 books.")
+    await write(client.app.state.db, "UPDATE documents SET deleted_at = '2026-01-02' WHERE id = 'd2'")
+    r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/af_blend_1")
+    assert r.status_code == 409 and r.json()["detail"].startswith("This voice is used by part of a book.")
+    assert not eng.calls
+    await write(client.app.state.db, "UPDATE documents SET deleted_at = '2026-01-02' WHERE id = 'd1'")
+    r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/af_blend_1")
+    assert r.status_code == 204
 
 
 async def test_delete_preset_used_by_book_allowed(client):

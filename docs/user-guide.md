@@ -6,6 +6,16 @@ How to use Kotoba day to day. For installing, see the
 
 ## Adding books
 
+Choose **Add book… > Books to listen to** at the top of the library, or drop files anywhere in the
+window. With a library folder (see below) the book's file is put in that folder
+too, as soon as it is read in, so it holds every book. Nothing in the folder is
+overwritten, and a book you have already isn't added twice. If the folder can't
+be reached the book is in Kotoba at once and in the folder later. Right
+after choosing the files you can put them in a collection, or in a new one; the
+collection that is open is picked for you. **Uploads** is only in the sidebar
+while some of your books aren't in the folder; to put such a book there, add its
+file again.
+
 **PDF, EPUB, MOBI, Word, text and Markdown**: all are dropped/uploaded the same
 way; each document's Library entry shows its format as a badge and, for anything
 but a PDF, "N sections" in place of "N pages" (`page_count` there counts the
@@ -29,8 +39,8 @@ text of a Project Gutenberg file counts as front matter.
 **Markdown** (`.md`, `.markdown`): headings become chapters and a link is read as
 its text. Code blocks are shown, but not read. Pictures are left out.
 
-From the phone you can send all of these too: with **Send a book** in its
-Library, by sharing a file to Kotoba, or with **Open with > Kotoba** in a file
+From the phone you can send all of these too: with **Send a book** among
+the computer's books (tap its name in the phone's Library), by sharing a file to Kotoba, or with **Open with > Kotoba** in a file
 manager or browser. The phone keeps a copy and sends it when your computer is
 in reach; until then it is listed at the top of the phone's Library. Word, text
 and Markdown need a newer Kotoba than 0.2.0 on the computer; with an older one
@@ -44,8 +54,8 @@ only the best one is taken: EPUB, then MOBI, Word, Markdown and text; a PDF is
 always taken, and then Word, Markdown and text are not. Those three are also
 ignored in hidden folders. Other formats and KOReader's `.sdr` sidecar folders
 are ignored) and imports each as a Library document. It runs once
-at api startup and on the Library tab's **Rescan folder** button; there is
-no file watcher. Syncs are serialized and a book is imported exactly once
+at api startup, when the folder is saved, and on **Rescan now** under
+Settings > Library folder; there is no file watcher. Syncs are serialized and a book is imported exactly once
 per `library_book_id` (a sync also removes any duplicate imports it finds).
 Extraction results live in `data/docs/<id>/` and are never redone unless
 you press a book's re-extract button; at most 4 books extract at a time,
@@ -57,6 +67,28 @@ chapters are done you can read and listen, and the card says "You can start
 reading". The other chapters appear by themselves; if playback gets to the end
 of what there is, it waits and then goes on. Downloading, exporting and the
 phone need the complete book.
+
+**Keep the folder tidy** (Settings > Storage, off by default) names each file
+after the book's title: `Steve Jobs.epub`. Turning it on first shows every old
+and new name; nothing is renamed until you agree. Books you add later are then
+done by themselves, and so is a book whose title you change with **Edit
+details**.
+
+- Books stay in the folder they are in.
+- Other formats of the book and KOReader's `.sdr` folder are renamed along with
+  it, so your reading positions are kept.
+- Two books with the same title: the second becomes `Title (2).epub`.
+- Not renamed: books managed by Calibre, PDFs until you set their title with
+  **Edit details**, Word, text and Markdown files, and any book you rename
+  yourself afterwards.
+- **Put the old names back**, below the switch, undoes every rename and turns it
+  off.
+
+**Open folder** in Settings > Library shows the folder in your file manager.
+
+Kotoba's database, prepared audio and voice models are never in this folder. They
+are in `~/.local/share/kotoba` (Windows: `%LOCALAPPDATA%\Kotoba`). A
+`metadata.db` in your library folder belongs to Calibre.
 
 (In the Docker/source setup, the api container bind-mounts your home
 directory read-write, so any path under it works with no `.env` change; see
@@ -80,7 +112,7 @@ Kotoba reads each book's author and series from the file: an EPUB's author
 and Calibre series (or EPUB3 collection) with the book's number in it, a
 PDF's author field. Books added before this feature get the same details
 filled in once at startup, without re-extracting. In the Library tab, the
-select next to **Rescan folder** switches between **Sort: Recently added**,
+select next to **Select** switches between **Sort: Recently added**,
 **Group: Title / Author / Series**. Author grouping gives each author a
 header with their series in book order and then their standalone books;
 books with no author go under **Unknown author**. A book in a series shows
@@ -179,6 +211,7 @@ isn't in a text field):
 | `J` / `L` | Skip back / forward by the skip interval (15 s / 30 s by default) |
 | `Shift+←` / `Shift+→` | Previous / next chapter |
 | `B` | Bookmark the sentence being played (`Shift+B` hides / shows the sidebar) |
+| `S` | Say the sentence again slowly, then slower still (a book in Language learning) |
 | `↑` / `↓` | Speed up / down (0.1 per press, `Shift` for 0.05) |
 | `?` | Toggle this shortcut list |
 
@@ -188,14 +221,19 @@ quick-pick chips (1.0, 1.25, 1.5, 2.0); on the phone the speed chip opens the
 same controls. Speed is applied while playing and never changes the
 synthesized audio or exports.
 
-**Sleep timer**: the moon button in the player bar (next to the speed
-button) opens a list: 5, 10, 15, 30, 45, 60 or 90 minutes, or the end of the
-chapter. While it runs the button shows the time left ("12:04", or "End of
-ch."). The last 10 seconds fade the volume out, then playback pauses and
-your volume setting comes back as it was. Pressing a key or clicking
-anywhere while a minute or less is left starts a timed timer over, so you
-don't fall asleep to silence by accident; "Off" in the same list cancels it.
-The timer is not kept when you close the window.
+**Stop timer (desktop)**: the stopwatch button in the player bar (next to
+the speed and voice buttons) stops playback for you: at the end of the
+chapter you're in, or after 15, 30, 45, 60, 90 or 120 minutes. While it
+runs the stopwatch lights up and a ring around it empties as the time runs
+out; hover it for the exact time left, which "Cancel timer" also shows. The
+last 10 seconds fade the
+volume out, then playback pauses and your volume setting comes back as it
+was. Using the app doesn't extend it; "Cancel timer" in the same list stops
+it. The timer is not kept when you close the window.
+
+**Sleep timer (phone)**: the phone has the same idea as a sleep timer, with
+shorter presets, and touching the screen while a minute or less is left
+starts a timed timer over, so you don't fall asleep to silence by accident.
 
 **Shake to extend (phone)**: while the phone's sleep timer runs, shaking the
 phone (two firm shakes) starts it over: a timed timer goes back to its full
@@ -217,6 +255,18 @@ under **Playback**, and what is left out under **Text to skip**. They apply
 only to documents uploaded *after* the change, and, like everything in
 Settings, are saved as you change them. A document you're already reading keeps its own settings, changeable as
 always from the player bar.
+
+**Changing voice halfway**: pick another voice of the same voice model and the
+parts you've already heard keep the voice you heard them in; the rest is read in the new
+one. The Voice panel then shows the book as a line of voices. Open it to give a
+stretch another voice, or choose **Use ... for the whole book** to go back to one
+voice; it first says how much has to be made again. A voice of another model
+always reads the whole book. **Settings > Voices > Keep earlier parts when
+changing voice** turns this off, from the next change on. On the phone, a book you
+already downloaded keeps the audio it has until you download it again.
+
+**Unused audio**: on the Storage page, **Delete unused** removes audio in voices a
+book doesn't play now. If you go back to such a voice later, it is made again.
 
 **Your own voices**: the Voice panel can make new ones, depending on the voice
 model. With Kokoro and Kitten TTS, **Blend voices** mixes two to four of its voices.
@@ -263,6 +313,150 @@ on the desktop, Listening on the phone). They are global settings
 so they work, and can be changed, offline (like auto-rewind). Skipping moves by seconds of real listening time, so
 at 2x a 30 s skip covers a minute of the book.
 
+## Learning a language
+
+Read and listen to a book in the language you are learning, with a language
+you already read next to it. Each book is either a normal book or one to learn
+with, and opens that way from everywhere. No other book changes.
+
+Start with **Add book… > Language learning book**, or **Add to Language
+learning…** in the menu of a book you have. With your
+first such book the **Language learning** collection appears above **All books**, next
+to your own collections. It always has exactly the books you learn with, so you
+can't rename or delete it, and it goes away with the last one. It shows how each
+translation is doing and how many of the words you know, and has **Add
+language book…** for the next one.
+
+The dialog to add a book has two places next to each other: the book in the
+language you are learning, and the same book in a language you read.
+
+- **You have both**: drop the two files (PDF, EPUB) on the Language learning
+  collection or the dialog at once. Kotoba reads them and sees which is which, by the languages you
+  read. You can also fill the places one by one, with a file or a book from
+  your library, and swap them with the arrows. If it got a language wrong,
+  choose the right one under the book.
+- **You have one**: choose **Use a machine translation**, or **Add without a
+  translation**: looking up words and the listening modes work too.
+
+Then it shows how the matching or translating is coming along, and offers the
+dictionary for that language. **Start reading** works at once; the
+translation comes in when it is there. When hardly any sentences match,
+Kotoba says that these don't look like the same book, and you can choose
+another.
+
+The menu of a book you learn with has **Translation…** to change the
+translation or correct it, and **Remove from Language learning**, which makes it a normal
+book again and keeps its translation and your words. In the open book, **Learn
+Spanish with this book** under the translation button does the same, and turns
+it back on. A normal book has that button when it is in a language you don't
+read and a voice speaks. Which languages you read is set in **Settings > Languages**.
+
+- **The book in another language**: Kotoba matches the chapters and then the
+  sentences. The first time it downloads a model for this (485 MB). Under
+  **Chapters** you can correct a chapter that was matched wrongly. For one sentence, right-click it and
+  choose **Correct the translation…**. Your corrections are kept when the
+  books are read in again.
+- **Machine translation**, for when you have no such edition. It is made on
+  your computer (the model is 3 GB) and takes half an hour to a few hours for
+  a novel. You can read what is done meanwhile. It is clearly worse than a
+  published translation, most of all from Chinese and Japanese.
+
+The translation button at the top of the open book shows it **Beside** the
+text, **Under** each sentence, or **On tap**: hidden until you click the button behind a
+sentence. **Beside** keeps the two in step: a
+sentence starts on a new line where they would drift apart. A long sentence goes in parts, cut at its commas, and so does its
+translation; a book you added before this gets them when you re-extract it. How
+well two editions match depends on the translation. A free or
+shortened one has sentences without a counterpart.
+
+**Words.** In a book you are learning from, a click on a word opens what it
+means, with its base form and, for Chinese and Japanese, its reading. With an
+edition or a translation, **In this sentence** shows which word of it says the
+one you clicked, and that one of its meanings is on top, marked *here*. With
+"probably" the dictionary doesn't confirm it, so take it as a good guess;
+often a translation has no single word for it, and then Kotoba says that.
+Below the meanings are its kanji or characters and other sentences with it,
+from the dictionary and from the chapter. How much there is depends on the
+dictionary: Japanese has the most. When it
+is part of a saying or a longer word there, that comes first. The speaker
+button says just the word. The first time, Kotoba offers to download the
+dictionary; Chinese words are only told apart well once it is there. When
+there is none in your language it falls back to English and says so. **Save** keeps the word
+with its sentence and translation; you can add a note. Say how well you know
+it with **New / Learning / Known**. For Chinese and Japanese, **Not the right
+word?** splits a word or joins it with the next.
+
+**Where a click starts reading.** Until a book has been read aloud since you
+opened it, a click in the text starts there; the note above the text says so,
+and **Look up words instead** skips it if you only want to read. From then on
+a click looks the word up. To read on from another place, press ▶, which
+appears in the margin beside the line under your mouse. Double-clicking a
+word, or **Read from here** in its popup or the right-click menu, starts at that word. With **Click a word to look it up** off, one
+click does it.
+
+The word under your mouse lights up: that is the one a click looks up. With an
+edition or a translation next to it, the same word lights up there too, and
+the other way round. While the book is read out loud, the translation shows
+the whole sentence. A dotted line means "probably"; when Kotoba isn't
+sure enough, only the sentence lights up. Turn it off with **Show the same word
+in the translation**.
+
+**JLPT level under words**, for Japanese: the line under a word shows how hard
+it is, from N5 (easy, green) to N1 (hard, pink). The colours are listed below
+the switch, and the popup of a word says its level too. Names are purple. Particles,
+endings and numbers have no line, and neither has a word that is not on the
+lists. There is no official list, so take the level as a good guess.
+
+**Words** in the sidebar lists what you saved. It is there once you have a book
+to learn with. Hear a word or its sentence,
+open its book at the sentence, or choose **Export** for an Anki deck with the audio of
+each sentence, or a CSV file. Kotoba has no flashcards of its own.
+
+**Colour new and learning words** marks them in the text. The library shows
+how much of the words of each such book you know. **I know them all** marks a
+chapter's new words as known at once.
+
+**Pace.** Click the speed in the player bar, or the same button, to choose how
+fast the book is read:
+
+| Pace | What you hear |
+|---|---|
+| Very slow | 0.6x |
+| Slow | 0.75x |
+| Relaxed | 0.9x |
+| Normal | As the voice reads it |
+| Fast | 1.25x |
+
+It is remembered for each language, and you can still move the speed. The
+turtle button (`S`) says the current sentence again slowly; press it again to
+hear it slower still, and once more for slowly again.
+
+**Listening.** Under the same button: **Pause after a sentence**, **Say each
+sentence** 2, 3 or 5 times, and **Read the translation out loud too** (needs a
+voice that speaks that language). To repeat a part, select it, right-click
+and choose **Repeat the selection**.
+A change counts at once, also in the middle of a pause. Going on past the repeated part ends the
+repeating.
+
+**From the phone** you add a book the same way: **+ > Add a language book**
+in its Library, or **Add to Language learning…** in a book's menu. **Choose both files**
+takes the book in two languages at once and Kotoba sees which is which; you can
+also take either of them from the library, or have a machine translation made.
+Your computer does the work, so it has to be in reach; it goes on when you put
+the phone away. **Translation…** in the book's menu shows how far it is, and is
+where you choose another one.
+
+**On the phone** the translation stands under the text, also offline for a
+downloaded book. Tapping a word looks it up on the computer, so it needs the
+connection; without it, a tap reads from there as always. The listening modes
+are in the **Aa** sheet of a book you stream or downloaded (not of an M4B or
+MP3 file), and **Settings > Saved words** has your list.
+
+Kokoro, Zonos 3 and VoxCPM2 read Chinese and Japanese. Kokoro is what a book
+starts with. Its makers rate those voices below the English ones (Japanese a
+C, Chinese a D), so listen to the others too and choose the one you like for each language in
+**Settings > Voices**.
+
 ## Phone voice
 
 Without your computer the phone plays the audio saved on it. For everything
@@ -290,6 +484,33 @@ needs nothing prepared.
   phone or the computer, from the sentence you stopped at.
 - Voices that need an internet connection send the text to a server. Kotoba
   doesn't offer those.
+
+## Reading an EPUB without the computer
+
+**With no computer at all**, choose **Add a book** on the app's first screen, or
+open an EPUB with Kotoba. It goes straight into the Library. You can pair later
+under **Settings > Pair with your computer**: the books on the phone stay, with
+your place and bookmarks. Other files, such as PDFs, are kept and sent once you
+pair.
+
+**With a paired computer**, open or pick an EPUB while it is out of reach, and the
+Library shows it under the files waiting to be sent, with **Read on this
+phone**. The phone takes out the text itself and the
+[phone voice](#phone-voice) reads it, also when that is set to **Off** for your
+other books. Chapters, read-along, pictures, bookmarks and your place in the
+book all work.
+
+- Such a book is marked **Only on this phone**. Hold it, or tap ⋮, for **Send to
+  computer** and **Remove from this phone**. Removing it also removes your place
+  and bookmarks in it.
+- The file still goes to your computer when it's in reach. That gives a second,
+  separate book in your library, with Kotoba's own voices. Your place and
+  bookmarks aren't carried over to it.
+- Notes, front matter and printed contents pages are skipped. The computer reads
+  difficult books better: it also knows a book's own styles and lets you correct
+  the text.
+- EPUBs with copy protection (DRM) can't be read. PDF, Word and other files need
+  the computer.
 
 ## Choosing a voice on the phone
 
@@ -323,7 +544,8 @@ keeps the sentence's text, not just a time, so it still makes sense in the
 list.
 
 **On the desktop**
-- Press `B` (or the bookmark button in the player bar) to bookmark the
+- Press `B` (or the bookmark button beside the book's title in the player
+  bar) to bookmark the
   sentence being played. Right-click any sentence in the text for
   **Bookmark** or **Bookmark with note...**; select several sentences first
   and right-click inside the selection to bookmark them as one passage.
@@ -419,7 +641,8 @@ The Download button opens a dialog to export the whole document as an M4B
 (with chapters) or MP3. Exports are always produced at 1.0x, regardless of
 the document's live playback speed: 1.0x is cheaper to synthesize (no
 `ffmpeg atempo` derivation pass) and lossless, and every audiobook app
-already has its own speed control. Exports are written to
+already has its own speed control. A book in several voices asks whether you
+want it as you hear it or in one voice. Exports are written to
 `data/docs/<id>/exports/`.
 
 ## Backing up and moving to a new computer
@@ -469,7 +692,8 @@ To move to a new computer:
 
 ## Phone companion
 
-The Android companion app plays your library on the phone. It pairs with
+The Android companion app plays your library on the phone. It can also be used
+[on its own](#reading-an-epub-without-the-computer), for EPUBs. It pairs with
 the desktop app once by scanning a QR code and afterwards reconnects on its
 own over your local network. The desktop app lists paired phones and can
 revoke them. Traffic goes over HTTPS with a pinned self-signed certificate
@@ -488,7 +712,9 @@ or partly downloaded), under *Offline · showing books on this phone*; its
 shelves, search and Continue row look at those books only. Back in reach of
 the computer, the whole library is there again. A book still downloading plays the parts already on the phone
 and skips the ones that aren't; past the last saved part it waits for the
-computer. Saving as MP3/M4B and sending books need the computer.
+computer. Saving as MP3/M4B and sending books need the computer. An EPUB can be
+read without it: see [Reading an EPUB without the
+computer](#reading-an-epub-without-the-computer).
 
 For only a few chapters, open the book, tap ⋮ and choose **Save some
 chapters**. The chapter you are in is selected already; add the ones you want

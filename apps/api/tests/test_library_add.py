@@ -1,0 +1,148 @@
+"""Books added in the app go into the library folder (`app/services/library_add.py`)."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from app.services import library_add, library_io, library_scan
+from tests.dbwrite import write
+from tests.test_library import _build_epub_bytes, _configure_library, _wait_until_all_ready, fake_extraction  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("fake_extraction")
+
+
+async def add(client, name="Postwar.epub", data=None, **params) -> dict:
+    r = await client.post("/api/docs", params={"library": "true", **params}, files={"file": (name, data or _build_epub_bytes(), "application/epub+zip")})
+    assert r.status_code in (200, 201), r.text
+    return r.json()
+
+
+async def placed(client, *, count=1) -> list[dict]:
+    for _ in range(100):
+        docs = (await client.get("/api/docs")).json()
+        if sum(d["library_book_id"] is not None for d in docs) >= count:
+            break
+        await asyncio.sleep(0.02)
+    return docs
+
+
+def names(folder) -> list[str]:
+    return sorted(p.name for p in folder.iterdir())
+
+
+@pytest.fixture
+def folder(tmp_path):
+    (tmp_path / "Books").mkdir()
+    return tmp_path / "Books"
+
+
+async def test_an_added_book_is_in_the_folder_and_stays_one_book(client, monkeypatch, folder, tmp_path):
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    doc = await add(client)
+    (made,) = await placed(client)
+    assert made["id"] == doc["id"] and made["library_book_id"] == "Postwar.epub"
+    assert names(folder) == ["Postwar.epub"] and (folder / "Postwar.epub").read_bytes() == _build_epub_bytes()
+    r = (await client.post("/api/library/sync")).json()
+    assert (r["imported"], r["skipped"]) == (0, 1)
+
+
+async def test_nothing_is_overwritten(client, monkeypatch, folder, tmp_path):
+    (folder / "postwar.pdf").write_bytes(b"another book")
+    (folder / "sub").mkdir()
+    await client.put("/api/settings", json={})
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+    await write(client.app.state.db, "UPDATE settings SET library_folder_path = ?", (str(folder),))
+    await add(client)
+    await placed(client)
+    assert names(folder) == ["Postwar (2).epub", "postwar.pdf", "sub"]
+    assert (folder / "postwar.pdf").read_bytes() == b"another book"
+
+
+async def test_a_file_that_is_in_the_folder_already_is_not_copied(client, monkeypatch, folder, tmp_path):
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    (folder / "sub").mkdir()
+    (folder / "sub" / "dl_123.epub").write_bytes(_build_epub_bytes())  # not synced yet
+    await add(client)
+    (doc,) = await placed(client)
+    assert doc["library_book_id"] == "sub/dl_123.epub" and names(folder) == ["sub"]
+
+
+async def test_adding_the_same_book_again_answers_the_one_there_is(client, monkeypatch, folder, tmp_path):
+    first = await add(client)  # no folder yet: kept in Kotoba only
+    await _wait_until_all_ready(client)
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    assert (await client.get(f"/api/docs/{first['id']}")).json()["library_book_id"] is None and names(folder) == []
+    assert (await add(client, reuse="true"))["id"] == first["id"]
+    (doc,) = await placed(client)
+    assert doc["library_book_id"] == "Postwar.epub"
+    assert (await add(client, reuse="true"))["id"] == first["id"]
+    await asyncio.sleep(0.1)
+    assert names(folder) == ["Postwar.epub"]
+
+
+async def test_without_library_or_a_folder_or_when_only_listening_nothing_is_put_there(client, monkeypatch, folder, tmp_path):
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    await add(client, library="false")
+    await client.put("/api/settings", json={"default_ephemeral": True})
+    await add(client, name="Once.epub")
+    await _wait_until_all_ready(client)
+    await client.post("/api/library/sync")
+    assert names(folder) == []
+
+
+async def test_a_folder_that_is_away_gets_the_book_later(client, monkeypatch, folder, tmp_path):
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    real = library_io.run
+
+    async def away(where, fn, *args, **kw):
+        raise library_scan.LibraryUnreachable(where)
+
+    monkeypatch.setattr(library_io, "run", away)
+    await add(client)
+    await _wait_until_all_ready(client)
+    await asyncio.sleep(0.1)
+    assert names(folder) == [] and (await client.get("/api/library/status")).json()["reachable"] is False
+    monkeypatch.setattr(library_io, "run", real)
+    assert (await client.post("/api/library/sync")).json()["imported"] == 0
+    (doc,) = await placed(client)
+    assert doc["library_book_id"] == "Postwar.epub" and names(folder) == ["Postwar.epub"]
+
+
+async def test_a_full_disk_leaves_no_half_file(client, monkeypatch, folder, tmp_path):
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(library_add.os, "rename", full)
+    await add(client)
+    (doc,) = await _wait_until_all_ready(client)
+    await asyncio.sleep(0.1)
+    assert names(folder) == [] and doc["status"] == "ready"
+    monkeypatch.undo()
+
+
+async def test_thrown_out_and_put_back(client, monkeypatch, folder, tmp_path):
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    doc = await add(client, name="../../a:b?.epub")
+    (made,) = await placed(client)
+    assert names(folder) == [made["library_book_id"]] and "/" not in made["library_book_id"]
+    await client.delete(f"/api/docs/{doc['id']}")
+    assert (await client.post("/api/library/sync")).json()["imported"] == 0
+    await client.post(f"/api/docs/{doc['id']}/restore")
+    assert len((await client.get("/api/docs")).json()) == 1
+
+
+def test_a_file_that_comes_during_the_copy_is_not_overwritten(tmp_path):
+    (tmp_path / "doc").mkdir()
+    (tmp_path / "Books").mkdir()
+    stored = tmp_path / "doc" / "source.epub"
+    stored.write_bytes(b"ours")
+
+    def progress():
+        (tmp_path / "Books" / "Postwar.epub").write_bytes(b"theirs")
+
+    assert library_add._put(tmp_path / "Books", stored, "Postwar", {"Postwar.epub"}, progress=progress) == "Postwar (2).epub"
+    assert (tmp_path / "Books" / "Postwar.epub").read_bytes() == b"theirs" and names(tmp_path / "Books") == ["Postwar (2).epub", "Postwar.epub"]

@@ -120,9 +120,10 @@ from multiprocessing.managers import SyncManager
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-import aiosqlite
 
-from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, early_text, host_load, import_preview, pronunciation, reading_progress, shutdown
+from app.db import Database, Transaction
+from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, early_text, host_load, import_preview, mixed_voices, pronunciation, reading_progress, shutdown
+from app.services.background import start_task
 from app.services.child_process import exit_with_parent
 from app.services.events import GLOBAL_TOPIC, EventBus
 
@@ -484,6 +485,55 @@ def source_extension(filename: str) -> str:
     return "md" if ext == "markdown" else ext
 
 
+# Enough of a file's start to tell the formats with magic bytes apart: a PDF
+# starts with "%PDF", a zip (EPUB, Word) with "PK", and a MOBI is a Palm
+# database whose type and creator follow a 60-byte header.
+SNIFF_BYTES = 68
+
+
+def sniff_head(head: bytes) -> str | None:
+    """What a file's first `SNIFF_BYTES` say it is: "pdf", "mobi", "zip"
+    (an EPUB or a Word document: `sniff_zip` tells which) or `None` (text,
+    or something not supported)."""
+    if head.startswith(b"%PDF"):
+        return "pdf"
+    if head.startswith(b"PK\x03\x04"):
+        return "zip"
+    if head[60:68] == b"BOOKMOBI":
+        return "mobi"
+    return None
+
+
+def sniff_zip(path: Path) -> str | None:
+    """"epub" or "docx" for a zip, by what it holds; `None` for any other
+    zip, or one that can't be read."""
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(path) as zf:
+            names = set(zf.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return None
+    if "mimetype" in names or "META-INF/container.xml" in names:
+        return "epub"
+    if "word/document.xml" in names:
+        return "docx"
+    return None
+
+
+def sniff_format(path: Path) -> str | None:
+    """A file's format by its content rather than its name (#204): an EPUB
+    called `.pdf` is an EPUB. `None` when the content doesn't say (text and
+    Markdown have no magic bytes) or the file can't be read."""
+    try:
+        with path.open("rb") as f:
+            head = f.read(SNIFF_BYTES)
+    except OSError:
+        return None
+    kind = sniff_head(head)
+    return sniff_zip(path) if kind == "zip" else kind
+
+
 def source_path(doc_dir: Path) -> Path:
     """Returns the doc's stored source file -- `source.<ext>`,
     whichever of `_SOURCE_EXTENSIONS` exists on disk -- so every call site that used
@@ -541,6 +591,84 @@ def _relocate_position(
     return (position_sentence_id, True) if position_sentence_id in ids else None
 
 
+def _moved_position(
+    old_sentences: list[bookmarks.Sent] | None, old_position: str, doc_dir: Path
+) -> tuple[str, list[Any]]:
+    """The part of the `documents` update that moves the saved position
+    along to the new text, and its parameters. Reads the new files."""
+    moved = _relocate_position(old_sentences, old_position, doc_dir)
+    if moved is None:
+        return ", position_sentence_id = NULL, position_offset_s = 0.0, reading_progress = 0.0", []
+    new_position, same_sentence = moved
+    sql = ", position_sentence_id = ?"
+    params: list[Any] = [new_position]
+    if not same_sentence:  # the offset is seconds into the old sentence
+        sql += ", position_offset_s = 0.0"
+    fraction = reading_progress.fraction_for_sentence(doc_dir, new_position)
+    if fraction is not None:
+        sql += ", reading_progress = ?"
+        params.append(fraction)
+    return sql, params
+
+
+async def _store_extracted(
+    tx: Transaction,
+    doc_id: str,
+    job_id: str,
+    result: dict[str, Any],
+    *,
+    installed: audio_rematch.Installed | None,
+    new_sentences: list[bookmarks.Sent] | None,
+    body_start: Any,
+    voice: doc_language.VoiceChoice | None,
+    position_sql: str,
+    position_params: list[Any],
+    message: str,
+    finished_at: str,
+) -> str:
+    """Everything a finished extraction changes in the database. Returns the
+    document's title. The audio rows and the bookmarks are best effort: when
+    one of them fails, all of its own changes are undone and the book still
+    becomes `ready`."""
+    from app.services.body_start import BODY_START_VERSION
+
+    if installed is not None:
+        try:
+            async with tx.savepoint():
+                await audio_rematch.sync_rows(tx, doc_id, installed)
+        except Exception:
+            _log.warning("updating the audio rows of document %s failed", doc_id, exc_info=True)
+    # Bookmarks anchor on those same positional ids: re-resolve them.
+    try:
+        async with tx.savepoint():
+            await bookmarks.reanchor(tx, doc_id, new_sentences)
+    except Exception:
+        _log.warning("bookmark re-anchoring failed for document %s", doc_id, exc_info=True)
+    if voice is not None:
+        await doc_language.store_voice(tx, doc_id, voice)
+
+    cur = await tx.execute("SELECT title, title_override FROM documents WHERE id = ?", (doc_id,))
+    row = await cur.fetchone()
+    title = resolve_title(row["title"] if row else "", result["title"], row["title_override"] if row else None)
+    await tx.execute(
+        "UPDATE documents SET status = 'ready', title = ?, page_count = ?, total_words = ?, error = NULL, "
+        "extract_stage = NULL, extract_pct = NULL, language = ?, language_version = ?, "
+        "body_start_chapter_id = ?, body_start_sentence_id = ?, body_start_reason = ?, "
+        f"body_start_version = ?{position_sql} WHERE id = ?",
+        (
+            title, result["page_count"], result["total_words"],
+            result.get("language"), doc_language.LANGUAGE_VERSION,
+            body_start.chapter_id, body_start.sentence_id, body_start.reason, BODY_START_VERSION,
+            *position_params, doc_id,
+        ),
+    )
+    await tx.execute(
+        "UPDATE jobs SET status = 'done', progress = 100, message = ?, finished_at = ? WHERE id = ?",
+        (message, finished_at, job_id),
+    )
+    return title
+
+
 def _friendly_error(raw_error: str) -> str:
     """Map known-ugly exception text from the extraction worker to a
     message fit for `documents.error` / the UI. pypdfium2 raises
@@ -555,6 +683,9 @@ def _friendly_error(raw_error: str) -> str:
         return "This file has scanned pages. Reading them needs Tesseract, which is not installed"
     if "failed loading language" in lowered:
         return "This file has scanned pages, but Tesseract's language data for reading them is missing"
+    if "data format error" in lowered:
+        # PDFium on a file that isn't a PDF, or is a damaged one (#204).
+        return "This file can't be read as a PDF: it is damaged, or another kind of file with a .pdf name"
     return raw_error
 
 
@@ -587,7 +718,7 @@ def _run_pipeline_in_worker(
     args only — no queue/DB/event-loop objects other than the Manager queue
     proxy, which is designed to cross process boundaries).
     """
-    from textpipe import pipeline
+    from textpipe import language, pipeline
     from textpipe.types import PipelineOptions
 
     opts = PipelineOptions(**opts_dict)
@@ -643,7 +774,7 @@ def _run_pipeline_in_worker(
     )
     _write_new_outputs(document_text, chunks, outdir)
 
-    total_words = sum(len(b.text.split()) for b in document_text.blocks)
+    total_words = sum(language.count_words(b.text) for b in document_text.blocks)
     return {
         "title": document_text.title,
         "page_count": document_text.page_count,
@@ -712,7 +843,7 @@ def _extract_cover_in_worker(source_file_path: str, doc_dir: str) -> str | None:
 
 
 async def _publish_extract_progress(
-    db: aiosqlite.Connection,
+    db: Database,
     bus: EventBus,
     doc_id: str,
     job_id: str,
@@ -727,21 +858,21 @@ async def _publish_extract_progress(
     connection per document). Called at most every `_PROGRESS_MIN_INTERVAL_S`
     / `_PROGRESS_MIN_PCT_DELTA` per document -- see `on_progress` in
     `_run_extraction_admitted`."""
-    await db.execute(
-        "UPDATE documents SET extract_stage = ?, extract_pct = ? WHERE id = ?",
-        (stage, pct, doc_id),
-    )
-    await db.execute(
-        "UPDATE jobs SET progress = ?, progress_json = ? WHERE id = ?",
-        (pct or 0, json.dumps({"stage": stage, "pct": pct}), job_id),
-    )
-    await db.commit()
+    async with db.transaction() as tx:
+        await tx.execute(
+            "UPDATE documents SET extract_stage = ?, extract_pct = ? WHERE id = ?",
+            (stage, pct, doc_id),
+        )
+        await tx.execute(
+            "UPDATE jobs SET progress = ?, progress_json = ? WHERE id = ?",
+            (pct or 0, json.dumps({"stage": stage, "pct": pct}), job_id),
+        )
     await bus.publish(f"doc:{doc_id}", "extract.progress", {"stage": stage, "pct": pct})
     await bus.publish(GLOBAL_TOPIC, "extract.progress", {"doc_id": doc_id, "stage": stage, "pct": pct})
 
 
 async def _open_early(
-    db: aiosqlite.Connection,
+    db: Database,
     bus: EventBus,
     doc_id: str,
     doc_dir: Path,
@@ -754,29 +885,35 @@ async def _open_early(
     text begins, so positions, bookmarks and audio made now stay valid.
     Never raises: at worst the book opens when it is complete."""
     try:
-        cur = await db.execute("SELECT title, title_override, language_override, deleted_at FROM documents WHERE id = ?", (doc_id,))
-        row = await cur.fetchone()
-        if row is None or row["deleted_at"] is not None:
-            return
-        installed = await asyncio.to_thread(audio_rematch.install, doc_dir, audio_rematch.EARLY_SUFFIX)
-        await audio_rematch.sync_rows(db, doc_id, installed)
-        # Before it opens, like for a finished book: nothing may be made in
-        # the old voice.
-        await doc_language.auto_pick_voice(db, engines, doc_id, row["language_override"] or part["language"])
         from app.services import body_start as body_start_service
 
-        # `total_words` stays empty: it marks a completed import.
-        await db.execute(
-            "UPDATE documents SET title = ?, page_count = ?, language = ?, language_version = ?, "
-            "body_start_chapter_id = ?, body_start_sentence_id = ?, body_start_reason = ?, "
-            "body_start_version = ? WHERE id = ?",
-            (
-                resolve_title(row["title"], part["title"], row["title_override"]), part["page_count"],
-                part["language"], doc_language.LANGUAGE_VERSION, *part["body_start"],
-                body_start_service.BODY_START_VERSION, doc_id,
-            ),
-        )
-        await db.commit()
+        find = "SELECT title, title_override, language_override FROM documents WHERE id = ? AND deleted_at IS NULL"
+        row = await (await db.execute(find, (doc_id,))).fetchone()
+        if row is None:
+            return
+        installed = await asyncio.to_thread(audio_rematch.install, doc_dir, audio_rematch.EARLY_SUFFIX)
+        voice = await doc_language.choose_voice(db, engines, doc_id, row["language_override"] or part["language"])
+        async with db.transaction() as tx:
+            row = await (await tx.execute(find, (doc_id,))).fetchone()
+            if row is None:
+                return
+            await audio_rematch.sync_rows(tx, doc_id, installed)
+            # Together with the text, like for a finished book: nothing may
+            # be made in the old voice.
+            if voice is not None:
+                await doc_language.store_voice(tx, doc_id, voice)
+            # `total_words` stays empty: it marks a completed import.
+            await tx.execute(
+                "UPDATE documents SET title = ?, page_count = ?, language = ?, language_version = ?, "
+                "body_start_chapter_id = ?, body_start_sentence_id = ?, body_start_reason = ?, "
+                "body_start_version = ? WHERE id = ?",
+                (
+                    resolve_title(row["title"], part["title"], row["title_override"]), part["page_count"],
+                    part["language"], doc_language.LANGUAGE_VERSION, *part["body_start"],
+                    body_start_service.BODY_START_VERSION, doc_id,
+                ),
+            )
+        await mixed_voices.settle_doc(db, doc_id)
         scheduler.invalidate_doc(doc_id)
         early_text.opened(doc_id)
         await bus.publish(f"doc:{doc_id}", "extract.readable", {"doc_id": doc_id})
@@ -806,7 +943,7 @@ def _drain_progress(queue: Any, loop: asyncio.AbstractEventLoop, on_progress) ->
 
 async def run_extraction(
     *,
-    db: aiosqlite.Connection,
+    db: Database,
     bus: EventBus,
     doc_id: str,
     doc_dir: Path,
@@ -825,7 +962,7 @@ async def run_extraction(
 
     `engines` (the app's `EngineManager`), when given, lets a document's
     first extraction switch it to a voice in its language (see
-    `doc_language.auto_pick_voice`); re-extraction leaves it out.
+    `doc_language.choose_voice`); re-extraction leaves it out.
 
     `scheduler`, when given, lets a first extraction open a long book as
     soon as its first chapters are done (`_open_early`); re-extraction
@@ -857,7 +994,7 @@ async def run_extraction(
                 await asyncio.gather(preview, return_exceptions=True)
 
 
-async def _was_complete(db: aiosqlite.Connection, doc_id: str) -> bool:
+async def _was_complete(db: Database, doc_id: str) -> bool:
     """Whether the book's text was ever read to the end: every successful
     extraction sets `total_words`."""
     cur = await db.execute("SELECT total_words FROM documents WHERE id = ?", (doc_id,))
@@ -867,7 +1004,7 @@ async def _was_complete(db: aiosqlite.Connection, doc_id: str) -> bool:
 
 async def _run_extraction_admitted(
     *,
-    db: aiosqlite.Connection,
+    db: Database,
     bus: EventBus,
     doc_id: str,
     doc_dir: Path,
@@ -879,17 +1016,17 @@ async def _run_extraction_admitted(
 ) -> None:
     job_id = f"job-{uuid.uuid4().hex[:12]}"
     now = _now_iso()
-    await db.execute(
-        "INSERT INTO jobs (id, doc_id, kind, status, progress, message, created_at) "
-        "VALUES (?, ?, 'extract', 'running', 0, 'starting', ?)",
-        (job_id, doc_id, now),
-    )
-    await db.execute(
-        "UPDATE documents SET status = 'extracting', extract_stage = 'starting', extract_pct = NULL "
-        "WHERE id = ?",
-        (doc_id,),
-    )
-    await db.commit()
+    async with db.transaction() as tx:
+        await tx.execute(
+            "INSERT INTO jobs (id, doc_id, kind, status, progress, message, created_at) "
+            "VALUES (?, ?, 'extract', 'running', 0, 'starting', ?)",
+            (job_id, doc_id, now),
+        )
+        await tx.execute(
+            "UPDATE documents SET status = 'extracting', extract_stage = 'starting', extract_pct = NULL "
+            "WHERE id = ?",
+            (doc_id,),
+        )
     await bus.publish(f"doc:{doc_id}", "extract.progress", {"stage": "starting", "pct": None})
     await bus.publish(GLOBAL_TOPIC, "extract.progress", {"doc_id": doc_id, "stage": "starting", "pct": None})
 
@@ -934,7 +1071,7 @@ async def _run_extraction_admitted(
         if not (stage_changed or pct_moved or time_elapsed):
             return
         last_stage, last_pct, last_published_at = stage, pct, now_mono
-        asyncio.ensure_future(_publish_extract_progress(db, bus, doc_id, job_id, stage, pct))
+        start_task(_publish_extract_progress(db, bus, doc_id, job_id, stage, pct))
 
     # What the saved position's id means now; the worker replaces this file.
     # All of it, not just that sentence: the position can still move while
@@ -1007,82 +1144,50 @@ async def _run_extraction_admitted(
         result = None
 
     if error is None and result is not None:
-        row_cur = await db.execute(
-            "SELECT title, title_override, library_book_id, total_words "
-            "FROM documents WHERE id = ?", (doc_id,)
-        )
-        doc_row = await row_cur.fetchone()
-        current_title = doc_row["title"] if doc_row else ""
-        new_title = resolve_title(
-            current_title, result["title"], doc_row["title_override"] if doc_row else None
-        )
-
-        if installed is not None:
-            try:
-                await audio_rematch.sync_rows(db, doc_id, installed)
-            except Exception:
-                _log.warning("updating the audio rows of document %s failed", doc_id, exc_info=True)
-
-        # Bookmarks anchor on those same positional ids: re-resolve them.
-        try:
-            await bookmarks.reanchor(db, doc_id, doc_dir)
-        except Exception:
-            _log.warning("bookmark re-anchoring failed for document %s", doc_id, exc_info=True)
-
-        set_clause = (
-            "status = 'ready', title = ?, page_count = ?, total_words = ?, error = NULL, "
-            "extract_stage = NULL, extract_pct = NULL, language = ?, language_version = ?"
-        )
-        params: list[Any] = [
-            new_title, result["page_count"], result["total_words"],
-            result.get("language"), doc_language.LANGUAGE_VERSION,
-        ]
         from app.services import body_start as body_start_service
 
+        # The slow parts first, then everything is saved in one transaction.
+        row_cur = await db.execute("SELECT library_book_id, total_words FROM documents WHERE id = ?", (doc_id,))
+        doc_row = await row_cur.fetchone()
+        new_sentences = await asyncio.to_thread(bookmarks.load_sentences, doc_dir)
         bs = await body_start_service.compute(doc_dir)
-        set_clause += (
-            ", body_start_chapter_id = ?, body_start_sentence_id = ?, body_start_reason = ?, "
-            "body_start_version = ?"
-        )
-        params += [bs.chapter_id, bs.sentence_id, bs.reason, body_start_service.BODY_START_VERSION]
         # First extraction only (`total_words` is set by every successful
-        # one): a re-extraction never changes a book's voice. Before the
-        # 'ready' update: asking the engine for its voices yields, and every
-        # request shares this connection, so a doc read in between would be
-        # ready (and maybe already queued for audio) in the old voice.
+        # one): a re-extraction never changes a book's voice.
+        voice: doc_language.VoiceChoice | None = None
         if engines is not None and doc_row is not None and doc_row["total_words"] is None:
             try:
-                await doc_language.auto_pick_voice(
+                voice = await doc_language.choose_voice(
                     db, engines, doc_id, chosen_language or result.get("language")
                 )
             except Exception:
                 _log.warning("picking a voice for document %s failed", doc_id, exc_info=True)
-        # Last, so a position saved during any of the above is moved too.
-        pos_cur = await db.execute("SELECT position_sentence_id FROM documents WHERE id = ?", (doc_id,))
-        pos_row = await pos_cur.fetchone()
-        old_position = pos_row["position_sentence_id"] if pos_row else None
-        if old_position:
-            moved = await asyncio.to_thread(_relocate_position, old_sentences, old_position, doc_dir)
-            if moved is None:
-                set_clause += ", position_sentence_id = NULL, position_offset_s = 0.0, reading_progress = 0.0"
-            else:
-                new_position, same_sentence = moved
-                set_clause += ", position_sentence_id = ?"
-                params.append(new_position)
-                if not same_sentence:  # the offset is seconds into the old sentence
-                    set_clause += ", position_offset_s = 0.0"
-                # Char offsets shift even when the id doesn't.
-                reading_progress.invalidate(doc_dir)
-                fraction = reading_progress.fraction_for_sentence(doc_dir, new_position)
-                if fraction is not None:
-                    set_clause += ", reading_progress = ?"
-                    params.append(fraction)
-        await db.execute(f"UPDATE documents SET {set_clause} WHERE id = ?", (*params, doc_id))
-        await db.execute(
-            "UPDATE jobs SET status = 'done', progress = 100, message = ?, finished_at = ? WHERE id = ?",
-            (f"extracted in {elapsed:.2f}s", finished_at, job_id),
-        )
-        await db.commit()
+        # Char offsets shift even when the position's id doesn't.
+        reading_progress.invalidate(doc_dir)
+
+        find_position = "SELECT position_sentence_id FROM documents WHERE id = ?"
+        while True:
+            pos_row = await (await db.execute(find_position, (doc_id,))).fetchone()
+            old_position = pos_row["position_sentence_id"] if pos_row else None
+            position_sql, position_params = "", []
+            if old_position:
+                position_sql, position_params = await asyncio.to_thread(
+                    _moved_position, old_sentences, old_position, doc_dir
+                )
+            async with db.transaction() as tx:
+                pos_row = await (await tx.execute(find_position, (doc_id,))).fetchone()
+                if (pos_row["position_sentence_id"] if pos_row else None) != old_position:
+                    continue  # saved during any of the above: move that one
+                new_title = await _store_extracted(
+                    tx, doc_id, job_id, result,
+                    installed=installed, new_sentences=new_sentences, body_start=bs, voice=voice,
+                    position_sql=position_sql, position_params=position_params,
+                    message=f"extracted in {elapsed:.2f}s", finished_at=finished_at,
+                )
+            break
+        try:
+            await mixed_voices.settle_doc(db, doc_id)
+        except Exception:
+            _log.warning("checking the audio rows of document %s failed", doc_id, exc_info=True)
         (doc_dir / bookmarks.ANCHOR_FILE).unlink(missing_ok=True)  # the text is here now
         early_text.closed(doc_id)  # only now: `readable` must not drop out in between
         # Author / series from the source file (overrides stay untouched).
@@ -1113,7 +1218,7 @@ async def _run_extraction_admitted(
         # position can be mapped (the sync that imported this file
         # couldn't -- see services/koreader_sidecar.py). Best-effort, like
         # the cover below. Imported lazily: library_sync imports
-        # routers/documents.py, which imports this module.
+        # services/documents.py, which imports this module.
         if doc_row is not None and doc_row["library_book_id"]:
             try:
                 from app.services import koreader_sidecar
@@ -1153,23 +1258,23 @@ async def _run_extraction_admitted(
             _log.warning("cover generation failed for document %s", doc_id, exc_info=True)
     else:
         early_text.closed(doc_id)
-        await db.execute(
-            "UPDATE documents SET status = 'failed', error = ?, extract_stage = NULL, extract_pct = NULL "
-            "WHERE id = ?",
-            (error, doc_id),
-        )
-        await db.execute(
-            "UPDATE jobs SET status = 'failed', message = ?, finished_at = ? WHERE id = ?",
-            (error, finished_at, job_id),
-        )
-        await db.commit()
+        async with db.transaction() as tx:
+            await tx.execute(
+                "UPDATE documents SET status = 'failed', error = ?, extract_stage = NULL, extract_pct = NULL "
+                "WHERE id = ?",
+                (error, doc_id),
+            )
+            await tx.execute(
+                "UPDATE jobs SET status = 'failed', message = ?, finished_at = ? WHERE id = ?",
+                (error, finished_at, job_id),
+            )
         failed_payload = {"doc_id": doc_id, "error": error}
         await bus.publish(f"doc:{doc_id}", "extract.failed", failed_payload)
         # See the matching comment on `extract.done` above.
         await bus.publish(GLOBAL_TOPIC, "extract.failed", failed_payload)
 
 
-async def backfill_titles(db: aiosqlite.Connection, docs_dir: Path) -> int:
+async def backfill_titles(db: Database, docs_dir: Path) -> int:
     """One-off, idempotent backfill for docs extracted before `resolve_title`
     started being applied in `run_extraction`: for every `ready` doc whose
     title still equals its filename stem, re-derive the title from its
@@ -1178,7 +1283,7 @@ async def backfill_titles(db: aiosqlite.Connection, docs_dir: Path) -> int:
     number of documents updated, purely so the caller can log it."""
     cur = await db.execute("SELECT id, title, filename FROM documents WHERE status = 'ready'")
     rows = await cur.fetchall()
-    updated = 0
+    new_titles: list[tuple[str, str, str]] = []  # (new, id, old)
     for row in rows:
         doc_id, title, filename = row["id"], row["title"], row["filename"]
         stem = filename_name(filename).stem or "Untitled"
@@ -1190,8 +1295,7 @@ async def backfill_titles(db: aiosqlite.Connection, docs_dir: Path) -> int:
             # regardless of its real filename. There's no real extracted
             # title to recover here (text.json's own "title" field carries
             # the same stale "source" value), so just use the filename stem.
-            await db.execute("UPDATE documents SET title = ? WHERE id = ?", (stem, doc_id))
-            updated += 1
+            new_titles.append((stem, doc_id, title))
             continue
         if title != stem:
             continue  # already has a real title (either updated already, or user-set)
@@ -1204,14 +1308,14 @@ async def backfill_titles(db: aiosqlite.Connection, docs_dir: Path) -> int:
             continue
         new_title = resolve_title(title, extracted_title)
         if new_title != title:
-            await db.execute("UPDATE documents SET title = ? WHERE id = ?", (new_title, doc_id))
-            updated += 1
-    if updated:
-        await db.commit()
-    return updated
+            new_titles.append((new_title, doc_id, title))
+    if new_titles:
+        async with db.transaction() as tx:
+            await tx.executemany("UPDATE documents SET title = ? WHERE id = ? AND title = ?", new_titles)
+    return len(new_titles)
 
 
-async def backfill_covers(db: aiosqlite.Connection, docs_dir: Path) -> int:
+async def backfill_covers(db: Database, docs_dir: Path) -> int:
     """One-off, idempotent backfill for docs whose directory predates the
     cover-thumbnail feature: for every document row, generates
     `data/docs/<id>/cover.<ext>` from its already-stored `source.pdf`/
@@ -1250,7 +1354,7 @@ async def backfill_covers(db: aiosqlite.Connection, docs_dir: Path) -> int:
     return generated
 
 
-async def backfill_normalization_fixes(db: aiosqlite.Connection, docs_dir: Path) -> int:
+async def backfill_normalization_fixes(db: Database, docs_dir: Path) -> int:
     """Idempotent repair of stored chunks after textpipe / pronunciation
     changes. For every chunk it (1) applies each fix in `_TEXT_FIXES` to
     `normalized_text` (apostrophe lookalikes between letters, which Kokoro's
@@ -1330,10 +1434,7 @@ async def backfill_normalization_fixes(db: aiosqlite.Connection, docs_dir: Path)
                     changed += 1
             if not changed and not tagged:
                 continue
-            tmp = doc_dir / "chunks.json.tmp"
-            tmp.write_text(json.dumps(chunks, indent=2), encoding="utf-8")
-            tmp.replace(path)
-            chunk_store.invalidate_dir(doc_dir)
+            chunk_store.write_dir_sync(doc_dir, chunks)
             changed_total += changed
         except (OSError, ValueError, TypeError, AttributeError):
             continue

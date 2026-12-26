@@ -8,15 +8,19 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../logic/download_text.dart';
+import '../logic/library_cache.dart';
 import '../platform.dart';
 import '../protocol/book_text_loader.dart';
 import '../protocol/download_api.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
+import '../player/learning_model.dart';
 import '../player/text_source.dart';
 import '../storage/chunk_store.dart';
 import '../storage/download.dart';
 import 'app_state.dart';
+import 'local_books.dart';
+import 'phone_library.dart';
 import 'text_library.dart';
 import 'transfer_slots.dart';
 import 'chunk_downloader.dart';
@@ -47,6 +51,10 @@ class ActiveDownload {
 
   /// The raw error behind [error] (shown under "Details"), when useful.
   String? errorDetails;
+
+  /// It failed because the computer no longer has the export (410 Gone:
+  /// deleted, or delivered and removed): trying again can never work.
+  bool gone = false;
   final CancelToken cancel = CancelToken();
 
   /// The user stopped it (not a failure).
@@ -73,6 +81,10 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
        chunkStore = ChunkStore(baseDir) {
     _load();
     _loadBooks();
+    library = PhoneLibrary(
+      file: File(p.join(baseDir.path, 'phone_library.json')),
+      seed: _onPhoneBefore,
+    );
     unawaited(refreshBackgroundAllowed());
     app.addListener(_onApp);
     _onApp();
@@ -141,6 +153,54 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The text of every book in the library, for the phone voice.
   late final texts = TextLibrary(baseDir: baseDir, api: _connectedApi);
+
+  /// The books this phone read by itself.
+  late final local = LocalBooks(baseDir: baseDir);
+
+  /// The computer's books that are on this phone: with [local], the
+  /// Library (#344).
+  late final PhoneLibrary library;
+
+  /// The computer's books that were on this phone before it had a Library
+  /// of its own: downloaded, partly saved, or listened to here.
+  List<DocSummary> _onPhoneBefore() {
+    final cached = decodeLibraryCache(app.desktopStore.cachedLibrary);
+    final known = {for (final d in cached?.docs ?? const []) d.id: d};
+    final titles = <String, String>{
+      for (final d in downloads) d.docId: d.docTitle,
+      for (final b in books.values) b.docId: b.title,
+    };
+    // Streamed or read with the phone voice: a saved place in the book.
+    const pos = 'player.pos.stream-';
+    for (final k in _prefs.getKeys()) {
+      if (!k.startsWith(pos)) continue;
+      final id = k.substring(pos.length);
+      if (LocalBooks.owns(id)) continue;
+      try {
+        final j = jsonDecode(_prefs.getString(k)!) as Map<String, dynamic>;
+        if ((j['ms'] as num? ?? 0) <= 0 && j['sid'] == null) continue;
+      } catch (_) {
+        continue;
+      }
+      titles.putIfAbsent(
+        id,
+        () => texts.doc(id)?.title ?? known[id]?.title ?? '',
+      );
+    }
+    // Without a saved description it gets the computer's at the next
+    // connection (PhoneLibrary.refresh); until then a plain title.
+    return [
+      for (final MapEntry(key: id, value: title) in titles.entries)
+        known[id] ??
+            texts.doc(id) ??
+            docsOnPhone([
+              (
+                id: id,
+                title: title.isEmpty ? 'A book from your computer' : title,
+              ),
+            ]).single,
+    ];
+  }
 
   DownloadApi? _connectedApi() {
     final a = app.api;
@@ -285,6 +345,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           id,
           m['title'] as String? ?? '',
           start: m['paused'] != true,
+          prepare: m['prepare'] != false,
           queuedByPhone: m['queued_by_phone'] == true,
           textVersion: (m['text_version'] as num?)?.toInt(),
           requestedAt: DateTime.tryParse(m['requested_at'] as String? ?? ''),
@@ -307,6 +368,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           'title': b.title,
           'paused': _pausedBooks.contains(b.docId),
           if (b.queuedByPhone) 'queued_by_phone': true,
+          if (!b.prepare) 'prepare': false,
           'requested_at': b.requestedAt.toUtc().toIso8601String(),
           if (b.reached) 'reached': true,
           'text_version': ?b.textVersion,
@@ -328,6 +390,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     String docId,
     String title, {
     bool start = true,
+    bool prepare = true,
     bool queuedByPhone = false,
     DateTime? requestedAt,
     bool reached = false,
@@ -342,6 +405,11 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       saveCover: (bytes) => saveCover(docId, bytes),
       onTransportError: app.noteTransportError,
       queuedByPhone: queuedByPhone,
+      prepare: prepare,
+      // Sent with what the computer had: all of it is here now.
+      onSentAll: () {
+        if (identical(books[docId], b)) unawaited(pauseBook(docId));
+      },
       onQueuedByPhone: () => unawaited(_saveBooks()),
       textVersion: textVersion,
       onTextVersion: () => unawaited(_saveBooks()),
@@ -354,6 +422,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
         if (identical(books[docId], b)) unawaited(pauseBook(docId));
       },
       onNewVoice: () => onNewVoice?.call(docId),
+      savedText: texts.current,
       now: _now,
       slots: transferSlots,
       // One request at a time per book: [maxDownloading] books then use
@@ -421,17 +490,65 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   /// "Download for offline listening": saves [doc] on the phone chunk by
   /// chunk while the computer is still synthesizing it. Safe to call again
   /// (resumes a paused or interrupted one).
-  Future<void> startBook(DocSummary doc) async {
+  ///
+  /// With [prepare] false ("Send to phone") only the parts the computer
+  /// has already made come; it isn't asked for the rest, which the phone
+  /// voice reads. The download then stops by itself ([sentAll]).
+  Future<void> startBook(DocSummary doc, {bool prepare = true}) async {
+    unawaited(library.add(doc));
+    // At once, also for a book that waits its turn to download.
+    if (doc.textVersion != null) unawaited(texts.fetch(doc));
     final have = books[doc.id];
     _pausedBooks.remove(doc.id);
     if (have != null) {
+      // Sending again doesn't take back a request for the whole book.
+      have.prepare = have.prepare || prepare;
       have.resume();
     } else {
-      _attach(doc.id, doc.title);
+      _attach(doc.id, doc.title, prepare: prepare);
     }
     await _saveBooks();
     notifyListeners();
     unawaited(_askBackgroundOnce());
+  }
+
+  /// "Send to phone": [doc] goes in the Library with its text and whatever
+  /// audio the computer has made of it so far. A book already coming in
+  /// whole carries on as it was.
+  Future<void> sendToPhone(DocSummary doc) async {
+    await library.add(doc);
+    unawaited(texts.fetch(doc));
+    final b = books[doc.id];
+    if (b != null && (b.isComplete || (b.prepare && !isPaused(doc.id)))) {
+      return;
+    }
+    if (bookFile(doc.id) != null) return;
+    // No voice yet: nothing made, the phone voice reads it all.
+    if (doc.engineId == null || doc.voiceId == null) return;
+    await startBook(doc, prepare: false);
+  }
+
+  /// Whether [docId] was sent with what the computer had and has all of
+  /// that now: it waits, paused, without asking for the rest.
+  bool sentAll(String docId) {
+    final b = books[docId];
+    return b != null && !b.prepare && !b.isComplete && isPaused(docId);
+  }
+
+  /// "Remove from this phone": everything of [docId] on the phone goes
+  /// (files, saved parts) and it leaves the Library. The computer's copy
+  /// stays as it is.
+  Future<void> removeFromPhone(String docId) async {
+    if (books.containsKey(docId)) await deleteBook(docId);
+    for (final d in [...downloads.where((d) => d.docId == docId)]) {
+      await delete(d);
+    }
+    for (final a in [...active.values.where((a) => a.docId == docId)]) {
+      cancel(a.exportId);
+      active.remove(a.exportId);
+    }
+    await library.remove(docId);
+    notifyListeners();
   }
 
   /// The library as the computer just listed it: books saved on this
@@ -448,8 +565,9 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
       unawaited(_askBackgroundOnce());
     }
+    await library.refresh(docs);
     await _refreshTexts(docs);
-    await texts.sync(docs);
+    await texts.sync(docs, keep: library.contains);
   }
 
   /// A book's saved audio was replaced by that of another voice.
@@ -483,6 +601,9 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     try {
       for (final d in docs) {
         final b = books[d.id], now = d.textVersion;
+        if (b != null && b.isComplete && d.isReady) {
+          await b.fetchMissingText(d);
+        }
         if (b == null || now == null || now == b.textVersion) continue;
         if (!d.isReady || !b.hasText) continue;
         final api = app.api;
@@ -518,8 +639,11 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// Carries on with a paused download. One that was sent with what the
+  /// computer had ([sentAll]) now asks for the rest of the book too.
   Future<void> resumeBook(String docId) async {
     _pausedBooks.remove(docId);
+    books[docId]?.prepare = true;
     books[docId]?.resume();
     await _saveBooks();
     notifyListeners();
@@ -616,8 +740,9 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       downloads.any((d) => d.docId == docId) || books.containsKey(docId);
 
   /// The cover is stored next to the audio so it shows offline.
-  File coverFile(String docId) =>
-      File(p.join(baseDir.path, 'covers', '${safeName(docId)}.img'));
+  File coverFile(String docId) => LocalBooks.owns(docId)
+      ? local.coverFile(docId)
+      : File(p.join(baseDir.path, 'covers', '${safeName(docId)}.img'));
 
   Future<Uint8List?> savedCover(String docId) async {
     try {
@@ -649,6 +774,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
             active[item.jobId]!.status == ActiveStatus.running) {
       return;
     }
+    unawaited(library.add(doc));
     final a = ActiveDownload(
       item.jobId,
       doc.id,
@@ -668,10 +794,10 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     // a binder call and a redraw of the shade).
     var notifiedAt = DateTime.fromMillisecondsSinceEpoch(0);
     try {
-      await api.download(
+      await _fetchFile(
         item.jobId,
         dest,
-        cancel: a.cancel,
+        a,
         onProgress: (done, total) {
           a.done = done;
           a.total = total;
@@ -702,6 +828,13 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
         await writeTextSidecar(
           textSidecarPath(dest.path),
           await api.getTextChunks(doc.id),
+        );
+      } catch (_) {}
+      // Its translation, for reading them side by side offline (optional).
+      try {
+        await writeReference(
+          textSidecarPath(dest.path),
+          await api.getReferenceText(doc.id),
         );
       } catch (_) {}
       // The book's pictures, for the read-along view offline (optional).
@@ -743,6 +876,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     } catch (e) {
       a.status = ActiveStatus.failed;
       final full = isOutOfSpace(e), gone = e is ApiException && e.gone;
+      a.gone = gone;
       a.error = full
           ? storageFullText
           : gone
@@ -753,6 +887,71 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       await _keepAlive.end(); // balances the begin above (ref-counted)
       notifyListeners();
+    }
+  }
+
+  /// How long a file download that lost the computer waits for it before it
+  /// counts as stopped.
+  @visibleForTesting
+  Duration fileWait = const Duration(minutes: 10);
+
+  /// Downloads a file; when the connection drops it goes on from where it
+  /// was as soon as the computer is back. Gives up after three times in a
+  /// row without a byte.
+  Future<void> _fetchFile(
+    String exportId,
+    File dest,
+    ActiveDownload a, {
+    required ProgressCallback onProgress,
+  }) async {
+    var emptyTries = 0;
+    while (true) {
+      final before = a.done;
+      try {
+        final api = app.api;
+        if (api == null) throw const SocketException('not paired');
+        await api.download(
+          exportId,
+          dest,
+          cancel: a.cancel,
+          onProgress: onProgress,
+        );
+        return;
+      } catch (e) {
+        if (e is ApiException ||
+            e is TransferCancelled ||
+            e is FileSystemException) {
+          rethrow;
+        }
+        emptyTries = a.done > before ? 0 : emptyTries + 1;
+        if (emptyTries >= 3) rethrow;
+        if (e is! TransferStalled) app.noteTransportError(e);
+        if (!await _connectedAgain(a.cancel)) rethrow;
+      }
+    }
+  }
+
+  /// True once the computer is in reach, false after [fileWait] without it.
+  Future<bool> _connectedAgain(CancelToken cancel) async {
+    if (app.isConnected) return true;
+    final c = Completer<bool>();
+    void look() {
+      if (app.isConnected && !c.isCompleted) c.complete(true);
+    }
+
+    app.addListener(look);
+    final off = cancel.listen(() {
+      if (!c.isCompleted) c.completeError(TransferCancelled());
+    });
+    final t = Timer(fileWait, () {
+      if (!c.isCompleted) c.complete(false);
+    });
+    try {
+      return await c.future;
+    } finally {
+      t.cancel();
+      off();
+      app.removeListener(look);
     }
   }
 
@@ -798,6 +997,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     _phoneBooks.dispose();
     _layout.dispose();
     texts.dispose();
+    local.dispose();
     app.removeListener(_onApp);
     for (final b in books.values) {
       b.removeListener(_onBook);
@@ -813,6 +1013,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       '${d.path}.part',
       if (d.timelinePath != null) d.timelinePath!,
       textSidecarPath(d.path),
+      learningSidecarPath(textSidecarPath(d.path)),
     ]) {
       try {
         await File(path).delete();

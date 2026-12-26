@@ -61,8 +61,16 @@ def test_join_timestamps():
     # split between the words: the first ends, and the second starts, mid-space.
     toks = [Tok("x", "ab"), Tok("y", "c", "")]
     fe.join_timestamps(toks, np.array([5, 10, 10, 4, 20, 5]))
-    assert (toks[0].start_ts, toks[0].end_ts) == (4 / 80, 48 / 80)
-    assert (toks[1].start_ts, toks[1].end_ts) == (48 / 80, 92 / 80)
+    assert (toks[0].start_ts, toks[0].end_ts) == (8 / 80, 52 / 80)
+    assert (toks[1].start_ts, toks[1].end_ts) == (52 / 80, 96 / 80)
+
+
+def test_a_token_without_phonemes_takes_one_space():
+    # "a", nothing, "b": two spaces in a row, 4 frames each.
+    toks = [Tok("x", "a"), Tok("%", ""), Tok("y", "b", "")]
+    fe.join_timestamps(toks, np.array([1, 10, 4, 4, 10, 1]))
+    assert toks[1].start_ts is None
+    assert (toks[2].start_ts, toks[2].end_ts) == (32 / 80, 56 / 80)
 
 
 def test_join_timestamps_too_short_is_a_no_op():

@@ -7,7 +7,7 @@ file into a `documents` row.
 Two call sites:
 
 - `app/routers/library.py`'s `POST /api/library/sync` -- runs a sync on
-  demand (the frontend's "Rescan folder" button, and right after Settings
+  demand (Settings' "Rescan now" button, and right after Settings
   saves a new `library_folder_path`).
 - `app/main.py`'s lifespan -- runs one sync automatically at startup, as a
   background task, when a library folder is already configured.
@@ -16,8 +16,15 @@ After importing, every already-`ready` library book's KOReader `.sdr`
 sidecar (if one sits next to it in the folder) is checked and applied
 when new/changed -- `services/koreader_sidecar.py`.
 
+Every filesystem call on the library folder runs through
+`services/library_io.py`: off the event loop, with a timeout. A network
+share that stops answering then fails the sync with `LibraryUnreachable`
+instead of freezing the api (#251); the folder's state is kept for the
+library page (`library_status`), and a sync is tried again every
+`RETRY_INTERVAL_S` until the folder answers.
+
 Importing a book copies the file straight off the library folder into
-`data/docs/<new id>/source.<ext>` and hands off to `routers/documents.py::
+`data/docs/<new id>/source.<ext>` and hands off to `services/documents.py::
 create_document_from_source` -- the exact same "make a documents row + kick
 off extraction" tail a normal upload uses. A single bad file (unreadable,
 vanished mid-sync, etc.) is logged and skipped -- one bad book must never
@@ -27,9 +34,11 @@ abort the whole sync.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
-import shutil
+import os
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 import aiosqlite
@@ -38,11 +47,18 @@ from pydantic import BaseModel
 
 from app import config
 from app.config import get_docs_dir
-from app.routers.documents import create_document_from_source
-from app.services import koreader_sidecar, library_scan
-from app.services.extraction import delete_doc_dir, source_extension
+from app.db import Database, Reads
+from app.services import doc_files, koreader_sidecar, library_add, library_io, library_scan, library_tidy
+from app.services.documents import create_document_from_source
+from app.services.events import GLOBAL_TOPIC
+from app.services.extraction import delete_doc_dir, sniff_format, source_extension, source_path
 
 _log = logging.getLogger(__name__)
+
+# After a sync found the folder not answering, how often it is tried again.
+RETRY_INTERVAL_S = 30.0
+# Read and written a piece at a time, so a long copy shows it is getting on.
+_COPY_CHUNK = 1 << 20
 
 
 class LibrarySyncResult(BaseModel):
@@ -56,23 +72,35 @@ class LibrarySyncResult(BaseModel):
     # Reading positions moved by a new/changed KOReader `.sdr` sidecar next
     # to an already-imported book (see `services/koreader_sidecar.py`).
     positions_updated: int = 0
+    # Books renamed or moved inside the folder, matched to their new file
+    # by content and kept as they were (see `_move_renamed_books`).
+    moved: int = 0
+
+
+class LibraryStatus(BaseModel):
+    """`GET /api/library/status`: whether the last sync could reach the
+    library folder. `detail` says what is wrong when it couldn't."""
+
+    reachable: bool
+    detail: str | None = None
 
 
 def _sync_lock(app: FastAPI) -> asyncio.Lock:
     """One lock per app so syncs run strictly one at a time. Two syncs
-    overlapping (Settings save + "Rescan folder" + the startup sync, say)
+    overlapping (Settings save + "Rescan now" + the startup sync, say)
     used to each snapshot "already imported" before the others had
     inserted anything, and import the same books two or three times over.
-    Created lazily on `app.state` rather than at module level so it's
-    bound to the app's running loop (tests spin up a loop per test)."""
-    lock = getattr(app.state, "library_sync_lock", None)
-    if lock is None:
-        lock = asyncio.Lock()
-        app.state.library_sync_lock = lock
-    return lock
+    Kept on `app.state` with the loop it is for: tests run the one app in a
+    loop per test, and a lock belongs to the loop it was first waited on."""
+    loop = asyncio.get_running_loop()
+    held: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = getattr(app.state, "library_sync_lock", None)
+    if held is None or held[0] is not loop:
+        held = (loop, asyncio.Lock())
+        app.state.library_sync_lock = held
+    return held[1]
 
 
-async def resolve_configured_library(db: aiosqlite.Connection) -> Path:
+async def resolve_configured_library(db: Reads) -> Path:
     """Fetches `settings.library_folder_path` (id=1) and resolves it
     against the host's home directory -- the same "not configured"/
     `LibraryScanError` semantics `routers/library.py` and `routers/
@@ -84,40 +112,220 @@ async def resolve_configured_library(db: aiosqlite.Connection) -> Path:
         raise library_scan.LibraryScanError(
             "Library folder path is not configured -- set it in Settings first"
         )
-    return library_scan.resolve_library_path(configured_path, config.get_host_home_dir())
+    return await library_io.run(
+        configured_path, library_scan.resolve_library_path, configured_path, config.get_host_home_dir()
+    )
+
+
+def _copy_book(src: Path, dst: Path, progress: Callable[[], None]) -> None:
+    with src.open("rb") as fin, dst.open("wb") as fout:
+        while chunk := fin.read(_COPY_CHUNK):
+            fout.write(chunk)
+            progress()
+
+
+def _read_in_book(library_path: Path, rel_id: str, doc_dir: Path, *, progress: Callable[[], None]) -> tuple[str, str]:
+    """Copies the book into `doc_dir` as `source.<ext>`; returns `(ext,
+    filename)`. Every call on the library folder for one import, in one
+    `library_io.run`."""
+    source_file_path = library_scan.resolve_book_path(library_path, rel_id)
+    # By its content: an EPUB called `.pdf` is read as an EPUB (#204).
+    named = source_extension(source_file_path.name) or "epub"
+    ext = sniff_format(source_file_path) or named
+    filename = source_file_path.name
+    if ext != named:
+        filename = f"{source_file_path.stem}.{ext}"
+    # Not re-validated (magic bytes / zip structure) the way a plain
+    # upload is -- this is a real file already sitting on the scanned
+    # library folder's disk, not untrusted user input off the wire.
+    _copy_book(source_file_path, doc_dir / f"source.{ext}", progress)
+    return ext, filename
 
 
 async def _import_one(app: FastAPI, library_path: Path, rel_id: str) -> None:
-    source_file_path = library_scan.resolve_book_path(library_path, rel_id)
-    ext = source_extension(source_file_path.name) or "epub"
     doc_id = f"doc-{uuid.uuid4().hex[:12]}"
     doc_dir = get_docs_dir() / doc_id
     doc_dir.mkdir(parents=True, exist_ok=True)
-    stored_source_path = doc_dir / f"source.{ext}"
     try:
-        # Not re-validated (magic bytes / zip structure) the way a plain
-        # upload is -- this is a real file already sitting on the scanned
-        # library folder's disk, not untrusted user input off the wire.
-        # Off the event loop: a large PDF/EPUB copy is real, blocking I/O
-        # that would otherwise stall every other request for its duration
-        # (and repeatedly so during a startup sync of a big folder).
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, shutil.copyfile, source_file_path, stored_source_path)
-    except OSError:
+        ext, filename = await library_io.run(
+            library_path, _read_in_book, library_path, rel_id, doc_dir, progress=True
+        )
+    except BaseException:
         delete_doc_dir(doc_dir)
         raise
+    stored_source_path = doc_dir / f"source.{ext}"
 
     await create_document_from_source(
         app,
         doc_id=doc_id,
         doc_dir=doc_dir,
         stored_source_path=stored_source_path,
-        filename=source_file_path.name,
+        filename=filename,
         library_book_id=rel_id,
     )
 
 
-async def _remove_duplicate_imports(app: FastAPI, db: aiosqlite.Connection) -> int:
+def _digest(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def same_content(path: Path, other: Path | tuple[int, str]) -> bool:
+    """Whether `path` holds exactly the bytes of `other`: a document's stored
+    copy of the book, or the `(size, SHA-256)` of one (`stored_identity`).
+    Sizes first, so a different file is mostly told apart without reading it.
+    Raises `OSError` when either file can't be read."""
+    size = path.stat().st_size
+    if isinstance(other, Path):
+        return other.stat().st_size == size and _digest(path) == _digest(other)
+    return other[0] == size and _digest(path) == other[1]
+
+
+def stored_identity(stored: Path) -> tuple[int, str]:
+    """`(size, SHA-256)` of a document's stored copy, for `library_ignored`."""
+    return stored.stat().st_size, _digest(stored)
+
+
+def _match_moved(
+    library_path: Path, gone: list[str], new: list[str], *, progress: Callable[[], None]
+) -> list[tuple[str, str, str]]:
+    """`(doc id, new library_book_id, filename)` for every document in
+    `gone` (whose file left the folder) that has the same content as one of
+    the `new` files: the same size, then the same SHA-256 as the copy stored
+    when it was imported. Each document and each file is matched at most
+    once. A file is only read when a gone book has its size, so a sync with
+    nothing renamed reads nothing more."""
+    by_size: dict[int, list[tuple[str, Path]]] = {}
+    for doc_id in gone:
+        try:
+            stored = source_path(get_docs_dir() / doc_id)
+            by_size.setdefault(stored.stat().st_size, []).append((doc_id, stored))
+        except OSError:
+            continue
+    if not by_size:
+        return []
+    digests: dict[Path, str] = {}
+    moved: list[tuple[str, str, str]] = []
+    for rel_id in new:
+        progress()
+        try:
+            path = library_scan.resolve_book_path(library_path, rel_id)
+            candidates = by_size.get(path.stat().st_size)
+            if not candidates:
+                continue
+            digest = _digest(path)
+            for i, (doc_id, stored) in enumerate(candidates):
+                if stored not in digests:
+                    digests[stored] = _digest(stored)
+                if digests[stored] == digest:
+                    del candidates[i]
+                    # Named as `_import_one` names it: by the stored format.
+                    ext = stored.suffix.lstrip(".")
+                    filename = path.name if source_extension(path.name) == ext else f"{path.stem}.{ext}"
+                    moved.append((doc_id, rel_id, filename))
+                    break
+        except OSError as exc:
+            if library_io.is_unreachable_error(exc):
+                raise  # the share, not this file: `library_io.run` says so
+            continue
+        except library_scan.LibraryScanError:
+            continue
+    return moved
+
+
+async def _move_renamed_books(
+    db: Database, library_path: Path, book_ids: list[str], existing_ids: set[str]
+) -> set[str]:
+    """A book renamed or moved inside the library folder keeps its document
+    (#222): its reading position, bookmarks, stats and audio. Its id is its
+    path, so it used to be imported again as a new book, and the old one
+    pointed at a file that was gone. Books in the trash are left alone: the
+    trash deletes a book's file in the folder when it is emptied. Returns the
+    new ids that were taken over."""
+    present = set(book_ids)
+    cur = await db.execute(
+        "SELECT id, library_book_id FROM documents WHERE library_book_id IS NOT NULL AND deleted_at IS NULL"
+    )
+    gone = [row["id"] for row in await cur.fetchall() if row["library_book_id"] not in present]
+    new = [rel_id for rel_id in book_ids if rel_id not in existing_ids]
+    if not gone or not new:
+        return set()
+    moved = await library_io.run(library_path, _match_moved, library_path, gone, new, progress=True)
+    if not moved:
+        return set()
+    async with db.transaction() as tx:
+        for doc_id, rel_id, filename in moved:
+            _log.info("library book %s was renamed or moved to %r", doc_id, rel_id)
+            await tx.execute(
+                "UPDATE documents SET library_book_id = ?, filename = ? WHERE id = ?", (rel_id, filename, doc_id)
+            )
+    return {rel_id for _doc_id, rel_id, _filename in moved}
+
+
+def _is_ignored_book(library_path: Path, rel_id: str, book: Path | tuple[int, str]) -> bool:
+    try:
+        return same_content(library_scan.resolve_book_path(library_path, rel_id), book)
+    except OSError as exc:
+        if library_io.is_unreachable_error(exc):
+            raise
+        return True  # can't tell: leave it ignored, as before
+
+
+async def _still_ignored(db: Database, library_path: Path, present: set[str]) -> set[str]:
+    """The `library_ignored` ids whose file is still the book the user threw
+    out (#263). The entry ignores that file, not its name: a different book
+    saved under the name (a re-download, another `book.pdf`) is imported.
+    Then the entry is dropped, and a trashed document of that name lets go
+    of it, so the trash purge doesn't delete the new file and the two aren't
+    taken for duplicate imports. The book is known by the `(size, sha256)`
+    kept in the entry or else by the copy its trashed document stored; an
+    entry with neither is left from a purge before #263 and is dropped too."""
+    cur = await db.execute("SELECT library_book_id, size, sha256 FROM library_ignored")
+    ignored: set[str] = set()
+    freed: list[str] = []
+    for row in await cur.fetchall():
+        rel_id = row["library_book_id"]
+        if rel_id not in present:
+            ignored.add(rel_id)
+            continue
+        book: Path | tuple[int, str] | None = None
+        if row["sha256"] is not None:
+            book = (row["size"], row["sha256"])
+        else:
+            docs = await db.execute(
+                "SELECT id FROM documents WHERE library_book_id = ? AND deleted_at IS NOT NULL", (rel_id,)
+            )
+            for doc in await docs.fetchall():
+                try:
+                    book = source_path(get_docs_dir() / doc["id"])
+                    break
+                except OSError:
+                    continue
+        try:
+            if book is not None and await library_io.run(
+                library_path, _is_ignored_book, library_path, rel_id, book
+            ):
+                ignored.add(rel_id)
+                continue
+        except library_scan.LibraryUnreachable:
+            raise
+        except library_scan.LibraryScanError:
+            ignored.add(rel_id)
+            continue
+        freed.append(rel_id)
+    if freed:
+        async with db.transaction() as tx:
+            for rel_id in freed:
+                _log.info("library file %r is not the book that was deleted; importing it", rel_id)
+                await tx.execute("DELETE FROM library_ignored WHERE library_book_id = ?", (rel_id,))
+                await tx.execute(
+                    "UPDATE documents SET library_book_id = NULL WHERE library_book_id = ? AND deleted_at IS NOT NULL",
+                    (rel_id,),
+                )
+    return ignored
+
+
+async def _remove_duplicate_imports(app: FastAPI, db: Database) -> int:
     """Repairs the fallout of the pre-lock overlapping-sync bug: for every
     library_book_id with more than one document, keeps the best one (a
     `ready` doc over one still extracting, then the oldest) and deletes the
@@ -132,7 +340,7 @@ async def _remove_duplicate_imports(app: FastAPI, db: aiosqlite.Connection) -> i
     for row in await cur.fetchall():
         by_book.setdefault(row["library_book_id"], []).append(row)
 
-    removed = 0
+    extra: list[str] = []
     for rel_id, rows in by_book.items():
         if len(rows) < 2:
             continue
@@ -140,22 +348,25 @@ async def _remove_duplicate_imports(app: FastAPI, db: aiosqlite.Connection) -> i
         for row in rows:
             if row["id"] == keep["id"]:
                 continue
-            doc_id = row["id"]
-            _log.info("removing duplicate library import %s of %r (keeping %s)", doc_id, rel_id, keep["id"])
-            app.state.scheduler.stop_document(doc_id)
-            await db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
-            await db.execute("DELETE FROM jobs WHERE doc_id = ?", (doc_id,))
-            await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
-            delete_doc_dir(get_docs_dir() / doc_id)
-            removed += 1
-    if removed:
-        await db.commit()
-    return removed
+            _log.info("removing duplicate library import %s of %r (keeping %s)", row["id"], rel_id, keep["id"])
+            extra.append(row["id"])
+    if not extra:
+        return 0
+    for doc_id in extra:
+        app.state.scheduler.stop_document(doc_id)
+        doc_files.mark_for_removal(doc_id)
+    async with db.transaction() as tx:
+        for doc_id in extra:
+            await doc_files.delete_rows(tx, doc_id)
+    for doc_id in extra:
+        doc_files.remove_doc_dir(doc_id)
+    return len(extra)
 
 
 async def sync_library(app: FastAPI) -> LibrarySyncResult:
     """Scans the configured library folder and imports every file whose
-    relative id isn't already a `documents.library_book_id` -- never
+    relative id isn't already a `documents.library_book_id` -- unless it is
+    a book that was renamed or moved (`_move_renamed_books`) -- and never
     deletes/removes anything for a file that's since vanished from the
     folder (a doc keeps its cached audio/reading position regardless).
     Raises `LibraryScanError` if the folder itself isn't configured/
@@ -165,34 +376,106 @@ async def sync_library(app: FastAPI) -> LibrarySyncResult:
     Syncs are serialized per app (`_sync_lock`): a second caller waits for
     the running one and then does its own (cheap -- everything just
     imported is skipped), so a book is imported exactly once no matter
-    how many Rescan/Settings/startup syncs overlap."""
+    how many Rescan/Settings/startup syncs overlap.
+
+    A folder that doesn't answer raises `LibraryUnreachable`; it is
+    remembered for `library_status` and a sync is tried again every
+    `RETRY_INTERVAL_S` until one gets through."""
     async with _sync_lock(app):
-        return await _sync_library_locked(app)
+        try:
+            result = await _sync_library_locked(app)
+        except library_scan.LibraryUnreachable as exc:
+            await _set_status(app, LibraryStatus(reachable=False, detail=exc.detail))
+            _start_retry(app)
+            raise
+        except library_scan.LibraryScanError:
+            # Not configured, or not a folder: that is the answer, not a
+            # folder that doesn't answer.
+            await _set_status(app, LibraryStatus(reachable=True))
+            raise
+    await _set_status(app, LibraryStatus(reachable=True))
+    return result
+
+
+def library_status(app: FastAPI) -> LibraryStatus:
+    """Whether the last sync could reach the folder (yes before any)."""
+    return getattr(app.state, "library_status", None) or LibraryStatus(reachable=True)
+
+
+async def _set_status(app: FastAPI, status: LibraryStatus) -> None:
+    if status == library_status(app):
+        return
+    app.state.library_status = status
+    if status.reachable:
+        _log.info("the library folder answers again")
+    else:
+        _log.warning("%s -- syncing it again every %.0f s until it answers", status.detail, RETRY_INTERVAL_S)
+    bus = getattr(app.state, "bus", None)
+    if bus is not None:
+        await bus.publish(GLOBAL_TOPIC, "library.status", status.model_dump())
+
+
+def _start_retry(app: FastAPI) -> None:
+    task: asyncio.Task[None] | None = getattr(app.state, "library_retry_task", None)
+    if task is not None and not task.done():
+        return
+    app.state.library_retry_task = asyncio.create_task(_retry_until_reachable(app))
+
+
+async def stop_retry(app: FastAPI) -> None:
+    """Cancels the retry of a folder that didn't answer (app shutdown)."""
+    app.state.library_tidy_due = False  # its task is about to be cancelled
+    task: asyncio.Task[None] | None = getattr(app.state, "library_retry_task", None)
+    if task is not None:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def _retry_until_reachable(app: FastAPI) -> None:
+    while True:
+        await asyncio.sleep(RETRY_INTERVAL_S)
+        try:
+            result = await sync_library(app)
+        except library_scan.LibraryUnreachable:
+            continue
+        except Exception:
+            _log.warning("library sync after the folder answered again failed", exc_info=True)
+            return
+        _log.info("library sync resumed: imported=%d (total=%d)", result.imported, result.total)
+        return
+
+
+async def _check_folder(library_path: Path) -> None:
+    """Raises `LibraryUnreachable` unless the folder itself answers."""
+    await library_io.run(library_path, os.stat, library_path)
 
 
 async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
-    db: aiosqlite.Connection = app.state.db
+    db: Database = app.state.db
     library_path = await resolve_configured_library(db)
     deduplicated = await _remove_duplicate_imports(app, db)
+    await _put_added_locked(app, library_path)
 
-    # A folder with many thousands of files is worth keeping off the event
-    # loop even though this is just a rglob + stat, no parsing.
-    loop = asyncio.get_running_loop()
-    book_ids = await loop.run_in_executor(None, library_scan.scan_library, library_path)
+    book_ids = await library_io.run(library_path, library_scan.scan_library, library_path, progress=True)
 
+    # Books the user deleted from the app stay ignored (counted as skipped)
+    # -- see `DELETE /api/docs/{id}` in routers/documents.py -- as long as
+    # the file is still that book. First: a trashed document of a name that
+    # is free again lets go of it here.
+    ignored_ids = await _still_ignored(db, library_path, set(book_ids))
     existing_cur = await db.execute(
         "SELECT library_book_id FROM documents WHERE library_book_id IS NOT NULL"
     )
-    existing_ids = {row["library_book_id"] for row in await existing_cur.fetchall()}
-    # Books the user deleted from the app stay ignored (counted as skipped)
-    # -- see `DELETE /api/docs/{id}` in routers/documents.py.
-    ignored_cur = await db.execute("SELECT library_book_id FROM library_ignored")
-    existing_ids |= {row["library_book_id"] for row in await ignored_cur.fetchall()}
+    existing_ids = {row["library_book_id"] for row in await existing_cur.fetchall()} | ignored_ids
+
+    moved = await _move_renamed_books(db, library_path, book_ids, existing_ids)
 
     imported = 0
     skipped = 0
     errors = 0
     for rel_id in book_ids:
+        if rel_id in moved:
+            continue
         if rel_id in existing_ids:
             skipped += 1
             continue
@@ -200,6 +483,12 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
             await _import_one(app, library_path, rel_id)
             imported += 1
             existing_ids.add(rel_id)
+        except library_scan.LibraryUnreachable:
+            # One bad file (EIO on a bad sector) or the whole share? The
+            # folder tells: if it doesn't answer either, stop the sync.
+            await _check_folder(library_path)
+            _log.warning("failed to auto-import library book %r", rel_id, exc_info=True)
+            errors += 1
         except Exception:
             _log.warning("failed to auto-import library book %r", rel_id, exc_info=True)
             errors += 1
@@ -210,6 +499,14 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
     # once text.json exists (see services/extraction.py).
     positions_updated = await koreader_sidecar.apply_all_sidecars(db, library_path)
 
+    # Last: everything above goes by the names the files had.
+    try:
+        await _tidy_locked(app, library_path)
+    except library_scan.LibraryUnreachable:
+        raise
+    except Exception:
+        _log.warning("tidying the library folder failed", exc_info=True)
+
     return LibrarySyncResult(
         imported=imported,
         skipped=skipped,
@@ -217,4 +514,142 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
         errors=errors,
         deduplicated=deduplicated,
         positions_updated=positions_updated,
+        moved=len(moved),
     )
+
+
+# ---- books added in the app (services/library_add.py) ------------------------
+
+
+async def _put_added_locked(app: FastAPI, library_path: Path) -> bool:
+    done = await library_add.put_added_books(app.state.db, library_path)
+    if done:
+        await app.state.bus.publish(GLOBAL_TOPIC, "library.placed", {"doc_ids": done})
+    return bool(done)
+
+
+async def put_added(app: FastAPI) -> None:
+    """A book added in the app was read in: its file goes into the library
+    folder. One that can't be reached gets it when it answers again."""
+    async with _sync_lock(app):
+        try:
+            if await _put_added_locked(app, await resolve_configured_library(app.state.db)):
+                tidy_soon(app)
+        except library_scan.LibraryUnreachable as exc:
+            await _set_status(app, LibraryStatus(reachable=False, detail=exc.detail))
+            _start_retry(app)
+        except library_scan.LibraryScanError:
+            return  # no folder (any more)
+        except Exception:
+            _log.warning("putting an added book in the library folder failed", exc_info=True)
+
+
+# ---- keeping the folder tidy (services/library_tidy.py) ----------------------
+
+# An import ends a book at a time; one look at the folder does for several.
+TIDY_DELAY_S = 1.0
+
+
+async def _tidy_settings(db: Reads, library_path: Path) -> tuple[bool, bool]:
+    """`(on, agreed to for this folder)`."""
+    row = await (await db.execute("SELECT organize_library, tidied_folder FROM settings WHERE id = 1")).one()
+    return bool(row["organize_library"]), row["tidied_folder"] == str(library_path)
+
+
+async def _tidy_locked(app: FastAPI, library_path: Path) -> None:
+    """Tidies the folder if that is on. In a folder the user hasn't agreed to
+    it for, nothing is renamed: the library page shows what would be. One
+    with nothing to rename (a new, empty one) needs no asking."""
+    db: Database = app.state.db
+    on, agreed = await _tidy_settings(db, library_path)
+    if not on:
+        return
+    plan = await library_tidy.plan(db, library_path)
+    if not agreed:
+        if plan.moves or plan.pending:
+            return
+        await _agree(db, library_path)
+    await library_tidy.apply(db, library_path, plan)
+
+
+async def _agree(db: Database, library_path: Path) -> None:
+    async with db.transaction() as tx:
+        await tx.execute(
+            "UPDATE settings SET organize_library = 1, tidied_folder = ? WHERE id = 1", (str(library_path),)
+        )
+
+
+def tidy_soon(app: FastAPI) -> None:
+    """Tidies in the background: a book was read in, its details were edited,
+    or tidying was turned on. Does nothing if one is about to start."""
+    if getattr(app.state, "library_tidy_due", False):
+        return
+    app.state.library_tidy_due = True
+    task = asyncio.create_task(_tidy_later(app))
+    app.state.background_tasks.add(task)
+    task.add_done_callback(app.state.background_tasks.discard)
+
+
+async def _tidy_later(app: FastAPI) -> None:
+    try:
+        await asyncio.sleep(TIDY_DELAY_S)
+    finally:
+        app.state.library_tidy_due = False
+    async with _sync_lock(app):
+        try:
+            await _tidy_locked(app, await resolve_configured_library(app.state.db))
+        except library_scan.LibraryScanError:
+            return  # no folder, or not in reach: the next sync does it
+        except Exception:
+            _log.warning("tidying the library folder failed", exc_info=True)
+    await _announce_tidy(app)
+
+
+async def _announce_tidy(app: FastAPI) -> None:
+    await app.state.bus.publish(GLOBAL_TOPIC, "library.tidy", {})
+
+
+async def tidy_preview(app: FastAPI) -> library_tidy.LibraryTidy:
+    db: Database = app.state.db
+    library_path = await resolve_configured_library(db)
+    on, agreed = await _tidy_settings(db, library_path)
+    plan = await library_tidy.plan(db, library_path)
+    return library_tidy.LibraryTidy(
+        enabled=on,
+        confirmed=agreed,
+        moves=[library_tidy.TidyMove(title=m.title, from_path=m.from_path, to_path=m.to_path) for m in plan.moves],
+        pending=plan.pending,
+        pdf=plan.pdf,
+        calibre=plan.calibre,
+        undoable=await library_tidy.moved_files(db, library_path),
+    )
+
+
+async def tidy_now(app: FastAPI) -> library_tidy.LibraryTidyResult:
+    """The user agreed: tidy this folder now, and by itself from now on."""
+    db: Database = app.state.db
+    async with _sync_lock(app):
+        library_path = await resolve_configured_library(db)
+        plan = await library_tidy.plan(db, library_path)
+        await _agree(db, library_path)
+        moved, failed = await library_tidy.apply(db, library_path, plan)
+    await _after_tidy(app)
+    return library_tidy.LibraryTidyResult(moved=moved, failed=failed)
+
+
+async def undo_tidy(app: FastAPI) -> library_tidy.LibraryTidyResult:
+    """Puts the old names back and turns tidying off, or they would be gone
+    again at the next sync."""
+    db: Database = app.state.db
+    async with _sync_lock(app):
+        library_path = await resolve_configured_library(db)
+        async with db.transaction() as tx:
+            await tx.execute("UPDATE settings SET organize_library = 0, tidied_folder = NULL WHERE id = 1")
+        restored, failed = await library_tidy.undo(db, library_path)
+    await _after_tidy(app)
+    return library_tidy.LibraryTidyResult(moved=restored, failed=failed)
+
+
+async def _after_tidy(app: FastAPI) -> None:
+    await app.state.bus.publish(GLOBAL_TOPIC, "settings.changed", {"reason": "settings"})
+    await _announce_tidy(app)

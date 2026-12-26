@@ -43,13 +43,15 @@ import asyncio
 import json
 import logging
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import aiosqlite
 
+from app.atomic_write import temp_beside
+from app.db import Database, Transaction
 from app.models import LanguageImpact
-from app.services import audio_store, chunk_store, pronunciation
+from app.services import audio_store, chunk_store, mixed_voices, pronunciation
 
 _log = logging.getLogger(__name__)
 
@@ -111,12 +113,11 @@ def backfill_text_json(doc_dir: Path, stored_language: str | None, *, has_row_la
     if any(raw.get("language", "absent") != ch.language for raw, ch in zip(raw_chapters, text.chapters)):
         for raw, ch in zip(raw_chapters, text.chapters):
             raw["language"] = ch.language
-        tmp = path.with_suffix(".json.lang-tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        if path.stat().st_mtime_ns == mtime:
-            os.replace(tmp, path)
-        else:  # re-extracted while we worked: its text.json is newer and complete
-            tmp.unlink(missing_ok=True)
+        with temp_beside(path) as tmp:
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            # Not if it was re-extracted while we worked: that text.json is newer and complete.
+            if path.stat().st_mtime_ns == mtime:
+                os.replace(tmp, path)
 
     if has_row_language:
         language = stored_language
@@ -184,7 +185,7 @@ def _retag(doc_dir: Path, override: str | None, detected: str | None) -> tuple[l
         by_chapter = {ch["id"]: ch.get("language") for ch in text.get("chapters") or []}
     changed: set[str] = set()
     for c in chunks:
-        old, new = c.get("language"), override or by_chapter.get(c.get("chapter_id")) or detected
+        old, new = c.get("language"), override or by_chapter.get(c["chapter_id"]) or detected
         c["language"] = new
         # Compared with today's normalizer on both sides: a chunk stored by an
         # older one must not lose its audio over an unrelated difference.
@@ -212,49 +213,81 @@ async def impact(row: Any, doc_dir: Path, override: str | None) -> LanguageImpac
     return LanguageImpact(changed_chunks=len(changed), prepared_chunks=prepared)
 
 
-async def set_override(db: aiosqlite.Connection, doc_dir: Path, doc_id: str, override: str | None) -> bool:
+async def set_override(db: Database, doc_dir: Path, doc_id: str, override: str | None) -> bool:
     """Stores the user's choice (None = automatic) and brings the chunks in
     step. Returns whether any part is now spoken differently; its audio no
     longer matches its `text_hash`, so it is made again when needed."""
     cur = await db.execute("SELECT language FROM documents WHERE id = ?", (doc_id,))
     row = await cur.fetchone()
+    if row is None:  # deleted meanwhile
+        return False
+    detected = row["language"]
 
     def write() -> set[str]:
         try:
-            chunks, changed = _retag(doc_dir, override, row["language"])
+            chunks, changed = _retag(doc_dir, override, detected)
         except FileNotFoundError:  # not extracted yet: the extraction uses it
             return set()
-        tmp = doc_dir / "chunks.json.lang-tmp"
-        tmp.write_text(json.dumps(chunks, indent=2), encoding="utf-8")
-        os.replace(tmp, doc_dir / "chunks.json")
-        chunk_store.invalidate_dir(doc_dir)
+        # The lock: not halfway through giving a part another voice.
+        chunk_store.write_dir_sync(doc_dir, chunks, lock=audio_store.AUDIO_DELETE_LOCK)
         return changed
 
     changed = await asyncio.to_thread(write)
-    await db.execute("UPDATE documents SET language_override = ? WHERE id = ?", (override, doc_id))
-    await db.executemany(
-        "DELETE FROM chunk_audio WHERE doc_id = ? AND chunk_id = ?", [(doc_id, c) for c in sorted(changed)]
-    )
-    await db.commit()
+    async with db.transaction() as tx:
+        await tx.execute("UPDATE documents SET language_override = ? WHERE id = ?", (override, doc_id))
+        await tx.executemany(
+            "DELETE FROM chunk_audio WHERE doc_id = ? AND chunk_id = ?", [(doc_id, c) for c in sorted(changed)]
+        )
+    await mixed_voices.settle_doc(db, doc_id)
     return bool(changed)
 
 
-async def auto_pick_voice(db: aiosqlite.Connection, engines: Any, doc_id: str, language: str | None) -> str | None:
-    """Switches a freshly extracted document to a voice in its language,
-    when it is still on the app's default engine and voice (i.e. nobody
-    chose one for it). Returns the new voice id, or None if nothing
-    changed. Best effort: an engine that can't be asked for its voices
-    (not started yet, unreachable) just means no switch. Doesn't commit.
+@dataclass(frozen=True)
+class VoiceChoice:
+    """A document's new voice, and the one it replaces."""
 
-    The document's own engine is asked first. When it has no voice in the
-    language (Kokoro and a Dutch book), the voice models that are on are
-    asked in catalog order (ADR 0038), and the book moves to the first one
-    that has such a voice: engine and voice both change."""
+    old_engine_id: str
+    old_voice_id: str | None
+    engine_id: str
+    voice_id: str
+
+
+async def store_voice(tx: Transaction, doc_id: str, choice: VoiceChoice) -> bool:
+    """Switches the document to `choice`, unless it got another voice since
+    that was made (the user picked one while the engines were asked)."""
+    cur = await tx.execute(
+        "UPDATE documents SET engine_id = ?, voice_id = ? WHERE id = ? AND engine_id = ? AND voice_id IS ?",
+        (choice.engine_id, choice.voice_id, doc_id, choice.old_engine_id, choice.old_voice_id),
+    )
+    return cur.rowcount == 1
+
+
+def _model_downloaded(cfg: Any) -> bool:
+    from app.services.voice_models import is_downloaded
+
+    return is_downloaded(cfg)
+
+
+async def choose_voice(db: Database, engines: Any, doc_id: str, language: str | None) -> VoiceChoice | None:
+    """A voice in the language of a freshly extracted document, when it is
+    still on the app's default engine and voice (i.e. nobody chose one for
+    it); None to leave it as it is. Best effort: an engine that can't be
+    asked for its voices (not started yet, unreachable) just means no
+    switch. Asks the engines over HTTP, so never inside a transaction:
+    `store_voice` applies the answer.
+
+    A voice the user chose for the language in Settings (`preferred_voices`,
+    on any engine that can take the book) wins, the default voice's own language
+    included. Otherwise the document's own engine is asked first. When it
+    has no voice in the language (Kokoro and a Dutch book), the voice
+    models that are downloaded are asked in catalog order (ADR 0038), and the book
+    moves to the first one that has such a voice: engine and voice both
+    change."""
     if engines is None or primary(language) is None:
         return None
     cur = await db.execute(
-        "SELECT d.engine_id, d.voice_id, s.default_engine_id, s.default_voice_id, s.preferred_voices_json, "
-        "s.enabled_engines_json FROM documents d LEFT JOIN settings s ON s.id = 1 WHERE d.id = ?",
+        "SELECT d.engine_id, d.voice_id, s.default_engine_id, s.default_voice_id, s.preferred_voices_json "
+        "FROM documents d LEFT JOIN settings s ON s.id = 1 WHERE d.id = ?",
         (doc_id,),
     )
     row = await cur.fetchone()
@@ -275,6 +308,35 @@ async def auto_pick_voice(db: aiosqlite.Connection, engines: Any, doc_id: str, l
         by_lang = preferred_all.get(engine_id)
         return by_lang.get(primary(language)) if isinstance(by_lang, dict) else None
 
+    configs = getattr(engines, "configs", None) or {}
+
+    def is_on(engine_id: str) -> bool:
+        """Can take the book: Kokoro, or a voice model that is downloaded
+        (its engine starts when the book is prepared)."""
+        cfg = configs.get(engine_id)
+        return engine_id == row["engine_id"] or cfg is None or not getattr(cfg, "optional", False) or _model_downloaded(cfg)
+
+    # The voice chosen for this language, the document's own engine first
+    # (Settings keeps one per language, but older settings may have more).
+    for engine_id in sorted(preferred_all, key=lambda e: e != row["engine_id"]):
+        wanted = preferred_for(engine_id)
+        if not wanted or not is_on(engine_id):
+            continue
+        try:
+            listed = await engines.voices(engine_id)
+        except Exception:
+            continue
+        voice = next((v for v in listed if v.get("id") == wanted), None)
+        if voice is None or not same_language(voice.get("language", "en-US"), language):
+            continue
+        if engine_id == row["engine_id"] and wanted == row["voice_id"]:
+            return None
+        _log.info(
+            "document %s is in %s: %s/%s -> %s/%s (chosen for the language)",
+            doc_id, language, row["engine_id"], row["voice_id"], engine_id, wanted,
+        )
+        return VoiceChoice(row["engine_id"], row["voice_id"], engine_id, wanted)
+
     try:
         voices = await engines.voices(row["engine_id"])
     except Exception:
@@ -285,17 +347,12 @@ async def auto_pick_voice(db: aiosqlite.Connection, engines: Any, doc_id: str, l
         return None
     voice_id = pick_voice(voices, language, row["voice_id"], preferred_for(row["engine_id"]))
     if voice_id is not None:
-        await db.execute("UPDATE documents SET voice_id = ? WHERE id = ?", (voice_id, doc_id))
         _log.info("document %s is in %s: voice %s -> %s", doc_id, language, row["voice_id"], voice_id)
-        return voice_id
+        return VoiceChoice(row["engine_id"], row["voice_id"], row["engine_id"], voice_id)
 
     # Another engine that is on and speaks the language.
-    try:
-        enabled = set(json.loads(row["enabled_engines_json"] or "[]"))
-    except (ValueError, TypeError, IndexError, KeyError):
-        enabled = set()
-    for engine_id, cfg in (getattr(engines, "configs", None) or {}).items():
-        if engine_id == row["engine_id"] or (getattr(cfg, "optional", False) and engine_id not in enabled):
+    for engine_id in configs:
+        if engine_id == row["engine_id"] or not is_on(engine_id):
             continue
         try:
             other = await engines.voices(engine_id)
@@ -304,16 +361,58 @@ async def auto_pick_voice(db: aiosqlite.Connection, engines: Any, doc_id: str, l
         voice_id = pick_voice(other, language, None, preferred_for(engine_id))
         if voice_id is None:
             continue
-        await db.execute("UPDATE documents SET engine_id = ?, voice_id = ? WHERE id = ?", (engine_id, voice_id, doc_id))
         _log.info(
             "document %s is in %s: %s/%s -> %s/%s",
             doc_id, language, row["engine_id"], row["voice_id"], engine_id, voice_id,
         )
-        return voice_id
+        return VoiceChoice(row["engine_id"], row["voice_id"], engine_id, voice_id)
     return None
 
 
-async def backfill(db: aiosqlite.Connection, docs_dir: Path) -> int:
+async def fit_voices(app: Any) -> int:
+    """A voice in their own language for the books that were added before any
+    voice here spoke it: a voice model was downloaded since, or said for the
+    first time which voices it has. Only books nobody chose a voice for
+    (`choose_voice`), and not a downloaded one, which would be made again.
+    Returns how many changed."""
+    from app.services import mixed_voices
+
+    db: Database = app.state.db
+    cur = await db.execute(
+        "SELECT id, language, language_override FROM documents WHERE status = 'ready' AND deleted_at IS NULL "
+        "AND audio_mode IS NOT 'full'"
+    )
+    changed = 0
+    for row in await cur.fetchall():
+        choice = await choose_voice(db, app.state.engines, row["id"], effective(row))
+        if choice is None:
+            continue
+        async with mixed_voices.lock(app):
+            async with db.transaction() as tx:
+                stored = await store_voice(tx, row["id"], choice)
+            if stored and choice.old_engine_id and choice.old_voice_id:
+                old, new = (choice.old_engine_id, choice.old_voice_id), (choice.engine_id, choice.voice_id)
+                at = await (await db.execute("SELECT position_sentence_id FROM documents WHERE id = ?", (row["id"],))).fetchone()
+                await mixed_voices.change_voice(
+                    app, row["id"], old, new, chunk_id=None, sentence_id=at["position_sentence_id"] if at else None
+                )
+        changed += stored
+    return changed
+
+
+async def run_fit_voices(app: Any) -> None:
+    """In the background, when a model's voices become known: never raises."""
+    from app.services.events import GLOBAL_TOPIC
+
+    try:
+        if n := await fit_voices(app):
+            _log.info("%d book(s) got a voice in their own language", n)
+            await app.state.bus.publish(GLOBAL_TOPIC, "settings.changed", {"reason": "language"})
+    except Exception:
+        _log.warning("choosing voices for the books' languages failed", exc_info=True)
+
+
+async def backfill(db: Database, docs_dir: Path) -> int:
     """Brings ready documents extracted before `LANGUAGE_VERSION` up to
     date: chapter languages in text.json, and `documents.language` (see
     `backfill_text_json` for when an existing one changes). Never changes
@@ -338,11 +437,11 @@ async def backfill(db: aiosqlite.Connection, docs_dir: Path) -> int:
         except Exception:
             _log.warning("reading the languages of document %s failed", doc_id, exc_info=True)
             language = row["language"]
-        await db.execute(
-            "UPDATE documents SET language = ?, language_version = ? WHERE id = ?",
-            (language, LANGUAGE_VERSION, doc_id),
-        )
-        await db.commit()
+        async with db.transaction() as tx:
+            await tx.execute(
+                "UPDATE documents SET language = ?, language_version = ? WHERE id = ?",
+                (language, LANGUAGE_VERSION, doc_id),
+            )
         done += 1
     return done
 
@@ -361,3 +460,12 @@ async def run_backfill(app) -> None:
         raise
     except Exception:
         _log.warning("language backfill failed", exc_info=True)
+
+
+async def being_learned(db: Database) -> list[str]:
+    """The languages of the books in Learning (#325), primary subtags."""
+    rows = await db.execute_fetchall(
+        "SELECT DISTINCT COALESCE(language_override, language) AS language FROM documents "
+        "WHERE learning = 1 AND deleted_at IS NULL"
+    )
+    return sorted({p for r in rows if (p := primary(r["language"]))})

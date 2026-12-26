@@ -3,19 +3,26 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../logic/labels.dart';
+import 'add_books.dart';
+import 'local_books.dart';
 import 'upload_manager.dart';
 
 /// Feeds files that come from other apps ("Open with", the share sheet) to the
-/// [UploadManager]. MainActivity.kt copies each shared content URI into the
-/// cache dir and hands us `{path, name, mime}`; we then copy it into the
-/// persistent outbox (UploadManager.enqueue) and upload or queue it.
+/// [UploadManager]. MainActivity.kt copies each shared content URI into its
+/// incoming dir and hands us `{path, name, mime}`; we then add it (addBooks)
+/// and delete that copy. A copy left by an app killed before that comes again
+/// with "ready" at the next start (#190).
 ///
 /// (A small MethodChannel instead of `receive_sharing_intent`: that plugin
 /// now requires compileSdk 37 and only offers image/video/text-centric
 /// handling; the channel is ~60 lines and has no such coupling.)
 class ShareReceiver with WidgetsBindingObserver {
-  ShareReceiver(this.uploads);
+  ShareReceiver(this.uploads, {this.local});
   final UploadManager uploads;
+
+  /// Takes EPUBs while there is no computer.
+  final LocalBooks? local;
   static const _channel = MethodChannel('app.kotoba.companion/share');
 
   /// Says what happened to the files (a snackbar).
@@ -58,8 +65,9 @@ class ShareReceiver with WidgetsBindingObserver {
   }
 
   Future<void> _handle(List files) async {
-    final added = <String>[];
+    final added = <BookFile>[];
     final problems = <String>[];
+    final metas = <String>[]; // MainActivity's note of a file's type
     for (final f in files) {
       final m = Map<String, dynamic>.from(f as Map);
       final path = m['path'] as String?;
@@ -68,39 +76,27 @@ class ShareReceiver with WidgetsBindingObserver {
         // MainActivity couldn't take it; it says why.
         problems.add(switch (m['error']) {
           'text' => "That's text or a link, not a file. Share the file itself.",
-          'size' => '“$name” is too big.',
-          _ => "Couldn't open ${name == null ? 'this file' : '“$name”'}.",
+          'size' => '${name == null ? 'This file' : quoted(name)} is too big.',
+          _ => "Couldn't open ${name == null ? 'this file' : quoted(name)}.",
         });
         continue;
       }
-      final problem = await uploads.enqueue(
-        path,
-        name: name,
-        mime: m['mime'] as String?,
-        opened: true,
-      );
-      problem == null ? added.add(name ?? path) : problems.add(problem);
+      added.add((path: path, name: name, mime: m['mime'] as String?));
+      if (m['meta'] case final String meta) metas.add(meta);
+    }
+    final text = await addBooks(
+      uploads,
+      local,
+      added,
+      opened: true,
+      problems: problems,
+    );
+    // The received copies (the app has its own now), and their types.
+    for (final path in [...added.map((f) => f.path), ...metas]) {
       try {
-        await File(path).delete(); // cache copy; outbox has its own
+        await File(path).delete();
       } catch (_) {}
     }
-    final text = describeAdded(uploads, added, problems);
     if (text != null) onMessage?.call(text);
   }
-}
-
-/// What to tell the user after choosing, opening or sharing files; null when
-/// there was nothing.
-String? describeAdded(
-  UploadManager uploads,
-  List<String> added,
-  List<String> problems,
-) {
-  final parts = [
-    if (added.isNotEmpty) uploads.addedMessage(added),
-    if (problems.length == 1) problems.single,
-    if (problems.length > 1)
-      "${problems.length} files can't be added. ${problems.first}",
-  ];
-  return parts.isEmpty ? null : parts.join(' ');
 }

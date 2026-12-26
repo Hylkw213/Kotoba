@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { BlendComponent } from "../api/types";
 import { ListenButton, type Listen } from "./ListenButton";
-import { IconClose } from "./modalIcons";
+import { IconClose } from "../ui/icons";
+import { Button, IconButton, Slider, TextInput } from "../ui";
 
 export const MIN_BLEND = 2;
 export const MAX_BLEND = 4;
@@ -77,29 +78,29 @@ export function BlendForm({
       {parts.map((p, i) => (
         <div className="blend-form-row" key={p.id}>
           <span className="blend-form-voice" title={p.name}>{p.name}</span>
-          <input
-            type="range"
+          <Slider
+            knob="always"
             min={1}
             max={100}
-            aria-label={`Amount of ${p.name}`}
-            aria-valuetext={`${pcts[i]}%`}
+            label={`Amount of ${p.name}`}
+            valueText={`${pcts[i]}%`}
             value={p.weight}
-            onChange={(e) => onWeight(p.id, Number(e.target.value))}
+            onChange={(v) => onWeight(p.id, v)}
           />
           <span className="blend-form-pct" data-testid="blend-pct">{pcts[i]}%</span>
-          <button
-            type="button"
+          <IconButton
+            size="sm"
+            round
             className="voice-row-icon"
-            aria-label={`Remove ${p.name} from the blend`}
+            label={`Remove ${p.name} from the blend`}
             onClick={() => onRemove(p.id)}
           >
             <IconClose />
-          </button>
+          </IconButton>
         </div>
       ))}
       {enough && (
-        <input
-          type="text"
+        <TextInput
           className="blend-form-name"
           placeholder="Name your blend"
           aria-label="Blend name"
@@ -116,12 +117,12 @@ export function BlendForm({
           make={() => onTry(components)}
           disabled={!enough || busy}
         />
-        <button type="button" className="voice-picker-manage" onClick={onCancel}>
+        <Button className="voice-picker-manage" onClick={onCancel}>
           Cancel
-        </button>
-        <button type="submit" className="settings-save" disabled={!ready}>
+        </Button>
+        <Button variant="primary" type="submit" className="settings-save" disabled={!ready}>
           {busy ? "Creating…" : "Create and use"}
-        </button>
+        </Button>
       </div>
     </form>
   );

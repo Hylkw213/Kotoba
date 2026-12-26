@@ -71,13 +71,10 @@ void main() {
       final api = _SlowApi();
       deps.app.api = api;
       await t.pumpWidget(KotobaApp(deps: deps));
-      await t.tap(
-        find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Library'),
-        ),
-      );
       await t.pump();
+      await t.tap(find.byKey(const Key('computer-books')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
       expect(find.byType(SkeletonCover), findsWidgets);
       api.fail();
       await t.pump();

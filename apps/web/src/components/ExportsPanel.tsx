@@ -1,14 +1,27 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  Button,
+  EmptyState,
+  ErrorText,
+  IconButton,
+  IconLink,
+  Menu,
+  MenuItem,
+  SectionTitle,
+  TaskProgress,
+  useDropdown,
+} from "../ui";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import { useJobProgress, type JobSnapshot } from "../player/useJobProgress";
-import { ProgressBar } from "./ProgressBar";
 import { CoverThumb } from "./CoverThumb";
 import { phoneBridge, type PhoneDeviceStatus } from "../lib/desktop";
 import type { Engine } from "../api/types";
 import type { ExportListItem, ProgressSnapshot } from "../api/exports";
 import type { ExportDoneEvent, ExportFailedEvent, ExportProgressEvent } from "../api/types";
+import { formatBytes } from "../lib/format";
+import { Icon } from "../ui/icons";
 
 /** Format the progress rate as a realtime factor for display. The backend's
  * `rate_label` now labels every export stage correctly (synthesizing,
@@ -179,12 +192,12 @@ function usePairedPhones(): PhoneDeviceStatus[] {
 /** "Send to phone" button (a small menu when several phones are paired) with
  * an inline result message. */
 function SendToPhone({ exportId, phones }: { exportId: string; phones: PhoneDeviceStatus[] }) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const menu = useDropdown();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   async function send(phone: PhoneDeviceStatus): Promise<void> {
-    setMenuOpen(false);
+    menu.close();
     setBusy(true);
     setMessage(null);
     try {
@@ -202,28 +215,28 @@ function SendToPhone({ exportId, phones }: { exportId: string; phones: PhoneDevi
   }
 
   return (
-    <span className="exports-item-phone">
-      <button
-        type="button"
+    <span className="exports-item-phone" ref={menu.wrapRef}>
+      <IconButton
+        ref={menu.triggerRef}
         className="exports-icon-btn"
+        label="Send to phone"
         title="Send to phone"
         disabled={busy}
         aria-haspopup={phones.length > 1 ? "menu" : undefined}
-        onClick={() => (phones.length === 1 ? void send(phones[0]) : setMenuOpen((o) => !o))}
+        aria-expanded={phones.length > 1 ? menu.open : undefined}
+        onClick={() => (phones.length === 1 ? void send(phones[0]) : menu.toggle())}
       >
         <IconPhone />
         <span className="exports-sr">Send to phone</span>
-      </button>
-      {menuOpen && (
-        <ul className="exports-item-phone-menu" role="menu">
+      </IconButton>
+      {menu.open && (
+        <Menu className="exports-item-phone-menu" label="Send to phone" onClose={menu.close}>
           {phones.map((p) => (
-            <li key={p.id} role="none">
-              <button type="button" role="menuitem" onClick={() => void send(p)}>
-                {p.name}
-              </button>
-            </li>
+            <MenuItem key={p.id} onSelect={() => void send(p)}>
+              {p.name}
+            </MenuItem>
           ))}
-        </ul>
+        </Menu>
       )}
       {message && (
         <span className="exports-item-phone-msg" role="status">
@@ -357,6 +370,8 @@ export function ExportsPanel({
         voice_id: item.voice_id,
         speed: item.speed,
         include_skippable: item.include_skippable,
+        // The book may play in several voices by now.
+        ...(!item.mix_id && { one_voice: true }),
         // Without these a retry would make the whole book.
         ...(item.chapter_ids && { chapter_ids: item.chapter_ids }),
       });
@@ -405,18 +420,18 @@ export function ExportsPanel({
   if (items === null) {
     return (
       <div className="exports-panel">
-        <h3 className="exports-panel-title">Your exports</h3>
-        <p className="exports-panel-empty">Loading…</p>
+        <SectionTitle size="label">Your exports</SectionTitle>
+        <EmptyState role="status">Loading…</EmptyState>
       </div>
     );
   }
 
   return (
     <div className="exports-panel">
-      <h3 className="exports-panel-title">Your exports</h3>
-      {error && <div className="export-error">{error}</div>}
+      <SectionTitle size="label">Your exports</SectionTitle>
+      {error && <ErrorText as="div">{error}</ErrorText>}
       {items.length === 0 ? (
-        <p className="exports-panel-empty">No exports yet.</p>
+        <EmptyState>No exports yet.</EmptyState>
       ) : (
         <ul className="exports-list">
           {items.map((item) => (
@@ -485,7 +500,7 @@ function ExportItemRow({
 }) {
   const engine = engines.find((e) => e.id === item.engine_id);
   const voice = engine?.voices.find((v) => v.id === item.voice_id);
-  const settingsLabel = [engine?.display_name ?? item.engine_id, voice?.name, speedLabel(item.speed)]
+  const settingsLabel = [engine?.display_name ?? item.engine_id, item.mix_id ? "Several voices" : voice?.name, playbackSpeedLabel(item.speed)]
     .filter(Boolean)
     .join(" · ");
 
@@ -504,7 +519,7 @@ function ExportItemRow({
     .join(" · ");
   const meta = [
     settingsLabel || null,
-    item.status === "done" && !isDelivered(item) && item.size_bytes != null ? formatSize(item.size_bytes) : null,
+    item.status === "done" && !isDelivered(item) && item.size_bytes != null ? formatBytes(item.size_bytes) : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -522,50 +537,44 @@ function ExportItemRow({
         </div>
         <div className="exports-item-actions">
           {canDownload && (
-            <a
-              className="exports-icon-btn"
-              href={item.download_url ?? undefined}
-              download
-              title="Download"
-              aria-label="Download"
-            >
+            <IconLink className="exports-icon-btn" href={item.download_url ?? undefined} download title="Download" label="Download">
               <IconDownload />
               <span className="exports-sr">Download</span>
-            </a>
+            </IconLink>
           )}
           {canDownload && phones.length > 0 && <SendToPhone exportId={item.job_id} phones={phones} />}
           {confirmingId === item.job_id ? (
             <span className="exports-item-confirm">
               Delete?
-              <button
-                type="button"
+              <Button
+                variant="danger"
+                size="sm"
                 className="exports-item-confirm-yes"
                 disabled={deletingId === item.job_id}
                 onClick={onDeleteConfirm}
               >
                 Yes
-              </button>
-              <button type="button" className="exports-item-confirm-no" onClick={onDeleteCancel}>
+              </Button>
+              <Button size="sm" className="exports-item-confirm-no" onClick={onDeleteCancel}>
                 No
-              </button>
+              </Button>
             </span>
           ) : (
-            <button
-              type="button"
+            <IconButton
               className="exports-icon-btn exports-item-delete"
-              aria-label="Delete export"
+              label="Delete export"
               title="Delete export"
               onClick={onDeleteClick}
             >
               <IconTrash />
-            </button>
+            </IconButton>
           )}
         </div>
       </div>
 
       {(item.status === "running" || item.status === "pending") && displayProgress && (
         <div className="exports-item-progress">
-          <ProgressBar
+          <TaskProgress
             fraction={displayProgress.fraction}
             label={stageLabel(displayProgress, item.format)}
             rateLabel={realtimeRateLabel(displayProgress)}
@@ -583,8 +592,9 @@ function ExportItemRow({
                   : ""}
                 finished parts are kept.
               </span>{" "}
-              <button
-                type="button"
+              <Button
+                variant="danger"
+                size="sm"
                 className="exports-item-confirm-yes"
                 onClick={() => {
                   setConfirmingCancel(false);
@@ -592,14 +602,14 @@ function ExportItemRow({
                 }}
               >
                 Stop export
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                size="sm"
                 className="exports-item-confirm-no"
                 onClick={() => setConfirmingCancel(false)}
               >
                 Keep going
-              </button>
+              </Button>
             </div>
           )}
         </div>
@@ -619,32 +629,32 @@ function ExportItemRow({
 
       {item.status === "failed" && (
         <div className="exports-item-error-row">
-          <span className="export-error">{item.message || "Export failed"}</span>
-          <button
-            type="button"
+          <ErrorText as="span" role="note">{item.message || "Export failed"}</ErrorText>
+          <Button
+            size="sm"
             className="exports-item-retry"
             disabled={retryingId === item.job_id}
             onClick={onRetry}
           >
             {retryingId === item.job_id ? "Retrying…" : "Retry"}
-          </button>
+          </Button>
         </div>
       )}
 
       {item.status === "cancelled" && (
         <div className="exports-item-error-row">
-          <span className="export-error">
+          <span className="exports-item-missing-label">
             {cancelledStageLabel(jobProgress ?? item.progress_snapshot, item.progress)} —
           </span>
-          <button
-            type="button"
+          <Button
+            size="sm"
             className="exports-item-retry"
             disabled={retryingId === item.job_id}
             title="Re-runs decode/encode; synthesized audio is reused"
             onClick={onRetry}
           >
             {retryingId === item.job_id ? "Resuming…" : "Resume"}
-          </button>
+          </Button>
         </div>
       )}
     </li>
@@ -656,42 +666,24 @@ function ExportItemRow({
  * `routers/exports.py::start_export`), so a `1.0×` badge on every row
  * would just be noise -- only shown for older jobs from before that
  * change, whose recorded speed differs. */
-function Icon({ children }: { children: ReactNode }) {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      width="16"
-      height="16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {children}
-    </svg>
-  );
-}
 const IconDownload = () => (
-  <Icon>
+  <Icon weight={1.6}>
     <path d="M8 2.5v7.5M4.8 7.2L8 10.4l3.2-3.2M3 13h10" />
   </Icon>
 );
 const IconPhone = () => (
-  <Icon>
+  <Icon weight={1.6}>
     <rect x="4.5" y="1.8" width="7" height="12.4" rx="1.6" />
     <path d="M7 12h2" />
   </Icon>
 );
 const IconTrash = () => (
-  <Icon>
+  <Icon weight={1.6}>
     <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4" />
   </Icon>
 );
 
-export function speedLabel(speed: number | null): string | null {
+export function playbackSpeedLabel(speed: number | null): string | null {
   if (speed == null || speed === 1.0) return null;
   return `${speed.toFixed(1)}×`;
 }
@@ -703,11 +695,6 @@ export function isDelivered(item: ExportListItem): boolean {
     (item.status as string) === "delivered" ||
     (item.delivered_at != null && item.file_present === false)
   );
-}
-
-function formatSize(bytes: number): string {
-  const mb = bytes / (1024 * 1024);
-  return `${mb.toFixed(mb < 10 ? 1 : 0)} MB`;
 }
 
 function relativeTime(iso: string): string {

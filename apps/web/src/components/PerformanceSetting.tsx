@@ -13,14 +13,16 @@ import type { SettingsSaver } from "../lib/useSettingsSaver";
 import { useReaderStore } from "../store/reader";
 import { ComputeDeviceSetting } from "./ComputeDeviceSetting";
 import { MAX_ENGINES, parseParallel, poolStatusLine } from "./enginePool";
-import { NumberField, SettingItem, SettingsGroup, Switch } from "./settingsUi";
+import { SettingItem, SettingsGroup } from "./settingsUi";
+import { formatMemory } from "../lib/format";
+import { NumberField, Select } from "../ui";
 
 // How often the video memory meter polls `GET /api/gpu` while it is shown.
 const GPU_POLL_INTERVAL_MS = 3000;
 
-/** "3.7 GB" for the video memory meter. */
-function formatGb(mb: number): string {
-  return `${(mb / 1024).toFixed(1)} GB`;
+/** MB as GB for the "keep free" field, to two decimals (4096 -> 4). */
+function mbToGb(mb: number): number {
+  return Math.round((mb / 1024) * 100) / 100;
 }
 
 /** Who is using the video memory now, and the part Kotoba leaves free. */
@@ -38,7 +40,7 @@ function VideoMemoryMeter({ gpu, totalMb, engines }: { gpu: GpuStatus; totalMb: 
     <div className="settings-gpu-budget">
       <div className="settings-gpu-budget-head">
         <span>
-          {formatGb(usedMb)} of {formatGb(totalMb)} in use
+          {formatMemory(usedMb)} of {formatMemory(totalMb)} in use
         </span>
         {gpu.pressure && <span className="settings-gpu-budget-pressure">Short on video memory</span>}
       </div>
@@ -72,7 +74,7 @@ function VideoMemoryMeter({ gpu, totalMb, engines }: { gpu: GpuStatus; totalMb: 
         {legend.map(({ kind, label, mb }) => (
           <li key={kind}>
             <span className={`settings-gpu-swatch settings-gpu-swatch-${kind}`} aria-hidden="true" />
-            {label} <span className="settings-gpu-budget-num">{formatGb(mb)}</span>
+            {label} <span className="settings-gpu-budget-num">{formatMemory(mb)}</span>
           </li>
         ))}
       </ul>
@@ -125,6 +127,9 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
     };
   }, []);
 
+  // Less than the whole card: keeping it all free would prepare nothing.
+  const reserveMaxGb = gpu?.total_mb ? Math.max(0, Math.floor(((gpu.total_mb - 1) / 1024) * 100) / 100) : 24;
+
   return (
     <>
       {compute && <ComputeDeviceSetting bridge={compute} />}
@@ -135,57 +140,43 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
             On Windows, Kotoba prepares books with one engine on the CPU, so there is nothing to tune here yet.
           </p>
         ) : (
-          <>
-            <SettingItem
-              label="Engines per book"
-              description="Automatic adds engines while there's video memory to spare, so a book is ready sooner, and gives them back when another app needs it. Enter a number to always use exactly that many."
-              htmlFor="settings-parallel-prepare"
-              status={{ id: "settings-pool-status", text: poolStatusLine(pool) }}
-              error={
-                parallelInvalid
-                  ? `Enter a whole number from 1 to ${MAX_ENGINES}, or leave it empty for automatic.`
-                  : errorFor("parallel_prepare")
-              }
-            >
-              <NumberField
-                id="settings-parallel-prepare"
-                value={settings.parallel_prepare ?? null}
-                unit="engines"
-                min={1}
-                max={MAX_ENGINES}
-                placeholder="Automatic"
-                ariaLabel="Engines per book (empty for automatic)"
-                describedBy="settings-pool-status"
-                invalid={parallelInvalid}
-                parse={(text) => {
-                  const n = parseParallel(text);
-                  setParallelInvalid(n === "invalid");
-                  return n === "invalid" ? undefined : n;
-                }}
-                onCommit={(n) => save({ parallel_prepare: n })}
-                onEdit={() => setParallelInvalid(false)}
-              />
-            </SettingItem>
-            <SettingItem
-              label="Learn how many engines fit"
-              description="Gets back to the number that fitted before more quickly. Kotoba keeps only that number and how much video memory other apps used, never which apps. Turning this off deletes it."
-              htmlFor="settings-learn-pool"
-              error={errorFor("learn_pool_size")}
-            >
-              <Switch
-                id="settings-learn-pool"
-                checked={settings.learn_pool_size ?? true}
-                onChange={(v) => save({ learn_pool_size: v })}
-              />
-            </SettingItem>
-          </>
+          <SettingItem
+            label="Engines per book"
+            description="Automatic adds engines while there's video memory and RAM to spare, so a book is ready sooner, and gives them back when another app needs it. Enter a number to always use exactly that many."
+            htmlFor="settings-parallel-prepare"
+            status={{ id: "settings-pool-status", text: poolStatusLine(pool) }}
+            error={
+              parallelInvalid
+                ? `Enter a whole number from 1 to ${MAX_ENGINES}, or leave it empty for automatic.`
+                : errorFor("parallel_prepare")
+            }
+          >
+            <NumberField
+              id="settings-parallel-prepare"
+              value={settings.parallel_prepare ?? null}
+              unit="engines"
+              min={1}
+              max={MAX_ENGINES}
+              placeholder="Automatic"
+              ariaLabel="Engines per book (empty for automatic)"
+              describedBy="settings-pool-status"
+              invalid={parallelInvalid}
+              parse={(text) => {
+                const n = parseParallel(text);
+                setParallelInvalid(n === "invalid");
+                return n === "invalid" ? undefined : n;
+              }}
+              onCommit={(n) => save({ parallel_prepare: n })}
+              onEdit={() => setParallelInvalid(false)}
+            />
+          </SettingItem>
         )}
         <SettingItem
           label="Show speed"
           description="How fast a book is being prepared, on the Queue page."
           htmlFor="settings-queue-speed"
         >
-          <select
+          <Select size="sm"
             id="settings-queue-speed"
             value={speedStat}
             onChange={(e) => {
@@ -199,7 +190,7 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
                 {o.label}
               </option>
             ))}
-          </select>
+          </Select>
         </SettingItem>
       </SettingsGroup>
 
@@ -216,16 +207,27 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
                 label="Video memory to keep free"
                 description="Kotoba backs off when less than this is free, leaving room for other apps."
                 htmlFor="settings-vram-reserve"
-                error={errorFor("vram_reserve_mb")}
+                error={
+                  errorFor("vram_reserve_mb") ??
+                  (gpu?.total_mb && settings.vram_reserve_mb >= gpu.total_mb
+                    ? `More than this card has (${formatMemory(gpu.total_mb)}): nothing can be prepared. Keep free less.`
+                    : null)
+                }
               >
+                {/* In GB, like the meter above; saved in MB. */}
                 <NumberField
                   id="settings-vram-reserve"
-                  value={settings.vram_reserve_mb}
-                  unit="MB"
+                  value={mbToGb(settings.vram_reserve_mb)}
+                  unit="GB"
                   min={0}
-                  max={24000}
-                  step={256}
-                  onCommit={(mb) => save({ vram_reserve_mb: mb ?? 0 })}
+                  max={reserveMaxGb}
+                  step={0.25}
+                  parse={(text) => {
+                    const gb = Number(text.trim().replace(",", "."));
+                    if (text.trim() === "" || !Number.isFinite(gb)) return undefined;
+                    return Math.min(reserveMaxGb, Math.max(0, gb));
+                  }}
+                  onCommit={(gb) => save({ vram_reserve_mb: Math.round((gb ?? 0) * 1024) })}
                 />
               </SettingItem>
             </>

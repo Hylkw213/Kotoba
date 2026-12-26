@@ -65,6 +65,36 @@ void main() {
     expect(g[0].docs.map((x) => x.id), ['a1', 'a2']);
   });
 
+  // #277: they keep their own section, after its ready books.
+  test('books still being prepared come last in their own section', () {
+    final g = groupDocs([
+      d(
+        'b1',
+        author: 'Isaac',
+        series: 'Foundation',
+        index: 1,
+        status: 'extracting',
+      ),
+      d('b2', author: 'Isaac', series: 'Foundation', index: 2),
+      d('solo', author: 'Isaac'),
+      d('new', status: 'uploaded'),
+      d('orphan'),
+    ], LibrarySort.author);
+    expect(g.map((x) => x.heading), ['Isaac', unknownAuthor]);
+    expect(g[0].docs.map((x) => x.id), ['b2', 'solo', 'b1']);
+    expect(g[1].docs.map((x) => x.id), ['orphan', 'new']);
+
+    final s = groupDocs([
+      d('a1', series: 'A', index: 1, status: 'extracting'),
+      d('a2', series: 'A', index: 2),
+      d('z', status: 'extracting'),
+      d('y'),
+    ], LibrarySort.series);
+    expect(s.map((x) => x.heading), ['A', noSeries]);
+    expect(s[0].docs.map((x) => x.id), ['a2', 'a1']);
+    expect(s[1].docs.map((x) => x.id), ['y', 'z']);
+  });
+
   test('search matches author and series', () {
     final docs = [d('x', author: 'Isaac Asimov'), d('y', series: 'Dune')];
     expect(filterDocs(docs, 'asimov').map((e) => e.id), ['x']);

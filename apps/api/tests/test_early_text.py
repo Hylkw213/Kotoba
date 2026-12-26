@@ -13,6 +13,7 @@ import pytest
 from app.config import get_docs_dir
 from app.services import audio_rematch, early_text
 from app.services.events import GLOBAL_TOPIC
+from tests.dbwrite import write
 
 P = "The lamp went out at nine, and nobody in the house said a word about it. Then the bell rang twice. "
 
@@ -109,20 +110,48 @@ async def test_a_long_book_opens_before_it_is_complete(client, hold_rest):
     assert len(order) == 2 and "extract.readable" in order[0]
 
 
+async def test_a_row_read_before_the_book_opened_does_not_show_it_open(client, hold_rest, monkeypatch):
+    """#260: the row was read just before the first chapters were written into
+    it, and the book was opened while the request went on."""
+    from app.routers import documents as documents_router
+
+    real = documents_router.fetch_doc_row
+    stale = {}
+
+    async def fetch_doc_row(db, doc_id, **kw):
+        row = await real(db, doc_id, **kw)
+        if not stale and row["language_version"] is None:
+            async with asyncio.timeout(60):
+                while not early_text.is_open(doc_id):
+                    await asyncio.sleep(0.01)
+            stale["row"] = row
+        return row
+
+    monkeypatch.setattr(documents_router, "fetch_doc_row", fetch_doc_row)
+    r = await client.post("/api/docs", files={"file": ("lamp.epub", _epub(), "application/epub+zip")})
+    doc_id = r.json()["id"]
+    doc = (await client.get(f"/api/docs/{doc_id}")).json()
+    assert stale and early_text.is_open(doc_id)
+    assert doc["readable"] is False and doc["language"] is None
+    doc = (await client.get(f"/api/docs/{doc_id}")).json()
+    assert doc["readable"] and doc["language"] == "en"
+
+
 async def test_a_download_is_not_complete_while_text_is_missing(client, hold_rest):
     doc = await _open_early(client)
     doc_id = doc["id"]
     db, scheduler = client.app.state.db, client.app.state.scheduler
-    await db.execute(
+    await write(
+        db,
         "UPDATE documents SET background_synthesis = 1, engine_id = 'kokoro', voice_id = 'v' WHERE id = ?", (doc_id,)
     )
     for c in (await client.get(f"/api/docs/{doc_id}/chunks")).json()["chunks"]:
-        await db.execute(
+        await write(
+            db,
             "INSERT OR REPLACE INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status) "
             "VALUES (?, ?, 'kokoro', 'v', 1.0, 'ready')",
             (doc_id, c["id"]),
         )
-    await db.commit()
     assert await scheduler.complete_if_finished(doc_id) is False
     hold_rest.set()
     await _until(client, doc_id, lambda d: d["status"] == "ready")
@@ -157,13 +186,12 @@ async def test_a_failure_after_opening_closes_the_book(client, monkeypatch):
 
 async def test_an_interrupted_reextraction_keeps_the_whole_text(client):
     """Its old text is complete: the first chapters must not replace it."""
-    from app.routers.documents import requeue_interrupted_extractions
+    from app.services.documents import requeue_interrupted_extractions
 
     doc = await _open_early(client)
     await _until(client, doc["id"], lambda d: d["status"] == "ready")
     db = client.app.state.db
-    await db.execute("UPDATE documents SET status = 'extracting' WHERE id = ?", (doc["id"],))
-    await db.commit()
+    await write(db, "UPDATE documents SET status = 'extracting' WHERE id = ?", (doc["id"],))
     sub = await client.app.state.bus.subscribe(GLOBAL_TOPIC)
     assert await requeue_interrupted_extractions(client.app) == 1
     await _until(client, doc["id"], lambda d: d["status"] == "ready")

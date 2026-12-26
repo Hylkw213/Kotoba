@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import sqlite3
 import subprocess
 import time
@@ -233,9 +232,6 @@ def test_yes_with_permission_error_reports_failure_and_exits_nonzero(data_tree):
     # deleted. We'll make docs_dir read-only temporarily.
     orphan_dir = docs_dir / "doc-orphan"
     assert orphan_dir.exists()
-
-    # Save the original size of the orphan dir before blocking deletion.
-    orphan_size = sum(f.stat().st_size for f in orphan_dir.rglob("*") if f.is_file())
 
     # Make the orphan dir's parent (docs_dir) read-only to prevent rmtree.
     # This blocks both the directory and files within it.

@@ -12,6 +12,7 @@ import sqlite3
 import threading
 import wave
 import zipfile
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -20,6 +21,7 @@ import pytest
 
 from app.db import SCHEMA_VERSION, open_db
 from app.services import backup, own_voices
+from tests.dbwrite import write
 
 NOW = "2026-12-19T12:00:00+00:00"
 
@@ -60,38 +62,43 @@ async def make_library(data: Path, home: Path, *, docs=("doc-a", "doc-b")) -> Pa
         export = d / "exports" / "exp-1.m4b"
         export.write_bytes(b"m4b")
         (d / "exports" / "exp-unfinished.m4b").write_bytes(b"half")
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO documents (id, title, filename, status, created_at, position_sentence_id, position_offset_s,"
             " finished, audio_mode, prepared_at, library_book_id)"
             " VALUES (?, ?, 'f.epub', 'ready', ?, 'b1:s2', 1.5, ?, 'full', ?, ?)",
             (doc, f"Book {doc}", NOW, n, NOW, "Asimov/Fundação.epub" if n == 0 else None),
         )
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, path)"
             " VALUES (?, 'c1', 'kokoro', 'af_heart', 1.0, 'ready', ?)", (doc, str(audio / "c1.opus")))
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, path)"
             " VALUES (?, 'gone', 'kokoro', 'af_heart', 1.0, 'ready', ?)", (doc, str(audio / "gone.opus")))
         for job, status, path in (("e1", "done", str(export)), ("e2", "running", None), ("e3", "failed", None)):
-            await db.execute(
+            await write(
+                db,
                 "INSERT INTO jobs (id, doc_id, kind, status, result_path, created_at) VALUES (?, ?, 'export', ?, ?, ?)",
                 (f"{job}-{doc}", doc, status, path, NOW))
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO bookmarks (id, document_id, sentence_id, quote, context_hash, note, created_at, updated_at)"
             " VALUES (?, ?, 'b1:s1', 'q', 'h', 'my note', ?, ?)", (f"bm-{doc}", doc, NOW, NOW))
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO listening_sessions (id, document_id, device, started_at, ended_at, listened_s)"
             " VALUES (?, ?, 'desktop', ?, ?, 60)", (f"ls-{doc}", doc, NOW, NOW))
-    await db.execute("INSERT INTO collections (id, name, created_at) VALUES ('col', 'SF', ?)", (NOW,))
-    await db.execute("INSERT INTO collection_items (collection_id, document_id, added_at) VALUES ('col', ?, ?)", (docs[0], NOW))
-    await db.execute("UPDATE settings SET library_folder_path = ?, default_speed = 1.25", (str(library),))
-    await db.commit()
+    await write(db, "INSERT INTO collections (id, name, created_at) VALUES ('col', 'SF', ?)", (NOW,))
+    await write(db, "INSERT INTO collection_items (collection_id, document_id, added_at) VALUES ('col', ?, ?)", (docs[0], NOW))
+    await write(db, "UPDATE settings SET library_folder_path = ?, default_speed = 1.25", (str(library),))
     await db.close()
     return library
 
 
-def make_backup(data: Path, target: Path, home: Path, *, audio=True, library=True, **kw) -> None:
-    backup.create_backup(
+def make_backup(data: Path, target: Path, home: Path, *, audio=True, library=True, **kw) -> list[str]:
+    return backup.create_backup(
         data_dir=data, target=target, home=str(home), app_version="0.3.0", include_audio=audio,
         include_library=library, window_settings={"player.volume": "0.5"},
         cancel=kw.pop("cancel", threading.Event()), **kw,
@@ -215,9 +222,14 @@ async def test_older_schema_is_migrated_and_newer_refused(old, new, tmp_path):
         backup.inspect(newer)
 
 
-def rewrite(source: Path, dest: Path, *, manifest: dict | None = None, add: dict[str, bytes] | None = None, sql: str | None = None) -> Path:
+def rewrite(
+    source: Path, dest: Path, *, manifest: dict | None = None, add: dict[str, bytes] | None = None,
+    sql: str | None = None, drop: Callable[[str], bool] = lambda name: False,
+) -> Path:
     with zipfile.ZipFile(source) as a, zipfile.ZipFile(dest, "w") as b:
         for name in a.namelist():
+            if drop(name):
+                continue
             content = a.read(name)
             if name == "manifest.json" and manifest:
                 content = json.dumps({**json.loads(content), **manifest}).encode()
@@ -246,8 +258,18 @@ def rewrite(source: Path, dest: Path, *, manifest: dict | None = None, add: dict
     {"manifest": {"library_files": 3}},
     {"sql": "UPDATE documents SET id = '../../x' WHERE id = 'doc-b'"},
     {"sql": "UPDATE documents SET voice_id = '../../../x'"},
+    {"sql": "INSERT INTO book_references (document_id, reference_document_id, language, created_at, updated_at) VALUES ('doc-a', '../../x', 'en', '', '')"},
+    {"sql": "INSERT INTO book_references (document_id, language, created_at, updated_at) VALUES ('doc-a', '../../x', '', '')"},
     {"sql": "CREATE TRIGGER t AFTER UPDATE ON settings BEGIN DELETE FROM documents; END"},
     {"sql": "PRAGMA user_version = 0"},
+    {"add": {"docs/doc-a/audio/mix.json": b'{"parts": {"c1": ["kokoro", "../../x"]}}'}},
+    {"add": {"docs/doc-a/audio/mix.json": b'{"parts": {}, "loose": [["h", "..", "v"]]}'}},
+    {"add": {"docs/doc-a/audio/mix.json": b"not json"}},
+    {"manifest": {"library_files": [{"name": "x.epub", "entry": "docs/doc-a/text.json"}]}},
+    {"manifest": {"library_files": [{"name": "x.epub", "entry": "app.sqlite"}]}},
+    {"manifest": {"library_files": [{"name": "x.epub", "entry": "docs/doc-z/source.epub"}]}},
+    {"manifest": {"library_files": [
+        {"name": "x.epub", "entry": "docs/doc-a/source.epub"}, {"name": "y.epub", "entry": "docs/doc-a/source.epub"}]}},
 ])
 async def test_crafted_archives_are_refused(old, new, tmp_path, change):
     await make_library(*old)
@@ -451,11 +473,11 @@ async def test_api_round_trip(old, tmp_path, monkeypatch):
         await wait(c, "done")
         contents = (await c.post("/api/backup/inspect", json={"path": target})).json()
         assert contents["library_folder"] == str(home / "Books") and contents["library_folder_exists"]
+        assert contents["with_text"]
         assert (await c.post("/api/backup/inspect", json={"path": str(tmp_path / "no.zip")})).status_code == 400
 
         # Lost after the backup...
-        await app.state.db.execute("DELETE FROM documents WHERE id = 'doc-a'")
-        await app.state.db.commit()
+        await write(app.state.db, "DELETE FROM documents WHERE id = 'doc-a'")
         await c.post("/api/backup/restore", json={"path": target, "library_folder": contents["library_folder"]})
         assert (await wait(c, "ready"))["window_settings"] == {"player.volume": "0.5"}
         assert (await c.post("/api/backup/create", json={"path": target})).status_code == 409
@@ -503,31 +525,81 @@ def book_text(*sentences: str) -> str:
     ]})
 
 
-async def test_without_audio_only_the_books_and_the_database_go_in(old, new, tmp_path):
+async def test_without_audio_a_finished_book_comes_back_ready(old, new, tmp_path):
+    """#207: its text goes in, so it isn't read again, and its place is the
+    exact sentence. A book still being imported brings only its file and the
+    sentence its position is at, and is read again."""
     await make_library(*old)
-    doc = old[0] / "docs" / "doc-a"
-    (doc / "extract.log").write_text("log")
-    (doc / "text.json").write_text(book_text("One.", "Two.", "Three."))
+    for doc in ("doc-a", "doc-b"):
+        d = old[0] / "docs" / doc
+        (d / "extract.log").write_text("log")
+        (d / "text.json").write_text(book_text("One.", "Two.", "Three."))
     with closing(sqlite3.connect(old[0] / "app.sqlite")) as db:
         db.execute("UPDATE documents SET position_sentence_id = 'b1:s0'")
+        db.execute("UPDATE documents SET status = 'extracting' WHERE id = 'doc-b'")
         db.commit()
     target = tmp_path / "b.zip"
     make_backup(old[0], target, old[1], audio=False, library=False)
     assert sorted(zipfile.ZipFile(target).namelist()) == [
-        "app.sqlite", "docs/doc-a/position.json", "docs/doc-a/source.epub", "docs/doc-b/source.epub", "manifest.json"]
+        "app.sqlite",
+        "docs/doc-a/chunks.json", "docs/doc-a/cover.png", "docs/doc-a/images/i1.png", "docs/doc-a/source.epub",
+        "docs/doc-a/text.json",
+        "docs/doc-b/position.json", "docs/doc-b/source.epub",
+        "manifest.json",
+    ]
 
     await prepare(target, *new)
     backup.apply_pending_restore(new[0])
-    # Read again at the next start, with the position still known.
-    assert rows(new[0], "SELECT status, position_sentence_id FROM documents") == [("uploaded", "b1:s0")] * 2
-    # Backing up before that has happened keeps the anchor.
+    assert rows(new[0], "SELECT id, status, position_sentence_id FROM documents ORDER BY id") == [
+        ("doc-a", "ready", "b1:s0"), ("doc-b", "extracting", "b1:s0")]  # doc-b: read again at the start
+    assert (new[0] / "docs" / "doc-a" / "text.json").read_text() == book_text("One.", "Two.", "Three.")
+    # Backing up before doc-b has been read again keeps its anchor.
     again = tmp_path / "again.zip"
     make_backup(new[0], again, new[1], audio=False, library=False)
-    name = "docs/doc-a/position.json"
+    name = "docs/doc-b/position.json"
     assert zipfile.ZipFile(again).read(name) == zipfile.ZipFile(target).read(name)
 
 
-async def test_only_books_with_audio_bring_their_text(old, tmp_path):
+async def test_a_backup_made_before_books_brought_their_text_restores(old, new, tmp_path):
+    """Until #207 a book without audio came without its text: it is read
+    again, and finds its place by `position.json`."""
+    await make_library(*old)
+    (old[0] / "docs" / "doc-a" / "text.json").write_text(book_text("One.", "Two.", "Three."))
+    with closing(sqlite3.connect(old[0] / "app.sqlite")) as db:
+        db.execute("UPDATE documents SET position_sentence_id = 'b1:s0'")
+        db.commit()
+    from app.services import bookmarks
+
+    anchor = bookmarks.make_anchor(old[0] / "docs" / "doc-a", "b1:s0")
+    current = tmp_path / "b.zip"
+    make_backup(old[0], current, old[1], audio=False, library=False)
+    assert backup.inspect(current).with_text
+    older = rewrite(
+        current, tmp_path / "older.zip", manifest={"text": None}, add={"docs/doc-a/position.json": anchor},
+        drop=lambda n: n.startswith("docs/") and not n.endswith("/source.epub"),
+    )
+    assert not backup.inspect(older).with_text
+    await prepare(older, *new)
+    backup.apply_pending_restore(new[0])
+    assert rows(new[0], "SELECT status, position_sentence_id FROM documents") == [("uploaded", "b1:s0")] * 2
+    assert (new[0] / "docs" / "doc-a" / "position.json").read_bytes() == anchor
+
+
+async def test_the_estimate_counts_the_text_of_finished_books(old):
+    """#207: in the base size, not in the audio's."""
+    await make_library(*old)
+    d = old[0] / "docs" / "doc-a"
+    text = sum((d / n).stat().st_size for n in ("text.json", "chunks.json", "cover.png", "images/i1.png"))
+    before = backup.estimate(old[0], str(old[1]))
+    with closing(sqlite3.connect(old[0] / "app.sqlite")) as db:
+        db.execute("UPDATE documents SET status = 'extracting' WHERE id = 'doc-a'")
+        db.commit()
+    after = backup.estimate(old[0], str(old[1]))
+    assert before["base_bytes"] - after["base_bytes"] == text
+    assert after["audio_bytes"] - before["audio_bytes"] == text  # comes along with its audio
+
+
+async def test_only_finished_books_bring_their_text(old, tmp_path):
     await make_library(*old)
     for sub in ("audio", "exports"):
         shutil.rmtree(old[0] / "docs" / "doc-b" / sub)
@@ -536,8 +608,15 @@ async def test_only_books_with_audio_bring_their_text(old, tmp_path):
     make_backup(old[0], target, old[1], library=False)
     names = zipfile.ZipFile(target).namelist()
     assert "docs/doc-a/text.json" in names and "docs/doc-a/images/i1.png" in names
+    assert "docs/doc-b/text.json" in names and "docs/doc-b/cover.png" in names
     assert not any(n.endswith("extract.log") for n in names)
-    assert [n for n in names if n.startswith("docs/doc-b/")] == ["docs/doc-b/source.epub"]
+    for status in ("extracting", "uploaded", "failed"):
+        with closing(sqlite3.connect(old[0] / "app.sqlite")) as db:
+            db.execute("UPDATE documents SET status = ? WHERE id = 'doc-b'", (status,))
+            db.commit()
+        make_backup(old[0], target, old[1], library=False)
+        names = zipfile.ZipFile(target).namelist()
+        assert [n for n in names if n.startswith("docs/doc-b/")] == ["docs/doc-b/source.epub"], status
 
 
 async def test_a_book_without_its_file_keeps_its_text(old, tmp_path):
@@ -560,8 +639,10 @@ def test_the_position_is_found_in_renumbered_text(tmp_path):
     assert bookmarks.relocate_by_anchor(tmp_path, sentences, "b3:s0") is None
 
 
-async def test_a_restored_book_is_read_again_and_keeps_its_place(tmp_path, monkeypatch):
-    """A real book through backup, restore and the startup repair."""
+async def test_a_restored_book_is_ready_or_read_again_and_keeps_its_place(tmp_path, monkeypatch):
+    """A real book through backup and restore: from a backup with its text it
+    is ready at once, with its exact place (#207); from an older one without
+    it, the startup repair reads it again and finds the place."""
     from app.main import app
     from app.services import bookmarks
     from tests.conftest import OUTLINE_PDF
@@ -605,8 +686,21 @@ async def test_a_restored_book_is_read_again_and_keeps_its_place(tmp_path, monke
 
     target = tmp_path / "b.zip"
     make_backup(tmp_path / "a", target, home, audio=False, library=False)
+    assert f"docs/{doc_id}/text.json" in zipfile.ZipFile(target).namelist()
+
+    (tmp_path / "c").mkdir()
+    await prepare(target, tmp_path / "c", home)
+    backup.apply_pending_restore(tmp_path / "c")
+    assert rows(tmp_path / "c", "SELECT status, position_sentence_id FROM documents") == [("ready", "b9999:s0")]
+    assert (tmp_path / "c" / "docs" / doc_id / "text.json").read_text() == (doc_dir / "text.json").read_text()
+
+    older = rewrite(
+        target, tmp_path / "older.zip",
+        add={f"docs/{doc_id}/{bookmarks.ANCHOR_FILE}": bookmarks.make_anchor(doc_dir, "b9999:s0")},
+        drop=lambda n: n.startswith("docs/") and "/source." not in n,
+    )
     (tmp_path / "b").mkdir()
-    await prepare(target, tmp_path / "b", home)
+    await prepare(older, tmp_path / "b", home)
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "b"))
     async with app.router.lifespan_context(app), connect() as c:
         doc = await ready(c, doc_id)
@@ -932,3 +1026,200 @@ def test_where_the_engines_keep_voices(tmp_path, monkeypatch):
     monkeypatch.setenv("KOKORO_VOICES_DIR", str(tmp_path / "k"))
     assert own_voices.folder("kokoro") == tmp_path / "k"
     assert own_voices.folder("zonos") == tmp_path / "models" / "zonos-voices"
+
+
+async def test_backup_while_a_change_is_being_written(old, tmp_path):
+    """The app's writer has a transaction open: the copy is made anyway, and
+    holds nothing of it."""
+    data, home = old
+    await make_library(data, home)
+    db = await open_db(data / "app.sqlite")
+    try:
+        async with db.transaction() as tx:
+            await tx.execute("DELETE FROM documents WHERE id = 'doc-a'")
+            async with asyncio.timeout(10):
+                await asyncio.to_thread(backup._snapshot, data / "app.sqlite", tmp_path / "copy.sqlite")
+        assert len(await db.execute_fetchall("SELECT id FROM documents")) == 1
+    finally:
+        await db.close()
+    with closing(sqlite3.connect(tmp_path / "copy.sqlite")) as copy:
+        assert copy.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == 2
+
+
+# -- mixed voices, unreadable books, books stored once (#198, #199, #200) ----
+
+
+async def test_which_parts_keep_an_older_voice_comes_back(old, new, tmp_path):
+    await make_library(*old)
+    mix = {"parts": {"c1": ["kokoro", "am_adam"]}, "pending": {}, "loose": [["hash", "kokoro", "am_adam"]]}
+    (old[0] / "docs" / "doc-a" / "audio" / "mix.json").write_text(json.dumps(mix))
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1])
+    assert "docs/doc-a/audio/mix.json" in names_in(target)
+    data, home = new
+    await prepare(target, data, home)
+    backup.apply_pending_restore(data)
+    assert json.loads((data / "docs" / "doc-a" / "audio" / "mix.json").read_text()) == mix
+    # Without audio it has nothing to describe.
+    make_backup(old[0], target, old[1], audio=False)
+    assert "docs/doc-a/audio/mix.json" not in names_in(target)
+
+
+def names_in(target: Path) -> list[str]:
+    return zipfile.ZipFile(target).namelist()
+
+
+def readable_only_by_root() -> bool:
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+@pytest.mark.skipif(readable_only_by_root() or os.name == "nt", reason="needs file permissions that bind")
+async def test_an_unreadable_library_book_is_left_out_and_named(old, new, tmp_path, caplog):
+    library = await make_library(*old)
+    (library / "Asimov" / "Locked.epub").write_bytes(b"locked")
+    (library / "Asimov" / "Locked.epub").chmod(0)
+    target = tmp_path / "b.zip"
+    try:
+        assert backup.estimate(old[0], str(old[1]))["library_files"] == 1
+        caplog.set_level("WARNING")
+        assert make_backup(old[0], target, old[1]) == ["Asimov/Locked.epub"]
+    finally:
+        (library / "Asimov" / "Locked.epub").chmod(0o644)
+    assert "Asimov/Locked.epub" in caplog.text
+    manifest = json.loads(zipfile.ZipFile(target).read("manifest.json"))
+    assert [f["name"] for f in manifest["library_files"]] == ["Asimov/Fundação.epub"]
+    assert manifest["library_unreadable"] == ["Asimov/Locked.epub"]
+    data, home = new
+    await prepare(target, data, home, home / "Books")
+    assert tree(home / "Books") == {"Asimov/Fundação.epub": b"epub-original"}
+
+
+@pytest.mark.skipif(readable_only_by_root() or os.name == "nt", reason="needs file permissions that bind")
+async def test_a_library_book_that_turns_unreadable_during_the_backup(old, tmp_path, monkeypatch):
+    library = await make_library(*old)
+    book = library / "Asimov" / "Fundação.epub"
+    listed = backup._library_files
+
+    def then_locked(folder):
+        out = listed(folder)
+        book.chmod(0)
+        return out
+
+    monkeypatch.setattr(backup, "_library_files", then_locked)
+    try:
+        assert make_backup(old[0], tmp_path / "b.zip", old[1]) == ["Asimov/Fundação.epub"]
+    finally:
+        book.chmod(0o644)
+    names = names_in(tmp_path / "b.zip")
+    assert not any(n.startswith("library/") for n in names)
+    assert json.loads(zipfile.ZipFile(tmp_path / "b.zip").read("manifest.json"))["library_files"] == []
+
+
+@pytest.mark.skipif(readable_only_by_root() or os.name == "nt", reason="needs file permissions that bind")
+async def test_a_book_kotoba_cant_read_is_not_called_a_write_error(old, tmp_path):
+    await make_library(*old)
+    cover = old[0] / "docs" / "doc-b" / "cover.png"
+    cover.chmod(0)
+    try:
+        with pytest.raises(backup.BackupError) as caught:
+            make_backup(old[0], tmp_path / "b.zip", old[1])
+    finally:
+        cover.chmod(0o644)
+    assert "Couldn't read" in str(caught.value) and str(cover) in str(caught.value)
+    assert "write" not in str(caught.value)
+    assert list(tmp_path.glob("b.zip*")) == []
+
+
+async def same_book(old) -> Path:
+    """`make_library`, with doc-a imported from the library book unchanged."""
+    library = await make_library(*old)
+    (library / "Asimov" / "Fundação.epub").write_bytes(b"src" * 100)
+    return library
+
+
+async def test_a_library_book_is_stored_once(old, new, tmp_path):
+    await same_book(old)
+    estimate = backup.estimate(old[0], str(old[1]))
+    assert (estimate["library_files"], estimate["library_bytes"]) == (1, 0)
+    target = tmp_path / "b.zip"
+    totals = []
+    make_backup(old[0], target, old[1], progress=lambda done, total: totals.append(total))
+    names = names_in(target)
+    assert not any(n.startswith("library/") for n in names)
+    manifest = json.loads(zipfile.ZipFile(target).read("manifest.json"))
+    assert manifest["format_version"] == backup.FORMAT_VERSION
+    assert manifest["library_files"] == [{"name": "Asimov/Fundação.epub", "entry": "docs/doc-a/source.epub"}]
+    assert done_once(totals)
+
+    data, home = new
+    info = await prepare(target, data, home, home / "Books")
+    assert len(info.library_files) == 1
+    backup.apply_pending_restore(data)
+    assert tree(home / "Books") == {"Asimov/Fundação.epub": b"src" * 100}
+    assert (data / "docs" / "doc-a" / "source.epub").read_bytes() == b"src" * 100
+
+
+def done_once(totals: list[int]) -> bool:
+    """The total stayed the same from start to end."""
+    return len(set(totals)) == 1
+
+
+async def test_a_library_book_changed_since_its_import_is_stored_as_it_is(old, new, tmp_path):
+    library = await same_book(old)
+    (library / "Asimov" / "Fundação.epub").write_bytes(b"crs" * 100)  # same size, other contents
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1])
+    manifest = json.loads(zipfile.ZipFile(target).read("manifest.json"))
+    assert manifest["library_files"] == [{"name": "Asimov/Fundação.epub", "entry": "library/0.epub"}]
+    data, home = new
+    await prepare(target, data, home, home / "Books")
+    assert tree(home / "Books") == {"Asimov/Fundação.epub": b"crs" * 100}
+    assert (data / backup.STAGING / "docs" / "doc-a" / "source.epub").read_bytes() == b"src" * 100
+
+
+async def test_a_backup_made_before_books_were_stored_once_restores(old, new, tmp_path):
+    """Format 3 stored each library book twice: as its document's source and
+    under `library/`."""
+    await same_book(old)
+    current = tmp_path / "b.zip"
+    make_backup(old[0], current, old[1])
+    v3 = rewrite(current, tmp_path / "v3.zip", manifest={
+        "format_version": 3,
+        "library_files": [{"name": "Asimov/Fundação.epub", "entry": "library/0.epub"}],
+    }, add={"library/0.epub": b"src" * 100})
+    data, home = new
+    info = await prepare(v3, data, home, home / "Books")
+    assert info.library_files == [{"name": "Asimov/Fundação.epub", "entry": "library/0.epub"}]
+    assert backup.apply_pending_restore(data) is True
+    assert tree(home / "Books") == {"Asimov/Fundação.epub": b"src" * 100}
+    for sql in USER_DATA:
+        assert rows(data, sql) == rows(old[0], sql), sql
+
+
+async def test_an_older_kotoba_is_told_to_update(old, tmp_path):
+    await same_book(old)
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1])
+    newer = rewrite(target, tmp_path / "newer.zip", manifest={"format_version": backup.FORMAT_VERSION + 1})
+    with pytest.raises(backup.BackupError, match="newer Kotoba"):
+        backup.inspect(newer)
+
+
+async def test_a_book_stored_once_is_cancelled_and_cleaned_up(old, new, tmp_path):
+    await same_book(old)
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1])
+    data, home = new
+    (home / "Books").mkdir()
+    cancel = threading.Event()
+    sizes = []
+
+    def progress(done, total):
+        sizes.append(total)
+        if done >= total - 300:  # while the book is copied into the library folder
+            cancel.set()
+
+    with pytest.raises(backup.Cancelled):
+        await prepare(target, data, home, home / "Books", cancel=cancel, progress=progress)
+    assert tree(home / "Books") == {}
+    assert os.listdir(data) == []

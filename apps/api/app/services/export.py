@@ -67,8 +67,12 @@ from typing import Any, Awaitable, Callable
 import aiosqlite
 import httpx
 
+from textpipe.language import spoken_length
+
 from app.config import get_docs_dir
-from app.services import audio_store, chunk_pause, chunk_store, shutdown, timings
+from app.models import ExportTimeline, TimelineChapter, TimelineSegment
+from app.db import Database
+from app.services import audio_store, chunk_pause, chunk_store, mixed_voices, shutdown, timings, voice_levels
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.progress import ProgressTracker
@@ -137,7 +141,7 @@ MAX_CHAPTERS_LABEL = 60
 ORPHAN_MIN_AGE_S = 3600
 
 
-async def sweep_orphan_exports(db: aiosqlite.Connection, *, min_age_s: float = ORPHAN_MIN_AGE_S) -> int:
+async def sweep_orphan_exports(db: Database, *, min_age_s: float = ORPHAN_MIN_AGE_S) -> int:
     """Deletes `docs/*/exports/exp-*` files (and their timeline sidecars)
     that no export job references and that haven't been written to for
     `min_age_s`; returns how many. Two things leave such files behind,
@@ -174,7 +178,7 @@ def _same_file_key(p: Path) -> str:
 
 
 def _estimate_chunk_duration_s(chunk: dict[str, Any]) -> float:
-    return max(0.05, len(chunk.get("normalized_text", "")) * _EXPECTED_S_PER_CHAR)
+    return max(0.05, spoken_length(chunk.get("normalized_text", "")) * _EXPECTED_S_PER_CHAR)
 
 
 def cancel_export(job_id: str) -> bool:
@@ -198,6 +202,24 @@ def cancel_export(job_id: str) -> bool:
     return True
 
 
+async def cancel_document_exports(db: Database, doc_id: str) -> None:
+    """A book moved to the Trash (#265): its unfinished exports are cancelled,
+    as if Cancel had been pressed, so no engine keeps making a whole book's
+    audio for it. A running one goes through `cancel_export`; one left
+    `pending` by a shutdown (not running in this process) is marked
+    cancelled here, so `resume_interrupted_exports` won't start it again.
+    Finished exports stay: they may already be on the phone."""
+    cur = await db.execute(
+        "SELECT id FROM jobs WHERE kind = 'export' AND doc_id = ? AND status IN ('pending', 'running')", (doc_id,)
+    )
+    for row in await cur.fetchall():
+        if not cancel_export(row["id"]):
+            await _update_job(
+                db, row["id"], status="cancelled", message="cancelled: the book was moved to the Trash",
+                finished_at=_now_iso(),
+            )
+
+
 def _now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
@@ -213,12 +235,12 @@ def _is_degraded(text: str, duration_s: float) -> bool:
     return _duration_guard_degraded(text, duration_s)
 
 
-async def _update_job(db: aiosqlite.Connection, job_id: str, **fields: Any) -> None:
+async def _update_job(db: Database, job_id: str, **fields: Any) -> None:
     if not fields:
         return
     set_clause = ", ".join(f"{k} = ?" for k in fields)
-    await db.execute(f"UPDATE jobs SET {set_clause} WHERE id = ?", (*fields.values(), job_id))
-    await db.commit()
+    async with db.transaction() as tx:
+        await tx.execute(f"UPDATE jobs SET {set_clause} WHERE id = ?", (*fields.values(), job_id))
 
 
 def _legacy_progress_number(tracker: ProgressTracker) -> float:
@@ -235,7 +257,7 @@ def _legacy_progress_number(tracker: ProgressTracker) -> float:
 
 
 async def _publish_tracker(
-    db: aiosqlite.Connection, bus: EventBus, doc_id: str, job_id: str, tracker: ProgressTracker
+    db: Database, bus: EventBus, doc_id: str, job_id: str, tracker: ProgressTracker
 ) -> None:
     """Persists the tracker's `snapshot()` on the job row (`progress_json`)
     alongside the legacy `progress`/`message` columns, and publishes the
@@ -262,7 +284,7 @@ _STAGE_PUBLISH_INTERVAL_S = 1.0
 
 
 def _make_throttled_publisher(
-    db: aiosqlite.Connection, bus: EventBus, doc_id: str, job_id: str, tracker: ProgressTracker
+    db: Database, bus: EventBus, doc_id: str, job_id: str, tracker: ProgressTracker
 ) -> Callable[..., Awaitable[None]]:
     """Returns an async `publish(force=False)` closure around
     `_publish_tracker` that silently no-ops unless at least
@@ -287,20 +309,20 @@ def _make_throttled_publisher(
 # -- export planning: what needs synthesizing, what's already cached -------
 
 
-async def read_skip_references(db: aiosqlite.Connection, doc_id: str) -> bool:
+async def read_skip_references(db: Database, doc_id: str) -> bool:
     cur = await db.execute("SELECT skip_references FROM documents WHERE id = ?", (doc_id,))
     row = await cur.fetchone()
     return True if row is None else bool(row["skip_references"])
 
 
-async def read_skip_credits(db: aiosqlite.Connection) -> bool:
+async def read_skip_credits(db: Database) -> bool:
     """The global `settings.skip_credits` flag (default on)."""
     cur = await db.execute("SELECT skip_credits FROM settings WHERE id = 1")
     row = await cur.fetchone()
     return True if row is None else bool(row["skip_credits"])
 
 
-async def read_start(db: aiosqlite.Connection, doc_id: str) -> tuple[str | None, str | None]:
+async def read_start(db: Database, doc_id: str) -> tuple[str | None, str | None]:
     """The doc's `(body-start chapter id, sentence id)` when the global
     `start_at_body` setting is on, else `(None, None)` (export everything)."""
     cur = await db.execute(
@@ -399,6 +421,7 @@ def compute_export_plan(
     *,
     skip_references: bool = True,
     chapter_ids: list[str] | None = None,
+    one_voice: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, dict], dict[str, str]]:
     """Reads `chunks.json`/`text.json` and returns
     `(included, pending, blocks_by_id, chapter_titles)`: `included` is
@@ -410,6 +433,9 @@ def compute_export_plan(
     `chapter_ids` narrows that to the selected chapters (None = whole book).
     An id the book no longer has (re-extracted since) is an error, never
     silently the whole book.
+
+    `one_voice`: parts that keep another voice (`mixed_voices`) count as
+    pending unless this voice has audio of its own for them.
 
     The one source of truth for "what counts as already done" -- used both
     by the `/exports` router (to report `resumed_from` immediately in its
@@ -450,7 +476,11 @@ def compute_export_plan(
     if not included:
         raise ValueError("no chunks to export (document is empty, or all content is skippable)")
 
-    pending = [c for c in included if audio_store.status(c, doc_id, engine_id, voice_id, speed) != "ready"]
+    missing = mixed_voices.current_mix(doc_id, (engine_id, voice_id), included)[1] if one_voice else set()
+    pending = [
+        c for c in included
+        if c["id"] in missing or audio_store.status(c, doc_id, engine_id, voice_id, speed) != "ready"
+    ]
     return included, pending, blocks_by_id, chapter_titles
 
 
@@ -459,7 +489,7 @@ def compute_export_plan(
 
 async def create_export(
     *,
-    db: aiosqlite.Connection,
+    db: Database,
     bus: EventBus,
     engines: EngineManager,
     background_tasks: set,
@@ -471,6 +501,8 @@ async def create_export(
     include_skippable: bool,
     chapter_ids: list[str] | None = None,
     chapters_label: str | None = None,
+    one_voice: bool = False,
+    mix_id: str | None = None,
 ) -> str:
     """Inserts the `jobs` row and schedules the export as a background
     `asyncio.Task` (tracked on `background_tasks`, mirroring
@@ -488,13 +520,17 @@ async def create_export(
     if chapter_ids is not None:
         params["chapter_ids"] = chapter_ids
         params["chapters_label"] = chapters_label
+    if one_voice:
+        params["one_voice"] = True
+    if mix_id is not None:
+        params["mix_id"] = mix_id
     params_json = json.dumps(params)
-    await db.execute(
-        "INSERT INTO jobs (id, doc_id, kind, status, progress, message, params_json, created_at) "
-        "VALUES (?, ?, 'export', 'running', 0, 'queued', ?, ?)",
-        (job_id, doc_id, params_json, _now_iso()),
-    )
-    await db.commit()
+    async with db.transaction() as tx:
+        await tx.execute(
+            "INSERT INTO jobs (id, doc_id, kind, status, progress, message, params_json, created_at) "
+            "VALUES (?, ?, 'export', 'running', 0, 'queued', ?, ?)",
+            (job_id, doc_id, params_json, _now_iso()),
+        )
 
     _spawn_export(
         db=db,
@@ -510,13 +546,14 @@ async def create_export(
         include_skippable=include_skippable,
         chapter_ids=chapter_ids,
         chapters_label=chapters_label,
+        one_voice=one_voice,
     )
     return job_id
 
 
 def _spawn_export(
     *,
-    db: aiosqlite.Connection,
+    db: Database,
     bus: EventBus,
     engines: EngineManager,
     background_tasks: set,
@@ -529,6 +566,7 @@ def _spawn_export(
     include_skippable: bool,
     chapter_ids: list[str] | None,
     chapters_label: str | None,
+    one_voice: bool = False,
 ) -> asyncio.Task:
     task = asyncio.create_task(
         _run_export(
@@ -544,6 +582,7 @@ def _spawn_export(
             include_skippable=include_skippable,
             chapter_ids=chapter_ids,
             chapters_label=chapters_label,
+            one_voice=one_voice,
         )
     )
     background_tasks.add(task)
@@ -560,7 +599,7 @@ def _spawn_export(
 
 async def resume_interrupted_exports(
     *,
-    db: aiosqlite.Connection,
+    db: Database,
     bus: EventBus,
     engines: EngineManager,
     background_tasks: set,
@@ -588,6 +627,7 @@ async def resume_interrupted_exports(
             include_skippable = bool(params.get("include_skippable", False))
             chapter_ids = params.get("chapter_ids")
             label = params.get("chapters_label")
+            one_voice = bool(params.get("one_voice", False))
         except (ValueError, KeyError, TypeError):
             await _update_job(
                 db, row["id"], status="failed",
@@ -599,7 +639,7 @@ async def resume_interrupted_exports(
             db=db, bus=bus, engines=engines, background_tasks=background_tasks,
             doc_id=row["doc_id"], job_id=row["id"], fmt=fmt, engine_id=engine_id,
             voice_id=voice_id, speed=speed, include_skippable=include_skippable,
-            chapter_ids=chapter_ids, chapters_label=label,
+            chapter_ids=chapter_ids, chapters_label=label, one_voice=one_voice,
         )
         resumed += 1
     return resumed
@@ -610,7 +650,7 @@ async def resume_interrupted_exports(
 
 async def _run_export(
     *,
-    db: aiosqlite.Connection,
+    db: Database,
     bus: EventBus,
     engines: EngineManager,
     doc_id: str,
@@ -622,8 +662,10 @@ async def _run_export(
     include_skippable: bool,
     chapter_ids: list[str] | None = None,
     chapters_label: str | None = None,
+    one_voice: bool = False,
 ) -> None:
     tracker: ProgressTracker | None = None
+    parts_dir = get_docs_dir() / doc_id / "exports" / f".parts-{job_id}"
     try:
         doc_cur = await db.execute("SELECT title FROM documents WHERE id = ?", (doc_id,))
         doc_row = await doc_cur.fetchone()
@@ -638,7 +680,17 @@ async def _run_export(
             *await read_start(db, doc_id),
             skip_references=await read_skip_references(db, doc_id),
             chapter_ids=chapter_ids,
+            one_voice=one_voice,
         )
+        # The export reads its own links to the parts, taken now: the book's
+        # audio can change under it (another voice for a stretch, #161).
+        await asyncio.to_thread(audio_store.remove_tree, parts_dir, True)
+        todo = {c["id"] for c in pending}
+        taken = await asyncio.to_thread(
+            _take_parts, parts_dir, doc_id, engine_id, voice_id, speed, [c for c in included if c["id"] not in todo],
+            one_voice,
+        )
+        pending = [c for c in included if c["id"] not in taken]
         pending_ids = {c["id"] for c in pending}
 
         # Size the tracker's weighted total from ACTUAL cached durations
@@ -653,7 +705,7 @@ async def _run_export(
             if c["id"] in pending_ids:
                 total_weight += _estimate_chunk_duration_s(c)
             else:
-                sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, c["id"]) or {}
+                sidecar = _part_sidecar(parts_dir, c["id"])
                 dur = float(sidecar.get("duration_s") or _estimate_chunk_duration_s(c))
                 total_weight += dur
                 done_weight += dur
@@ -693,15 +745,23 @@ async def _run_export(
 
             for chunk in pending:
                 try:
-                    await _synthesize_at_native_speed(
-                        db=db,
-                        engines=engines,
-                        doc_id=doc_id,
-                        chunk=chunk,
-                        engine_id=engine_id,
-                        voice_id=voice_id,
-                        speed=speed,
-                    )
+                    for _ in range(3):  # taken away again before it was linked: once more
+                        await _synthesize_at_native_speed(
+                            db=db,
+                            engines=engines,
+                            doc_id=doc_id,
+                            chunk=chunk,
+                            engine_id=engine_id,
+                            voice_id=voice_id,
+                            speed=speed,
+                            one_voice=one_voice,
+                        )
+                        if await asyncio.to_thread(
+                            _take_parts, parts_dir, doc_id, engine_id, voice_id, speed, [chunk], one_voice
+                        ):
+                            break
+                    else:
+                        raise ValueError(f"the audio of part {chunk['index'] + 1} keeps disappearing")
                 except httpx.HTTPStatusError as exc:
                     permanent = exc.response is not None and exc.response.status_code < 500
                     if not permanent:
@@ -716,7 +776,7 @@ async def _run_export(
                     tracker.set_stage("synthesizing", f"synthesizing {int(tracker.done)}/{int(tracker.total)} chunks")
                     await publish(force=True)
                     continue
-                sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk["id"]) or {}
+                sidecar = _part_sidecar(parts_dir, chunk["id"])
                 actual_duration_s = float(sidecar.get("duration_s") or _estimate_chunk_duration_s(chunk))
                 tracker.advance(1, weight=actual_duration_s)
                 await bus.publish(
@@ -748,6 +808,7 @@ async def _run_export(
             publish=publish,
             job_id=job_id,
             skip_audio_ids=skipped_ids,
+            parts_dir=parts_dir,
         )
 
         tracker.set_stage("done", "done")
@@ -828,6 +889,46 @@ async def _run_export(
             progress_json=json.dumps(snapshot) if snapshot is not None else None,
         )
         await bus.publish(f"doc:{doc_id}", "export.failed", {"job_id": job_id, "error": str(exc)})
+    finally:
+        await asyncio.shield(asyncio.to_thread(audio_store.remove_tree, parts_dir, True))
+
+
+def _take_parts(
+    parts_dir: Path, doc_id: str, engine_id: str, voice_id: str, speed: float, chunks: list[dict[str, Any]],
+    one_voice: bool = False,
+) -> set[str]:
+    """Links the current audio of `chunks` into `parts_dir`; returns the ids
+    of those that had any. `one_voice`: only audio made by that voice, also
+    when the part itself keeps another (its own audio then waits in the `OWN_SPEED` folder)."""
+    taken = set()
+    for chunk in chunks:
+        with audio_store.AUDIO_DELETE_LOCK:
+            if not (get_docs_dir() / doc_id).is_dir():
+                raise ValueError(f"document {doc_id!r} was deleted during the export")
+            parts_dir.mkdir(parents=True, exist_ok=True)
+            for at in (speed, audio_store.OWN_SPEED) if one_voice else (speed,):
+                opus = audio_store.opus_path(doc_id, engine_id, voice_id, at, chunk["id"])
+                sidecar = audio_store.json_path(doc_id, engine_id, voice_id, at, chunk["id"])
+                try:
+                    side = audio_store.load_sidecar(sidecar)
+                    if side.get("text_hash") != chunk.get("text_hash"):
+                        continue
+                    if one_voice and mixed_voices._made_by(side, (engine_id, voice_id)) != (engine_id, voice_id):
+                        continue
+                    audio_store.link_or_copy(opus, parts_dir / opus.name)
+                    audio_store.link_or_copy(sidecar, parts_dir / sidecar.name)
+                except (FileNotFoundError, ValueError):
+                    continue
+                taken.add(chunk["id"])
+                break
+    return taken
+
+
+def _part_sidecar(parts_dir: Path, chunk_id: str) -> dict[str, Any]:
+    try:
+        return audio_store.load_sidecar(parts_dir / f"{chunk_id}.json")
+    except (OSError, ValueError):
+        return {}
 
 
 # -- synthesis (direct EngineManager path — see module docstring) -----------
@@ -835,23 +936,31 @@ async def _run_export(
 
 async def _synthesize_at_native_speed(
     *,
-    db: aiosqlite.Connection,
+    db: Database,
     engines: EngineManager,
     doc_id: str,
     chunk: dict[str, Any],
     engine_id: str,
     voice_id: str,
     speed: float = 1.0,
+    one_voice: bool = False,
 ) -> None:
+    """`one_voice`: also when the part keeps another voice in the book; what
+    is made is set aside then (`audio_store._landing_dir`)."""
     chunk_id = chunk["id"]
+    # Its row is about the audio it plays, which stays.
+    aside = one_voice and bool(
+        (await asyncio.to_thread(mixed_voices.current_mix, doc_id, (engine_id, voice_id), [chunk]))[1]
+    )
     # The list of missing parts was made when the export started; the
     # generation queue may have made this one since.
-    if audio_store.status(chunk, doc_id, engine_id, voice_id, speed) == "ready":
+    if not aside and audio_store.status(chunk, doc_id, engine_id, voice_id, speed) == "ready":
         return
     before = await audio_store.get_chunk_audio(db, doc_id, chunk_id, engine_id, voice_id, speed)
     finished = False
     try:
-        await audio_store.set_status(db, doc_id, chunk_id, engine_id, voice_id, speed, "synthesizing")
+        if not aside:
+            await audio_store.set_status(db, doc_id, chunk_id, engine_id, voice_id, speed, "synthesizing")
         silent = not audio_store.has_speakable_text(chunk["normalized_text"])
         if silent:  # e.g. a `* * *` scene break: never sent to the engine
             synth = audio_store.silent_synth()
@@ -873,10 +982,13 @@ async def _synthesize_at_native_speed(
             synth=synth, words=words, timing_source=timing_source_out, text_hash=chunk["text_hash"],
             degraded=degraded,
         )
-        await audio_store.set_status(
-            db, doc_id, chunk_id, engine_id, voice_id, speed, "degraded" if degraded else "ready",
-            duration_s=synth.duration_s, timing_source=timing_source_out, path=str(opath),
-        )
+        if one_voice:  # the part can have got or lost another voice meanwhile
+            await mixed_voices.settle_row(db, doc_id, chunk_id, (engine_id, voice_id))
+        else:
+            await audio_store.set_status(
+                db, doc_id, chunk_id, engine_id, voice_id, speed, "degraded" if degraded else "ready",
+                duration_s=synth.duration_s, timing_source=timing_source_out, path=str(opath),
+            )
         finished = True
     except audio_store.DocumentDeleted as exc:
         raise ValueError(f"document {doc_id!r} was deleted during synthesis") from exc
@@ -890,7 +1002,7 @@ async def _synthesize_at_native_speed(
 
 
 async def _unmark_synthesizing(
-    db: aiosqlite.Connection,
+    db: Database,
     doc_id: str,
     chunk: dict[str, Any],
     engine_id: str,
@@ -900,26 +1012,29 @@ async def _unmark_synthesizing(
 ) -> None:
     chunk_id = chunk["id"]
     try:
-        row = await audio_store.get_chunk_audio(db, doc_id, chunk_id, engine_id, voice_id, speed)
-        if row is None or row["status"] != "synthesizing":
-            return
         # Its audio can be there anyway: the write runs in a thread a cancel
         # doesn't stop, and the queue may have made the part meanwhile. The
         # queue never redoes a part with audio, so it must not say `pending`.
         landed = _landed_from_disk(chunk, doc_id, engine_id, voice_id, speed)
-        if landed is not None:
-            await audio_store.set_status(
-                db, doc_id, chunk_id, engine_id, voice_id, speed, landed["status"],
-                duration_s=landed["duration_s"], timing_source=landed["timing_source"], path=landed["path"],
+        async with db.transaction() as tx:
+            row = await audio_store.get_chunk_audio(tx, doc_id, chunk_id, engine_id, voice_id, speed)
+            if row is None or row["status"] != "synthesizing":
+                return
+            if landed is not None:
+                await audio_store.set_status_tx(
+                    tx, doc_id, chunk_id, engine_id, voice_id, speed, landed["status"],
+                    duration_s=landed["duration_s"], timing_source=landed["timing_source"], path=landed["path"],
+                )
+                return
+            if before is not None and before["status"] == "synthesizing":
+                return  # someone else (the scheduler) was already making it
+            if before is not None and before["status"] == "failed":
+                status, error = "failed", before["error"]
+            else:
+                status, error = "pending", None
+            await audio_store.set_status_tx(
+                tx, doc_id, chunk_id, engine_id, voice_id, speed, status, error=error
             )
-            return
-        if before is not None and before["status"] == "synthesizing":
-            return  # someone else (the scheduler) was already making it
-        if before is not None and before["status"] == "failed":
-            status, error = "failed", before["error"]
-        else:
-            status, error = "pending", None
-        await audio_store.set_status(db, doc_id, chunk_id, engine_id, voice_id, speed, status, error=error)
     except Exception:
         logger.warning("could not reset chunk %s of %s after a stopped export", chunk_id, doc_id, exc_info=True)
 
@@ -1037,11 +1152,12 @@ async def _run_ffmpeg_encode(
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         start_new_session=True,  # survive the api group SIGTERM; see shutdown.py
     )
-    assert proc.stdout is not None and proc.stderr is not None
+    stdout, stderr = proc.stdout, proc.stderr
+    assert stdout is not None and stderr is not None
 
     async def _drain_progress() -> None:
         parser = _FfmpegProgressParser()
-        async for raw_line in proc.stdout:
+        async for raw_line in stdout:
             block = parser.feed_line(raw_line.decode(errors="replace"))
             if block is None or on_progress is None:
                 continue
@@ -1050,14 +1166,14 @@ async def _run_ffmpeg_encode(
                 await on_progress(out_s)
 
     try:
-        _, stderr = await asyncio.gather(_drain_progress(), proc.stderr.read())
+        _, err = await asyncio.gather(_drain_progress(), stderr.read())
         await proc.wait()
     finally:
         # on_progress raising, cancellation, anything: don't leave ffmpeg
         # blocked on a full stdout pipe, and always reap it.
         await _kill_and_reap(proc)
     if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')}")
+        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {err.decode(errors='replace')}")
 
 
 async def _ffprobe_duration(path: Path) -> float | None:
@@ -1078,10 +1194,14 @@ async def _ffprobe_duration(path: Path) -> float | None:
         return None
 
 
-async def _decode_opus_to_wav(src: Path, dst: Path, pad_ms: int = 0) -> None:
-    """Decodes `src` to WAV, with `pad_ms` of trailing silence appended."""
-    pad = ["-af", f"apad=pad_dur={pad_ms / 1000:.3f}"] if pad_ms > 0 else []
-    await _run_ffmpeg(["-i", str(src), *pad, "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(dst)])
+async def _decode_opus_to_wav(src: Path, dst: Path, pad_ms: int = 0, gain_db: float = 0.0) -> None:
+    """Decodes `src` to WAV, `gain_db` louder and with `pad_ms` of trailing
+    silence appended."""
+    filters = [f"volume={gain_db}dB"] if gain_db else []
+    if pad_ms > 0:
+        filters.append(f"apad=pad_dur={pad_ms / 1000:.3f}")
+    chain = ["-af", ",".join(filters)] if filters else []
+    await _run_ffmpeg(["-i", str(src), *chain, "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(dst)])
 
 
 async def _make_silence(dst: Path, duration_s: float) -> None:
@@ -1142,6 +1262,7 @@ async def _assemble(
     tracker: ProgressTracker | None = None,
     publish: Callable[..., Awaitable[None]] | None = None,
     skip_audio_ids: frozenset[str] | set[str] = frozenset(),
+    parts_dir: Path | None = None,
 ) -> tuple[Path, float]:
     """Decodes each included chunk's cached `.opus` to WAV with the same
     trailing silence live playback serves (`chunk_pause`: `CHUNK_PAUSE_MS`
@@ -1235,7 +1356,7 @@ async def _assemble(
             # audio in the file. Spans the chunk's audio plus its trailing
             # pause, so segments are contiguous, exactly as live playback lays
             # the (padded) chunks out.
-            timeline_segments: list[dict[str, Any]] = []
+            timeline_segments: list[TimelineSegment] = []
 
             for chunk in chunks:
                 chap_id = chunk["chapter_id"]
@@ -1259,30 +1380,27 @@ async def _assemble(
                     continue
                 pad_ms = pauses[chunk["id"]]
                 audio_start_ms = cumulative_ms
-                opus_path = audio_store.opus_path(doc_id, engine_id, voice_id, speed, chunk["id"])
+                opus_path = (
+                    parts_dir or audio_store.chunk_audio_dir(doc_id, engine_id, voice_id, speed)
+                ) / f"{chunk['id']}.opus"
                 wav_path = tmp_path / f"seg-{seq:05d}.wav"
-                await _decode_opus_to_wav(opus_path, wav_path, pad_ms)
+                gain_db = await asyncio.to_thread(voice_levels.gain_db, opus_path)
+                await _decode_opus_to_wav(opus_path, wav_path, pad_ms, gain_db)
                 list_lines.append(_concat_line(wav_path))
                 seq += 1
 
-                sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk["id"]) or {}
+                sidecar = _part_sidecar(opus_path.parent, chunk["id"])
                 duration_s = float(sidecar.get("duration_s") or 0.0)
                 cumulative_ms += pad_ms + duration_s * 1000.0
                 sentence_ids = chunk.get("sentence_ids") or []
                 if sentence_ids:
-                    timeline_segments.append({
-                        "chunk_id": chunk["id"],
-                        # Same id space as PUT /api/docs/{id}/position
-                        # (`position_sentence_id`, see reading_progress).
-                        "sentence_id": sentence_ids[0],
-                        # Every sentence id of the chunk, in order, so a
-                        # desktop position on ANY sentence maps to this
-                        # segment (per-sentence start offsets aren't in the
-                        # chunk sidecar, so none are emitted).
-                        "sentence_ids": list(sentence_ids),
-                        "start_ms": round(audio_start_ms),
-                        "end_ms": round(cumulative_ms),
-                    })
+                    timeline_segments.append(TimelineSegment(
+                        chunk_id=chunk["id"],
+                        sentence_id=sentence_ids[0],
+                        sentence_ids=sentence_ids,
+                        start_ms=round(audio_start_ms),
+                        end_ms=round(cumulative_ms),
+                    ))
 
                 if tracker is not None:
                     chunk_duration_s = (pad_ms / 1000.0) + duration_s
@@ -1363,17 +1481,17 @@ async def _assemble(
                 "export %s: assembled duration %.2fs vs ffprobe-reported %.2fs (diff %.2fs) for %s",
                 job_id, expected_s, probed, abs(probed - expected_s), out_path,
             )
-        timeline = {
-            "export_id": export_id,
-            "doc_id": doc_id,
-            "duration_ms": round(cumulative_ms),
-            "chapters": [
-                {"title": b["title"], "start_ms": round(b["start"]), "end_ms": round(b["end"])}
+        timeline = ExportTimeline(
+            export_id=export_id,
+            doc_id=doc_id,
+            duration_ms=round(cumulative_ms),
+            chapters=[
+                TimelineChapter(title=b["title"], start_ms=round(b["start"]), end_ms=round(b["end"]))
                 for b in chapter_bounds.values()
             ],
-            "segments": timeline_segments,
-        }
-        timeline_path_for(out_path).write_text(json.dumps(timeline), encoding="utf-8")
+            segments=timeline_segments,
+        )
+        timeline_path_for(out_path).write_text(timeline.model_dump_json(), encoding="utf-8")
     except BaseException:
         timeline_path_for(out_path).unlink(missing_ok=True)
         # `out_path` is a fresh per-run uuid name, so this never touches a

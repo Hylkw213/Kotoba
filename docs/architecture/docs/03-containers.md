@@ -2,17 +2,29 @@
 
 ![](embed:Containers)
 
+"Container" is the C4 word for a part that runs on its own. In the desktop
+app these are ordinary processes, without Docker (ADR 28). Only the
+developer route (`just up`) runs them as Docker containers.
+
+### The desktop app
+
+The **Desktop App** is the Electron main process. It starts the api and the
+engines when the window opens and stops them when it closes. The window loads
+`kotoba://app`, which the main process answers itself: the web files from
+disk, and `/api/*` by passing it on to the api with the launch token
+(ADR 30).
+
 ### The browser tier
 
-The **Desktop Reader** is a React SPA served as static files by the API
-container itself — there is no separate web server. Its player classes are
+The **Desktop Reader** is a React SPA. The desktop app serves its files; with
+`just up` the API does, so there is no separate web server either way. Its player classes are
 deliberately framework-free; only `PlayerContext` is allowed to touch
 React, which is what lets the playback engine, prefetcher and highlighter
 be unit-tested without a DOM.
 
 ### The orchestrator
 
-The **API** is the only container that talks to everything else. It owns
+The **API** is the part that talks to everything else. It owns
 ingestion, the synthesis scheduler, GPU arbitration, the library, exports
 and the SSE fan-out. It is a single process: the scheduler and the engine
 manager are asyncio tasks inside it, not separate services. For a single
@@ -22,11 +34,16 @@ is what makes that safe.
 
 ### The engines
 
-One engine (Kokoro) speaking the shared HTTP contract, implemented once
-(ADR 1). It runs as a single container -- the pool-aware code behind it
-(ADR 11) supports several replicas but is dormant against a pool of one.
-Chatterbox and Hume TADA (voice cloning) were removed on 2026-09-28, and
-Qwen3-TTS on 2026-10-28.
+Four, all speaking the shared HTTP contract, which is implemented once
+(ADR 1). **Kokoro** is always on. **Kitten TTS**, **Zonos 3** and
+**VoxCPM2** are voice models the user turns on, and each book is read by the
+one chosen for it (ADR 38). VoxCPM2 needs a GPU. Windows has Kokoro only
+(ADR 37).
+
+Each engine is a process of its own. On a GPU the engine of the book being
+prepared runs as a pool: the api decides how many processes there should be,
+from the free VRAM, and the desktop app starts and stops them. They all work
+on the same book (ADR 36). On a CPU there is one process per engine.
 
 ### The stores
 

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import * as api from "../api/client";
 import type { DesignTake } from "../api/types";
 import { useAsyncAction } from "../lib/useAsyncAction";
-import { IconPlay, IconStop } from "./modalIcons";
+import { IconPlay, IconStop } from "../ui/icons";
+import { Button, ErrorText, IconButton, Radio, Select, TextArea, TextInput } from "../ui";
 
 /** Enough to choose from; the engine keeps the last 12. */
 const MAX_TAKES = 8;
@@ -77,8 +78,8 @@ export function DesignForm({
         else if (ready) void makeTake();
       }}
     >
-      {error && <div className="settings-error" role="alert">{error}</div>}
-      <textarea
+      {error && <ErrorText as="div" className="settings-error">{error}</ErrorText>}
+      <TextArea
         className="design-form-description"
         aria-label="What the voice sounds like"
         placeholder="An older man, gravelly and slow, slightly amused"
@@ -89,7 +90,7 @@ export function DesignForm({
         onChange={(e) => setDescription(e.target.value)}
       />
       <div className="design-form-row">
-        <select
+        <Select
           className="blend-form-name"
           aria-label="Language the voice reads"
           value={language}
@@ -98,15 +99,14 @@ export function DesignForm({
           {languages.map((l) => (
             <option key={l.code} value={l.code}>{l.label}</option>
           ))}
-        </select>
-        <button
-          type="button"
+        </Select>
+        <Button
           className="voice-picker-manage"
           disabled={!ready || busy !== null}
           onClick={() => void makeTake()}
         >
           {takes.length === 0 ? "Try it" : "Try again"}
-        </button>
+        </Button>
       </div>
       <p className="blend-form-hint" role="status">
         {busy === "take"
@@ -119,17 +119,16 @@ export function DesignForm({
         <div className="design-form-takes" role="radiogroup" aria-label="Tries">
           {takes.map(({ n, take }) => (
             <div className="design-form-take" key={take.take_id}>
-              <button
-                type="button"
+              <IconButton
+                round
                 className="voice-row-preview"
-                aria-label={playing === takeKey(take) ? `Stop try ${n}` : `Play try ${n}`}
+                label={playing === takeKey(take) ? `Stop try ${n}` : `Play try ${n}`}
                 onClick={() => onTogglePlay(takeKey(take), takeUrl(take))}
               >
                 {playing === takeKey(take) ? <IconStop /> : <IconPlay />}
-              </button>
+              </IconButton>
               <label>
-                <input
-                  type="radio"
+                <Radio
                   name="design-take"
                   checked={chosen === take.take_id}
                   onChange={() => setChosen(take.take_id)}
@@ -141,8 +140,7 @@ export function DesignForm({
         </div>
       )}
       {chosen && (
-        <input
-          type="text"
+        <TextInput
           className="blend-form-name"
           placeholder="Name this voice"
           aria-label="Voice name"
@@ -153,12 +151,12 @@ export function DesignForm({
         />
       )}
       <div className="voice-picker-confirm-actions">
-        <button type="button" className="voice-picker-manage" onClick={onCancel}>
+        <Button className="voice-picker-manage" onClick={onCancel}>
           Cancel
-        </button>
-        <button type="submit" className="settings-save" disabled={!chosen || !name.trim() || busy !== null}>
+        </Button>
+        <Button variant="primary" type="submit" className="settings-save" disabled={!chosen || !name.trim() || busy !== null}>
           {busy === "save" ? "Saving\u2026" : "Save and use"}
-        </button>
+        </Button>
       </div>
     </form>
   );

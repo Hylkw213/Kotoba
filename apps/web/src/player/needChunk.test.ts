@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { walkOnNeedChunk, type NeedChunkDeps } from "./needChunk";
+import { handOverCachedAfter, walkOnNeedChunk, type NeedChunkDeps } from "./needChunk";
 
 describe("walkOnNeedChunk", () => {
   it("schedules all contiguous cached chunks from the starting point", () => {
@@ -176,5 +176,29 @@ describe("walkOnNeedChunk", () => {
     walkOnNeedChunk("c1", deps);
     expect(scheduled).toEqual([{ id: "c1", payload: "buf1" }]);
     expect(requested).toEqual(["c3"]);
+  });
+});
+
+describe("handOverCachedAfter", () => {
+  const ids = ["c1", "c2", "c3", "c4"];
+  const run = (cached: string[], buffered: string[] = []) => {
+    const log: string[] = [];
+    handOverCachedAfter("c1", {
+      getCached: (id) => (cached.includes(id) ? id : undefined),
+      schedule: (id) => log.push(id),
+      nextPlayableChunkId: (id) => ids[ids.indexOf(id) + 1],
+      isBuffered: (id) => buffered.includes(id),
+      resetDeliveryAnchor: (id) => log.push(`on after ${id}`),
+    });
+    return log;
+  };
+
+  it("a part that had to be loaded again is followed by the ones loaded before", () => {
+    expect(run(["c1", "c2", "c3"])).toEqual(["c2", "c3", "on after c3"]);
+  });
+
+  it("does nothing in ordinary reading on, or for what the player has", () => {
+    expect(run(["c1"])).toEqual([]);
+    expect(run(["c1", "c2"], ["c1", "c2"])).toEqual([]);
   });
 });

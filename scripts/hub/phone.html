@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>phone</title>
+<link rel="icon" href="/__hub/favicon.svg">
+<link rel="stylesheet" href="/__hub/hub.css">
+<style>
+  /* Layout only: buttons, dots, tabs, switch, dialog and colours are hub.css's. */
+  body{height:100vh;display:flex;overflow:hidden}
+  main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-width:0;padding:16px}
+  /* the phone itself: black glass, whatever the page's colours */
+  .device{position:relative;height:calc(100vh - 86px);aspect-ratio:1080/2400;max-width:100%;border-radius:34px;padding:10px;background:#000;box-shadow:0 0 0 1px var(--line-strong),0 18px 50px #000a}
+  canvas{display:block;width:100%;height:100%;border-radius:26px;background:#000;touch-action:none;cursor:default}
+  canvas:focus-visible{outline-offset:0;border-radius:26px}
+  .cover{position:absolute;inset:10px;border-radius:26px;display:grid;place-items:center;text-align:center;padding:28px;background:color-mix(in srgb,var(--bg) 93%,transparent)}
+  .cover p{margin:0 0 14px;color:var(--dim)}
+  .cover .big{color:var(--text);font-size:15px;font-weight:650}
+  .cover .err{color:var(--bad);white-space:pre-wrap}
+  .cover .dot{margin:0 auto 14px}
+  /* Android's own three buttons, under the phone */
+  .nav{display:flex;gap:28px}
+  .nav button{width:44px;height:36px;padding:0;justify-content:center}
+  aside{width:280px;flex:none;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;padding:18px 16px 12px;gap:16px}
+  h1{font-size:20px;line-height:1.3;margin:0;letter-spacing:-.015em}
+  h2{font-size:13.5px;font-weight:650;margin:0}
+  .note{color:var(--dim);font-size:12px;margin:2px 0 0}
+  .note.bad{color:var(--bad)}
+  .hint{color:var(--faint);font-size:12px;margin:0}
+  .status{display:flex;gap:10px;align-items:center}
+  .status .dot{margin:0;flex:none}
+  .status + .status{margin-top:4px}
+  .status .what{color:var(--dim)}
+  #reloadNote{margin-left:18px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .grid button,#openDesk{justify-content:center}
+  .sound{display:flex;align-items:center;gap:10px}
+  .sound input{flex:1;min-width:0;height:24px;margin:0;accent-color:var(--you);cursor:pointer}
+  .sound.off input{accent-color:var(--faint)}
+  .sound output{width:5ch;text-align:right;color:var(--dim);font-size:12px}
+  .desk{border-top:1px solid var(--line);padding-top:16px;display:grid;gap:10px}
+  .spacer{flex:1}
+  .foot{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding-top:10px}
+  #logs{width:min(900px,92vw);height:min(640px,86vh);max-height:none}
+  #logs[open]{display:flex;flex-direction:column}
+  .dhead{display:flex;align-items:center;gap:8px;padding:8px 12px 0 16px;border-bottom:1px solid var(--line)}
+  .dhead .tabs{margin:0 0 0 8px;border:none}
+  .dhead > button{margin-bottom:6px}
+  #log{flex:1;min-height:0;max-height:none;margin:0;border:none;border-radius:0;white-space:pre-wrap;word-break:break-all}
+</style>
+</head>
+<body>
+<main>
+  <div class="device">
+    <canvas id="screen" tabindex="0" aria-label="The phone's screen: click to tap, drag to swipe, type to enter text"></canvas>
+    <div class="cover" id="cover"><div id="coverBody"></div></div>
+  </div>
+  <div class="nav" role="group" aria-label="Phone buttons">
+    <button class="icon" data-key="GoBack" title="Back (Esc)" aria-label="Back"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M16 5 7 12l9 7z"/></svg></button>
+    <button class="icon" data-key="GoHome" title="Home" aria-label="Home"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg></button>
+    <button class="icon" data-key="AppSwitch" title="Recent apps" aria-label="Recent apps"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+  </div>
+</main>
+<aside>
+  <div>
+    <h1><span id="name">…</span></h1>
+    <div class="note">Phone app · <a id="hubLink" href="#" target="_blank">hub</a></div>
+  </div>
+  <div>
+    <div class="status"><span class="dot" id="appDot"></span><span id="appStatus">…</span></div>
+    <div class="status" id="emuRow" hidden><span class="dot" id="emuDot"></span><span id="emuStatus">…</span></div>
+    <p class="note" id="reloadNote" hidden></p>
+  </div>
+  <div class="grid">
+    <button id="reload" title="Hot reload: Dart changes, keeps the app's state. Also happens by itself when a file in apps/mobile/lib is saved">Hot reload</button>
+    <button id="restart" title="Hot restart: Dart changes, the app starts over">Restart</button>
+    <button id="rebuild" title="Build and install again: needed after a change to android/, pubspec.yaml or native code">Rebuild</button>
+    <button id="stop" title="Stop the app (the emulator stays up)">Stop</button>
+  </div>
+  <div>
+    <div class="sound" id="soundRow">
+      <button class="icon" id="sound" aria-pressed="false" aria-label="Mute" title="Mute"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="waves" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/><path id="cross" d="M17 9.5l5 5M22 9.5l-5 5"/></svg></button>
+      <input id="volume" type="range" min="0" max="100" step="1" aria-label="Volume" title="The phone's volume in this tab">
+      <output id="volumeOut" for="volume"></output>
+    </div>
+    <p class="hint" id="soundHint" style="margin-top:4px" hidden>Sound starts at your first click</p>
+  </div>
+  <div class="desk">
+    <div>
+      <h2>Desktop</h2>
+      <p class="note" id="deskText" aria-live="polite">…</p>
+    </div>
+    <button id="openDesk" title="This worktree's desktop app, with the same library, in its own tab">Open desktop</button>
+    <label class="switch" title="Off cuts the phone off from the desktop, as leaving the house does. On again: they find each other and sync"><input type="checkbox" role="switch" id="reach" checked> Phone in reach of the desktop</label>
+  </div>
+  <div class="spacer"></div>
+  <p class="hint">Click to tap, drag to swipe, the wheel scrolls. Typing goes to the phone while its screen has focus; Esc is Back.</p>
+  <div class="foot">
+    <button class="quiet" id="logsBtn" title="The logs, to read or copy">Logs</button>
+    <button class="quiet" id="emuStop" title="Shut the emulator down (frees about 3 GB of memory); the next Start boots it again">Shut down emulator</button>
+  </div>
+</aside>
+<dialog id="logs" aria-labelledby="logsTitle">
+  <div class="dhead">
+    <h2 id="logsTitle">Logs</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-proc="phone" aria-selected="true">flutter run</button>
+      <button role="tab" data-proc="phone-build">pub get</button>
+      <button role="tab" data-proc="phone-desktop">desktop side</button>
+      <button role="tab" data-proc="setup">setup</button>
+      <button role="tab" data-proc="emulator">emulator</button>
+    </div>
+    <span class="spacer"></span>
+    <button class="small" id="copyLog">Copy</button>
+    <button class="small" id="closeLogs" aria-label="Close">Close</button>
+  </div>
+  <pre id="log" tabindex="0"></pre>
+</dialog>
+<div class="sr" aria-live="polite" id="say"></div>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const me = location.hostname.split(".")[0];
+document.title = `[${me}] phone`;
+$("#name").textContent = me;
+window.name = `kotoba-phone-${me}`; // the desktop app's Phone button comes back to this tab
+$("#openDesk").addEventListener("click", () => {
+  const w = window.open("", `kotoba-desktop-${me}`);
+  let there = false;
+  try { there = w.location.host === location.host && !w.location.pathname.startsWith("/__hub/"); } catch { /* elsewhere now */ }
+  if (!there) w.location = "/"; // an open one is left as it is, playing or not
+  w.focus();
+});
+$("#reach").addEventListener("change", async (e) => {
+  try { await post("/reach", { on: e.target.checked }); say(e.target.checked ? "In reach again" : "Out of reach"); } catch (err) { say(err.message); }
+});
+$("#hubLink").href = `http://localhost:${location.port || 80}/#${me}`;
+let st = null;
+
+async function post(p, body) {
+  const r = await fetch("/__hub/phone" + p, { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const say = (t) => { $("#say").textContent = t; };
+
+// ------------------------------------------------------------ state
+
+const label = { stopped: "not running", starting: "starting", running: "running", failed: "failed", stopping: "stopping" };
+async function poll() {
+  try { st = await (await fetch("/__hub/phone/state")).json(); } catch { st = null; }
+  render();
+  setTimeout(poll, st?.phone.status === "starting" || st?.emulator.status === "starting" ? 700 : 1500);
+}
+
+function render() {
+  if (!st) { cover(`<p class="big">The hub isn't answering</p><p>Is it still running?</p>`); return; }
+  const { phone: p, emulator: e } = st;
+  if (autoStart) { autoStart = false; if (p.status === "stopped" && !st.other) start(); }
+  $("#appDot").className = "dot " + p.status;
+  const appWord = { running: "Running", starting: "Starting", stopping: "Stopping", failed: "Failed", stopped: "Not running" }[p.status] || p.status;
+  $("#appStatus").innerHTML = `${esc(appWord)}${p.step ? ` <span class="what">· ${esc(p.step)}</span>` : ""}`;
+  $("#appStatus").title = p.pkg;
+  // The emulator gets its own line only when it isn't simply running.
+  $("#emuRow").hidden = e.status === "running" || (e.status === "stopped" && p.status === "stopped");
+  $("#emuDot").className = "dot " + e.status;
+  $("#emuStatus").innerHTML = `Emulator ${esc(label[e.status] || e.status)}${e.step ? ` <span class="what">· ${esc(e.step)}</span>` : ""}`;
+  const running = p.status === "running", busy = p.status === "starting" || p.status === "stopping";
+  $("#reload").disabled = $("#restart").disabled = !running;
+  $("#rebuild").disabled = busy;
+  $("#stop").disabled = p.status === "stopped";
+  $("#emuStop").disabled = e.status !== "running";
+  document.querySelectorAll("[data-key]").forEach((b) => b.disabled = e.status !== "running");
+  $("#reach").disabled = !running;
+  if (document.activeElement !== $("#reach") || !running) $("#reach").checked = p.reach !== false;
+  $("#deskText").textContent = st.app === "starting" ? "Starting in the background…"
+    : st.app !== "running" ? "Starts in the background with the phone app"
+    : !running ? "Running in the background"
+    : p.reach === false ? "Out of the phone's reach"
+    : p.connected ? "Running in the background, connected to the phone" : "Running, looking for the phone…";
+  const rn = $("#reloadNote");
+  if (p.error && running) { rn.hidden = false; rn.className = "note bad"; rn.textContent = p.error; }
+  else if (running && p.reloadedAt) { rn.hidden = false; rn.className = "note"; rn.textContent = `Updated ${new Date(p.reloadedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`; }
+  else rn.hidden = true;
+
+  if (running) { cover(null); return; }
+  if (p.status === "starting") return cover(`<div class="dot starting"></div><p class="big">${esc(p.step || "Starting")}…</p><p>${e.status === "starting" ? esc(e.step || "starting the emulator") : ""}</p><p>Logs, bottom right, show what it's doing.</p>`);
+  if (p.status === "failed") return cover(`<p class="big">The phone app didn't start</p><p class="err">${esc(p.error)}</p><button class="primary" data-start>Try again</button>`);
+  if (st.other) return cover(`<p class="big">${esc(st.other)}'s phone app is on the emulator now</p><p>One worktree's app runs at a time. Starting this one stops ${esc(st.other)}'s (both stay installed, with their own data).</p><button class="primary" data-start>Start ${esc(me)}'s app</button>`);
+  cover(`<p class="big">${esc(me)}'s phone app isn't running</p><p>Start builds this worktree's apps/mobile, installs it on the hub's emulator as its own app and pairs it with ${esc(me)}'s desktop app, with its test books.${e.status !== "running" ? " The emulator boots first (about 20 seconds)." : ""} The first build of a worktree takes a few minutes.</p><button class="primary" data-start>Start</button>`);
+}
+
+let lastCover;
+function cover(html) {
+  if (html === lastCover) return;
+  lastCover = html;
+  $("#cover").hidden = html === null;
+  if (html !== null) {
+    $("#coverBody").innerHTML = html;
+    $("#coverBody").querySelector("[data-start]")?.addEventListener("click", start);
+  }
+}
+
+async function start(e) {
+  e?.target && (e.target.disabled = true);
+  try { await post("/start"); say("Starting the phone app"); } catch (err) { say(err.message); }
+  poll.now?.();
+}
+
+// Opened with the desktop app's Phone button: start right away, unless that
+// would take the emulator from another worktree.
+let autoStart = location.hash === "#start";
+if (autoStart) history.replaceState(null, "", location.pathname);
+
+const actions = { reload: "/reload", restart: "/restart", rebuild: "/rebuild", stop: "/stop", emuStop: "/emulator/stop" };
+for (const [id, p] of Object.entries(actions)) {
+  $("#" + id).addEventListener("click", async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try { await post(p); say(`${b.textContent.trim()}: done`); } catch (err) { say(err.message); const rn = $("#reloadNote"); rn.hidden = false; rn.className = "note bad"; rn.textContent = err.message; }
+    b.disabled = false;
+  });
+}
+
+// ------------------------------------------------------------ screen
+
+const canvas = $("#screen"), ctx = canvas.getContext("2d");
+let screenOn = false;
+async function screenLoop() {
+  for (;;) {
+    if (st?.emulator.status !== "running") { await sleep(800); continue; }
+    try {
+      const w = Math.min(1080, Math.round(canvas.clientWidth * devicePixelRatio));
+      const r = await fetch(`/__hub/phone/screen?w=${w}`);
+      if (!r.ok) throw new Error(r.statusText);
+      const reader = r.body.getReader();
+      let buf = new Uint8Array(0);
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const n = new Uint8Array(buf.length + value.length); n.set(buf); n.set(value, buf.length); buf = n;
+        let last = null;
+        while (buf.length >= 4) {
+          const len = (buf[0] << 24 | buf[1] << 16 | buf[2] << 8 | buf[3]) >>> 0;
+          if (buf.length < 4 + len) break;
+          last = buf.slice(4, 4 + len);
+          buf = buf.slice(4 + len);
+        }
+        if (last) draw(last); // only the newest frame of a batch
+      }
+    } catch { /* reconnect */ }
+    await sleep(1000);
+  }
+}
+let drawing = false, pendingFrame = null;
+async function draw(png) {
+  if (drawing) { pendingFrame = png; return; }
+  drawing = true;
+  try {
+    const bmp = await createImageBitmap(new Blob([png], { type: "image/png" }));
+    if (canvas.width !== bmp.width || canvas.height !== bmp.height) { canvas.width = bmp.width; canvas.height = bmp.height; }
+    ctx.drawImage(bmp, 0, 0);
+    bmp.close();
+  } catch { /* a bad frame */ }
+  drawing = false;
+  if (pendingFrame) { const p = pendingFrame; pendingFrame = null; draw(p); }
+}
+
+// ------------------------------------------------------------ input
+
+// Events go out in order, one request at a time; moves in between are merged.
+let queue = [], sending = false;
+function sendInput(ev) {
+  const last = queue[queue.length - 1];
+  if (ev.t === "touch" && ev.down && last?.t === "touch" && last.down && last.move && ev.move) queue[queue.length - 1] = ev;
+  else queue.push(ev);
+  flush();
+}
+async function flush() {
+  if (sending || !queue.length) return;
+  sending = true;
+  const batch = queue; queue = [];
+  try { await post("/input", batch); } catch { /* emulator gone: the cover says so */ }
+  sending = false;
+  flush();
+}
+const pos = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; };
+let pressed = false;
+canvas.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  canvas.focus();
+  canvas.setPointerCapture(e.pointerId);
+  pressed = true;
+  sendInput({ t: "touch", ...pos(e), down: true });
+});
+canvas.addEventListener("pointermove", (e) => { if (pressed) sendInput({ t: "touch", ...pos(e), down: true, move: true }); });
+const lift = (e) => { if (!pressed) return; pressed = false; sendInput({ t: "touch", ...pos(e), down: false }); };
+canvas.addEventListener("pointerup", lift);
+canvas.addEventListener("pointercancel", lift);
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+// The wheel scrolls by dragging a second finger: down where the pointer is,
+// moved by the wheel, lifted once the wheel rests (no fling).
+let wheelDrag = null;
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  if (pressed) return;
+  const r = canvas.getBoundingClientRect();
+  const step = (e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY) / r.height;
+  if (!wheelDrag) {
+    wheelDrag = { ...pos(e), timer: 0 };
+    // Start far enough from the edge that the drag has room to move.
+    wheelDrag.y = Math.min(0.85, Math.max(0.15, wheelDrag.y));
+    sendInput({ t: "touch", x: wheelDrag.x, y: wheelDrag.y, down: true, id: 1 });
+  }
+  wheelDrag.y = Math.min(0.98, Math.max(0.02, wheelDrag.y - step));
+  sendInput({ t: "touch", x: wheelDrag.x, y: wheelDrag.y, down: true, id: 1 });
+  clearTimeout(wheelDrag.timer);
+  wheelDrag.timer = setTimeout(() => {
+    sendInput({ t: "touch", x: wheelDrag.x, y: wheelDrag.y, down: false, id: 1 });
+    wheelDrag = null;
+  }, 180);
+}, { passive: false });
+
+// Keys go to the phone while its screen has focus; Esc is Back.
+const keyName = (e) => (e.key === "Escape" ? "GoBack" : e.key);
+canvas.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return; // browser shortcuts
+  e.preventDefault();
+  sendInput({ t: "key", key: keyName(e), type: e.key === "Escape" ? "press" : "down" });
+});
+canvas.addEventListener("keyup", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.key === "Escape") return;
+  e.preventDefault();
+  sendInput({ t: "key", key: keyName(e), type: "up" });
+});
+document.querySelectorAll("[data-key]").forEach((b) => b.addEventListener("click", () => sendInput({ t: "key", key: b.dataset.key, type: "press" })));
+
+// ------------------------------------------------------------ sound
+
+// On unless turned off here (remembered). A browser starts sound only after
+// a click or key on the page: the first tap on the phone does it.
+// The volume is this tab's only; the phone's own stays as it is.
+let audio = null;
+let volume = Math.min(100, Math.max(1, Number(localStorage.hubPhoneVolume) || 100)); // last one above 0
+const gainFor = (v) => (v / 100) ** 2; // closer to how loud it sounds than a straight line
+function setSound(on) {
+  localStorage.hubPhoneSound = on ? "1" : "0";
+  if (on && !audio) audio = playSound();
+  if (!on && audio) { audio.stop(); audio = null; }
+  soundLabel();
+}
+function soundLabel() {
+  const on = !!audio, shown = on ? volume : 0;
+  $("#sound").setAttribute("aria-pressed", String(!on));
+  $("#sound").title = on ? "Mute" : "Unmute";
+  $("#soundRow").classList.toggle("off", !on);
+  $("#volume").value = shown;
+  $("#volumeOut").textContent = `${shown}%`;
+  $("#waves").style.display = on ? "" : "none";
+  $("#cross").style.display = on ? "none" : "";
+  $("#soundHint").hidden = !on || audio.ac.state === "running";
+}
+$("#sound").addEventListener("click", () => setSound(!audio));
+$("#volume").addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  if (v === 0) return setSound(false); // unmuting goes back to the last volume
+  volume = v;
+  localStorage.hubPhoneVolume = v;
+  if (audio) audio.gain.gain.setTargetAtTime(gainFor(v), audio.ac.currentTime, 0.015); // no clicks
+  setSound(true);
+});
+const wake = () => { if (audio && audio.ac.state !== "running") audio.ac.resume().then(soundLabel); };
+document.addEventListener("pointerdown", wake, true);
+document.addEventListener("keydown", wake, true);
+function playSound() {
+  const ac = new AudioContext({ sampleRate: 44100 });
+  const gain = ac.createGain();
+  gain.gain.value = gainFor(volume);
+  gain.connect(ac.destination);
+  const abort = new AbortController();
+  let next = 0, rest = new Uint8Array(0);
+  (async () => {
+    while (!abort.signal.aborted) {
+      try {
+        const r = await fetch("/__hub/phone/audio", { signal: abort.signal });
+        const reader = r.body.getReader();
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const b = new Uint8Array(rest.length + value.length); b.set(rest); b.set(value, rest.length);
+          const frames = Math.floor(b.length / 4);
+          rest = b.slice(frames * 4);
+          if (!frames) continue;
+          const dv = new DataView(b.buffer, 0, frames * 4);
+          const buf = ac.createBuffer(2, frames, 44100);
+          const l = buf.getChannelData(0), rr = buf.getChannelData(1);
+          for (let i = 0; i < frames; i++) { l[i] = dv.getInt16(i * 4, true) / 32768; rr[i] = dv.getInt16(i * 4 + 2, true) / 32768; }
+          if (ac.state !== "running") continue; // not started yet: drop it, don't pile it up
+          const src = ac.createBufferSource();
+          src.buffer = buf; src.connect(gain);
+          const now = ac.currentTime;
+          if (next < now || next > now + 0.6) next = now + 0.08; // start, or catch up after a gap
+          src.start(next);
+          next += buf.duration;
+        }
+      } catch { /* reconnect */ }
+      await sleep(1000);
+    }
+  })();
+  ac.onstatechange = soundLabel;
+  return { ac, gain, stop() { abort.abort(); ac.close(); } };
+}
+
+// ------------------------------------------------------------ log
+
+// Logs: only when asked for, in a dialog, to read or copy.
+let proc = "phone", logTimer = null;
+document.querySelectorAll("[data-proc]").forEach((b) => b.addEventListener("click", () => {
+  proc = b.dataset.proc;
+  document.querySelectorAll("[data-proc]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  showLog(true);
+}));
+$("#logsBtn").addEventListener("click", () => { $("#logs").showModal(); showLog(true); logTimer = setInterval(showLog, 2000); });
+$("#closeLogs").addEventListener("click", () => $("#logs").close());
+$("#logs").addEventListener("close", () => clearInterval(logTimer));
+$("#copyLog").addEventListener("click", async (e) => {
+  const b = e.currentTarget;
+  await navigator.clipboard.writeText($("#log").textContent);
+  b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500);
+});
+async function showLog(toEnd) {
+  try {
+    const { log } = await (await fetch(`/__hub/phone/log?proc=${proc}`)).json();
+    const pre = $("#log");
+    const atEnd = toEnd === true || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+    const text = log.trim() || "(empty)";
+    if (pre.textContent !== text) pre.textContent = text;
+    if (atEnd) pre.scrollTop = pre.scrollHeight;
+  } catch { /* hub gone */ }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+poll(); screenLoop();
+setSound(localStorage.hubPhoneSound !== "0");
+</script>
+</body>
+</html>

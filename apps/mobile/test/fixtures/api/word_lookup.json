@@ -1,0 +1,57 @@
+{
+  "language": "zh",
+  "word": "学习",
+  "lemma": "学习",
+  "mark": null,
+  "form": null,
+  "characters": [],
+  "entries": [
+    {
+      "word": "学习",
+      "reading": "xuéxí",
+      "kind": "verb",
+      "meanings": [
+        "to learn",
+        "to study"
+      ],
+      "brief": [
+        "to learn",
+        "study"
+      ],
+      "short": [
+        "to learn",
+        "to study"
+      ]
+    }
+  ],
+  "parts": [],
+  "phrases": [],
+  "saved": {
+    "language": "zh",
+    "lemma": "学习",
+    "status": "known",
+    "saved": true,
+    "surface": "学习",
+    "reading": "xuéxí",
+    "definition": "to learn",
+    "note": "a note",
+    "document_id": "zh1",
+    "document_title": "A Chinese book",
+    "sentence_id": "s1",
+    "sentence": "学习中文。",
+    "reference": "Learning Chinese.",
+    "created_at": "2026-01-02T03:04:00+00:00",
+    "updated_at": "2026-01-02T03:04:00+00:00",
+    "deleted_at": null,
+    "synced_at": "2026-01-02T03:04:00+00:00"
+  },
+  "dictionary": {
+    "language": "en",
+    "installed": true,
+    "partial": false,
+    "name": "CC-CEDICT",
+    "size_mb": 4
+  },
+  "wanted_language": null,
+  "wanted_installed": true
+}

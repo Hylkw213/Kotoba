@@ -1,7 +1,7 @@
 """EPUB upload support for `/api/docs` (see the plan's "Feature: EPUB
 input"). The textpipe side (`textpipe.pipeline.run` dispatching on
 `.epub`) may not have landed yet when these run, so every test that needs
-extraction to actually finish monkeypatches `documents.run_extraction`
+extraction to actually finish monkeypatches `services.documents.run_extraction`
 with a fake that writes a minimal `text.json`/`chunks.json` and flips the
 doc to `ready` -- this exercises the API's own upload validation,
 `source_path` resolution, and `format` field independently of textpipe.
@@ -19,7 +19,8 @@ import zipfile
 import pytest
 
 from app.config import get_docs_dir
-from app.routers import documents as documents_router
+from app.services import documents as documents_service
+from tests.dbwrite import write
 
 
 def _build_epub_bytes(*, include_mimetype: bool = True) -> bytes:
@@ -126,11 +127,11 @@ async def _fake_run_extraction(
     ]
     (doc_dir / "text.json").write_text(json.dumps(text_doc), encoding="utf-8")
     (doc_dir / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
-    await db.execute(
+    await write(
+        db,
         "UPDATE documents SET status = 'ready', title = ?, page_count = ?, total_words = ? WHERE id = ?",
         (title, 3, 2, doc_id),
     )
-    await db.commit()
     await bus.publish(
         f"doc:{doc_id}",
         "extract.done",
@@ -140,10 +141,10 @@ async def _fake_run_extraction(
 
 @pytest.fixture
 def fake_extraction(monkeypatch):
-    """Swaps `documents.run_extraction` for `_fake_run_extraction` so
+    """Swaps `services.documents.run_extraction` for `_fake_run_extraction` so
     upload/reextract tests don't depend on textpipe's EPUB support having
     landed yet."""
-    monkeypatch.setattr(documents_router, "run_extraction", _fake_run_extraction)
+    monkeypatch.setattr(documents_service, "run_extraction", _fake_run_extraction)
 
 
 async def _poll_status(client, doc_id: str, timeout: float = 10.0) -> dict:
@@ -343,3 +344,42 @@ async def test_upload_unreadable_text_and_word_rejected(client, filename, data, 
     assert r.status_code in (400, 415)
     assert message in r.json()["detail"].lower()
     assert not any(get_docs_dir().glob("doc-*"))
+
+
+@pytest.mark.parametrize(
+    "filename, fmt", [("book.pdf", "epub"), ("book.txt", "epub"), ("report.epub", "docx"), ("book.mobi", "epub")]
+)
+async def test_upload_with_the_wrong_extension_is_read_by_content(client, fake_extraction, filename, fmt):
+    """#204: the first bytes decide, not the name."""
+    data = _docx() if fmt == "docx" else _build_epub_bytes()
+    r = await client.post("/api/docs", files={"file": (filename, data, "application/octet-stream")})
+    assert r.status_code == 201, r.text
+    doc = r.json()
+    assert doc["format"] == fmt
+    assert doc["filename"] == f"{filename.rsplit('.', 1)[0]}.{fmt}"
+    assert [p.name for p in (get_docs_dir() / doc["id"]).glob("source.*")] == [f"source.{fmt}"]
+    assert (await _poll_status(client, doc["id"]))["status"] == "ready"
+
+
+async def test_pdf_named_epub_is_read_as_pdf(client):
+    from tests.conftest import OUTLINE_PDF
+
+    r = await client.post(
+        "/api/docs", files={"file": ("outline.epub", OUTLINE_PDF.read_bytes(), "application/epub+zip")}
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["format"] == "pdf"
+
+
+async def test_short_file_named_pdf_is_still_refused(client):
+    r = await client.post("/api/docs", files={"file": ("tiny.pdf", b"hello", "application/pdf")})
+    assert r.status_code == 415, r.text
+    assert "not a valid pdf" in r.json()["detail"].lower()
+    assert not any(get_docs_dir().glob("doc-*"))
+
+
+def test_friendly_error_for_a_file_pdfium_cannot_read():
+    from app.services.extraction import _friendly_error
+
+    message = _friendly_error("Failed to load document (PDFium: Data format error).")
+    assert "can't be read as a pdf" in message.lower()

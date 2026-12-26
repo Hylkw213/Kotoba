@@ -15,6 +15,20 @@ from app.services import shutdown
 logger = logging.getLogger(__name__)
 
 
+_started: set[asyncio.Task] = set()
+
+
+def start_task(coro) -> asyncio.Task:
+    """`asyncio.create_task` for work nobody waits for. The event loop itself
+    only keeps a weak reference to a task, so without another one Python may
+    clear it away half done."""
+    task = asyncio.create_task(coro)
+    _started.add(task)
+    task.add_done_callback(_started.discard)
+    task.add_done_callback(_log_task_failure)
+    return task
+
+
 def track_background_task(app: FastAPI, coro) -> None:
     """Same fire-and-forget tracking as `track_background` below, for a
     call site that only has `app` (not a `Request`) -- e.g. `routers/

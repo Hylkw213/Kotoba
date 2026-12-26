@@ -8,6 +8,8 @@ import { isActivePlaybackState, nextPlayableChunkId } from "../player/playerRunt
 import type { PlayerApi } from "../player/PlayerContext";
 import { skipBackS, skipForwardS } from "../player/skipIntervals";
 import { SpeedControl } from "./SpeedControl";
+import { PaceChoice } from "./PaceChoice";
+import { useLearningStore } from "../store/learning";
 import { SleepTimerControl } from "./SleepTimerControl";
 import { ExportDialog } from "./ExportDialog";
 import { BookmarkButton } from "./BookmarkButton";
@@ -26,18 +28,21 @@ import {
   RecenterGlyph,
   SentenceBackGlyph,
   SentenceForwardGlyph,
+  TurtleGlyph,
   SkipBackGlyph,
   SkipForwardGlyph,
   SlidersGlyph,
   Spinner,
   VoiceGlyph,
-} from "./playerIcons";
-import { SeekBar, formatClock, chunkIndexAtFraction } from "./SeekBar";
+} from "../ui/icons";
+import { SeekBar, chunkIndexAtFraction } from "./SeekBar";
+import { formatClock } from "../lib/format";
 import { VolumeControl } from "./VolumeControl";
 import { DevicesButton } from "./DevicesButton";
 import { activeDevice, isStale, phoneName, useConnectStore } from "../connect/connectStore";
 import { phoneBridge } from "../lib/desktop";
 import { useShellActions } from "../shellActions";
+import { Button, Checkbox, IconButton, Menu, MenuItem, Popover, RowButton, Slider, TextButton, useDropdown } from "../ui";
 import "../player.css";
 import { CoverThumb } from "./CoverThumb";
 import { docCoverUrl, postPhoneCommand } from "../api/client";
@@ -146,107 +151,74 @@ function MoreMenu({
   onVoice: () => void;
   onExport: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [view, setView] = useState<"menu" | "settings">("menu");
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-
-  function close(): void {
-    setOpen(false);
-    setView("menu");
-  }
-
-  useEffect(() => {
-    if (!open) return;
-    function onPointerDown(e: PointerEvent): void {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) close();
-    }
-    function onKeyDown(e: KeyboardEvent): void {
-      if (e.key !== "Escape") return;
-      if (view === "settings") setView("menu");
-      else {
-        close();
-        triggerRef.current?.focus();
-      }
-    }
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, view]);
+  const menu = useDropdown<HTMLDivElement>({ onOpenChange: (open) => !open && setView("menu") });
+  const { open } = menu;
 
   function pick(fn: () => void): void {
-    close();
+    menu.close();
     fn();
   }
 
   return (
-    <div className="player-bar-more" ref={rootRef}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className={`player-bar-icon${open ? " active" : ""}`}
-        aria-label="More playback options"
-        aria-haspopup="menu"
-        aria-expanded={open}
+    <div className="player-bar-more" ref={menu.wrapRef}>
+      <IconButton
+        variant="quiet"
+        ref={menu.triggerRef}
+        className="player-bar-icon"
+        active={open}
+        label="More playback options"
         title="More playback options"
-        onClick={() => (open ? close() : setOpen(true))}
+        {...menu.triggerProps}
       >
         <MoreGlyph />
-      </button>
+      </IconButton>
       {open && view === "menu" && (
-        <div className="player-bar-popover" role="menu" aria-label="More playback options">
-          <button
-            type="button"
-            role="menuitem"
-            className="player-bar-menu-item player-bar-menu-voice"
-            onClick={() => pick(onVoice)}
+        <Menu className="player-bar-popover" label="More playback options" onClose={menu.close}>
+          <MenuItem
+            className="player-bar-menu-voice"
+            icon={<VoiceGlyph />}
+            trailing={<span className="player-bar-menu-hint" title={voiceLabel}>{voiceLabel}</span>}
+            onSelect={() => pick(onVoice)}
           >
-            <VoiceGlyph />
-            <span className="player-bar-menu-label">Voice</span>
-            <span className="player-bar-menu-hint" title={voiceLabel}>
-              {voiceLabel}
-            </span>
-          </button>
-          <button type="button" role="menuitem" className="player-bar-menu-item" onClick={() => setView("settings")}>
-            <SlidersGlyph />
-            <span className="player-bar-menu-label">Playback settings</span>
-          </button>
+            Voice
+          </MenuItem>
+          <MenuItem icon={<SlidersGlyph />} onSelect={() => setView("settings")}>
+            Playback settings
+          </MenuItem>
           {showRecenter && (
-            <button type="button" role="menuitem" className="player-bar-menu-item" onClick={() => pick(onRecenter)}>
-              <RecenterGlyph />
-              <span className="player-bar-menu-label">Scroll to current sentence</span>
-            </button>
+            <MenuItem icon={<RecenterGlyph />} onSelect={() => pick(onRecenter)}>
+              Scroll to current sentence
+            </MenuItem>
           )}
-          <button type="button" role="menuitem" className="player-bar-menu-item" onClick={() => pick(onExport)}>
-            <ExportGlyph />
-            <span className="player-bar-menu-label">Export audiobook</span>
-          </button>
-        </div>
+          <MenuItem icon={<ExportGlyph />} onSelect={() => pick(onExport)}>
+            Export audiobook
+          </MenuItem>
+        </Menu>
       )}
       {open && view === "settings" && (
-        <div className="player-bar-popover player-bar-popover-settings" role="dialog" aria-label="Playback settings">
-          <button type="button" className="player-bar-menu-item player-bar-menu-back" onClick={() => setView("menu")}>
-            <ChevronLeftGlyph />
-            <span className="player-bar-menu-label">Playback settings</span>
-          </button>
+        <Popover
+          className="player-bar-popover player-bar-popover-settings"
+          label="Playback settings"
+          onClose={() => setView("menu")}
+        >
+          <MenuItem role="button" className="player-bar-menu-back" icon={<ChevronLeftGlyph />} onSelect={() => setView("menu")}>
+            Playback settings
+          </MenuItem>
           <fieldset className="player-bar-skip">
             <legend>Skip while reading</legend>
             {SKIP_TOGGLES.map(({ field, label }) => (
               <label key={field} className="player-bar-skip-toggle">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={field in pendingSkip ? !!pendingSkip[field] : doc[field]}
-                  onChange={(e) => onToggleSkip(field, e.target.checked)}
+                  onChange={(on) => onToggleSkip(field, on)}
                 />
                 {label}
               </label>
             ))}
           </fieldset>
-          {skipError && <div className="settings-error">{skipError}</div>}
-        </div>
+          {skipError && <div className="player-bar-skip-error">{skipError}</div>}
+        </Popover>
       )}
     </div>
   );
@@ -356,6 +328,8 @@ export function PlayerBar({
   onOpenReader?: () => void;
 } = {}) {
   const player = usePlayer();
+  const learning = useLearningStore((s) => s.language !== null && s.docId !== null);
+  const turtle = useLearningStore((s) => s.turtle?.how ?? null);
   const doc = useReaderStore((s) => s.currentDoc);
   const skipCredits = useReaderStore((s) => s.settings?.skip_credits ?? true);
   const skipBack = useReaderStore((s) => skipBackS(s.settings));
@@ -548,41 +522,41 @@ export function PlayerBar({
         </div>
         <div className="player-bar-center">
           <div className="player-bar-transport">
-            <button type="button" className="player-bar-icon" disabled aria-label="Previous chapter">
+            <IconButton variant="quiet" className="player-bar-icon" disabled label="Previous chapter">
               <PrevChapterGlyph />
-            </button>
-            <button type="button" className="player-bar-icon" disabled aria-label="Back one sentence">
+            </IconButton>
+            <IconButton variant="quiet" className="player-bar-icon" disabled label="Back one sentence">
               <SentenceBackGlyph />
-            </button>
-            <button type="button" className="player-bar-icon player-bar-skip-btn" disabled aria-label={`Back ${skipBack} seconds`}>
+            </IconButton>
+            <IconButton variant="quiet" className="player-bar-icon player-bar-skip-btn" disabled label={`Back ${skipBack} seconds`}>
               <SkipBackGlyph seconds={skipBack} />
-            </button>
-            <button type="button" className="player-bar-toggle" disabled aria-label="Play">
+            </IconButton>
+            <IconButton variant="play" size="lg" className="player-bar-toggle" disabled label="Play">
               <PlayGlyph size={16} />
-            </button>
-            <button type="button" className="player-bar-icon player-bar-skip-btn" disabled aria-label={`Forward ${skipForward} seconds`}>
+            </IconButton>
+            <IconButton variant="quiet" className="player-bar-icon player-bar-skip-btn" disabled label={`Forward ${skipForward} seconds`}>
               <SkipForwardGlyph seconds={skipForward} />
-            </button>
-            <button type="button" className="player-bar-icon" disabled aria-label="Forward one sentence">
+            </IconButton>
+            <IconButton variant="quiet" className="player-bar-icon" disabled label="Forward one sentence">
               <SentenceForwardGlyph />
-            </button>
-            <button type="button" className="player-bar-icon" disabled aria-label="Next chapter">
+            </IconButton>
+            <IconButton variant="quiet" className="player-bar-icon" disabled label="Next chapter">
               <NextChapterGlyph />
-            </button>
+            </IconButton>
           </div>
           <div className="player-bar-progress" aria-hidden="true">
             <span className="player-bar-time player-bar-time-elapsed">--:--</span>
-            <div className="player-bar-scrub" />
+            <Slider className="player-bar-scrub" label="Seek" value={0} min={0} max={1} disabled tabIndex={-1} onChange={() => {}} />
             <span className="player-bar-time player-bar-time-remaining">--:--</span>
           </div>
         </div>
         <div className="player-bar-actions player-bar-actions-disabled">
-          <select className="player-bar-speed" aria-label="Playback speed" disabled value={1}>
-            <option value={1}>{"1.0\u00d7"}</option>
-          </select>
-          <button type="button" className="player-bar-icon" disabled aria-label="More playback options">
+          <Button variant="quiet" className="player-bar-speed" aria-label="Playback speed" disabled>
+            {"1.0\u00d7"}
+          </Button>
+          <IconButton variant="quiet" className="player-bar-icon" disabled label="More playback options">
             <MoreGlyph />
-          </button>
+          </IconButton>
           <div inert>
             <VolumeControl volume={volume} onChange={() => {}} />
           </div>
@@ -591,11 +565,14 @@ export function PlayerBar({
     );
   }
 
-  const currentChapter = text?.chapters.find((c) => c.id === currentChapterId) ?? text?.chapters[0];
-
   const currentChunkIndex = currentChunkId
     ? chunks.findIndex((c) => c.id === currentChunkId)
     : -1;
+
+  // The chapter being read, not the one scrolled to (the text view scrolls
+  // through the whole book).
+  const voiceChapterId = currentChunkIndex >= 0 ? chunks[currentChunkIndex].chapter_id : currentChapterId;
+  const currentChapter = text?.chapters.find((c) => c.id === voiceChapterId) ?? text?.chapters[0];
 
   // Calculate elapsed time using real chunk durations where available
   const { elapsedEstimateS, totalEstimateS, hasUnknownDurations } = computeClock(
@@ -640,7 +617,13 @@ export function PlayerBar({
         )
       : null;
 
-  if (stall && stall.kind !== "waiting") {
+  const diskFull = generation?.disk_full ?? null;
+  if (diskFull && !currentChunkFailed && (playbackState === "buffering" || playbackState === "loading")) {
+    // Nothing can be saved, so nothing new can play: say why rather than
+    // "Waiting for audio to be made" forever (#243). Goes on by itself.
+    notice = diskFull.message;
+    noticeTitle = "Playback goes on by itself once there is room";
+  } else if (stall && stall.kind !== "waiting") {
     // The server already has the audio the element needs, so nothing is
     // being synthesized for it -- the player is just loading it. Say so
     // plainly instead of blaming synthesis.
@@ -673,8 +656,8 @@ export function PlayerBar({
   // in the book's language: offer to switch. Without one (a Dutch book, no
   // Dutch voice): say plainly it isn't supported, so poor audio doesn't
   // look like a player fault -- there is nothing to switch to.
-  // Only engines that are on can read it (ADR 0038); a voice model that is
-  // off but speaks the language gets a pointer to Settings instead.
+  // Only downloaded voice models can read it (ADR 0038); one that speaks
+  // the language but isn't downloaded gets a pointer to Prepare instead.
   const mismatch = languageMismatch(doc, visibleEngines(engines, models));
   const modelForLanguage =
     mismatch && !mismatch.hasVoice
@@ -709,27 +692,30 @@ export function PlayerBar({
           </>
         );
         return onOpenReader ? (
-          <button
-            type="button"
+          <RowButton
             className="player-bar-now player-bar-now-button"
             aria-label="Open in reader"
             onClick={onOpenReader}
           >
             {nowContent}
-          </button>
+          </RowButton>
         ) : (
           <div className="player-bar-now">{nowContent}</div>
         );
       })()}
+
+      {/* Bookmarking is about what's being read, so it sits with the book
+          (at the end of this zone), not among the playback controls. */}
+      <BookmarkButton />
 
       {/* Status line: lives beside (not inside) the open-in-reader button so
           it can be a button of its own. Positioned under the meta by CSS. */}
       {currentChunkFailed ? (
         <div className="player-bar-status state-failed" role="status" title={currentChunkError ?? "Synthesis failed"}>
           <span>Synthesis failed</span>
-          <button type="button" className="player-bar-retry" onClick={() => player.retryFailed()}>
+          <Button variant="link" className="player-bar-retry" onClick={() => player.retryFailed()}>
             Retry
-          </button>
+          </Button>
         </div>
       ) : notice ? (
         <div className="player-bar-status state-notice" role="status" title={noticeTitle}>
@@ -738,9 +724,9 @@ export function PlayerBar({
       ) : makingAudio && genItem ? (
         <div className="player-bar-status state-making">
           {shell ? (
-            <button type="button" className="player-bar-making" onClick={() => shell.openQueue()}>
+            <TextButton truncate muted className="player-bar-making" onClick={() => shell.openQueue()}>
               {makingAudioLabel(genItem, synthesisProgress)}
-            </button>
+            </TextButton>
           ) : (
             <span>{makingAudioLabel(genItem, synthesisProgress)}</span>
           )}
@@ -752,9 +738,9 @@ export function PlayerBar({
           title={`This book is in ${languageName(mismatch.docLanguage)}; the voice speaks ${mismatch.voiceLabel}`}
         >
           <span>Book is in {languageName(mismatch.docLanguage)}</span>
-          <button type="button" className="player-bar-retry" onClick={() => setPickerOpen(true)}>
+          <Button variant="link" className="player-bar-retry" onClick={() => setPickerOpen(true)}>
             Change voice
-          </button>
+          </Button>
         </div>
       ) : mismatch ? (
         <div
@@ -764,7 +750,7 @@ export function PlayerBar({
         >
           <span>
             {modelForLanguage
-              ? `${languageName(mismatch.docLanguage)}: turn on ${modelForLanguage.display_name} in Settings › Voices`
+              ? `${languageName(mismatch.docLanguage)}: prepare it with ${modelForLanguage.display_name}`
               : `${languageName(mismatch.docLanguage)} isn't supported yet`}
           </span>
         </div>
@@ -773,70 +759,71 @@ export function PlayerBar({
 
       <div className="player-bar-center">
         <div className="player-bar-transport">
-          <button
-            type="button"
+          <IconButton
+            variant="quiet"
             className="player-bar-icon"
-            aria-label="Previous chapter"
+            label="Previous chapter"
             title="Previous chapter"
             onClick={() => player.prevChapter()}
           >
             <PrevChapterGlyph />
-          </button>
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            variant="quiet"
             className="player-bar-icon"
-            aria-label="Back one sentence"
+            label="Back one sentence"
             title="Back one sentence"
             onClick={() => player.seekRelativeSentence(-1)}
           >
             <SentenceBackGlyph />
-          </button>
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            variant="quiet"
             className="player-bar-icon player-bar-skip-btn"
-            aria-label={`Back ${skipBack} seconds`}
+            label={`Back ${skipBack} seconds`}
             title={`Back ${skipBack} seconds (J)`}
             onClick={() => player.skip(-1)}
           >
             <SkipBackGlyph seconds={skipBack} />
-          </button>
-          <button
-            type="button"
-            aria-label={isPlaying ? "Pause" : "Play"}
+          </IconButton>
+          <IconButton
+            variant="play"
+            size="lg"
+            label={isPlaying ? "Pause" : "Play"}
             aria-busy={isBusy || undefined}
             title={isBusy ? busyLabel : undefined}
             className={`player-bar-toggle${isBusy ? " busy" : ""}`}
             onClick={() => player.toggle()}
           >
             {isBusy ? <Spinner size={18} /> : isPlaying ? <PauseGlyph size={16} /> : <PlayGlyph size={16} />}
-          </button>
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            variant="quiet"
             className="player-bar-icon player-bar-skip-btn"
-            aria-label={`Forward ${skipForward} seconds`}
+            label={`Forward ${skipForward} seconds`}
             title={`Forward ${skipForward} seconds (L)`}
             onClick={() => player.skip(1)}
           >
             <SkipForwardGlyph seconds={skipForward} />
-          </button>
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            variant="quiet"
             className="player-bar-icon"
-            aria-label="Forward one sentence"
+            label="Forward one sentence"
             title="Forward one sentence"
             onClick={() => player.seekRelativeSentence(1)}
           >
             <SentenceForwardGlyph />
-          </button>
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            variant="quiet"
             className="player-bar-icon"
-            aria-label="Next chapter"
+            label="Next chapter"
             title="Next chapter"
             onClick={() => player.nextChapter()}
           >
             <NextChapterGlyph />
-          </button>
+          </IconButton>
         </div>
         <SeekBar
           elapsedS={elapsedEstimateS}
@@ -861,22 +848,53 @@ export function PlayerBar({
         />
       </div>
 
+      {/* Three groups: how it plays (speed, voice, stop timer), where it
+          plays (device, volume), then More, last as overflow menus are. */}
       <div className="player-bar-actions">
-        <SpeedControl speed={doc.speed} onChange={(v) => void player.setSpeed(v)} />
-        <button
-          ref={voiceButtonRef}
-          type="button"
-          className="player-bar-voice"
-          aria-label={`Voice: ${voiceLabel}`}
-          title={`Voice: ${voiceLabel}`}
-          aria-expanded={pickerOpen}
-          aria-controls={pickerOpen ? VOICE_PANEL_ID : undefined}
-          onClick={() => (pickerOpen ? closePicker() : setPickerOpen(true))}
-        >
-          <VoiceGlyph />
-          <span className="player-bar-voice-name">{currentVoice?.name ?? "Voice"}</span>
-        </button>
-        <SleepTimerControl />
+        <div className="player-bar-group">
+          {learning && (
+            <IconButton
+              variant="quiet"
+              className="player-bar-icon player-bar-turtle"
+              label={turtle === "slow" ? "Say it slower still" : "Say this sentence again slowly"}
+              title={turtle === "slow" ? "Say it slower still (S)" : "Say this sentence again slowly (S)"}
+              aria-pressed={turtle !== null}
+              onClick={() => player.saySlowly()}
+            >
+              <TurtleGlyph />
+            </IconButton>
+          )}
+          <SpeedControl speed={doc.speed} onChange={(v) => void player.setSpeed(v)} above={learning ? <PaceChoice /> : undefined} />
+          <Button variant="quiet"
+            ref={voiceButtonRef}
+            className="player-bar-voice"
+            aria-label={`Voice: ${voiceLabel}`}
+            title={`Voice: ${voiceLabel}`}
+            aria-expanded={pickerOpen}
+            aria-controls={pickerOpen ? VOICE_PANEL_ID : undefined}
+            onClick={() => (pickerOpen ? closePicker() : setPickerOpen(true))}
+          >
+            <VoiceGlyph />
+            <span className="player-bar-voice-name">{currentVoice?.name ?? "Voice"}</span>
+          </Button>
+          <SleepTimerControl />
+        </div>
+
+        <div className="player-bar-group">
+          {showDevices && (
+            <DevicesButton
+              buttonClass="player-bar-icon"
+              current={activeDevice({ desktopPlaying: isActivePlaybackState(playbackState), phonePlaying, desktopLoaded: true, desktopPlayedAt, phonePlayedAt })}
+              phoneName={phoneName(phoneReport, phoneRemote)}
+              phoneConnected={phoneRemote.connected}
+              onPickDesktop={() => player.transferHere()}
+              onPickPhone={() => player.transferToPhone()}
+              playing={isActivePlaybackState(playbackState) || phonePlaying}
+              onStopPhone={phoneReport ? () => void postPhoneCommand({ action: "stop" }).catch(() => {}) : undefined}
+            />
+          )}
+          <VolumeControl volume={volume} onChange={setStoreVolume} />
+        </div>
 
         <MoreMenu
           doc={doc}
@@ -889,23 +907,6 @@ export function PlayerBar({
           onVoice={() => setPickerOpen(true)}
           onExport={() => setExportOpen(true)}
         />
-
-        {showDevices && (
-          <DevicesButton
-            buttonClass="player-bar-icon"
-            current={activeDevice({ desktopPlaying: isActivePlaybackState(playbackState), phonePlaying, desktopLoaded: true, desktopPlayedAt, phonePlayedAt })}
-            phoneName={phoneName(phoneReport, phoneRemote)}
-            phoneConnected={phoneRemote.connected}
-            onPickDesktop={() => player.transferHere()}
-            onPickPhone={() => player.transferToPhone()}
-            playing={isActivePlaybackState(playbackState) || phonePlaying}
-            onStopPhone={phoneReport ? () => void postPhoneCommand({ action: "stop" }).catch(() => {}) : undefined}
-          />
-        )}
-
-        <BookmarkButton />
-
-        <VolumeControl volume={volume} onChange={setStoreVolume} />
       </div>
 
       {exportOpen && <ExportDialog onClose={() => setExportOpen(false)} />}

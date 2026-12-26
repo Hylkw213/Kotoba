@@ -26,6 +26,7 @@ from app.config import load_engine_configs
 from app.db import SCHEMA_VERSION, open_db
 from app.services.engines import EngineManager
 from tests.fake_engine import FakeEngine, make_transport
+from tests.dbwrite import write
 
 KOKORO_URL = "http://engine-kokoro:8101"
 
@@ -53,10 +54,13 @@ async def test_get_settings_defaults(client):
         "skip_forward_s": 30,
         "downloads_paused": False,
         "parallel_prepare": None,
-        "learn_pool_size": True,
         "opus_bitrate_kbps": 24,
         "preferred_voices": {},
         "favourite_voices": [],
+        "keep_earlier_voices": True,
+        "languages_read": [],
+        "languages_learning": [],
+        "organize_library": False,
     }
 
 
@@ -310,10 +314,9 @@ async def test_settings_migration_v35_drops_gpu_mode(tmp_path, stored, paused):
     db_path = tmp_path / "v34.sqlite"
     conn = await open_db(db_path)
     try:
-        await conn.execute("ALTER TABLE settings ADD COLUMN gpu_mode TEXT NOT NULL DEFAULT 'balanced'")
-        await conn.execute("UPDATE settings SET gpu_mode = ? WHERE id = 1", (stored,))
-        await conn.execute("PRAGMA user_version = 34")
-        await conn.commit()
+        await write(conn, "ALTER TABLE settings ADD COLUMN gpu_mode TEXT NOT NULL DEFAULT 'balanced'")
+        await write(conn, "UPDATE settings SET gpu_mode = ? WHERE id = 1", (stored,))
+        await write(conn, "PRAGMA user_version = 34")
     finally:
         await conn.close()
 
@@ -465,21 +468,6 @@ async def test_parallel_prepare_is_an_optional_limit_1_to_24_null_clears(client)
     assert r.status_code == 200 and r.json()["parallel_prepare"] is None
 
 
-async def test_learn_pool_size_defaults_on_and_turning_it_off_forgets(client):
-    """The engine pool's learned size is opt-out: on by default, and
-    switching it off deletes what was recorded (pool_history.py)."""
-    r = await client.get("/api/settings")
-    assert r.json()["learn_pool_size"] is True
-    scaler = client.app.state.scaler
-    scaler.history.record(3, 2000)
-    assert scaler.history.path.exists()
-    r = await client.put("/api/settings", json={"learn_pool_size": False})
-    assert r.status_code == 200 and r.json()["learn_pool_size"] is False
-    assert not scaler.history.path.exists() and scaler.history.samples == []
-    r = await client.put("/api/settings", json={"learn_pool_size": True})
-    assert r.json()["learn_pool_size"] is True
-
-
 async def test_opus_bitrate_defaults_to_24_and_applies_live(client):
     from app.services import audio_store
 
@@ -511,3 +499,61 @@ async def test_favourite_voices_are_kept_without_checking_them(client):
     assert (await client.put("/api/settings", json={"favourite_voices": []})).json()["favourite_voices"] == []
     bad = await client.put("/api/settings", json={"favourite_voices": [{"engine_id": "kokoro", "voice_id": "../x"}]})
     assert bad.status_code == 422
+
+
+# ---- non-JSON input, NUL in a path, the change event (#202, #203, #205) ----
+
+
+@pytest.mark.parametrize("raw", ["NaN", "Infinity", "-Infinity"])
+@pytest.mark.parametrize("field", ["default_speed", "vram_reserve_mb"])
+async def test_put_settings_non_finite_number_422(client, field, raw):
+    # Python's JSON parser accepts these; the 422 used to fail encoding
+    # them back as the error's `input` and the client got a 500 (#202).
+    r = await client.put(
+        "/api/settings", content=f'{{"{field}": {raw}}}', headers={"Content-Type": "application/json"}
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["loc"] == ["body", field]
+
+
+async def test_put_settings_library_folder_path_nul_400(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+    r = await client.put("/api/settings", json={"library_folder_path": str(tmp_path) + "/\0"})
+    assert r.status_code == 400
+    assert "NUL" in r.json()["detail"]
+
+
+async def test_put_settings_publishes_changed_event(client, monkeypatch, tmp_path):
+    # Any write, not only `start_at_body`: a window shows a library folder
+    # set elsewhere without a reload (#205).
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+    sub = await client.app.state.bus.subscribe("*")
+    await client.put("/api/settings", json={"library_folder_path": str(tmp_path)})
+    seen = []
+    while not sub.queue.empty():
+        seen.append(sub.queue.get_nowait())
+    assert ("settings.changed", {"reason": "settings"}) in seen
+
+
+# ---- a reserve the card can't have (#232) ----
+
+
+async def test_put_settings_vram_reserve_above_card_422(client, monkeypatch):
+    gpu = {"available": True, "total_mb": 20464.0}
+    monkeypatch.setattr(client.app.state.engines, "vram_status", lambda: gpu)
+    r = await client.put("/api/settings", json={"vram_reserve_mb": 24000})
+    assert r.status_code == 422
+    assert "20.0 GB" in r.json()["detail"]
+    assert (await client.get("/api/settings")).json()["vram_reserve_mb"] == 4096
+    assert client.app.state.engines.vram_reserve_mb != 24000
+    # Less than the card is fine.
+    ok = await client.put("/api/settings", json={"vram_reserve_mb": 16000})
+    assert ok.status_code == 200
+    assert ok.json()["vram_reserve_mb"] == 16000
+
+
+async def test_put_settings_vram_reserve_unreadable_card_accepted(client, monkeypatch):
+    gpu = {"available": False, "total_mb": None}
+    monkeypatch.setattr(client.app.state.engines, "vram_status", lambda: gpu)
+    r = await client.put("/api/settings", json={"vram_reserve_mb": 24000})
+    assert r.status_code == 200

@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../logic/coalescing_runner.dart';
 import '../player/logic/listening_session.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/listening_session.dart';
 import '../protocol/models.dart' show ApiException;
 import '../storage/listening_store.dart';
+import 'local_books.dart';
 
 /// The phone's listening sessions: always recorded, even offline, and sent to
 /// the desktop whenever it is connected. Shaped like `BookmarkRepository`:
@@ -39,6 +41,8 @@ class ListeningRepository extends ChangeNotifier {
 
   /// Records (or replaces: same id) a session and tries to send it.
   void record(PhoneSession s) {
+    // Counts here, but the computer doesn't know the phone's own books.
+    if (LocalBooks.owns(s.docId)) s = s.copyWith(dirty: false);
     final i = _all.indexWhere((x) => x.id == s.id);
     _all = [..._all];
     if (i < 0) {
@@ -53,29 +57,9 @@ class ListeningRepository extends ChangeNotifier {
 
   /// Pushes pending sessions. Does nothing offline; calls made while one
   /// runs fold into it.
-  Future<void> sync() {
-    if (_busy) {
-      _again = true;
-      return _running!;
-    }
-    _busy = true;
-    return _running = _syncLoop();
-  }
+  Future<void> sync() => _sync.run();
 
-  bool _busy = false;
-  bool _again = false;
-  Future<void>? _running;
-
-  Future<void> _syncLoop() async {
-    try {
-      do {
-        _again = false;
-        if (!await _push()) return;
-      } while (_again);
-    } finally {
-      _busy = false;
-    }
-  }
+  late final _sync = CoalescingRunner(_push);
 
   /// False when it should stop (offline or the desktop refused us).
   Future<bool> _push() async {
@@ -115,7 +99,17 @@ class ListeningRepository extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// "Clear listening history" (and a reset pairing): forgets every session.
+  /// The pairing is gone: forgets the listening to the computer's books.
+  Future<void> clearComputer() async {
+    _all = [
+      for (final s in _all)
+        if (LocalBooks.owns(s.docId)) s,
+    ];
+    await store.save(_all);
+    notifyListeners();
+  }
+
+  /// "Clear listening history": forgets every session.
   Future<void> clear() async {
     _all = [];
     await store.clear();

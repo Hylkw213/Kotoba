@@ -3,11 +3,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocumentText } from "../api/types";
 import { TextView } from "./TextView";
+import { useLearningStore } from "../store/learning";
 import { useReadingStore } from "../store/reading";
 import { buildOffsets, estimateBlockHeight, indexAtOffset, mergeIntervals, visibleRange } from "./virtualWindow";
 
 const state = vi.hoisted(() => ({ currentSentenceId: null as string | null, currentWordIndex: null as number | null }));
-const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false, recenterNonce: 0, followingPlayback: true, setFollowingPlayback: () => {} }));
+const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false, recenterNonce: 0, chapterNavNonce: 0, setVisibleChapter: (_id: string) => {}, followingPlayback: true, setFollowingPlayback: () => {} }));
 const player = vi.hoisted(() => ({
   seekToSentence: vi.fn(),
   isBlockSkipped: (_id: string) => false,
@@ -83,7 +84,9 @@ describe("TextView windowing", () => {
   beforeEach(() => {
     Object.assign(state, { currentSentenceId: null, currentWordIndex: null });
     readerState.focusMode = false;
+    readerState.followingPlayback = true;
     readerState.recenterNonce = 0;
+    readerState.chapterNavNonce = 0;
     container = document.createElement("div");
     container.className = "reader-column-wrap";
     Object.defineProperty(container, "clientHeight", { configurable: true, value: 800 });
@@ -127,7 +130,8 @@ describe("TextView windowing", () => {
     const spacerH = [...column.children]
       .filter((c) => !c.hasAttribute("data-bi"))
       .reduce((sum, c) => sum + parseFloat((c as HTMLElement).style.height), 0);
-    expect(spacerH).toBeCloseTo((N - m.length) * est, 0);
+    // The whole book: chapter 2's block follows chapter 1's.
+    expect(spacerH).toBeCloseTo((N + 1 - m.length) * est, 0);
   });
 
   it("always mounts the active block, even far outside the viewport, and scrolls to it", async () => {
@@ -142,6 +146,7 @@ describe("TextView windowing", () => {
   it("keeps the sentence being read in view when the text size changes", async () => {
     state.currentSentenceId = "s1500";
     await render();
+    await act(async () => void (await new Promise((r) => setTimeout(r, 400)))); // landed
     scrollSpy.mockClear();
     await act(async () => {
       useReadingStore.getState().setReading({ size: 150 });
@@ -156,6 +161,17 @@ describe("TextView windowing", () => {
       await new Promise((r) => requestAnimationFrame(r));
     });
     expect(scrollSpy).not.toHaveBeenCalled();
+  });
+
+  it("goes back to the place it landed on when the text above it grows", async () => {
+    let top = 500;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, top, 620, 40));
+    state.currentSentenceId = "s1500";
+    await render();
+    scrollSpy.mockClear();
+    top = 4000; // readings and a translation came in above it
+    await act(async () => void (await new Promise((r) => setTimeout(r, 60))));
+    expect(scrollSpy.mock.contexts.map((e) => (e as HTMLElement).getAttribute("data-sentence-id"))).toContain("s1500");
   });
 
   it("moves the window when the user scrolls", async () => {
@@ -197,11 +213,35 @@ describe("TextView windowing", () => {
     expect(container.scrollTop).toBeGreaterThan(before + 500);
   });
 
-  it("starts a browsed chapter at its first block", async () => {
+  it("going to a chapter while not following mounts its first block and scrolls it to the top", async () => {
     await render("c1");
-    container.scrollTop = 5000;
+    readerState.followingPlayback = false;
+    readerState.chapterNavNonce = 1;
     await render("c2");
-    expect(container.scrollTop).toBe(0);
-    expect(container.querySelectorAll("[data-sentence-id]").length).toBe(1);
+    expect(mounted()).toContain(N);
+    const target = container.querySelector(`[data-bi="${N}"]`);
+    expect(scrollSpy.mock.contexts).toContain(target);
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "start", behavior: "auto" });
   });
+
+  it("puts a chapter break where the next chapter starts", async () => {
+    state.currentSentenceId = "sx0";
+    await render();
+    const breaks = container.querySelectorAll(".chapter-break");
+    expect(breaks.length).toBe(1);
+    expect(breaks[0].closest("[data-bi]")?.getAttribute("data-bi")).toBe(String(N));
+  });
+});
+
+it("asks for a book's words once the learning store is at that book", async () => {
+  const before = useLearningStore.getState();
+  const loadWords = vi.fn();
+  useLearningStore.setState({ docId: "old", language: "es", loadWords });
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<TextView text={bigText()} chapterId="c1" docId="new" />));
+  expect(loadWords).not.toHaveBeenCalled();
+  await act(async () => useLearningStore.setState({ docId: "new" }));
+  expect(loadWords).toHaveBeenCalledWith("c1");
+  act(() => root.unmount());
+  useLearningStore.setState(before, true);
 });

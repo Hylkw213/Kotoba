@@ -1,3 +1,4 @@
+import { IconButton, Menu, MenuItem, MenuLabel, useOutsidePress } from "../ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePlayer } from "../player/PlayerContext";
 import { useAudioStore } from "../store/audio";
@@ -5,16 +6,24 @@ import { useReaderStore } from "../store/reader";
 import { endListeningSession } from "../player/hooks/useListeningSessions";
 import { chapterPosition } from "../player/sleepPosition";
 import {
-  SLEEP_PRESET_MINUTES,
   afterSleepTimer,
   endOfChapterTimer,
-  extendOnInteraction,
   isSleepActive,
   offSleepTimer,
   tickSleepTimer,
   type SleepTimerState,
 } from "../player/sleepTimer";
-import { MoonGlyph } from "./playerIcons";
+import { TimerGlyph } from "../ui/icons";
+
+/** Desktop presets, minutes. Not the phone's sleep-timer list: at a computer
+ * you stop after a chapter or a block of time, not as you fall asleep. */
+export const STOP_TIMER_MINUTES: readonly number[] = [15, 30, 45, 60, 90, 120];
+
+/** "15 min", "60 min", "120 min": every length in minutes, so the list
+ * reads as one scale. */
+export function formatPreset(minutes: number): string {
+  return `${minutes} min`;
+}
 
 /** How often an active timer is evaluated. */
 export const SLEEP_TICK_MS = 250;
@@ -46,8 +55,13 @@ function readChapterPosition(chapterId: string | null) {
   );
 }
 
-/** The player bar's sleep timer: a moon button; the popover picks a preset,
- * "End of chapter" or Off. While active the button shows the time left. */
+/** The player bar's stop timer (the desktop's take on the phone's sleep
+ * timer): a stopwatch button; the popover picks "End of chapter", a length
+ * of time, or Cancel timer. While active the stopwatch turns the accent
+ * colour and a ring around it empties as the time runs out; the exact time
+ * is in its tooltip and on the Cancel item. The button never changes width,
+ * so a running timer doesn't shift the rest of the bar.
+ * Unlike the phone, using the app does not extend it: you set it to stop. */
 export function SleepTimerControl() {
   const player = usePlayer();
   const playerRef = useRef(player);
@@ -55,7 +69,10 @@ export function SleepTimerControl() {
 
   const [open, setOpen] = useState(false);
   const [timer, setTimer] = useState<SleepTimerState>(offSleepTimer());
-  const [label, setLabel] = useState<string | null>(null);
+  // Wall-clock ms left (null until known, or when off).
+  const [remaining, setRemaining] = useState<number | null>(null);
+  // An end-of-chapter timer's ms left at its first tick: the ring's full.
+  const chapterFullRef = useRef<number | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef(timer);
   timerRef.current = timer;
@@ -76,7 +93,8 @@ export function SleepTimerControl() {
       timerRef.current = next;
       setTimer(next);
       if (!isSleepActive(next)) {
-        setLabel(null);
+        setRemaining(null);
+        chapterFullRef.current = null;
         restoreVolume();
       }
     },
@@ -94,11 +112,12 @@ export function SleepTimerControl() {
       lastIdxRef.current = cur
         ? useReaderStore.getState().chunks.findIndex((c) => c.id === cur)
         : -1;
-      setLabel("End of ch.");
+      setRemaining(null);
+      chapterFullRef.current = null;
       return apply(endOfChapterTimer(pos.endS * 1000));
     }
     const ms = minutes * 60_000;
-    setLabel(formatSleepRemaining(ms));
+    setRemaining(ms);
     apply(afterSleepTimer(ms, Date.now()));
   };
 
@@ -131,7 +150,10 @@ export function SleepTimerControl() {
           // moved on. Anything else is the user jumping: re-aim.
           if (lastTarget >= 0 && idx > lastTarget && lastIdxRef.current === lastTarget)
             crossed = true;
-          else targetChapterRef.current = r.chunks[idx].chapter_id;
+          else {
+            targetChapterRef.current = r.chunks[idx].chapter_id;
+            chapterFullRef.current = null;
+          }
         }
         lastIdxRef.current = idx;
         if (!crossed) {
@@ -156,8 +178,11 @@ export function SleepTimerControl() {
         apply(offSleepTimer());
         return;
       }
-      if (state.mode === "duration" && tick.remaining != null)
-        setLabel(formatSleepRemaining(tick.remaining));
+      if (tick.remaining != null) {
+        if (state.mode === "endOfChapter" && chapterFullRef.current == null)
+          chapterFullRef.current = tick.remaining;
+        setRemaining(tick.remaining);
+      }
       if (tick.volume < 1) {
         fadedRef.current = true;
         playerRef.current.setFadeGain(tick.volume);
@@ -178,96 +203,89 @@ export function SleepTimerControl() {
     };
   }, [active, mode, apply, restoreVolume]);
 
-  // Any interaction extends a nearly-expired duration timer.
-  useEffect(() => {
-    if (!active) return;
-    const onInteract = () => {
-      const next = extendOnInteraction(timerRef.current, Date.now());
-      if (next !== timerRef.current) {
-        timerRef.current = next;
-        setTimer(next);
-        restoreVolume();
-      }
-    };
-    document.addEventListener("keydown", onInteract);
-    document.addEventListener("pointerdown", onInteract);
-    return () => {
-      document.removeEventListener("keydown", onInteract);
-      document.removeEventListener("pointerdown", onInteract);
-    };
-  }, [active, restoreVolume]);
-
   // Never leave the volume faded if the bar goes away.
   useEffect(() => restoreVolume, [restoreVolume]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node))
-        setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  useOutsidePress(rootRef, open, () => setOpen(false));
+
+  const full =
+    timer.mode === "duration" ? timer.durationMs : chapterFullRef.current;
+  const fraction =
+    active && remaining != null && full
+      ? Math.min(1, Math.max(0, remaining / full))
+      : 1;
+  const status = !active
+    ? null
+    : timer.mode === "endOfChapter"
+      ? remaining == null
+        ? "Stops at the end of the chapter"
+        : `Stops at the end of the chapter, ${formatSleepRemaining(remaining)} left`
+      : `Stops in ${formatSleepRemaining(remaining ?? 0)}`;
 
   return (
     <div className="player-bar-speed-wrap" ref={rootRef}>
-      <button
-        type="button"
-        className={`player-bar-icon player-bar-sleep${active ? " active" : ""}`}
-        aria-label={active ? `Sleep timer, ${label ?? ""}` : "Sleep timer"}
-        title="Sleep timer"
+      <IconButton
+        variant="quiet"
+        className="player-bar-icon player-bar-sleep"
+        active={active}
+        label={status ? `Stop timer: ${status}` : "Stop timer"}
+        title={status ?? "Stop playing after…"}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
       >
-        <MoonGlyph />
-        {active && <span className="player-bar-sleep-time">{label}</span>}
-      </button>
-      {open && (
-        <div
-          className="player-bar-popover player-bar-sleep-popover"
-          role="dialog"
-          aria-label="Sleep timer"
-        >
-          {SLEEP_PRESET_MINUTES.map((m) => (
-            <button
-              key={m}
-              type="button"
-              className="player-bar-menu-item"
-              aria-pressed={
-                timer.mode === "duration" && timer.durationMs === m * 60_000
-              }
-              onClick={() => start(m)}
-            >
-              {m} min
-            </button>
-          ))}
-          <button
-            type="button"
-            className="player-bar-menu-item"
-            aria-pressed={timer.mode === "endOfChapter"}
-            onClick={() => start("chapter")}
+        {active && (
+          <svg
+            className="player-bar-sleep-ring"
+            viewBox="0 0 32 32"
+            aria-hidden="true"
+            focusable="false"
           >
+            <circle className="player-bar-sleep-ring-track" cx="16" cy="16" r="14.5" />
+            <circle
+              className="player-bar-sleep-ring-left"
+              cx="16"
+              cy="16"
+              r="14.5"
+              pathLength={1}
+              strokeDasharray={`${fraction} 1`}
+              data-fraction={fraction.toFixed(3)}
+            />
+          </svg>
+        )}
+        <TimerGlyph />
+      </IconButton>
+      {open && (
+        <Menu
+          className="player-bar-popover player-bar-sleep-popover"
+          label="Stop playing after"
+          onClose={(refocus) => {
+            setOpen(false);
+            if (refocus) rootRef.current?.querySelector<HTMLButtonElement>(".player-bar-sleep")?.focus();
+          }}
+        >
+          <MenuLabel className="player-bar-sleep-heading">Stop playing after</MenuLabel>
+          <MenuItem checked={timer.mode === "endOfChapter"} onSelect={() => start("chapter")}>
             End of chapter
-          </button>
-          {active && (
-            <button
-              type="button"
-              className="player-bar-menu-item"
-              onClick={() => start("off")}
+          </MenuItem>
+          {STOP_TIMER_MINUTES.map((m) => (
+            <MenuItem
+              key={m}
+              checked={timer.mode === "duration" && timer.durationMs === m * 60_000}
+              onSelect={() => start(m)}
             >
-              Off
-            </button>
+              {formatPreset(m)}
+            </MenuItem>
+          ))}
+          {active && (
+            <MenuItem
+              onSelect={() => start("off")}
+              trailing={remaining != null && `${formatSleepRemaining(remaining)} left`}
+            >
+              Cancel timer
+            </MenuItem>
           )}
-        </div>
+        </Menu>
       )}
     </div>
   );

@@ -3,7 +3,7 @@
 library;
 
 /// `[major, minor, patch]`, or null for anything that isn't a plain version
-/// ("latest-build", "v1.0.0-rc.1").
+/// ("test-1.1.0-dev.5", "v1.0.0-rc.1").
 List<int>? parseVersion(String? text) {
   final m = RegExp(
     r'^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})$',

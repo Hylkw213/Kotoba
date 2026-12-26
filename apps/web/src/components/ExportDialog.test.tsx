@@ -52,6 +52,14 @@ describe("findMatchingExport", () => {
     expect(findMatchingExport([otherVoice], SETTINGS)).toBeNull();
   });
 
+  it("tells a mixed book's exports apart from those in one voice", () => {
+    const one = item();
+    const asHeard = item({ mix_id: "m1" });
+    expect(findMatchingExport([one, asHeard], { ...SETTINGS, mixId: "m1" })).toBe(asHeard);
+    expect(findMatchingExport([one, asHeard], SETTINGS)).toBe(one);
+    expect(findMatchingExport([one, asHeard], { ...SETTINGS, mixId: "m2" })).toBeNull();
+  });
+
   it("ignores failed and missing exports -- those don't block starting a fresh one", () => {
     const failed = item({ status: "failed" as ExportListStatus, download_url: null });
     const missing = item({ status: "missing" as ExportListStatus });
@@ -90,7 +98,7 @@ describe("findMatchingExport", () => {
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-vi.mock("../api/client", () => ({ createExport: vi.fn(), getJob: vi.fn() }));
+vi.mock("../api/client", () => ({ createExport: vi.fn(), getJob: vi.fn(), getMixedVoices: vi.fn() }));
 vi.mock("../api/sse", () => ({ docEventsUrl: () => "", subscribeToEvents: () => ({ close: () => undefined }) }));
 vi.mock("./ExportsPanel", () => ({ ExportsPanel: () => null }));
 
@@ -135,6 +143,7 @@ describe("ExportDialog chapters", () => {
 
   beforeEach(() => {
     vi.mocked(api.createExport).mockReset().mockResolvedValue({ job_id: "j", resumed_from: null });
+    vi.mocked(api.getMixedVoices).mockReset().mockResolvedValue({ mix_id: null } as never);
     vi.mocked(api.getJob).mockReset().mockResolvedValue({ id: "j", status: "running" } as never);
     useReaderStore.setState({
       ...book(),
@@ -166,6 +175,17 @@ describe("ExportDialog chapters", () => {
     expect(rows().every((r) => r.querySelector("input")!.checked)).toBe(true);
     await click(start());
     expect(vi.mocked(api.createExport).mock.calls).toEqual([["d", { format: "m4b", include_skippable: false }]]);
+  });
+
+  it("asks how to export a book in several voices", async () => {
+    vi.mocked(api.getMixedVoices).mockResolvedValue({ mix_id: "m", remake_parts: 3, remake_seconds: 60 } as never);
+    await act(async () => root.render(<ExportDialog key="mixed" onClose={() => undefined} />));
+    const radios = Array.from(container.querySelectorAll<HTMLInputElement>('input[name="export-voice"]'));
+    expect(radios.map((r) => r.checked)).toEqual([true, false]);
+    await click(radios[1]);
+    expect(container.textContent).toContain("3 parts are made again");
+    await click(start());
+    expect(vi.mocked(api.createExport).mock.calls).toEqual([["d", { format: "m4b", include_skippable: false, one_voice: true }]]);
   });
 
   it("sends only the selected chapters, in book order, and shows their length", async () => {

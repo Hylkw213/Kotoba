@@ -7,14 +7,15 @@ import {
   barGeometry,
   chartSummary,
   dayLabel,
-  formatDuration,
   labelledDays,
   parseYmd,
   periodRange,
   type StatsPeriod,
 } from "../lib/stats";
+import { formatDuration } from "../lib/format";
 import { CoverThumb } from "./CoverThumb";
 import "../stats.css";
+import { Button, Card, EmptyState, ErrorText, SectionTitle, SegmentedControl, TextButton } from "../ui";
 
 const REFRESH_MS = 60_000;
 const PERIODS: { value: StatsPeriod; label: string }[] = [
@@ -77,7 +78,7 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
   if (!data) {
     return (
       <div className="library-panel">
-        <p className="library-tab-message">{error ?? "Loading…"}</p>
+        <EmptyState role={error ? "alert" : "status"}>{error ?? "Loading…"}</EmptyState>
       </div>
     );
   }
@@ -92,108 +93,104 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
   return (
     <div className="library-panel stats">
       {error && (
-        <p className="stats-error" role="alert">
+        <ErrorText className="stats-error">
           {error}
-        </p>
+        </ErrorText>
       )}
-      <div className="stats-period" role="radiogroup" aria-label="Period">
-        {PERIODS.map((p) => (
-          <button
-            key={p.value}
-            type="button"
-            role="radio"
-            aria-checked={period === p.value}
-            className={`stats-period-option${period === p.value ? " selected" : ""}`}
-            onClick={() => setPeriod(p.value)}
-          >
-            {p.label}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        className="stats-period"
+        label="Period"
+        value={period}
+        options={PERIODS.map((p) => [p.value, p.label] as const)}
+        onChange={setPeriod}
+      />
 
       <dl className="stats-cards">
-        <div className="stats-card">
+        <Card className="stats-card">
           <dt>Listened</dt>
           <dd>{formatDuration(data.total_listened_s)}</dd>
           {faster && <span className="stats-card-note">{formatDuration(data.total_content_s)} of book</span>}
-        </div>
-        <div className="stats-card">
+        </Card>
+        <Card className="stats-card">
           <dt>Current streak</dt>
           <dd>{streak === 1 ? "1 day" : `${streak} days`}</dd>
-        </div>
-        <div className="stats-card">
+        </Card>
+        <Card className="stats-card">
           <dt>Finished this year</dt>
           <dd>{data.finished_this_year === 1 ? "1 book" : `${data.finished_this_year} books`}</dd>
-        </div>
+        </Card>
       </dl>
 
-      <figure className="stats-chart">
-        <svg
-          viewBox={`0 0 ${PLOT_W} ${PLOT_H + AXIS_H}`}
-          role="img"
-          aria-label={chartSummary(data.days)}
-          preserveAspectRatio="xMidYMid meet"
-        >
-          <line className="stats-axis" x1="0" x2={PLOT_W} y1={PLOT_H + 0.5} y2={PLOT_H + 0.5} />
-          {bars.map((b, i) => {
-            const d = data.days[i];
-            return (
-              <rect
-                key={d.date}
-                className={`stats-bar${d.listened_s > 0 ? "" : " stats-bar-empty"}`}
-                x={b.x}
-                y={b.y}
-                width={b.w}
-                height={b.h}
-                rx="2"
-              >
-                <title>{`${dayLabel(d.date, "long")}: ${formatDuration(d.listened_s)}`}</title>
-              </rect>
-            );
-          })}
-          {data.days.map((d, i) =>
-            labels.has(i) ? (
-              <text
-                key={d.date}
-                className="stats-tick"
-                x={i * slot + slot / 2}
-                y={PLOT_H + 16}
-                textAnchor="middle"
-              >
-                {data.days.length <= 7 ? dayLabel(d.date) : String(parseYmd(d.date).getDate())}
-              </text>
-            ) : null,
-          )}
-        </svg>
-        <figcaption className="visually-hidden">
-          <table>
-            <caption>Listening per day</caption>
-            <thead>
-              <tr>
-                <th>Day</th>
-                <th>Listened</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.days.map((d) => (
-                <tr key={d.date}>
-                  <td>{dayLabel(d.date, "long")}</td>
-                  <td>{formatDuration(d.listened_s)}</td>
+      {/* Nothing to draw: the message below says so on its own. */}
+      {!empty && (
+        <figure className="stats-chart">
+          <svg
+            viewBox={`0 0 ${PLOT_W} ${PLOT_H + AXIS_H}`}
+            role="img"
+            aria-label={chartSummary(data.days)}
+            preserveAspectRatio="xMidYMid meet"
+          >
+            <line className="stats-axis" x1="0" x2={PLOT_W} y1={PLOT_H + 0.5} y2={PLOT_H + 0.5} />
+            {bars.map((b, i) => {
+              const d = data.days[i];
+              return (
+                <rect
+                  key={d.date}
+                  className={`stats-bar${d.listened_s > 0 ? "" : " stats-bar-empty"}`}
+                  x={b.x}
+                  y={b.y}
+                  width={b.w}
+                  height={b.h}
+                  rx="2"
+                >
+                  <title>{`${dayLabel(d.date, "long")}: ${formatDuration(d.listened_s)}`}</title>
+                </rect>
+              );
+            })}
+            {data.days.map((d, i) =>
+              labels.has(i) ? (
+                <text
+                  key={d.date}
+                  className="stats-tick"
+                  x={i * slot + slot / 2}
+                  y={PLOT_H + 16}
+                  textAnchor="middle"
+                >
+                  {data.days.length <= 7 ? dayLabel(d.date) : String(parseYmd(d.date).getDate())}
+                </text>
+              ) : null,
+            )}
+          </svg>
+          <figcaption className="visually-hidden">
+            <table>
+              <caption>Listening per day</caption>
+              <thead>
+                <tr>
+                  <th>Day</th>
+                  <th>Listened</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </figcaption>
-      </figure>
+              </thead>
+              <tbody>
+                {data.days.map((d) => (
+                  <tr key={d.date}>
+                    <td>{dayLabel(d.date, "long")}</td>
+                    <td>{formatDuration(d.listened_s)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </figcaption>
+        </figure>
+      )}
 
       {empty ? (
-        <p className="library-tab-message">
+        <EmptyState>
           Nothing listened to in this period yet. Press play on a book and it shows up here.
-        </p>
+        </EmptyState>
       ) : (
         <>
-          <h2 className="stats-heading">By book</h2>
-          <ul className="stats-books">
+          <SectionTitle as="h2">By book</SectionTitle>
+          <Card as="ul" rows className="stats-books">
             {data.books.map((b) => {
               const hasCover = documents.find((d) => d.id === b.document_id)?.has_cover ?? false;
               return (
@@ -202,9 +199,9 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
                     <CoverThumb docId={b.document_id} src={api.docCoverUrl(b.document_id)} hasCover={hasCover} />
                   </div>
                   <div className="stats-book-text">
-                    <button type="button" className="stats-book-title" title={b.title} onClick={() => onSelect(b.document_id)}>
+                    <TextButton truncate className="stats-book-title" title={b.title} onClick={() => onSelect(b.document_id)}>
                       {b.title}
-                    </button>
+                    </TextButton>
                     <div className="stats-book-meta">
                       {formatDuration(b.listened_s)}
                       {b.content_s > b.listened_s * 1.05 && ` · ${formatDuration(b.content_s)} of book`}
@@ -214,7 +211,7 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
                 </li>
               );
             })}
-          </ul>
+          </Card>
         </>
       )}
 
@@ -223,17 +220,17 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
         {confirmClear ? (
           <div className="downloads-confirm">
             Clear all listening history?{" "}
-            <button type="button" className="downloads-confirm-yes" disabled={clearing} onClick={() => void clearHistory()}>
+            <Button variant="danger" size="sm" className="downloads-confirm-yes" disabled={clearing} onClick={() => void clearHistory()}>
               Yes
-            </button>
-            <button type="button" className="downloads-confirm-no" onClick={() => setConfirmClear(false)}>
+            </Button>
+            <Button size="sm" className="downloads-confirm-no" onClick={() => setConfirmClear(false)}>
               No
-            </button>
+            </Button>
           </div>
         ) : (
-          <button type="button" className="downloads-delete" onClick={() => setConfirmClear(true)}>
+          <Button size="sm" className="downloads-delete" onClick={() => setConfirmClear(true)}>
             Clear listening history
-          </button>
+          </Button>
         )}
       </div>
     </div>

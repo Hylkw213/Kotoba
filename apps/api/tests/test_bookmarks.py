@@ -8,6 +8,7 @@ import json
 
 from app import config
 from app.services import bookmarks as svc
+from tests.dbwrite import write
 
 S = [
     "The harbour was quiet that morning.",
@@ -43,11 +44,11 @@ def write_text(doc_id: str, blocks: list[list[str]]) -> None:
 async def add_doc(client, doc_id="d1", blocks=None):
     write_text(doc_id, blocks or [S[:2], S[2:]])
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) VALUES (?,?,?,?,?)",
         (doc_id, "T", "f.pdf", "ready", "now"),
     )
-    await db.commit()
 
 
 async def test_create_list_update_delete(client):
@@ -114,8 +115,7 @@ async def test_updated_since_sync_and_last_write_wins(client):
 
 async def test_offline_quote_fallback(client):
     db = client.app.state.db
-    await db.execute("INSERT INTO documents (id, title, filename, status, created_at) VALUES ('d2','T','f.pdf','ready','now')")
-    await db.commit()
+    await write(db, "INSERT INTO documents (id, title, filename, status, created_at) VALUES ('d2','T','f.pdf','ready','now')")
     r = await client.post("/api/docs/d2/bookmarks", json={"sentence_id": "b0:s0", "quote": "Hello  there."})
     assert r.status_code == 201 and r.json()["quote"] == "Hello there."
     assert (await client.post("/api/docs/d2/bookmarks", json={"sentence_id": "b0:s0"})).status_code == 409
@@ -123,9 +123,8 @@ async def test_offline_quote_fallback(client):
 
 async def _reanchor(client, doc_id="d1"):
     db = client.app.state.db
-    n = await svc.reanchor(db, doc_id, config.get_docs_dir() / doc_id)
-    await db.commit()
-    return n
+    async with db.transaction() as tx:
+        return await svc.reanchor(tx, doc_id, svc.load_sentences(config.get_docs_dir() / doc_id))
 
 
 async def _by_quote(client, doc_id="d1"):

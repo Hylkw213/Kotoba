@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "./store/reader";
 import { useModelsStore } from "./store/models";
 import { useAudioStore } from "./store/audio";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "./api/sse";
 import type {
   ModelsChangedEvent,
+  SettingsChangedEvent,
   CoverReadyEvent,
   DocPreviewEvent,
   Document,
+  DocLearningEvent,
   DocPositionEvent,
   EngineStatusEvent,
   ExtractDoneEvent,
@@ -22,6 +24,7 @@ import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
 import { LibraryTab } from "./components/LibraryTab";
 import { QueueTab } from "./components/QueueTab";
+import { WordsTab } from "./components/WordsTab";
 import { OnDiskTab } from "./components/OnDiskTab";
 import { Trash } from "./components/Trash";
 import {
@@ -33,9 +36,9 @@ import {
   IconNavTrash,
   IconNavDisk,
   IconNavUploads,
+  IconNavWords,
   IconSidebar,
-} from "./components/icons";
-import { SearchField } from "./components/SearchField";
+} from "./ui/icons";
 import { ShellActionsContext } from "./shellActions";
 import { Reader } from "./components/Reader";
 import { loadListenMode, storeListenMode, type ListenMode } from "./lib/listenMode";
@@ -46,17 +49,26 @@ import { PhonePanel } from "./components/PhonePanel";
 import { SetupDialog } from "./components/SetupDialog";
 import { WelcomeDialog } from "./components/WelcomeDialog";
 import { UpdateToast } from "./components/UpdateToast";
+import { UPDATES_GROUP_ID } from "./components/UpdatesSetting";
+import { useAvailableUpdate } from "./components/useAvailableUpdate";
+import { Toast } from "./components/Toast";
 import { NowPlayingBar, useNowPlaying } from "./components/NowPlayingBar";
 import { activeDevice, showPhoneBar, useConnectStore } from "./connect/connectStore";
 import { isActivePlaybackState } from "./player/playerRuntime";
 import { attachLibrarySpace } from "./player/keyboardShortcuts";
 import { phoneBridge } from "./lib/desktop";
 import { useOpenedFiles } from "./lib/useOpenedFiles";
+import { storeShelf } from "./lib/collections";
+import { useLearningBook } from "./lib/useLearningBook";
+import { useHasWords } from "./lib/useHasWords";
 import { navigateToDoc, parseDocIdFromHash } from "./lib/navigate";
 import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
+import { useWindowDrop } from "./lib/useWindowDrop";
+import { addAndOpen } from "./store/uploads";
 import "./settings.css";
 import "./bookmarks.css";
 import "./generation.css";
+import { IconButton, NavItem, PageHeader, SearchField } from "./ui";
 
 const PARTIAL_TEXT_POLL_MS = 10_000;
 
@@ -154,8 +166,8 @@ function PhoneNowPlaying({ compact }: { compact: boolean }) {
   );
 }
 
-/** One row of the nav: 16px icon + label; `aria-current` marks the page. */
-function NavItem({
+/** One row of the nav: icon + label (+ a count); `aria-current` marks the page. */
+function SideNavItem({
   icon,
   label,
   current = false,
@@ -172,33 +184,26 @@ function NavItem({
   action: string;
 }) {
   return (
-    <button
-      type="button"
-      className={`nav-item${current ? " active" : ""}`}
-      aria-current={current ? "page" : undefined}
+    <NavItem
+      className="nav-item"
+      icon={icon}
+      selected={current}
       aria-label={badge && badge.count > 0 ? `${label}, ${badge.label}` : undefined}
+      badge={badge?.count}
+      badgeClassName="nav-badge"
       data-action={action}
       onClick={onClick}
     >
-      {icon}
       <span className="nav-label">{label}</span>
-      {badge && badge.count > 0 && (
-        <span className="nav-badge" aria-hidden="true">
-          {badge.count}
-        </span>
-      )}
-    </button>
+    </NavItem>
   );
 }
 
-/** Page title row (28px) with optional tools (search) at the right. */
-function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
+/** A tab's header, with the engine notices under it. */
+function TabHeader({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <>
-    <div className="page-header">
-      <h1 className="page-title">{title}</h1>
-      {children && <div className="page-header-tools">{children}</div>}
-    </div>
+    <PageHeader title={title}>{children}</PageHeader>
     <BannerSlot />
     </>
   );
@@ -207,6 +212,7 @@ function PageHeader({ title, children }: { title: string; children?: ReactNode }
 export default function App() {
   const [hashDocId, setHashDocId] = useState(() => parseDocIdFromHash(window.location.hash));
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const availableUpdate = useAvailableUpdate();
   const [settingsTarget, setSettingsTarget] = useState<{ category: "performance" | "general"; scrollTo?: string } | null>(null);
   const [phoneOpen, setPhoneOpen] = useState(false);
   // "Documents" (upload + the cover-grid of ad-hoc uploads) is the
@@ -249,6 +255,7 @@ export default function App() {
   }
 
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
+  const loadSettings = useReaderStore((s) => s.loadSettings);
   const ensureOpen = useReaderStore((s) => s.ensureOpen);
   const onExtractProgress = useReaderStore((s) => s.onExtractProgress);
   const onExtractDone = useReaderStore((s) => s.onExtractDone);
@@ -261,6 +268,7 @@ export default function App() {
   const onLibraryExtractFailed = useReaderStore((s) => s.onLibraryExtractFailed);
   const onCoverReady = useReaderStore((s) => s.onCoverReady);
   const onDocPreview = useReaderStore((s) => s.onDocPreview);
+  const onDocLearning = useReaderStore((s) => s.onDocLearning);
   const onDocPosition = useReaderStore((s) => s.onDocPosition);
   const loadEngines = useReaderStore((s) => s.loadEngines);
   const applyEngineStatus = useReaderStore((s) => s.applyEngineStatus);
@@ -275,6 +283,10 @@ export default function App() {
   const sidebarCollapsed = useReaderStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = useReaderStore((s) => s.setSidebarCollapsed);
   const activeEngineId = useReaderStore((s) => s.currentDoc?.engine_id ?? null);
+  // "Moved to the Trash on another device" and the like (#264).
+  const notice = useReaderStore((s) => s.notice);
+  const noticeToast = useMemo(() => (notice ? { text: notice } : null), [notice]);
+  const closeNotice = useCallback(() => useReaderStore.getState().setNotice(null), []);
 
   useEffect(() => {
     void loadLibrary();
@@ -285,6 +297,23 @@ export default function App() {
     // `GenerationPanel.tsx`) only starts once it's mounted.
     void refreshGeneration();
   }, [loadLibrary, loadEngines, refreshGeneration]);
+
+  // Books dropped anywhere in the window but the Uploads drop area: the
+  // library page takes them (#219), as it does with "Add book…". Dropped on
+  // the page itself they go where it is: a collection, or Learning.
+  const [dropped, setDropped] = useState<File[] | null>(null);
+  const addBooks = (files: File[], collectionId: string | null) => void addAndOpen(files, navigateToDoc, collectionId);
+  useWindowDrop((files) => {
+    setSettingsOpen(false);
+    setPhoneOpen(false);
+    if (sidebarTab === "documents" && !hashDocId) return addBooks(files, null);
+    if (sidebarTab !== "library" || hashDocId) {
+      storeShelf(null);
+      closeDocumentView();
+      selectSidebarTab("library");
+    }
+    setDropped(files);
+  });
 
   // "Open with > Kotoba" in the file manager (desktop app).
   useOpenedFiles({
@@ -323,6 +352,13 @@ export default function App() {
       "engine.status": (evt: EngineStatusEvent) => applyEngineStatus(evt),
       // Voice models (ADR 0038): the payload is the whole list.
       "models.changed": (evt: ModelsChangedEvent) => useModelsStore.getState().apply(evt.models),
+      // Settings written anywhere (another window, the phone, an api client),
+      // so e.g. a library folder set elsewhere shows without a reload. Any
+      // other reason moved every document's start: refetch those too.
+      "settings.changed": (evt: SettingsChangedEvent) => {
+        void loadSettings();
+        if (evt.reason !== "settings") void loadLibrary();
+      },
       // The payload IS the full `GenerationState` (see `routers/
       // generation.py`), so this is a plain replace, same as
       // `applyEngineStatus` above -- no follow-up GET. Keeps the library cards'
@@ -346,8 +382,10 @@ export default function App() {
       // (its own step, past the point `onLibraryExtractDone`'s refetch
       // already ran) -- only published when a cover was actually written,
       // so there's no "missing cover" case to also handle here.
+      "library.placed": () => void loadLibrary(),
       "cover.ready": (data: CoverReadyEvent) => onCoverReady(data.doc_id),
       "doc.preview": (data: DocPreviewEvent) => void onDocPreview(data.doc_id),
+      "doc.learning": (data: DocLearningEvent) => onDocLearning(data),
       // Another client moved a reading position: patch the library card.
       "doc.position": (data: DocPositionEvent) => onDocPosition(data),
     });
@@ -361,7 +399,10 @@ export default function App() {
     onLibraryExtractFailed,
     onCoverReady,
     onDocPreview,
+    onDocLearning,
     onDocPosition,
+    loadSettings,
+    loadLibrary,
   ]);
 
   // Per-doc SSE: extraction progress for whichever document is open.
@@ -403,6 +444,13 @@ export default function App() {
     d.library_book_id == null &&
     (!uploadsQuery.trim() || d.title.toLowerCase().includes(uploadsQuery.trim().toLowerCase()));
 
+  useLearningBook();
+  const hasWords = useHasWords();
+  // Only while there are both: books in the library folder and books that
+  // aren't. (One being read in gets there by itself.)
+  const hasUploads = useReaderStore(
+    (s) => s.documents.some((d) => d.library_book_id != null) && s.documents.some((d) => d.library_book_id == null && d.status === "ready"),
+  );
   const phoneAvailable = phoneBridge() != null;
 
   /** The body of whichever tab is selected (the library page). */
@@ -411,9 +459,9 @@ export default function App() {
       case "documents":
         return (
           <>
-            <PageHeader title="Uploads">
-              <SearchField value={uploadsQuery} onChange={setUploadsQuery} label="Search uploads" />
-            </PageHeader>
+            <TabHeader title="Uploads">
+              <SearchField className="library-tab-search" value={uploadsQuery} onChange={setUploadsQuery} label="Search uploads" />
+            </TabHeader>
             <div className="library-panel">
               <Upload onUploaded={(docId) => navigateToDoc(docId)} />
               <Library
@@ -431,12 +479,15 @@ export default function App() {
             onSelect={(docId) => navigateToDoc(docId)}
             onOpenSettings={() => setSettingsOpen(true)}
             fullPage
+            dropped={dropped}
+            onDropped={() => setDropped(null)}
+            onAdd={addBooks}
           />
         );
       case "queue":
         return (
           <QueueTab
-              header={(tools) => <PageHeader title="Queue">{tools}</PageHeader>}
+              header={(tools) => <TabHeader title="Queue">{tools}</TabHeader>}
               currentDocId={hashDocId}
               onSelect={(docId) => navigateToDoc(docId)}
               onChooseBooks={() => selectSidebarTab("library")}
@@ -446,10 +497,12 @@ export default function App() {
               }}
             />
         );
+      case "words":
+        return <WordsTab header={(tools) => <TabHeader title="Words">{tools}</TabHeader>} onOpenBook={navigateToDoc} />;
       case "disk":
         return (
           <OnDiskTab
-            header={(tools) => <PageHeader title="Storage">{tools}</PageHeader>}
+            header={(tools) => <TabHeader title="Storage">{tools}</TabHeader>}
             currentDocId={hashDocId}
             onSelect={(docId) => navigateToDoc(docId)}
           />
@@ -457,7 +510,7 @@ export default function App() {
       default:
         return (
           <>
-            <PageHeader title="Trash" />
+            <TabHeader title="Trash" />
             <div className="library-panel">
               <Trash />
             </div>
@@ -468,9 +521,11 @@ export default function App() {
 
   const tabs: { tab: SidebarTab; label: string; icon: ReactNode }[] = [
     { tab: "library", label: "All books", icon: <IconNavBooks /> },
-    { tab: "documents", label: "Uploads", icon: <IconNavUploads /> },
+    ...(hasUploads || sidebarTab === "documents" ? [{ tab: "documents" as const, label: "Uploads", icon: <IconNavUploads /> }] : []),
     { tab: "queue", label: "Queue", icon: <IconNavQueue /> },
     { tab: "disk", label: "Storage", icon: <IconNavDisk /> },
+    // Nothing of learning shows for someone who only listens.
+    ...(hasWords || sidebarTab === "words" ? [{ tab: "words" as const, label: "Words", icon: <IconNavWords /> }] : []),
   ];
 
   // Picking a library page from beside an open book leaves the reader.
@@ -483,7 +538,7 @@ export default function App() {
   const goToTabRef = useRef(goToTab);
   goToTabRef.current = goToTab;
   useEffect(() => {
-    const known: SidebarTab[] = ["documents", "library", "queue", "disk", "trash"];
+    const known: SidebarTab[] = ["documents", "library", "queue", "disk", "words", "trash"];
     const onGoto = (e: Event) => {
       const detail = (e as CustomEvent).detail as string;
       // "downloads" is the old name of the queue tab.
@@ -509,21 +564,20 @@ export default function App() {
         <div className="nav-brand">
           <span>Kotoba</span>
           {!fullPage && (
-            <button
-              type="button"
+            <IconButton
               className="nav-hide-button"
-              aria-label="Hide sidebar"
+              label="Hide sidebar"
               title="Hide sidebar (b)"
               aria-expanded={true}
               onClick={() => setSidebarCollapsed(true)}
             >
               <IconSidebar />
-            </button>
+            </IconButton>
           )}
         </div>
         <div className="nav-section">Library</div>
         {tabs.map(({ tab, label, icon }) => (
-          <NavItem
+          <SideNavItem
             key={tab}
             icon={icon}
             label={label}
@@ -538,11 +592,17 @@ export default function App() {
           />
         ))}
         <div className="nav-section">Other</div>
-        <NavItem icon={<IconNavSettings />} label="Settings" action="settings" onClick={() => setSettingsOpen(true)} />
+        <SideNavItem
+          icon={<IconNavSettings />}
+          label="Settings"
+          action="settings"
+          badge={availableUpdate ? { count: 1, label: `Kotoba ${availableUpdate} is available` } : undefined}
+          onClick={() => setSettingsOpen(true)}
+        />
         {phoneAvailable && (
-          <NavItem icon={<IconNavPhone />} label="Phone" action="phone" onClick={() => setPhoneOpen(true)} />
+          <SideNavItem icon={<IconNavPhone />} label="Phone" action="phone" onClick={() => setPhoneOpen(true)} />
         )}
-        <NavItem
+        <SideNavItem
           icon={<IconNavTrash />}
           label="Trash"
           action="trash"
@@ -561,16 +621,15 @@ export default function App() {
               onClose={closeDocumentView}
               navToggle={
                 collapsed ? (
-                  <button
-                    type="button"
+                  <IconButton
                     className="reader-icon-button sidebar-hamburger"
-                    aria-label="Show sidebar"
+                    label="Show sidebar"
                     title="Show sidebar (b)"
                     aria-expanded={false}
                     onClick={() => setSidebarCollapsed(false)}
                   >
                     <IconMenu />
-                  </button>
+                  </IconButton>
                 ) : undefined
               }
             />
@@ -598,9 +657,10 @@ export default function App() {
       {phoneOpen && <PhonePanel onClose={() => setPhoneOpen(false)} />}
       <WelcomeDialog />
       <SetupDialog />
+      <Toast toast={noticeToast} onClose={closeNotice} />
       <UpdateToast
         onView={() => {
-          setSettingsTarget({ category: "general" });
+          setSettingsTarget({ category: "general", scrollTo: UPDATES_GROUP_ID });
           setSettingsOpen(true);
         }}
       />

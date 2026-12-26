@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 _log = logging.getLogger(__name__)
@@ -50,6 +51,17 @@ class LibraryScanError(Exception):
     def __init__(self, detail: str) -> None:
         super().__init__(detail)
         self.detail = detail
+
+
+class LibraryUnreachable(LibraryScanError):
+    """The library folder doesn't answer: a network share that hangs
+    (Wi-Fi gone, NAS asleep) or has dropped (ENOTCONN, EIO). Raised by
+    `services/library_io.py`, which runs every call on the folder; the
+    router turns it into a 503 instead of a 400 (#251)."""
+
+    def __init__(self, folder: Path | str) -> None:
+        super().__init__(f"The library folder {folder} isn't answering (network share?)")
+        self.folder = str(folder)
 
 
 def resolve_library_path(configured_path: str, host_home: str | None, *, windows: bool = sys.platform == "win32") -> Path:
@@ -89,6 +101,10 @@ def resolve_library_path(configured_path: str, host_home: str | None, *, windows
     # can be under home anyway.
     if windows and _is_unc_or_device(configured_path):
         raise LibraryScanError(not_mounted_msg)
+    # No file system takes a NUL in a path; `.resolve()` would raise a
+    # ValueError for it, a 500 instead of a message (#203).
+    if "\0" in configured_path:
+        raise LibraryScanError("Library folder path can't contain a NUL character")
     home = Path(host_home).resolve()
     # A leading `~` means the *host's* home (the one that's mounted), not
     # the container's -- so expand it against HOST_HOME by hand rather
@@ -154,7 +170,7 @@ def _without_duplicates(ids: list[str]) -> list[str]:
     return [i for i in ids if is_best(i)]
 
 
-def scan_library(library_path: Path) -> list[str]:
+def scan_library(library_path: Path, *, progress: Callable[[], None] | None = None) -> list[str]:
     """Recursively walks `library_path` for files with an `_IMPORTABLE_EXTENSIONS` name (case-
     insensitive extension match), returning each file's path relative to
     `library_path` as a forward-slash string (`PurePosixPath.as_posix()`
@@ -172,6 +188,9 @@ def scan_library(library_path: Path) -> list[str]:
     logged and skipped rather than failing the whole scan -- one bad entry
     in a folder with thousands of files shouldn't abort a sync
     (`app/services/library_sync.py::sync_library`).
+
+    `progress`, when given, is called for every folder: the sync runs this
+    through `services/library_io.py`, which takes that as a sign of life.
     """
     ids: list[str] = []
     # Not `rglob`: it skips symlinked folders but follows NTFS junctions,
@@ -182,6 +201,8 @@ def scan_library(library_path: Path) -> list[str]:
     stack = [root]
     while stack:
         folder = stack.pop()
+        if progress is not None:
+            progress()
         try:
             entries = list(os.scandir(folder))
         except OSError:

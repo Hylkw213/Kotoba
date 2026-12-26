@@ -47,8 +47,8 @@ The pool prepares one queued book at a time, and every engine works on it.
   queued, otherwise 1. The limit is `settings.parallel_prepare`, now
   "engines per book" (NULL = no limit; at most 24). There is no fixed
   default count: how many engines run is decided by the existing scaler,
-  which adds them while there is free VRAM above the reserve and learns
-  which size held before (`pool_history.py`). The Queue page shows how many
+  which adds them while there is free VRAM above the reserve (it no longer
+  learns which size held before: removed in #342, it keeps no history). The Queue page shows how many
   engines are running.
 - The playing book is unchanged. Replica 0 serves its priority and
   position work, and the other instances leave it alone.

@@ -33,7 +33,6 @@ from typing import ClassVar
 
 import pytest
 
-from app.services import generation
 from tests.chaos.conftest import wait_until
 from tests.chaos.invariants import check_doc
 
@@ -341,13 +340,13 @@ class Run:
             self.problems.append(f"{tag}: queue holds books that aren't live: {stray}")
         if len(queued) != len(set(queued)):
             self.problems.append(f"{tag}: a book is queued twice: {queued}")
-        # Under the queue lock: the app's readers share its one connection,
-        # so a mutator halfway through renumbering is visible to them.
-        async with generation._queue_lock(self.c.app):
-            rows = await self.c.app.state.db.execute_fetchall(
-                # trashed books keep their place (hidden), so a restore puts them back
-                "SELECT id, queue_position FROM documents WHERE queue_position IS NOT NULL ORDER BY queue_position"
-            )
+        # Every queue mutator's read + renumber is one database
+        # transaction, so this single read can only ever see a finished
+        # queue -- no halfway-renormalized state to wait out under a lock.
+        rows = await self.c.app.state.db.execute_fetchall(
+            # trashed books keep their place (hidden), so a restore puts them back
+            "SELECT id, queue_position FROM documents WHERE queue_position IS NOT NULL ORDER BY queue_position"
+        )
         positions = [r["queue_position"] for r in rows]
         if positions != list(range(len(positions))):
             self.problems.append(f"{tag}: queue positions {positions} aren't 0..n-1")

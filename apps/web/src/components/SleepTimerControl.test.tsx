@@ -1,7 +1,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SleepTimerControl, formatSleepRemaining } from "./SleepTimerControl";
+import {
+  SleepTimerControl,
+  formatPreset,
+  formatSleepRemaining,
+} from "./SleepTimerControl";
 import { useReaderStore } from "../store/reader";
 import { useAudioStore } from "../store/audio";
 import { SLEEP_FADE_MS } from "../player/sleepTimer";
@@ -25,6 +29,15 @@ describe("formatSleepRemaining", () => {
   });
 });
 
+describe("formatPreset", () => {
+  it("says minutes under an hour, hours from one", () => {
+    expect(formatPreset(45)).toBe("45 min");
+    expect(formatPreset(60)).toBe("60 min");
+    expect(formatPreset(90)).toBe("90 min");
+    expect(formatPreset(120)).toBe("120 min");
+  });
+});
+
 describe("SleepTimerControl", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -38,7 +51,9 @@ describe("SleepTimerControl", () => {
       ...container.querySelectorAll<HTMLButtonElement>(
         ".player-bar-sleep-popover button",
       ),
-    ].find((b) => b.textContent === name)!;
+    ].find((b) => b.firstChild?.textContent === name)!;
+  const ring = () => q(".player-bar-sleep-ring-left");
+  const tip = () => q(".player-bar-sleep").getAttribute("title");
   const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 
   beforeEach(() => {
@@ -72,41 +87,49 @@ describe("SleepTimerControl", () => {
     vi.useRealTimers();
   });
 
-  it("opens a popover with the presets, end of chapter, and no Off while idle", () => {
-    expect(q(".player-bar-sleep-time")).toBeNull();
+  it("opens a popover with end of chapter first, then the lengths, and no Cancel while idle", () => {
+    expect(q(".player-bar-sleep-ring")).toBeNull();
+    expect(tip()).toBe("Stop playing after…");
     click(q(".player-bar-sleep"));
     const names = [
       ...container.querySelectorAll(".player-bar-sleep-popover button"),
     ].map((b) => b.textContent);
     expect(names).toEqual([
-      "5 min",
-      "10 min",
+      "End of chapter",
       "15 min",
       "30 min",
       "45 min",
       "60 min",
       "90 min",
-      "End of chapter",
+      "120 min",
     ]);
+    expect(q(".player-bar-sleep-heading").textContent).toBe(
+      "Stop playing after",
+    );
   });
 
-  it("shows the remaining time on the button while active and counts down", () => {
+  it("shows a ring that empties, the time left in the tooltip, and keeps the button's width", () => {
     click(q(".player-bar-sleep"));
-    click(item("10 min"));
-    expect(q(".player-bar-sleep-time").textContent).toBe("10:00");
-    advance(5_000);
-    expect(q(".player-bar-sleep-time").textContent).toBe("9:55");
+    click(item("15 min"));
+    // No text on the button: it stays a 32px icon.
+    expect(q(".player-bar-sleep").textContent).toBe("");
+    expect(tip()).toBe("Stops in 15:00");
+    expect(ring().dataset.fraction).toBe("1.000");
+    advance(450_000);
+    expect(tip()).toBe("Stops in 7:30");
+    expect(ring().dataset.fraction).toBe("0.500");
     click(q(".player-bar-sleep"));
-    click(item("Off"));
-    expect(q(".player-bar-sleep-time")).toBeNull();
+    expect(item("Cancel timer").textContent).toBe("Cancel timer7:30 left");
+    click(item("Cancel timer"));
+    expect(q(".player-bar-sleep-ring")).toBeNull();
     advance(60_000);
     expect(player.pause).not.toHaveBeenCalled();
   });
 
   it("fades, then pauses, ends the listening session and restores the volume", () => {
     click(q(".player-bar-sleep"));
-    click(item("5 min"));
-    advance(5 * 60_000 - SLEEP_FADE_MS - 500);
+    click(item("15 min"));
+    advance(15 * 60_000 - SLEEP_FADE_MS - 500);
     expect(player.setFadeGain).not.toHaveBeenCalled();
     advance(5_000); // 5 s into the 10 s fade
     const last = player.setFadeGain.mock.calls.at(-1)![0];
@@ -119,29 +142,34 @@ describe("SleepTimerControl", () => {
     expect(player.setFadeGain.mock.calls.at(-1)).toEqual([1]);
     // The user's volume setting is never touched by the fade.
     expect(useAudioStore.getState().volume).toBe(0.6);
-    expect(q(".player-bar-sleep-time")).toBeNull();
+    expect(q(".player-bar-sleep-ring")).toBeNull();
   });
 
-  it("an interaction during the fade resets the timer and undoes the fade", () => {
+  it("using the app near the end does not extend the timer", () => {
     click(q(".player-bar-sleep"));
-    click(item("5 min"));
-    advance(5 * 60_000 - 5_000);
-    expect(player.setFadeGain.mock.calls.at(-1)![0]).toBeLessThan(0.6);
+    click(item("15 min"));
+    advance(15 * 60_000 - 30_000);
     act(
       () =>
         void document.dispatchEvent(new KeyboardEvent("keydown", { key: " " })),
     );
-    advance(300);
-    expect(player.setFadeGain.mock.calls.at(-1)).toEqual([1]);
-    advance(60_000);
-    expect(player.pause).not.toHaveBeenCalled();
-    expect(q(".player-bar-sleep-time").textContent).toBe("4:00");
+    act(
+      () =>
+        void document.dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true }),
+        ),
+    );
+    advance(31_000);
+    expect(player.pause).toHaveBeenCalledTimes(1);
   });
 
   it("end of chapter pauses when playback reaches the chapter end", () => {
     click(q(".player-bar-sleep"));
     click(item("End of chapter"));
-    expect(q(".player-bar-sleep-time").textContent).toBe("End of ch.");
+    expect(tip()).toBe("Stops at the end of the chapter");
+    advance(250);
+    expect(tip()).toBe("Stops at the end of the chapter, 0:20 left");
+    expect(ring().dataset.fraction).toBe("1.000");
     // Chapter c1 is 20 s long; play 12 s in.
     act(() =>
       useAudioStore.setState({ currentChunkId: "k2", positionOffsetS: 2 }),
@@ -165,7 +193,7 @@ describe("SleepTimerControl", () => {
     // ...then the player rolls straight into c2 between ticks.
     act(() => useAudioStore.setState({ currentChunkId: "k3", positionOffsetS: 0 }));
     expect(player.pause).toHaveBeenCalledTimes(1);
-    expect(q(".player-bar-sleep-time")).toBeNull();
+    expect(q(".player-bar-sleep-ring")).toBeNull();
   });
 
   it("pauses on a short heading chunk at the boundary", () => {
@@ -192,7 +220,8 @@ describe("SleepTimerControl", () => {
     act(() => useAudioStore.setState({ currentChunkId: "k3", positionOffsetS: 1 }));
     advance(300);
     expect(player.pause).not.toHaveBeenCalled();
-    expect(q(".player-bar-sleep-time").textContent).toBe("End of ch.");
+    // Re-aimed at c2: the ring starts full again.
+    expect(ring().dataset.fraction).toBe("1.000");
     // c2 ends at 30 s of book time; reaching it pauses.
     act(() => useAudioStore.setState({ positionOffsetS: 9.9 }));
     advance(300);

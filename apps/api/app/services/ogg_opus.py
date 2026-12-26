@@ -160,6 +160,29 @@ def silence_packets_from(ogg_bytes: bytes) -> list[bytes]:
     return audio
 
 
+def with_gain(data: bytes, gain_db: float) -> bytes:
+    """`data` (an Ogg/Opus file) played `gain_db` louder: the "output gain" of
+    its header, which every decoder has to apply (RFC 7845, 5.1). Only the
+    first page changes."""
+    if gain_db == 0:
+        return data
+    first, raw = _first_page(data)
+    if not first.body.startswith(b"OpusHead") or len(first.body) < 19:
+        raise ValueError("not an Ogg/Opus stream")
+    (had,) = struct.unpack_from("<h", first.body, 16)
+    gain = max(-32768, min(32767, had + round(gain_db * 256)))
+    first.body = first.body[:16] + struct.pack("<h", gain) + first.body[18:]
+    return first.encode() + data[len(raw):]
+
+
+def _first_page(data: bytes) -> tuple[_Page, bytes]:
+    if len(data) < _HEADER.size:
+        raise ValueError("truncated Ogg page header")
+    nsegs = data[_HEADER.size - 1]
+    end = _HEADER.size + nsegs + sum(data[_HEADER.size:_HEADER.size + nsegs])
+    return _pages(data[:end])[0]
+
+
 def pad(data: bytes, pad_ms: int, silence: list[bytes]) -> bytes:
     """`data` (an Ogg/Opus file) with `pad_ms` of silence appended: its own
     pages unchanged except the last (end-of-stream flag cleared, CRC redone),

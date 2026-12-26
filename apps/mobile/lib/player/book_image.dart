@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../protocol/book_text.dart';
+import '../state/local_books.dart';
+import '../theme/tokens.dart';
 
 /// Bytes of one of a book's pictures, or null when it is not available.
 typedef BookImageLoader =
@@ -22,8 +24,11 @@ BookImageLoader bookImageLoader(Deps deps) => (docId, name) async {
   if (hit != null) return _memory[key] = hit; // most recently used last
   Uint8List? bytes;
   final store = deps.downloads.chunkStore;
-  bytes = await store.readImage(docId, name);
-  if (bytes == null) {
+  final own = LocalBooks.owns(docId);
+  bytes = own
+      ? await deps.downloads.local.readImage(docId, name)
+      : await store.readImage(docId, name);
+  if (bytes == null && !own) {
     final api = deps.app.api;
     if (api == null) return null;
     bytes = await api.docImage(docId, name);
@@ -145,7 +150,7 @@ class _BookImageTileState extends State<BookImageTile> {
                   excludeFromSemantics: true,
                   onTap: open,
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(Radii.md),
                     child: child,
                   ),
                 ),

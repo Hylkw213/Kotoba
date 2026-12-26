@@ -1,0 +1,18 @@
+{
+  "engine_id": "engine_id-532",
+  "voice_id": "voice_id-392",
+  "total": 900,
+  "ready": 397,
+  "degraded": 716,
+  "failed": 209,
+  "pending": 47,
+  "synthesizing": 279,
+  "fraction": 780.25,
+  "per_chapter": [
+    {
+      "chapter_id": "chapter_id-446",
+      "total": 900,
+      "ready": 397
+    }
+  ]
+}

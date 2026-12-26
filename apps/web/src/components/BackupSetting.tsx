@@ -3,16 +3,11 @@ import * as api from "../api/client";
 import type { BackupEstimate, BackupStatus } from "../api/types";
 import type { BackupBridge, BridgeResult, ChosenBackup, KotobaDesktopBridge } from "../lib/desktop";
 import { applyWindowSettings, collectWindowSettings } from "../lib/windowSettings";
-import { ProgressBar } from "./ProgressBar";
-import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
+import { SettingItem, SettingsGroup } from "./settingsUi";
+import { formatBytes } from "../lib/format";
+import { Button, ErrorText, Hint, Switch, TaskProgress } from "../ui";
 
 const POLL_MS = 500;
-
-function formatBytes(n: number): string {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
-  if (n >= 1e6) return `${Math.round(n / 1e6)} MB`;
-  return `${Math.max(1, Math.round(n / 1e3))} KB`;
-}
 
 const books = (n: number) => `${n} ${n === 1 ? "book" : "books"}`;
 /** "7 books", and the voices the user made if there are any. */
@@ -132,7 +127,7 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
     }
   }
 
-  if (!status) return error ? <div className="settings-error">{error}</div> : <p className="settings-loading">Loading…</p>;
+  if (!status) return error ? <ErrorText as="div" className="settings-error">{error}</ErrorText> : <p className="settings-loading">Loading…</p>;
 
   if (running) {
     const { done_bytes: done, total_bytes: total, kind } = status;
@@ -140,18 +135,18 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
     return (
       <SettingsGroup>
         <div className="settings-backup">
-          <ProgressBar
+          <TaskProgress
             fraction={total ? done / total : 0}
             indeterminate={!total || done >= total}
             stage={what}
             label={total ? `${what}: ${formatBytes(done)} of ${formatBytes(total)}` : `${what}…`}
             onCancel={() => void cancel()}
           />
-          <p className="settings-desc">
+          <Hint className="settings-desc">
             {kind === "restore"
               ? "Your current library stays as it is until this is done."
               : "You can keep listening. Closing Kotoba stops the backup."}
-          </p>
+          </Hint>
         </div>
       </SettingsGroup>
     );
@@ -162,18 +157,18 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
       <SettingsGroup>
         <div className="settings-backup" role="status">
           <p className="settings-label">The backup is ready</p>
-          <p className="settings-desc">
+          <Hint className="settings-desc">
             It replaces your library when Kotoba restarts. What you do before that is not kept.
-          </p>
+          </Hint>
           <div className="settings-backup-actions">
-            <button type="button" className="settings-voice-button" onClick={() => void restart(status)}>
+            <Button className="settings-voice-button" onClick={() => void restart(status)}>
               Restart now
-            </button>
-            <button type="button" className="settings-voice-button" onClick={() => void cancel()}>
+            </Button>
+            <Button className="settings-voice-button" onClick={() => void cancel()}>
               Keep my current library
-            </button>
+            </Button>
           </div>
-          {error && <div className="settings-error" role="alert">{error}</div>}
+          {error && <ErrorText as="div" className="settings-error">{error}</ErrorText>}
         </div>
       </SettingsGroup>
     );
@@ -185,8 +180,18 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
   const failure = error ?? (status.state === "failed" ? status.error : null);
   return (
     <>
-      {failure && <div className="settings-error" role="alert">{failure}</div>}
+      {failure && <ErrorText as="div" className="settings-error">{failure}</ErrorText>}
       {status.state === "done" && !failure && <p className="settings-status" role="status">The backup is done.</p>}
+      {status.state === "done" && !failure && status.kind === "backup" && status.library_unreadable.length > 0 && (
+        <ErrorText as="div" className="settings-error">
+          {status.library_unreadable.length === 1
+            ? "One book in your library folder couldn't be read, so it isn't in the backup:"
+            : `${status.library_unreadable.length} books in your library folder couldn't be read, so they aren't in the backup:`}
+          <ul>
+            {status.library_unreadable.map((name) => <li key={name}>{name}</li>)}
+          </ul>
+        </ErrorText>
+      )}
       {status.state === "cancelled" && !failure && (
         <p className="settings-status" role="status">
           {status.kind === "restore" ? "Nothing was restored. Your library is as it was." : "The backup was cancelled."}
@@ -194,24 +199,24 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
       )}
       {status.last_restore === "ok" && <p className="settings-status" role="status">Your backup was restored.</p>}
       {status.last_restore === "failed" && (
-        <div className="settings-error" role="alert">
+        <ErrorText as="div" className="settings-error">
           The backup couldn't be put in place, so your library is as it was before. The log has the details.
-        </div>
+        </ErrorText>
       )}
 
       <SettingsGroup title="Back up">
         <SettingItem
           label="Back up your library"
-          description="One file with your books, reading positions, bookmarks, collections, listening stats, settings and the voices you made. After a restore, Kotoba reads the books again, which can take a while. Paired phones are not in it."
+          description="One file with your books, reading positions, bookmarks, collections, listening stats, settings and the voices you made. Paired phones are not in it."
           status={
             size != null && estimate
               ? { id: "settings-backup-size", text: `${contents(estimate)}, about ${formatBytes(size)}` }
               : undefined
           }
         >
-          <button type="button" className="settings-voice-button" disabled={busy} onClick={() => void backUp()}>
+          <Button className="settings-voice-button" disabled={busy} onClick={() => void backUp()}>
             Back up…
-          </button>
+          </Button>
         </SettingItem>
         <SettingItem
           label="Include prepared audio"
@@ -237,37 +242,43 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
             label="Restore a backup"
             description="Shows what is in the file first. Restoring replaces everything in Kotoba; it doesn't add to it. Only the voices you made here stay."
           >
-            <button type="button" className="settings-voice-button" disabled={busy} onClick={() => void choose()}>
+            <Button className="settings-voice-button" disabled={busy} onClick={() => void choose()}>
               Restore…
-            </button>
+            </Button>
           </SettingItem>
         ) : (
           <div className="settings-backup">
             <p className="settings-label">{chosen.name}</p>
-            <p className="settings-desc">
+            <Hint className="settings-desc">
               {contents(chosen)}, made on {new Date(chosen.created_at).toLocaleString()} with Kotoba {chosen.app_version}.{" "}
               {chosen.audio ? "With prepared audio." : "Without prepared audio: books you had fully prepared go back in the queue."}
-            </p>
+            </Hint>
             {chosen.had_library_folder && (
-              <p className="settings-desc">
+              <Hint className="settings-desc">
                 Library folder: {folder ?? "none"}
                 {chosen.library_files > 0 && folder ? ` (${chosen.library_files} files; files already there are kept)` : ""}{" "}
-                <button type="button" className="settings-library-choose-button" disabled={busy} onClick={() => void chooseFolder()}>
+                <Button className="settings-library-choose-button" disabled={busy} onClick={() => void chooseFolder()}>
                   Choose…
-                </button>
-              </p>
+                </Button>
+              </Hint>
             )}
-            <p className="settings-desc">
+            <Hint className="settings-desc">
               <strong>This replaces {estimate?.books ? `the ${books(estimate.books)} and all settings` : "everything"} Kotoba has now.</strong>{" "}
               On a new computer, pair your phone again afterwards. Kotoba restarts to finish.
-            </p>
+            </Hint>
+            {!chosen.with_text && (
+              <Hint className="settings-desc">
+                This backup was made by an older Kotoba, without the books' text: afterwards Kotoba reads every book
+                again, which keeps the computer busy for a while, roughly half a minute per book.
+              </Hint>
+            )}
             <div className="settings-backup-actions">
-              <button type="button" className="settings-voice-button" disabled={busy} onClick={() => void restore()}>
+              <Button className="settings-voice-button" disabled={busy} onClick={() => void restore()}>
                 Replace my library
-              </button>
-              <button type="button" className="settings-voice-button" disabled={busy} onClick={() => setChosen(null)}>
+              </Button>
+              <Button className="settings-voice-button" disabled={busy} onClick={() => setChosen(null)}>
                 Cancel
-              </button>
+              </Button>
             </div>
           </div>
         )}

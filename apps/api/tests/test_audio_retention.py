@@ -11,6 +11,7 @@ import time
 from app.config import get_docs_dir
 from app.services import audio_store
 from tests.test_export import _insert_doc, _write_doc_files
+from tests.dbwrite import write
 
 
 def _make_audio(doc_id: str, n: int = 2, voice: str = "af_heart") -> int:
@@ -29,8 +30,7 @@ async def _doc(client, doc_id: str, **cols) -> None:
     db = client.app.state.db
     await _insert_doc(db, doc_id, title=f"Book {doc_id}")
     for k, v in cols.items():
-        await db.execute(f"UPDATE documents SET {k} = ? WHERE id = ?", (v, doc_id))
-    await db.commit()
+        await write(db, f"UPDATE documents SET {k} = ? WHERE id = ?", (v, doc_id))
 
 
 # -- storage listing ---------------------------------------------------------
@@ -47,12 +47,12 @@ async def test_storage_listing(client):
     (exp / "e.m4b").write_bytes(b"m" * 50)
     (exp / "e.m4b.timeline.json").write_bytes(b"t" * 5)
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO jobs (id, doc_id, kind, status, result_path, params_json, created_at) "
         "VALUES ('j-e','d-big','export','done',?, '{\"format\":\"m4b\"}','now')",
         (str(exp / "e.m4b"),),
     )
-    await db.commit()
 
     body = (await client.get("/api/storage/audio")).json()
     assert [d["doc_id"] for d in body["docs"]] == ["d-big", "d-small"]  # d-none omitted, sorted desc
@@ -106,12 +106,12 @@ async def _done_export(client, doc_id: str) -> tuple[str, "object"]:
     f.write_bytes(b"m")
     (exp / "exp-1.m4b.timeline.json").write_text("{}")
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO jobs (id, doc_id, kind, status, result_path, params_json, created_at) "
         "VALUES ('job-d','%s','export','done',?, '{\"format\":\"m4b\"}','now')" % doc_id,
         (str(f),),
     )
-    await db.commit()
     return "job-d", f
 
 
@@ -137,10 +137,10 @@ async def test_delivered_unknown_404_and_unfinished_409(client):
     assert (await client.post("/api/exports/nope/delivered")).status_code == 404
     await _doc(client, "d-run")
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO jobs (id, doc_id, kind, status, created_at) VALUES ('jr','d-run','export','running','now')"
     )
-    await db.commit()
     assert (await client.post("/api/exports/jr/delivered")).status_code == 409
 
 
@@ -163,10 +163,10 @@ async def test_delete_audio_of_downloaded_idle_doc_sets_save_but_409_while_expor
     _make_audio("d-full")
     _make_audio("d-exp")
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO jobs (id, doc_id, kind, status, created_at) VALUES ('j1','d-exp','export','running','now')"
     )
-    await db.commit()
 
     assert (await client.delete("/api/docs/d-exp/audio")).status_code == 409
     cur = await db.execute("SELECT audio_mode, queue_position FROM documents WHERE id='d-exp'")

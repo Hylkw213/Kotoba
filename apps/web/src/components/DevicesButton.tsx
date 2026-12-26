@@ -1,49 +1,24 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { TransferResult } from "../connect/transfer";
-import { DevicesGlyph } from "./playerIcons";
+import { DevicesGlyph, Stroke } from "../ui/icons";
+import { ErrorText, IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, useDropdown } from "../ui";
 import "./nowPlaying.css";
 
 export type DeviceId = "desktop" | "phone";
 
-function Line({ size, className, children }: { size: number; className?: string; children: React.ReactNode }) {
-  return (
-    <svg
-      className={className}
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {children}
-    </svg>
-  );
-}
-
 /** A phone, in the player bar's 1.6px stroke style. */
 export const PhoneGlyph = ({ size = 16, className }: { size?: number; className?: string }) => (
-  <Line size={size} className={className}>
+  <Stroke size={size} className={className}>
     <rect x="6.5" y="2.5" width="11" height="19" rx="2.4" />
     <path d="M10.5 18.5h3" />
-  </Line>
+  </Stroke>
 );
 
 const LaptopGlyph = ({ size = 20 }: { size?: number }) => (
-  <Line size={size}>
+  <Stroke size={size}>
     <rect x="4.5" y="5" width="15" height="10.5" rx="1.6" />
     <path d="M2.5 19h19" />
-  </Line>
-);
-
-const CheckGlyph = ({ size = 16 }: { size?: number }) => (
-  <Line size={size}>
-    <path d="m5 12.5 4.5 4.5L19 7.5" />
-  </Line>
+  </Stroke>
 );
 
 /** Why a transfer didn't happen, as the short inline text under the list. */
@@ -85,29 +60,10 @@ export function DevicesButton({
   /** Class of the trigger button (the host bar's own icon-button style). */
   buttonClass?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const menu = useDropdown<HTMLDivElement>();
+  const { open, setOpen } = menu;
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    function onPointerDown(e: PointerEvent): void {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    }
-    function onKeyDown(e: KeyboardEvent): void {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      triggerRef.current?.focus();
-    }
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
 
   async function pick(id: DeviceId): Promise<void> {
     if (id === current || busy) {
@@ -129,69 +85,60 @@ export function DevicesButton({
   }
 
   const row = (id: DeviceId, label: string, hint: string) => (
-    <button
-      type="button"
-      role="menuitemradio"
-      aria-checked={current === id}
-      className={`devices-item${current === id ? " active" : ""}`}
-      onClick={() => void pick(id)}
+    <MenuItem
+      checked={current === id}
+      current={current === id}
+      icon={id === "desktop" ? <LaptopGlyph /> : <PhoneGlyph size={20} />}
+      description={current === id ? (playing ? "Playing" : "Paused") : hint}
+      onSelect={() => void pick(id)}
     >
-      <span className="devices-item-icon">{id === "desktop" ? <LaptopGlyph /> : <PhoneGlyph size={20} />}</span>
-      <span className="devices-item-text">
-        <span className="devices-item-label">{label}</span>
-        <span className="devices-item-hint">{current === id ? (playing ? "Playing" : "Paused") : hint}</span>
-      </span>
-      <span className="devices-item-check">{current === id && <CheckGlyph />}</span>
-    </button>
+      {label}
+    </MenuItem>
   );
 
   return (
-    <div className={`devices-root ${className}`} ref={rootRef}>
-      <button
-        ref={triggerRef}
-        type="button"
+    <div className={`devices-root ${className}`} ref={menu.wrapRef}>
+      <IconButton variant="quiet" active={open || current === "phone"}
+        ref={menu.triggerRef}
         className={`${buttonClass}${open || current === "phone" ? " active" : ""}`}
-        aria-label="Connect to a device"
+        label="Connect to a device"
         aria-haspopup="menu"
         aria-expanded={open}
         title="Connect to a device"
         onClick={() => {
           setMessage(null);
-          setOpen((o) => !o);
+          setOpen(!open);
         }}
       >
         <DevicesGlyph />
-      </button>
+      </IconButton>
       {open && (
-        <div className="devices-popover" role="menu" aria-label="Devices">
-          <div className="devices-heading">Connect to a device</div>
+        <Menu className="devices-popover" label="Devices" onClose={menu.close}>
+          <MenuLabel>Connect to a device</MenuLabel>
           {row("desktop", "This computer", "Play here")}
           {row("phone", phoneName, phoneConnected ? "Connected" : "Not connected")}
           {onStopPhone && (
             <>
-              <div className="devices-sep" role="separator" />
-              <button
-                type="button"
-                role="menuitem"
-                className="devices-item devices-stop"
+              <MenuSeparator />
+              <MenuItem
+                className="devices-stop"
                 title={`Stop playback on ${phoneName}`}
                 aria-label={`Stop on ${phoneName}`}
-                onClick={() => {
-                  setOpen(false);
-                  triggerRef.current?.focus();
+                onSelect={() => {
+                  menu.close(true);
                   void onStopPhone();
                 }}
               >
-                <span className="devices-item-text">Stop on {phoneName}</span>
-              </button>
+                Stop on {phoneName}
+              </MenuItem>
             </>
           )}
           {message && (
-            <div className="devices-message" role="status">
+            <ErrorText as="div" className="devices-message" role="status">
               {message}
-            </div>
+            </ErrorText>
           )}
-        </div>
+        </Menu>
       )}
     </div>
   );

@@ -51,6 +51,8 @@ share one runtime.
 | [spaCy](https://spacy.io/) | MIT | Used by misaki for English tokenization, with its own dependencies (thinc, blis, srsly, catalogue, confection, weasel, typer, ...: MIT / BSD). |
 | [en_core_web_sm](https://huggingface.co/spacy/en_core_web_sm) 3.8.0 | MIT | spaCy's small English pipeline. |
 | [CMU Pronouncing Dictionary](http://www.speech.cs.cmu.edu/cgi-bin/cmudict) 0.7b (via the [`cmudict`](https://github.com/prosegrinder/python-cmudict) package) | BSD-2-Clause | Carnegie Mellon University, copyright 1993-2015. Shipped as a data file (first pronunciation of each alphabetic entry) in `engines/kokoro/data/cmudict.dict` with its license text in `engines/kokoro/data/CMUDICT-LICENSE`; the Kokoro engine uses it for proper-name pronunciations. Its words alone, in `packages/textpipe/textpipe/data/english_words.txt` (with the same license text next to it), tell textpipe which words were cut in two at a line end. |
+| [jieba](https://github.com/fxsj/jieba), [pypinyin](https://github.com/mozillazg/python-pinyin), [cn2an](https://github.com/Ailln/cn2an) (with `proces`), [ordered-set](https://github.com/rspeer/ordered-set) | MIT | Chinese: words, pinyin and numbers, for Kokoro's Chinese voices and for looking up words. |
+| [fugashi](https://github.com/polm/fugashi), [unidic-lite](https://github.com/polm/unidic-lite), [jaconv](https://github.com/ikegami-yukino/jaconv), [mojimoji](https://github.com/studio-ousia/mojimoji) | MIT AND BSD-3-Clause, MIT, MIT, Apache-2.0 | Japanese: words, base forms and readings. fugashi's wheel contains MeCab (BSD-3-Clause); unidic-lite contains UniDic 2.1.2 by the UniDic Consortium, used under its BSD-3-Clause option. |
 | [num2words](https://github.com/savoirfairelinux/num2words) 0.5.14 | LGPL-2.1 | Number-to-words for misaki. Unmodified upstream release, imported in-process as a separate Python package; you can replace it with your own build (`uv pip install` over it in the runtime venv). Its dependency `docopt` is MIT. |
 | [attrs](https://github.com/python-attrs/attrs) | MIT | Imported by Kokoro. |
 | [certifi](https://github.com/certifi/python-certifi), [tqdm](https://github.com/tqdm/tqdm) | MPL-2.0, MPL-2.0 AND MIT | Unmodified; pulled in by huggingface_hub / transformers. |
@@ -74,6 +76,27 @@ share one runtime.
 | [Pydantic](https://github.com/pydantic/pydantic), [FastAPI](https://github.com/fastapi/fastapi), [Starlette](https://github.com/encode/starlette), [aiosqlite](https://github.com/omnilib/aiosqlite), [PyYAML](https://github.com/yaml/pyyaml) | MIT, MIT, BSD-3-Clause, MIT, MIT | |
 | [Uvicorn](https://github.com/encode/uvicorn), [HTTPX](https://github.com/encode/httpx) | BSD-3-Clause | |
 
+### Language learning
+
+The Python packages are part of the runtime above. The models and
+dictionaries are downloaded only when a book first needs them (ADR 0050);
+Kotoba doesn't redistribute them. The list of JLPT levels is shipped with the
+app.
+
+| Component | License | Notes |
+|---|---|---|
+| [simplemma](https://github.com/adbar/simplemma) | MIT | Base forms of words ("hablaba" to "hablar"). |
+| [genanki](https://github.com/kerrickstaley/genanki) | MIT | Writes the Anki decks. |
+| [CTranslate2](https://github.com/OpenNMT/CTranslate2), [SentencePiece](https://github.com/google/sentencepiece) | MIT, Apache-2.0 | Run the translation model. |
+| [LaBSE](https://huggingface.co/sentence-transformers/LaBSE), as an [ONNX export](https://huggingface.co/Xenova/LaBSE) | Apache-2.0 | Matches the sentences of two editions. |
+| [MADLAD-400 3B](https://huggingface.co/google/madlad400-3b-mt), as a [CTranslate2 conversion](https://huggingface.co/Nextcloud-AI/madlad400-3b-mt-ct2-int8) | Apache-2.0 | Machine translation. |
+| [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict) | CC BY-SA 4.0 | Chinese to English. |
+| [JMdict](https://www.edrdg.org/jmdict/j_jmdict.html) | CC BY-SA 4.0 | Japanese dictionary, property of the Electronic Dictionary Research and Development Group and used in conformance with the Group's [licence](https://www.edrdg.org/edrdg/licence.html). |
+| [KANJIDIC2](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project) | CC BY-SA 4.0 | What each kanji means and how it is read; property of the Electronic Dictionary Research and Development Group, like JMdict. |
+| [Tatoeba](https://tatoeba.org) | CC BY 2.0 FR | The Japanese example sentences and their translations, as JMdict's file has them. |
+| JLPT levels (`app/jlpt_words.txt`) | CC BY-SA 4.0 | From [Jonathan Waller's JLPT Resources](http://www.tanos.co.uk/jlpt/) (CC BY), as tied to JMdict's entries by [yomitan-jlpt-vocab](https://github.com/stephenmk/yomitan-jlpt-vocab) (CC BY-SA 4.0), with other spellings from JMdict. Changed: merged into one list, a few words added or corrected (`scripts/gen_jlpt_words.py`). |
+| [WikDict](https://www.wikdict.com/), [kaikki.org](https://kaikki.org/) | CC BY-SA 4.0 | Dictionaries made from Wiktionary by its contributors. |
+
 ### Optional voice models
 
 Installed into the same runtime, but used only by the voice models you turn
@@ -84,7 +107,7 @@ Hugging Face, at a pinned revision, only when you turn it on.
 |---|---|---|
 | [Kitten TTS](https://github.com/KittenML/KittenTTS) (`kittenml` 0.9.9, installed without its dependencies) | Apache-2.0 | The Kitten TTS inference code. Its declared dependency `phonemizer` (GPL-3.0) is not installed: espeak-ng runs as a separate program, as for Kokoro. |
 | [kitten-tts-2-mini](https://huggingface.co/KittenML/kitten-tts-2-mini) model weights and voices | Apache-2.0 | |
-| [Zonos 3 Mini](https://huggingface.co/Zyphra/ZONOS3-Mini-hf) model weights and its model code (loaded with `trust_remote_code` from the pinned revision) | Apache-2.0 | |
+| [Zonos 3 Mini](https://huggingface.co/Zyphra/ZONOS3-Mini-hf) model weights and its model code (loaded with `trust_remote_code` from the pinned revision) | Apache-2.0 | The native voices in `engines/zonos/voices.npz` are Zonos 3's own output (`scripts/make-zonos-voices.py`). |
 | [zyphra-textnorm](https://pypi.org/project/zyphra-textnorm/) 0.3.2 | MIT AND Apache-2.0 AND Unicode-3.0 | Zonos's text normalizer. |
 | [VoxCPM](https://github.com/OpenBMB/VoxCPM) (`voxcpm` 2.0.3, installed without its dependencies) | Apache-2.0 | Only with a GPU. |
 | [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) model weights | Apache-2.0 | The two narrator reference clips in `engines/voxcpm/voices/` are VoxCPM2's own output; the two British ones (`*_gb.flac`) are Kokoro's (Apache-2.0) voices Emma and George. |
@@ -98,6 +121,13 @@ Hugging Face, at a pinned revision, only when you turn it on.
 | [SciPy](https://scipy.org/), [scikit-learn](https://scikit-learn.org/), joblib, threadpoolctl, pooch, lazy-loader, decorator | BSD-3-Clause (decorator BSD-2-Clause) | SciPy's wheel bundles OpenBLAS (BSD-3-Clause) and the gfortran runtime (GPL-3.0 with the GCC Runtime Library Exception). |
 | [einops](https://github.com/arogozhnikov/einops), [platformdirs](https://github.com/tox-dev/platformdirs), [narwhals](https://github.com/narwhals-dev/narwhals) | MIT | |
 | [regex](https://github.com/mrabarnett/mrab-regex), [safetensors](https://github.com/huggingface/safetensors), [msgpack](https://github.com/msgpack/msgpack-python) | Apache-2.0 AND CNRI-Python, Apache-2.0, Apache-2.0 | |
+
+## Phone app
+
+The Flutter and Dart packages in the Android app are listed
+in `apps/mobile/pubspec.lock`, each under its own `LICENSE`. For reading
+EPUBs it uses `html` (MIT) and its `csslib` (BSD-3-Clause), and `xml` with
+`petitparser` (MIT).
 
 ## Programs from your distribution
 

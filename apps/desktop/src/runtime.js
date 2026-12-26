@@ -13,7 +13,7 @@
 //   venv-<key>/     the venv; <key> = flavor + hash of the lock files
 //   venv-<key>/.kotoba-ready   written last, only after a smoke import
 //   models-<key>/   cpu: what the other voice models need on top (torch, ...),
-//                   installed when one is turned on (createModelPackages)
+//                   installed when one is first needed (createModelPackages)
 //   venv-<key>/.kotoba-gpu-targets   rocm: the GPUs the venv was shrunk
 //                   for (src/rocmprune.js); another GPU means a rebuild
 // All shell-outs go through the injected `run` (src/run.js's run(), or a
@@ -51,6 +51,14 @@ const CPU_REST_WEIGHT = 220e6;
 const MODELS_REST_WEIGHT = 190e6;
 // The voice models' part as a whole, for Settings' "... download".
 const MODEL_PACKAGES_MB = 380;
+
+// Disk space a fresh setup of each flavor needs in the runtime folder
+// (downloads, uv's cache and the venv; #253). ROCm: its venv measured
+// 8.9 GB; CUDA and the CPU flavor are estimates from their downloads. The
+// check before setup asks for this minus what an interrupted earlier
+// attempt already put there, plus SPACE_MARGIN.
+const SETUP_BYTES = { cpu: 1.5e9, cuda: 7e9, rocm: 9e9 };
+const SPACE_MARGIN = 0.5e9;
 
 const READY_MARKER = ".kotoba-ready";
 const MODELS_LOCK = "requirements-cpu-models.txt";
@@ -176,6 +184,76 @@ async function downloadBig(big, { lockText, reqFile, key, downloadsDir, progress
 // the developer's own Windows is expected to have it). `gpuTargets`: the
 // AMD chips found (rocmprune.detectTargets()); with the rocm flavor the
 // venv keeps only their GPU kernels. [] keeps everything.
+// The venv another flavor would use with the lock files here now, if it
+// was fully installed: its name and when it was finished, else null.
+function readyVenvOf(flavor, { baseDir, lockDir, platform }) {
+  try {
+    const files = [lockFileName(flavor, platform), ...(flavor === "cpu" ? [] : ["requirements-nodeps.txt"])];
+    const key = runtimeKey(flavor, files.map((f) => fs.readFileSync(path.join(lockDir, f), "utf8")));
+    const marker = path.join(baseDir, `venv-${key}`, READY_MARKER);
+    if (fs.readFileSync(marker, "utf8").trim() !== key) return null;
+    return { flavor, name: `venv-${key}`, finished: fs.statSync(marker).mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+// Free bytes for an unprivileged user on the disk holding `dir` (or its
+// nearest existing parent); null when that can't be read.
+function freeBytes(dir, statfs = fs.statfsSync) {
+  let d = path.resolve(dir);
+  for (;;) {
+    try {
+      const st = statfs(d);
+      return Number(st.bavail) * Number(st.bsize);
+    } catch (e) {
+      const up = path.dirname(d);
+      if (/** @type {any} */ (e).code !== "ENOENT" || up === d) return null;
+      d = up;
+    }
+  }
+}
+
+// What the files under `dir` take up (0 if it doesn't exist). Symlinks
+// are not followed.
+function dirBytes(dir) {
+  let total = 0;
+  const todo = [dir];
+  while (todo.length) {
+    const d = /** @type {string} */ (todo.pop());
+    let entries;
+    try {
+      entries = fs.readdirSync(d, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) todo.push(p);
+      else if (e.isFile()) {
+        try {
+          total += fs.lstatSync(p).size;
+        } catch {}
+      }
+    }
+  }
+  return total;
+}
+
+// Throws an error with code KOTOBA_NO_SPACE (see src/setupfailure.js) when
+// the disk with `baseDir` has less free space than setup still needs.
+function checkSpace({ baseDir, needBytes, already = 0, statfs }) {
+  const need = Math.max(0, needBytes - already) + SPACE_MARGIN;
+  const free = freeBytes(baseDir, statfs);
+  if (free === null || free >= need) return { needBytes: need, freeBytes: free };
+  throw Object.assign(new Error(`Not enough free space in ${baseDir}: setup needs about ${formatBytes(need)}, the disk has ${formatBytes(free)} free`), {
+    code: "KOTOBA_NO_SPACE",
+    needBytes: need,
+    freeBytes: free,
+    dir: baseDir,
+  });
+}
+
 function createRuntime({
   baseDir,
   flavor,
@@ -189,6 +267,7 @@ function createRuntime({
   stopLeftovers = platform === "win32" ? winStopLeftovers : null,
   gpuTargets = [],
   pruneImpl = rocmprune.prune,
+  statfs = fs.statfsSync,
 }) {
   if (!TORCH_BACKEND[flavor]) throw new Error(`unknown runtime flavor: ${flavor}`);
   const reqFile = path.join(lockDir, lockFileName(flavor, platform));
@@ -241,7 +320,8 @@ function createRuntime({
   async function step(args, onLine, what, reusedVenv = false) {
     const result = await run(uv, args, { env: uvEnv, onLine: onLine || undefined });
     if (result.code !== 0) {
-      throw Object.assign(new Error(`${what} failed (exit ${result.code}):\n${result.out.slice(-2000)}`), { reusedVenv });
+      // The tail holds uv's error, after a long list of downloads.
+      throw Object.assign(new Error(`${what} failed (exit ${result.code}):\n${result.out.slice(-6000)}`), { reusedVenv });
     }
   }
 
@@ -255,11 +335,16 @@ function createRuntime({
   // onProgress({ fraction, text, detail, resumed }) is throttled; fraction
   // goes 0..1 over the whole install. `signal` aborts the downloads (uv and
   // python children are stopped by run.js's killAll).
+  /** @param {{ onProgress?: (p: { fraction: number, text: string, detail: string, resumed: boolean }) => void, signal?: AbortSignal }} [options] */
   async function install({ onProgress = () => {}, signal } = {}) {
     const progress = createProgressReporter(onProgress, {
       resumed: hasPartialInstall(),
       ...(small ? { restWeight: CPU_REST_WEIGHT } : {}),
     });
+    // Before anything is downloaded: a disk that can't hold the runtime is
+    // said up front, not after minutes of downloading (#253).
+    const already = [venvDir, downloadsDir, cacheDir, path.join(baseDir, "python")].reduce((n, d) => n + dirBytes(d), 0);
+    checkSpace({ baseDir, needBytes: SETUP_BYTES[flavor], already, statfs });
     const stopped = stopLeftovers ? stopLeftovers(baseDir) : [];
     if (stopped.length) log(`[runtime] stopped processes an earlier Kotoba left running: ${stopped.join(", ")}`);
     try {
@@ -334,13 +419,18 @@ function createRuntime({
     progress.done("finish");
   }
 
-  // Removes venvs for other flavors / older lock files, the voice models'
+  // Removes venvs for older lock files and other flavors (but see below), the voice models'
   // packages of another flavor or lock file, the finished big
   // wheels (downloads/), and uv's download cache (several GB for rocm, and nothing reads it once the venv exists).
   // Best effort, run on every start: on Windows a file uv has just written
   // can stay locked for a moment (Defender scans it), and rmSync then
   // throws EPERM. That must never fail startup -- retry briefly, give up
   // quietly, and the next start tries again. Returns what it couldn't remove.
+  //
+  // One other runtime stays (#201): the newest fully installed venv of
+  // another flavor, if it still matches its lock files, so switching
+  // "Speech engine runs on" back doesn't download it again. When that is
+  // the cpu one, its voice models' packages stay with it.
   function gc({ rm = fs.rmSync } = {}) {
     let entries = [];
     try {
@@ -348,10 +438,24 @@ function createRuntime({
     } catch {
       return [];
     }
+    const other = Object.keys(TORCH_BACKEND)
+      .filter((f) => f !== flavor)
+      .map((f) => readyVenvOf(f, { baseDir, lockDir, platform }))
+      .filter((v) => v !== null)
+      .sort((a, b) => b.finished - a.finished)[0];
+    const keepVenvs = new Set([`venv-${key}`, ...(other ? [other.name] : [])]);
+    let keepModels = modelsName;
+    if (!keepModels && other && other.flavor === "cpu") {
+      try {
+        keepModels = modelPackagesName(lockDir);
+      } catch {
+        keepModels = null;
+      }
+    }
     const failed = [];
     for (const name of entries) {
-      const oldModels = name.startsWith("models-") && !(modelsName && name.startsWith(modelsName));
-      if ((name.startsWith("venv-") && name !== `venv-${key}`) || oldModels || name === "cache" || name === "downloads") {
+      const oldModels = name.startsWith("models-") && !(keepModels && name.startsWith(keepModels));
+      if ((name.startsWith("venv-") && !keepVenvs.has(name)) || oldModels || name === "cache" || name === "downloads") {
         try {
           rm(path.join(baseDir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
         } catch (e) {
@@ -362,7 +466,7 @@ function createRuntime({
     return failed;
   }
 
-  return { key, venvDir, python, isReady, install, gc, shrink };
+  return { key, venvDir, python, isReady, install, gc, shrink, setupBytes: SETUP_BYTES[flavor] + SPACE_MARGIN };
 }
 
 function modelPackagesName(lockDir) {
@@ -390,6 +494,7 @@ function createModelPackages({ baseDir, lockDir, uv, run, python, fetchImpl = gl
     }
   }
 
+  /** @param {{ onProgress?: (p: { fraction: number, text: string, detail: string, resumed: boolean }) => void, signal?: AbortSignal }} [options] */
   async function install({ onProgress = () => {}, signal } = {}) {
     const downloadsDir = path.join(workDir, "downloads");
     const progress = createProgressReporter(onProgress, {
@@ -437,4 +542,9 @@ module.exports = {
   installVcRuntime,
   TORCH_BACKEND,
   SMOKE_IMPORTS,
+  SETUP_BYTES,
+  SPACE_MARGIN,
+  checkSpace,
+  freeBytes,
+  dirBytes,
 };

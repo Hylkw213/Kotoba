@@ -3,8 +3,10 @@ import * as api from "../api/client";
 import type { Document } from "../api/types";
 import { formatRelativeDate } from "../lib/relativeDate";
 import { CoverThumb } from "./CoverThumb";
-import { NowPlayingBadge } from "./Library";
-import { IconChevronLeft, IconChevronRight } from "./icons";
+import { NowPlayingBadge, type HeaderSelection } from "./Library";
+import { IconChevronLeft, IconChevronRight } from "../ui/icons";
+import { useLongPress } from "../lib/longPress";
+import { CoverCheck, IconButton, ProgressBar, RowButton, SectionTitle } from "../ui";
 
 /** Max cards in the "Continue listening" row. */
 export const CONTINUE_LIMIT = 12;
@@ -12,7 +14,7 @@ export const CONTINUE_LIMIT = 12;
 /** A book drops out of Continue after this many days without being touched. */
 export const CONTINUE_MAX_IDLE_DAYS = 14;
 
-/** Library books worth resuming: ready, not finished/trashed, with a
+/** Books worth resuming: ready, not finished/trashed, with a
  * started-but-not-done position, and touched (played / position saved) within
  * the last `CONTINUE_MAX_IDLE_DAYS` days of `now`. Books with no
  * `last_active_at` (progress only imported from a KOReader sidecar) can't
@@ -35,7 +37,6 @@ export function selectContinueItems(
   return docs
     .filter(
       (d) =>
-        d.library_book_id != null &&
         !d.finished &&
         d.deleted_at == null &&
         d.status === "ready" &&
@@ -63,38 +64,27 @@ export function arrowState(
   return { left: scrollLeft > 1, right: scrollLeft < max - 1 };
 }
 
-/** The thin 3px reading bar under a cover (accent fill on the track). */
-function ReadingBar({ fraction }: { fraction: number | null }) {
-  const pct = fraction == null ? 0 : Math.max(0, Math.min(100, Math.round(fraction * 100)));
-  return (
-    <div
-      className="continue-bar"
-      role="progressbar"
-      aria-label="Reading progress"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={pct}
-    >
-      <div className="continue-bar-fill" style={{ width: `${pct}%` }} />
-    </div>
-  );
-}
-
 /** Horizontally scrolling row of in-progress books at the top of the Library tab.
  * Renders nothing when `hidden` (an active search) or there's nothing to
- * resume. Cards reuse the grid's `.library-item` styles. */
+ * resume. Cards reuse the grid's `.library-item` styles. With `selection`
+ * (the grid's own, see `Library`'s `header`) they select like grid cards:
+ * in select mode a click toggles the book and never opens it. */
 export function ContinueRow({
   docs,
   currentDocId,
   onSelect,
   hidden = false,
+  selection,
 }: {
   docs: Document[];
   currentDocId: string | null;
   onSelect: (docId: string) => void;
   hidden?: boolean;
+  selection?: HeaderSelection;
 }) {
+  const selecting = selection?.selecting ?? false;
   const items = hidden ? [] : selectContinueItems(docs);
+  const longPress = useLongPress();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [arrows, setArrows] = useState({ left: false, right: false });
   const itemCount = items.length;
@@ -126,46 +116,78 @@ export function ContinueRow({
   if (items.length === 0) return null;
   return (
     <section className="continue-row" aria-label="Continue listening">
-      <h2 className="section-heading continue-row-heading">Continue</h2>
+      <SectionTitle as="h2" size="lg">
+        Continue
+      </SectionTitle>
       <div className="continue-row-viewport">
         {arrows.left && (
-          <button
-            type="button"
+          <IconButton variant="quiet"
             className="continue-row-arrow continue-row-arrow-left"
-            aria-label="Scroll back"
+            label="Scroll back"
             onClick={() => page(-1)}
           >
             <IconChevronLeft />
-          </button>
+          </IconButton>
         )}
         {arrows.right && (
-          <button
-            type="button"
+          <IconButton variant="quiet"
             className="continue-row-arrow continue-row-arrow-right"
-            aria-label="Scroll forward"
+            label="Scroll forward"
             onClick={() => page(1)}
           >
             <IconChevronRight />
-          </button>
+          </IconButton>
         )}
       <div
         className="continue-row-scroll"
         ref={scrollRef}
         onScroll={update}
       >
-        {items.map((doc) => (
-          <button
+        {items.map((doc) => {
+          const selected = selecting && !!selection?.isSelected(doc.id);
+          return (
+          <RowButton
             key={doc.id}
-            type="button"
-            className={`library-item continue-row-item${doc.id === currentDocId ? " active" : ""}`}
+            className={`library-item continue-row-item${doc.id === currentDocId ? " active" : ""}${selecting ? " selecting" : ""}${selected ? " selected" : ""}`}
             data-doc-id={doc.id}
-            onClick={() => onSelect(doc.id)}
+            aria-pressed={selecting ? selected : undefined}
+            aria-label={selecting ? `Select ${doc.title}` : undefined}
+            {...longPress.bind(() => {
+              if (!selection) return;
+              if (selecting) selection.toggle(doc, false);
+              else selection.start(doc);
+            })}
+            onContextMenu={(e) => {
+              if (longPress.fired()) e.preventDefault();
+            }}
+            onMouseDown={(e) => {
+              if (e.shiftKey) e.preventDefault();
+            }}
+            onClick={(e) => {
+              if (longPress.takeFired()) return;
+              if (selection && selecting) selection.toggle(doc, e.shiftKey);
+              else if (selection && (e.ctrlKey || e.metaKey || e.shiftKey)) selection.start(doc);
+              else onSelect(doc.id);
+            }}
           >
             <div className="library-item-cover-wrap">
               <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} title={doc.title} />
               <NowPlayingBadge docId={doc.id} />
+              {/* Not a checkbox: the whole card is the button. */}
+              {!selecting && selection && (
+                // Not a button of its own: the card is one. Its click starts selecting.
+                <CoverCheck
+                  as="mark"
+                  className="library-item-check library-item-check-start"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    selection.start(doc);
+                  }}
+                />
+              )}
+              {selecting && <CoverCheck as="mark" checked={selected} className="library-item-check" />}
             </div>
-            <ReadingBar fraction={doc.reading_progress ?? null} />
+            <ProgressBar className="continue-bar" value={(doc.reading_progress ?? 0) * 100} label="Reading progress" />
             <div className="library-item-info">
               <div className="library-item-title">{doc.title}</div>
               <div className="library-item-meta">
@@ -176,8 +198,9 @@ export function ContinueRow({
                     : ""}
               </div>
             </div>
-          </button>
-        ))}
+          </RowButton>
+          );
+        })}
       </div>
       </div>
     </section>

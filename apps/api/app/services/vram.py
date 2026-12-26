@@ -63,7 +63,7 @@ class NvmlReader:
     def __init__(self, lib_name: str = "libnvidia-ml.so.1") -> None:
         self._lib_name = lib_name
         self._handle: ctypes.c_void_p | None = None
-        self._lib = None
+        self._lib: ctypes.CDLL | None = None
         self._failed = False
 
     def _init(self) -> bool:
@@ -85,7 +85,7 @@ class NvmlReader:
         return True
 
     def read(self) -> tuple[int, int] | None:
-        if not self._init():
+        if not self._init() or self._lib is None:
             return None
         mem = _NvmlMemory()
         if self._lib.nvmlDeviceGetMemoryInfo(self._handle, ctypes.byref(mem)) != 0:

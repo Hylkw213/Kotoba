@@ -19,6 +19,8 @@ packets. Only what needs an ffmpeg re-encode is cached beside the chunk,
 by `ensure_padded()`: `.pad<ms>.webm` always, `.pad<ms>.opus` only when
 the fast path can't handle a stream. The pad is in the name so a changed
 gap/constant can never serve stale padding.
+Both are served at the voice's level (`voice_levels`; `.g<dB x 10>` in the
+name of a cached file): the `.opus` itself stays as the engine made it.
 `.opus` remains the file every engine actually writes and what `export.py`
 reads; the word-timing `.json` is never padded.
 The sidecar JSON, once expanded (`unpack_sidecar`), is the exact shape
@@ -68,13 +70,14 @@ import wave
 from collections import OrderedDict
 from pathlib import Path
 from collections.abc import Iterable
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 import aiosqlite
 
 from app.config import get_docs_dir, get_opus_bitrate
-from app.services import chunk_store, ogg_opus, shutdown
-from app.engine_schemas import SynthesizeResponse
+from app.db import Database, Reads, Transaction
+from app.services import chunk_store, disk_space, ogg_opus, shutdown, voice_levels
+from app.engine_schemas import SynthesizeMeta, SynthesizeResponse
 
 _log = logging.getLogger(__name__)
 
@@ -108,10 +111,10 @@ class AudioDecodeError(RuntimeError):
 
 class AudioWriteError(OSError):
     """Saving a part's audio failed: the disk is full, or the data folder
-    isn't writable. Not the part's fault, and every other part would fail
-    the same way, so the scheduler keeps it pending and backs off (see
-    `JobRunner.record_transient_failure`). `str()` is the message the user
-    sees."""
+    isn't writable. Not the part's fault, nor the engine's, and every other
+    part would fail the same way, so the scheduler keeps it pending and waits
+    a while (see `JobRunner.record_transient_failure`); a full disk is told
+    to the user through `disk_space`."""
 
     def __init__(self, exc: OSError) -> None:
         if exc.errno in (errno.ENOSPC, errno.EDQUOT):
@@ -138,6 +141,9 @@ def speed_key(speed: float) -> str:
 # refuses to serve a (legacy) non-base speed file that isn't tagged
 # `derived_from` this speed -- see its docstring for why that check exists.
 BASE_SPEED = 1.0
+# Not a speed: the folder where a part's own audio waits while the book plays
+# that part in another voice (`services/mixed_voices.py`).
+OWN_SPEED = 0.0
 
 
 def chunk_audio_dir(doc_id: str, engine_id: str, voice_id: str, speed: float) -> Path:
@@ -155,8 +161,9 @@ def json_path(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id
 def padded_path(
     doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str, ext: Literal["webm", "opus"], pad_ms: int
 ) -> Path:
-    """The `.opus` re-encoded with `pad_ms` of trailing silence, as `ext`."""
-    return chunk_audio_dir(doc_id, engine_id, voice_id, speed) / f"{chunk_id}.pad{pad_ms}.{ext}"
+    """The `.opus` re-encoded with `pad_ms` of trailing silence, as `ext`,
+    at the voice's level (blocking: see `voice_levels`)."""
+    return _levelled_path(opus_path(doc_id, engine_id, voice_id, speed, chunk_id), pad_ms, ext)[0]
 
 
 def _index_derived(names: Iterable[str]) -> dict[str, list[str]]:
@@ -273,6 +280,22 @@ VOICE_CLIP_S = 20
 VOICE_CLIP_RATE = 24000
 
 
+def pcm_to_wav(pcm: bytes, rate: int) -> bytes:
+    """Mono 16-bit samples as a WAV file."""
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return out.getvalue()
+
+
+async def opus_to_pcm(opus: bytes, rate: int) -> bytes:
+    """Mono 16-bit samples."""
+    return await _run_ffmpeg(["-i", "pipe:0", "-ac", "1", "-ar", str(rate), "-f", "s16le", "pipe:1"], opus)
+
+
 async def voice_clip_wav(path: Path) -> bytes:
     """The first `VOICE_CLIP_S` seconds of sound in a media file, as a mono
     16-bit WAV. Reads a file, not a pipe: an m4a's index is often at its end.
@@ -295,13 +318,7 @@ async def voice_clip_wav(path: Path) -> bytes:
     if not pcm:
         raise RuntimeError("no sound")
     # Not ffmpeg's own WAV: written to a pipe, its header has no length.
-    out = io.BytesIO()
-    with wave.open(out, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(VOICE_CLIP_RATE)
-        w.writeframes(pcm)
-    return out.getvalue()
+    return pcm_to_wav(pcm, VOICE_CLIP_RATE)
 
 
 async def pad_opus_to_file(opus_bytes: bytes, out_path: Path, pad_ms: int, container: Literal["webm", "ogg"]) -> None:
@@ -341,7 +358,12 @@ async def pad_opus_to_file(opus_bytes: bytes, out_path: Path, pad_ms: int, conta
     finally:
         await shutdown.kill_and_reap(proc)
     if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')}")
+        text = stderr.decode(errors="replace")
+        # ffmpeg couldn't write `out_path`: the disk is full (#243). An
+        # `OSError`, like any other failed write, so the api says so (507).
+        if (full := disk_space.disk_full_error(text)) is not None:
+            raise full
+        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {text}")
 
 
 # Silence packets for `ogg_opus.pad`, per bitrate: encoded once per process
@@ -408,7 +430,7 @@ def silent_synth() -> SynthesizeResponse:
         audio_wav_b64=base64.b64encode(buf.getvalue()).decode("ascii"),
         words=[],
         timing_source="none",
-        meta={"gen_time_s": 0.0, "retries": 0, "degraded": False},
+        meta=SynthesizeMeta(gen_time_s=0.0),
     )
 
 
@@ -441,58 +463,95 @@ async def write(
     except RuntimeError as exc:  # ffmpeg ran and couldn't read it
         raise AudioDecodeError(str(exc)) from exc
 
-    d = chunk_audio_dir(doc_id, engine_id, voice_id, speed)
-    doc_dir = d.parents[3]  # <docs>/<doc_id>/audio/<engine_id>/...
-    # Check if the document's base directory was deleted (only if audio dir
-    # exists or doc_dir is being accessed for the first time, to distinguish
-    # from fresh document creation). If doc_dir exists but audio doesn't, it
-    # means the doc was created but audio writing is just starting. If doc_dir
-    # is missing entirely, it was deleted after synthesis started.
-    if not doc_dir.exists():
-        raise DocumentDeleted(f"document {doc_id!r} has been deleted")
-
-    # Re-check immediately before mkdir to catch any delete that happened during encoding
-    if not doc_dir.exists():
-        raise DocumentDeleted(f"document {doc_id!r} has been deleted")
-
-    opath = d / f"{chunk_id}.opus"
-    jpath = d / f"{chunk_id}.json"
-
-    sidecar = {
-        "chunk_id": chunk_id,
-        "engine_id": engine_id,
-        "voice_id": voice_id,
-        "speed": speed,
-        "duration_s": synth.duration_s,
-        "timing_source": timing_source,
-        "words": words,
-        "text_hash": text_hash,
-        "degraded": degraded,
-        "meta": synth.meta.model_dump(),
-    }
-    tmp_opath = opath.with_suffix(".opus.tmp")
-    tmp_jpath = jpath.with_suffix(".json.tmp")
-    try:
-        d.mkdir(parents=True, exist_ok=True)
-        tmp_opath.write_bytes(opus_bytes)
-        tmp_jpath.write_text(pack_sidecar(sidecar), encoding="utf-8")
-    except OSError as exc:
-        # Disk full or read-only: don't leave half-written temp files
-        # behind, and say what went wrong (`AudioWriteError`).
-        for tmp in (tmp_opath, tmp_jpath):
-            try:
-                tmp.unlink(missing_ok=True)
-            except OSError:
-                pass
+    def land() -> Path:
+        d = chunk_audio_dir(doc_id, engine_id, voice_id, speed)
+        doc_dir = d.parents[3]  # <docs>/<doc_id>/audio/<engine_id>/...
+        # Check if the document's base directory was deleted (only if audio dir
+        # exists or doc_dir is being accessed for the first time, to distinguish
+        # from fresh document creation). If doc_dir exists but audio doesn't, it
+        # means the doc was created but audio writing is just starting. If doc_dir
+        # is missing entirely, it was deleted after synthesis started.
         if not doc_dir.exists():
-            raise DocumentDeleted(f"document {doc_id!r} has been deleted") from exc
-        raise AudioWriteError(exc) from exc
-    # Drop the stale padded files of the previous `.opus` before swapping
-    # in the new one (ensure_padded regenerates them lazily).
-    _unlink_derived(opath)
-    tmp_opath.replace(opath)
-    tmp_jpath.replace(jpath)
-    return opath
+            raise DocumentDeleted(f"document {doc_id!r} has been deleted")
+
+        # Re-check immediately before mkdir to catch any delete that happened during encoding
+        if not doc_dir.exists():
+            raise DocumentDeleted(f"document {doc_id!r} has been deleted")
+
+        opath = d / f"{chunk_id}.opus"
+        jpath = d / f"{chunk_id}.json"
+
+        sidecar = {
+            "chunk_id": chunk_id,
+            "engine_id": engine_id,
+            "voice_id": voice_id,
+            "speed": speed,
+            "duration_s": synth.duration_s,
+            "timing_source": timing_source,
+            "words": words,
+            "text_hash": text_hash,
+            "degraded": degraded,
+            "meta": synth.meta.model_dump(),
+        }
+        tmp_opath = d / f"{chunk_id}.{uuid.uuid4().hex}.opus.tmp"
+        tmp_jpath = d / f"{chunk_id}.{uuid.uuid4().hex}.json.tmp"
+        # Locked from the first file on: the folder can't be deleted between
+        # writing the new files and swapping them in.
+        with AUDIO_DELETE_LOCK:
+            try:
+                d.mkdir(parents=True, exist_ok=True)
+                tmp_opath.write_bytes(opus_bytes)
+                tmp_jpath.write_text(pack_sidecar(sidecar), encoding="utf-8")
+                target = _landing_dir(d, chunk_id, engine_id, voice_id, text_hash)
+                if target is not d:
+                    target.mkdir(parents=True, exist_ok=True)
+                    opath, jpath = target / opath.name, target / jpath.name
+                # Drop the stale padded files of the previous `.opus` before
+                # swapping in the new one (ensure_padded regenerates them lazily).
+                _unlink_derived(opath)
+                tmp_opath.replace(opath)
+                tmp_jpath.replace(jpath)
+            except OSError as exc:
+                # Disk full or read-only: don't leave half-written temp files
+                # behind, and say what went wrong (`AudioWriteError`).
+                for tmp in (tmp_opath, tmp_jpath):
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                if not doc_dir.exists():
+                    raise DocumentDeleted(f"document {doc_id!r} has been deleted") from exc
+                raise AudioWriteError(exc) from exc
+        return d / f"{chunk_id}.opus"
+
+    # In a thread: `AUDIO_DELETE_LOCK` can be held for a while. A cancel
+    # waits for it, so the files never land after the job has let go.
+    landing = asyncio.ensure_future(asyncio.to_thread(land))
+    try:
+        return await asyncio.shield(landing)
+    except asyncio.CancelledError:
+        # Also when cancelled again meanwhile (several quick voice changes).
+        while not landing.done():
+            try:
+                await asyncio.wait([landing])
+            except asyncio.CancelledError:
+                pass
+        landing.exception()  # seen: the cancel is what the caller gets
+        raise
+
+
+def _landing_dir(folder: Path, chunk_id: str, engine_id: str, voice_id: str, text_hash: str) -> Path:
+    """Where new audio goes: `folder`, unless the part there keeps another
+    voice (`services/mixed_voices.py`) and is current: then it is set aside
+    in the speed folder `OWN_SPEED`."""
+    try:
+        there = json.loads((folder / f"{chunk_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return folder
+    kept = (there.get("engine_id") or engine_id, there.get("voice_id") or voice_id) != (engine_id, voice_id)
+    if kept and there.get("text_hash") == text_hash and (folder / f"{chunk_id}.opus").exists():
+        return folder.with_name(str(OWN_SPEED))
+    return folder
 
 
 # `status()`'s sidecar-parse result, cached by `(json_path, mtime_ns, size)`
@@ -700,7 +759,7 @@ async def file_status_map(
 
 
 async def reset_missing_audio(
-    db: aiosqlite.Connection,
+    db: Database,
     chunks: list[dict[str, Any]],
     doc_id: str,
     engine_id: str,
@@ -719,12 +778,12 @@ async def reset_missing_audio(
     )
     stale = [r["chunk_id"] for r in rows if files.get(r["chunk_id"]) == "pending"]
     if stale:
-        await db.executemany(
-            "UPDATE chunk_audio SET status='pending', attempts=0, error=NULL "
-            "WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=?",
-            [(doc_id, cid, engine_id, voice_id, BASE_SPEED) for cid in stale],
-        )
-        await db.commit()
+        async with db.transaction() as tx:
+            await tx.executemany(
+                "UPDATE chunk_audio SET status='pending', attempts=0, error=NULL "
+                "WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=?",
+                [(doc_id, cid, engine_id, voice_id, BASE_SPEED) for cid in stale],
+            )
     return stale
 
 
@@ -807,6 +866,21 @@ def remove_tree(path: Path, ignore_errors: bool = False) -> None:
     """`shutil.rmtree(path)` under `AUDIO_DELETE_LOCK`. Blocking."""
     with AUDIO_DELETE_LOCK:
         shutil.rmtree(path, ignore_errors)
+
+
+def link_or_copy(src: Path, dst: Path) -> None:
+    """`dst` becomes the same file as `src` (a copy where links don't work)."""
+    tmp = dst.with_name(f"{dst.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        try:
+            os.link(src, tmp)
+        except FileNotFoundError:
+            raise
+        except OSError:
+            shutil.copy2(src, tmp)
+        tmp.replace(dst)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def compact_sidecars_sync() -> tuple[int, int, int] | None:
@@ -920,16 +994,20 @@ async def ensure_padded(
 
     For Ogg/Opus use `padded_opus_bytes` (nothing saved); this is its
     fallback for a stream the fast path can't pad, and always re-encodes."""
-    ppath = padded_path(doc_id, engine_id, voice_id, speed, chunk_id, ext, pad_ms)
-    if ppath.exists():
-        return ppath
     opath = opus_path(doc_id, engine_id, voice_id, speed, chunk_id)
-    tmp_ppath = ppath.with_name(f"{ppath.name}.{uuid.uuid4().hex}.tmp")
+    tmp_ppath = opath.with_name(f"{chunk_id}.pad{pad_ms}.{ext}.{uuid.uuid4().hex}.tmp")
     try:
         while True:
-            made_from = opath.stat()
-            opus_bytes = opath.read_bytes()
-            await pad_opus_to_file(opus_bytes, tmp_ppath, pad_ms, "webm" if ext == "webm" else "ogg")
+            part = await asyncio.to_thread(read_part, opath)
+            ppath, gain = await asyncio.to_thread(_levelled_path, opath, pad_ms, ext, part)
+            if ppath.exists():
+                return ppath
+            made_from = part.stat
+            try:
+                await pad_opus_to_file(_louder(part.opus, gain), tmp_ppath, pad_ms, "webm" if ext == "webm" else "ogg")
+            except RuntimeError:
+                opath.stat()  # FileNotFoundError: its folder was deleted meanwhile
+                raise
             # Saved only if it is still this part's audio: it can be made
             # again meanwhile, or be another part's after a re-extraction
             # (`audio_rematch`), and nothing would ever replace the copy.
@@ -942,7 +1020,42 @@ async def ensure_padded(
         tmp_ppath.unlink(missing_ok=True)
     # The unpadded `.webm` older versions cached is never served now.
     opath.with_suffix(".webm").unlink(missing_ok=True)
+    if gain:  # nor the one without the gain
+        opath.with_name(f"{chunk_id}.pad{pad_ms}.{ext}").unlink(missing_ok=True)
     return ppath
+
+
+class Part(NamedTuple):
+    opus: bytes
+    sidecar: dict[str, Any]
+    stat: os.stat_result  # of the `.opus`
+
+
+def read_part(opath: Path) -> Part:
+    """A part's audio and its sidecar, which belong together: the part can get
+    another voice's between two separate reads (#161). The sidecar is empty
+    when there is none that can be read. Blocking."""
+    with AUDIO_DELETE_LOCK, opath.open("rb") as f:
+        try:
+            sidecar = load_sidecar(opath.with_suffix(".json"))
+        except (OSError, ValueError, TypeError, AttributeError):
+            sidecar = {}
+        return Part(f.read(), sidecar if isinstance(sidecar, dict) else {}, os.fstat(f.fileno()))
+
+
+def _levelled_path(opath: Path, pad_ms: int, ext: str, part: Part | None = None) -> tuple[Path, float]:
+    """The padded file's path and the gain in it (`voice_levels`), which is
+    in the name so another gain is never served from the cache."""
+    gain = voice_levels.gain_db(opath, part)
+    level = f".g{round(gain * 10)}" if gain else ""
+    return opath.with_name(f"{opath.stem}.pad{pad_ms}{level}.{ext}"), gain
+
+
+def _louder(opus_bytes: bytes, gain: float) -> bytes:
+    try:
+        return ogg_opus.with_gain(opus_bytes, gain)
+    except ValueError:
+        return opus_bytes
 
 
 async def padded_opus_bytes(
@@ -1011,21 +1124,23 @@ async def opus_silence() -> list[bytes] | None:
 
 def padded_opus_bytes_sync(
     doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str,
-    pad_ms: int, silence: list[bytes],
+    pad_ms: int, silence: list[bytes], part: Part | None = None,
 ) -> bytes | None:
     """The chunk's `.opus` with pre-encoded [silence] appended, made in
     memory and synchronously (call off the event loop); nothing is saved.
     None when the stream can't be padded that way (the caller falls back to
     `ensure_padded`, which re-encodes and caches that). A re-encoded
-    `.pad<ms>.opus` already cached for this chunk is served as is."""
-    ppath = padded_path(doc_id, engine_id, voice_id, speed, chunk_id, "opus", pad_ms)
+    `.pad<ms>.opus` already cached for this chunk is served as is. `part`:
+    the audio to pad, when the caller has read it."""
+    opath = opus_path(doc_id, engine_id, voice_id, speed, chunk_id)
+    part = part or read_part(opath)
+    ppath, gain = _levelled_path(opath, pad_ms, "opus", part)
     try:
         return ppath.read_bytes()
     except FileNotFoundError:
         pass
-    opath = opus_path(doc_id, engine_id, voice_id, speed, chunk_id)
     try:
-        return ogg_opus.pad(opath.read_bytes(), pad_ms, silence)
+        return ogg_opus.with_gain(ogg_opus.pad(part.opus, pad_ms, silence), gain)
     except ValueError:
         return None
 
@@ -1034,7 +1149,7 @@ def padded_opus_bytes_sync(
 
 
 async def get_chunk_audio(
-    db: aiosqlite.Connection, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float
+    db: Reads, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float
 ) -> aiosqlite.Row | None:
     cur = await db.execute(
         "SELECT * FROM chunk_audio WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=?",
@@ -1044,7 +1159,29 @@ async def get_chunk_audio(
 
 
 async def set_status(
-    db: aiosqlite.Connection,
+    db: Database,
+    doc_id: str,
+    chunk_id: str,
+    engine_id: str,
+    voice_id: str,
+    speed: float,
+    new_status: ChunkAudioStatus,
+    *,
+    duration_s: float | None = None,
+    timing_source: str | None = None,
+    error: str | None = None,
+    path: str | None = None,
+    attempts: int | None = None,
+) -> None:
+    async with db.transaction() as tx:
+        await set_status_tx(
+            tx, doc_id, chunk_id, engine_id, voice_id, speed, new_status,
+            duration_s=duration_s, timing_source=timing_source, error=error, path=path, attempts=attempts,
+        )
+
+
+async def set_status_tx(
+    tx: Transaction,
     doc_id: str,
     chunk_id: str,
     engine_id: str,
@@ -1073,7 +1210,7 @@ async def set_status(
         updates.append("path = excluded.path")
     if attempts is not None:
         updates.append("attempts = excluded.attempts")
-    await db.execute(
+    await tx.execute(
         "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, "
         "duration_s, timing_source, attempts, error, path, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
         "ON CONFLICT(doc_id, chunk_id, engine_id, voice_id, speed) DO UPDATE SET " + ", ".join(updates),
@@ -1082,23 +1219,23 @@ async def set_status(
             duration_s, timing_source, attempts or 0, error, path, now,
         ),
     )
-    await db.commit()
 
 
 async def increment_attempts(
-    db: aiosqlite.Connection, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float
+    db: Database, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float
 ) -> int:
-    row = await get_chunk_audio(db, doc_id, chunk_id, engine_id, voice_id, speed)
-    attempts = (row["attempts"] if row else 0) + 1
-    await set_status(
-        db, doc_id, chunk_id, engine_id, voice_id, speed,
-        row["status"] if row else "pending", attempts=attempts,
-    )
+    async with db.transaction() as tx:
+        row = await get_chunk_audio(tx, doc_id, chunk_id, engine_id, voice_id, speed)
+        attempts = (row["attempts"] if row else 0) + 1
+        await set_status_tx(
+            tx, doc_id, chunk_id, engine_id, voice_id, speed,
+            row["status"] if row else "pending", attempts=attempts,
+        )
     return attempts
 
 
 async def readiness_map(
-    db: aiosqlite.Connection,
+    db: Database,
     doc_id: str,
     chunks: list[dict[str, Any]],
     engine_id: str | None,
@@ -1136,14 +1273,14 @@ async def readiness_map(
                 # made, as `synthesis_summary` says.
                 if resolved in ("ready", "degraded"):
                     resolved = "pending"
-                out[c["id"]] = resolved  # type: ignore[assignment]
+                out[c["id"]] = resolved
         return out
 
     return await asyncio.to_thread(_compute)
 
 
 async def synthesis_summary(
-    db: aiosqlite.Connection,
+    db: Database,
     doc_id: str,
     engine_id: str | None,
     voice_id: str | None,
@@ -1189,10 +1326,6 @@ async def synthesis_summary(
         # `_SUMMARY_CACHE`): the book's chunk list, its audio folder, and
         # how many of its rows are in each state (one grouped query on the
         # covering index).
-        # `execute_fetchall`, not `execute` + `fetchall`: `execute` already
-        # steps to the first row, and the scheduler's writes to chunk_audio
-        # on this same connection can land before `fetchall` -- a GROUP BY
-        # read across them returned garbage (a NULL status group).
         rows = await db.execute_fetchall(
             "SELECT status, COUNT(*) AS n FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? "
             "GROUP BY status",
@@ -1242,7 +1375,7 @@ async def synthesis_summary(
         return {"counts": counts, "per_chapter": per_chapter, "total": len(chunks)}
 
     out = await asyncio.to_thread(_compute)
-    if cache_key is not None:
+    if cache_key is not None and cache_state is not None:
         with _SUMMARY_LOCK:
             _SUMMARY_CACHE[cache_key] = (cache_state, copy.deepcopy(out))
             _SUMMARY_CACHE.move_to_end(cache_key)

@@ -17,8 +17,9 @@ import zipfile
 import zlib
 from html import escape
 from pathlib import Path
+from typing import Any
 
-from lxml import etree
+from lxml import etree  # pyright: ignore[reportAttributeAccessIssue] -- compiled, ships no types
 
 from .epub_reader import MAX_ENTRY_BYTES, MAX_TOTAL_BYTES, ManifestItem
 from .generated_book import BookFileError, GeneratedBook, remove_control_chars
@@ -362,7 +363,7 @@ class DocxBook(GeneratedBook):
 
     def _note(self, kind: str, note_id: str) -> None:
         # Each note once; popping also stops a note that refers to itself.
-        note = self._notes[kind].pop(note_id, None)
+        note: Any = self._notes[kind].pop(note_id, None)
         if note is None:
             return
         texts = [self._inline(p, []) for p in note.iter() if _name(p) == "p"]

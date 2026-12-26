@@ -13,6 +13,8 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field
 
+from app.text_input import PlainText
+
 DocumentStatus = Literal["uploaded", "extracting", "ready", "failed"]
 JobStatus = Literal["pending", "running", "done", "failed", "cancelled"]
 JobKind = Literal["extract", "export"]
@@ -48,7 +50,7 @@ class Document(BaseModel):
     id: str
     title: str
     filename: str
-    # Derived from `filename`'s extension (see `routers/documents.py::
+    # Derived from `filename`'s extension (see `services/documents.py::
     # _format_from_filename`) rather than a DB column -- cheap to derive,
     # and it's exactly what decided which `source.<ext>` was written at
     # upload time. `page_count` is pages for pdf, spine-document count
@@ -85,6 +87,8 @@ class Document(BaseModel):
     language: str | None = None
     detected_language: str | None = None
     language_override: str | None = None
+    # The user learns its language with this book (off until turned on).
+    learning: bool = False
     # The imported file's path relative to the library folder root, set
     # only for documents auto-imported from the configured library folder
     # (see app/services/library_sync.py -- via `POST /api/library/sync` or
@@ -98,8 +102,8 @@ class Document(BaseModel):
     # actually playing. See scheduler/queue_selection.py::QueueSelector.docs_for_engine.
     background_synthesis: bool = False
     # Whether `GET /api/docs/{id}/cover` has an image to serve. Derived at
-    # read time from `doc_dir.glob("cover.*")` (see `routers/documents.py::
-    # _row_to_document`), the same way `format` is derived from `filename`
+    # read time from `doc_dir.glob("cover.*")` (see `services/documents.py::
+    # row_to_document`), the same way `format` is derived from `filename`
     # -- no DB column/migration needed, since this is purely a filesystem
     # fact (see `app/services/extraction.py`'s cover-generation code).
     has_cover: bool = False
@@ -165,6 +169,10 @@ class AudioModeUpdate(BaseModel):
 class DocumentSettingsUpdate(BaseModel):
     engine_id: str | None = None
     voice_id: VoiceId | None = None
+    # With a new voice: the part being listened to. Parts before it keep the
+    # voice they were made in (services/mixed_voices.py). Left out = the
+    # saved position.
+    from_chunk_id: str | None = None
     background_synthesis: bool | None = None
     # Range 0.5-3.5 (same as the web/phone UIs); anything outside it is a
     # 422 rather than silently clamped. Quantized to 0.05 by the routers
@@ -176,6 +184,7 @@ class DocumentSettingsUpdate(BaseModel):
     skip_front_matter: bool | None = None
     skip_references: bool | None = None
     finished: bool | None = None
+    learning: bool | None = None
     # Only `false` is accepted ("Keep this book") -- a kept document can't
     # be turned back into a listen-only one (400, see update_settings).
     ephemeral: bool | None = None
@@ -186,9 +195,9 @@ class DocumentDetailsUpdate(BaseModel):
     blank/null author, series or series_index clears it, and a blank/null
     language means automatic."""
 
-    title: str | None = Field(default=None, max_length=500)
-    author: str | None = Field(default=None, max_length=500)
-    series: str | None = Field(default=None, max_length=500)
+    title: PlainText | None = Field(default=None, max_length=500)
+    author: PlainText | None = Field(default=None, max_length=500)
+    series: PlainText | None = Field(default=None, max_length=500)
     series_index: float | None = Field(default=None, ge=0, le=100000)
     language: str | None = Field(default=None, max_length=35)
 
@@ -265,9 +274,6 @@ class Settings(BaseModel):
     # memory (services/engine_scaler.py). None (the default; an empty field
     # in Settings) = no limit, capped internally at 24 engines.
     parallel_prepare: int | None = Field(default=None, ge=1, le=24)
-    # GLOBAL: remember which engine pool size held before (pool size and
-    # VRAM used by other apps only) and go back to it fast. Off deletes it.
-    learn_pool_size: bool = True
     # GLOBAL: Opus bitrate (kbps) NEW audio is encoded at ("Audio quality":
     # 16 smallest / 24 small, the default / 32 balanced / 48 best). Live
     # (audio_store.set_opus_bitrate_kbps); parts already made keep their bitrate.
@@ -281,6 +287,17 @@ class Settings(BaseModel):
     # Voices marked as favourites, in the order they were added. Kept as
     # engine + voice, whether or not either is installed right now.
     favourite_voices: list[VoiceRef] = Field(default_factory=list)
+    # GLOBAL: when a book changes voice, the parts already heard keep theirs
+    # (services/mixed_voices.py). Counts from the next voice change on.
+    keep_earlier_voices: bool = True
+    # Language learning (#325), primary subtags ("es"): the languages the
+    # user reads already, and (read only) those of the books in Learning.
+    languages_read: list[str] = Field(default_factory=list)
+    languages_learning: list[str] = Field(default_factory=list)
+    # GLOBAL: books in the library folder are named after their title
+    # (services/library_tidy.py). Off unless the user turns it on; then a folder
+    # with books in it is still only touched after `POST /api/library/tidy`.
+    organize_library: bool = False
 
 
 class SettingsUpdate(BaseModel):
@@ -316,7 +333,10 @@ class SettingsUpdate(BaseModel):
     # automatic); absent leaves it unchanged (see `model_fields_set` in
     # routers/settings.py::update_settings).
     parallel_prepare: int | None = Field(default=None, ge=1, le=24)
-    learn_pool_size: bool | None = None
+    keep_earlier_voices: bool | None = None
+    # Replaces the whole list.
+    languages_read: list[str] | None = Field(default=None, max_length=30)
+    organize_library: bool | None = None
     opus_bitrate_kbps: OpusBitrate | None = None
     # Replaces the whole map (absent/None = unchanged, {} = all automatic).
     preferred_voices: dict[str, dict[str, str]] | None = None
@@ -326,7 +346,8 @@ class SettingsUpdate(BaseModel):
 
 class PositionUpdate(BaseModel):
     position_sentence_id: str | None = None
-    position_offset_s: float = 0.0
+    # A NaN made the write fail, an Infinity was saved and read back as null (#262).
+    position_offset_s: float = Field(default=0.0, ge=0, allow_inf_nan=False)
 
 
 class Job(BaseModel):
@@ -393,6 +414,19 @@ class GenerationItem(BaseModel):
     eta_s: float | None
 
 
+class DiskFull(BaseModel):
+    """The disk holding the data folder is full (#243), or the folder can't
+    be written to (#244, `kind="not_writable"`): preparing waits, and goes
+    on by itself once it can save again. See `services/disk_space.py`."""
+
+    kind: Literal["full", "not_writable"] = "full"
+
+    # What to tell the user, e.g. "The disk is full: free some space for
+    # Kotoba to go on preparing audio (12 MB free)."
+    message: str
+    free_bytes: int | None = None
+
+
 class GenerationState(BaseModel):
     """`GET /api/generation`'s payload, and the body of every
     `generation.queue` SSE event (published on the global topic, see
@@ -409,6 +443,10 @@ class GenerationState(BaseModel):
     # not being synthesized in the background; only the playing doc is.
     # Independent of `paused`, which stops everything.
     downloads_paused: bool = False
+    # The disk is full (#243): no audio can be saved until there is room.
+    # Preparing goes on by itself then; the player and the Queue page say so
+    # meanwhile, rather than waiting without a word.
+    disk_full: DiskFull | None = None
     # A SINGLE primary doc, for a caller that only looks at one field
     # (kept for backward compat / simple readers -- prefer `items[*].state`
     # plus `playing_item` for the full, honest, possibly-multi-engine
@@ -443,6 +481,44 @@ class GenerationState(BaseModel):
     rate_chunks_per_s: float | None
     remaining_total: int
     eta_s: float | None
+
+
+class TimelineChapter(BaseModel):
+    title: str
+    start_ms: int
+    end_ms: int
+
+
+class TimelineSegment(BaseModel):
+    """One part that has audio in an export: its audio plus the pause after it."""
+
+    chunk_id: str
+    # Same id space as `position_sentence_id`: the part's first sentence.
+    sentence_id: str
+    # Every sentence of the part, in order, so a position on any of them
+    # leads to this segment.
+    sentence_ids: list[str]
+    start_ms: int
+    end_ms: int
+
+
+class ExportTimeline(BaseModel):
+    """`<export file>.timeline.json`: what the phone needs to follow the book
+    while it plays the exported file."""
+
+    export_id: str
+    doc_id: str
+    duration_ms: int
+    chapters: list[TimelineChapter]
+    segments: list[TimelineSegment]
+
+
+class ExportStarted(BaseModel):
+    job_id: str
+    # How much of it was already there: {"done": n, "total": n}.
+    resumed_from: dict[str, int] | None = None
+    # Only sent for an export that was running already.
+    already_running: bool = False
 
 
 class ChunkReadiness(BaseModel):
@@ -496,18 +572,18 @@ class BookmarkCreate(BaseModel):
     id: str | None = Field(default=None, min_length=8, max_length=64)
     sentence_id: str
     end_sentence_id: str | None = None
-    offset_s: float = Field(default=0.0, ge=0)
+    offset_s: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     # Fallbacks for when the api can't read the book's text itself.
-    quote: str | None = None
-    chapter_title: str | None = None
-    note: str | None = Field(default=None, max_length=10000)
+    quote: PlainText | None = None
+    chapter_title: PlainText | None = None
+    note: PlainText | None = Field(default=None, max_length=10000)
     created_at: str | None = None
     updated_at: str | None = None
 
 
 class BookmarkUpdate(BaseModel):
-    note: str | None = Field(default=None, max_length=10000)
-    offset_s: float | None = Field(default=None, ge=0)
+    note: PlainText | None = Field(default=None, max_length=10000)
+    offset_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     updated_at: str | None = None
 
 
@@ -525,11 +601,11 @@ class Collection(BaseModel):
 
 
 class CollectionCreate(BaseModel):
-    name: str
+    name: PlainText
 
 
 class CollectionUpdate(BaseModel):
-    name: str
+    name: PlainText
 
 
 class IdList(BaseModel):

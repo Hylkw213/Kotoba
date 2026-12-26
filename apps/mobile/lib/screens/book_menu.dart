@@ -7,6 +7,7 @@ import '../logic/library_view.dart' show seriesLabel;
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
 import '../widgets/cover.dart';
+import '../ui/ui.dart';
 
 enum BookMenuAction {
   finish,
@@ -16,6 +17,9 @@ enum BookMenuAction {
   dequeue,
   unprepare,
   download,
+  learn,
+  translation,
+  unlearn,
   collections,
   edit,
   reextract,
@@ -31,21 +35,29 @@ List<BookMenuAction> bookMenuActions(
   DesktopQueueItem? queued,
   bool prepared = false,
   bool onPhone = false,
+  bool? audioOnPhone,
 }) {
   final ready = doc.isReady;
+  // In the Library with only its text (or some audio): the computer has
+  // made (some of) it since, so there is audio to send (#344).
+  final more =
+      onPhone && !(audioOnPhone ?? onPhone) && (prepared || queued != null);
   return [
     // The toggle follows the mark itself, as on the desktop: a book read to
     // the end without one still offers "Mark as finished".
     if (ready) doc.finished ? BookMenuAction.unfinish : BookMenuAction.finish,
+    // The text and whatever audio is made; the phone voice reads the rest.
+    if (ready && (!onPhone || more)) BookMenuAction.download,
     if (ready && queued == null && !prepared) BookMenuAction.prepare,
     if (ready && queued != null && !queued.isGenerating)
       BookMenuAction.prepareNext,
     if (ready && queued != null) BookMenuAction.dequeue,
     if (ready && queued == null && prepared) BookMenuAction.unprepare,
-    // Prepare's sheet downloads too; on its own only for a book the
-    // computer already has (or is making).
-    if (ready && !onPhone && (queued != null || prepared))
-      BookMenuAction.download,
+    if (doc.learning) ...[
+      BookMenuAction.translation,
+      BookMenuAction.unlearn,
+    ] else if (ready)
+      BookMenuAction.learn,
     BookMenuAction.collections,
     BookMenuAction.edit,
     if (doc.status != 'extracting') BookMenuAction.reextract,
@@ -56,11 +68,14 @@ List<BookMenuAction> bookMenuActions(
 String bookMenuLabel(BookMenuAction a) => switch (a) {
   BookMenuAction.finish => 'Mark as finished',
   BookMenuAction.unfinish => 'Mark as unfinished',
-  BookMenuAction.prepare => 'Prepare',
+  BookMenuAction.prepare => 'Prepare and send',
   BookMenuAction.prepareNext => 'Prepare next',
   BookMenuAction.dequeue => 'Remove from queue',
   BookMenuAction.unprepare => 'Remove from Prepared',
-  BookMenuAction.download => 'Download to this phone',
+  BookMenuAction.download => 'Send to phone',
+  BookMenuAction.learn => 'Add to Language learning…',
+  BookMenuAction.translation => 'Translation…',
+  BookMenuAction.unlearn => 'Remove from Language learning',
   BookMenuAction.collections => 'Add to collection…',
   BookMenuAction.edit => 'Edit details',
   BookMenuAction.reextract => 'Re-extract text',
@@ -74,7 +89,10 @@ IconData _icon(BookMenuAction a) => switch (a) {
   BookMenuAction.prepareNext => Icons.vertical_align_top_rounded,
   BookMenuAction.dequeue => Icons.remove_circle_outline_rounded,
   BookMenuAction.unprepare => Icons.remove_circle_outline_rounded,
-  BookMenuAction.download => Icons.download_outlined,
+  BookMenuAction.download => Icons.send_to_mobile_outlined,
+  BookMenuAction.learn => Icons.school_outlined,
+  BookMenuAction.translation => Icons.translate_rounded,
+  BookMenuAction.unlearn => Icons.remove_circle_outline_rounded,
   BookMenuAction.collections => Icons.playlist_add_rounded,
   BookMenuAction.edit => Icons.edit_outlined,
   BookMenuAction.reextract => Icons.refresh_rounded,
@@ -84,8 +102,14 @@ IconData _icon(BookMenuAction a) => switch (a) {
 String? _hint(BookMenuAction a) => switch (a) {
   BookMenuAction.dequeue => 'The audio made so far is kept',
   BookMenuAction.unprepare => 'Clears the mark; the audio is kept',
-  BookMenuAction.prepare => 'On your computer, and download to this phone',
+  BookMenuAction.prepare =>
+    'Choose a voice; it comes to this phone when it is ready',
+  BookMenuAction.download =>
+    'The text and the audio made so far; the phone voice reads the rest',
   BookMenuAction.prepareNext => 'Moves it to the front of the queue',
+  BookMenuAction.learn => 'With a translation, and what each word means',
+  BookMenuAction.unlearn => 'Its translation and your words are kept',
+  BookMenuAction.reextract => "Reads the book's file again, for new chapters",
   _ => null,
 };
 
@@ -96,6 +120,7 @@ String bookMenuState(
   DesktopQueueItem? queued,
   bool prepared = false,
   bool onPhone = false,
+  bool? audioOnPhone,
 }) {
   if (!doc.isReady) {
     return doc.status == 'error' || doc.status == 'failed'
@@ -113,13 +138,239 @@ String bookMenuState(
           : "#${q.position + 1} in your computer's queue"
     else if (prepared)
       'Prepared',
-    if (onPhone) 'On this phone',
+    if (onPhone)
+      (audioOnPhone ?? true) ? 'On this phone' : 'Its text on this phone',
   ].join(' · ');
 }
 
-/// The book menu: a sheet with the book's cover and title, then its
-/// actions. Everything here changes the book on the computer, so offline the
-/// entries are shown but can't be chosen. Returns the chosen entry.
+/// What the Library's menu offers for a book on this phone (#344).
+enum PhoneBookAction {
+  finish('Mark as finished', Icons.check_circle_outline_rounded),
+  unfinish('Mark as unfinished', Icons.undo_rounded),
+  getRest('Get the rest of the audio', Icons.record_voice_over_outlined),
+  pause('Pause download', Icons.pause_rounded),
+  resume('Resume download', Icons.download_outlined),
+  learn('Add to Language learning…', Icons.school_outlined),
+  translation('Translation…', Icons.translate_rounded),
+  unlearn('Remove from Language learning', Icons.remove_circle_outline_rounded),
+  stopFile('Stop making the file', Icons.stop_circle_outlined),
+  retryFile('Try again', Icons.refresh_rounded),
+  dismissFile('Forget the failed file', Icons.close_rounded),
+  send('Send to computer', Icons.upload_file_rounded),
+  remove('Remove from this phone', Icons.delete_outline_rounded);
+
+  const PhoneBookAction(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+/// The menu of a book in the Library: its title, where it stands
+/// ([state]), then [actions]. Returns the chosen one.
+Future<PhoneBookAction?> showPhoneBookMenu(
+  BuildContext context,
+  DocSummary doc, {
+  required String state,
+  required List<PhoneBookAction> actions,
+}) => showSheet<PhoneBookAction>(
+  context,
+  safeArea: false,
+  builder: (ctx) {
+    final theme = Theme.of(ctx);
+    final muted = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return SafeArea(
+      child: SingleChildScrollView(
+        key: const Key('phone-book-menu'),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+              child: Row(
+                children: [
+                  CoverImage(doc, width: 44, height: 66),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          doc.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium,
+                        ),
+                        if (doc.author case final a?)
+                          Text(
+                            a,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: muted,
+                          ),
+                        const SizedBox(height: 4),
+                        Text(
+                          state,
+                          key: const Key('phone-book-state'),
+                          style: muted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            for (final a in actions)
+              ListTile(
+                key: Key('phone-book-${a.name}'),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                leading: Icon(a.icon),
+                title: Text(a.label),
+                onTap: () => Navigator.pop(ctx, a),
+              ),
+          ],
+        ),
+      ),
+    );
+  },
+);
+
+enum AddBookAction { send, learn }
+
+/// The add button: a book to listen to, which goes on this phone or
+/// ([toComputer]) to the computer, or one to learn a language with, for
+/// which the computer has to be in reach ([connected]).
+Future<AddBookAction?> showAddBookMenu(
+  BuildContext context, {
+  required bool connected,
+  bool toComputer = false,
+}) => showSheet<AddBookAction>(
+  context,
+  builder: (ctx) => Column(
+    key: const Key('add-book-menu'),
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      ListTile(
+        key: const Key('add-send'),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+        leading: Icon(
+          toComputer ? Icons.upload_file_rounded : Icons.menu_book_outlined,
+        ),
+        title: Text(toComputer ? 'Send a book' : 'Add a book'),
+        subtitle: const Text('To listen to and read'),
+        onTap: () => Navigator.pop(ctx, AddBookAction.send),
+      ),
+      ListTile(
+        key: const Key('add-learn'),
+        enabled: connected,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+        leading: const Icon(Icons.school_outlined),
+        title: const Text('Add a language book'),
+        subtitle: Text(
+          connected
+              ? 'In a language you are learning, with its translation'
+              : 'Needs your computer in reach',
+        ),
+        onTap: () => Navigator.pop(ctx, AddBookAction.learn),
+      ),
+      const SizedBox(height: 8),
+    ],
+  ),
+);
+
+enum UploadAction { retry, readHere, cancel }
+
+/// The menu of a file on its way to the computer: [detail] says where it
+/// stands, then whichever of [actions] apply.
+Future<UploadAction?> showUploadMenu(
+  BuildContext context,
+  DocSummary doc, {
+  required String detail,
+  required List<UploadAction> actions,
+}) => showSheet<UploadAction>(
+  context,
+  safeArea: false,
+  builder: (ctx) {
+    final theme = Theme.of(ctx);
+    final muted = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return SafeArea(
+      child: SingleChildScrollView(
+        key: const Key('upload-menu'),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    doc.filename,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(detail, key: const Key('upload-detail'), style: muted),
+                ],
+              ),
+            ),
+            if (actions.isNotEmpty) const Divider(height: 1),
+            for (final a in actions)
+              ListTile(
+                key: Key('upload-${a.name}'),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                leading: Icon(switch (a) {
+                  UploadAction.retry => Icons.refresh_rounded,
+                  UploadAction.readHere => Icons.menu_book_rounded,
+                  UploadAction.cancel => Icons.close_rounded,
+                }),
+                title: Text(switch (a) {
+                  UploadAction.retry => 'Try sending again',
+                  UploadAction.readHere => 'Read on this phone',
+                  UploadAction.cancel => "Don't send",
+                }),
+                onTap: () => Navigator.pop(ctx, a),
+              ),
+          ],
+        ),
+      ),
+    );
+  },
+);
+
+/// Asks before taking [doc] off this phone. A book of the computer's
+/// ([onComputer]) stays there, and can be sent again.
+Future<bool> confirmRemoveFromPhone(
+  BuildContext context,
+  DocSummary doc, {
+  bool onComputer = false,
+}) async {
+  final ok = await showConfirmDialog(
+    context,
+    key: const Key('confirm-remove-local'),
+    title: 'Remove “${doc.title}”?',
+    message: onComputer
+        // The text stays: the phone keeps the text of every book of the
+        // computer's for its own voice (TextLibrary), until the computer
+        // drops the book.
+        ? 'Its audio and files are removed from this phone, and it leaves '
+              'your Library. The book stays on your computer, and you can '
+              'send it here again.'
+        : 'The book, your place in it and its bookmarks are removed from '
+              "this phone. This can't be undone.",
+    confirmLabel: 'Remove',
+    confirmKey: const Key('confirm-remove'),
+    destructive: true,
+  );
+  return ok == true;
+}
+
 Future<BookMenuAction?> showBookMenu(
   BuildContext context,
   DocSummary doc, {
@@ -127,17 +378,18 @@ Future<BookMenuAction?> showBookMenu(
   DesktopQueueItem? queued,
   bool prepared = false,
   bool onPhone = false,
+  bool? audioOnPhone,
 }) {
   final actions = bookMenuActions(
     doc,
     queued: queued,
     prepared: prepared,
     onPhone: onPhone,
+    audioOnPhone: audioOnPhone,
   );
-  return showModalBottomSheet<BookMenuAction>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
+  return showSheet<BookMenuAction>(
+    context,
+    safeArea: false,
     builder: (ctx) {
       final theme = Theme.of(ctx);
       final cs = theme.colorScheme;
@@ -152,6 +404,7 @@ Future<BookMenuAction?> showBookMenu(
         queued: queued,
         prepared: prepared,
         onPhone: onPhone,
+        audioOnPhone: audioOnPhone,
       );
       return SafeArea(
         child: ConstrainedBox(
@@ -289,32 +542,17 @@ class _MenuEntry extends StatelessWidget {
 
 /// Asks before moving [doc] to the computer's Trash. True = delete.
 Future<bool> confirmDeleteBook(BuildContext context, DocSummary doc) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      key: const Key('confirm-delete-book'),
-      title: Text('Delete “${doc.title}”?'),
-      content: const Text(
+  final ok = await showConfirmDialog(
+    context,
+    key: const Key('confirm-delete-book'),
+    title: 'Delete “${doc.title}”?',
+    message:
         'It moves to the Trash in Kotoba on your computer, where you can '
-        'restore it for 7 days. Anything downloaded to this phone stays '
-        'until you remove it in Downloads.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          key: const Key('confirm-delete'),
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(c).colorScheme.error,
-            foregroundColor: Theme.of(c).colorScheme.onError,
-          ),
-          onPressed: () => Navigator.pop(c, true),
-          child: const Text('Delete'),
-        ),
-      ],
-    ),
+        'restore it for 7 days. If it is on this phone, it stays in the '
+        'Library until you remove it there.',
+    confirmLabel: 'Delete',
+    confirmKey: const Key('confirm-delete'),
+    destructive: true,
   );
   return ok == true;
 }
@@ -322,48 +560,34 @@ Future<bool> confirmDeleteBook(BuildContext context, DocSummary doc) async {
 /// Asks before moving [count] selected books to the computer's Trash.
 Future<bool> confirmDeleteBooks(BuildContext context, int count) async {
   final noun = count == 1 ? '1 book' : '$count books';
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      key: const Key('confirm-delete-books'),
-      title: Text('Delete $noun?'),
-      content: Text(
+  final ok = await showConfirmDialog(
+    context,
+    key: const Key('confirm-delete-books'),
+    title: 'Delete $noun?',
+    message:
         '${count == 1 ? 'It moves' : 'They move'} to the Trash in Kotoba on '
         'your computer, where you can restore '
-        '${count == 1 ? 'it' : 'them'} for 7 days. Anything downloaded to '
-        'this phone stays until you remove it in Downloads.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          key: const Key('confirm-delete'),
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(c).colorScheme.error,
-            foregroundColor: Theme.of(c).colorScheme.onError,
-          ),
-          onPressed: () => Navigator.pop(c, true),
-          child: Text('Delete $noun'),
-        ),
-      ],
-    ),
+        '${count == 1 ? 'it' : 'them'} for 7 days. Books on this phone stay '
+        'in the Library until you remove them there.',
+    confirmLabel: 'Delete $noun',
+    confirmKey: const Key('confirm-delete'),
+    destructive: true,
   );
   return ok == true;
 }
 
 /// Selection mode's More sheet: the bulk actions the action bar has no room
 /// for. Returns the chosen one.
-enum SelectionMoreAction { unfinish, dequeue, reextract, delete }
+enum SelectionMoreAction { finish, unfinish, dequeue, reextract, delete }
 
 Future<SelectionMoreAction?> showSelectionMore(
   BuildContext context, {
   required int count,
   required bool anyQueued,
-}) => showModalBottomSheet<SelectionMoreAction>(
-  context: context,
-  showDragHandle: true,
+}) => showSheet<SelectionMoreAction>(
+  context,
+  isScrollControlled: false,
+  safeArea: false,
   builder: (ctx) {
     final theme = Theme.of(ctx);
     final error = theme.colorScheme.error;
@@ -393,6 +617,11 @@ Future<SelectionMoreAction?> showSelectionMore(
               count == 1 ? '1 book selected' : '$count books selected',
               style: theme.textTheme.titleMedium,
             ),
+          ),
+          entry(
+            SelectionMoreAction.finish,
+            Icons.check_circle_outline_rounded,
+            'Mark as finished',
           ),
           entry(
             SelectionMoreAction.unfinish,
@@ -427,42 +656,28 @@ Future<SelectionMoreAction?> showSelectionMore(
 
 /// Asks before re-reading [doc]'s file on the computer. True = go ahead.
 Future<bool> confirmReextract(BuildContext context) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      key: const Key('confirm-reextract'),
-      title: const Text('Re-extract the text?'),
-      content: const Text(
+  final ok = await showConfirmDialog(
+    context,
+    key: const Key('confirm-reextract'),
+    title: 'Re-extract the text?',
+    message:
         'Your computer reads the book’s file again and rebuilds its chapters '
         'and text. Audio for text that didn’t change is kept.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          key: const Key('confirm-reextract-go'),
-          onPressed: () => Navigator.pop(c, true),
-          child: const Text('Re-extract'),
-        ),
-      ],
-    ),
+    confirmLabel: 'Re-extract',
+    confirmKey: const Key('confirm-reextract-go'),
   );
   return ok == true;
 }
 
 /// A sheet with a form that sits above the keyboard.
-Future<T?> _formSheet<T>(BuildContext context, Widget child) =>
-    showModalBottomSheet<T>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-        child: SafeArea(child: SingleChildScrollView(child: child)),
-      ),
-    );
+Future<T?> _formSheet<T>(BuildContext context, Widget child) => showSheet<T>(
+  context,
+  safeArea: false,
+  builder: (ctx) => Padding(
+    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+    child: SafeArea(child: SingleChildScrollView(child: child)),
+  ),
+);
 
 /// "Edit details": title, author, series and the book's number in it, saved
 /// on the computer as overrides (re-extracting never undoes them). Returns
@@ -939,9 +1154,13 @@ class _ManageCollectionsState extends State<_ManageCollections> {
   }
 
   Future<void> _rename(PhoneCollection c) async {
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) => _RenameDialog(initial: c.name),
+    final name = await showTextInputDialog(
+      context,
+      title: 'Rename collection',
+      label: 'Name',
+      confirmLabel: 'Rename',
+      initial: c.name,
+      fieldKey: const Key('rename-collection'),
     );
     if (name == null || name == c.name || !mounted) return;
     await _run(() async {
@@ -951,26 +1170,13 @@ class _ManageCollectionsState extends State<_ManageCollections> {
   }
 
   Future<void> _delete(PhoneCollection c) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        key: const Key('confirm-delete-collection'),
-        title: Text('Remove “${c.name}”?'),
-        content: const Text(
-          'Only the collection goes; its books stay in your library.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            key: const Key('confirm-delete-collection-go'),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
+    final ok = await showConfirmDialog(
+      context,
+      key: const Key('confirm-delete-collection'),
+      title: 'Remove “${c.name}”?',
+      message: 'Only the collection goes; its books stay in your library.',
+      confirmLabel: 'Remove',
+      confirmKey: const Key('confirm-delete-collection-go'),
     );
     if (ok != true || !mounted) return;
     await _run(() async {
@@ -1082,50 +1288,4 @@ class _ManageCollectionsState extends State<_ManageCollections> {
       ),
     );
   }
-}
-
-class _RenameDialog extends StatefulWidget {
-  const _RenameDialog({required this.initial});
-  final String initial;
-  @override
-  State<_RenameDialog> createState() => _RenameDialogState();
-}
-
-class _RenameDialogState extends State<_RenameDialog> {
-  late final _ctl = TextEditingController(text: widget.initial);
-
-  @override
-  void dispose() {
-    _ctl.dispose();
-    super.dispose();
-  }
-
-  void _done() {
-    final v = _ctl.text.trim();
-    if (v.isNotEmpty) Navigator.pop(context, v);
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Rename collection'),
-    content: TextField(
-      key: const Key('rename-collection'),
-      controller: _ctl,
-      autofocus: true,
-      decoration: const InputDecoration(labelText: 'Name'),
-      textCapitalization: TextCapitalization.sentences,
-      onChanged: (_) => setState(() {}),
-      onSubmitted: (_) => _done(),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: _ctl.text.trim().isEmpty ? null : _done,
-        child: const Text('Rename'),
-      ),
-    ],
-  );
 }

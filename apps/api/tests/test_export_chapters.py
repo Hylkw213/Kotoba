@@ -17,6 +17,7 @@ from app.services import export
 from tests.fake_engine import FakeEngine
 from tests.test_export import _ffprobe_chapters, _insert_doc, _job, _make_ctx, _wait_for_job
 from tests.test_exports_list import _submit_export, _wait_for_status, _wire_fake_engine
+from tests.dbwrite import write
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -64,8 +65,7 @@ def _write_book(doc_id: str = DOC) -> list[dict]:
 async def _book(client, title: str = "Alice") -> tuple[FakeEngine, list[dict]]:
     engine = await _wire_fake_engine(client, DOC)
     chunks = _write_book()
-    await client.app.state.db.execute("UPDATE documents SET title = ? WHERE id = ?", (title, DOC))
-    await client.app.state.db.commit()
+    await write(client.app.state.db, "UPDATE documents SET title = ? WHERE id = ?", (title, DOC))
     return engine, chunks
 
 
@@ -155,8 +155,7 @@ async def test_a_running_export_is_only_reused_for_the_same_chapters(data_dir, c
     async def running(**body) -> str:
         job_id = (await _post(client, **body)).json()["job_id"]
         await _wait_for_status(client, job_id, "done")
-        await db.execute("UPDATE jobs SET status = 'running' WHERE id = ?", (job_id,))
-        await db.commit()
+        await write(db, "UPDATE jobs SET status = 'running' WHERE id = ?", (job_id,))
         return job_id
 
     part = await running(chapter_ids=["ch-1", "ch-2"])

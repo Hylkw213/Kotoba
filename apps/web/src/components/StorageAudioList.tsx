@@ -3,23 +3,13 @@ import * as api from "../api/client";
 import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import type { StorageAudio } from "../api/types";
 import { useReaderStore } from "../store/reader";
+import { formatBytes } from "../lib/format";
+import { Button, EmptyState, ErrorText } from "../ui";
 
 /** While a book is being prepared storage changes with no event, so it is
  * re-read on a slow safety net (`storage.changed` covers deletions at once). */
 const REFRESH_MS = 30_000;
 const THROTTLE_MS = 1_500;
-
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let v = bytes / 1024;
-  let i = 0;
-  while (v >= 1000 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
-}
 
 /** Settings → Storage: the audio kept on this computer, per book,
  * until it is deleted here. "Delete audio" asks inline before it runs. */
@@ -94,17 +84,22 @@ export function StorageAudioList() {
   if (!data) return <p className="settings-loading">{loadError ?? "Loading…"}</p>;
 
   const docs = data.docs.filter((d) => d.audio_bytes > 0);
+  // The total counts exported files too, which this list doesn't show.
+  const exportsBytes = data.docs.reduce((n, d) => n + d.exports_bytes, 0);
 
   return (
     <div className="storage-audio">
-      <p className="storage-audio-total">{formatBytes(data.total_bytes)} on this computer</p>
+      <p className="storage-audio-total">
+        {formatBytes(data.total_bytes)} on this computer
+        {exportsBytes > 0 && ` (${formatBytes(exportsBytes)} of it exported audiobooks)`}
+      </p>
       {loadError && (
-        <div className="settings-error" role="alert">
+        <ErrorText as="div" className="settings-error">
           {loadError}
-        </div>
+        </ErrorText>
       )}
       {docs.length === 0 ? (
-        <p className="storage-audio-empty">No audio is stored on this computer.</p>
+        <EmptyState>No audio is stored on this computer.</EmptyState>
       ) : (
         <ul className="storage-audio-list">
           {docs.map((d) => {
@@ -130,31 +125,30 @@ export function StorageAudioList() {
                   </span>
                   <span className="storage-audio-detail">{detail}</span>
                   {rowError?.id === d.doc_id && (
-                    <span className="settings-error" role="alert">
+                    <ErrorText as="span" className="settings-error">
                       {rowError.message}
-                    </span>
+                    </ErrorText>
                   )}
                 </div>
                 <span className="storage-audio-size">{formatBytes(d.audio_bytes)}</span>
                 {confirmId === d.doc_id ? (
                   <span className="storage-audio-confirm" role="group" aria-label={`Delete audio for ${d.title}`}>
                     <span className="storage-audio-question">Delete audio? You can prepare it again later.</span>
-                    <button type="button" className="storage-audio-btn storage-audio-danger" onClick={() => void deleteAudio(d.doc_id)}>
+                    <Button variant="danger" className="storage-audio-btn storage-audio-danger" onClick={() => void deleteAudio(d.doc_id)}>
                       Delete
-                    </button>
-                    <button type="button" className="storage-audio-btn" onClick={() => setConfirmId(null)}>
+                    </Button>
+                    <Button className="storage-audio-btn" onClick={() => setConfirmId(null)}>
                       Cancel
-                    </button>
+                    </Button>
                   </span>
                 ) : (
-                  <button
-                    type="button"
+                  <Button
                     className="storage-audio-btn"
                     aria-label={`Delete audio for ${d.title}`}
                     onClick={() => setConfirmId(d.doc_id)}
                   >
                     Delete audio
-                  </button>
+                  </Button>
                 )}
               </li>
             );

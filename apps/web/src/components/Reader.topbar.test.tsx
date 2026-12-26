@@ -168,11 +168,11 @@ describe("Reader top bar and chapter list", () => {
     expect(btn.getAttribute("aria-expanded")).toBe("true");
     const items = Array.from(container.querySelectorAll<HTMLElement>(".chapters-menu-item"));
     expect(items.map((i) => i.querySelector(".chapters-menu-item-title")?.textContent)).toEqual(["Cover", "One"]);
-    expect(items[0].classList.contains("skipped")).toBe(true);
+    expect(items[0].classList.contains("ui-menu-item--muted")).toBe(true);
     expect(container.querySelector(".chapters-menu-badge")).toBeNull();
     expect(container.querySelector(".chapters-menu-item svg")).toBeNull();
     expect(container.querySelector(".chapters-menu-popover")?.textContent).not.toMatch(/%|Skipped/);
-    expect(items[1].classList.contains("active")).toBe(true);
+    expect(items[1].classList.contains("ui-menu-item--current")).toBe(true);
     expect(items[1].getAttribute("aria-current")).toBe("true");
   });
 
@@ -242,7 +242,7 @@ describe("Reader top bar and chapter list", () => {
     render();
     openChapters();
     act(() => container.querySelectorAll<HTMLElement>(".chapters-menu-item")[0].click());
-    expect(browseChapter).toHaveBeenCalledWith("c-front");
+    expect(browseChapter).toHaveBeenCalledWith("c-front", { follow: true });
     expect(container.querySelector(".chapters-menu-popover")).toBeNull();
     openChapters();
     expect(container.querySelector(".chapters-menu-popover")).not.toBeNull();
@@ -315,7 +315,7 @@ describe("Reader top bar and chapter list", () => {
     });
     const { onClose } = render();
     expect(container.querySelector(".reader-topbar-title")?.textContent).toBe("A Long Book Title");
-    const panel = container.querySelector(".reader-open-error")!;
+    const panel = container.querySelector(".ui-empty-state")!;
     expect(panel.querySelector("h2")?.textContent).toBe("Couldn\u2019t open this book".replace("\u2019", "'"));
     expect(panel.querySelector("p")?.textContent).toBe("Kotoba's engine didn't respond in time.");
     const [retry, back] = Array.from(panel.querySelectorAll("button"));

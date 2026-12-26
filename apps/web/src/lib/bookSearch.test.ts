@@ -81,6 +81,22 @@ describe("normalizeForSearch", () => {
     expect(normalizeForSearch("RÉSUMÉ")).toBe("resume");
     expect(normalizeForSearch("Naïve Café")).toBe("naive cafe");
   });
+
+  // #283: the same letters as the phone's `foldForSearch`.
+  it("folds letters NFD leaves whole, as the phone does", () => {
+    expect(normalizeForSearch("Straße STRASSE")).toBe("strasse strasse");
+    expect(normalizeForSearch("Æsop Œuvre Ørsted Łódź Đorđe Iı")).toBe("aesop oeuvre orsted lodz dorde ii");
+  });
+
+  it("finds a folded letter and highlights the original", () => {
+    const text = {
+      ...makeText(),
+      blocks: placeInDocument([makeBlock("b1", "c1", 1, ["Vor dem Haus. ", "Die Straße war leer."])]),
+    } as DocumentText;
+    const { hits } = searchBook(text, "STRASSE");
+    expect(hits).toHaveLength(1);
+    expect(hits[0].sentenceText.slice(hits[0].matchStart, hits[0].matchEnd)).toBe("Straße");
+  });
 });
 
 describe("searchBook", () => {

@@ -49,6 +49,14 @@ esac
 # What Kokoro needs on ONNX Runtime, without torch or the kokoro package
 # (engines/kokoro/onnx_model.py): the CPU's base, with the api and textpipe.
 KOKORO_ONNX_DEPS='misaki==0.9.4
+jieba
+pypinyin
+cn2an
+ordered-set
+fugashi
+unidic-lite
+jaconv
+mojimoji
 num2words
 spacy
 huggingface-hub
@@ -60,13 +68,22 @@ en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_
 # Kokoro's runtime deps, mirroring engines/kokoro/Dockerfile: misaki WITHOUT
 # its [en] extra (GPL phonemizer-fork / espeakng-loader), plus the [en]
 # deps that are actually used, kokoro's own deps minus misaki[en], attrs
-# (kokoro imports it without declaring it), and spaCy's English model.
+# (kokoro imports it without declaring it), what misaki's Chinese (jieba to
+# ordered-set) and Japanese (fugashi to mojimoji) need, and spaCy's English model.
 # kokoro itself goes in requirements-nodeps.txt. Keep this in step with the
 # Dockerfile. torch 2.14.1 is the newest on all of the cpu, rocm7.2 and
 # cu130 indexes (2.9.1 had published advisories). No torchaudio: nothing
 # imports it (not Kotoba, kokoro or misaki), and it stops at 2.11.
 KOKORO_DEPS='torch==2.14.1
 misaki==0.9.4
+jieba
+pypinyin
+cn2an
+ordered-set
+fugashi
+unidic-lite
+jaconv
+mojimoji
 num2words
 spacy
 huggingface-hub

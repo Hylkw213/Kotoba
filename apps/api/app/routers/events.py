@@ -9,8 +9,9 @@ from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 
 from app.services.events import GLOBAL_TOPIC, sse_stream
+from app.json_body import StrictJSONRoute
 
-router = APIRouter(prefix="/api", tags=["events"])
+router = APIRouter(route_class=StrictJSONRoute, prefix="/api", tags=["events"])
 
 
 @router.get("/docs/{doc_id}/events")

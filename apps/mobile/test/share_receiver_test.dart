@@ -215,6 +215,32 @@ void main() {
       expect(said.single, contains('“photo.jpg”'));
     });
 
+    test('the note of a file\'s type goes with the file', () async {
+      final meta = File('${tmp.path}/1.mime')..writeAsStringSync('x/y');
+      await open([
+        {...file('a.pdf', pdf), 'meta': meta.path},
+      ]);
+      expect(meta.existsSync(), isFalse);
+      // The copy goes once it is sent.
+      await sent(um);
+      for (var i = 0; i < 100 && tmp.listSync().isNotEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(tmp.listSync(), isEmpty);
+    });
+
+    test('a very long name is cut short in the message (#189)', () async {
+      // On disk under a short name: the long one only comes from Android.
+      await open([
+        {
+          ...file('long.jpg', [1]),
+          'name': '${'x' * 30000}.jpg',
+        },
+      ]);
+      expect(said.single, contains('“${'x' * 59}…”'));
+      expect(said.single.length, lessThan(200));
+    });
+
     test(
       'the desktop refuses a file: it says why, and nothing loops',
       () async {

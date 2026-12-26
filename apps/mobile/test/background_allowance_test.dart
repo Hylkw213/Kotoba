@@ -35,6 +35,9 @@ Future<(DownloadManager, Deps)> make(FakeAllowance fake) async {
     desktopStore: DesktopStore(prefs),
     credentialStore: MemoryCredentialStore(),
   );
+  app
+    ..desktop = const DesktopRecord(id: 'd', name: 'Study PC', fp: 'ab')
+    ..credentials = const Credentials('a', 'b');
   final dm = DownloadManager(
     prefs: prefs,
     baseDir: tmp,
@@ -108,7 +111,10 @@ void main() {
       find.byKey(const Key('background-allowance')),
       200,
     );
-    expect(find.textContaining('Tap to allow'), findsOneWidget);
+    expect(
+      find.textContaining("Tap so Android doesn't pause them"),
+      findsOneWidget,
+    );
     await tester.ensureVisible(find.byKey(const Key('background-allowance')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('background-allowance')));

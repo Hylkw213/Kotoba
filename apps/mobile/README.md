@@ -12,7 +12,9 @@ Wi-Fi. With it you can:
   read-along, lock-screen and Bluetooth controls, and the Library as last
   seen, with your position and settings synced back to the desktop;
 - listen to any book without the computer: Android's own voice reads it when
-  there is no prepared audio ([Phone voice](../../docs/user-guide.md#phone-voice)).
+  there is no prepared audio ([Phone voice](../../docs/user-guide.md#phone-voice)). An EPUB
+  opened while the computer is out of reach, or with no computer paired at
+  all, can be read right away.
 
 Android 10 or newer. There is no Play Store listing: you install the APK
 yourself.
@@ -34,6 +36,9 @@ you built yourself without the key) won't install over it: uninstall first,
 which deletes the app's downloads.
 
 ## Pair with the desktop
+
+Not needed to read EPUBs with Android's own voice: choose **Add a book** on the
+first screen, and pair later if you want.
 
 1. Open Kotoba on your computer.
 2. Go to the **Phone** panel and choose **Pair a new phone**.
@@ -57,6 +62,7 @@ Flutter stable (Dart ^3.12, see `pubspec.yaml`). From the repo root:
 |---|---|
 | `just mobile-test` | `flutter test` (`flutter analyze` runs in CI too) |
 | `just mobile-linux` | Runs the app as a Linux desktop Flutter app, already paired with the Kotoba running on this machine (start it first with `just dev-app`). The quickest dev loop; no phone or emulator needed |
+| Worktree hub, **Phone** | This worktree's app on an Android emulator in the browser (`http://<name>.localhost:7000/__hub/phone`): built and installed as its own app, paired with the worktree's desktop app on the hub, hot reload on save, the phone's sound in the tab. No phone needed, and the phone voice works ([scripts/hub/README.md](../../scripts/hub/README.md#the-phone-app)) |
 | `just mobile-offline-e2e` | The offline player end to end: `integration_test/offline_test.dart` on the Linux build, paired with a computer that is never in reach, two books saved (one with a gap). Uses a throwaway data folder; needs ffmpeg |
 | `just mobile-apk` | Release APK at `build/app/outputs/flutter-apk/app-release.apk` (see Signing) |
 

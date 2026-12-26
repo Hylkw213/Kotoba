@@ -21,16 +21,16 @@ never by colour alone. */
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 24px 20px;
+  padding: var(--space-2) var(--space-9) var(--space-8);
 }
 
 .export-option {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-7);
   min-height: 56px;
-  padding: 10px 0;
+  padding: var(--space-5) 0;
   border-top: 1px solid var(--border);
 }
 
@@ -41,95 +41,34 @@ never by colour alone. */
 .export-option-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
 .export-option-label {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--font-size-lg);
+  font-weight: var(--weight-bold);
   color: var(--text);
 }
 
 .export-option-desc {
-  font-size: 12px;
-  line-height: 1.35;
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-snug);
   color: var(--text-muted);
 }
 
 .export-option-value {
   flex-shrink: 0;
   max-width: 45%;
-  font-size: 13px;
+  font-size: var(--font-size-md);
   color: var(--text-muted);
   text-align: right;
 }
 
 /* Segmented control, same idiom as the reader's Listen / Read & Listen. */
-.export-segmented {
-  display: inline-flex;
-  flex-shrink: 0;
-  gap: 2px;
-  margin: 0;
-  padding: 2px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--bg);
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-
-.export-segmented label {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 56px;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 6px;
-  font-size: 13px;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.export-segmented label.selected {
-  background: var(--bg-selected);
-  color: var(--text);
-  font-weight: 600;
-}
-
-.export-segmented label:hover:not(.selected) {
-  color: var(--text);
-}
-
-.export-segmented input {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  opacity: 0;
-  cursor: inherit;
-}
-
-.export-segmented label:has(input:focus-visible) {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
-
-.export-segmented:disabled label {
-  cursor: default;
-  opacity: 0.6;
-}
 
 .export-skippable {
   cursor: pointer;
-}
-
-.export-skippable input {
-  flex-shrink: 0;
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: var(--accent);
 }
 
 .export-chapters > summary {
@@ -158,61 +97,40 @@ never by colour alone. */
 
 .export-chapters fieldset {
   min-width: 0;
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-6);
   padding: 0;
   border: 0;
 }
 
 .export-chapters-all {
   display: flex;
-  gap: 12px;
-  margin-bottom: 6px;
+  gap: var(--space-6);
+  margin-bottom: var(--space-3);
 }
 
-.export-chapters-all button {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font-size: 13px;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.export-chapters-all button:disabled {
-  color: var(--text-muted);
-  text-decoration: none;
-  cursor: default;
-}
 
 .export-chapters-list {
   max-height: 220px;
   margin: 0;
-  padding: 4px;
+  padding: var(--space-2);
   overflow-y: auto;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   list-style: none;
 }
 
 .export-chapters-list label {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px;
-  border-radius: 6px;
-  font-size: 13px;
+  gap: var(--space-5);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-md);
   cursor: pointer;
 }
 
 .export-chapters-list label:hover {
   background: var(--bg-selected);
-}
-
-.export-chapters-list input {
-  flex-shrink: 0;
-  margin: 0;
-  accent-color: var(--accent);
 }
 
 .export-chapters-title {
@@ -230,24 +148,24 @@ never by colour alone. */
 }
 
 .export-estimate {
-  margin: 4px 0 0;
-  font-size: 13px;
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-md);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .export-existing-notice {
-  margin: 8px 0 0;
-  padding: 10px 12px;
+  margin: var(--space-4) 0 0;
+  padding: var(--space-5) var(--space-6);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--bg);
 }
 
 .export-existing-notice p {
-  margin: 0 0 6px;
-  font-size: 13px;
-  line-height: 1.4;
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-md);
+  line-height: var(--leading-snug);
   color: var(--text-muted);
 }
 
@@ -255,87 +173,22 @@ never by colour alone. */
   margin-bottom: 0;
 }
 
-.export-dialog .export-existing-override {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--text);
-  font-size: 13px;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-
-.export-error {
-  margin-top: 8px;
-  font-size: 13px;
-  color: var(--danger);
-}
+.export-error { margin-top: var(--space-4); }
 
 .export-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
-  padding: 14px 24px;
+  gap: var(--space-4);
+  padding: var(--space-6) var(--space-9);
   border-top: 1px solid var(--border);
-}
-
-.export-dialog .export-cancel,
-.export-dialog .export-start {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 36px;
-  padding: 0 18px;
-  border-radius: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.export-dialog .export-cancel {
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text);
-}
-
-.export-dialog .export-cancel:hover {
-  background: var(--bg-selected);
-}
-
-.export-dialog .export-start {
-  border: 0;
-  background: var(--play-bg);
-  color: var(--play-fg);
-}
-
-.export-dialog .export-start:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
-.export-dialog .export-start:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 
 /* ---- exports list ------------------------------------------------------ */
 
 .exports-panel {
-  margin-top: 12px;
+  margin-top: var(--space-6);
   border-top: 1px solid var(--border);
-  padding-top: 16px;
-}
-
-.exports-panel-title {
-  margin: 0 0 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-
-.exports-panel-empty {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text-muted);
+  padding-top: var(--space-7);
 }
 
 .exports-list {
@@ -347,7 +200,7 @@ never by colour alone. */
 }
 
 .exports-item {
-  padding: 8px 0;
+  padding: var(--space-4) 0;
   border-top: 1px solid var(--border);
 }
 
@@ -358,7 +211,7 @@ never by colour alone. */
 .exports-item-main {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-6);
   min-height: 56px;
 }
 
@@ -375,7 +228,7 @@ never by colour alone. */
   width: 100%;
   height: auto;
   aspect-ratio: 2 / 3;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   box-shadow: var(--cover-shadow);
 }
 
@@ -384,12 +237,12 @@ never by colour alone. */
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
 }
 
 .exports-item-settings {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--font-size-lg);
+  font-weight: var(--weight-bold);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -397,7 +250,7 @@ never by colour alone. */
 }
 
 .exports-item-meta {
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -406,32 +259,7 @@ never by colour alone. */
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 2px;
-}
-
-.export-dialog .exports-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--text-muted);
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.export-dialog .exports-icon-btn:hover:not(:disabled) {
-  background: var(--bg-selected);
-  color: var(--text);
-}
-
-.export-dialog .exports-icon-btn:disabled {
-  opacity: 0.4;
-  cursor: default;
+  gap: var(--space-1);
 }
 
 .exports-sr {
@@ -446,59 +274,26 @@ never by colour alone. */
 .exports-item-confirm {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
+  gap: var(--space-3);
+  font-size: var(--font-size-md);
   color: var(--text-muted);
-}
-
-.export-dialog .exports-item-confirm-yes,
-.export-dialog .exports-item-confirm-no,
-.export-dialog .exports-item-retry {
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-.export-dialog .exports-item-confirm-yes {
-  color: var(--danger);
-}
-
-.export-dialog .exports-item-confirm-yes:hover:not(:disabled),
-.export-dialog .exports-item-confirm-no:hover,
-.export-dialog .exports-item-retry:hover:not(:disabled) {
-  background: var(--bg-selected);
 }
 
 .exports-item-progress,
 .exports-item-error-row {
-  margin: 2px 0 4px 52px;
+  margin: var(--space-1) 0 var(--space-2) 52px;
 }
 
 .exports-item-error-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-}
-
-.exports-item-error-row .export-error {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.exports-item-failed .exports-item-error-row .export-error {
-  color: var(--danger);
+  gap: var(--space-4);
 }
 
 .exports-item-missing-label {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--font-size-md);
   color: var(--text-muted);
 }
 
@@ -507,12 +302,12 @@ never by colour alone. */
 }
 
 .exports-item-cancel-confirm {
-  margin-top: 8px;
+  margin-top: var(--space-4);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  gap: var(--space-4);
+  font-size: var(--font-size-md);
   color: var(--text-muted);
 }
 
@@ -523,212 +318,49 @@ never by colour alone. */
 }
 
 .exports-item-phone-menu {
-  position: absolute;
-  top: 100%;
+  top: calc(100% + 4px);
   right: 0;
   z-index: 5;
-  list-style: none;
-  margin: 4px 0 0;
-  padding: 4px;
   min-width: 140px;
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px color-mix(in srgb, black 25%, transparent);
-}
-
-.export-dialog .exports-item-phone-menu button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  background: none;
-  border: none;
-  padding: 6px 10px;
-  border-radius: 6px;
-  font-size: 13px;
-  color: var(--text);
-}
-
-.export-dialog .exports-item-phone-menu button:hover {
-  background: var(--bg-selected);
 }
 
 .exports-item-phone-msg {
   position: absolute;
   top: 100%;
   right: 0;
-  margin-top: 2px;
+  margin-top: var(--space-1);
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
 }
 
 /* ---- ProgressBar component --------------------------------------------- */
 
-.progress-bar-container {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.progress-bar {
-  width: 100%;
-  height: 4px;
-  background: var(--track);
-  border-radius: 2px;
-  overflow: hidden;
-  position: relative;
-}
-
-.progress-bar-fill {
-  height: 100%;
-  background: var(--accent);
-  border-radius: 2px;
-  transition: width 0.2s ease-out;
-}
-
-.progress-bar-indeterminate {
-  background: linear-gradient(90deg, var(--track) 0%, var(--accent) 50%, var(--track) 100%);
-  background-size: 200% 100%;
-  animation: progress-loading 1.5s infinite;
-}
-
-.progress-bar-indeterminate .progress-bar-fill {
-  display: none;
-}
-
-@keyframes progress-loading {
-0% {
-    background-position: 200% 0;
-  }
-100% {
-    background-position: -200% 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-.progress-bar-indeterminate {
-    animation: none;
-    background: var(--accent);
-    opacity: 0.5;
-  }
-.progress-bar-fill {
-    transition: none;
-  }
-}
-
-.progress-bar-info {
-  display: flex;
-  align-items: center;
-  gap: 4px 12px;
-  flex-wrap: wrap;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.progress-bar-label {
-  color: var(--text-muted);
-  flex: 1;
-  min-width: 0;
-}
-
-.progress-bar-rate,
-.progress-bar-eta {
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-.export-dialog .progress-bar-cancel {
-  flex-shrink: 0;
-  height: 28px;
-  padding: 0 12px;
-  background: none;
-  border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: 8px;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.export-dialog .progress-bar-cancel:hover {
-  background: var(--bg-selected);
-}
-
 /* ---- keyboard shortcuts overlay ---------------------------------------- */
 
-.shortcuts-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: color-mix(in srgb, black 45%, transparent);
-}
-
-.shortcuts-overlay {
-  width: min(640px, 100%);
-  max-height: calc(100vh - 32px);
-  overflow-y: auto;
-  padding: 20px 24px 24px;
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: 0 16px 48px color-mix(in srgb, black 30%, transparent);
-  font-family: var(--font-ui);
-}
-
-.shortcuts-overlay-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-
-.shortcuts-overlay-header h2 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.shortcuts-overlay-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  color: var(--text-muted);
-}
-
-.shortcuts-overlay-close:hover {
-  background: var(--bg-selected);
-  color: var(--text);
+.modal.shortcuts-overlay {
+  width: min(640px, calc(100vw - 2rem));
 }
 
 .shortcuts-overlay-list {
+  padding: 0 var(--space-9) var(--space-9);
   margin: 0;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  column-gap: 32px;
+  column-gap: var(--space-10);
 }
 
 .shortcuts-overlay-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-6);
   min-height: 44px;
   border-bottom: 1px solid var(--border);
 }
 
 .shortcuts-overlay-row dt {
-  font-size: 14px;
+  font-size: var(--font-size-lg);
   color: var(--text);
 }
 
@@ -737,17 +369,17 @@ never by colour alone. */
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
 }
 
 .shortcuts-overlay-alt {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
 }
 
 .shortcuts-overlay-sep {
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   color: var(--text-muted);
 }
 
@@ -757,14 +389,14 @@ never by colour alone. */
   justify-content: center;
   min-width: 24px;
   height: 24px;
-  padding: 0 7px;
+  padding: 0 var(--space-4);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-bold);
 }
 
 @media (max-width: 560px) {
@@ -773,17 +405,4 @@ never by colour alone. */
   }
 }
 
-/* ---- legacy modal base + voice picker --------------------------------------
- * Carried over verbatim from styles.css (cut at the start of the panels
- * redesign) so nothing breaks until the settings/modal owner re-homes them.
- * Wrapped in a cascade layer: any unlayered redefinition of `.modal` etc.
- * (settings.css, a new modal base) wins automatically; delete this block
- * once those exist. */
-.export-dialog .modal-close {
-  color: var(--text-muted);
-}
-
-.export-dialog .modal-close:hover {
-  color: var(--text);
-}
 

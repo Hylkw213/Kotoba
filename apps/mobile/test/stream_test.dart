@@ -9,6 +9,7 @@ import 'package:kotoba_companion/player/player_controller.dart';
 import 'package:kotoba_companion/player/player_screen.dart';
 import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/player/stream_backend.dart';
+
 import 'dart:typed_data';
 
 import 'package:kotoba_companion/protocol/book_text.dart';
@@ -294,6 +295,89 @@ void main() {
       await c.choose(desktop: true);
       expect(b.position, const Duration(seconds: 32));
       expect(c.choice, isNull);
+    });
+
+    group('opened again while still loaded (#215)', () {
+      // The phone saved 1 s at 10:00 UTC; the book opens there, since the
+      // computer (at 3 s, close by) wasn't active after that.
+      final savedAt = DateTime.utc(2026, 12, 22, 10).millisecondsSinceEpoch;
+      DocSummary moved(String sentence, String activeAt) => DocSummary(
+        id: 'd1',
+        title: 'Book',
+        filename: 'b.epub',
+        format: 'epub',
+        status: 'ready',
+        hasCover: false,
+        positionSentenceId: sentence,
+        lastActiveAt: activeAt,
+      );
+
+      Future<(PlayerController, FakeStreamBackend, void Function(DocSummary))>
+      loaded() async {
+        SharedPreferences.setMockInitialValues({
+          'player.pos.stream-d1': '{"ms":1000,"at":$savedAt}',
+        });
+        final store = PlayerStore(await SharedPreferences.getInstance());
+        final b = FakeStreamBackend();
+        var doc = moved('s0a', '2026-12-22T09:00:00+00:00');
+        final c = PlayerController(
+          download: Download(
+            exportId: 'stream-d1',
+            docId: 'd1',
+            docTitle: 'Book',
+            format: 'stream',
+            filename: '',
+            path: '',
+            sizeBytes: 0,
+            downloadedAt: DateTime(2026),
+          ),
+          backend: b,
+          store: store,
+          fetchDoc: () async => doc,
+        );
+        addTearDown(c.close);
+        await c.init();
+        expect(c.positionMs, 1000);
+        expect(c.choice, isNull); // 1 s from the computer's place
+        return (c, b, (DocSummary d) => doc = d);
+      }
+
+      test('asks when the computer moved on since the phone saved', () async {
+        final (c, b, setDoc) = await loaded();
+        // Later, on the computer: 40 s, after the phone's save.
+        setDoc(moved('s4a', '2026-12-22T10:05:00+00:00'));
+        await c.recheckDesktop();
+        expect(c.choice, isNotNull);
+        expect(c.choice!.desktopNewer, isTrue);
+        expect(c.choice!.atDesktop, isFalse);
+        expect(c.choice!.phoneMs, 1000);
+        expect(c.choice!.desktopMs, 40000);
+        await c.choose(desktop: true);
+        expect(b.position, const Duration(seconds: 40));
+        expect(c.choice, isNull);
+      });
+
+      test('does not ask when the phone saved after the computer', () async {
+        final (c, _, setDoc) = await loaded();
+        setDoc(moved('s4a', '2026-12-22T09:30:00+00:00'));
+        await c.recheckDesktop();
+        expect(c.choice, isNull);
+      });
+
+      test('does not ask while playing', () async {
+        final (c, _, setDoc) = await loaded();
+        await c.play();
+        setDoc(moved('s4a', '2026-12-22T10:05:00+00:00'));
+        await c.recheckDesktop();
+        expect(c.choice, isNull);
+      });
+
+      test('does not ask when the places are close', () async {
+        final (c, _, setDoc) = await loaded();
+        setDoc(moved('s1a', '2026-12-22T10:05:00+00:00'));
+        await c.recheckDesktop();
+        expect(c.choice, isNull); // 10 s apart
+      });
     });
 
     test('starts at 0 without a desktop position', () async {

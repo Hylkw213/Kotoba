@@ -65,13 +65,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: packages/textpipe/uv.lock
       # tesseract is used by the OCR tests (they skip without it).
       - name: Host programs
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu
+      - run: uv run --python 3.12 ruff check .
+      - run: uv run --python 3.12 pyright
       - run: uv run --python 3.12 pytest -n auto --dist loadgroup
 
   api:
@@ -86,7 +88,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: apps/api/uv.lock
@@ -94,6 +96,9 @@ jobs:
       # them, and we want them to run. tesseract: textpipe OCR path.
       - name: Host programs
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-eng
+      # engines/common is checked here too: see [tool.pyright] in pyproject.toml.
+      - run: uv run --python 3.12 ruff check . ../../engines/common
+      - run: uv run --python 3.12 pyright
       - run: uv run --python 3.12 pytest -n auto tests
 
   web:
@@ -137,10 +142,11 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0 # 26.15.0 resets the phone tests' sockets (phone-server.test.js)
+          node-version: 26
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
       - run: npm ci
+      - run: npm run types
       - run: npm test
 
   mobile:
@@ -195,7 +201,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: apps/api/uv.lock
@@ -218,7 +224,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts/lock-desktop-runtime.sh --check
 
   # The desktop app, the phone app and the bug report's version must agree
@@ -243,6 +249,20 @@ jobs:
         with:
           fail-on-severity: moderate
           deny-licenses: GPL-2.0-only, SSPL-1.0, BUSL-1.1
+          # GitHub gives the licenses of Dart packages in lowercase ("mit"),
+          # which the action refuses as invalid. These were checked by hand
+          # on pub.dev (2026-12-22): MIT, BSD-3-Clause or Apache-2.0. Only
+          # their license check is skipped, not the one for vulnerabilities.
+          # The action fixed this upstream (commit a090c681f8, "Normalize
+          # license ID casing before validation"), but no release has it yet:
+          # once one does, bump to it and drop this whole pkg:pub list.
+          allow-dependencies-licenses: >-
+            pkg:pub/android_file_picker, pkg:pub/clock, pkg:pub/file_picker,
+            pkg:pub/file_picker_darwin, pkg:pub/file_picker_linux,
+            pkg:pub/file_picker_platform_interface, pkg:pub/file_picker_web,
+            pkg:pub/html, pkg:pub/listen, pkg:pub/mobile_scanner,
+            pkg:pub/petitparser, pkg:pub/stack_trace, pkg:pub/test_api,
+            pkg:pub/vector_math, pkg:pub/windows_file_picker, pkg:pub/xml
 
   # Security lint for the workflows themselves (template injection, token
   # leaks, unpinned actions, over-broad permissions, ...).

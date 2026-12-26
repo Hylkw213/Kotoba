@@ -1,24 +1,76 @@
-"""SQLite access: connection lifecycle + `PRAGMA user_version` migrations.
+"""SQLite access: two connections, transactions, `PRAGMA user_version` migrations.
 
-One `aiosqlite` connection is opened at app startup (lifespan) and shared
-across requests — SQLite serializes writes internally, and `PRAGMA
-journal_mode=WAL` lets reads proceed concurrently with a writer. No ORM:
-`schema.sql` is hand-written and versioned via `PRAGMA user_version`, per
-the plan's Stack section.
+`open_db` returns a `Database`, opened at app startup (lifespan) and shared
+by every request and background task. It holds two connections to one file
+(`PRAGMA journal_mode=WAL` lets them work at the same time):
+
+- the **reader**, for `db.execute(...)`. It is `query_only`: a write on it
+  fails at once.
+- the **writer**, only reachable through `db.transaction()`, one transaction
+  at a time. A change that fails or is cancelled halfway is rolled back.
+
+A transaction belongs to a connection, not to the coroutine that started it.
+When everything shared one connection, any commit also saved whatever another
+task had written so far, or had left behind when it failed (ADR 14).
+
+Rules for writing:
+
+1. A read that decides a write goes inside the transaction, on `tx`.
+2. No engine calls, downloads, text extraction or other slow work inside a
+   transaction: every other write waits for it. Do that first, then write.
+3. A helper that writes takes `tx` and never commits. Only the outermost
+   caller opens a transaction; nesting raises.
+4. Publish events, start tasks and wake the scheduler after the block.
+5. Files can't be rolled back. When deleting, commit the rows first, then
+   delete the files.
+
+No ORM: `schema.sql` is hand-written and versioned via `PRAGMA user_version`.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
+from collections.abc import AsyncIterator, Iterable, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
+
+_log = logging.getLogger(__name__)
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 43
+SCHEMA_VERSION = 51
+
+# Zonos voices renamed in schema 46: languages without a Zonos preset of their
+# own were read with the English presets, which read them with an English
+# accent, often past understanding. They have native voices now
+# (engines/zonos/engine.py NATIVE); an old voice id becomes the native voice of
+# the same gender.
+_ZONOS_NATIVE = {
+    "cs": ("Tereza", "Jakub"),
+    "da": ("Freja", "Mads"),
+    "fi": ("Aino", "Eero"),
+    "nl": ("Femke", "Joris"),
+    "no": ("Ingrid", "Lars"),
+    "pl": ("Zofia", "Piotr"),
+    "ro": ("Ioana", "Andrei"),
+    "ru": ("Natalia", "Dmitri"),
+    "sv": ("Astrid", "Erik"),
+    "tr": ("Elif", "Emre"),
+    "uk": ("Oksana", "Taras"),
+}
+ZONOS_RENAMED = {
+    f"{code}_{old}": f"{code}_{names[0] if old in ('Savannah', 'Imogen') else names[1]}"
+    for code, names in _ZONOS_NATIVE.items()
+    for old in ("Savannah", "Imogen", "Wyatt", "Rupert")
+}
 
 
 # Same statements as the bookmarks block in schema.sql (kept here so a
@@ -81,25 +133,293 @@ CREATE INDEX IF NOT EXISTS idx_collection_items_doc ON collection_items (documen
 """
 
 
-async def open_db(db_path: Path) -> aiosqlite.Connection:
+# "Language learning": same statements as in schema.sql.
+_LEARNING_DDL = """
+CREATE TABLE IF NOT EXISTS book_references (
+    document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    reference_document_id TEXT REFERENCES documents(id) ON DELETE CASCADE,
+    language TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'waiting',
+    error TEXT,
+    chapters_json TEXT NOT NULL DEFAULT '{}',
+    fixes_json TEXT NOT NULL DEFAULT '[]',
+    covered REAL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS words (
+    language TEXT NOT NULL,
+    lemma TEXT NOT NULL,
+    status TEXT NOT NULL,
+    saved INTEGER NOT NULL DEFAULT 0,
+    surface TEXT,
+    reading TEXT,
+    definition TEXT,
+    note TEXT,
+    document_id TEXT REFERENCES documents(id) ON DELETE SET NULL,
+    document_title TEXT,
+    sentence_id TEXT,
+    sentence TEXT,
+    reference TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    synced_at TEXT NOT NULL,
+    PRIMARY KEY (language, lemma)
+);
+CREATE INDEX IF NOT EXISTS idx_words_synced ON words (synced_at);
+CREATE TABLE IF NOT EXISTS word_splits (
+    language TEXT NOT NULL,
+    text TEXT NOT NULL,
+    parts_json TEXT NOT NULL,
+    PRIMARY KEY (language, text)
+);
+"""
+
+
+class Rows:
+    """The rows of a finished statement, with the part of a cursor's
+    interface the app uses. Read to the end already: an open cursor would
+    keep its connection on an old view of the data, so that later reads
+    missed what a transaction had just committed."""
+
+    def __init__(self, rows: Iterable[aiosqlite.Row], rowcount: int = -1) -> None:
+        self._rows = iter(rows)
+        self.rowcount = rowcount
+
+    async def fetchone(self) -> aiosqlite.Row | None:
+        return next(self._rows, None)
+
+    async def one(self) -> aiosqlite.Row:
+        """For a query that always returns a row (a COUNT, a row this very
+        transaction has seen). `fetchone` when there may be none."""
+        row = next(self._rows, None)
+        if row is None:
+            raise LookupError("a query that always returns a row returned none")
+        return row
+
+    async def fetchall(self) -> list[aiosqlite.Row]:
+        return list(self._rows)
+
+
+class Transaction:
+    """What `Database.transaction()` hands out. Useless once it has ended."""
+
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        self._conn: aiosqlite.Connection | None = conn
+
+    def _open(self) -> aiosqlite.Connection:
+        if self._conn is None:
+            raise RuntimeError("this database transaction has already ended")
+        if not self._conn.in_transaction:
+            # SQLite ends it by itself on some errors (a full disk). Anything
+            # written after that would be saved on its own.
+            raise RuntimeError("this database transaction was rolled back")
+        return self._conn
+
+    async def execute(self, sql: str, params: Sequence[Any] = ()) -> Rows:
+        cur = await self._open().execute(sql, params)
+        try:
+            return Rows(await cur.fetchall() if cur.description else (), cur.rowcount)
+        finally:
+            await cur.close()
+
+    async def execute_fetchall(self, sql: str, params: Sequence[Any] = ()) -> list[aiosqlite.Row]:
+        return list(await self._open().execute_fetchall(sql, params))
+
+    async def executemany(self, sql: str, params: Iterable[Sequence[Any]]) -> None:
+        await (await self._open().executemany(sql, params)).close()
+
+    @asynccontextmanager
+    async def savepoint(self) -> AsyncIterator[None]:
+        """For a best-effort part of the transaction: when the block fails,
+        only its own writes are undone. The error still propagates; catch it
+        outside the block to go on with the rest."""
+        conn = self._open()
+        await conn.execute("SAVEPOINT part")
+        try:
+            yield
+        except asyncio.CancelledError:
+            raise  # the whole transaction is rolled back
+        except BaseException:
+            await conn.execute("ROLLBACK TO part")
+            await conn.execute("RELEASE part")
+            raise
+        await conn.execute("RELEASE part")
+
+
+class Database:
+    """See the module docstring."""
+
+    def __init__(self, reader: aiosqlite.Connection, writer: aiosqlite.Connection) -> None:
+        self._reader = reader
+        self._writer = writer
+        self._tx_owner: asyncio.Task | None = None
+        self._tx_lock: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
+
+    async def execute(self, sql: str, params: Sequence[Any] = ()) -> Rows:
+        """Reads only."""
+        return Rows(await self._reader.execute_fetchall(sql, params))
+
+    async def execute_fetchall(self, sql: str, params: Sequence[Any] = ()) -> list[aiosqlite.Row]:
+        """Reads only."""
+        return list(await self._reader.execute_fetchall(sql, params))
+
+    def _transaction_lock(self) -> asyncio.Lock:
+        # An asyncio.Lock binds to the first loop it is contended on, and
+        # the test suite can run one app (hence one database) across
+        # several loops.
+        loop = asyncio.get_running_loop()
+        held = self._tx_lock
+        if held is None or held[0] is not loop:
+            held = (loop, asyncio.Lock())
+            self._tx_lock = held
+        return held[1]
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[Transaction]:
+        # A task that already holds the transaction gets an error at once,
+        # not a hang. Compare tasks, not a contextvar: a task started from
+        # inside the body must not inherit the mark.
+        task = asyncio.current_task()
+        if task is not None and self._tx_owner is task:
+            raise RuntimeError(
+                "nested database transaction: this task already holds one; "
+                "pass `tx` down instead"
+            )
+        async with self._transaction_lock():
+            self._tx_owner = task
+            tx = Transaction(self._writer)
+            try:
+                await self._writer.execute("BEGIN IMMEDIATE")
+                yield tx
+                tx._conn = None
+                await self._writer.execute("COMMIT")
+            except BaseException:
+                # Includes CancelledError: the rollback must finish before
+                # the lock is released, whatever happens to this task.
+                await self._wait_rollback()
+                raise
+            finally:
+                tx._conn = None
+                self._tx_owner = None
+
+    async def _wait_rollback(self) -> None:
+        # The rollback runs as its own task and is waited on through
+        # asyncio.shield in a loop: a (repeated) cancellation of this task
+        # cuts the wait short but never the rollback, and the original
+        # exception is what propagates.
+        rollback = asyncio.create_task(self._rollback())
+        while not rollback.done():
+            try:
+                await asyncio.shield(rollback)
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                # Logged, not raised: the caller needs the error that caused
+                # the rollback. If the transaction is still open, the next
+                # BEGIN fails and tries the rollback again.
+                _log.exception("rolling back a database transaction failed")
+
+    async def _rollback(self) -> None:
+        # A cancelled `await execute()` still ran its statement on the
+        # writer's thread; run something harmless first, so every earlier
+        # queued statement has finished before we look at the state.
+        await self._writer.execute("SELECT 1")
+        if self._writer.in_transaction:
+            await self._writer.execute("ROLLBACK")
+
+    async def close(self) -> None:
+        # Both connections, even if closing the first raises.
+        try:
+            await self._reader.close()
+        finally:
+            await self._writer.close()
+
+
+# For helpers that only read, and are called inside and outside a transaction.
+Reads = Database | Transaction
+
+
+class NewerLibraryError(RuntimeError):
+    """The library was written by a newer Kotoba (#317). Its database has
+    migrations this version doesn't know, so reading and writing it could
+    lose or mangle data. The desktop app recognises this message in the
+    api's log (apps/desktop/src/startfailure.js): keep its wording in step."""
+
+    def __init__(self, found: int, known: int = SCHEMA_VERSION) -> None:
+        self.found, self.known = found, known
+        super().__init__(
+            f"this library was written by a newer Kotoba (library format {found}; "
+            f"this version knows up to {known})"
+        )
+
+
+async def open_db(db_path: Path, *, allow_newer: bool = False) -> Database:
+    """`allow_newer`: open a library from a newer Kotoba anyway, only because
+    the user forced a downgrade (KOTOBA_ALLOW_NEWER_SCHEMA). Without it such
+    a library raises `NewerLibraryError`."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = await aiosqlite.connect(db_path)
-    conn.row_factory = aiosqlite.Row
+    reader = await aiosqlite.connect(db_path)
+    writer: aiosqlite.Connection | None = None
     try:
-        await conn.execute("PRAGMA journal_mode=WAL")
-        await conn.execute("PRAGMA foreign_keys=ON")
-        await _migrate(conn)
+        reader.row_factory = aiosqlite.Row
+        await reader.execute("PRAGMA journal_mode=WAL")
+        await reader.execute("PRAGMA foreign_keys=ON")
+        await _migrate(reader, allow_newer=allow_newer)
+        await reader.execute("PRAGMA query_only=ON")
+        # isolation_level=None: Python must not start transactions itself.
+        # busy_timeout: a backup may hold the file for a moment.
+        writer = await aiosqlite.connect(db_path, isolation_level=None)
+        writer.row_factory = aiosqlite.Row
+        await writer.execute("PRAGMA foreign_keys=ON")
+        await writer.execute("PRAGMA busy_timeout=5000")
     except BaseException:
-        # Its worker thread would otherwise keep the process (and the file) open.
-        await conn.close()
+        # Their worker threads would otherwise keep the process (and the
+        # file) open.
+        if writer is not None:
+            await writer.close()
+        await reader.close()
         raise
-    return conn
+    return Database(reader, writer)
 
 
-async def _migrate(conn: aiosqlite.Connection) -> None:
+async def _add_column(conn: aiosqlite.Connection, table: str, column: str, kind: str) -> None:
+    cur = await conn.execute(f"PRAGMA table_info({table})")
+    if column not in {r[1] for r in await cur.fetchall()}:
+        await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+
+
+async def _add_tidy(conn: aiosqlite.Connection) -> None:
+    await _add_column(conn, "settings", "organize_library", "INTEGER NOT NULL DEFAULT 0")
+    await _add_column(conn, "settings", "tidied_folder", "TEXT")
+    await _add_column(conn, "documents", "placed_path", "TEXT")
+    await conn.execute(
+        "CREATE TABLE IF NOT EXISTS library_moves (id INTEGER PRIMARY KEY, folder TEXT NOT NULL, "
+        "from_path TEXT NOT NULL, to_path TEXT NOT NULL, moved_at TEXT NOT NULL)"
+    )
+
+
+async def _migrate(conn: aiosqlite.Connection, *, allow_newer: bool = False) -> None:
     cur = await conn.execute("PRAGMA user_version")
     row = await cur.fetchone()
     version = row[0] if row else 0
+
+    if version > SCHEMA_VERSION:
+        # Every migration below only moves upward, so nothing would stop an
+        # older Kotoba from running on a newer library and quietly damaging
+        # it (#317). Forced: leave user_version alone, so the newer version
+        # still sees its own format when it comes back.
+        if not allow_newer:
+            raise NewerLibraryError(version)
+        _log.warning(
+            "FORCED: opening a library written by a newer Kotoba (library format %d; this version "
+            "knows up to %d). Progress, bookmarks and other data may be lost or wrong, and errors are "
+            "likely. Install the newer version again, or restore the backup made before the downgrade.",
+            version,
+            SCHEMA_VERSION,
+        )
+        return
 
     if version < 1:
         # schema.sql always reflects the latest shape, so a fresh DB is
@@ -675,6 +995,112 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
             if column in {r[1] for r in await cur.fetchall()}:
                 await conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
         await conn.execute("PRAGMA user_version = 43")
+        await conn.commit()
+
+    if version < 44:
+        # `settings.keep_earlier_voices`: parts already heard keep their voice
+        # when a book gets another (app/services/mixed_voices.py, ADR 46).
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "keep_earlier_voices" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings ADD COLUMN keep_earlier_voices INTEGER NOT NULL DEFAULT 1")
+        await conn.execute("PRAGMA user_version = 44")
+        await conn.commit()
+
+    if version < 45:
+        # `library_ignored.size`/`sha256`: the deleted book's identity, so the
+        # entry ignores that file rather than its name (#263, schema.sql).
+        cur = await conn.execute("PRAGMA table_info(library_ignored)")
+        cols = {r[1] for r in await cur.fetchall()}
+        if "size" not in cols:
+            await conn.execute("ALTER TABLE library_ignored ADD COLUMN size INTEGER")
+        if "sha256" not in cols:
+            await conn.execute("ALTER TABLE library_ignored ADD COLUMN sha256 TEXT")
+        await conn.execute("PRAGMA user_version = 45")
+        await conn.commit()
+
+    if version < 46:
+        # Zonos voices of languages without a preset: the English presets they
+        # were read with gave way to native voices (`ZONOS_RENAMED`). Only the
+        # settings move to them. A book keeps its voice id: its audio lives in
+        # that voice's folder (services/mixed_voices.py), and the engine reads
+        # the old id with the native voice of the same gender from now on.
+        for old, new in ZONOS_RENAMED.items():
+            await conn.execute(
+                "UPDATE settings SET default_voice_id = ? WHERE default_engine_id = 'zonos' AND default_voice_id = ?",
+                (new, old),
+            )
+        cur = await conn.execute("SELECT preferred_voices_json, favourite_voices_json FROM settings WHERE id = 1")
+        row = await cur.fetchone()
+        if row is not None:
+            preferred, favourites = json.loads(row[0] or "{}"), json.loads(row[1] or "[]")
+            zonos = preferred.get("zonos")
+            if isinstance(zonos, dict):
+                preferred["zonos"] = {lang: ZONOS_RENAMED.get(v, v) for lang, v in zonos.items()}
+            kept: list = []
+            for fav in favourites:
+                if isinstance(fav, dict) and fav.get("engine_id") == "zonos" and fav.get("voice_id") in ZONOS_RENAMED:
+                    fav = {**fav, "voice_id": ZONOS_RENAMED[fav["voice_id"]]}
+                if fav not in kept:
+                    kept.append(fav)
+            await conn.execute(
+                "UPDATE settings SET preferred_voices_json = ?, favourite_voices_json = ? WHERE id = 1",
+                (json.dumps(preferred), json.dumps(kept)),
+            )
+        await conn.execute("PRAGMA user_version = 46")
+        await conn.commit()
+
+    if version < 47:
+        # `settings.learn_pool_size` is gone (#342): the automatic engine
+        # pool decides from the video memory free right now and keeps no
+        # history. The history files are deleted at startup
+        # (engine_scaler.remove_old_history).
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "learn_pool_size" in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings DROP COLUMN learn_pool_size")
+        await conn.execute("PRAGMA user_version = 47")
+        await conn.commit()
+
+    if version < 48:
+        # `settings.enabled_engines_json` (the voice models turned on) is gone
+        # (ADR 0038, #340): a downloaded model can be used, and its engine
+        # runs only while something needs it (services/voice_models.py).
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "enabled_engines_json" in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings DROP COLUMN enabled_engines_json")
+        await conn.execute("PRAGMA user_version = 48")
+        await conn.commit()
+
+    if version < 49:
+        # Tidying the library folder (app/services/library_tidy.py, ADR 50):
+        # the setting, the folder it was agreed to for, what each book was
+        # named, and every rename so it can be undone.
+        await _add_tidy(conn)
+        await conn.execute("PRAGMA user_version = 49")
+        await conn.commit()
+
+    if version < 50:
+        # "Language learning" (#325): reference editions, words, and the
+        # languages the user reads. See schema.sql.
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "languages_read_json" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings ADD COLUMN languages_read_json TEXT NOT NULL DEFAULT '[]'")
+        await conn.executescript(_LEARNING_DDL)
+        await conn.execute("PRAGMA user_version = 50")
+        await conn.commit()
+
+    if version < 51:
+        # `documents.learning`: the books in Learning; and
+        # `documents.to_library`: added in the app, to be put in the library
+        # folder (services/library_add.py).
+        # A database of a test build of #325 had learning as its version 49
+        # and never got the tidying.
+        await _add_tidy(conn)
+        cur = await conn.execute("PRAGMA table_info(documents)")
+        if "learning" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE documents ADD COLUMN learning INTEGER NOT NULL DEFAULT 0")
+            await conn.execute("UPDATE documents SET learning = 1 WHERE id IN (SELECT document_id FROM book_references)")
+        await _add_column(conn, "documents", "to_library", "INTEGER NOT NULL DEFAULT 0")
+        await conn.execute("PRAGMA user_version = 51")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

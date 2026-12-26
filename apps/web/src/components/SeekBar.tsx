@@ -1,18 +1,8 @@
 import { useState } from "react";
 import { chunkWeights } from "./bufferLayers";
 import type { Chunk } from "../api/types";
-
-export function formatClock(totalSeconds: number): string {
-  if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return "--:--";
-  const total = Math.floor(totalSeconds);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  if (h > 0) {
-    return `${h}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
-  }
-  return `${m}:${s.toString().padStart(2, "0")}`;
-}
+import { formatClock } from "../lib/format";
+import { Slider } from "../ui";
 
 /** Pure helper behind the player bar's scrubber: which chunk a drop at
  * `fraction` (0-1) of the way through the book lands in. Weighs chunks by
@@ -65,7 +55,8 @@ export function SeekBar({
 }): React.ReactElement {
   // Where the scrubber thumb is while it's being dragged (0-1), `null` otherwise.
   const [scrubFraction, setScrubFraction] = useState<number | null>(null);
-  const progressFraction = totalS > 0 ? Math.min(elapsedS / totalS, 1) : 0;
+  // Never NaN: React warns about a NaN `value`, and the thumb would vanish.
+  const progressFraction = totalS > 0 && Number.isFinite(elapsedS) ? Math.min(Math.max(elapsedS / totalS, 0), 1) : 0;
   const shownFraction = scrubFraction ?? progressFraction;
   const shownElapsedS = scrubFraction !== null ? scrubFraction * totalS : elapsedS;
 
@@ -80,27 +71,21 @@ export function SeekBar({
   return (
     <div className={className ? `player-bar-progress ${className}` : "player-bar-progress"}>
       <span className="player-bar-time player-bar-time-elapsed">{formatClock(shownElapsedS)}</span>
-      <div
-        className={`player-bar-scrub${scrubFraction !== null ? " dragging" : ""}`}
-        style={{ "--pct": `${shownFraction * 100}%` } as React.CSSProperties}
+      <Slider
+        className="player-bar-scrub"
+        dragging={scrubFraction !== null}
+        label="Seek"
+        valueText={`${formatClock(shownElapsedS)} of ${formatClock(totalS)}`}
+        min={0}
+        max={1000}
+        value={Math.round(shownFraction * 1000)}
+        onChange={(v) => setScrubFraction(v / 1000)}
+        onPointerUp={commitScrub}
+        onKeyUp={commitScrub}
+        onBlur={commitScrub}
       >
         {layers}
-        <span className="player-bar-fill" aria-hidden="true" />
-        <span className="player-bar-knob" aria-hidden="true" />
-        <input
-          type="range"
-          className="player-range player-bar-scrubber"
-          aria-label="Seek"
-          aria-valuetext={`${formatClock(shownElapsedS)} of ${formatClock(totalS)}`}
-          min={0}
-          max={1000}
-          value={Math.round(shownFraction * 1000)}
-          onChange={(e) => setScrubFraction(Number(e.target.value) / 1000)}
-          onPointerUp={commitScrub}
-          onKeyUp={commitScrub}
-          onBlur={commitScrub}
-        />
-      </div>
+      </Slider>
       <span
         className="player-bar-time player-bar-time-remaining"
         title={partial ? "The rest of the book is still being prepared" : hasUnknownDurations ? "Estimated — some sentence durations aren't known yet" : undefined}

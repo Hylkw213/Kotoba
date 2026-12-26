@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Document, Engine, VoiceModel } from "../api/types";
-import { PrepareDialog, defaultVoice, modelSpeaks, voiceName } from "./PrepareDialog";
+import { PrepareDialog, defaultVoice, modelSpeaks } from "./PrepareDialog";
 
 const reader = vi.hoisted(() => ({
   engines: [] as Engine[],
@@ -21,7 +21,9 @@ const models = vi.hoisted(() => ({
   models: [] as VoiceModel[],
   loaded: true,
   load: vi.fn(async () => {}),
-  setEnabled: vi.fn(async () => {}),
+  download: vi.fn(async () => {}),
+  cancelDownload: vi.fn(async () => {}),
+  removeDownload: vi.fn(async () => {}),
 }));
 vi.mock("../store/models", () => ({
   useModelsStore: (selector: (s: typeof models) => unknown) => selector(models),
@@ -81,7 +83,9 @@ describe("PrepareDialog", () => {
     reader.synthesisProgress = {};
     reader.updateDocumentSettingsById.mockClear();
     reader.enqueueGeneration.mockClear();
-    models.setEnabled.mockClear();
+    models.download.mockClear();
+    models.cancelDownload.mockClear();
+    models.removeDownload.mockClear();
     played.length = 0;
     vi.spyOn(window.HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
       played.push(this.src);
@@ -114,7 +118,8 @@ describe("PrepareDialog", () => {
     // 2 h of audio at 4x -> 30 min; at 1.5x -> 80 min.
     expect(row("kitten").textContent).toContain("Ready in about 30 min");
     expect(row("zonos").textContent).toContain("Ready in about 1.5 h");
-    expect(row("zonos").textContent).toContain("Not downloaded · 2.5 GB");
+    expect(row("zonos").textContent).toContain("Ready in about 1.5 h · Downloads 2.5 GB first");
+    expect(row("zonos").textContent).not.toMatch(/\bOff\b|Not downloaded/);
   });
 
   it("switches the book to the chosen model and voice, then queues it", async () => {
@@ -133,20 +138,44 @@ describe("PrepareDialog", () => {
   it("lists a model's voices before it is downloaded, plays each one's sample, and offers the download", async () => {
     await act(async () => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
     await act(async () => container.querySelector<HTMLInputElement>('input[value="zonos"]')!.click());
-    const list = container.querySelector('[aria-label="Voice"]')!;
+    const list = container.querySelector(".prepare-voices")!;
     expect([...list.querySelectorAll("[data-voice]")].map((r) => r.getAttribute("data-voice"))).toEqual([
       "nl_Savannah",
       "nl_Wyatt",
     ]);
     expect(container.textContent).toContain("2 voices in Dutch");
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Play Wyatt"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Preview Wyatt"]')!.click());
     expect(played.at(-1)).toMatch(/voice-samples\/zonos\/nl_Wyatt\.opus$/);
     // Playing a voice also chooses it.
     expect(container.querySelector('[data-voice="nl_Wyatt"]')!.className).toContain("selected");
     expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Prepare")).toBe(false);
     const dl = [...container.querySelectorAll("button")].find((b) => b.textContent === "Download Zonos · 2.5 GB")!;
     await act(async () => dl.click());
-    expect(models.setEnabled).toHaveBeenCalledWith("zonos", true);
+    expect(models.download).toHaveBeenCalledWith("zonos");
+  });
+
+  it("shows the voice panel's list: a chip per language at the top, none when there is one (#338)", async () => {
+    reader.engines = [
+      engine("kokoro", [
+        { id: "af_heart", name: "Heart", language: "en-US", language_label: "American English" },
+        { id: "bf_emma", name: "Emma", language: "en-GB", language_label: "British English" },
+        { id: "am_adam", name: "Adam", language: "en-US", language_label: "American English" },
+      ]),
+      kitten,
+    ];
+    await act(async () => root.render(<PrepareDialog doc={doc({ language: "en" })} onClose={() => {}} />));
+    const chips = () => [...container.querySelectorAll<HTMLButtonElement>(".prepare-voices .voice-picker-chip")];
+    const shown = () => [...container.querySelectorAll(".prepare-voices [data-voice]")].map((r) => r.getAttribute("data-voice"));
+    // The chips come before the rows; the chosen voice's language starts selected.
+    expect(chips().map((c) => c.firstChild?.textContent)).toEqual(["American English", "British English"]);
+    expect(chips()[0].getAttribute("aria-pressed")).toBe("true");
+    expect(shown()).toEqual(["af_heart", "am_adam"]);
+    expect(container.textContent).toContain("3 voices in English");
+    await act(async () => chips()[1].click());
+    expect(shown()).toEqual(["bf_emma"]);
+    // A Dutch book on Zonos: one language, so no chips.
+    await act(async () => root.render(<PrepareDialog doc={doc({ engine_id: "zonos", voice_id: "nl_Wyatt" })} onClose={() => {}} />));
+    expect(chips()).toEqual([]);
   });
 
   it("plays a model's default voice for the book's language from its row", async () => {
@@ -181,9 +210,9 @@ describe("PrepareDialog", () => {
     await act(async () => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
     const rows = [...container.querySelectorAll<HTMLElement>('[aria-label="Favourites"] [data-voice]')];
     expect(rows.map((r) => r.dataset.voice)).toEqual(["nl_Wyatt"]);
-    await act(async () => rows[0].querySelector<HTMLInputElement>("input")!.click());
+    await act(async () => rows[0].querySelector<HTMLButtonElement>(".voice-row-select")!.click());
     expect(container.querySelector('[data-model="zonos"]')!.className).toContain("selected");
-    // Its model is off: the usual action is to download that first.
+    // Its model isn't downloaded: the usual action is to download that first.
     expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Download Zonos · 2.5 GB")).toBe(true);
     act(() => rows[0].querySelector<HTMLButtonElement>('[aria-label="Favourite Wyatt"]')!.click());
     expect(reader.toggleFavouriteVoice).toHaveBeenCalledWith("zonos", "nl_Wyatt");
@@ -202,18 +231,41 @@ describe("PrepareDialog", () => {
     expect(zonos.textContent).toContain("Couldn't start");
     expect(zonos.textContent).not.toContain("miopen");
     await act(async () => [...zonos.querySelectorAll("button")].find((b) => b.textContent === "Try again")!.click());
-    expect(models.setEnabled).toHaveBeenCalledWith("zonos", false);
-    expect(models.setEnabled).toHaveBeenLastCalledWith("zonos", true);
+    expect(models.download).toHaveBeenCalledWith("zonos");
   });
-});
 
-describe("voiceName", () => {
-  it("names the language of voices that share a name", () => {
-    const us = { id: "en-US_narrator_f", name: "Clara", language_label: "American English" };
-    const gb = { id: "en-GB_narrator_f", name: "Clara", language_label: "British English" };
-    const henry = { id: "en-US_narrator_m", name: "Henry", language_label: "American English" };
-    const all = [us, gb, henry] as never[];
-    expect(voiceName(us as never, all)).toBe("Clara (American English)");
-    expect(voiceName(henry as never, all)).toBe("Henry");
+  it("manages each model from its row: download, cancel, delete (asks first, says why it can't)", async () => {
+    models.models[2] = model("zonos", { enabled: false, downloaded: false, state: "off", download_mb: 2545, languages: ["nl"] });
+    act(() => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
+    const row = (id: string) => container.querySelector(`[data-model="${id}"]`)!;
+    const byLabel = (id: string, label: string) => row(id).querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+    // Kokoro comes with the app: nothing to manage.
+    expect(row("kokoro").querySelector("[aria-label^='Delete'], [aria-label^='Download']")).toBeNull();
+    await act(async () => byLabel("zonos", "Download Zonos (2.5 GB)")!.click());
+    expect(models.download).toHaveBeenCalledWith("zonos");
+
+    models.removeDownload.mockRejectedValueOnce(new Error("Kitten is in use right now. Remove it once it has finished."));
+    act(() => byLabel("kitten", "Delete Kitten's download")!.click());
+    expect(row("kitten").textContent).toContain("Delete the download?");
+    expect(row("kitten").textContent).not.toContain("Listen");
+    await act(async () => [...row("kitten").querySelectorAll("button")].find((b) => b.textContent === "Delete")!.click());
+    expect(models.removeDownload).toHaveBeenCalledWith("kitten");
+    expect(container.textContent).toContain("in use right now");
+
+    models.models[2] = model("zonos", { enabled: true, downloaded: false, state: "downloading", progress: { stage: "downloading", pct: 42 }, languages: ["nl"] });
+    act(() => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
+    expect(row("zonos").textContent).toContain("Downloading 42%");
+    await act(async () => byLabel("zonos", "Cancel downloading Zonos")!.click());
+    expect(models.cancelDownload).toHaveBeenCalledWith("zonos");
+  });
+
+  it("lists a model this computer can't run dimmed, with the reason, and no action", () => {
+    models.models.push(model("voxcpm", { enabled: false, downloaded: false, state: "unavailable", unavailable: "needs_gpu", languages: ["nl"] }));
+    act(() => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
+    const vox = container.querySelector('[data-model="voxcpm"]')!;
+    expect(vox.className).toContain("unavailable");
+    expect(vox.textContent).toContain("Needs a graphics card");
+    expect(vox.querySelector<HTMLInputElement>("input")!.disabled).toBe(true);
+    expect(vox.querySelector("button")).toBeNull();
   });
 });

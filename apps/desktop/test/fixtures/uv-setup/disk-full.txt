@@ -1,0 +1,9 @@
+Resolved 112 packages in 36ms
+Downloading spacy (6.3MiB)
+Downloading numpy (15.7MiB)
+Downloading onnxruntime (16.4MiB)
+Downloading scipy (35.2MiB)
+ Downloaded numpy
+ Downloaded spacy
+error: Failed to install: scipy-1.16.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (scipy==1.16.2)
+  Caused by: failed to write to file `/home/u/.local/share/kotoba/runtime/cache/archive-v0/kX9q/scipy/sparse/_sparsetools.cpython-312-x86_64-linux-gnu.so`: No space left on device (os error 28)

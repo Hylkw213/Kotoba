@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GenerationItem, GenerationState } from "../api/types";
 import { storeQueueSpeedStat } from "../lib/queueSpeedStat";
-import { QueueTab, formatAudioPerMinute, formatEta, formatPrepared, formatSpan } from "./QueueTab";
+import { QueueTab, formatAudioPerMinute, formatPrepared, formatSpan } from "./QueueTab";
 
 const h = vi.hoisted(() => ({
   enqueueBatch: vi.fn(),
@@ -76,7 +76,7 @@ describe("QueueTab", () => {
     [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === text)!;
   const openMenu = async (title: string) =>
     act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="More actions for ${title}"]`)!.click());
-  const sections = () => [...container.querySelectorAll(".dl-section-title")].map((e) => e.textContent);
+  const sections = () => [...container.querySelectorAll(".ui-section-title")].map((e) => e.textContent);
 
   beforeEach(() => {
     h.pool = null;
@@ -198,13 +198,13 @@ describe("QueueTab", () => {
     // No combined bar or group total: the set of books changes as each one
     // finishes, so a total over it would jump backwards. Rows carry the bars.
     const head = hero.querySelector(".dl-group-head")!;
-    expect(head.querySelector("progress")).toBeNull();
+    expect(head.querySelector('[role="progressbar"]')).toBeNull();
     expect(head.textContent).not.toMatch(/parts|Time left|Prepared|done in|%/);
-    expect(hero.querySelectorAll("progress")).toHaveLength(3);
+    expect(hero.querySelectorAll('[role="progressbar"]')).toHaveLength(3);
     expect(sections()).toEqual(["Up next 1"]);
     const rows = [...hero.querySelectorAll(".dl-hero-list .dl-row")];
     expect(rows.map((r) => r.querySelector(".dl-title")!.textContent)).toEqual(["First", "Second", "Third"]);
-    expect(rows[1].querySelector("progress")!.getAttribute("value")).toBe("25");
+    expect(rows[1].querySelector('[role="progressbar"]')!.getAttribute("aria-valuenow")).toBe("25");
     expect(rows[1].textContent).toContain("25%");
     expect(rows[1].textContent).toContain("30 min left");
     expect(rows[2].textContent).toContain("10%");
@@ -227,7 +227,7 @@ describe("QueueTab", () => {
     await mount();
     const head = container.querySelector(".dl-group-head")!;
     expect(head.querySelector(".dl-hero-title")!.textContent).toBe("Paused 2");
-    expect(head.querySelector("progress")).toBeNull();
+    expect(head.querySelector('[role="progressbar"]')).toBeNull();
   });
 
   it("shows '3 at once' in the toolbar only when several books are prepared", async () => {
@@ -238,6 +238,32 @@ describe("QueueTab", () => {
     setGen(gen([three[0]]));
     await rerender();
     expect(container.querySelector(".dl-summary")!.textContent).not.toContain("at once");
+  });
+
+  it("doesn't count the book open in the player as a second book at once (#335)", async () => {
+    h.pool = { running: 1, desired: 1, auto_available: false, reason: "busy", busy_with: "another program" };
+    setGen(
+      gen(
+        [
+          item({ doc_id: "big", title: "Big Short", position: 0, state: "generating", fraction: 0.99, ready: 99, total: 100 }),
+          item({ doc_id: "open", title: "Shattered Lands", position: 1, state: "generating" }),
+          item({ doc_id: "w1", title: "W", position: 2 }),
+        ],
+        { playing_doc_id: "open" },
+      ),
+    );
+    await mount();
+    expect(container.querySelector(".dl-summary")!.textContent).toBe(
+      "3 in the queue · 1 engine while another program uses the graphics card",
+    );
+    expect(container.querySelector(".dl-group-head")).toBeNull();
+    expect(container.querySelector(".dl-hero")!.getAttribute("data-doc-id")).toBe("big");
+    const upNext = container.querySelector('section[aria-label="Up next"]')!;
+    expect([...upNext.querySelectorAll(".dl-title")].map((e) => e.textContent)).toEqual(["Shattered Lands", "W"]);
+    // Alone, the open book is what's being prepared.
+    setGen(gen([item({ doc_id: "open", title: "Shattered Lands", state: "generating" })], { playing_doc_id: "open" }));
+    await rerender();
+    expect(container.querySelector(".dl-hero")!.getAttribute("data-doc-id")).toBe("open");
   });
 
   it("shows how many engines are running while a book is being prepared, live from engines.pool", async () => {
@@ -337,6 +363,28 @@ describe("QueueTab", () => {
     expect(container.querySelector(".dl-hero-pct")!.textContent).toBe("20%");
     await act(async () => container.querySelector<HTMLButtonElement>(".dl-hero-pause")!.click());
     expect(h.setPaused).toHaveBeenCalledWith(false);
+  });
+
+  it("says the disk is full, with or without books in the queue (#243)", async () => {
+    const disk_full = { kind: "full" as const, message: "The disk is full: free some space for Kotoba to go on preparing audio.", free_bytes: 0 };
+    setGen(gen([item({ fraction: 0.21 })], { disk_full }));
+    await mount();
+    expect(container.querySelector(".dl-hero-state")!.textContent).toBe("Disk full");
+    expect(container.querySelector(".dl-hero-reason")!.textContent).toContain("The disk is full");
+    setGen(gen([], { disk_full }));
+    await rerender();
+    expect(container.querySelector(".dl-disk-full")!.textContent).toContain("The disk is full");
+    setGen(gen([]));
+    await rerender();
+    expect(container.querySelector(".dl-disk-full")).toBeNull();
+  });
+
+  it("says when the data folder can't be written to (#244)", async () => {
+    const disk_full = { kind: "not_writable" as const, message: "Kotoba can't write to its data folder (/d): check the disk.", free_bytes: null };
+    setGen(gen([item({ fraction: 0.4 })], { disk_full }));
+    await mount();
+    expect(container.querySelector(".dl-hero-state")!.textContent).toBe("Can't save");
+    expect(container.querySelector(".dl-hero-reason")!.textContent).toContain("can't write to its data folder");
   });
 
   it("up next row menu: prepare next, move up/down, open book, remove from queue", async () => {
@@ -487,12 +535,6 @@ describe("QueueTab", () => {
       });
       expect(document.querySelector('[role="dialog"]')).toBeNull();
     });
-  });
-
-  it("formats eta", () => {
-    expect(formatEta(20)).toBe("less than a minute left");
-    expect(formatEta(65 * 60)).toBe("1 h 5 min left");
-    expect(formatEta(null)).toBeNull();
   });
 
   it("lists Completed most recent first, Listen opens the book, Clear all hides them", async () => {

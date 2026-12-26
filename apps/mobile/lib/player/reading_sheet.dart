@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../state/reading_settings.dart';
+import '../ui/ui.dart';
+import 'logic/pacing.dart';
 
 const themeNames = {
   ThemeMode.system: 'System',
@@ -10,22 +12,58 @@ const themeNames = {
 
 /// The "Aa" sheet: how the read-along text looks. Every change applies at
 /// once; the text stays in view (not dimmed) above the sheet.
-void showReadingSheet(BuildContext context, ReadingPrefs prefs) {
-  showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    barrierColor: Colors.transparent,
-    constraints: BoxConstraints(
-      maxWidth: 640,
-      maxHeight: MediaQuery.sizeOf(context).height * 0.5,
+void showReadingSheet(
+  BuildContext context,
+  ReadingPrefs prefs, {
+  bool hasTranslation = false,
+  bool machine = false,
+  String? learning,
+  bool canPace = false,
+  bool noVoice = false,
+}) {
+  showSheet<void>(
+    context,
+    seeThrough: true,
+    maxWidth: 640,
+    maxHeightFactor: 0.5,
+    safeArea: false,
+    builder: (_) => ReadingSheet(
+      prefs: prefs,
+      hasTranslation: hasTranslation,
+      machine: machine,
+      learning: learning,
+      canPace: canPace,
+      noVoice: noVoice,
     ),
-    builder: (_) => ReadingSheet(prefs: prefs),
   );
 }
 
 class ReadingSheet extends StatelessWidget {
-  const ReadingSheet({super.key, required this.prefs});
+  const ReadingSheet({
+    super.key,
+    required this.prefs,
+    this.hasTranslation = false,
+    this.machine = false,
+    this.learning,
+    this.canPace = false,
+    this.noVoice = false,
+  });
   final ReadingPrefs prefs;
+
+  /// The open book has a translation.
+  final bool hasTranslation;
+
+  /// Its language, when it is one being learned.
+  final String? learning;
+
+  /// That translation was made by a machine.
+  final bool machine;
+
+  /// Where its sentences end is known, so it can pause between them.
+  final bool canPace;
+
+  /// No voice on the computer reads the translation.
+  final bool noVoice;
 
   @override
   Widget build(BuildContext context) {
@@ -34,6 +72,7 @@ class ReadingSheet extends StatelessWidget {
       listenable: prefs,
       builder: (context, _) {
         final r = prefs.reading;
+        final isLearning = learning != null, pace = r.paceOf(learning);
         void size(int by) => prefs.reading = r.copyWith(size: r.size + by);
         return SafeArea(
           top: false,
@@ -76,7 +115,9 @@ class ReadingSheet extends StatelessWidget {
                   ),
                 ),
                 _Choice(
-                  'Line spacing',
+                  // "Line spacing" with three chips wrapped on a phone; the
+                  // rows beside it don't (#295).
+                  'Spacing',
                   const {
                     LineSpacing.compact: 'Compact',
                     LineSpacing.normal: 'Normal',
@@ -127,6 +168,89 @@ class ReadingSheet extends StatelessWidget {
                             prefs.reading = r.copyWith(strength: v)
                       : null,
                 ),
+                if (hasTranslation || isLearning)
+                  const Divider(height: 17, indent: 24, endIndent: 24),
+                if (hasTranslation)
+                  SwitchListTile(
+                    key: const Key('show-translation'),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                    title: const Text('Show the translation'),
+                    subtitle: machine
+                        ? const Text('Machine translation')
+                        : null,
+                    value: r.translation,
+                    onChanged: (v) =>
+                        prefs.reading = r.copyWith(translation: v),
+                  ),
+                if (isLearning)
+                  SwitchListTile(
+                    key: const Key('tap-words'),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                    title: const Text('Tap a word to look it up'),
+                    subtitle: Text(
+                      r.tapWords
+                          ? 'The first tap in a book starts reading there'
+                          : 'A tap reads from that sentence',
+                    ),
+                    value: r.tapWords,
+                    onChanged: (v) => prefs.reading = r.copyWith(tapWords: v),
+                  ),
+                if (isLearning && canPace) ...[
+                  _Choice(
+                    'Pace',
+                    {for (final p in Pace.values) p: p.label},
+                    pace,
+                    (v) => prefs.reading = r.copyWith(
+                      paces: {...r.paces, learning!: v},
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        pace.hint,
+                        key: const Key('pace-hint'),
+                        style: tt.bodyMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                  _Choice(
+                    'Pause after a sentence',
+                    {
+                      PauseAfter.off: 'Off',
+                      PauseAfter.short: 'Short',
+                      PauseAfter.length: 'As long as it',
+                      PauseAfter.untilPlay: 'Until Play',
+                    },
+                    r.pauseAfter,
+                    (v) => prefs.reading = r.copyWith(pauseAfter: v),
+                  ),
+                  _Choice(
+                    'Say each sentence',
+                    const {1: 'Once', 2: 'Twice', 3: '3 times'},
+                    r.repeat,
+                    (v) => prefs.reading = r.copyWith(repeat: v),
+                  ),
+                  if (hasTranslation)
+                    SwitchListTile(
+                      key: const Key('bilingual'),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 24,
+                      ),
+                      title: const Text('Read the translation out loud'),
+                      subtitle: Text(
+                        noVoice
+                            ? 'No voice on your computer speaks its language'
+                            : 'After each sentence, while connected',
+                      ),
+                      value: r.bilingual,
+                      onChanged: (v) =>
+                          prefs.reading = r.copyWith(bilingual: v),
+                    ),
+                ],
                 const SizedBox(height: 8),
                 TextButton(
                   key: const Key('reading-reset'),
@@ -167,7 +291,7 @@ class _Row extends StatelessWidget {
   );
 }
 
-class _Choice<T extends Enum> extends StatelessWidget {
+class _Choice<T extends Object> extends StatelessWidget {
   const _Choice(this.label, this.options, this.value, this.onChanged);
   final String label;
   final Map<T, String> options;
@@ -188,7 +312,12 @@ class _Choice<T extends Enum> extends StatelessWidget {
         children: [
           for (final e in options.entries)
             ChoiceChip(
-              key: Key('$label-${e.key.name}'),
+              key: Key(
+                '$label-${switch (e.key) {
+                  final Enum k => k.name,
+                  final k => k,
+                }}',
+              ),
               label: Text(e.value),
               showCheckmark: false,
               selected: e.key == value,

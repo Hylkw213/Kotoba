@@ -5,7 +5,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kotoba_companion/logic/prepare_estimate.dart';
 import 'package:kotoba_companion/phone_speaker.dart';
+import 'package:kotoba_companion/player/learning_model.dart';
 import 'package:kotoba_companion/player/logic/stream_plan.dart';
 import 'package:kotoba_companion/player/logic/wav.dart';
 import 'package:kotoba_companion/player/phone_voice_source.dart';
@@ -14,6 +16,7 @@ import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/player/stream_backend.dart';
 import 'package:kotoba_companion/player/text_source.dart';
 import 'package:kotoba_companion/protocol/book_text.dart';
+import 'package:kotoba_companion/protocol/learning.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/stream_source.dart';
 import 'package:kotoba_companion/protocol/text_models.dart';
@@ -102,6 +105,10 @@ class Prepared implements ChunkSource, SavedChunks {
     }
     return null;
   }
+
+  int released = 0;
+  @override
+  Future<void> release() async => released++;
 
   @override
   Future<void> prioritize(List<String> ids) async => prioritized.addAll(ids);
@@ -274,7 +281,7 @@ void main() {
     expect(r.c.phoneVoice.inUse, isTrue);
     expect(r.c.chapterTitle, 'One');
     await r.playOn(20);
-    expect(r.c.playing, isTrue);
+    expect(r.c.playing, isFalse); // at the end (#214)
     expect(r.c.state.name, 'completed');
   });
 
@@ -374,6 +381,28 @@ void main() {
     expect(inner.prioritized, isNotEmpty);
   });
 
+  test('paused, the computer goes back to its queue: no more asking, and '
+      'it is told once (#346)', () async {
+    final inner = Prepared({})..online = true;
+    final r = await Rig.open(inner, FakeSpeaker());
+    await r.c.play();
+    await until(() => inner.prioritized.isNotEmpty);
+    await r.c.pause();
+    await settle();
+    expect(inner.released, 1);
+    inner.prioritized.clear();
+    // The pump keeps looking while paused; it no longer asks.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await settle();
+    expect(inner.prioritized, isEmpty);
+    // Played again: asked again; closed: told again.
+    await r.c.play();
+    await until(() => inner.prioritized.isNotEmpty);
+    await r.c.close();
+    await settle();
+    expect(inner.released, 2);
+  });
+
   group('the place in the book', () {
     test("the computer's sentence, not its seconds", () async {
       // 9 s into the part in the computer's voice, in its second sentence.
@@ -424,6 +453,28 @@ void main() {
   });
 
   group('trouble', () {
+    test('taps after the player was shut down do nothing (#187)', () async {
+      final r = await Rig.open(Prepared({}), FakeSpeaker());
+      await until(() => r.tags.isNotEmpty);
+      // The backend is gone, the screen is not: its taps still come in.
+      await r.backend.dispose();
+      await r.backend.seek(const Duration(seconds: 3));
+      await r.backend.play();
+      await r.backend.pause();
+      await r.backend.setSpeed(1.5);
+      await r.backend.setVolume(0.5);
+      await r.backend.useVoice(phone: true);
+      await r.backend.dispose();
+      // And through the controller, once it is closed.
+      await r.c.close();
+      await r.c.seekTo(2000);
+      await r.c.rewind();
+      await r.c.play();
+      await r.c.pause();
+      await r.c.setSpeed(1.2);
+      await settle();
+    });
+
     test(
       'an engine that fails halfway is restarted, the part is whole',
       () async {
@@ -593,6 +644,68 @@ void main() {
       expect(v.voiceFor('de'), isNull);
       expect(v.nameOf(otherEnglishVoice), 'English (United States), voice 2');
     });
+
+    test(
+      'a tag that names no language is read by the chosen voice (#188)',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final v = PhoneVoices(
+          prefs: prefs,
+          speaker: FakeSpeaker(
+            found: const AndroidVoices(
+              hasEngine: true,
+              voices: [
+                englishVoice,
+                otherEnglishVoice,
+                AndroidVoice(id: 'fil', language: 'fil-PH', label: 'Filipino'),
+              ],
+            ),
+          ),
+        );
+        await v.load();
+        await v.setVoice(null, 'en-b');
+        for (final tag in ['und', 'mul', 'zxx', 'xx', 'qaa', 'English', '']) {
+          expect(v.problemFor(tag), isNull, reason: tag);
+          expect(v.voiceFor(tag)!.id, 'en-b', reason: tag);
+          expect(v.voicesFor(tag), hasLength(3), reason: tag);
+        }
+        // Real languages still need their own voice.
+        expect(v.problemFor('ar'), PhoneVoiceProblem.noVoice);
+        expect(v.problemFor('ara'), PhoneVoiceProblem.noVoice);
+        // Three-letter codes are languages too; and one a voice has counts.
+        expect(v.voiceFor('eng')!.language, startsWith('en'));
+        expect(v.voiceFor('fil')!.id, 'fil');
+        expect(
+          PhoneVoiceProblem.noVoice.message('und'),
+          'This phone has no offline voice.',
+        );
+        expect(
+          PhoneVoiceProblem.noVoice.message('ara'),
+          'This phone has no offline voice for Arabic.',
+        );
+      },
+    );
+
+    test('spokenLanguage', () {
+      expect(spokenLanguage('en-GB'), 'en-GB');
+      expect(spokenLanguage('eng_US'), 'en-US');
+      expect(spokenLanguage('NL'), 'nl');
+      expect(spokenLanguage('iw'), 'iw');
+      for (final t in [
+        null,
+        '',
+        'und',
+        'mul',
+        'zxx',
+        'mis',
+        'xx',
+        'q',
+        'English',
+      ]) {
+        expect(spokenLanguage(t), isNull, reason: t);
+      }
+    });
   });
 
   test('very long sentences are cut at spaces; symbols are not spoken', () {
@@ -642,6 +755,48 @@ void main() {
       await later.sync([doc('b', skips: 'skip_tables')]);
       expect(later.has('a'), isFalse);
       expect(Directory('${tmp.path}/texts/a').existsSync(), isFalse);
+    });
+
+    test(
+      'learning turned on later is known offline, with its translation',
+      () async {
+        DocSummary learn(bool on, {int v = 1}) =>
+            DocSummary.fromJson({...doc('a', v: v).toJson(), 'learning': on});
+        final d = _Counting([ch(0)])
+          ..reference = const ReferenceText(
+            language: 'nl',
+            machine: false,
+            matches: [
+              (sentences: ['b0:s0'], text: 'Een.'),
+            ],
+          );
+        final lib = TextLibrary(baseDir: tmp, api: () => d);
+        final file = File(learningSidecarPath(lib.chunksPath('a')));
+        await lib.sync([learn(false)]);
+        expect(file.existsSync(), isFalse);
+        await lib.sync([learn(true)]);
+        expect(d.asked, ['a'], reason: 'the text itself is still right');
+        final later = TextLibrary(baseDir: tmp, api: () => null);
+        expect(later.doc('a')!.learning, isTrue);
+        expect(file.existsSync(), isTrue);
+        // Another text: the old translation's sentences are not in it.
+        d.reference = null;
+        await lib.sync([learn(true, v: 2)]);
+        expect(file.existsSync(), isFalse);
+      },
+    );
+    test('the Library\'s books come first, and stay when the computer '
+        'drops them (#344)', () async {
+      final d = _Counting([ch(0)]);
+      final lib = TextLibrary(baseDir: tmp, api: () => d);
+      bool kept(String id) => id == 'c';
+      await lib.sync([doc('a'), doc('b'), doc('c')], keep: kept);
+      expect(d.asked, ['c', 'a', 'b']);
+      await lib.sync([doc('a')], keep: kept);
+      expect((lib.has('a'), lib.has('b'), lib.has('c')), (true, false, true));
+      // One book sent: its text at once.
+      await lib.fetch(doc('d'));
+      expect(lib.has('d'), isTrue);
     });
 
     test('what a lost connection leaves comes the next time', () async {

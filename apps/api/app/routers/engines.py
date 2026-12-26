@@ -13,6 +13,7 @@ arbitration.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import os
@@ -24,12 +25,15 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from app.json_body import StrictJSONRoute
+from app.text_input import MESSAGE as CONTROL_MESSAGE
+from app.text_input import PlainText, has_control
 from app.config import get_previews_dir
+from app.db import SCHEMA_VERSION
 from app.engine_schemas import Pace, SynthesizeResponse
-from app.services import audio_store
+from app.services import audio_store, mixed_voices, voice_levels
 from app.services.background import track_acquire
 from app.services.engines import (
     EngineBadResponseError,
@@ -40,7 +44,7 @@ from app.services.engines import (
 
 _log = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(route_class=StrictJSONRoute)
 
 # Language-specific preview texts for voice samples. Each voice's language
 # (from the engine's /voices response) determines which text is used.
@@ -100,7 +104,14 @@ async def get_engines(request: Request) -> list[dict]:
 async def get_health(request: Request) -> dict:
     mgr: EngineManager = request.app.state.engines
     entries = await mgr.catalog()
-    return {"status": "ok", "engines": {e["id"]: e["availability"] for e in entries}}
+    # `library`: the open library's format and the newest this version knows
+    # (the desktop's version picker, #320). Read once at startup.
+    schema = getattr(request.app.state, "library_schema", None)
+    return {
+        "status": "ok",
+        "engines": {e["id"]: e["availability"] for e in entries},
+        "library": {"schema": schema, "known": SCHEMA_VERSION},
+    }
 
 
 @router.get("/api/logs/location")
@@ -188,7 +199,7 @@ async def unload_engine(engine_id: str, request: Request) -> dict:
 
 
 @router.get("/api/engines/{engine_id}/voices/{voice_id}/preview.opus")
-async def voice_preview(engine_id: str, voice_id: str, request: Request) -> FileResponse:
+async def voice_preview(engine_id: str, voice_id: str, request: Request) -> Response:
     mgr: EngineManager = request.app.state.engines
     if engine_id not in mgr.configs:
         raise HTTPException(404, f"unknown engine {engine_id!r}")
@@ -216,11 +227,11 @@ async def voice_preview(engine_id: str, voice_id: str, request: Request) -> File
         tmp.write_bytes(opus_bytes)
         tmp.replace(preview_path)
 
-    return FileResponse(
-        preview_path,
-        media_type="audio/ogg",
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    # As loud as the voice is in a book (services/voice_levels.py).
+    audio = await asyncio.to_thread(
+        lambda: voice_levels.level_clip(preview_path.read_bytes(), engine_id, voice_id)
     )
+    return Response(audio, media_type="audio/ogg", headers={"Cache-Control": "no-cache"})
 
 
 # -- voice management (downloadable voices, blends, the user's own voices) -------------------------
@@ -231,11 +242,13 @@ async def voice_preview(engine_id: str, voice_id: str, request: Request) -> File
 
 class _BlendComponentIn(BaseModel):
     voice: str
-    weight: float
+    # NaN or Infinity can't be sent on to the engine as JSON: a 422 here
+    # instead of a 500 from httpx (#202, #217).
+    weight: float = Field(allow_inf_nan=False)
 
 
 class _CreateBlendIn(BaseModel):
-    name: str = Field(min_length=1, max_length=60)
+    name: PlainText = Field(min_length=1, max_length=60)
     components: list[_BlendComponentIn]
 
 
@@ -287,6 +300,7 @@ async def _on_engine(mgr: EngineManager, engine_id: str, work: Callable[[], Awai
     when that fails. A book being read with another voice model can take the
     graphics card back in between: then once more."""
     name = mgr.configs[engine_id].display_name
+    last: Exception | None = None
     for attempt in range(2):
         try:
             await mgr.acquire(engine_id)
@@ -316,13 +330,13 @@ async def create_blend(engine_id: str, body: _CreateBlendIn, request: Request) -
 
 
 class _DesignTakeIn(BaseModel):
-    description: str = Field(min_length=3, max_length=300)
+    description: PlainText = Field(min_length=3, max_length=300)
     language: str = Field(min_length=2, max_length=20)
 
 
 class _SaveDesignIn(BaseModel):
     take_id: str = Field(min_length=1, max_length=64)
-    name: str = Field(min_length=1, max_length=60)
+    name: PlainText = Field(min_length=1, max_length=60)
 
 
 # A take is ~10 s of speech, possibly retried twice and waiting behind the
@@ -431,6 +445,8 @@ async def clone_voice(
 ) -> dict:
     """A voice that sounds like the one in a recording (any audio or video
     file; its first 20 seconds of sound are used)."""
+    if has_control(name):
+        raise HTTPException(422, f"name {CONTROL_MESSAGE}")
     mgr = _engine_mgr(request, engine_id)
     body = {"name": name, "language": language, "audio_wav_b64": await _clip_b64(file)}
     r = await _call_engine(mgr, engine_id, "POST", "/voices/clones", body)
@@ -438,7 +454,7 @@ async def clone_voice(
 
 
 class _PaceVoiceIn(BaseModel):
-    name: str = Field(min_length=1, max_length=60)
+    name: PlainText = Field(min_length=1, max_length=60)
     voice: str = Field(min_length=1, max_length=128)
     pace: Pace
 
@@ -482,5 +498,22 @@ async def delete_voice(engine_id: str, voice_id: str, request: Request) -> Respo
                 if n > 1
                 else "This voice is used by a book. Give it another voice first.",
             )
+        # A stretch of a book in this voice (#161), made or still to make:
+        # deleted, its parts fail with a 404 from the engine (#216).
+        in_mix = await asyncio.to_thread(mixed_voices.books_using, (engine_id, voice_id))
+        if in_mix:
+            marks = ",".join("?" * len(in_mix))
+            cur = await db.execute(
+                f"SELECT COUNT(*) FROM documents WHERE id IN ({marks}) AND deleted_at IS NULL", tuple(in_mix)
+            )
+            n = (await cur.fetchone())[0]
+            if n:
+                raise HTTPException(
+                    409,
+                    f"This voice is used by parts of {n} books. Give those parts another voice first."
+                    if n > 1
+                    else "This voice is used by part of a book. Give those parts another voice first.",
+                )
     await _call_engine(mgr, engine_id, "DELETE", _voice_path(voice_id))
+    await asyncio.to_thread(voice_levels.forget, engine_id, voice_id)
     return Response(status_code=204)

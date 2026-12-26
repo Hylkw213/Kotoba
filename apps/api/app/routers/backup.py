@@ -19,8 +19,9 @@ from pydantic import BaseModel, Field
 
 from app import config
 from app.services import backup
+from app.json_body import StrictJSONRoute
 
-router = APIRouter(prefix="/api/backup", tags=["backup"])
+router = APIRouter(route_class=StrictJSONRoute, prefix="/api/backup", tags=["backup"])
 _log = logging.getLogger(__name__)
 
 
@@ -57,6 +58,8 @@ class BackupContents(BaseModel):
     books: int
     voices: int
     audio: bool
+    # Its finished books come back ready; without it every book is read again.
+    with_text: bool
     library_files: int
     had_library_folder: bool
     # Where the library folder would go here, and whether that exists.
@@ -74,6 +77,9 @@ class BackupStatus(BaseModel):
     window_settings: dict[str, str] | None = None
     # How a restore that this start finished went; None: there was none.
     last_restore: Literal["ok", "failed"] | None = None
+    # Books in the library folder that a finished backup left out because they
+    # couldn't be read (their path inside the folder).
+    library_unreadable: list[str] = Field(default_factory=list)
 
 
 class BackupJobs:
@@ -161,8 +167,10 @@ async def cancel_backup(request: Request) -> BackupStatus:
 async def create_backup(body: BackupRequest, request: Request) -> BackupStatus:
     target = _file(body.path)
 
+    jobs = _jobs(request)
+
     async def work(cancel, progress):
-        await asyncio.to_thread(
+        unreadable = await asyncio.to_thread(
             backup.create_backup,
             data_dir=config.get_data_dir(),
             target=target,
@@ -174,8 +182,9 @@ async def create_backup(body: BackupRequest, request: Request) -> BackupStatus:
             cancel=cancel,
             progress=progress,
         )
+        jobs.status.library_unreadable = unreadable
 
-    return _jobs(request).start("backup", work)
+    return jobs.start("backup", work)
 
 
 @router.post("/inspect")
@@ -191,6 +200,7 @@ async def inspect_backup(body: BackupFile) -> BackupContents:
         books=info.books,
         voices=info.voices,
         audio=info.audio,
+        with_text=info.with_text,
         library_files=len(info.library_files),
         had_library_folder=info.library_folder is not None,
         library_folder=folder,

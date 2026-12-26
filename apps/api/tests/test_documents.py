@@ -9,9 +9,9 @@ import asyncio
 import time
 
 import httpx
-import pytest
 
 from tests.conftest import OUTLINE_PDF, PAPER_PDF
+from tests.dbwrite import write
 
 
 async def _poll_status(client: httpx.AsyncClient, doc_id: str, timeout: float = 60.0) -> dict:
@@ -164,6 +164,56 @@ async def test_delete_is_soft_and_restorable(client):
     assert all(d["id"] != doc_id for d in r.json())
 
 
+def _drain(sub) -> list[tuple[str, dict]]:
+    events = []
+    while not sub.queue.empty():
+        events.append(sub.queue.get_nowait())
+    return events
+
+
+async def test_delete_and_restore_publish_on_the_global_topic(client):
+    """A delete or restore from any client (the phone, through the desktop
+    proxy) reaches every other one, so the desktop drops or re-adds the
+    card and stops the book if it is playing it (#264)."""
+    from app.services.events import GLOBAL_TOPIC
+
+    db = client.app.state.db
+    await write(
+        db,
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES ('doc-gone', 't', 't.pdf', 'ready', '2024-01-01T00:00:00Z')",
+    )
+    sub = await client.app.state.bus.subscribe(GLOBAL_TOPIC)
+
+    assert (await client.delete("/api/docs/doc-gone")).status_code == 204
+    assert ("doc.deleted", {"doc_id": "doc-gone"}) in _drain(sub)
+
+    assert (await client.post("/api/docs/doc-gone/restore")).status_code == 200
+    assert ("doc.restored", {"doc_id": "doc-gone"}) in _drain(sub)
+
+    # A failed restore (not in the trash) tells nobody anything.
+    assert (await client.post("/api/docs/doc-gone/restore")).status_code == 400
+    assert not [e for e in _drain(sub) if e[0].startswith("doc.")]
+
+
+async def test_deleting_a_listen_only_book_publishes_doc_deleted(client):
+    """An ephemeral book is purged at once instead of trashed: it is gone
+    from the other clients' libraries just the same."""
+    from app.services.events import GLOBAL_TOPIC
+
+    db = client.app.state.db
+    await write(
+        db,
+        "INSERT INTO documents (id, title, filename, status, created_at, ephemeral) "
+        "VALUES ('doc-eph', 't', 't.pdf', 'ready', '2024-01-01T00:00:00Z', 1)",
+    )
+    sub = await client.app.state.bus.subscribe(GLOBAL_TOPIC)
+
+    assert (await client.delete("/api/docs/doc-eph")).status_code == 204
+    assert ("doc.deleted", {"doc_id": "doc-eph"}) in _drain(sub)
+    assert (await client.get("/api/docs/trash")).json() == []
+
+
 async def test_restore_404s_for_unknown_doc_and_400s_for_non_deleted(client):
     r = await client.post("/api/docs/doc-does-not-exist/restore")
     assert r.status_code == 404
@@ -234,11 +284,11 @@ async def test_backfill_titles_updates_existing_ready_docs(client, data_dir):
     (doc_dir / "text.json").write_text(
         json.dumps({"title": "A Real Extracted Title", "page_count": 1, "chapters": [], "blocks": []})
     )
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES ('doc-legacy', 'legacy', 'legacy.pdf', 'ready', '2024-01-01T00:00:00Z')"
     )
-    await db.commit()
 
     updated = await backfill_titles(db, data_dir / "docs")
     assert updated == 1
@@ -708,7 +758,7 @@ async def test_startup_requeues_interrupted_extractions(client, data_dir):
     normal extraction path on the next startup instead of sitting at
     "extracting" forever; one with no stored source becomes `failed`."""
     from app.config import get_docs_dir
-    from app.routers.documents import requeue_interrupted_extractions
+    from app.services.documents import requeue_interrupted_extractions
 
     with OUTLINE_PDF.open("rb") as f:
         r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
@@ -718,13 +768,13 @@ async def test_startup_requeues_interrupted_extractions(client, data_dir):
 
     # Simulate the previous process dying mid-way: status stuck, no task.
     db = client.app.state.db
-    await db.execute("UPDATE documents SET status = 'extracting', page_count = NULL WHERE id = ?", (doc_id,))
+    await write(db, "UPDATE documents SET status = 'extracting', page_count = NULL WHERE id = ?", (doc_id,))
     (get_docs_dir() / "doc-orphan").mkdir()
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES ('doc-orphan', 'orphan', 'orphan.pdf', 'uploaded', '2026-01-01T00:00:00Z')"
     )
-    await db.commit()
 
     assert await requeue_interrupted_extractions(client.app) == 1
 
@@ -740,8 +790,10 @@ async def test_startup_requeues_interrupted_extractions(client, data_dir):
 async def test_upload_sniffs_magic_bytes_415(client):
     r = await client.post("/api/docs", files={"file": ("a.pdf", b"GIF89a not a pdf", "application/pdf")})
     assert r.status_code == 415
+    # Named as one format, starting as another: read as what it is (#204).
     r = await client.post("/api/docs", files={"file": ("a.epub", b"%PDF-1.4 hi", "application/epub+zip")})
-    assert r.status_code == 415
+    assert r.status_code == 201
+    assert r.json()["format"] == "pdf"
 
 
 async def test_upload_size_cap_413_and_partial_removed(client, monkeypatch):
@@ -815,11 +867,11 @@ async def test_put_position_publishes_doc_position_on_global_topic(client):
     from app.services.events import GLOBAL_TOPIC
 
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES ('doc-pos', 't', 't.pdf', 'ready', '2024-01-01T00:00:00Z')"
     )
-    await db.commit()
     sub = await client.app.state.bus.subscribe(GLOBAL_TOPIC)
 
     r = await client.put(
@@ -838,6 +890,33 @@ async def test_put_position_publishes_doc_position_on_global_topic(client):
     assert data["reading_progress"] == r.json()["reading_progress"]
     assert data["finished"] is False
     assert data["last_active_at"] == r.json()["last_active_at"]
+
+
+async def test_put_position_reaches_the_phone_stream_with_its_device(client):
+    """#246: the phone's Continue card follows the computer's place, and a
+    phone can tell its own pushes (proxied with X-Kotoba-Device-Id) apart."""
+    from app.routers.phone import REMOTE_TOPIC
+
+    db = client.app.state.db
+    await write(
+        db,
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES ('doc-rp', 't', 't.pdf', 'ready', '2024-01-01T00:00:00Z')"
+    )
+    sub = await client.app.state.bus.subscribe(REMOTE_TOPIC)
+
+    body = {"position_sentence_id": "b1:s0", "position_offset_s": 0.0}
+    assert (await client.put("/api/docs/doc-rp/position", json=body)).status_code == 200
+    assert (
+        await client.put("/api/docs/doc-rp/position", json=body, headers={"x-kotoba-device-id": "phone-1"})
+    ).status_code == 200
+
+    events = []
+    while not sub.queue.empty():
+        events.append(sub.queue.get_nowait())
+    got = [(name, d["doc_id"], d["device_id"]) for name, d in events]
+    assert got == [("doc.position", "doc-rp", None), ("doc.position", "doc-rp", "phone-1")]
+    assert "reading_progress" in events[0][1]
 
 
 def test_upload_names_are_read_the_same_on_every_os():
@@ -876,6 +955,16 @@ async def test_upload_reuse_returns_the_book_made_from_the_same_file(client, dat
     assert {p.name for p in (data_dir / "docs").iterdir() if p.is_dir()} == ids
     for doc_id in ids:
         await _poll_status(client, doc_id)
+
+
+async def test_upload_reuse_reads_a_file_that_failed_before_again(client):
+    first = (await _upload(client, OUTLINE_PDF, "outline.pdf", reuse=True)).json()
+    await _poll_status(client, first["id"])
+    await write(client.app.state.db, "UPDATE documents SET status = 'failed' WHERE id = ?", (first["id"],))
+    again = await _upload(client, OUTLINE_PDF, "outline.pdf", reuse=True)
+    assert again.status_code == 201
+    assert again.json()["id"] != first["id"]
+    await _poll_status(client, again.json()["id"])
 
 
 async def test_upload_reuse_ignores_books_in_the_trash(client):

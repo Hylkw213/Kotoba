@@ -32,6 +32,8 @@ class FakeAudioPlayer implements AudioPlayer {
   @override
   Stream<PlayerState> get playerStateStream => _st.stream;
   @override
+  bool get playing => _playing;
+  @override
   Duration get position => _at;
   @override
   ProcessingState get processingState => _ps;

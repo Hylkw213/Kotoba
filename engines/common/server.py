@@ -33,7 +33,7 @@ from typing import Callable
 from fastapi import FastAPI, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 
-from common import cpu_memory, guard, rocm, vram
+from common import cpu_memory, guard, ram, rocm, vram
 from common.audio import pcm16_to_wav_b64, trim_silence, wav_b64_to_pcm16
 from common.backend import EngineBackend, SynthResult, VoiceManagementError
 from common.guard import SynthAttempt
@@ -43,11 +43,13 @@ from common.schemas import (
     CreateBlendRequest,
     DesignTake,
     DesignTakeRequest,
+    EngineStatus,
     HealthResponse,
     InfoResponse,
     LoadAccepted,
     PaceVoiceRequest,
     Progress,
+    ProgressStage,
     SaveDesignRequest,
     SynthesizeMeta,
     SynthesizeRequest,
@@ -70,7 +72,7 @@ class _EngineState:
         self.idle_unload_s = idle_unload_s
         self.timing_source = backend.info().timing_source
 
-        self.status: str = "idle"  # idle | loading | ready | error
+        self.status: EngineStatus = "idle"
         self.loaded = False
         self.warm = False
         self.error: str | None = None
@@ -125,11 +127,12 @@ class _EngineState:
         with self._state_lock:
             return HealthResponse(
                 engine_id=self.backend.engine_id,
-                status=self.status,  # type: ignore[arg-type]
+                status=self.status,
                 loaded=self.loaded,
                 warm=self.warm,
                 device=self.backend.device,
                 vram_used_mb=_vram_used_mb(),
+                ram_private_mb=ram.ram_private_mb(),
                 progress=self.progress,
                 error=self.error,
             )
@@ -148,9 +151,9 @@ class _EngineState:
 
     def _do_load(self) -> None:
         try:
-            def cb(stage: str, pct: float) -> None:
+            def cb(stage: ProgressStage, pct: float) -> None:
                 with self._state_lock:
-                    self.progress = Progress(stage=stage, pct=pct)  # type: ignore[arg-type]
+                    self.progress = Progress(stage=stage, pct=pct)
 
             # Before the model is built: AMD cards use standard attention
             # (common/rocm.py).
@@ -258,7 +261,7 @@ class _EngineState:
 
     def synthesize(
         self, req: SynthesizeRequest, cancelled: threading.Event | None = None
-    ) -> guard.GuardOutcome:
+    ) -> guard.GuardOutcome[SynthResult]:
         """`cancelled` is set when the caller hangs up (the api drops its
         requests for the old voice when a listener picks another). A request
         still waiting for a lock then raises `SynthesisCancelled` instead of
@@ -266,7 +269,7 @@ class _EngineState:
         can't be interrupted and finishes."""
         return self._as_request(lambda: self._synthesize(req, cancelled or threading.Event()))
 
-    def design_take(self, req: DesignTakeRequest) -> guard.GuardOutcome:
+    def design_take(self, req: DesignTakeRequest) -> guard.GuardOutcome[SynthResult]:
         """One take of a voice made from a description."""
         text = self.backend.design_text(req.description, req.language)
 
@@ -275,14 +278,14 @@ class _EngineState:
             seed = random.randint(0, 2**31 - 1) if seed is None else seed
             return self.backend.design_voice(req.description, req.language, seed)
 
-        def run() -> guard.GuardOutcome:
+        def run() -> guard.GuardOutcome[SynthResult]:
             self._touch()
             self.ensure_loaded_blocking()
             return self._guarded(text, make, None, lambda: None)
 
         return self._as_request(run)
 
-    def _as_request(self, run: Callable[[], guard.GuardOutcome]) -> guard.GuardOutcome:
+    def _as_request(self, run: Callable[[], guard.GuardOutcome[SynthResult]]) -> guard.GuardOutcome[SynthResult]:
         """Runs `run` counted as in flight, then tidies up after it."""
         with self._state_lock:
             self._inflight += 1
@@ -306,7 +309,7 @@ class _EngineState:
             self._touch()  # idle clock starts when the request ends
             self._run_pending_unload()  # deferred unload, now that we may be idle
 
-    def _synthesize(self, req: SynthesizeRequest, cancelled: threading.Event) -> guard.GuardOutcome:
+    def _synthesize(self, req: SynthesizeRequest, cancelled: threading.Event) -> guard.GuardOutcome[SynthResult]:
         def check() -> None:
             if cancelled.is_set():
                 raise SynthesisCancelled()
@@ -330,7 +333,7 @@ class _EngineState:
         make: Callable[[int | None], SynthResult],
         seed: int | None,
         check: Callable[[], None],
-    ) -> guard.GuardOutcome:
+    ) -> guard.GuardOutcome[SynthResult]:
         """`make(seed)` under the GPU lock, its words timed, retried by the
         guard when the take is bad. `check` raises if the caller is gone."""
 

@@ -7,6 +7,7 @@ import zipfile
 
 from app import config
 from app.services import book_details
+from tests.dbwrite import write
 
 CONTAINER = (
     '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
@@ -33,13 +34,13 @@ def write_epub(path):
 
 async def add_doc(client, doc_id="d1", **cols):
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) VALUES (?,?,?,?,?)",
         (doc_id, "T", "f.epub", "ready", "now"),
     )
     for k, v in cols.items():
-        await db.execute(f"UPDATE documents SET {k} = ? WHERE id = ?", (v, doc_id))
-    await db.commit()
+        await write(db, f"UPDATE documents SET {k} = ? WHERE id = ?", (v, doc_id))
 
 
 async def test_listing_has_effective_fields(client):

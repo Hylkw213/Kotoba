@@ -4,6 +4,7 @@ import hashlib
 import json
 
 from app.services import audio_store, extraction, pronunciation
+from tests.dbwrite import write
 
 H = lambda s: hashlib.sha256(s.encode()).hexdigest()  # noqa: E731
 PH = pronunciation.chunk_hash
@@ -29,11 +30,11 @@ async def test_backfill_normalization_fixes(client, data_dir):
     good = _chunk("c1", "Nothing odd here.")
     quoted = _chunk("c2", "songs like \u02bbI Can\u2019t Look\u02bc, in A Cup")
     (doc_dir / "chunks.json").write_text(json.dumps([bad, good, quoted]))
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES (?, 't', 't.epub', 'ready', '2024-01-01T00:00:00Z')", (doc_id,)
     )
-    await db.commit()
     old_bad_chunk = dict(bad)
     _audio(doc_id, bad)
     _audio(doc_id, good)
@@ -72,11 +73,11 @@ async def test_backfill_regnal_and_pronunciation_version(client, data_dir):
     plain = _chunk("r2", "The dog barked at the moon.")
     war = _chunk("r3", "World War II ended; Chapter IV began. I went home.")
     (doc_dir / "chunks.json").write_text(json.dumps([regnal, name_only, plain, war]))
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES (?, 't', 't.epub', 'ready', '2024-01-01T00:00:00Z')", (doc_id,)
     )
-    await db.commit()
     for c in (regnal, name_only, plain, war):
         _audio(doc_id, c)
 
@@ -128,11 +129,11 @@ async def test_backfill_dashes(client, data_dir):
     spaced = old("d2", "peacemakers – from King", "peacemakers ,  from King")
     plain = _chunk("d3", "Nothing odd here.")
     (doc_dir / "chunks.json").write_text(json.dumps([pic, yrs, spaced, plain]))
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES (?, 't', 't.epub', 'ready', '2024-01-01T00:00:00Z')", (doc_id,)
     )
-    await db.commit()
     for c in (pic, spaced, plain):
         _audio(doc_id, c)
 
@@ -169,11 +170,11 @@ async def test_backfill_gives_a_dutch_book_its_numbers_back(client, data_dir):
            "normalized_text": "Om seven forty-five vertrok Hendrik the Eighth met twenty-three reizigers."}
     plain = _chunk("n1", "Het regende.")
     (doc_dir / "chunks.json").write_text(json.dumps([old, plain]))
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at, language) "
         "VALUES (?, 't', 't.epub', 'ready', '2024-01-01T00:00:00Z', 'nl')", (doc_id,)
     )
-    await db.commit()
     _audio(doc_id, plain)
 
     assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 1  # n1 only gains its language
@@ -200,11 +201,11 @@ async def test_backfill_numbers_next_to_letters(client, data_dir):
     water = old("g0", "drink H2O now", "drink Htwo O now")
     apart = old("g1", "drink 2 cups, 5km on", "drink two cups, five km on")
     (doc_dir / "chunks.json").write_text(json.dumps([water, apart]))
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES (?, 't', 't.epub', 'ready', '2024-01-01T00:00:00Z')", (doc_id,)
     )
-    await db.commit()
     for c in (water, apart):
         _audio(doc_id, c)
 

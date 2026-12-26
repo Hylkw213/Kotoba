@@ -1,0 +1,6 @@
+/* <SectionHeader>. Tokens: ../tokens.css. */
+@layer ui {
+  .ui-section-header { display: flex; align-items: center; gap: var(--space-6); margin: 0 0 var(--space-3); }
+  .ui-section-header > .ui-section-title { margin: 0; }
+  .ui-section-header-rule { flex: 1; height: 1px; background: var(--border); }
+}

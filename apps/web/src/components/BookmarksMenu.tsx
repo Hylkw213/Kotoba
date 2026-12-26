@@ -3,13 +3,14 @@
  * chapter; click to jump, edit or delete from the row, export all as
  * Markdown. */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import { usePlayer } from "../player/PlayerContext";
 import { jumpToBookmark } from "../player/bookmarkActions";
 import { useBookmarksStore } from "../store/bookmarks";
 import { useReaderStore } from "../store/reader";
 import { bookmarksToMarkdown, notesFileName, sentenceOrder, sortByPosition } from "../lib/bookmarks";
-import { BookmarkListGlyph } from "./BookmarkIcons";
+import { BookmarkListGlyph } from "../ui/icons";
+import { Button, EmptyState, IconButton, Popover, RowButton, useDropdown } from "../ui";
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -32,71 +33,48 @@ export function BookmarksMenu() {
   const items = useBookmarksStore((s) => s.items);
   const text = useReaderStore((s) => s.text);
   const title = useReaderStore((s) => s.currentDoc?.title ?? "Book");
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menu = useDropdown<HTMLDivElement>();
+  const { open, setOpen } = menu;
 
   const order = useMemo(() => (text ? sentenceOrder(text) : new Map<string, number>()), [text]);
   const sorted = useMemo(() => sortByPosition(items, order), [items, order]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
-
   return (
-    <div className="chapters-menu bookmarks-menu" ref={rootRef}>
-      <button
-        ref={triggerRef}
-        type="button"
+    <div className="chapters-menu bookmarks-menu" ref={menu.wrapRef}>
+      <IconButton
+        ref={menu.triggerRef}
         className="reader-icon-button reader-bookmarks-button"
-        aria-label={`Bookmarks (${items.length})`}
+        label={`Bookmarks (${items.length})`}
         title="Bookmarks and notes"
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={menu.toggle}
       >
         <BookmarkListGlyph />
         {items.length > 0 && <span className="bookmarks-count">{items.length}</span>}
-      </button>
+      </IconButton>
       {open && (
-        <div className="chapters-menu-popover bookmarks-panel" role="dialog" aria-label="Bookmarks">
+        <Popover className="chapters-menu-popover bookmarks-panel" label="Bookmarks" onClose={menu.close}>
           <div className="bookmarks-panel-head">
             <strong>Bookmarks</strong>
-            <button
-              type="button"
+            <Button
+              size="sm"
               className="bookmarks-export"
               disabled={items.length === 0}
               onClick={() => download(notesFileName(title), bookmarksToMarkdown(title, items, order))}
             >
               Export notes
-            </button>
+            </Button>
           </div>
           {sorted.length === 0 && (
-            <p className="bookmarks-empty">
+            <EmptyState>
               No bookmarks yet. Press B while listening, or right-click a sentence in the text.
-            </p>
+            </EmptyState>
           )}
           <ul className="bookmarks-list">
             {sorted.map((b) => (
               <li key={b.id} className={`bookmark-row${b.lost ? " lost" : ""}`}>
-                <button
-                  type="button"
+                <RowButton
                   className="bookmark-row-main"
                   disabled={b.lost}
                   title={b.lost ? "This passage can't be found after the book was re-extracted" : "Jump to this bookmark"}
@@ -112,10 +90,9 @@ export function BookmarksMenu() {
                     {b.lost || b.chapter_title ? " · " : ""}
                     {formatDate(b.created_at)}
                   </span>
-                </button>
+                </RowButton>
                 <span className="bookmark-row-actions">
-                  <button
-                    type="button"
+                  <Button variant="ghost" size="sm"
                     aria-label="Edit note"
                     title="Edit note"
                     onClick={() => {
@@ -124,20 +101,19 @@ export function BookmarksMenu() {
                     }}
                   >
                     Edit
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button variant="ghost" size="sm"
                     aria-label="Delete bookmark"
                     title="Delete bookmark"
                     onClick={() => void useBookmarksStore.getState().remove(b.id).catch(() => {})}
                   >
                     Delete
-                  </button>
+                  </Button>
                 </span>
               </li>
             ))}
           </ul>
-        </div>
+        </Popover>
       )}
     </div>
   );

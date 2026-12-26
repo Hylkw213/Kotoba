@@ -74,6 +74,10 @@ abstract class ChunkSource {
   /// [StreamOffline] on connection problems and [ChunkFailed] on a 410.
   Future<Uint8List?> chunkAudio(String chunkId);
   Future<void> prioritize(List<String> chunkIds);
+
+  /// The listener paused or closed the book: what [prioritize] asked for is
+  /// no longer needed first, and the desktop goes back to its queue.
+  Future<void> release();
 }
 
 /// A [ChunkSource] with some chunks saved on the phone: while the desktop is
@@ -89,6 +93,27 @@ abstract interface class SavedChunks {
 /// once opened; null before that.
 abstract interface class VoicedSource {
   String? get voice;
+}
+
+/// A book without any prepared audio, on the phone or elsewhere: only its
+/// text is there, for the phone's voice.
+class TextOnlySource implements ChunkSource {
+  const TextOnlySource(this.book);
+  final BookTextLoader book;
+
+  @override
+  Future<StreamBook> open() async => throw StreamOffline('no audio');
+  @override
+  Future<List<double?>> durations() async => throw StreamOffline('no audio');
+  @override
+  Future<BookText?> bookText() => book.load();
+  @override
+  Future<Uint8List?> chunkAudio(String chunkId) async =>
+      throw ChunkNotSaved(chunkId);
+  @override
+  Future<void> prioritize(List<String> chunkIds) async {}
+  @override
+  Future<void> release() async {}
 }
 
 /// [ChunkSource] over the (pooled, bearer-authenticated) [KotobaApi]. The api
@@ -199,6 +224,17 @@ class ApiChunkSource implements ChunkSource, VoicedSource {
   @override
   Future<void> prioritize(List<String> chunkIds) =>
       _guard((a) => a.prioritizeChunks(doc.id, chunkIds));
+
+  @override
+  Future<void> release() async {
+    final a = api();
+    if (a == null) return;
+    try {
+      await a.pauseSynthesis(doc.id);
+    } catch (_) {
+      // Offline or an older desktop: the mark runs out by itself.
+    }
+  }
 }
 
 /// Plays a (partly) downloaded book: chunks saved on the phone are read from
@@ -383,6 +419,9 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
     }
     return null;
   }
+
+  @override
+  Future<void> release() async => remote?.release();
 
   @override
   Future<void> prioritize(List<String> chunkIds) async {

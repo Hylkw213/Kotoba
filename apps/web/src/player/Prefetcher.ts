@@ -34,6 +34,7 @@
  */
 
 import type { Chunk, ChunkAudioMeta, TimingSource, WordTiming } from "../api/types";
+import { wordsInUnits } from "../lib/codePoints";
 
 export interface PrefetcherSettingsKey {
   e: string;
@@ -453,7 +454,8 @@ export class Prefetcher {
     }
     this.lastPriorityKey = key;
     this.lastPriorityAt = now;
-    void this.deps.postPriority(this.deps.docId, ids);
+    // A hint only; fetching the audio says it when there is no connection.
+    this.deps.postPriority(this.deps.docId, ids).catch(() => {});
   }
 
   private _ensureFetching(chunkId: string): void {
@@ -574,7 +576,7 @@ export class Prefetcher {
       this.decoded.add(chunkId);
       this.pendingDelivery.set(chunkId, {
         buffer: arrayBuffer,
-        words: meta.words ?? [],
+        words: wordsInUnits(meta.words ?? [], this.deps.chunks[this.indexOf(chunkId)]?.text),
         timingSource: meta.timing_source,
         // The served (padded) length, which is what the element plays and
         // what seek/clock math must lay out; words stay unpadded.

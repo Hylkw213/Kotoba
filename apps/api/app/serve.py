@@ -7,7 +7,8 @@ as ``KOTOBA_LISTENING port=<n>``, which the desktop app reads
 engines/common/listen.py for why: a port picked by the desktop app and
 bound by python seconds later could be taken by another local program in
 between, which would then receive the launch token. ``bind_and_report``
-is a copy of the one there (the api doesn't import `engines`).
+is a copy of the one there (the api doesn't import `engines`;
+scripts/check-schema-mirror.sh checks they match).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ MARKER = "KOTOBA_LISTENING"
 def bind_and_report(host: str) -> socket.socket:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):  # Windows only
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)  # pyright: ignore[reportAttributeAccessIssue] -- exists on Windows only
     sock.bind((host, 0))
     sock.listen(2048)
     print(f"{MARKER} port={sock.getsockname()[1]}", file=sys.stdout, flush=True)

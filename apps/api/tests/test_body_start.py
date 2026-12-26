@@ -10,6 +10,7 @@ from app.db import open_db
 from app.services import body_start
 from app.services.export import chunks_from_start, skipped_chapter_ids
 from app.services.scheduler.queue_selection import QueueSelector
+from tests.dbwrite import write
 
 PROSE = "It was a bright cold day in April, and the clocks were striking thirteen. " * 10
 
@@ -40,12 +41,12 @@ def write_doc(doc_id: str) -> None:
 
 
 async def add_doc(db, doc_id: str, version=None, chapter=None, sentence=None) -> None:
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at, body_start_chapter_id, "
         "body_start_sentence_id, body_start_version) VALUES (?,?,?,?,?,?,?,?)",
         (doc_id, "T", "f.pdf", "ready", "now", chapter, sentence, version),
     )
-    await db.commit()
 
 
 async def test_setting_default_update_and_event(client):
@@ -117,7 +118,7 @@ def test_queue_start_index(data_dir, tmp_path):
         assert sel.position_index(sel.effective_position_sentence(row), chunks) == 2
         sel.start_at_body = False
         assert sel.position_index(sel.effective_position_sentence(row), chunks) == 0
-        await db.execute("UPDATE documents SET position_sentence_id='s1' WHERE id='q'")
+        await write(db, "UPDATE documents SET position_sentence_id='s1' WHERE id='q'")
         cur = await db.execute("SELECT * FROM documents WHERE id='q'")
         row = await cur.fetchone()
         sel.start_at_body = True

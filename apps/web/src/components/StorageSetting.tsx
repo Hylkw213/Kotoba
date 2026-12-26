@@ -1,6 +1,8 @@
 import type { SettingsSaver } from "../lib/useSettingsSaver";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { StorageAudioList } from "./StorageAudioList";
+import { TidySetting } from "./TidyLibrary";
+import { Select } from "../ui";
 
 // `settings.opus_bitrate_kbps` choices (api: models.OpusBitrate).
 const AUDIO_QUALITY_OPTIONS = [
@@ -10,7 +12,8 @@ const AUDIO_QUALITY_OPTIONS = [
   { kbps: 48, label: "Best (48 kbps)" },
 ] as const;
 
-/** Settings > Storage: how audio is stored, and what's there. */
+/** Settings > Storage: how audio is stored and what's there, and how the
+ * library folder is laid out. */
 export function StorageSetting({ saver: { settings, save, errorFor } }: { saver: SettingsSaver }) {
   return (
     <>
@@ -21,7 +24,7 @@ export function StorageSetting({ saver: { settings, save, errorFor } }: { saver:
           htmlFor="settings-audio-quality"
           error={errorFor("opus_bitrate_kbps")}
         >
-          <select
+          <Select size="sm"
             id="settings-audio-quality"
             value={settings.opus_bitrate_kbps ?? 24}
             // Only the values above are offered, which is the api's Literal.
@@ -32,8 +35,12 @@ export function StorageSetting({ saver: { settings, save, errorFor } }: { saver:
                 {o.label}
               </option>
             ))}
-          </select>
+          </Select>
         </SettingItem>
+      </SettingsGroup>
+
+      <SettingsGroup title="Library folder">
+        <TidySetting />
       </SettingsGroup>
 
       <SettingsGroup title="Audio on this computer">

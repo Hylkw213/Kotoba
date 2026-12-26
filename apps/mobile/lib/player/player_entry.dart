@@ -10,7 +10,7 @@ import 'player_controller.dart';
 import 'player_host.dart';
 import 'player_screen.dart';
 
-/// The Downloads screen's "Play" action: loads [download] into the player
+/// A downloaded file's "Play": loads [download] into the player
 /// (playback continues in the background) and pushes the player screen.
 /// [autoplay] false opens the book where you left off, paused (a tap in
 /// the Library); true starts it right away.
@@ -47,7 +47,13 @@ Future<void> openStreamPlayer(
   final host = Deps.of(context).player;
   if (host == null) return;
   final fresh = host.current?.download.exportId != PlayerHost.streamId(doc.id);
-  final c = await host.openStream(doc, preview: !autoplay);
+  // The player opens at once and shows the book loading: on a slow
+  // connection that takes seconds, which a tap must not sit through.
+  final c = await host.openStream(
+    doc,
+    preview: !autoplay,
+    waitForLoad: autoplay,
+  );
   if (fresh && autoplay) unawaited(c.play());
   if (!context.mounted) return;
   return showPlayer(context, c);
@@ -169,7 +175,9 @@ class _PlayerBackGestureState extends State<PlayerBackGesture>
 }
 
 /// Pushes the full player screen for an already-loaded [controller].
+/// Not one already closed (another book was opened while it loaded).
 Future<void> showPlayer(BuildContext context, PlayerController controller) {
+  if (controller.isClosed) return Future<void>.value();
   return Navigator.of(context).push(playerRoute(controller));
 }
 

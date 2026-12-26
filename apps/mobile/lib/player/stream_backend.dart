@@ -144,6 +144,12 @@ class JustAudioStreamBackend
   int _first = -1, _last = -1; // chunk indexes in the playlist
   int _target = 0, _targetOffsetMs = 0;
   bool _want = false; // the user wants playback (the play button state)
+
+  /// Paused (or stopped) by the listener: the book is no longer asked for
+  /// first, until played again. [_asked]: since the last [_letGo], the
+  /// desktop was asked to put it first.
+  bool _letGone = false;
+  bool _asked = false;
   StreamStatus _pumpStatus = StreamStatus.ok; // last pump outcome
   StreamStatus _status = StreamStatus.ok;
   BackendState _lastState = BackendState.idle;
@@ -253,7 +259,9 @@ class JustAudioStreamBackend
 
   @override
   Future<void> play() async {
+    if (_disposed) return;
     _want = true;
+    _letGone = false;
     _playing.add(true);
     _ensurePump();
     if (_first >= 0 && !_blocked) unawaited(_p.play());
@@ -262,7 +270,9 @@ class JustAudioStreamBackend
 
   @override
   Future<void> pause() async {
+    if (_disposed) return;
     _want = false;
+    _letGo();
     _playing.add(false);
     if (_first >= 0) await _p.pause();
     _emitState();
@@ -270,6 +280,9 @@ class JustAudioStreamBackend
 
   @override
   Future<void> seek(Duration position) async {
+    // A tap on a player screen that is closing still lands here: after
+    // dispose the streams are closed, so there is nothing to do (#187).
+    if (_disposed) return;
     final at = _tl.locate(position.inMilliseconds);
     _ensurePump();
     final ms = _tl.startMs(at.index) + at.offsetMs;
@@ -306,12 +319,19 @@ class JustAudioStreamBackend
   }
 
   @override
-  Future<void> setSpeed(double speed) => _p.setSpeed(speed);
+  Future<void> setSpeed(double speed) async {
+    if (!_disposed) await _p.setSpeed(speed);
+  }
+
   @override
-  Future<void> setVolume(double volume) => _p.setVolume(volume);
+  Future<void> setVolume(double volume) async {
+    if (!_disposed) await _p.setVolume(volume);
+  }
 
   @override
   Future<void> dispose() async {
+    if (_disposed) return;
+    _letGo();
     _disposed = true;
     _durTimer?.cancel();
     _skipNotice?.cancel();
@@ -388,7 +408,7 @@ class JustAudioStreamBackend
   @override
   Future<void> useVoice({required bool phone}) async {
     final pv = _pv;
-    if (pv == null) return;
+    if (pv == null || _disposed) return;
     _gen++;
     _switching = true;
     _problem = null;
@@ -497,10 +517,21 @@ class JustAudioStreamBackend
 
   void _onPlayerState(PlayerState s) {
     if (_disposed) return;
-    // A system pause (call, headphones unplugged) clears the intent; the
-    // wait/rebuild states never pause the player themselves.
-    if (!s.playing && _want && !_blocked && _first >= 0) {
+    // The end of the book: just_audio stays "playing" there (#214), which
+    // would keep the pause button and Android's media session on playing.
+    if (_first >= 0 &&
+        s.processingState == ProcessingState.completed &&
+        !_runDry) {
+      if (_want) {
+        _want = false;
+        _playing.add(false);
+      }
+      if (s.playing) unawaited(_p.pause().catchError((Object _) {}));
+    } else if (!s.playing && _want && !_blocked && _first >= 0) {
+      // A system pause (call, headphones unplugged) clears the intent; the
+      // wait/rebuild states never pause the player themselves.
       _want = false;
+      _letGo();
       _playing.add(false);
     } else if (s.playing && !_want && _first >= 0) {
       _want = true;
@@ -765,7 +796,19 @@ class JustAudioStreamBackend
     return true;
   }
 
+  /// The listener stopped: the desktop goes back to its own queue instead
+  /// of keeping this book first (for 15 minutes after the last ask, and for
+  /// good while a paused player kept asking).
+  void _letGo() {
+    _letGone = true;
+    _lastPrioKey = '';
+    if (!_asked) return;
+    _asked = false;
+    unawaited(source.release().catchError((Object _) {}));
+  }
+
   Future<void> _prioritize(int from) async {
+    if (_letGone) return;
     final ahead = <String>{
       for (var i = from; i < from + kPriorityAhead && i < _chunks.length; i++)
         if (i >= 0 && _tl.isKnown(i)) _chunks[i].id,
@@ -787,6 +830,7 @@ class JustAudioStreamBackend
     _lastPrioKey = key;
     _lastPrioAt = now;
     try {
+      _asked = true;
       await source.prioritize(ids);
     } on StreamOffline {
       _lastPrioKey = ''; // retry next round

@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../state/local_books.dart';
 import '../app.dart';
 import '../player/logic/timeline_map.dart' show formatHms;
 import '../widgets/cover.dart';
 import '../player/logic/speed.dart';
 import '../player/skip_icon.dart';
 import 'connect_service.dart';
+import '../ui/ui.dart';
 
 /// The desktop player supports the same 0.5-3.5 range; the remote buttons
 /// move 0.1 per tap like the desktop's arrow keys.
@@ -149,17 +151,9 @@ class DesktopBar extends StatelessWidget {
                         ],
                       ),
                     ),
-                    IconButton.filled(
+                    PlayButton(
                       key: const Key('desktop-play-pause'),
-                      tooltip: d.playing ? 'Pause' : 'Play',
-                      style: IconButton.styleFrom(
-                        minimumSize: const Size(48, 48),
-                      ),
-                      icon: Icon(
-                        d.playing
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                      ),
+                      playing: d.playing,
                       onPressed: () => connect.sendToDesktop({
                         'action': d.playing ? 'pause' : 'play',
                       }),
@@ -188,10 +182,9 @@ class DesktopBar extends StatelessWidget {
 Future<void> showRemoteSheet(BuildContext context) {
   final connect = Deps.of(context).connect;
   if (connect == null) return Future.value();
-  return showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
+  return showSheet<void>(
+    context,
+    safeArea: false,
     builder: (sheet) => _RemoteSheet(connect: connect),
   );
 }
@@ -205,6 +198,12 @@ class _RemoteSheet extends StatefulWidget {
 
 class _RemoteSheetState extends State<_RemoteSheet> {
   double? _drag;
+
+  /// The speed slider while it is dragged: sent when let go, not each step.
+  double? _speedDrag;
+
+  void _sendSpeed(double v) =>
+      _c.sendToDesktop({'action': 'speed', 'speed': snapSpeed(v)});
 
   ConnectService get _c => widget.connect;
 
@@ -241,6 +240,15 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    // As the phone's own player shows the book.
+                    CoverImage.id(
+                      d.docId,
+                      key: const Key('remote-cover'),
+                      width: 96,
+                      height: 96,
+                      title: d.title,
+                    ),
+                    const SizedBox(height: 12),
                     Text(
                       d.title ?? 'Book',
                       key: const Key('remote-title'),
@@ -309,17 +317,10 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                             'delta_ms': -back * 1000,
                           }),
                         ),
-                        IconButton.filled(
+                        PlayButton(
                           key: const Key('remote-play-pause'),
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(56, 56),
-                          ),
-                          tooltip: d.playing ? 'Pause' : 'Play',
-                          icon: Icon(
-                            d.playing
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
-                          ),
+                          playing: d.playing,
+                          large: true,
                           onPressed: () => _c.sendToDesktop({
                             'action': d.playing ? 'pause' : 'play',
                           }),
@@ -345,46 +346,61 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                       ],
                     ),
                     const SizedBox(height: 8),
+                    // The phone player's speed control: −, slider, +, presets.
+                    Text(
+                      _speedText(_speedDrag ?? d.speed),
+                      key: const Key('remote-speed'),
+                      style: tt.titleMedium,
+                    ),
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         IconButton.outlined(
                           key: const Key('remote-speed-down'),
                           tooltip: 'Slower',
                           icon: const Icon(Icons.remove_rounded),
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                          ),
                           onPressed: d.speed <= _remoteMinSpeed + 0.001
                               ? null
-                              : () => _c.sendToDesktop({
-                                  'action': 'speed',
-                                  'speed': _stepSpeed(d.speed, -1),
-                                }),
+                              : () => _sendSpeed(_stepSpeed(d.speed, -1)),
                         ),
-                        SizedBox(
-                          width: 72,
-                          child: Text(
-                            _speedText(d.speed),
-                            key: const Key('remote-speed'),
-                            textAlign: TextAlign.center,
-                            style: tt.titleMedium,
+                        Expanded(
+                          child: Slider(
+                            key: const Key('remote-speed-slider'),
+                            min: speedMin,
+                            max: speedMax,
+                            divisions: speedDivisions,
+                            value: snapSpeed(_speedDrag ?? d.speed),
+                            label: _speedText(_speedDrag ?? d.speed),
+                            semanticFormatterCallback: (v) =>
+                                _speedText(snapSpeed(v)),
+                            onChanged: (v) =>
+                                setState(() => _speedDrag = snapSpeed(v)),
+                            onChangeEnd: (v) {
+                              setState(() => _speedDrag = null);
+                              _sendSpeed(v);
+                            },
                           ),
                         ),
                         IconButton.outlined(
                           key: const Key('remote-speed-up'),
                           tooltip: 'Faster',
                           icon: const Icon(Icons.add_rounded),
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                          ),
                           onPressed: d.speed >= _remoteMaxSpeed - 0.001
                               ? null
-                              : () => _c.sendToDesktop({
-                                  'action': 'speed',
-                                  'speed': _stepSpeed(d.speed, 1),
-                                }),
+                              : () => _sendSpeed(_stepSpeed(d.speed, 1)),
                         ),
+                      ],
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final v in speedPresets)
+                          ChoiceChip(
+                            key: Key('remote-speed-$v'),
+                            label: Text(_speedText(v)),
+                            selected: (d.speed - v).abs() < 1e-6,
+                            onSelected: (_) => _sendSpeed(v),
+                          ),
                       ],
                     ),
                     const SizedBox(height: 16),
@@ -393,17 +409,12 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                       children: [
                         TextButton(
                           key: const Key('remote-stop'),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                          ),
                           onPressed: () => _c.sendToDesktop({'action': 'stop'}),
-                          child: const Text('Stop'),
+                          // Which one stops: this sheet is about the computer.
+                          child: Text('Stop on ${_c.desktopLabel}'),
                         ),
                         FilledButton.tonalIcon(
                           key: const Key('remote-play-here'),
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                          ),
                           icon: const Icon(Icons.phone_android_rounded),
                           label: const Text('Play here'),
                           onPressed: () async {
@@ -454,10 +465,9 @@ class DevicesButton extends StatelessWidget {
             (app.isConnected &&
                 (connect.desktopName?.call()?.trim().isNotEmpty ?? false));
         if (!reachable) return const SizedBox.shrink();
-        return IconButton(
+        return TouchIconButton(
           key: const Key('devices-button'),
           tooltip: 'Devices',
-          style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
           icon: const Icon(Icons.devices_rounded),
           onPressed: () => showDevicesSheet(context),
         );
@@ -471,75 +481,76 @@ Future<void> showDevicesSheet(BuildContext context) {
   final connect = deps.connect;
   if (connect == null) return Future.value();
   final messenger = ScaffoldMessenger.maybeOf(context);
-  return showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (sheet) => SafeArea(
-      child: ListenableBuilder(
-        listenable: Listenable.merge([connect, ?deps.player]),
-        builder: (context, _) {
-          final d = connect.desktop;
-          final phone = deps.player?.current;
-          final desktopActive = connect.desktopActive;
-          final cs = Theme.of(context).colorScheme;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                key: const Key('device-phone'),
-                leading: const Icon(Icons.phone_android_rounded),
-                title: const Text('This phone'),
-                titleTextStyle: _title(context, !desktopActive),
-                subtitle: Text(
-                  desktopActive
-                      ? 'Tap to play here'
-                      : phone == null
-                      ? 'Active'
-                      : phone.playing
-                      ? 'Playing'
-                      : 'Paused',
-                ),
-                trailing: desktopActive ? null : _check,
-                selected: !desktopActive,
-                selectedColor: cs.onSurface,
-                onTap: () async {
-                  Navigator.of(sheet).pop();
-                  if (desktopActive) {
-                    final ok = await connect.playHere();
-                    if (!ok) _toast(messenger, connect, 'Could not play here');
-                  }
-                },
+  return showSheet<void>(
+    context,
+    isScrollControlled: false,
+    builder: (sheet) => ListenableBuilder(
+      listenable: Listenable.merge([connect, ?deps.player]),
+      builder: (context, _) {
+        final d = connect.desktop;
+        final phone = deps.player?.current;
+        final onlyHere = phone != null && LocalBooks.owns(phone.download.docId);
+        final desktopActive = connect.desktopActive;
+        final cs = Theme.of(context).colorScheme;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              key: const Key('device-phone'),
+              leading: const Icon(Icons.phone_android_rounded),
+              title: const Text('This phone'),
+              titleTextStyle: _title(context, !desktopActive),
+              subtitle: Text(
+                desktopActive
+                    ? 'Tap to play here'
+                    : phone == null
+                    ? 'Active'
+                    : phone.playing
+                    ? 'Playing'
+                    : 'Paused',
               ),
-              ListTile(
-                key: const Key('device-desktop'),
-                leading: const Icon(Icons.computer_rounded),
-                title: Text(connect.desktopLabel),
-                titleTextStyle: _title(context, desktopActive),
-                subtitle: Text(
-                  !connect.streamUp
-                      ? 'Not connected'
-                      : desktopActive
-                      ? (d!.playing ? 'Playing' : 'Paused')
-                      : 'Connected · tap to switch',
-                ),
-                trailing: desktopActive ? _check : null,
-                selected: desktopActive,
-                selectedColor: cs.onSurface,
-                enabled: connect.streamUp,
-                onTap: () async {
-                  Navigator.of(sheet).pop();
-                  if (!desktopActive && phone != null) {
-                    final ok = await connect.transferToDesktop();
-                    if (!ok) {
-                      _toast(messenger, connect, 'Computer not connected');
-                    }
-                  }
-                },
+              trailing: desktopActive ? null : _check,
+              selected: !desktopActive,
+              selectedColor: cs.onSurface,
+              onTap: () async {
+                Navigator.of(sheet).pop();
+                if (desktopActive) {
+                  final ok = await connect.playHere();
+                  if (!ok) _toast(messenger, connect, 'Could not play here');
+                }
+              },
+            ),
+            ListTile(
+              key: const Key('device-desktop'),
+              leading: const Icon(Icons.computer_rounded),
+              title: Text(connect.desktopLabel),
+              titleTextStyle: _title(context, desktopActive),
+              subtitle: Text(
+                !connect.streamUp
+                    ? 'Not connected'
+                    : onlyHere
+                    ? 'This book is only on this phone'
+                    : desktopActive
+                    ? (d!.playing ? 'Playing' : 'Paused')
+                    : 'Connected · tap to switch',
               ),
-            ],
-          );
-        },
-      ),
+              trailing: desktopActive ? _check : null,
+              selected: desktopActive,
+              selectedColor: cs.onSurface,
+              enabled: connect.streamUp && !onlyHere,
+              onTap: () async {
+                Navigator.of(sheet).pop();
+                if (!desktopActive && phone != null) {
+                  final ok = await connect.transferToDesktop();
+                  if (!ok) {
+                    _toast(messenger, connect, 'Computer not connected');
+                  }
+                }
+              },
+            ),
+          ],
+        );
+      },
     ),
   );
 }
@@ -556,5 +567,5 @@ TextStyle? _title(BuildContext context, bool active) {
 }
 
 void _toast(ScaffoldMessengerState? m, ConnectService c, String fallback) {
-  m?.showSnackBar(SnackBar(content: Text(c.message ?? fallback)));
+  m?.showSnackBar(messageSnackBar(c.message ?? fallback));
 }

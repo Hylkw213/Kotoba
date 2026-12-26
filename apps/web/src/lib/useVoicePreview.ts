@@ -12,6 +12,8 @@ import { useReaderStore } from "../store/reader";
 export interface VoicePreview {
   /** The `key` of the sample being played. */
   playing: string | null;
+  /** The last sample couldn't be made or played. */
+  failed: boolean;
   /** Plays the first of `urls` that works; stops if `key` is playing. */
   toggle: (key: string, urls: string[]) => void;
   /** Stops the sample. `resume: false` leaves the book paused, for a caller
@@ -26,6 +28,7 @@ export function useVoicePreview(): VoicePreview {
   const playerRef = useRef(player);
   playerRef.current = player;
   const [playing, setPlayingState] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const playingRef = useRef<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const urlsRef = useRef<string[]>([]);
@@ -64,6 +67,7 @@ export function useVoicePreview(): VoicePreview {
     const audio = audioRef.current;
     const url = urlsRef.current.shift();
     if (!audio || url === undefined) {
+      setFailed(true);
       stop();
       return;
     }
@@ -92,6 +96,7 @@ export function useVoicePreview(): VoicePreview {
         pausedBookRef.current = true;
         playerRef.current.pause();
       }
+      setFailed(false);
       urlsRef.current = [...urls];
       setPlaying(key);
       playNext();
@@ -125,5 +130,5 @@ export function useVoicePreview(): VoicePreview {
     [stop],
   );
 
-  return { playing, toggle, stop, resume };
+  return { playing, failed, toggle, stop, resume };
 }

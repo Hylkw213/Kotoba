@@ -92,4 +92,61 @@ function createBackup({ dialog, request, documentsDir, now = () => new Date() })
   };
 }
 
-module.exports = { createBackup, cleanSettings };
+// A backup made without asking where (#320: before installing another
+// version): the library without its audio, into `dir`, waiting until it is
+// done. Resolves to the file's path; a failure throws with the api's reason.
+// request(path, json) POSTs; get(path) GETs; both -> { status, body }.
+async function autoBackup({ request, get, dir, name, pollMs = 500, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), fs = require("node:fs").promises }) {
+  await fs.mkdir(dir, { recursive: true });
+  const file = path.join(dir, name);
+  const started = await request("/api/backup/create", { path: file, include_audio: false, include_library: false, window_settings: {} });
+  if (started.status >= 300) {
+    const detail = started.body && typeof started.body.detail === "string" ? started.body.detail : null;
+    throw new Error(detail || `The backup couldn't start (${started.status}).`);
+  }
+  for (;;) {
+    await sleep(pollMs);
+    const { status, body } = await get("/api/backup/status");
+    if (status >= 300 || !body) throw new Error(`Couldn't follow the backup (${status}).`);
+    if (body.state === "done") return file;
+    if (body.state === "failed" || body.state === "cancelled") throw new Error(body.error || "The backup didn't finish.");
+  }
+}
+
+
+// The backups made before an install: "kotoba-before-<version>-from-<this
+// version>-<date>-<time>.zip" (1.0.0 left out "-from-..."). One made before a
+// forced downgrade is named "kotoba-forced-...", so it is never cleaned up.
+const AUTO_NAME = /^kotoba-before-\d+\.\d+\.\d+(?:-dev\.\d+)?(?:-from-(\d+\.\d+\.\d+(?:-dev\.\d+)?))?-(\d{4}-\d{2}-\d{2}-\d{4}(?:\d{2})?)\.zip$/;
+const KEEP_AUTO = 5;
+
+function autoBackupName({ version, current, forced = false, date = new Date() }) {
+  const two = (n) => String(n).padStart(2, "0");
+  return `kotoba-${forced ? "forced" : "before"}-${version}-from-${current}-${localDate(date)}-${two(date.getHours())}${two(date.getMinutes())}${two(date.getSeconds())}.zip`;
+}
+
+// Deletes all but the newest KEEP_AUTO of those, and also keeps the newest
+// one made on a release: after a run of nightly test builds that is the one
+// to go back to that release with. Any other file is left alone, and so is
+// `keep`. Never throws: the update went fine.
+async function pruneAutoBackups({ dir, keep = [], fs = require("node:fs").promises, log = /** @type {(m: string) => void} */ (() => {}) }) {
+  try {
+    const found = [];
+    for (const name of await fs.readdir(dir)) {
+      const m = AUTO_NAME.exec(name);
+      if (m) found.push({ name, onRelease: !(m[1] || "").includes("-dev."), at: m[2] });
+    }
+    found.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+    const lastRelease = found.find((f) => f.onRelease);
+    for (const f of found.slice(KEEP_AUTO)) {
+      const file = path.join(dir, f.name);
+      if (f === lastRelease || keep.includes(file)) continue;
+      await fs.rm(file, { force: true });
+      log(`removed the old automatic backup ${f.name}`);
+    }
+  } catch (err) {
+    log(`cleaning up old backups failed: ${err && err.message}`);
+  }
+}
+
+module.exports = { createBackup, cleanSettings, autoBackup, autoBackupName, pruneAutoBackups };

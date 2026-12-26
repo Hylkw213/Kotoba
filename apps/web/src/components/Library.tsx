@@ -1,10 +1,24 @@
+import {
+  CoverCheck,
+  EmptyState,
+  Hint,
+  IconButton,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  ProgressBar,
+  ProgressRing,
+  SectionTitle,
+  TextButton,
+  useOutsidePress,
+} from "../ui";
 import { prefetchCovers } from "../lib/coverCache";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import type { Document, Engine, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
 import { formatRelativeDate } from "../lib/relativeDate";
-import { languageName } from "../lib/language";
+import { languageName, primaryLanguage } from "../lib/language";
 import { isReadable } from "../lib/readable";
 import { CoverThumb } from "./CoverThumb";
 import { EditDetailsDialog } from "./EditDetailsDialog";
@@ -13,14 +27,19 @@ import { AddBooksToCollectionDialog } from "./AddBooksToCollectionDialog";
 import { SelectionBar } from "./SelectionBar";
 import { Toast, type ToastMessage } from "./Toast";
 import { PrepareDialog } from "./PrepareDialog";
+import { knownText, useBookWords } from "../lib/useBookWords";
+import { AddToLearningDialog } from "./AddToLearningDialog";
+import { EditionDialog } from "./EditionDialog";
 import { useModelsStore } from "../store/models";
 import { sectionsFor, seriesLabel, type LibrarySort } from "../lib/libraryGrouping";
 import { useAudioStore } from "../store/audio";
+import { useLongPress } from "../lib/longPress";
 import {
   IconCheck,
   IconClose,
   IconEdit,
   IconFolder,
+  IconTranslation,
   IconEllipsis,
   IconMoveUp,
   IconPauseMini,
@@ -28,7 +47,7 @@ import {
   IconRefresh,
   IconStopMini,
   IconUndo,
-} from "./icons";
+} from "../ui/icons";
 
 /** Looks up `docId`'s entry in the generation queue, or `undefined` when
  * it isn't queued -- the single source of truth for both the cover badge
@@ -83,9 +102,7 @@ function ExtractionStatus({ doc }: { doc: Document }) {
     return (
       <div className="library-item-progress library-item-progress-extraction" title={label}>
         {doc.extract_pct != null && (
-          <div className="library-item-progress-track">
-            <div className="library-item-progress-fill" style={{ width: `${doc.extract_pct}%` }} />
-          </div>
+          <ProgressBar className="library-item-progress-track" value={doc.extract_pct} />
         )}
         <span className="library-item-progress-label">{label}</span>
       </div>
@@ -141,9 +158,7 @@ export function ReadingProgressBar({ fraction, finished }: { fraction: number | 
   if (finished) {
     return (
       <div className="library-item-progress library-item-progress-reading" title="Finished">
-        <div className="library-item-progress-track">
-          <div className="library-item-progress-fill" style={{ width: "100%" }} />
-        </div>
+        <ProgressBar className="library-item-progress-track" value={100} />
         <span className="library-item-progress-label">finished</span>
       </div>
     );
@@ -152,9 +167,7 @@ export function ReadingProgressBar({ fraction, finished }: { fraction: number | 
   const pct = Math.min(100, Math.round(fraction * 100));
   return (
     <div className="library-item-progress library-item-progress-reading" title={`${pct}% read`}>
-      <div className="library-item-progress-track">
-        <div className="library-item-progress-fill" style={{ width: `${pct}%` }} />
-      </div>
+      <ProgressBar className="library-item-progress-track" value={pct} />
       <span className="library-item-progress-label">{pct >= 100 ? "finished" : `${pct}% read`}</span>
     </div>
   );
@@ -207,22 +220,10 @@ function prepareState(
  * audio is being prepared (the queue's own `fraction`, the same
  * number the Queue page shows). */
 function MakingRing({ pct }: { pct: number }) {
-  const r = 8;
-  const c = 2 * Math.PI * r;
   const shown = Math.max(0, Math.min(100, Math.round(pct)));
   return (
     <span className="making-ring" role="img" aria-label={`Preparing, ${shown}%`}>
-      <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-        <circle className="making-ring-track" cx="10" cy="10" r={r} />
-        <circle
-          className="making-ring-fill"
-          cx="10"
-          cy="10"
-          r={r}
-          strokeDasharray={c}
-          strokeDashoffset={c * (1 - shown / 100)}
-        />
-      </svg>
+      <ProgressRing fraction={shown / 100} />
     </span>
   );
 }
@@ -286,6 +287,17 @@ function alignMenuDropdown(el: HTMLDivElement | null): void {
   }
 }
 
+/** What `Library` hands a function `header` (the Continue row), so cards
+ * outside the grid take part in the same selection. */
+export type HeaderSelection = {
+  selecting: boolean;
+  isSelected: (docId: string) => boolean;
+  /** A click in select mode (shift extends the range, in grid order). */
+  toggle: (doc: Document, shift: boolean) => void;
+  /** Ctrl/Cmd-click outside select mode: start selecting with this book. */
+  start: (doc: Document) => void;
+};
+
 export function Library({
   currentDocId,
   onSelect,
@@ -293,7 +305,9 @@ export function Library({
   emptyMessage = "No documents yet — upload a book or document to get started.",
   header,
   heading,
+  intro,
   sort = "recent",
+  note,
   selecting: selectingProp,
   onSelectingChange,
 }: {
@@ -309,17 +323,23 @@ export function Library({
   emptyMessage?: string;
   /** Optional node rendered inside the scrolling grid container, spanning
    * every column above the cards (the Library tab's "Continue listening"
-   * row), so it scrolls away with the grid. Not shown with the empty state. */
-  header?: ReactNode;
+   * row), so it scrolls away with the grid. Not shown with the empty state.
+   * A function gets the selection, so its cards can be selected too. */
+  header?: ReactNode | ((selection: HeaderSelection) => ReactNode);
   /** A section heading ("All books") rendered above the cards, after
    * `header`, spanning every column. */
   heading?: string;
+  /** A line under `heading`: what these books are. */
+  intro?: string;
   /** Ordering / grouping: "recent" keeps the API's newest-first order;
    * "author" and "series" add section headers (`lib/libraryGrouping.ts`). */
   sort?: LibrarySort;
+  /** One more line under a book (the Learning collection: its translation,
+   * with how many of its words are known). */
+  note?: (doc: Document) => { text: string; title?: string };
   /** Selection mode (multi-select + bulk actions). Controlled when both
-   * props are given (the Library page's toolbar owns the "Select" button);
-   * otherwise the grid keeps the state itself. Either way the window event
+   * props are given; otherwise the grid keeps the state itself (the
+   * Library page does: a book is pressed, held or Ctrl/Shift-clicked). Either way the window event
    * `kotoba:select-books` turns it on. */
   selecting?: boolean;
   onSelectingChange?: (selecting: boolean) => void;
@@ -348,8 +368,11 @@ export function Library({
     [onSelectingChange],
   );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [confirmingLarge, setConfirmingLarge] = useState<"prepare" | "next" | null>(null);
+  const [confirmingLarge, setConfirmingLarge] = useState(false);
   const [bulkCollecting, setBulkCollecting] = useState(false);
+  // The selection bar's Prepare opens the Prepare dialog for these books
+  // when there is a model or voice to choose (as the card menu's does).
+  const [preparingSelection, setPreparingSelection] = useState<Document[] | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const anchorIdRef = useRef<string | null>(null);
   const closeToast = useCallback(() => setToast(null), []);
@@ -365,23 +388,23 @@ export function Library({
   const visibleIds = new Set(orderedReady.map((d) => d.id));
   const selectedList = orderedReady.filter((d) => selectedIds.has(d.id));
   // Fully prepared = the audio is complete. Queued books are not prepared yet,
-  // but Prepare skips them (already in line); Prepare next moves them forward.
+  // but Prepare skips them (already in line).
   const isPreparedDoc = (d: Document) => (synthesisProgress[d.id]?.fraction ?? 0) >= 1;
   const isQueuedDoc = (d: Document) => generationQueueItem(generation, d.id) != null;
   const toPrepare = selectedList.filter((d) => !isPreparedDoc(d) && !isQueuedDoc(d));
-  const toPrepareNext = selectedList.filter((d) => !isPreparedDoc(d));
 
   function exitSelection(): void {
     setSelecting(false);
     setSelectedIds(new Set());
-    setConfirmingLarge(null);
+    setConfirmingLarge(false);
     setBulkCollecting(false);
+    setPreparingSelection(null);
     anchorIdRef.current = null;
   }
   const exitSelectionRef = useRef(exitSelection);
   exitSelectionRef.current = exitSelection;
-  const stateRef = useRef({ confirmingLarge, bulkCollecting });
-  stateRef.current = { confirmingLarge, bulkCollecting };
+  const stateRef = useRef({ confirmingLarge, bulkCollecting, preparingSelection });
+  stateRef.current = { confirmingLarge, bulkCollecting, preparingSelection };
 
   // Leaving the grid (unmount) isn't "exit": only the toolbar/Done/Escape are.
   useEffect(() => {
@@ -396,7 +419,7 @@ export function Library({
   useEffect(() => {
     if (!selecting) {
       setSelectedIds((s) => (s.size ? new Set() : s));
-      setConfirmingLarge(null);
+      setConfirmingLarge(false);
       anchorIdRef.current = null;
     }
   }, [selecting]);
@@ -406,8 +429,8 @@ export function Library({
     function onKey(e: KeyboardEvent): void {
       if (e.key === "Escape") {
         const st = stateRef.current;
-        if (st.bulkCollecting) return; // the dialog handles its own Escape
-        if (st.confirmingLarge) setConfirmingLarge(null);
+        if (st.bulkCollecting || st.preparingSelection) return; // the dialog handles its own Escape
+        if (st.confirmingLarge) setConfirmingLarge(false);
         else exitSelectionRef.current();
         return;
       }
@@ -428,6 +451,13 @@ export function Library({
     if (doc.status !== "ready") return;
     const order = orderedReady;
     const anchor = anchorIdRef.current;
+    // Unticking the last book ends selecting: there is no Done button (#337).
+    const current = [...selectedIds].filter((id) => visibleIds.has(id));
+    const ranged = shift && anchor != null && order.some((d) => d.id === anchor);
+    if (!ranged && current.length === 1 && current[0] === doc.id) {
+      exitSelection();
+      return;
+    }
     setSelectedIds((prev) => {
       const next = new Set([...prev].filter((id) => visibleIds.has(id)));
       const ai = shift && anchor ? order.findIndex((d) => d.id === anchor) : -1;
@@ -442,9 +472,28 @@ export function Library({
     anchorIdRef.current = doc.id;
   }
 
+  // Press and hold a book to start selecting with it (#337).
+  const longPress = useLongPress();
+
+  /** Ctrl/Cmd/Shift-click, a hold, the cover circle (or ⋯ > Select) outside
+   * select mode: turn it on with this book selected. */
+  function startSelecting(doc: Document): void {
+    setOpenMenuDocId(null);
+    setSelecting(true);
+    if (doc.status !== "ready") return;
+    setSelectedIds(new Set([doc.id]));
+    anchorIdRef.current = doc.id;
+  }
+
   /** "Select all" / "Clear" for a heading: the ready books in `docs`. */
   function toggleGroup(docs: Document[]): void {
     const ids = docs.filter((d) => d.status === "ready").map((d) => d.id);
+    // "Clear" that leaves nothing ticked ends selecting, as unticking does.
+    const current = [...selectedIds].filter((id) => visibleIds.has(id));
+    if (ids.length > 0 && ids.every((id) => selectedIds.has(id)) && current.every((id) => ids.includes(id))) {
+      exitSelection();
+      return;
+    }
     setSelectedIds((prev) => {
       const next = new Set([...prev].filter((id) => visibleIds.has(id)));
       if (ids.every((id) => next.has(id))) ids.forEach((id) => next.delete(id));
@@ -458,43 +507,47 @@ export function Library({
     if (ready.length === 0) return null;
     const all = ready.every((d) => selectedIds.has(d.id));
     return (
-      <button
-        type="button"
+      <TextButton muted
         className="library-select-group"
         aria-label={`${all ? "Clear selection in" : "Select all in"} ${label}`}
         onClick={() => toggleGroup(docs)}
       >
         {all ? "Clear" : "Select all"}
-      </button>
+      </TextButton>
     );
   }
 
   const LARGE_PREPARE = 20;
-  async function runPrepare(position: number | null): Promise<void> {
-    // Prepare next sends the whole selection (grid order) to the front.
-    const ids = (position === 0 ? toPrepareNext : toPrepare).map((d) => d.id);
+  async function runPrepare(): Promise<void> {
+    const ids = toPrepare.map((d) => d.id);
     if (ids.length === 0) return;
-    setConfirmingLarge(null);
+    setConfirmingLarge(false);
     try {
-      await enqueueGenerationBatch(ids, position);
+      await enqueueGenerationBatch(ids, null);
     } catch {
       setToast({ text: "Couldn't add those books to the queue. Try again." });
       return;
     }
     exitSelection();
-    const noun = ids.length === 1 ? "1 book" : `${ids.length} books`;
+    preparedToast(ids.length);
+  }
+  function preparedToast(n: number): void {
     setToast({
-      text: `Preparing ${noun}`,
+      text: `Preparing ${n === 1 ? "1 book" : `${n} books`}`,
       action: {
         label: "View queue",
         onClick: () => window.dispatchEvent(new CustomEvent("kotoba:goto-tab", { detail: "queue" })),
       },
     });
   }
-  function requestPrepare(kind: "prepare" | "next"): void {
-    const count = kind === "next" ? toPrepareNext.length : toPrepare.length;
-    if (count > LARGE_PREPARE) setConfirmingLarge(kind);
-    else void runPrepare(kind === "next" ? 0 : null);
+  function requestPrepare(): void {
+    // The dialog shows how many books it prepares: no separate confirm.
+    if (hasPrepareChoice) {
+      if (toPrepare.length > 0) setPreparingSelection(toPrepare);
+      return;
+    }
+    if (toPrepare.length > LARGE_PREPARE) setConfirmingLarge(true);
+    else void runPrepare();
   }
 
   async function markSelectedFinished(): Promise<void> {
@@ -520,30 +573,19 @@ export function Library({
   // Per-card hamburger menu (prepare/re-extract/mark finished/delete) --
   // at most one open at a time, closed on an outside click or Escape.
   const [openMenuDocId, setOpenMenuDocId] = useState<string | null>(null);
-  // "Prepare" asks which voice model to use when there is more than one
-  // (ADR 0038); with only Kokoro it queues the book straight away.
+  // "Prepare" (⋯ menu and selection bar) opens the Prepare dialog whenever
+  // there is something to choose there: another voice model (ADR 0038) or
+  // another voice. Only with one model of one voice does it queue at once.
   const [preparingDocId, setPreparingDocId] = useState<string | null>(null);
-  const hasModelChoice = useModelsStore((s) => s.models.some((m) => m.optional));
+  const hasOtherModel = useModelsStore((s) => s.models.some((m) => m.optional));
+  const hasPrepareChoice = hasOtherModel || engines.some((e) => e.voices.length > 1);
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const [learningDocId, setLearningDocId] = useState<string | null>(null);
+  const [pairingDocId, setPairingDocId] = useState<string | null>(null);
+  const bookWords = useBookWords();
   const [collectingDocId, setCollectingDocId] = useState<string | null>(null);
   const openMenuRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (!openMenuDocId) return;
-    function handlePointerDown(e: PointerEvent) {
-      if (openMenuRef.current && !openMenuRef.current.contains(e.target as Node)) {
-        setOpenMenuDocId(null);
-      }
-    }
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpenMenuDocId(null);
-    }
-    document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [openMenuDocId]);
+  useOutsidePress(openMenuRef, openMenuDocId != null, () => setOpenMenuDocId(null));
 
   // Refresh synthesis coverage whenever the set of ready documents changes
   // (initial load, upload, delete, extraction finishing) -- the "on open"
@@ -580,8 +622,18 @@ export function Library({
   }, []);
 
   if (documents.length === 0) {
-    return <div className="library-empty">{emptyMessage}</div>;
+    return <EmptyState>{emptyMessage}</EmptyState>;
   }
+
+  const headerNode =
+    typeof header === "function"
+      ? header({
+          selecting,
+          isSelected: (id) => selectedIds.has(id),
+          toggle: toggleDoc,
+          start: startSelecting,
+        })
+      : header;
 
   // One line for the whole library, gone once every book is ready.
   const importable = allDocuments.filter((d) => d.status !== "failed");
@@ -595,30 +647,39 @@ export function Library({
         </div>
       )}
       <div className="library">
-      {header && <div className="library-header">{header}</div>}
+      {headerNode && <div className="library-header">{headerNode}</div>}
       {heading &&
         (selecting ? (
           <div className="library-select-head library-heading">
-            <h2 className="section-heading">{heading}</h2>
+            <SectionTitle as="h2" size="lg" className="library-select-title">
+              {heading}
+            </SectionTitle>
             {groupButton(sections.flatMap((sec) => sec.docs), heading)}
           </div>
         ) : (
-          <h2 className="section-heading library-heading">{heading}</h2>
+          <SectionTitle as="h2" size="lg" className="library-heading">
+            {heading}
+          </SectionTitle>
         ))}
+      {intro && !selecting && (
+        <Hint size="md" className="library-intro">
+          {intro}
+        </Hint>
+      )}
       {sections.flatMap((section) => [
         ...(section.heading != null
           ? [
               selecting ? (
                 <div key={`h:${section.key}`} className="library-select-head library-section-head">
-                  <h3 className="library-section-heading" data-section={section.heading}>
+                  <SectionTitle size="md" className="library-section-heading" data-section={section.heading}>
                     {section.heading}
-                  </h3>
+                  </SectionTitle>
                   {groupButton(section.docs, section.heading)}
                 </div>
               ) : (
-                <h3 key={`h:${section.key}`} className="library-section-heading" data-section={section.heading}>
+                <SectionTitle key={`h:${section.key}`} size="md" className="library-section-heading" data-section={section.heading}>
                   {section.heading}
-                </h3>
+                </SectionTitle>
               ),
             ]
           : []),
@@ -634,7 +695,32 @@ export function Library({
           className={`library-item${doc.id === currentDocId ? " active" : ""}${selecting ? " selecting" : ""}${selecting && selectedIds.has(doc.id) ? " selected" : ""}`}
           data-doc-id={doc.id}
           tabIndex={selecting ? -1 : 0}
-          onClick={(e) => (selecting ? toggleDoc(doc, e.shiftKey) : onSelect(doc.id))}
+          {...longPress.bind(() => {
+            if (selecting) toggleDoc(doc, false);
+            else startSelecting(doc);
+          })}
+          // Shift-click selects books, not the page's text.
+          onMouseDown={(e) => {
+            if (e.shiftKey) e.preventDefault();
+          }}
+          onClick={(e) => {
+            // The click that ends a press and hold doesn't open the book.
+            if (longPress.takeFired()) return;
+            if (selecting) toggleDoc(doc, e.shiftKey);
+            else if (e.ctrlKey || e.metaKey || e.shiftKey) startSelecting(doc);
+            else onSelect(doc.id);
+          }}
+          // Right-click (or the Menu key) opens the same menu as the ⋯ button.
+          onContextMenu={(e) => {
+            // A long touch raises contextmenu too: it already started selecting.
+            if (longPress.fired()) {
+              e.preventDefault();
+              return;
+            }
+            if (selecting) return;
+            e.preventDefault();
+            setOpenMenuDocId(doc.id);
+          }}
           onKeyDown={(e) => {
             if (!selecting && e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
               e.preventDefault();
@@ -659,9 +745,21 @@ export function Library({
               <span className="cover-status queued">Up next · #{queueItem.position + 1}</span>
             )}
             <NowPlayingBadge docId={doc.id} />
+            {!selecting && doc.status === "ready" && (
+              // Shown on hover/focus: one click starts selecting with this book.
+              <CoverCheck
+                as="button"
+                className="library-item-check library-item-check-start"
+                aria-label={`Select ${doc.title}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  startSelecting(doc);
+                }}
+              />
+            )}
             {selecting && (
-              <input
-                type="checkbox"
+              <CoverCheck
+                as="checkbox"
                 className="library-item-check"
                 aria-label={`Select ${doc.title}`}
                 checked={selectedIds.has(doc.id) && doc.status === "ready"}
@@ -675,10 +773,11 @@ export function Library({
             className="library-item-menu"
             ref={doc.id === openMenuDocId ? openMenuRef : undefined}
           >
-            <button
-              type="button"
+            <IconButton
+              variant="overlay"
+              size="sm"
               className="library-item-menu-button"
-              aria-label={`More options for ${doc.title}`}
+              label={`More options for ${doc.title}`}
               aria-haspopup="true"
               aria-expanded={doc.id === openMenuDocId}
               onClick={(e) => {
@@ -687,9 +786,18 @@ export function Library({
               }}
             >
               <IconEllipsis />
-            </button>
+            </IconButton>
             {doc.id === openMenuDocId && (
-              <div className="library-item-menu-dropdown" role="menu" ref={alignMenuDropdown} onClick={(e) => e.stopPropagation()}>
+              <Menu
+                className="library-item-menu-dropdown"
+                label={`Options for ${doc.title}`}
+                ref={alignMenuDropdown}
+                onClick={(e) => e.stopPropagation()}
+                onClose={(refocus) => {
+                  setOpenMenuDocId(null);
+                  if (refocus) openMenuRef.current?.querySelector<HTMLButtonElement>(".library-item-menu-button")?.focus();
+                }}
+              >
                 {/* Whole-book background synthesis is opt-in per book: nothing
                     is generated by merely opening a book, only while it plays
                     -- or once it's queued. Three states, keyed off the same
@@ -699,122 +807,139 @@ export function Library({
                     actually generating right now (`state === "generating"`,
                     one action: stop). */}
                 {doc.status === "ready" && (synthesisProgress[doc.id]?.fraction ?? 0) >= 1 && queueItem == null && doc.background_synthesis && (
-                  <button
-                    type="button"
-                    className="library-item-menu-item"
+                  <MenuItem
                     data-action="dequeue"
                     title="Clear the Prepared mark (the audio is kept)"
                     onClick={() => {
                       setOpenMenuDocId(null);
                       void dequeueGeneration(doc.id);
                     }}
+                    icon={<IconClose />}
                   >
-                    <span className="library-item-menu-item-icon" aria-hidden="true">
-<IconClose />
-</span>
                     Remove from Prepared
-                  </button>
+                  </MenuItem>
                 )}
                 {doc.status === "ready" && (synthesisProgress[doc.id]?.fraction ?? 0) < 1 && (
                   queueItem == null ? (
-                    <button
-                      type="button"
-                      className="library-item-menu-item"
+                    <MenuItem
                       data-action="generate"
                       title="Prepare this book's full audio"
                       onClick={() => {
                         setOpenMenuDocId(null);
-                        if (hasModelChoice) setPreparingDocId(doc.id);
+                        if (hasPrepareChoice) setPreparingDocId(doc.id);
                         else void enqueueGeneration(doc.id);
                       }}
+                      icon={<IconPlayMini />}
                     >
-                      <span className="library-item-menu-item-icon" aria-hidden="true">
-<IconPlayMini />
-</span>
                       Prepare
-                    </button>
+                    </MenuItem>
                   ) : queueItem.state === "generating" ? (
-                    <button
-                      type="button"
-                      className="library-item-menu-item"
+                    <MenuItem
                       data-action="generate"
                       title="Remove this book from the queue (audio prepared so far is kept)"
                       onClick={() => {
                         setOpenMenuDocId(null);
                         void dequeueGeneration(doc.id);
                       }}
+                      icon={<IconStopMini />}
                     >
-                      <span className="library-item-menu-item-icon" aria-hidden="true">
-<IconStopMini />
-</span>
                       Remove from queue
-                    </button>
+                    </MenuItem>
                   ) : (
                     <>
-                      <button
-                        type="button"
-                        className="library-item-menu-item"
+                      <MenuItem
                         data-action="generate-next"
                         title="Move this book to the front of the queue"
                         onClick={() => {
                           setOpenMenuDocId(null);
                           void enqueueGeneration(doc.id, 0);
                         }}
+                        icon={<IconMoveUp />}
                       >
-                        <span className="library-item-menu-item-icon" aria-hidden="true">
-<IconMoveUp />
-</span>
                         Prepare next
-                      </button>
-                      <button
-                        type="button"
-                        className="library-item-menu-item"
+                      </MenuItem>
+                      <MenuItem
                         data-action="dequeue"
                         title="Remove this book from the queue (audio prepared so far is kept)"
                         onClick={() => {
                           setOpenMenuDocId(null);
                           void dequeueGeneration(doc.id);
                         }}
+                        icon={<IconClose />}
                       >
-                        <span className="library-item-menu-item-icon" aria-hidden="true">
-<IconClose />
-</span>
                         Remove from queue
-                      </button>
+                      </MenuItem>
                     </>
                   )
                 )}
-                <button
-                  type="button"
-                  className="library-item-menu-item"
+                <MenuItem
+                  data-action="select"
+                  title="Select books to prepare, collect or mark several at once (or Ctrl-click a book)"
+                  onClick={() => startSelecting(doc)}
+                  icon={<IconCheck />}
+                >
+                  Select
+                </MenuItem>
+                <MenuItem
                   data-action="edit-details"
                   onClick={() => {
                     setOpenMenuDocId(null);
                     setEditingDocId(doc.id);
                   }}
+                  icon={<IconEdit />}
                 >
-                  <span className="library-item-menu-item-icon" aria-hidden="true">
-                    <IconEdit />
-                  </span>
                   Edit details
-                </button>
-                <button
-                  type="button"
-                  className="library-item-menu-item"
+                </MenuItem>
+                {doc.status === "ready" && !doc.learning && (
+                  <MenuItem
+                    data-action="learning"
+                    title="Learn its language: with a translation, looking up words and listening modes"
+                    onClick={() => {
+                      setOpenMenuDocId(null);
+                      setLearningDocId(doc.id);
+                    }}
+                    icon={<IconTranslation />}
+                  >
+                    Add to Language learning…
+                  </MenuItem>
+                )}
+                {doc.status === "ready" && doc.learning && (
+                  <>
+                    <MenuItem
+                      data-action="learning-translation"
+                      title="Another edition or a machine translation, beside the text"
+                      onClick={() => {
+                        setOpenMenuDocId(null);
+                        setPairingDocId(doc.id);
+                      }}
+                      icon={<IconTranslation />}
+                    >
+                      Translation…
+                    </MenuItem>
+                    <MenuItem
+                      data-action="learning-remove"
+                      title="The book, its translation and your words are kept"
+                      onClick={() => {
+                        setOpenMenuDocId(null);
+                        void updateDocumentSettingsById(doc.id, { learning: false });
+                      }}
+                      icon={<IconUndo />}
+                    >
+                      Remove from Language learning
+                    </MenuItem>
+                  </>
+                )}
+                <MenuItem
                   data-action="add-to-collection"
                   onClick={() => {
                     setOpenMenuDocId(null);
                     setCollectingDocId(doc.id);
                   }}
+                  icon={<IconFolder />}
                 >
-                  <span className="library-item-menu-item-icon" aria-hidden="true">
-                    <IconFolder />
-                  </span>
                   Add to collection…
-                </button>
-                <button
-                  type="button"
-                  className="library-item-menu-item"
+                </MenuItem>
+                <MenuItem
                   data-action="reextract"
                   disabled={doc.status === "extracting"}
                   onClick={() => {
@@ -827,32 +952,26 @@ export function Library({
                       void reextractDocument(doc.id);
                     }
                   }}
+                  icon={<IconRefresh />}
                 >
-                  <span className="library-item-menu-item-icon" aria-hidden="true">
-<IconRefresh />
-</span>
                   Re-extract text
-                </button>
+                </MenuItem>
                 {/* Independent of reading_progress: doesn't touch the saved
                     position, so it survives resuming playback later -- see
                     ReadingProgressBar / Document.finished. */}
                 {doc.status === "ready" && (
-                  <button
-                    type="button"
-                    className="library-item-menu-item"
+                  <MenuItem
                     data-action="finished"
                     onClick={() => {
                       setOpenMenuDocId(null);
                       void updateDocumentSettingsById(doc.id, { finished: !doc.finished });
                     }}
+                    icon={doc.finished ? <IconUndo /> : <IconCheck />}
                   >
-                    <span className="library-item-menu-item-icon" aria-hidden="true">
-                      {doc.finished ? <IconUndo /> : <IconCheck />}
-                    </span>
                     {doc.finished ? "Mark as unfinished" : "Mark as finished"}
-                  </button>
+                  </MenuItem>
                 )}
-                <div className="library-item-menu-divider" />
+                <MenuSeparator />
                 {/* Soft delete: moves the doc to the Trash tab (see
                     `Trash.tsx`), undoable there for 7 days. A
                     library-imported doc also tells the API to ignore that
@@ -860,9 +979,8 @@ export function Library({
                     rid of a book that doesn't work, e.g. a DRM-protected
                     EPUB -- and, once the 7 days are up, the source file
                     itself is removed from the library folder for good. */}
-                <button
-                  type="button"
-                  className="library-item-menu-item danger"
+                <MenuItem
+                  danger
                   data-action="delete"
                   onClick={() => {
                     setOpenMenuDocId(null);
@@ -873,13 +991,11 @@ export function Library({
                       void removeDocument(doc.id);
                     }
                   }}
+                  icon={<IconClose />}
                 >
-                  <span className="library-item-menu-item-icon" aria-hidden="true">
-<IconClose />
-</span>
                   Delete
-                </button>
-              </div>
+                </MenuItem>
+              </Menu>
             )}
           </div>
           )}
@@ -887,6 +1003,22 @@ export function Library({
             <span className="library-item-title">{doc.title}</span>
             {seriesLabel(doc) && <span className="library-item-series">{seriesLabel(doc)}</span>}
             {cardMeta(doc, prepared, doc.id === currentDocId)}
+            {note && (
+              <span className="library-item-series" title={note(doc).title}>
+                {note(doc).text}
+              </span>
+            )}
+            {!note && doc.learning && (
+              <span className="library-item-series">{doc.language ? `Learning ${languageName(primaryLanguage(doc.language)!)}` : "Language learning"}</span>
+            )}
+            {note && bookWords[doc.id] && (
+              <span
+                className="library-item-series"
+                title={`${bookWords[doc.id].different_known} of ${bookWords[doc.id].different} different words`}
+              >
+                {knownText(bookWords[doc.id])}
+              </span>
+            )}
           </div>
         </div>
         );
@@ -898,16 +1030,13 @@ export function Library({
           selected={selectedList.length}
           skipped={selectedList.length - toPrepare.length}
           preparable={toPrepare.length}
-          nextable={toPrepareNext.length}
-          confirmCount={confirmingLarge === "next" ? toPrepareNext.length : toPrepare.length}
-          confirming={confirmingLarge != null}
-          onPrepare={() => requestPrepare("prepare")}
-          onPrepareNext={() => requestPrepare("next")}
-          onConfirm={() => void runPrepare(confirmingLarge === "next" ? 0 : null)}
-          onCancelConfirm={() => setConfirmingLarge(null)}
+          confirmCount={toPrepare.length}
+          confirming={confirmingLarge}
+          onPrepare={requestPrepare}
+          onConfirm={() => void runPrepare()}
+          onCancelConfirm={() => setConfirmingLarge(false)}
           onAddToCollection={() => setBulkCollecting(true)}
           onMarkFinished={() => void markSelectedFinished()}
-          onDone={exitSelection}
         />
       )}
       {bulkCollecting && (
@@ -918,6 +1047,17 @@ export function Library({
             const n = selectedList.length;
             exitSelection();
             setToast({ text: `${n === 1 ? "1 book" : `${n} books`} added to ${name}` });
+          }}
+        />
+      )}
+      {preparingSelection && (
+        <PrepareDialog
+          docs={preparingSelection}
+          onClose={() => setPreparingSelection(null)}
+          onPrepared={() => {
+            const n = preparingSelection.length;
+            exitSelection();
+            preparedToast(n);
           }}
         />
       )}
@@ -935,6 +1075,13 @@ export function Library({
           onClose={() => setEditingDocId(null)}
         />
       )}
+      {learningDocId != null && (
+        <AddToLearningDialog
+          docId={learningDocId}
+          onClose={() => setLearningDocId(null)}
+        />
+      )}
+      {pairingDocId != null && <EditionDialog docId={pairingDocId} onClose={() => setPairingDocId(null)} />}
       {collectingDocId != null && allDocuments.find((d) => d.id === collectingDocId) && (
         <AddToCollectionDialog
           doc={allDocuments.find((d) => d.id === collectingDocId)!}

@@ -26,8 +26,10 @@ from bisect import bisect_left
 from typing import Any, Callable
 
 import aiosqlite
+from textpipe.language import is_cjk
 
 from app.config import get_docs_dir
+from app.db import Database
 from app.services import audio_store, chunk_store
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.engines import EngineManager
@@ -70,7 +72,7 @@ class _ReadyCache:
 class QueueSelector:
     def __init__(
         self,
-        db: aiosqlite.Connection,
+        db: Database,
         engines: EngineManager,
         *,
         is_playing: Callable[[str], bool],
@@ -571,9 +573,9 @@ class QueueSelector:
         for chunk in chunks[start:]:
             if self.is_skipped(chunk, block_kind, doc):
                 continue
-            est_s = (
-                len(chunk.get("normalized_text") or chunk["text"]) / tunables.ESTIMATED_CHARS_PER_S / playback_speed
-            )
+            text = chunk.get("normalized_text") or chunk["text"]
+            rate = tunables.ESTIMATED_CJK_CHARS_PER_S if is_cjk(text) else tunables.ESTIMATED_CHARS_PER_S
+            est_s = len(text) / rate / playback_speed
             if counting and chunk["id"] not in failed_ids:
                 key = (doc_id, chunk["id"], engine_id, voice_id, speed)
                 if not self.cached_ready(key):

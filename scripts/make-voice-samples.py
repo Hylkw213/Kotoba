@@ -71,6 +71,8 @@ TEXTS = {
     "tr": "14 Mart 1879'da saat 6.45'te Doktor Siobhán Nguyen-Okafor, Kahramanmaraş ve Afyonkarahisar'ın 2.350 haritasını Çaykovski'ye 17 liraya sattı.",
     "hi": "14 मार्च 1879 को सुबह 6:45 बजे डॉक्टर सियोभान न्गुयेन-ओकाफ़ोर ने तिरुवनंतपुरम और विशाखापत्तनम के 2,350 नक्शे त्चाइकोव्स्की को 17 रुपये में बेचे।",
     "ko": "1879년 3월 14일 오전 6시 45분, 시오반 응우옌오카포 박사는 의정부와 횡성의 지도 2,350장을 차이콥스키에게 17원에 팔았다.",
+    "ja": "1879年3月14日午前6時45分、シボーン・グエン＝オカフォー博士は、我孫子と太秦の地図2350枚をチャイコフスキーに17円で売った。",
+    "zh": "1879年3月14日早上6点45分，西沃恩·阮·奥卡福博士把2350张六安和乐清的地图卖给了柴可夫斯基，收了17块银元。",
     "sw": "Saa 6:45 tarehe 14 Machi 1879, Daktari Siobhán Nguyen-Okafor aliuza ramani 2,350 za Kilimanjaro na Ngorongoro kwa Tchaikovsky kwa shilingi 17.",
 }
 ALIASES = {"en": "en-US", "pt-PT": "pt", "nb": "no"}
@@ -186,12 +188,29 @@ def record(python: str, engine: str, voice: dict, dst: Path) -> str:
     return f"{best['duration_s']:.1f}s{flag}"
 
 
+def level(python: str) -> None:
+    """Gives every sample the volume voices have in a book (a gain in the
+    file's header, so doing it again changes nothing)."""
+    code = (
+        "import sys; from pathlib import Path; from app.services import voice_levels as v, ogg_opus\n"
+        "for p in sorted(Path(sys.argv[1]).glob('*/*.opus')):\n"
+        "    old = p.read_bytes(); level = v.measure(old)\n"
+        "    new = ogg_opus.with_gain(old, v._gain(level)) if level else old\n"
+        "    if new != old: p.write_bytes(new)\n"
+    )
+    subprocess.run([python, "-c", code, str(OUT)], env={**os.environ, "PYTHONPATH": str(ROOT / "apps/api")}, check=True)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--python", required=True, help="python of the desktop runtime (has the engines' packages)")
     ap.add_argument("--engines", default="kokoro,kitten,zonos,voxcpm")
     ap.add_argument("--only-missing", action="store_true")
+    ap.add_argument("--level-only", action="store_true", help="only even out the volume of the samples there are")
     args = ap.parse_args()
+    if args.level_only:
+        level(args.python)
+        return
 
     index_path = OUT / "index.json"
     index = json.loads(index_path.read_text()) if index_path.exists() else {}
@@ -226,6 +245,7 @@ def main() -> None:
         finally:
             proc.terminate()
             proc.wait(timeout=60)
+    level(args.python)
     if problems:
         print("\nNeeds a listen:\n  " + "\n  ".join(problems))
         sys.exit(1)

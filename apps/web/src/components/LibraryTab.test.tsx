@@ -1,0 +1,178 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Document, Settings } from "../api/types";
+import { useCollectionsStore } from "../store/collections";
+import { useReaderStore } from "../store/reader";
+import { useUploadsStore } from "../store/uploads";
+import { LibraryTab } from "./LibraryTab";
+
+vi.mock("../api/sse", () => ({ globalEventsUrl: () => "/events", subscribeToEvents: () => ({ close() {} }) }));
+vi.mock("../api/client", async (original) => ({
+  ...(await original<object>()),
+  getLibraryStatus: async () => ({ reachable: true }),
+  listCollections: async () => collections,
+  createCollection: async (name: string) => {
+    const made = { id: "c2", name };
+    collections = [...collections, made];
+    return made;
+  },
+}));
+vi.mock("./Library", () => ({ Library: () => null }));
+vi.mock("./ContinueRow", () => ({ ContinueRow: () => null }));
+vi.mock("./TidyLibrary", () => ({ TidyNotice: () => null }));
+vi.mock("./AddToLearningDialog", () => ({ AddToLearningDialog: ({ files }: { files?: File[] }) => <p>learn {files?.[0]?.name}</p> }));
+vi.mock("../lib/useReferences", () => ({ useReferences: () => ({}) }));
+
+let collections = [{ id: "c1", name: "Trip" }];
+const book = new File(["x"], "a.epub");
+let root: Root;
+let box: HTMLDivElement;
+beforeEach(() => {
+  localStorage.clear();
+  collections = [{ id: "c1", name: "Trip" }];
+  box = document.body.appendChild(document.createElement("div"));
+  root = createRoot(box);
+  useReaderStore.setState({
+    settings: { library_folder_path: "/b" } as Settings,
+    documents: [{ id: "d", title: "D", learning: true, collection_ids: [], library_book_id: "d.epub" } as unknown as Document],
+  });
+  useCollectionsStore.setState({ collections: [{ id: "c1", name: "Trip" }] as never });
+  useUploadsStore.setState({ done: 0, total: 0, running: false, run: { added: [], failed: [] } });
+});
+afterEach(() => {
+  act(() => root.unmount());
+  box.remove();
+});
+const show = async (props: Partial<Parameters<typeof LibraryTab>[0]> = {}) => {
+  const onAdd = vi.fn();
+  await act(async () => root.render(<LibraryTab currentDocId={null} onSelect={() => {}} fullPage onAdd={onAdd} {...props} />));
+  return onAdd;
+};
+/** Chooses `files` in the file dialog, which opens the one with collections. */
+const choose = (files = [book]) =>
+  act(async () => {
+    const input = box.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { value: files, configurable: true });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+const add = () => act(async () => document.querySelector<HTMLButtonElement>('.add-books-dialog button[type="submit"]')!.click());
+const pick = (collection: string) =>
+  act(async () => [...document.querySelectorAll<HTMLButtonElement>(".add-books-into button")].find((b) => b.textContent === collection)!.click());
+
+describe("adding books in the library", () => {
+  it("offers it among the tools of the page, as quiet as the others", async () => {
+    const onAdd = await show();
+    const button = box.querySelector<HTMLButtonElement>(".ui-page-header-tools button")!;
+    expect(button.textContent).toBe("Add book…");
+    expect(button.className).not.toContain("primary");
+    act(() => button.click());
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining("Books to listen to"), expect.stringContaining("Language learning book")]);
+    await act(async () => items[1].click());
+    expect(box.textContent).toContain("learn");
+    await choose();
+    await add();
+    expect(onAdd).toHaveBeenCalledWith([book], null);
+  });
+
+  it("puts them in the collection that is shown", async () => {
+    localStorage.setItem("library.shelf", "c:c1");
+    const onAdd = await show();
+    await choose();
+    await add();
+    expect(onAdd).toHaveBeenCalledWith([book], "c1");
+    expect(localStorage.getItem("library.shelf")).toBe("c:c1");
+  });
+
+  it("shows all books again from a shelf a new book isn't on", async () => {
+    localStorage.setItem("library.shelf", "finished");
+    const onAdd = await show();
+    await choose();
+    await add();
+    expect(onAdd).toHaveBeenCalledWith([book], null);
+    expect(localStorage.getItem("library.shelf")).not.toBe("finished");
+  });
+
+  it("takes dropped books the same way, on Learning with its dialog", async () => {
+    const onAdd = await show({ dropped: [book] });
+    expect(onAdd).toHaveBeenCalledWith([book], null);
+    localStorage.setItem("library.shelf", "learning");
+    act(() => root.unmount());
+    root = createRoot(box);
+    const again = await show({ dropped: [book] });
+    expect(again).not.toHaveBeenCalled();
+    expect(box.querySelector(".ui-page-header-tools button")!.textContent).toBe("Add book…");
+    expect(box.textContent).toContain("learn a.epub");
+  });
+
+  it("puts them in the collection chosen for them, and shows it", async () => {
+    const onAdd = await show();
+    await choose();
+    expect(onAdd).not.toHaveBeenCalled();
+    await pick("Trip");
+    await add();
+    expect(onAdd).toHaveBeenCalledWith([book], "c1");
+    expect(localStorage.getItem("library.shelf")).toBe("c:c1");
+    expect(document.querySelector(".add-books-dialog")).toBeNull();
+  });
+
+  it("says at once which file can't be read, and leaves it out", async () => {
+    const onAdd = await show();
+    await choose([book, new File(["x"], "photo.png")]);
+    expect(document.querySelector(".add-books-files")!.textContent).toContain("photoOnly PDF, EPUB");
+    expect(document.querySelector('.add-books-dialog button[type="submit"]')!.textContent).toBe("Add book");
+    await add();
+    expect(onAdd).toHaveBeenCalledWith([book], null);
+  });
+
+  it("can leave the collection that is shown out", async () => {
+    localStorage.setItem("library.shelf", "c:c1");
+    const onAdd = await show();
+    await choose();
+    await pick("Trip");
+    await add();
+    expect(onAdd).toHaveBeenCalledWith([book], null);
+  });
+
+  it("makes a new collection there and then", async () => {
+    const onAdd = await show();
+    await choose();
+    await pick("New collection");
+    const name = document.querySelector<HTMLInputElement>('[aria-label="New collection name"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Summer");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(collections).toHaveLength(1); // not before the books are added
+    await add();
+    expect(onAdd).toHaveBeenCalledWith([book], "c2");
+  });
+
+  it("says how it is going and what couldn't be read", async () => {
+    await show();
+    act(() => useUploadsStore.setState({ running: true, done: 1, total: 3 }));
+    expect(box.textContent).toContain("Adding 2 of 3…");
+    act(() => useUploadsStore.setState({ running: false, run: { added: [], failed: [{ name: "x.epub", reason: "not a valid EPUB" }] } }));
+    expect(box.textContent).toContain("not a valid EPUB");
+  });
+});
+
+describe("sorting and grouping the library", () => {
+  const trigger = () => box.querySelector<HTMLButtonElement>(".library-tab-sort button")!;
+  const choices = () => [...box.querySelectorAll<HTMLButtonElement>('.library-tab-sort [role="menuitemradio"]')];
+
+  it.each([true, false])("offers the same choices, marks the one in use and remembers it (full page: %s)", async (fullPage) => {
+    await show({ fullPage });
+    expect(trigger().getAttribute("aria-label")).toBe("Sort library, Sort: Recently added");
+    act(() => trigger().click());
+    expect(choices().map((c) => c.textContent)).toEqual(["Sort: Recently added", "Group: Title", "Group: Author", "Group: Series"]);
+    expect(choices().map((c) => c.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false"]);
+    act(() => choices()[2].click());
+    expect(trigger().getAttribute("aria-label")).toBe("Sort library, Group: Author");
+    act(() => root.unmount());
+    root = createRoot(box);
+    await show({ fullPage });
+    expect(trigger().getAttribute("aria-label")).toBe("Sort library, Group: Author");
+  });
+});

@@ -56,7 +56,7 @@ heartbeat every 10 s while playing and send once on every change.
 | PUT/GET/DELETE | `/api/desktop/now-playing` | web player / phone | the desktop's own PlaybackState; SSE `desktop_now_playing` on the global topic |
 | POST | `/api/phone/command` | web | queue a Command for the phone -> 202 `{"id"}`; **409** `{"detail":"phone_not_connected"}` when no phone has the remote stream open |
 | POST | `/api/desktop/command` | phone | Command for the desktop web player -> published as SSE `desktop_command` on the global topic; 202 `{"id"}` |
-| GET | `/api/phone/remote` | phone | **SSE**, long-lived. On connect: `desktop_now_playing` snapshot. Then `command` (Command) and `desktop_now_playing` (state or null) events, plus a `: ping` comment every 15 s (must be shorter than the desktop proxy's stream idle timeout). |
+| GET | `/api/phone/remote` | phone | **SSE**, long-lived. On connect: `desktop_now_playing` snapshot. Then `command` (Command) and `desktop_now_playing` (state or null) events, plus a `: ping` comment every 15 s (must be shorter than the desktop proxy's stream idle timeout). Also `bookmarks.changed`, `doc.position`, `words.changed` and `reference.changed` (a book's translation: the phone reads it again when `text_changed`). |
 | GET | `/api/phone/remote-status` | web | `{"connected": bool, "device_name": str|null}`; changes are also published as SSE `phone_remote` with the same body |
 
 In memory only. One phone. Commands to a phone are delivered live to the

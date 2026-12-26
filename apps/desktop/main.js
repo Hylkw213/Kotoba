@@ -41,11 +41,17 @@ const scalerMod = require("./src/scaler");
 const voiceModelsMod = require("./src/voicemodels");
 const runMod = require("./src/run");
 const runtimeMod = require("./src/runtime");
+const setupFailMod = require("./src/setupfailure");
+const startFailMod = require("./src/startfailure");
 const schemeMod = require("./src/scheme");
 const securityMod = require("./src/security");
 const themeMod = require("./src/theme");
+const settingsFileMod = require("./src/settingsfile");
+const relaunchMod = require("./src/relaunch");
 const updatesMod = require("./src/updates");
-const { PhoneService, parseExtraHosts } = require("./src/phone");
+const updateInstallMod = require("./src/updateinstall");
+const versionsMod = require("./src/versions");
+const { PhoneService, parseExtraHosts, afterApiDelete } = require("./src/phone");
 
 // Lets users skip `--ozone-platform-hint=auto` on the command line; Electron
 // on Wayland otherwise falls back to XWayland with blurry scaling.
@@ -126,6 +132,8 @@ let schemeCtx = null; // { socketPath, distDir }
 // known and runs until the app quits.
 let phone = null;
 let updates = null; // src/updates.js: "Check for updates", weekly only if turned on (ADR 0039)
+let updateInstaller = null; // src/updateinstall.js: "Install", only on a click (ADR 0047)
+let restartIntoInstaller = false; // Windows: "Restart to update" was pressed
 let activeFlavor = null; // the runtime flavor this launch runs on (src/gpu.js), once detected
 // First-run setup (building the Python runtime, fetching models) happens
 // with the app window already open and a progress popup over it, not on the
@@ -136,13 +144,21 @@ let setupMode = false;
 let lastStatus = { phase: "progress", text: "Starting…" };
 let setupAbort = null; // AbortController for the resumable downloads (src/wheels.js)
 let fallbackFrom = null; // the GPU flavor picked in Settings but not found (running on CPU instead)
+// Where this start's setup puts the runtime and what it needs there, for
+// the failure screen's "needs about N GB free in <folder>" (#253).
+let setupWhere = {};
 
 // Registered once the app is ready, on the app window's session.
 function setupAppSession() {
   const ses = session.fromPartition(APP_PARTITION);
   ses.protocol.handle(schemeMod.SCHEME, (request) => {
     if (!schemeCtx) return new Response("Kotoba is starting", { status: 503 });
-    return schemeMod.handleRequest(request, { ...schemeCtx, token: TOKEN, devServer: DEV_SERVER });
+    const res = schemeMod.handleRequest(request, { ...schemeCtx, token: TOKEN, devServer: DEV_SERVER });
+    if (request.method !== "DELETE") return res;
+    return Promise.resolve(res).then((r) => {
+      if (phone && r && r.ok) afterApiDelete(phone, request.url);
+      return r;
+    });
   });
   // The renderer may talk to nothing but its own scheme (plus blob:/data:
   // and DevTools): no http(s), no file:, no other origin.
@@ -179,10 +195,25 @@ function progress(text, extra = {}) {
 
 // Quit is always offered alongside whatever's retryable, so a stuck error
 // screen never leaves someone with no way out but to kill the process.
+// The start-error screen (splash.html), for any problem at start: `text` is
+// its title. `detail` is the plain-words advice, optionally followed by a
+// blank line and a log that is folded away. Or give them separately:
+// `opts.advice` (shown) and `opts.details` (folded under "Show details").
+// `opts.command` is a command to copy, `opts.buttons` the buttons before Quit
+// (default: Retry).
 function fail(text, detail, opts = {}) {
   const buttons = [...(opts.buttons || [{ id: "retry", label: "Retry" }]), { id: "quit", label: "Quit" }];
   console.error(`[kotoba] error: ${text}${opts.command ? ` (fix: ${opts.command})` : ""}`);
-  sendStatus({ phase: "error", text, detail: detail || "", command: opts.command, programs: opts.programs, buttons });
+  sendStatus({
+    phase: "error",
+    text,
+    detail: detail || "",
+    advice: opts.advice,
+    details: opts.details,
+    command: opts.command,
+    programs: opts.programs,
+    buttons,
+  });
 }
 
 // Best-effort distro detection for the "missing programs" screen (wording
@@ -206,16 +237,11 @@ function settingsFile() {
 }
 
 function readSettings() {
-  try {
-    return JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
-  } catch {
-    return {};
-  }
+  return settingsFileMod.readSettingsFile(settingsFile());
 }
 
 function writeSettings(patch) {
-  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
-  fs.writeFileSync(settingsFile(), JSON.stringify({ ...readSettings(), ...patch }, null, 2));
+  settingsFileMod.writeSettingsFile(settingsFile(), { ...readSettings(), ...patch });
 }
 
 // Light or dark (Settings -> "Appearance", src/theme.js).
@@ -234,7 +260,9 @@ let currentRegistryPath = "";
 let bundledTools = null;
 function childBaseEnv() {
   const env = { ...process.env };
-  for (const k of ["PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV", "PYTHONNOUSERSITE"]) delete env[k];
+  // KOTOBA_ALLOW_NEWER_SCHEMA only ever comes from settings.json (a forced
+  // downgrade, #317), never from the shell that started the app.
+  for (const k of ["PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV", "PYTHONNOUSERSITE", "KOTOBA_ALLOW_NEWER_SCHEMA"]) delete env[k];
   const hostPath = hostdepsMod.hostPath(process.env, process.platform, currentRegistryPath, bundledTools ? bundledTools.dirs : []);
   // Windows spells it "Path"; a copied env object is case-sensitive, so
   // drop every spelling before setting one (likewise for the tools' vars).
@@ -300,6 +328,7 @@ function attachExternalLinkHandling(win) {
 
 // `onLoad` runs once splash.html has loaded: start() on launch, or an
 // error report after a crash (handleCrash).
+/** @param {{ onLoad?: () => unknown, bounds?: Partial<Electron.Rectangle> }} [options] */
 function createSplashWindow({ onLoad = start, bounds = { width: 1280, height: 860 } } = {}) {
   splashWin = new BrowserWindow({
     ...bounds,
@@ -489,15 +518,13 @@ async function start() {
     overlay = overlayMod.createOverlay({ dir: paths.socketDir, fs });
     // Linux only: the Docker version never ran on Windows (and Windows has
     // no getuid).
-    const notOwned = WIN ? null : pathsMod.firstNotOwned([paths.dataDir, paths.modelsDir], process.getuid());
-    if (notOwned) {
-      const base = path.dirname(paths.dataDir);
-      return fail(
-        "Kotoba can't write to its own files",
-        `${notOwned} belongs to another user. The Docker version of Kotoba ran as root and left files like this behind; the app now runs as you, so it needs them back.`,
-        { command: `sudo chown -R ${os.userInfo().username}: ${base}` },
-      );
-    }
+    // Folders Kotoba can't write to: owned by another user, read-only, or
+    // a mode without write (#244). The api would start as if all were well.
+    const problem = pathsMod.folderProblem([paths.dataDir, paths.modelsDir], {
+      uid: WIN ? null : process.getuid(),
+      user: os.userInfo().username,
+    });
+    if (problem) return fail(problem.text, "", problem);
     let uv = paths.uv;
     if (DEV) {
       pathsMod.linkDevSource(paths.pythonPath, REPO_DIR);
@@ -526,6 +553,7 @@ async function start() {
     });
     const needRuntime = !runtime.isReady();
     const needModels = !prefetchDone(paths.modelsDir);
+    setupWhere = needRuntime ? { dir: paths.runtimeDir, needBytes: runtime.setupBytes } : { dir: paths.runtimeDir };
     if ((needRuntime || needModels) && !setupMode) {
       if (!(await openAppForSetup(paths))) return;
     }
@@ -562,7 +590,9 @@ async function start() {
     // each process prints, so everything holding them (the scheme handler,
     // the phone service, the scaler) sees the real port (ADR 0037). Only
     // dev mode's uvicorn --reload needs a fixed api port up front.
+    /** @type {string | { host: string, port: number }} */
     let apiEp = paths.apiSock;
+    /** @type {string | { host: string, port: number }} */
     let engineEp = paths.engineSock;
     if (WIN) {
       apiEp = { host: endpointMod.LOOPBACK, port: DEV_SERVER ? await endpointMod.freePort() : 0 };
@@ -595,7 +625,7 @@ async function start() {
         appVersion: app.getVersion(),
         homeDir: os.homedir(),
         token: TOKEN,
-        baseEnv: childBaseEnv(),
+        baseEnv: { ...childBaseEnv(), ...startFailMod.forcedDowngradeEnv(readSettings()) },
         reload: DEV_SERVER
           ? { apiDirs: [path.join(REPO_DIR, "apps", "api", "app"), path.join(REPO_DIR, "packages", "textpipe", "textpipe")] }
           : null,
@@ -662,9 +692,14 @@ async function start() {
     progress("Waiting for Kotoba to answer…", { fraction: setupMode ? 1 : null });
     if (!(await p.waitHealthy(120_000))) {
       if (bail()) return;
-      return fail("Kotoba didn't start", p.logs());
+      const logs = p.logs();
+      const known = startFailMod.explainStartFailure(logs);
+      return known
+        ? fail(known.title, "", { advice: known.advice, details: logs })
+        : fail("Kotoba didn't start", logs);
     }
     if (bail()) return;
+    clearForcedDowngrade();
 
     if (setupMode && appWin && !appWin.isDestroyed()) {
       // Setup is done and the api answers: reload the page under the popup,
@@ -717,8 +752,11 @@ async function start() {
     if (appWin && !appWin.isDestroyed() && !appWin.isVisible()) appWin.destroy();
     const message = err && err.message ? err.message : String(err);
     if (setupMode) {
+      // Named by its cause when it's recognizable (no internet, a full disk,
+      // ...), with what to do; uv's output folded under "Show details" (#253).
       // Downloads are kept: Retry (or the next launch) continues from here.
-      fail("Setup couldn't finish", `What's already downloaded is kept, so Retry continues from where it stopped.\n\n${message}`);
+      const screen = setupFailMod.setupFailScreen(err, setupWhere);
+      fail(screen.text, screen.detail, { advice: screen.advice, details: screen.details });
     } else {
       fail("Something went wrong", message);
     }
@@ -810,6 +848,16 @@ async function shutdown() {
       console.log("[kotoba] processes stopped");
     } catch (err) {
       console.error("[kotoba] procs.down() failed:", err);
+    }
+  }
+  // Windows: a checked installer that waits runs now that nothing of
+  // Kotoba's is running: started by "Restart to update", or by quitting
+  // after "Later" (src/updateinstall.js).
+  if (updateInstaller) {
+    try {
+      updateInstaller.runInstaller({ restart: restartIntoInstaller });
+    } catch (err) {
+      console.error("[kotoba] running the update installer failed:", err);
     }
   }
   // A macrotask first: when nothing needed stopping (quit during setup's
@@ -943,6 +991,19 @@ ipcMain.handle("kotoba:open-logs", (event) =>
   }),
 );
 
+// Settings -> "Open folder": the saved library folder (src/openlibrary.js).
+ipcMain.handle("kotoba:open-library", (event) =>
+  require("./src/openlibrary").openLibraryFolder({
+    senderUrl: event.sender.getURL(),
+    appUrl: APP_URL,
+    isAppUrl: securityMod.isAppUrl,
+    getSettings: () => apiGet("/api/settings"),
+    isDirectory: (p) => fs.promises.stat(p).then((s) => s.isDirectory(), () => false),
+    openPath: (p) => shell.openPath(p),
+    homeDir: os.homedir(),
+  }),
+);
+
 // Phone companion (ADR 0032): window.kotobaDesktop.phone in app-preload.js.
 // The service runs for the app's lifetime from the moment the api socket is
 // known (it dials out; no panel needed). Starting it is best-effort: a
@@ -1024,6 +1085,7 @@ function updateChecker() {
       writeSettings,
       currentVersion: app.getVersion(),
       packageManager: updatesMod.installedBy(process.resourcesPath),
+      installer: installer(),
       onFound: (release) => {
         if (appWin && !appWin.isDestroyed()) appWin.webContents.send("kotoba:updates:found", release);
       },
@@ -1033,12 +1095,117 @@ function updateChecker() {
   return updates;
 }
 
+function installer() {
+  if (!updateInstaller) {
+    updateInstaller = updateInstallMod.createInstaller({
+      fetch: (url, opts) => net.fetch(url, opts),
+      kind: updateInstallMod.installKind({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath }),
+      appImagePath: process.env.APPIMAGE || "",
+      tempDir: app.getPath("temp"),
+      onChange: (state) => {
+        if (appWin && !appWin.isDestroyed()) appWin.webContents.send("kotoba:updates:install", state);
+      },
+      log: (m) => console.log(`[kotoba] ${m}`),
+    });
+    updateInstaller.cleanup();
+  }
+  return updateInstaller;
+}
+
+// The api, from the main process (the backup before an install, the
+// library's format).
+const apiPost = (urlPath, json) =>
+  schemeMod.requestOverSocket(schemeCtx.socketPath, { method: "POST", path: urlPath, token: TOKEN, json, timeoutMs: 120000 });
+const apiGet = (urlPath) => schemeMod.requestOverSocket(schemeCtx.socketPath, { path: urlPath, token: TOKEN });
+
+// A forced downgrade (#320) lets an older Kotoba open a newer library
+// (#317). Once a version that knows the library's format runs again, the
+// flag goes. Answers aside, nothing here may stop the start.
+function clearForcedDowngrade() {
+  const settings = readSettings();
+  if (settings.allowNewerLibrary !== true) return;
+  apiGet("/api/health")
+    .then(({ body }) => {
+      if (versionsMod.shouldClearForced(readSettings(), body)) {
+        writeSettings({ allowNewerLibrary: undefined, forcedDowngrade: undefined });
+        console.log("[kotoba] this version knows the library's format: forced downgrade cleared");
+      }
+    })
+    .catch(() => {});
+}
+
+let versionList = null; // src/versions.js: "All versions", only on a click (#320)
+function versions() {
+  if (!versionList) {
+    const backupMod = require("./src/backup");
+    const backupDir = () => path.join(app.getPath("documents"), "Kotoba backups");
+    versionList = versionsMod.createVersions({
+      fetch: (url, opts) => net.fetch(url, opts),
+      currentVersion: app.getVersion(),
+      librarySchema: async () => {
+        const { body } = await apiGet("/api/health");
+        return body && body.library && Number.isSafeInteger(body.library.schema) ? body.library.schema : null;
+      },
+      installer: installer(),
+      backup: (version, { forced }) =>
+        backupMod.autoBackup({
+          request: apiPost,
+          get: apiGet,
+          dir: backupDir(),
+          name: backupMod.autoBackupName({ version, current: app.getVersion(), forced }),
+        }),
+      discardBackup: (file) => fs.promises.rm(file, { force: true }),
+      pruneBackups: () => {
+        // A forced downgrade's backup made by 1.0.0, which didn't name it so.
+        const { forcedDowngrade } = readSettings();
+        return backupMod.pruneAutoBackups({
+          dir: backupDir(),
+          keep: forcedDowngrade && forcedDowngrade.backup ? [forcedDowngrade.backup] : [],
+          log: (m) => console.log(`[kotoba] ${m}`),
+        });
+      },
+      writeSettings,
+      testBuilds: () => updateChecker().state().testBuilds,
+      log: (m) => console.log(`[kotoba] ${m}`),
+    });
+  }
+  return versionList;
+}
+
 // check() answers { error } instead of throwing: Electron puts "Error
-// invoking remote method" in front of a thrown message.
+// invoking remote method" in front of a thrown message. install() answers
+// the installer's state, with any failure in it.
 const UPDATE_HANDLERS = {
   get: () => updateChecker().state(),
   check: () => updateChecker().check().catch((err) => ({ error: err.message })),
   setWeekly: (on) => updateChecker().setWeekly(on === true),
+  skip: (version) => updateChecker().skip(version),
+  setTestBuilds: (on) => updateChecker().setTestBuilds(on === true),
+  // Every version the user can pick (#320).
+  versions: () => versions().list().catch((err) => ({ error: err.message })),
+  // { version, confirm }: a backup first, then download and check. An older
+  // library format needs `confirm` (the version, typed by the user). A test
+  // build only while "Show test builds" is on (#321).
+  install: (arg) => {
+    const { version, confirm } = typeof arg === "string" ? { version: arg, confirm: null } : arg || {};
+    if (updatesMod.isTestVersion(version) && !updateChecker().state().testBuilds)
+      return { error: "Turn on Show test builds to install a test build." };
+    return versions()
+      .install(version, { confirm: typeof confirm === "string" ? confirm : null })
+      .catch((err) => ({ error: err.message }));
+  },
+  cancelInstall: () => installer().cancel(),
+  // AppImage: the new file is already in place, so start it. Windows: run
+  // the installer once Kotoba has stopped; it starts the new version.
+  restart: () => {
+    const inst = installer();
+    if (!inst.pending()) return false;
+    const args = [...process.argv.slice(1, process.argv.length - OWN_ARGS.length), ...openFilesMod.argsWithoutFiles(OWN_ARGS, process.cwd())];
+    if (inst.state().kind === "appimage") relaunchMod.relaunch({ app, args });
+    else restartIntoInstaller = true;
+    shutdown();
+    return true;
+  },
 };
 for (const [name, fn] of Object.entries(UPDATE_HANDLERS)) {
   ipcMain.handle(`kotoba:updates:${name}`, async (event, arg) => {
@@ -1078,7 +1245,7 @@ const COMPUTE_HANDLERS = {
     return true;
   },
   restart: () => {
-    app.relaunch({ args: [...process.argv.slice(1, process.argv.length - OWN_ARGS.length), ...openFilesMod.argsWithoutFiles(OWN_ARGS, process.cwd())] });
+    relaunchMod.relaunch({ app, args: [...process.argv.slice(1, process.argv.length - OWN_ARGS.length), ...openFilesMod.argsWithoutFiles(OWN_ARGS, process.cwd())] });
     shutdown();
     return true;
   },
@@ -1123,7 +1290,7 @@ if (!app.requestSingleInstanceLock({ files: launchFiles })) {
   app.quit();
 } else {
   openFiles.add(launchFiles);
-  app.on("second-instance", (_event, _argv, _cwd, data) => {
+  app.on("second-instance", (_event, _argv, _cwd, /** @type {any} */ data) => {
     const files = data && Array.isArray(data.files) ? data.files.filter((f) => typeof f === "string") : [];
     openFiles.add(files);
     const win = currentWindow();

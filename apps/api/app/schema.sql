@@ -52,6 +52,13 @@ CREATE TABLE IF NOT EXISTS documents (
     -- sidebar tabs. See app/db.py's SCHEMA_VERSION 7 migration and
     -- app/services/library_sync.py.
     library_book_id TEXT,
+    -- The path Kotoba gave the file when it tidied the library folder
+    -- (services/library_tidy.py). NULL = never. Another file name than in
+    -- `library_book_id`: the user renamed it since; left alone.
+    placed_path TEXT,
+    -- 1 = added in the app: its file still has to be put in the library
+    -- folder (services/library_add.py). SCHEMA_VERSION 51.
+    to_library INTEGER NOT NULL DEFAULT 0,
     -- 1 = the scheduler may synthesize this whole document in the
     -- background ("Generate" on a library card / "Generate all"). 0 (the
     -- default) = audio is only synthesized while the document is actually
@@ -118,6 +125,9 @@ CREATE TABLE IF NOT EXISTS documents (
     -- only another explicit toggle changes it. See app/db.py's
     -- SCHEMA_VERSION 10 migration.
     finished INTEGER NOT NULL DEFAULT 0,
+    -- 1 = the book is in Learning (#325): the reader has
+    -- the translation, looking up words and the listening modes.
+    learning INTEGER NOT NULL DEFAULT 0,
     -- When the book was finished: set when `finished` flips on or playback
     -- reaches the end (a listening session with `reached_end`), cleared when
     -- `finished` flips off or the listening history is cleared. NULL = not
@@ -130,7 +140,7 @@ CREATE TABLE IF NOT EXISTS documents (
     -- NULL = active. Set to "now" (UTC isoformat, like every other
     -- timestamp column here) by `DELETE /api/docs/{id}` instead of
     -- actually removing the row -- the document disappears from every
-    -- normal listing/lookup (see routers/documents.py's `_fetch_doc_row`/
+    -- normal listing/lookup (see routers/documents.py's `fetch_doc_row`/
     -- `list_documents`) but is recoverable via `POST
     -- /api/docs/{id}/restore` until app/services/trash.py's periodic
     -- purge (TRASH_RETENTION_DAYS after this timestamp) deletes it for
@@ -234,15 +244,20 @@ CREATE INDEX IF NOT EXISTS idx_chunk_audio_doc_engine_voice_speed
 CREATE INDEX IF NOT EXISTS idx_documents_library_book_id ON documents (library_book_id);
 
 -- Library books the user deleted from the app -- a later sync must not
--- re-import them, even once app/services/trash.py has purged the
--- document row and (for a library import) the source file itself, so
--- this is never cleaned up by the purge. `DELETE /api/docs/{id}` on a
--- library-imported document adds its library_book_id here; `POST
--- /api/docs/{id}/restore` removes it again. See app/services/
--- library_sync.py.
+-- re-import them while they are in the trash. `DELETE /api/docs/{id}` on
+-- a library-imported document adds its library_book_id here; `POST
+-- /api/docs/{id}/restore` removes it again. It ignores that file, not the
+-- name (#263): a sync imports a different file saved under the name and
+-- drops the entry (app/services/library_sync.py::_still_ignored), and
+-- app/services/trash.py drops it once the purge has dealt with the file.
+-- `size`/`sha256` are the book's, kept when the purge couldn't reach the
+-- folder (the document's own copy is gone then); NULL otherwise, when the
+-- trashed document's stored copy says what the book is. SCHEMA_VERSION 45.
 CREATE TABLE IF NOT EXISTS library_ignored (
     library_book_id TEXT PRIMARY KEY,
-    ignored_at TEXT NOT NULL
+    ignored_at TEXT NOT NULL,
+    size INTEGER,
+    sha256 TEXT
 );
 
 -- App-level defaults applied to NEWLY uploaded documents (see
@@ -296,10 +311,6 @@ CREATE TABLE IF NOT EXISTS settings (
     -- engine pool, which prepares one book at a time with every engine on it
     -- (ADR 36). NULL (default) = no limit. SCHEMA_VERSION 31/32.
     parallel_prepare INTEGER,
-    -- GLOBAL: 1 = the engine pool learns which size held before and returns
-    -- to it fast (services/pool_history.py: pool size + VRAM used by other
-    -- apps, nothing else). 0 = off, history deleted. SCHEMA_VERSION 34.
-    learn_pool_size INTEGER NOT NULL DEFAULT 1,
     -- GLOBAL: Opus bitrate (kbps) NEW audio is encoded at: 16/24/32/48
     -- (Settings > "Audio quality"). Existing parts keep theirs. SCHEMA_VERSION 36.
     opus_bitrate_kbps INTEGER NOT NULL DEFAULT 24,
@@ -308,12 +319,31 @@ CREATE TABLE IF NOT EXISTS settings (
     -- asking, when a new book in that language gets its voice
     -- (app/services/doc_language.py). SCHEMA_VERSION 38.
     preferred_voices_json TEXT NOT NULL DEFAULT '{}',
-    -- Voice models turned on besides Kokoro, as a JSON list of engine ids
-    -- (app/services/voice_models.py, ADR 0038). SCHEMA_VERSION 39.
-    enabled_engines_json TEXT NOT NULL DEFAULT '[]',
     -- Voices marked as favourites, as a JSON list of {engine_id, voice_id}.
     -- SCHEMA_VERSION 42.
-    favourite_voices_json TEXT NOT NULL DEFAULT '[]'
+    favourite_voices_json TEXT NOT NULL DEFAULT '[]',
+    -- GLOBAL: 1 = when a book changes voice, the parts already heard keep
+    -- theirs (app/services/mixed_voices.py, ADR 46). SCHEMA_VERSION 44.
+    keep_earlier_voices INTEGER NOT NULL DEFAULT 1,
+    -- Language learning (#325): a JSON list of primary language subtags.
+    -- SCHEMA_VERSION 50.
+    languages_read_json TEXT NOT NULL DEFAULT '[]',
+    -- GLOBAL: 1 = books in the library folder are named after their title
+    -- (app/services/library_tidy.py, ADR 50). `tidied_folder` is the folder
+    -- the user agreed to that for: another one is asked about first.
+    -- SCHEMA_VERSION 49.
+    organize_library INTEGER NOT NULL DEFAULT 0,
+    tidied_folder TEXT
+);
+
+-- Every file Kotoba renamed in a library folder (paths relative to `folder`),
+-- so the old names can be put back. SCHEMA_VERSION 49.
+CREATE TABLE IF NOT EXISTS library_moves (
+    id INTEGER PRIMARY KEY,
+    folder TEXT NOT NULL,
+    from_path TEXT NOT NULL,
+    to_path TEXT NOT NULL,
+    moved_at TEXT NOT NULL
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);
@@ -379,3 +409,60 @@ CREATE TABLE IF NOT EXISTS listening_sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_listening_sessions_started ON listening_sessions (started_at);
 CREATE INDEX IF NOT EXISTS idx_listening_sessions_doc ON listening_sessions (document_id);
+
+-- "Learning edition" (#325): the text shown next to a book in a language you
+-- are learning. Either another book in the library (`reference_document_id`,
+-- matched sentence by sentence) or, when there is none, a machine translation
+-- into `language`. One per book. The matches themselves are in the document's
+-- folder (`reference.json`, services/learning/reference.py); what the user
+-- corrected is here, so matching again keeps it: `chapters_json` {chapter id:
+-- [reference chapter ids]}, `fixes_json` a list of matches made by hand, with
+-- the sentences' text so they can be found again after a re-extract.
+CREATE TABLE IF NOT EXISTS book_references (
+    document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    reference_document_id TEXT REFERENCES documents(id) ON DELETE CASCADE,
+    language TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'waiting',    -- waiting|running|ready|failed
+    error TEXT,
+    chapters_json TEXT NOT NULL DEFAULT '{}',
+    fixes_json TEXT NOT NULL DEFAULT '[]',
+    covered REAL,                              -- 0..1: sentences that have a match
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- Words of the languages being learned, by base form ("hablar", not
+-- "hablaba"). A word without a row is new. `saved` ones are in the word list,
+-- with the sentence they were found in; its audio is a file in the book's
+-- folder. Synced to the phone like bookmarks: soft deletes, last write wins on
+-- `updated_at`, `synced_at` is the server's clock.
+CREATE TABLE IF NOT EXISTS words (
+    language TEXT NOT NULL,
+    lemma TEXT NOT NULL,
+    status TEXT NOT NULL,                      -- learning|known
+    saved INTEGER NOT NULL DEFAULT 0,
+    surface TEXT,                              -- as it stood in the sentence
+    reading TEXT,
+    definition TEXT,
+    note TEXT,
+    document_id TEXT REFERENCES documents(id) ON DELETE SET NULL,
+    document_title TEXT,
+    sentence_id TEXT,
+    sentence TEXT,
+    reference TEXT,                            -- the sentence in the reference edition
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    synced_at TEXT NOT NULL,
+    PRIMARY KEY (language, lemma)
+);
+CREATE INDEX IF NOT EXISTS idx_words_synced ON words (synced_at);
+
+-- Corrections to where words begin and end, for languages written without
+-- spaces: `text` is always read as `parts_json` (one part = one word).
+CREATE TABLE IF NOT EXISTS word_splits (
+    language TEXT NOT NULL,
+    text TEXT NOT NULL,
+    parts_json TEXT NOT NULL,
+    PRIMARY KEY (language, text)
+);

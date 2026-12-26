@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../app.dart';
 import '../connect/connect_ui.dart';
 import '../platform.dart' show keepScreenOn;
+import '../theme/tokens.dart';
 import '../widgets/cover.dart';
 import '../widgets/error_state.dart';
 import '../theme/kotoba_theme.dart' show inactiveTrack, kotobaOverlayStyle;
@@ -14,20 +16,19 @@ import '../widgets/skeleton.dart';
 import 'logic/stream_plan.dart' show StreamStatus;
 import 'logic/timeline_map.dart';
 import 'book_actions.dart';
-import 'player_action.dart';
 import 'player_controller.dart';
 import 'voice_sheet.dart';
 import 'player_entry.dart';
 import 'player_host.dart';
-import 'player_parts.dart';
 import 'reading_sheet.dart';
 import 'logic/speed.dart';
 import 'skip_icon.dart';
+import 'turtle_button.dart';
 import 'read_along_model.dart' show TextStatus;
 import 'read_along_view.dart';
 import 'small_window.dart';
-import '../widgets/top_snack_bar.dart';
 import 'bookmark_button.dart';
+import '../ui/ui.dart';
 
 String speedLabel(double s) => speedMultiplierText(s);
 
@@ -41,6 +42,11 @@ String speedSemantics(double s) {
 }
 
 /// What TalkBack says for the sleep chip: "Sleep timer, 12 minutes left".
+/// "≈ " before the times while the phone voice reads: they are worked out
+/// from the text, so they differ from the prepared audio's for the same
+/// place (and a switch of voice must not look like a jump).
+String approxTime(PlayerController c) => c.phoneVoice.inUse ? '≈ ' : '';
+
 String sleepSemantics({required bool active, Duration? remaining}) {
   if (remaining != null) {
     final m = (remaining.inSeconds / 60).ceil();
@@ -95,10 +101,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (c.shakeExtensions == _shakeSeen) return;
     _shakeSeen = c.shakeExtensions;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      playerSnackBar(
-        context,
+      messageSnackBar(
         'Sleep timer extended',
         duration: const Duration(seconds: 2),
+        topOf: context,
       ),
     );
   }
@@ -108,6 +114,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.initState();
     _shakeSeen = c.shakeExtensions;
     c.addListener(_onShakeExtended);
+    _watchClose(c);
   }
 
   @override
@@ -118,7 +125,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
       old.controller.removeListener(_onShakeExtended);
       _shakeSeen = c.shakeExtensions;
       c.addListener(_onShakeExtended);
+      _watchClose(c);
     }
+  }
+
+  /// The book was closed under this screen (another one opened: from the
+  /// computer, a bookmark, a second screen above): a screen under another
+  /// goes; the top one shows nothing of it until it is closed or replaced.
+  /// Built with a closed player, it would listen to a disposed one.
+  void _watchClose(PlayerController watched) {
+    watched.whenClosed(() {
+      if (!mounted || widget.controller != watched) return;
+      final route = ModalRoute.of(context);
+      if (route != null && route.isActive && !route.isCurrent) {
+        Navigator.of(context).removeRoute(route);
+      } else if (SchedulerBinding.instance.schedulerPhase ==
+          SchedulerPhase.persistentCallbacks) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() {});
+        });
+      } else {
+        setState(() {});
+      }
+    });
   }
 
   PlayerHost? _host;
@@ -203,12 +232,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (c.isClosed) {
+      _screenOn(false);
+      smallWindow.detach(this);
+      // Covered by another screen (the book that took its place): it goes.
+      final route = ModalRoute.of(context);
+      if (route != null && route.isActive && !route.isCurrent) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && route.isActive && !route.isCurrent) {
+            Navigator.of(context).removeRoute(route);
+          }
+        });
+      }
+      return Scaffold(
+        key: const Key('player-closed'),
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: 'Close',
+            icon: const Icon(Icons.keyboard_arrow_down_rounded),
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+        ),
+      );
+    }
     final cs = Theme.of(context).colorScheme;
     // Also rebuild when the app state changes: the skip intervals live there.
     final app = Deps.maybeOf(context)?.app;
     final reading = Deps.maybeOf(context)?.reading;
     // The player's own messenger: its snackbars (some float at the top, see
-    // [playerSnackBar]) show on this screen only, not also on the home
+    // [messageSnackBar] with `topOf`) show on this screen only, not also on the home
     // screen underneath, whose bottom bar is taller.
     // Any touch or scroll (passed on untouched) restarts the screen-on time.
     return Listener(
@@ -256,7 +308,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             color: cs.onSurfaceVariant,
                           ),
                         ),
-                        onPressed: () => showReadingSheet(context, reading),
+                        onPressed: () => showReadingSheet(
+                          context,
+                          reading,
+                          hasTranslation: c.learning?.reference != null,
+                          machine: c.learning?.reference?.machine ?? false,
+                          learning: c.learning?.language(),
+                          canPace: c.listening != null,
+                          noVoice: c.learning?.noVoice ?? false,
+                        ),
                       ),
                     const DevicesButton(),
                     PopupMenuButton<Object>(
@@ -266,6 +326,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       onSelected: (v) async {
                         if (v is BookAction) {
                           await runBookAction(context, c, v);
+                        } else if (v == 'save') {
+                          await showSaveSheet(
+                            context,
+                            c,
+                            bookActionsFor(
+                              context,
+                              c,
+                            ).where(isSaveAction).toList(),
+                          );
                         } else if (v == 'text') {
                           setState(() => _showText = !_showText);
                         } else if (v == 'stop') {
@@ -276,7 +345,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         }
                       },
                       itemBuilder: (context) {
-                        final actions = bookActionsFor(context, c);
+                        final all = bookActionsFor(context, c);
+                        final actions = [
+                          for (final a in all)
+                            if (!isSaveAction(a)) a,
+                        ];
+                        final saves = all.where(isSaveAction).toList();
+                        // None can be done (no computer): say why, here.
+                        final savesBlocked =
+                            saves.isNotEmpty &&
+                                saves.every(
+                                  (a) => bookActionBlocked(context, a) != null,
+                                )
+                            ? bookActionBlocked(context, saves.first)
+                            : null;
                         return [
                           if (c.readAlong != null) ...[
                             PopupMenuItem<Object>(
@@ -314,7 +396,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                   ],
                                 ),
                               ),
-                          if (actions.isNotEmpty) const PopupMenuDivider(),
+                          if (saves.isNotEmpty)
+                            PopupMenuItem<Object>(
+                              key: const Key('more-saveAudio'),
+                              value: 'save',
+                              enabled: savesBlocked == null,
+                              child: savesBlocked == null
+                                  ? const Text('Save as audio file…')
+                                  : Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Text('Save as audio file…'),
+                                        Text(
+                                          savesBlocked,
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.bodySmall,
+                                        ),
+                                      ],
+                                    ),
+                            ),
+                          if (actions.isNotEmpty || saves.isNotEmpty)
+                            const PopupMenuDivider(),
                           const PopupMenuItem<Object>(
                             key: Key('more-stop'),
                             value: 'stop',
@@ -445,7 +550,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return DecoratedBox(
       key: const Key('player-cover'),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(Radii.lg),
         boxShadow: [
           BoxShadow(
             color: cs.shadow.withValues(alpha: 0.28),
@@ -482,7 +587,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       if (c.isStream && deps != null) _NewVoiceBanner(c),
       if (phone.problem != null && c.error == null)
-        PlayerBanner(
+        NoticeBanner(
           key: const Key('phone-voice-problem'),
           message: phone.problem!.message(language),
           icon: Icons.record_voice_over_rounded,
@@ -491,7 +596,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onAction: () => unawaited(voices!.openSettings()),
         )
       else if (phone.preparedAgain)
-        PlayerBanner(
+        NoticeBanner(
           key: const Key('prepared-again'),
           message: 'The prepared audio is available again.',
           icon: Icons.graphic_eq_rounded,
@@ -499,7 +604,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onAction: () => unawaited(c.switchVoice(phone: false)),
         )
       else if (msg != null && c.error == null)
-        PlayerBanner(
+        NoticeBanner(
           key: const Key('stream-status'),
           message: msg,
           icon: status == StreamStatus.waiting
@@ -724,12 +829,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      formatHms(pos.round()),
+                      '${approxTime(c)}${formatHms(pos.round())}',
                       key: const Key('elapsed'),
                       style: timeStyle,
                     ),
                     Text(
-                      '-${formatHms(dur - pos.round())}',
+                      '${approxTime(c)}-${formatHms(dur - pos.round())}',
                       key: const Key('remaining'),
                       style: timeStyle,
                     ),
@@ -783,6 +888,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: Row(
           children: [
             Expanded(child: _speedAction(context)),
+            if (_turtle() case final turtle?)
+              Expanded(child: Center(child: turtle)),
             Expanded(child: Center(child: _skipBackButton())),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -818,14 +925,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     key: const Key('reading-progress'),
                     value: dur > 0 ? pos / dur : 0,
                     minHeight: 3,
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(Radii.xs),
                     color: cs.primary,
                     backgroundColor: inactiveTrack(cs),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Text(
-                  '-${formatHms(dur - pos)}',
+                  '${approxTime(c)}-${formatHms(dur - pos)}',
                   key: const Key('remaining'),
                   style: style,
                 ),
@@ -857,59 +964,56 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  Widget _skipBackButton() => IconButton(
+  /// Only in a book in a language being learned.
+  Widget? _turtle() {
+    final l = c.listening;
+    return l == null || c.learning?.language() == null
+        ? null
+        : TurtleButton(listening: l);
+  }
+
+  Widget _skipBackButton() => TouchIconButton(
     key: const Key('skip-back'),
     tooltip: 'Back ${c.skipBack.inSeconds} seconds',
     iconSize: 28,
-    style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+    size: 44,
     icon: SkipIcon(seconds: c.skipBack.inSeconds, forward: false),
     onPressed: c.rewind,
   );
 
-  Widget _skipForwardButton() => IconButton(
+  Widget _skipForwardButton() => TouchIconButton(
     key: const Key('skip-fwd'),
     tooltip: 'Forward ${c.skipForward.inSeconds} seconds',
     iconSize: 28,
-    style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+    size: 44,
     icon: SkipIcon(seconds: c.skipForward.inSeconds, forward: true),
     onPressed: c.forward,
   );
 
-  /// Unfolds ([more]) or folds the rest of the controls. No label: it is
-  /// not about any one of them.
-  Widget _foldButton(ColorScheme cs, {required bool more}) => IconButton(
+  /// Unfolds ([more]) or folds the rest of the controls (chapters, sleep,
+  /// bookmark): labelled like Speed beside it, since an arrow alone did not
+  /// say that Chapters and Sleep are behind it.
+  Widget _foldButton(ColorScheme cs, {required bool more}) => IconLabelButton(
     key: Key(more ? 'more-controls' : 'fewer-controls'),
-    tooltip: more ? 'More controls' : 'Fewer controls',
-    color: cs.onSurfaceVariant,
     icon: Icon(
       more
           ? Icons.keyboard_arrow_up_rounded
           : Icons.keyboard_arrow_down_rounded,
     ),
+    label: more ? 'More' : 'Less',
+    semanticsLabel: more
+        ? 'More controls: chapters, sleep timer, bookmark'
+        : 'Fewer controls',
     onPressed: () => setState(() => _moreControls = more),
   );
 
   Widget _playButton(ColorScheme cs) {
     final busy = c.loading && c.error == null;
-    return IconButton.filled(
+    return PlayButton(
       key: const Key('play-pause'),
-      tooltip: c.playing ? 'Pause' : 'Play',
-      iconSize: 32,
-      style: IconButton.styleFrom(
-        fixedSize: const Size(56, 56),
-        disabledBackgroundColor: busy ? cs.primary : null,
-        disabledForegroundColor: busy ? cs.onPrimary : null,
-      ),
-      icon: busy
-          ? SizedBox(
-              width: 26,
-              height: 26,
-              child: CircularProgressIndicator(
-                strokeWidth: 3,
-                color: cs.onPrimary,
-              ),
-            )
-          : Icon(c.playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
+      playing: c.playing,
+      busy: busy,
+      large: true,
       // A streamed book can be paused while it waits.
       onPressed: c.error != null || (c.loading && !c.isStream)
           ? null
@@ -917,7 +1021,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  Widget _speedAction(BuildContext context) => PlayerAction(
+  Widget _speedAction(BuildContext context) => IconLabelButton(
     key: const Key('speed'),
     icon: const Icon(Icons.speed_rounded),
     label: speedLabel(c.speed),
@@ -926,7 +1030,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     onPressed: () => _speedSheet(context),
   );
 
-  Widget _sleepAction(BuildContext context) => PlayerAction(
+  Widget _sleepAction(BuildContext context) => IconLabelButton(
     key: const Key('sleep'),
     icon: Icon(c.sleep.active ? Icons.bedtime_rounded : Icons.bedtime_outlined),
     label: c.sleepRemaining == null
@@ -946,37 +1050,44 @@ class _PlayerScreenState extends State<PlayerScreen> {
     required bool foldable,
   }) {
     const gap = SizedBox(width: 4);
+    final turtle = _turtle();
     return [
       ListenableBuilder(
         listenable: c,
         builder: (context, _) => _seekAndTimes(context, cs),
       ),
       const SizedBox(height: 2),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          IconButton(
-            key: const Key('prev-chapter'),
-            tooltip: 'Previous chapter',
-            iconSize: 24,
-            style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
-            icon: const Icon(Icons.skip_previous_rounded),
-            onPressed: c.hasChapters ? c.previousChapter : null,
-          ),
-          _skipBackButton(),
-          gap,
-          _playButton(cs),
-          gap,
-          _skipForwardButton(),
-          IconButton(
-            key: const Key('next-chapter'),
-            tooltip: 'Next chapter',
-            iconSize: 24,
-            style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
-            icon: const Icon(Icons.skip_next_rounded),
-            onPressed: c.hasChapters ? c.nextChapter : null,
-          ),
-        ],
+      // The turtle makes it wider than a small phone.
+      FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            ?turtle,
+            TouchIconButton(
+              key: const Key('prev-chapter'),
+              tooltip: 'Previous chapter',
+              iconSize: 24,
+              size: 44,
+              icon: const Icon(Icons.skip_previous_rounded),
+              onPressed: c.hasChapters ? c.previousChapter : null,
+            ),
+            _skipBackButton(),
+            gap,
+            _playButton(cs),
+            gap,
+            _skipForwardButton(),
+            TouchIconButton(
+              key: const Key('next-chapter'),
+              tooltip: 'Next chapter',
+              iconSize: 24,
+              size: 44,
+              icon: const Icon(Icons.skip_next_rounded),
+              onPressed: c.hasChapters ? c.nextChapter : null,
+            ),
+            if (turtle != null) const SizedBox(width: 48), // Play in the middle
+          ],
+        ),
       ),
       const SizedBox(height: 4),
       // Always on screen, one line: what is set (speed, a running timer)
@@ -988,7 +1099,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             Expanded(child: _speedAction(context)),
             if (c.hasChapters)
               Expanded(
-                child: PlayerAction(
+                child: IconLabelButton(
                   key: const Key('chapters'),
                   icon: const Icon(Icons.list_rounded),
                   label: 'Chapters',
@@ -1006,73 +1117,72 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _speedSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: ListenableBuilder(
-            listenable: c,
-            builder: (ctx, _) => Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  speedLabel(c.speed),
-                  key: const Key('speed-value'),
-                  style: Theme.of(ctx).textTheme.headlineSmall,
-                ),
-                Row(
-                  children: [
-                    IconButton.outlined(
-                      key: const Key('speed-down'),
-                      tooltip: 'Slower',
-                      icon: const Icon(Icons.remove_rounded),
-                      onPressed: c.speed <= speedMin + 1e-6
-                          ? null
-                          : () => c.setSpeed(snapSpeed(c.speed - speedStep)),
+    showSheet<void>(
+      context,
+      isScrollControlled: false,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(16),
+        child: ListenableBuilder(
+          listenable: c,
+          builder: (ctx, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                speedLabel(c.speed),
+                key: const Key('speed-value'),
+                style: Theme.of(ctx).textTheme.headlineSmall,
+              ),
+              Row(
+                children: [
+                  IconButton.outlined(
+                    key: const Key('speed-down'),
+                    tooltip: 'Slower',
+                    icon: const Icon(Icons.remove_rounded),
+                    onPressed: c.speed <= speedMin + 1e-6
+                        ? null
+                        : () => c.setSpeed(snapSpeed(c.speed - speedStep)),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      key: const Key('speed-slider'),
+                      min: speedMin,
+                      max: speedMax,
+                      divisions: speedDivisions,
+                      value: snapSpeed(c.speed),
+                      label: speedLabel(c.speed),
+                      semanticFormatterCallback: (v) =>
+                          speedLabel(snapSpeed(v)),
+                      onChanged: (v) => c.setSpeed(snapSpeed(v)),
                     ),
-                    Expanded(
-                      child: Slider(
-                        key: const Key('speed-slider'),
-                        min: speedMin,
-                        max: speedMax,
-                        divisions: speedDivisions,
-                        value: snapSpeed(c.speed),
-                        label: speedLabel(c.speed),
-                        semanticFormatterCallback: (v) =>
-                            speedLabel(snapSpeed(v)),
-                        onChanged: (v) => c.setSpeed(snapSpeed(v)),
-                      ),
+                  ),
+                  IconButton.outlined(
+                    key: const Key('speed-up'),
+                    tooltip: 'Faster',
+                    icon: const Icon(Icons.add_rounded),
+                    onPressed: c.speed >= speedMax - 1e-6
+                        ? null
+                        : () => c.setSpeed(snapSpeed(c.speed + speedStep)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final s in speedPresets)
+                    ChoiceChip(
+                      key: Key('speed-$s'),
+                      label: Text(speedLabel(s)),
+                      selected: (c.speed - s).abs() < 1e-6,
+                      onSelected: (_) {
+                        c.setSpeed(s);
+                        Navigator.pop(ctx);
+                      },
                     ),
-                    IconButton.outlined(
-                      key: const Key('speed-up'),
-                      tooltip: 'Faster',
-                      icon: const Icon(Icons.add_rounded),
-                      onPressed: c.speed >= speedMax - 1e-6
-                          ? null
-                          : () => c.setSpeed(snapSpeed(c.speed + speedStep)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final s in speedPresets)
-                      ChoiceChip(
-                        key: Key('speed-$s'),
-                        label: Text(speedLabel(s)),
-                        selected: (c.speed - s).abs() < 1e-6,
-                        onSelected: (_) {
-                          c.setSpeed(s);
-                          Navigator.pop(ctx);
-                        },
-                      ),
-                  ],
-                ),
-              ],
-            ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -1081,56 +1191,97 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _chapterSheet(BuildContext context) {
     final cur = c.chapterIndex;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
+    showSheet<void>(
+      context,
+      safeArea: false,
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.7,
-        builder: (ctx, scroll) => _ScrollToCurrent(
-          controller: scroll,
-          index: cur,
-          extent: chapterRowExtent(ctx),
-          child: ListView.builder(
-            controller: scroll,
-            itemExtent: chapterRowExtent(ctx),
-            itemCount: c.chapters.length,
-            itemBuilder: (ctx, i) {
-              final ch = c.chapters[i];
-              final selected = i == cur;
-              return ListTile(
-                key: Key('chapter-$i'),
-                selected: selected,
-                selectedTileColor: Theme.of(ctx).colorScheme.secondaryContainer,
-                leading: selected ? const Icon(Icons.graphic_eq_rounded) : null,
-                title: Text(
-                  ch.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+        builder: (ctx, scroll) => Column(
+          children: [
+            _sheetTitle(ctx, 'Chapters'),
+            Expanded(
+              child: _ScrollToCurrent(
+                controller: scroll,
+                index: cur,
+                extent: chapterRowExtent(ctx),
+                child: ListView.builder(
+                  controller: scroll,
+                  // The last chapter clear of the system navigation bar.
+                  padding: EdgeInsets.only(
+                    bottom: MediaQuery.paddingOf(ctx).bottom + 8,
+                  ),
+                  itemExtent: chapterRowExtent(ctx),
+                  itemCount: c.chapters.length,
+                  itemBuilder: (ctx, i) {
+                    final ch = c.chapters[i];
+                    final selected = i == cur;
+                    return ListTile(
+                      key: Key('chapter-$i'),
+                      selected: selected,
+                      selectedTileColor: Theme.of(
+                        ctx,
+                      ).colorScheme.secondaryContainer,
+                      leading: selected
+                          ? const Icon(Icons.graphic_eq_rounded)
+                          : null,
+                      title: Text(
+                        ch.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: Text(formatHms(ch.startMs)),
+                      onTap: () {
+                        c.jumpToChapter(i);
+                        Navigator.pop(ctx);
+                      },
+                    );
+                  },
                 ),
-                trailing: Text(formatHms(ch.startMs)),
-                onTap: () {
-                  c.jumpToChapter(i);
-                  Navigator.pop(ctx);
-                },
-              );
-            },
-          ),
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 
+  /// A sheet's title, as the voice and save sheets have one.
+  static Widget _sheetTitle(BuildContext context, String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: Text(text, style: Theme.of(context).textTheme.titleLarge),
+    ),
+  );
+
   void _sleepSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
+    final left = c.sleepRemaining;
+    showSheet<void>(
+      context,
+      safeArea: false,
       builder: (ctx) => SafeArea(
         // Eight presets plus cancel outgrow a small screen: scroll.
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              _sheetTitle(ctx, 'Sleep timer'),
+              // What runs now, before the choices that replace it.
+              if (c.sleep.active)
+                Padding(
+                  key: const Key('sleep-running'),
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                  child: Text(
+                    left == null
+                        ? 'Stops at the end of this chapter'
+                        : 'Stops in ${formatHms(left.inMilliseconds)}',
+                    style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
               for (final m in const [5, 10, 15, 30, 45, 60, 90])
                 ListTile(
                   key: Key('sleep-$m'),
@@ -1204,7 +1355,7 @@ class _ChoiceCard extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                   decoration: BoxDecoration(
                     color: cs.tertiary,
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(Radii.lg),
                   ),
                   child: Text(
                     'newer',
@@ -1218,27 +1369,11 @@ class _ChoiceCard extends StatelessWidget {
       );
       final key = Key(desktop ? 'choice-desktop' : 'choice-phone');
       void onPressed() => c.choose(desktop: desktop);
-      final style = ButtonStyle(
-        alignment: Alignment.centerLeft,
-        padding: const WidgetStatePropertyAll(
-          EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        ),
-      );
-      return SizedBox(
-        width: double.infinity,
-        child: current
-            ? FilledButton.tonal(
-                key: key,
-                onPressed: onPressed,
-                style: style,
-                child: label,
-              )
-            : OutlinedButton(
-                key: key,
-                onPressed: onPressed,
-                style: style,
-                child: label,
-              ),
+      return OptionButton(
+        key: key,
+        selected: current,
+        onPressed: onPressed,
+        child: label,
       );
     }
 
@@ -1390,7 +1525,7 @@ class _NewVoiceBanner extends StatelessWidget {
         if (b == null || !b.newVoiceReady || choices == null) {
           return const SizedBox.shrink();
         }
-        return PlayerBanner(
+        return NoticeBanner(
           key: const Key('new-voice-ready'),
           message: '${choices.nameOf(b.newVoice!)} is ready on this phone.',
           icon: Icons.record_voice_over_rounded,

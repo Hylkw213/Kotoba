@@ -151,10 +151,11 @@ async def test_empty_engine_audio_is_not_saved_as_a_part(data_dir, tmp_path):
 
 
 @pytest.mark.parametrize("code", [errno.ENOSPC, errno.EROFS])
-async def test_a_full_disk_keeps_parts_pending_and_backs_off(data_dir, tmp_path, monkeypatch, code):
+async def test_a_full_disk_keeps_parts_pending_and_waits(data_dir, tmp_path, monkeypatch, code):
     """F-4: a write that fails with no space left (or a read-only folder)
     isn't the part's fault: it stays pending with its attempts untouched,
-    the error says why, and the queue backs off."""
+    the error says why, and the queue waits a while. Not the engine's
+    fault, so its backoff is left alone (#243)."""
     if shutil.which("ffmpeg") is None:
         pytest.skip("needs ffmpeg")
     real_write_bytes = Path.write_bytes
@@ -170,7 +171,8 @@ async def test_a_full_disk_keeps_parts_pending_and_backs_off(data_dir, tmp_path,
     assert row["attempts"] == 0, row
     expected = "Not enough disk space" if code == errno.ENOSPC else "isn't writable"
     assert expected in row["error"], row
-    assert sched._engine_backoff_until.get("kokoro", 0) > time.monotonic()
+    assert sched._dispatcher.hold_remaining("kokoro") > 0
+    assert "kokoro" not in sched._engine_backoff_until
     d = audio_store.chunk_audio_dir("doc-1", "kokoro", "v1", 1.0)
     assert not d.exists() or not list(d.glob("*.tmp"))
 

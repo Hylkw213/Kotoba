@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 
+import '../platform.dart';
 import 'audio_backend.dart';
 import 'player_controller.dart';
 import 'player_host.dart';
@@ -61,17 +62,24 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
 
   static Future<KotobaAudioHandler> init({
     Future<Uri?> Function(String docId)? coverArt,
-  }) => AudioService.init(
-    builder: () => KotobaAudioHandler(coverArt: coverArt),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'app.kotoba.companion.playback',
-      androidNotificationChannelName: 'Kotoba playback',
-      androidNotificationIcon: 'drawable/ic_stat_kotoba',
-    ),
-  );
+  }) async {
+    final h = await AudioService.init(
+      builder: () => KotobaAudioHandler(coverArt: coverArt),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'app.kotoba.companion.playback',
+        androidNotificationChannelName: 'Kotoba playback',
+        androidNotificationIcon: 'drawable/ic_stat_kotoba',
+      ),
+    );
+    await separateMediaKeys();
+    return h;
+  }
 
   @override
   void attach(PlayerController? controller) {
+    // Again here: a media button may have started the app before it had a
+    // window to ask from.
+    if (controller != null) unawaited(separateMediaKeys());
     _c?.removeListener(_sync);
     _c = controller;
     _art = _artDoc = null;
@@ -123,21 +131,25 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
       );
     }
     final processing = _processing(c);
+    // Its bar stands still in a pause between two sentences.
+    final speed = (c.listening?.inGap ?? false) ? 0.0 : c.heardSpeed;
     // The system extrapolates the position while playing, so only republish on
     // state changes or when the real position strays (seek, chapter jump).
     final expected =
         _publishedMs +
-        (c.playing ? (_since.elapsedMilliseconds * c.speed).round() : 0);
+        (c.playing
+            ? (_since.elapsedMilliseconds * (_lastSpeed ?? 1)).round()
+            : 0);
     final drifted = (c.positionMs - expected).abs() > 1500;
     if (c.playing == _lastPlaying &&
-        c.speed == _lastSpeed &&
+        speed == _lastSpeed &&
         processing == _lastProcessing &&
         c.hasChapters == _lastChapters &&
         !drifted) {
       return;
     }
     _lastPlaying = c.playing;
-    _lastSpeed = c.speed;
+    _lastSpeed = speed;
     _lastProcessing = processing;
     _lastChapters = c.hasChapters;
     _publishedMs = c.positionMs;
@@ -167,7 +179,7 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
         processingState: processing,
         playing: c.playing,
         updatePosition: Duration(milliseconds: c.positionMs),
-        speed: c.speed,
+        speed: speed,
       ),
     );
   }

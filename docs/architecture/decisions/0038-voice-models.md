@@ -34,9 +34,10 @@ the time in front of you, before preparing starts.
   first-guess speed per device, the languages, the license and the pinned
   Hugging Face revision of the weights.
 - **Kokoro is always on; the others are off until turned on** in Settings >
-  Voices > Voice models, or from the Prepare dialog. The list of models that
-  are on is stored in `settings.enabled_engines_json` (schema 39). Turning a
-  model on starts its process (the desktop app polls
+  Voices > Voice models, or from the Prepare dialog. (Replaced on
+  2026-12-23: there is no on/off any more, see the addition below.) The list
+  of models that are on is stored in `settings.enabled_engines_json`
+  (schema 39). Turning a model on starts its process (the desktop app polls
   `GET /api/engines/processes`; `apps/desktop/src/voicemodels.js`) and loads
   it, which downloads the weights with progress shown
   (`engines/common/hf_download.py`). A download counts as complete only when
@@ -56,8 +57,9 @@ the time in front of you, before preparing starts.
   catalog's guess before that. A model that isn't downloaded can be
   downloaded right there. Confirming switches the book's engine and voice.
   Audio already prepared with another voice is redone, and the dialog says
-  so first. With only Kokoro available, Prepare queues the book directly, as
-  before.
+  so first. Prepare queues the book directly only when there is nothing to
+  choose: one model with one voice. (At first it did so whenever only Kokoro
+  was available; since #315 the dialog opens for Kokoro's voices too.)
 - **A word aligner for the three new engines** (`timing_source: "aligned"`,
   a new value in the wire schema). `engines/common/align.py` runs
   faster-whisper `base` (int8, CPU, 148 MB) on each take and lines the
@@ -66,6 +68,10 @@ the time in front of you, before preparing starts.
   aligner also tells the guard when a take stopped early (the last word heard
   is short of 80% of the text). The guard retries those takes like any other
   failure (`SynthAttempt.complete`). Kokoro keeps its native timings.
+  (Since #325 only Zonos 3 and VoxCPM2 need it: Kitten predicts how long each
+  sound lasts, as Kokoro does, and `engines/common/spoken_words.py` turns that
+  into word times. The aligner now also gives Whisper the text itself to time,
+  not only what it heard. That took the typical error from 65 to about 25 ms.)
 - **Non-English books.** When a book's language isn't spoken by its engine,
   `auto_pick_voice` moves it to the first engine that is on and has a voice
   in that language (Kokoro first). If only a model that is off speaks it, the
@@ -122,3 +128,48 @@ What each model can do decides what is offered, per language, in `/info`:
 The description feature also means that VoxCPM2 takes bracketed text for an instruction
 and leaves it out, in the middle of a sentence too. Its engine turns brackets
 into pauses before synthesis (`speakable`).
+
+## Addition (2026-12-23): no on/off, engines run while needed (#340)
+
+A switch per model asked the user to manage something they can't judge:
+whether a separate process should hold a model in memory. Now a model is
+either not downloaded ("Download · size") or downloaded, and then it can be
+used; a downloaded model's row has only a trash button. Migration 48 drops
+`settings.enabled_engines_json`.
+
+- **The api decides which engines run** (`services/voice_models.py`).
+  `GET /api/engines/processes` lists Kokoro, plus each voice model that is
+  downloading, that something is waiting for, or that loaded or made audio
+  in the last `IDLE_STOP_S` (10 minutes; `KOTOBA_ENGINE_IDLE_S` overrides
+  it). The desktop app and the worktree hub follow that list, so an engine
+  stops 10 minutes after its last use and starts again when it is needed.
+- **Whatever needs a model waits for it.** Every load goes through
+  `EngineManager._acquire_instance`, which first calls
+  `VoiceModels.need`: that keeps the model wanted and, when its engine is
+  stopped, asks for it and waits (up to `START_TIMEOUT_S`, longer while the
+  CPU packages install) until it answers. Meanwhile the model reads
+  "starting". So preparing a book, a sample (Listen) or live reading on a
+  stopped model works the same as on a running one, only slower to begin.
+- **A stopped engine isn't broken.** The api marks it `parked`: its status
+  reads "idle" (not "unreachable", which would raise the engine-down banner
+  and the scheduler's recovery logic), with the voices and languages it
+  reported when it last ran. Those are kept in `engine_voices.json` in the
+  data folder, so pickers still list a model's own voices after a restart
+  (the shipped sample index covers the built-in ones regardless).
+- **Downloaded counts as available.** A new book moves to a downloaded
+  model that speaks its language (`doc_language.choose_voice`); pickers
+  offer the downloaded models. `GET /api/models` keeps `enabled` (now
+  "downloaded or downloading") for older clients and adds `running` and
+  `loaded`. `PUT /api/models/{id}` with `enabled: true` downloads, `false`
+  cancels a download.
+- **Models are managed where a voice is chosen.** Settings has no "Voice
+  models" section any more: the model list of the shared voice menu
+  (`VoiceChooser`: the Prepare dialog and Settings' voice per language)
+  gives each model its own small action after Listen: download (with its
+  size; progress and cancel in the row), or a trash button for a
+  downloaded one (asks first). Kokoro has none. A model this computer
+  can't run is listed dimmed, with the reason, and can't be chosen.
+- **Removing a download is refused while the model is in use** (409): its
+  engine is starting, making audio, or did so in the last 15 seconds. A book
+  being prepared with it would otherwise fail part-way and fetch the model
+  again at once. The dialog shows the api's answer.

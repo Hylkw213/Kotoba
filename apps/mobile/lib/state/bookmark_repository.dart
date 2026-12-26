@@ -1,14 +1,16 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../logic/coalescing_runner.dart';
+import '../logic/uuid.dart';
 import '../player/logic/bookmark_anchor.dart';
 import '../player/logic/bookmark_sync.dart';
 import '../protocol/bookmark.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart' show ApiException;
 import '../storage/bookmark_store.dart';
+import 'local_books.dart';
 
 /// The phone's bookmarks and notes: always usable offline, synced with the
 /// desktop whenever it is connected.
@@ -27,7 +29,7 @@ class BookmarkRepository extends ChangeNotifier {
     DateTime Function()? now,
     String Function()? newId,
   }) : _now = now ?? DateTime.now,
-       _newId = newId ?? _uuid4 {
+       _newId = newId ?? uuid4 {
     _all = store.load();
   }
 
@@ -52,7 +54,10 @@ class BookmarkRepository extends ChangeNotifier {
       _all.where((b) => b.docId == docId && !b.isDeleted).length;
 
   /// Whether anything is waiting to reach the desktop.
-  bool get hasPending => _all.any((b) => b.dirty);
+  bool get hasPending => _all.any(_toSend);
+
+  /// The computer doesn't know the phone's own books.
+  static bool _toSend(PhoneBookmark b) => b.dirty && !LocalBooks.owns(b.docId);
 
   /// Bookmarks the sentence at [anchor]; the same spot twice gives back the
   /// existing bookmark.
@@ -101,6 +106,15 @@ class BookmarkRepository extends ChangeNotifier {
     );
   }
 
+  /// Forgets the bookmarks of a book of this phone alone.
+  void removeBook(String docId) {
+    _all = [
+      for (final b in _all)
+        if (b.docId != docId) b,
+    ];
+    _changed();
+  }
+
   /// Deletes a bookmark (kept as a tombstone until the desktop knows).
   void remove(String id) {
     final stamp = _stamp();
@@ -139,35 +153,16 @@ class BookmarkRepository extends ChangeNotifier {
 
   /// Pushes pending changes, then pulls the desktop's. Does nothing offline;
   /// safe to call at any time (calls made while one runs fold into it).
-  Future<void> sync() {
-    if (_busy) {
-      _again = true;
-      return _running!;
-    }
-    _busy = true;
-    return _running = _syncLoop();
-  }
+  Future<void> sync() => _sync.run();
 
-  bool _busy = false;
-  bool _again = false;
-  Future<void>? _running;
-
-  Future<void> _syncLoop() async {
-    try {
-      do {
-        _again = false;
-        if (api() == null) return;
-        if (!await _push()) return;
-        if (!await _pull()) return;
-      } while (_again);
-    } finally {
-      _busy = false;
-    }
-  }
+  late final _sync = CoalescingRunner(
+    () =>
+        api() == null ? false : _push().then((ok) async => ok && await _pull()),
+  );
 
   /// False when it should stop (offline or the desktop refused us).
   Future<bool> _push() async {
-    for (final b in _all.where((b) => b.dirty).toList()) {
+    for (final b in _all.where(_toSend).toList()) {
       final a = api();
       if (a == null) return false;
       try {
@@ -226,7 +221,9 @@ class BookmarkRepository extends ChangeNotifier {
       _all = mergeRemote(_all, remote);
       await store.save(_all);
       if (gen != _gen) {
-        await store.clear(); // our save may have landed after clear()'s
+        // Our save may have landed after clear()'s.
+        await store.clear();
+        if (_all.isNotEmpty) await store.save(_all);
         return false;
       }
       await store.saveCursor(nextCursor(store.cursor, remote));
@@ -241,21 +238,16 @@ class BookmarkRepository extends ChangeNotifier {
     }
   }
 
-  /// Drops every local bookmark (the pairing they belonged to is gone).
+  /// Drops the bookmarks of the computer's books (the pairing they belonged
+  /// to is gone).
   Future<void> clear() async {
     _gen++;
-    _all = [];
+    _all = [
+      for (final b in _all)
+        if (LocalBooks.owns(b.docId)) b,
+    ];
     await store.clear();
+    if (_all.isNotEmpty) await store.save(_all);
     notifyListeners();
   }
-}
-
-String _uuid4() {
-  final r = Random.secure();
-  final b = List<int>.generate(16, (_) => r.nextInt(256));
-  b[6] = (b[6] & 0x0f) | 0x40;
-  b[8] = (b[8] & 0x3f) | 0x80;
-  String h(int i) => b[i].toRadixString(16).padLeft(2, '0');
-  return '${h(0)}${h(1)}${h(2)}${h(3)}-${h(4)}${h(5)}-${h(6)}${h(7)}-'
-      '${h(8)}${h(9)}-${h(10)}${h(11)}${h(12)}${h(13)}${h(14)}${h(15)}';
 }

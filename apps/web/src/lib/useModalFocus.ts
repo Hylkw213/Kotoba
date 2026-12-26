@@ -14,13 +14,19 @@ function stops(root: HTMLElement): HTMLElement[] {
  * focus back to what had it. The element needs `tabIndex={-1}`. */
 export function useModalFocus<T extends HTMLElement>(initial?: string, enabled = true): RefObject<T | null> {
   const ref = useRef<T | null>(null);
+  // Read while rendering, before an `autoFocus` field inside takes focus.
+  const openerRef = useRef<Element | null | undefined>(undefined);
+  if (openerRef.current === undefined) openerRef.current = document.activeElement;
 
   useEffect(() => {
     const root = ref.current;
     if (!enabled || !root) return;
-    const opener = document.activeElement;
-    const first = initial ? root.querySelector<HTMLElement>(initial) : null;
-    (first ?? root).focus();
+    const opener = openerRef.current;
+    // A field with `autoFocus` already has it: leave it there.
+    if (!root.contains(document.activeElement)) {
+      const first = initial ? root.querySelector<HTMLElement>(initial) : null;
+      (first ?? root).focus();
+    }
 
     function onKeyDown(e: KeyboardEvent): void {
       if (e.key !== "Tab") return;

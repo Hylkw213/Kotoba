@@ -30,6 +30,8 @@ span (in order) reconstructs ``text`` exactly, and concatenating
 from __future__ import annotations
 
 import re
+from functools import lru_cache
+from typing import Any, cast
 
 import inflect
 from num2words import num2words
@@ -112,6 +114,7 @@ def _digits_one_by_one(numstr: str) -> str:
     return " ".join(_DIGIT_WORDS[int(c)] for c in numstr if c.isdigit())
 
 
+@lru_cache(maxsize=4096)  # inflect is slow, and a book repeats its numbers
 def _number_to_words(numstr: str) -> str:
     numstr = _strip_commas(numstr)
     digit_count = sum(1 for c in numstr if c.isdigit())
@@ -119,7 +122,8 @@ def _number_to_words(numstr: str) -> str:
         return _digits_one_by_one(numstr)
     value: int | float = float(numstr) if "." in numstr else int(numstr)
     try:
-        return _INFLECT.number_to_words(value, andword="and")
+        # A string without `group`, `wantlist`: the types don't say so.
+        return cast(str, _INFLECT.number_to_words(cast(Any, value), andword="and"))
     except Exception:
         return _digits_one_by_one(numstr)
 
@@ -502,7 +506,13 @@ def _merge_glued(
     return out
 
 
+# Books keep their full-width punctuation (`clean.nfkc`), but Kokoro only
+# pauses at the ASCII marks. One character for one, so offsets stay.
+_WIDE_TO_ASCII = str.maketrans("，？！：；（）", ",?!:;()")
+
+
 def normalize(text: str, language: str | None = None) -> NormalizedText:
+    text = text.translate(_WIDE_TO_ASCII)
     # Same-length rewrite: the regex below runs on the original `text` (so
     # match offsets are untouched) while passthrough gaps are copied from
     # the fixed copy.
@@ -550,7 +560,7 @@ def map_norm_to_src(nt: NormalizedText, start: int, end: int) -> tuple[int, int]
     smallest enclosing [src_start, src_end) range in the original source
     text, via the union of overlapping spans."""
     src_start: int | None = None
-    src_end: int | None = None
+    src_end = 0
     for ns, ne, ss, se in nt.spans:
         if ne <= start or ns >= end:
             if ns == ne and ns == start:

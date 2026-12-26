@@ -1,0 +1,12 @@
+/* <SelectMenu>: a button with the look of a <Select> (atoms/Field.css) that
+ * opens a <Menu>. Tokens: ../tokens.css. */
+@layer ui {
+  .ui-select-menu { display: inline-flex; min-width: 0; max-width: 100%; }
+
+  /* Every choice in the same cell, so it is as wide as the longest and
+   * doesn't change size with the chosen one. */
+  .ui-select-menu-trigger { display: inline-grid; flex: 1; align-items: center; text-align: left; }
+  .ui-select-menu-value,
+  .ui-select-menu-sizer { grid-area: 1 / 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ui-select-menu-sizer { visibility: hidden; }
+}

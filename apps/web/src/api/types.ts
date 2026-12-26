@@ -39,7 +39,7 @@ export type AudioMode = "stream" | "save" | "full";
  *
  * Field notes that live nowhere else:
  * - `format` is derived from `filename`'s extension (see
- *   `apps/api/app/routers/documents.py::_format_from_filename`);
+ *   `apps/api/app/services/documents.py::_format_from_filename`);
  *   `page_count` is pages for pdf, spine-document count ("sections") for
  *   epub/mobi -- see `Library.tsx`.
  * - `skip_front_matter` defaults `true` for new documents, unlike the other
@@ -158,15 +158,17 @@ export type ChunkDurationsResponse =
  * - `parallel_prepare` (null = no limit): upper limit (1-24) on how many
  *   books are prepared at once; null/absent = the engine pool grows and
  *   shrinks with free video memory (live, no restart).
- * - `learn_pool_size` (default on): remember which pool size held before
- *   (pool size and video memory used by other apps, nothing else) and
- *   return to it fast; off deletes what was learned.
  * - `opus_bitrate_kbps` (16/24/32/48, default 24): Opus bitrate (kbps)
  *   new audio is encoded at; audio already made keeps its own.
  * - `preferred_voices`: preferred voice per book language
  *   (`{engine_id: {"es": "ef_dora"}}`, keyed by primary language) -- a
  *   new book in that language gets this voice without asking; unlisted
- *   languages are automatic. */
+ *   languages are automatic.
+ * - `keep_earlier_voices` (default on): when a book gets another voice, the
+ *   parts already heard keep theirs; counts from the next change on.
+ * - `organize_library` (default off): books in the library folder are named
+ *   after their title, in a folder that had books only after a yes
+ *   (`tidyLibrary`). */
 export type Settings = components["schemas"]["Settings"];
 
 /** `PUT /api/settings` body.
@@ -178,7 +180,7 @@ export type Settings = components["schemas"]["Settings"];
 export type SettingsUpdate = components["schemas"]["SettingsUpdate"];
 
 /** `POST /api/docs/{id}/export` body (see `api/exports.ts`). */
-export type ExportRequest = components["schemas"]["ExportRequest"];
+export type ExportRequest = Omit<components["schemas"]["ExportRequest"], "one_voice"> & { one_voice?: boolean };
 
 /** One background job row (`GET /api/jobs/{id}` -- extract or export). */
 export type Job = components["schemas"]["Job"];
@@ -256,9 +258,12 @@ export type GenerationState = components["schemas"]["GenerationState"];
  *   saved position's `position_offset_s`. */
 export type NowPlaying = components["schemas"]["NowPlaying"];
 
-/** The summary `POST /api/library/sync` returns (see `LibraryTab.tsx`'s
- * "Rescan folder" button and `SettingsDialog.tsx`'s post-save sync). */
+/** The summary `POST /api/library/sync` returns (Settings' "Rescan now"
+ * button and its post-save sync, both in `SettingsDialog.tsx`). */
 export type LibrarySyncResult = components["schemas"]["LibrarySyncResult"];
+export type LibraryStatus = components["schemas"]["LibraryStatus"];
+export type LibraryTidy = components["schemas"]["LibraryTidy"];
+export type LibraryTidyResult = components["schemas"]["LibraryTidyResult"];
 
 /** A bookmark or note (`apps/api/app/routers/bookmarks.py`).
  * `end_sentence_id` makes it a range; `lost` = a re-extract couldn't find
@@ -351,6 +356,9 @@ export interface Sentence {
   block_id: string;
   char_start: number;
   char_end: number;
+  /** The next part of the long sentence before it. Missing in a book read in
+   * before this existed. */
+  continues?: boolean;
 }
 
 /** Italic or bold text; offsets into the block's own `text`. */
@@ -460,6 +468,21 @@ export interface DocPreviewEvent {
  * (the phone companion's, and the desktop's own -- which echoes back). The
  * library card patches these fields in place; see `onDocPosition` in
  * `store/reader.ts`. */
+/** SSE `doc.deleted` / `doc.restored` (global topic): a book went to the
+ * Trash (or, listen-only, was removed for good) or came back from it, here
+ * or on another client such as the phone (#264). */
+export interface DocRemovedEvent {
+  doc_id: string;
+}
+
+export interface DocLearningEvent {
+  doc_id: string;
+  learning: boolean;
+  /** It can have got a voice in its language with it. */
+  engine_id: string | null;
+  voice_id: string | null;
+}
+
 export interface DocPositionEvent {
   doc_id: string;
   position_sentence_id: string | null;
@@ -703,6 +726,11 @@ export interface StorageDoc {
   /** The book was downloaded (whole-book audio kept on purpose), as
    * opposed to audio made while listening. */
   downloaded?: boolean;
+  /** Audio the book doesn't play: made in voices it no longer has. */
+  unused_bytes?: number;
+  chunks_total?: number;
+  /** The parts it does play that have audio, per voice, most first. */
+  plays?: { engine_id: string; voice_id: string; parts: number }[];
   voices: StorageVoice[];
   exports: StorageExport[];
 }
@@ -817,8 +845,9 @@ export interface EnginePool {
   reserve_mb: number;
   /** False on the CPU, while downloads are paused, or without VRAM info. */
   auto_available: boolean;
-  /** available | cpu | no_vram_info | downloads_paused | busy | low_vram | limit | saturated | fixed
-   * (`fixed`: "Engines per book" is set, so exactly that many run while a book is prepared) */
+  /** available | cpu | no_vram_info | downloads_paused | busy | low_vram | low_ram | limit | saturated | fixed
+   * (`fixed`: "Engines per book" is set, so exactly that many run while a book is prepared;
+   * `low_ram`: the computer's memory, not video memory, keeps the pool from growing, #247) */
   reason?: string;
   /** With reason `busy`: the other program using the graphics card (its
    * process name, e.g. "eu4"); the pool stays at one engine meanwhile. */
@@ -826,9 +855,12 @@ export interface EnginePool {
   /** The size past which another engine made less than 10% more audio
    * (measured while preparing); the pool stays there for a while. */
   ceiling?: number | null;
-  /** Pool size that has held before with other apps using about as much
-   * video memory as now (`pool_history.py`); growth to it is fast. */
-  learned?: number | null;
+  /** The computer's available memory (RAM) in MB; null when unknown. */
+  ram_free_mb?: number | null;
+  /** RAM one more engine holds (what a loaded engine reports, else engines.yaml). */
+  ram_per_engine_mb?: number | null;
+  /** How many engines fit in RAM in all (the running ones included); null when unknown. */
+  ram_fits?: number | null;
 }
 
 /** `GET /api/logs/location`: where the desktop app keeps its logs. */
@@ -842,7 +874,8 @@ export interface LogsLocation {
 
 /** One voice model (ADR 0038), from `GET /api/models` and the
  * `models.changed` SSE event: Kokoro (always on) or one of the engines
- * the user turns on in Settings. */
+ * the user downloads in Settings. `state` "off": not downloaded; "ready":
+ * downloaded (its engine may be stopped: it starts when needed). */
 /** `unavailable`: this computer can't run it (see `VoiceModel.unavailable`). */
 export type VoiceModelState = "off" | "starting" | "downloading" | "loading" | "ready" | "error" | "unavailable";
 /** Why a model can't run here: no graphics card for a GPU-only model, or
@@ -857,7 +890,12 @@ export interface VoiceModel {
   /** False for Kokoro: always on, nothing to download separately. */
   optional: boolean;
   gpu_only: boolean;
+  /** Downloaded or downloading: it can be chosen. */
   enabled: boolean;
+  /** Its engine runs now (or is starting); it stops when idle. */
+  running?: boolean;
+  /** Its engine has the model in memory. */
+  loaded?: boolean;
   downloaded: boolean;
   state: VoiceModelState;
   progress: EngineProgress | null;
@@ -882,6 +920,13 @@ export interface ModelsChangedEvent {
   models: VoiceModel[];
 }
 
+/** Global `settings.changed`: the settings were written (`"settings"`), or
+ * every document's start moved (`"start_at_body"`, `"body_start"`,
+ * `"language"`), so documents need refetching too. */
+export interface SettingsChangedEvent {
+  reason: string;
+}
+
 /** `GET /api/backup/estimate` */
 export interface BackupEstimate {
   books: number;
@@ -904,4 +949,6 @@ export interface BackupStatus {
   window_settings: Record<string, string> | null;
   /** How the restore this start finished went (null: there was none). */
   last_restore: "ok" | "failed" | null;
+  /** Books in the library folder a finished backup left out: they couldn't be read. */
+  library_unreadable: string[];
 }

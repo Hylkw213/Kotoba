@@ -9,6 +9,7 @@ import 'package:kotoba_companion/player/logic/stream_plan.dart';
 import 'package:kotoba_companion/protocol/book_text.dart';
 import 'package:kotoba_companion/protocol/bundle.dart';
 import 'package:kotoba_companion/protocol/download_api.dart';
+import 'package:kotoba_companion/protocol/learning.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/stream_source.dart';
 import 'package:kotoba_companion/protocol/text_models.dart';
@@ -32,7 +33,7 @@ StreamChunk ch(int i, {bool skipped = false}) => StreamChunk(
 
 /// What part [i] sounds like in [voice] (so a test can tell voices apart).
 int voiceByte(String voice, int i) => switch (voice) {
-  'af' => i,
+  'af' => 1 + i, // never 0: zeros are a damaged part
   'bf' => 100 + i,
   _ => 200 + i,
 };
@@ -220,9 +221,11 @@ class FakeDesktop implements DownloadApi {
       TextChunk(id: c.id, index: c.index, text: 'text ${c.index}'),
   ];
 
+  ReferenceText? reference;
   @override
-  Future<BookText> getBookText(String docId) async =>
-      throw StateError('no text');
+  Future<ReferenceText?> getReferenceText(String docId) async => reference;
+  @override
+  Future<BookText> getBookText(String docId) async => const BookText();
 
   @override
   Future<Uint8List?> cover(String docId) async => null;
@@ -330,6 +333,7 @@ void main() {
     tmp = Directory.systemTemp.createTempSync('kotoba_chunks');
     store = ChunkStore(tmp);
   });
+
   // dispose() stops a downloader without waiting, and stop() starts a last
   // manifest save; a test that ends with dispose() can leave that write
   // landing while the folder is deleted ("Directory not empty" on CI).
@@ -942,6 +946,104 @@ void main() {
     final saved = jsonDecode(prefs.getString('chunk_books')!) as List;
     final at = DateTime.parse(saved[1]['requested_at'] as String);
     expect(DateTime.now().difference(at).inMinutes, 0);
+  });
+
+  group('sent without preparing (#344)', () {
+    test(
+      'only the parts already made come, then it says so and waits',
+      () async {
+        final d = FakeDesktop(
+          [for (var i = 0; i < 4; i++) ch(i)],
+          ready: {0, 1},
+        );
+        var sent = 0;
+        final b = BookDownloader(
+          docId: 'doc1',
+          title: 'Book',
+          store: store,
+          api: () => d,
+          poll: const Duration(milliseconds: 20),
+          pollMax: const Duration(milliseconds: 160),
+          retry: const Duration(milliseconds: 20),
+          batch: 3,
+          prepare: false,
+          onSentAll: () => sent++,
+        )..start();
+        await until(() => sent == 1);
+        expect(d.fetched, [cid(0), cid(1)]);
+        expect(d.synthesizeAllCalls, 0); // nothing asked of the computer
+        expect(d.prioritized, isEmpty);
+        expect(b.isComplete, isFalse);
+        expect(b.status, BookDownloadStatus.waiting);
+        await b.stop();
+        b.dispose();
+      },
+    );
+  });
+
+  group('the phone library (#344)', () {
+    Future<DownloadManager> manager(Map<String, Object> prefsValues) async {
+      SharedPreferences.setMockInitialValues(prefsValues);
+      final prefs = await SharedPreferences.getInstance();
+      final app = AppState(
+        desktopStore: DesktopStore(prefs),
+        credentialStore: MemoryCredentialStore(),
+      );
+      addTearDown(app.dispose);
+      final dm = DownloadManager(prefs: prefs, baseDir: tmp, app: app);
+      addTearDown(() async {
+        for (final b in dm.books.values) {
+          await b.stop();
+        }
+        dm.dispose();
+      });
+      return dm;
+    }
+
+    test('after the update, what was downloaded or started stays', () async {
+      final dm = await manager({
+        'chunk_books': jsonEncode([
+          {'doc_id': 'doc1', 'title': 'Saved', 'paused': true},
+        ]),
+        'player.pos.stream-doc2': jsonEncode({'ms': 4000}),
+        'player.pos.stream-doc3': jsonEncode({'ms': 0}), // opened, no more
+        'player.pos.stream-phone-x': jsonEncode({'ms': 4000}), // its own
+      });
+      expect(dm.library.ids, {'doc1', 'doc2'});
+      expect(dm.library.doc('doc1')!.title, 'Saved');
+      // Only once: a book taken out later does not come back.
+      await dm.library.remove('doc1');
+      final again = await manager({
+        'chunk_books': jsonEncode([
+          {'doc_id': 'doc1', 'title': 'Saved', 'paused': true},
+        ]),
+      });
+      expect(again.library.ids, {'doc2'});
+    });
+
+    test(
+      'Remove from this phone takes its parts and leaves the Library',
+      () async {
+        final d = FakeDesktop(
+          [for (var i = 0; i < 2; i++) ch(i)],
+          ready: {0, 1},
+        );
+        final b = downloader(d)..start();
+        await until(() => b.isComplete);
+        await b.stop();
+        b.dispose();
+        final dm = await manager({
+          'chunk_books': jsonEncode([
+            {'doc_id': 'doc1', 'title': 'Book', 'paused': true},
+          ]),
+        });
+        expect(dm.library.contains('doc1'), isTrue);
+        await dm.removeFromPhone('doc1');
+        expect(dm.books, isEmpty);
+        expect(dm.library.contains('doc1'), isFalse);
+        expect(store.hasOpus('doc1', cid(0)), isFalse);
+      },
+    );
   });
 
   group('DownloadManager.noteLibrary', () {
@@ -2078,6 +2180,10 @@ class _FakeRemote implements ChunkSource, VoicedSource {
     final v = audio[i];
     return v == null ? null : Uint8List.fromList([v]);
   }
+
+  int released = 0;
+  @override
+  Future<void> release() async => released++;
 
   @override
   Future<void> prioritize(List<String> chunkIds) async {

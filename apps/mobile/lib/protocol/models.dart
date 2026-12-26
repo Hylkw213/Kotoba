@@ -1,5 +1,7 @@
 // Wire models (docs/phone-companion-plan.md). Pure Dart.
 
+import 'visible_text.dart';
+
 class Credentials {
   const Credentials(this.deviceId, this.secret);
   final String deviceId;
@@ -81,6 +83,7 @@ class DocSummary {
     this.totalWords,
     this.speed = 1,
     this.language,
+    this.learning = false,
     this.audioMode,
     this.preparedAt,
     this.textVersion,
@@ -143,6 +146,9 @@ class DocSummary {
   final double speed;
   final String? language;
 
+  /// Language learning is on for this book (turned on on the computer).
+  final bool learning;
+
   /// `stream`, `save` or `full` (the whole book was asked for: Prepare);
   /// null on an older desktop.
   final String? audioMode;
@@ -199,7 +205,7 @@ class DocSummary {
 
   factory DocSummary.fromJson(Map<String, dynamic> j) => DocSummary(
     id: j['id'] as String,
-    title: (j['title'] as String?) ?? (j['filename'] as String? ?? ''),
+    title: bookTitle(j['title'] as String?, j['filename'] as String?),
     filename: (j['filename'] as String?) ?? '',
     format: (j['format'] as String?) ?? 'pdf',
     status: (j['status'] as String?) ?? 'unknown',
@@ -224,6 +230,7 @@ class DocSummary {
     totalWords: (j['total_words'] as num?)?.toInt(),
     speed: (j['speed'] as num?)?.toDouble() ?? 1,
     language: j['language'] as String?,
+    learning: (j['learning'] as bool?) ?? false,
     audioMode: j['audio_mode'] as String?,
     preparedAt: j['prepared_at'] as String?,
     textVersion: (j['text_version'] as num?)?.toInt(),
@@ -262,6 +269,7 @@ class DocSummary {
     'total_words': ?totalWords,
     'speed': speed,
     'language': ?language,
+    'learning': learning,
     'audio_mode': ?audioMode,
     'prepared_at': ?preparedAt,
     'text_version': ?textVersion,
@@ -270,8 +278,9 @@ class DocSummary {
 }
 
 /// A voice model on the computer (`GET /api/models`), as the Prepare sheet
-/// needs it. The phone only reads them: turning one on or downloading it
-/// happens on the computer.
+/// needs it. The phone only reads them: downloading one happens on the
+/// computer. "ready" also covers a downloaded model whose engine is stopped
+/// (it starts when the book is prepared).
 class VoiceModel {
   const VoiceModel({
     required this.id,
@@ -283,7 +292,8 @@ class VoiceModel {
   final String id;
   final String displayName;
 
-  /// off / starting / downloading / loading / ready / error / unavailable.
+  /// off (not downloaded) / starting / downloading / loading / ready /
+  /// error / unavailable.
   final String state;
 
   /// Times faster than real time it makes audio on that computer (measured
@@ -324,6 +334,7 @@ class EngineVoice {
     this.description,
     this.language = 'en-US',
     this.languageLabel,
+    this.made,
   });
   final String id;
   final String name;
@@ -331,12 +342,20 @@ class EngineVoice {
   final String language;
   final String? languageLabel;
 
+  /// How the user made it ("blend", "design", "clone", "pace"); null for a
+  /// voice that came with the model.
+  final String? made;
+
+  /// One the user made on the computer, not one of the model's own.
+  bool get isOwn => made != null;
+
   factory EngineVoice.fromJson(Map<String, dynamic> j) => EngineVoice(
     id: j['id'] as String,
     name: (j['name'] as String?) ?? j['id'] as String,
     description: j['description'] as String?,
     language: (j['language'] as String?) ?? 'en-US',
     languageLabel: j['language_label'] as String?,
+    made: j['made'] as String?,
   );
 
   Map<String, dynamic> toJson() => {
@@ -345,6 +364,7 @@ class EngineVoice {
     'description': ?description,
     'language': language,
     'language_label': ?languageLabel,
+    'made': ?made,
   };
 }
 
@@ -367,7 +387,7 @@ class EngineInfo {
       for (final v in (j['voices'] as List?) ?? const [])
         // A voice the user mixed but hasn't installed can't read a book.
         if (v is Map<String, dynamic> &&
-            !(v['blend'] == true && v['installed'] == false))
+            !(v['blend'] != null && v['installed'] == false))
           EngineVoice.fromJson(v),
     ],
   );

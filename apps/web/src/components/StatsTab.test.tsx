@@ -81,7 +81,10 @@ describe("StatsTab", () => {
   it("switches period and refetches", async () => {
     await mount();
     expect(h.getStats).toHaveBeenCalledTimes(1);
-    await act(async () => btn("Last 30 days").click());
+    const option = [...container.querySelectorAll<HTMLLabelElement>(".stats-period label")].find(
+      (l) => l.textContent === "Last 30 days",
+    )!;
+    await act(async () => option.querySelector("input")!.click());
     expect(h.getStats).toHaveBeenCalledTimes(2);
     const [from, to] = h.getStats.mock.calls[1];
     expect((new Date(to).getTime() - new Date(from).getTime()) / 86_400_000).toBe(29);
@@ -91,6 +94,7 @@ describe("StatsTab", () => {
     h.getStats.mockResolvedValue(stats({ total_listened_s: 0, total_content_s: 0, books: [] }));
     await mount();
     expect(container.textContent).toContain("Nothing listened to in this period yet");
+    expect(container.querySelector(".stats-chart")).toBeNull();
   });
 
   it("clears the history only after a confirmation", async () => {

@@ -25,7 +25,8 @@ from .chunk import chunk_block
 from .ebook import is_ebook
 from .epub import extract_epub
 from .extract import RawDocument, extract_document
-from .language import detect_language, normalize_language_tag
+from .language import count_words, detect_language, label_is_wrong, normalize_language_tag
+from .sentence_parts import split_parts
 from .types import Block, Chapter, Chunk, DocumentText, Emphasis, PipelineOptions, Sentence
 from .structure import ChapterSeed
 
@@ -307,7 +308,8 @@ def detect_languages(
     chapters: list[Chapter], blocks: list[Block], opts: PipelineOptions, metadata_language: str | None
 ) -> str | None:
     """Sets each chapter's `language` from its own spoken text and returns
-    the document's: the file's metadata tag when it has a usable one, else
+    the document's: the file's metadata tag when it has a usable one (and
+    the text isn't plainly in another language), else
     the language with the most text across the chapters (a bilingual book
     is labelled by its main language, not by whichever comes first), else
     a guess over the whole text (every chapter too short to tell)."""
@@ -326,10 +328,15 @@ def detect_languages(
             size_by_language[ch.language] = size_by_language.get(ch.language, 0) + len(text)
 
     language = normalize_language_tag(metadata_language) if metadata_language else None
+    main, size = max(size_by_language.items(), key=lambda kv: kv[1], default=(None, 0))
     if language:
-        return language
-    if size_by_language:
-        return max(size_by_language.items(), key=lambda kv: kv[1])[0]
+        total = sum(len(t) for parts in spoken.values() for t in parts)
+        own = language.split("-")[0]
+        # A bilingual book keeps its label: some of it is in that language.
+        wrong = main is not None and own not in size_by_language and size > 0.6 * total and label_is_wrong(language, main)
+        return main if wrong else language
+    if main:
+        return main
     all_text = "\n\n".join(t for parts in spoken.values() for t in parts)
     return detect_language(all_text) if all_text else None
 
@@ -463,7 +470,7 @@ def run(
     report("ocr", 1, 1)
 
     layout.classify(raw)
-    _finalize_images(raw, assets_dir)
+    _finalize_images(raw, Path(assets_dir) if assets_dir is not None else None)
 
     if extract_log_path is not None:
         _write_extract_log(raw, extract_log_path, scanned_pages)
@@ -516,7 +523,7 @@ def run(
         block = Block(
             id=block_id,
             chapter_id=chapter_id,
-            kind=db.kind,  # type: ignore[arg-type]
+            kind=db.kind,  # pyright: ignore[reportArgumentType] -- pydantic checks it
             page=db.page,
             skippable=db.skippable,
             text=text,
@@ -527,7 +534,7 @@ def run(
             alt=db.alt,
             width=db.img_width,
             height=db.img_height,
-            emphasis=[Emphasis(start=s, end=e, style=style) for s, e, style in db.emphasis],  # type: ignore[arg-type]
+            emphasis=[Emphasis(start=s, end=e, style=style) for s, e, style in db.emphasis],  # pyright: ignore[reportArgumentType] -- pydantic checks it
         )
         blocks.append(block)
         doc_text_parts.append(text)
@@ -552,27 +559,33 @@ def run(
         )
         for i, spans in enumerate(spans_per_block, start):
             block = blocks[i]
+            parts = [
+                (s0 + p0, s0 + p1, n > 0)
+                for s0, s1 in spans
+                for n, (p0, p1) in enumerate(split_parts(block.text[s0:s1]))
+            ]
             block.sentences = [
                 Sentence(
                     id=f"{block.id}:s{k}",
                     block_id=block.id,
                     char_start=block.char_start + s0,
                     char_end=block.char_start + s1,
+                    continues=continues,
                 )
-                for k, (s0, s1) in enumerate(spans)
+                for k, (s0, s1, continues) in enumerate(parts)
             ]
             report("blocks", i + 1, n_drafts)
 
-    n_early = 0
+    n_early, body_start = 0, None
     if early_cb is not None:
         body_start = find_body_start(document_text, Path(source_path))
         n_early = _early_block_count(blocks, body_start.block_id if body_start else None)
-    if n_early:
+    if early_cb is not None and n_early:
         find_sentences(0, n_early)
         early = _early_text(document_text, n_early)
         early_chunks = _build_chunks(early.blocks, document_text, document_text_str, opts)
         if early_chunks:
-            early_cb(EarlyText(early, early_chunks, sum(len(b.text.split()) for b in blocks), body_start))
+            early_cb(EarlyText(early, early_chunks, sum(count_words(b.text) for b in blocks), body_start))
     find_sentences(n_early, n_drafts, background=n_early > 0)
 
     if positions_path is not None and not is_epub:

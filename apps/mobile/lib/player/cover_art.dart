@@ -3,9 +3,13 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../protocol/kotoba_api.dart';
+import '../state/local_books.dart';
 
-/// Authority of the app's `CoverProvider` (see the Android manifest).
-const coverAuthority = 'app.kotoba.companion.covers';
+/// Authority of the app's `CoverProvider`: `${applicationId}.covers` in the
+/// Android manifest. The worktree hub's builds have an id of their own
+/// (scripts/hub, android/app/build.gradle.kts) and pass it in.
+const coverAuthority =
+    '${String.fromEnvironment('KOTOBA_APP_ID', defaultValue: 'app.kotoba.companion')}.covers';
 
 /// The URI the system media UI can read [f] through: the app's content
 /// provider on Android (app-specific storage is closed to other apps there),
@@ -32,7 +36,7 @@ Future<Uri?> coverArtUri({
     final f = File(p.join(cacheDir.path, '$name.img'));
     if (await f.exists()) return toUri(f);
     final a = api();
-    if (a == null) return null;
+    if (a == null || LocalBooks.owns(docId)) return null;
     final bytes = await a.cover(docId);
     if (bytes == null) return null;
     await f.parent.create(recursive: true);

@@ -18,11 +18,13 @@ import {
   PrevChapterGlyph,
   SkipBackGlyph,
   SkipForwardGlyph,
-} from "./playerIcons";
+} from "../ui/icons";
 import { useReaderStore } from "../store/reader";
 import { skipBackS, skipForwardS } from "../player/skipIntervals";
 import "../player.css";
 import "./nowPlaying.css";
+import { formatClock } from "../lib/format";
+import { Button, ErrorText, IconButton, RowButton, Select, Slider, TextButton } from "../ui";
 
 export { STALE_PLAYING_MS, isStale };
 export type { NowPlayingReceived };
@@ -35,15 +37,6 @@ export function interpolatePositionMs(r: NowPlayingReceived, now: number): numbe
   if (state.playing) pos += Math.max(0, now - r.receivedAt) * (state.speed > 0 ? state.speed : 1);
   if (state.duration_ms != null) pos = Math.min(pos, state.duration_ms);
   return Math.max(0, pos);
-}
-
-export function formatClock(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const ss = String(s).padStart(2, "0");
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
 /** Live "what is the phone playing": the Connect store (GET once + SSE
@@ -135,7 +128,6 @@ export function NowPlayingBar({
   const pos = interpolatePositionMs(received, now);
   const dur = state.duration_ms;
   const shownMs = scrub ?? reported ?? pos;
-  const pct = dur && dur > 0 ? Math.min(100, (shownMs / dur) * 100) : 0;
   const device = phoneName(received, remote);
   const docId = state.doc_id;
   const speed = state.speed > 0 ? state.speed : 1;
@@ -149,14 +141,14 @@ export function NowPlayingBar({
   }
 
   const cover = (
-    <button type="button" className="np-cover" aria-label={`Open ${state.title ?? "book"}`} tabIndex={docId ? 0 : -1} disabled={!docId} onClick={() => docId && onOpen(docId)}>
+    <RowButton className="np-cover" aria-label={`Open ${state.title ?? "book"}`} tabIndex={docId ? 0 : -1} disabled={!docId} onClick={() => docId && onOpen(docId)}>
       {docId ? <CoverThumb docId={docId} src={docCoverUrl(docId)} hasCover /> : <span className="np-cover-blank" />}
-    </button>
+    </RowButton>
   );
   const deviceLine = message ? (
-    <span className="now-playing-device now-playing-message" role="status">
+    <ErrorText as="span" className="now-playing-device now-playing-message" role="status">
       {message}
-    </span>
+    </ErrorText>
   ) : (
     <span className="now-playing-device">
       <PhoneGlyph size={12} className="now-playing-phone" />
@@ -166,8 +158,7 @@ export function NowPlayingBar({
     </span>
   );
   const playHere = onPlayHere && (
-    <button
-      type="button"
+    <Button variant="play" size="sm" pill
       className="now-playing-here"
       onClick={() => {
         void onPlayHere().then((ok) => {
@@ -176,17 +167,17 @@ export function NowPlayingBar({
       }}
     >
       Play here
-    </button>
+    </Button>
   );
   const toggle = (
-    <button
-      type="button"
+    <IconButton
+      variant="play"
       className="np-toggle"
-      aria-label={state.playing ? "Pause" : "Play"}
+      label={state.playing ? "Pause" : "Play"}
       onClick={() => void send({ action: state.playing ? "pause" : "play" })}
     >
       {state.playing ? <PauseGlyph size={compact ? 14 : 16} /> : <PlayGlyph size={compact ? 14 : 16} />}
-    </button>
+    </IconButton>
   );
   const titleEl = (
     <>
@@ -209,9 +200,9 @@ export function NowPlayingBar({
                 ·
               </span>
               {docId ? (
-                <button type="button" className="np-title" onClick={() => onOpen(docId)}>
+                <TextButton truncate className="np-title" onClick={() => onOpen(docId)}>
                   {titleEl}
-                </button>
+                </TextButton>
               ) : (
                 <span className="np-title">{titleEl}</span>
               )}
@@ -232,9 +223,9 @@ export function NowPlayingBar({
       <div className="now-playing-text">
         {deviceLine}
         {docId ? (
-          <button type="button" className="np-title" onClick={() => onOpen(docId)}>
+          <TextButton truncate className="np-title" onClick={() => onOpen(docId)}>
             {titleEl}
-          </button>
+          </TextButton>
         ) : (
           <span className="np-title">{titleEl}</span>
         )}
@@ -242,50 +233,43 @@ export function NowPlayingBar({
 
       <div className="now-playing-center">
         <div className="now-playing-transport">
-          <button type="button" className="np-btn" aria-label="Previous chapter" title="Previous chapter" onClick={() => void send({ action: "chapter", delta: -1 })}>
+          <IconButton variant="quiet" className="np-btn" label="Previous chapter" title="Previous chapter" onClick={() => void send({ action: "chapter", delta: -1 })}>
             <PrevChapterGlyph />
-          </button>
-          <button type="button" className="np-btn" aria-label={`Back ${skipBack} seconds`} title={`Back ${skipBack} seconds`} onClick={() => void send({ action: "skip", delta_ms: -skipBack * 1000 })}>
+          </IconButton>
+          <IconButton variant="quiet" className="np-btn" label={`Back ${skipBack} seconds`} title={`Back ${skipBack} seconds`} onClick={() => void send({ action: "skip", delta_ms: -skipBack * 1000 })}>
             <SkipBackGlyph seconds={skipBack} />
-          </button>
+          </IconButton>
           {toggle}
-          <button type="button" className="np-btn" aria-label={`Forward ${skipForward} seconds`} title={`Forward ${skipForward} seconds`} onClick={() => void send({ action: "skip", delta_ms: skipForward * 1000 })}>
+          <IconButton variant="quiet" className="np-btn" label={`Forward ${skipForward} seconds`} title={`Forward ${skipForward} seconds`} onClick={() => void send({ action: "skip", delta_ms: skipForward * 1000 })}>
             <SkipForwardGlyph seconds={skipForward} />
-          </button>
-          <button type="button" className="np-btn" aria-label="Next chapter" title="Next chapter" onClick={() => void send({ action: "chapter", delta: 1 })}>
+          </IconButton>
+          <IconButton variant="quiet" className="np-btn" label="Next chapter" title="Next chapter" onClick={() => void send({ action: "chapter", delta: 1 })}>
             <NextChapterGlyph />
-          </button>
+          </IconButton>
         </div>
         <div className="now-playing-progress">
-          <span className="now-playing-time">{formatClock(shownMs)}</span>
-          <div
-            className={`player-bar-scrub now-playing-scrub${scrub !== null ? " dragging" : ""}`}
-            style={{ "--pct": `${pct}%` } as React.CSSProperties}
-          >
-            <span className="player-bar-fill" aria-hidden="true" />
-            <span className="player-bar-knob" aria-hidden="true" />
-            <input
-              type="range"
-              className="player-range"
-              aria-label="Phone playback position"
-              aria-valuetext={`${formatClock(shownMs)}${dur != null ? ` of ${formatClock(dur)}` : ""}`}
-              min={0}
-              max={dur && dur > 0 ? dur : 1}
-              step={1000}
-              disabled={!dur}
-              value={Math.min(Math.round(shownMs), dur ?? 1)}
-              onChange={(e) => setScrub(Number(e.target.value))}
-              onPointerUp={commitScrub}
-              onKeyUp={commitScrub}
-              onBlur={commitScrub}
-            />
-          </div>
-          <span className="now-playing-time">{dur != null ? formatClock(dur) : ""}</span>
+          <span className="now-playing-time">{formatClock(shownMs / 1000)}</span>
+          <Slider
+            className="now-playing-scrub"
+            dragging={scrub !== null}
+            label="Phone playback position"
+            valueText={`${formatClock(shownMs / 1000)}${dur != null ? ` of ${formatClock(dur / 1000)}` : ""}`}
+            min={0}
+            max={dur && dur > 0 ? dur : 1}
+            step={1000}
+            disabled={!dur}
+            value={Math.min(Math.round(shownMs), dur ?? 1)}
+            onChange={setScrub}
+            onPointerUp={commitScrub}
+            onKeyUp={commitScrub}
+            onBlur={commitScrub}
+          />
+          <span className="now-playing-time">{dur != null ? formatClock(dur / 1000) : ""}</span>
         </div>
       </div>
 
       <div className="now-playing-actions">
-        <select
+        <Select variant="quiet"
           className="np-speed"
           aria-label="Phone playback speed"
           title="Playback speed"
@@ -297,7 +281,7 @@ export function NowPlayingBar({
               {formatSpeedValue(s)}×
             </option>
           ))}
-        </select>
+        </Select>
         <DevicesButton
           current="phone"
           phoneName={device}

@@ -2,6 +2,7 @@
 import '../player/logic/sync_decision.dart' show parseDesktopTime;
 import '../protocol/models.dart';
 import 'history.dart';
+import 'search_fold.dart';
 
 enum LibrarySort {
   recent('Recent'),
@@ -25,6 +26,9 @@ const shelfNotStarted = 'not-started';
 /// desktop's "Prepared" shelf).
 const shelfPrepared = 'prepared';
 
+/// The books to learn a language with: there by itself while there are any.
+const shelfLearning = 'learning';
+
 /// Books that play without the computer (downloaded, or partly saved).
 /// Not a desktop shelf: it depends on this phone, so it takes the set of
 /// such books ([filterShelf]'s `onPhone`).
@@ -35,6 +39,7 @@ const smartShelves = <(String, String)>[
   (shelfFinished, 'Finished'),
   (shelfNotStarted, 'Not started'),
   (shelfPrepared, 'Prepared'),
+  (shelfLearning, 'Language learning'),
 ];
 
 /// Whether the computer has prepared all of [d]: it was asked for the whole
@@ -69,6 +74,7 @@ bool inShelf(
 }) {
   if (shelf == null) return true;
   if (shelf == shelfOnPhone) return onPhone.contains(d.id);
+  if (shelf == shelfLearning) return d.learning;
   if (shelf == shelfPrepared) return isPrepared(d, queued: queued);
   final started =
       (d.readingProgress ?? 0) > 0 ||
@@ -99,26 +105,27 @@ List<DocSummary> filterShelf(
           if (inShelf(d, shelf, onPhone: onPhone, queued: queued)) d,
       ];
 
-/// Books whose title or file name contains every word of [query].
+/// Books whose title, file name, author or series contains every word of
+/// [query], ignoring case and accents: "cafe" finds "Café" (#276).
 List<DocSummary> filterDocs(List<DocSummary> docs, String query) {
-  final words = query
-      .toLowerCase()
-      .split(RegExp(r'\s+'))
-      .where((w) => w.isNotEmpty)
-      .toList();
+  final words = foldForSearch(
+    query,
+  ).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
   if (words.isEmpty) return docs;
   return [
     for (final d in docs)
-      if (words.every(
-        (w) =>
-            d.title.toLowerCase().contains(w) ||
-            d.filename.toLowerCase().contains(w) ||
-            (d.author ?? '').toLowerCase().contains(w) ||
-            (d.series ?? '').toLowerCase().contains(w),
+      if (_matchesAll(
+        foldForSearch(
+          [d.title, d.filename, d.author ?? '', d.series ?? ''].join('\n'),
+        ),
+        words,
       ))
         d,
   ];
 }
+
+bool _matchesAll(String folded, List<String> words) =>
+    words.every(folded.contains);
 
 /// Orders [docs] (given in the api's newest-added-first order); books that
 /// are still being prepared always come last.
@@ -228,7 +235,9 @@ int _byAuthorOrder(DocSummary a, DocSummary b) {
 
 /// Sections for the author / series sorts: by author (then series, then
 /// number) or by series (then number). Books with no author / series go in a
-/// last section; books still being prepared go there too, after the rest.
+/// last section. A book still being prepared stays in its own section, after
+/// the books there that are ready, as it comes last in the other sorts
+/// ([sortDocs]) (#277).
 List<DocGroup> groupDocs(List<DocSummary> docs, LibrarySort sort) {
   final byAuthor = sort == LibrarySort.author;
   String? keyOf(DocSummary d) {
@@ -246,15 +255,41 @@ List<DocGroup> groupDocs(List<DocSummary> docs, LibrarySort sort) {
       (groups[k] ??= []).add(d);
     }
   }
-  final order = byAuthor ? _byAuthorOrder : _bySeriesOrder;
+  Comparator<DocSummary> readyFirst(Comparator<DocSummary> order) =>
+      (a, b) => a.isReady != b.isReady ? (a.isReady ? -1 : 1) : order(a, b);
+  final order = readyFirst(byAuthor ? _byAuthorOrder : _bySeriesOrder);
   final keys = groups.keys.toList()..sort(_cmp);
   return [
     for (final k in keys) DocGroup(k, groups[k]!..sort(order)),
     if (unknown.isNotEmpty)
       DocGroup(
         byAuthor ? unknownAuthor : noSeries,
-        unknown
-          ..sort(byAuthor ? _byAuthorOrder : (a, b) => _cmp(a.title, b.title)),
+        unknown..sort(
+          readyFirst(
+            byAuthor ? _byAuthorOrder : (a, b) => _cmp(a.title, b.title),
+          ),
+        ),
       ),
   ];
+}
+
+/// The Library's first filter, a drop-down (#344): how much of a book's
+/// audio from the computer is on this phone. Full audio is (nearly, 95%)
+/// all of it, in the computer's voice; Partial audio leaves some or all of
+/// the book to the phone voice. The shelves filter within it.
+enum AudioFilter {
+  full('Full audio', "In your computer's voice"),
+  partial('Partial audio', 'The phone voice reads some or all of it'),
+  all('All books', 'Everything on this phone');
+
+  const AudioFilter(this.label, this.description);
+  final String label;
+  final String description;
+
+  /// Whether a book with ([full]) or without all its audio passes.
+  bool admits({required bool full}) => switch (this) {
+    AudioFilter.full => full,
+    AudioFilter.partial => !full,
+    AudioFilter.all => true,
+  };
 }

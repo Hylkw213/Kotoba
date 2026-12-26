@@ -21,8 +21,8 @@ from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any
 
-import aiosqlite
 
+from app.db import Database
 from app.services.child_process import exit_with_parent
 from app.services.events import GLOBAL_TOPIC, EventBus
 
@@ -72,7 +72,7 @@ async def _read(source: Path, doc_dir: Path) -> dict[str, Any]:
             raise
 
 
-async def run(db: aiosqlite.Connection, bus: EventBus, doc_id: str, doc_dir: Path, source: Path) -> None:
+async def run(db: Database, bus: EventBus, doc_id: str, doc_dir: Path, source: Path) -> None:
     """Never raises: without a preview the book shows its file name until its
     text has been read."""
     from app.services.book_details import METADATA_VERSION
@@ -80,14 +80,14 @@ async def run(db: aiosqlite.Connection, bus: EventBus, doc_id: str, doc_dir: Pat
     try:
         meta = await _read(source, doc_dir)
         # Not once the text is done: the title found there is the better one.
-        await db.execute(
-            "UPDATE documents SET title = CASE WHEN COALESCE(title_override, '') = '' "
-            "THEN COALESCE(?, title) ELSE title END, "
-            "author = ?, series = ?, series_index = ?, metadata_version = ? "
-            "WHERE id = ? AND status IN ('uploaded', 'extracting')",
-            (meta["title"], meta["author"], meta["series"], meta["series_index"], METADATA_VERSION, doc_id),
-        )
-        await db.commit()
+        async with db.transaction() as tx:
+            await tx.execute(
+                "UPDATE documents SET title = CASE WHEN COALESCE(title_override, '') = '' "
+                "THEN COALESCE(?, title) ELSE title END, "
+                "author = ?, series = ?, series_index = ?, metadata_version = ? "
+                "WHERE id = ? AND status IN ('uploaded', 'extracting')",
+                (meta["title"], meta["author"], meta["series"], meta["series_index"], METADATA_VERSION, doc_id),
+            )
         await bus.publish(GLOBAL_TOPIC, "doc.preview", {"doc_id": doc_id})
     except Exception:
         _log.warning("no preview for document %s", doc_id, exc_info=True)

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import '../state/computer_library.dart';
 import '../state/download_manager.dart';
 
 import '../connect/connect_ui.dart';
@@ -10,17 +11,14 @@ import 'downloads_screen.dart';
 import 'library_screen.dart';
 import 'settings_screen.dart';
 
-/// Bottom tab indices, in display order. The app opens on the Library.
+/// Bottom tab indices, in display order. The app opens on the Library: the
+/// books on this phone. The computer's books open from its name in the
+/// Library's bar; what comes from it is followed in Downloads (#344).
 const int kLibraryTab = 0, kDownloadsTab = 1, kSettingsTab = 2;
 
 /// Selected bottom tab (one of the k*Tab constants); screens pushed above the
-/// shell switch it (e.g. the book screen's "View" action jumps to Downloads).
+/// shell switch it (e.g. the player's "View" action jumps to the Library).
 final ValueNotifier<int> homeTab = ValueNotifier<int>(kLibraryTab);
-
-/// The Library is selecting books: its action bar takes the bottom of the
-/// screen, so the shell leaves out the mini-player and the navigation bar
-/// (as a photo gallery does while selecting).
-final ValueNotifier<bool> librarySelecting = ValueNotifier<bool>(false);
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -30,18 +28,27 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
+  /// The computer's books, for the Library and the computer's page.
+  ComputerLibrary? _computer;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final deps = Deps.of(context);
+    _computer ??= ComputerLibrary(app: deps.app, downloads: deps.downloads);
+  }
+
   @override
   void initState() {
     super.initState();
     homeTab.value = kLibraryTab;
     homeTab.addListener(_onTab);
-    librarySelecting.addListener(_onTab);
   }
 
   @override
   void dispose() {
+    _computer?.dispose();
     homeTab.removeListener(_onTab);
-    librarySelecting.removeListener(_onTab);
     super.dispose();
   }
 
@@ -106,48 +113,50 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final deps = Deps.of(context);
-    const pages = [LibraryScreen(), DownloadsScreen(), SettingsScreen()];
-    final content = Column(
-      children: [
-        const ConnectionBanner(),
-        Expanded(
-          child: IndexedStack(index: _tab, children: pages),
-        ),
-      ],
+    final pages = [
+      LibraryScreen(computer: _computer!),
+      const DownloadsScreen(),
+      const SettingsScreen(),
+    ];
+    final content = ComputerScope(
+      computer: _computer!,
+      child: Column(
+        children: [
+          const ConnectionBanner(),
+          Expanded(
+            child: IndexedStack(index: _tab, children: pages),
+          ),
+        ],
+      ),
     );
     return Scaffold(
       body: SafeArea(bottom: false, child: content),
-      bottomNavigationBar: librarySelecting.value && _tab == kLibraryTab
-          ? null
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const DesktopBar(),
-                const MiniPlayer(),
-                NavigationBar(
-                  selectedIndex: _tab,
-                  onDestinationSelected: (i) => homeTab.value = i,
-                  destinations: [
-                    const NavigationDestination(
-                      icon: Icon(Icons.library_books_outlined),
-                      selectedIcon: Icon(Icons.library_books_rounded),
-                      label: 'Library',
-                    ),
-                    NavigationDestination(
-                      icon: _downloadsIcon(
-                        deps,
-                        selected: _tab == kDownloadsTab,
-                      ),
-                      label: 'Downloads',
-                    ),
-                    NavigationDestination(
-                      icon: _settingsIcon(deps, selected: _tab == kSettingsTab),
-                      label: 'Settings',
-                    ),
-                  ],
-                ),
-              ],
-            ),
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const DesktopBar(),
+          const MiniPlayer(),
+          NavigationBar(
+            selectedIndex: _tab,
+            onDestinationSelected: (i) => homeTab.value = i,
+            destinations: [
+              const NavigationDestination(
+                icon: Icon(Icons.library_books_outlined),
+                selectedIcon: Icon(Icons.library_books_rounded),
+                label: 'Library',
+              ),
+              NavigationDestination(
+                icon: _downloadsIcon(deps, selected: _tab == kDownloadsTab),
+                label: 'Downloads',
+              ),
+              NavigationDestination(
+                icon: _settingsIcon(deps, selected: _tab == kSettingsTab),
+                label: 'Settings',
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

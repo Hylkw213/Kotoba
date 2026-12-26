@@ -24,7 +24,7 @@ const chunks = [
 
 describe("chapterSync", () => {
   beforeEach(() => {
-    useReaderStore.setState({ text, chunks, currentChapterId: "ch1" });
+    useReaderStore.setState({ text, chunks, currentChapterId: "ch1", followingPlayback: true });
   });
   afterEach(() => {
     useAudioStore.getState().reset();
@@ -35,6 +35,39 @@ describe("chapterSync", () => {
     const rt = createPlayerRuntime();
     syncChapterForChunk(rt, "c2");
     expect(useReaderStore.getState().currentChapterId).toBe("ch2");
+  });
+
+  it("leaves the reader's chapter alone when the voice moves on while the reader reads elsewhere", () => {
+    const rt = createPlayerRuntime();
+    useReaderStore.setState({ followingPlayback: false });
+    syncChapterForChunk(rt, "c2");
+    expect(useReaderStore.getState().currentChapterId).toBe("ch1");
+  });
+
+  it("an explicit seek into another chapter goes there and follows the voice again", () => {
+    const rt = createPlayerRuntime();
+    useReaderStore.setState({ followingPlayback: false });
+    const nonce = useReaderStore.getState().chapterNavNonce;
+    syncChapterForChunk(rt, "c2", true);
+    expect(useReaderStore.getState().currentChapterId).toBe("ch2");
+    expect(useReaderStore.getState().followingPlayback).toBe(true);
+    expect(useReaderStore.getState().chapterNavNonce).toBe(nonce + 1);
+  });
+
+  it("the text view reporting the chapter on screen is not a navigation", () => {
+    const nonce = useReaderStore.getState().chapterNavNonce;
+    useReaderStore.getState().setVisibleChapter("ch2");
+    expect(useReaderStore.getState().currentChapterId).toBe("ch2");
+    expect(useReaderStore.getState().chapterNavNonce).toBe(nonce);
+  });
+
+  it("a chapter-list pick of another chapter stops following; of the voice's chapter follows again", () => {
+    const rt = createPlayerRuntime();
+    useAudioStore.getState().setPosition("c1", "s1", null, 0);
+    browseChapter(rt, "ch2", { follow: true });
+    expect(useReaderStore.getState().followingPlayback).toBe(false);
+    browseChapter(rt, "ch1", { follow: true });
+    expect(useReaderStore.getState().followingPlayback).toBe(true);
   });
 
   it("does not follow playback while browsing another chapter", () => {

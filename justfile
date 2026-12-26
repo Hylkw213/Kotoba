@@ -32,10 +32,17 @@ dev: build-base
     docker compose up -d --build engine-kokoro
     docker compose -f docker-compose.yml -f compose.dev.yml up --build api
 
-# Runs whichever of these test suites currently exist (packages/textpipe
-# lands in M1; apps/api tests grow milestone by milestone).
-# The whole thing is slow (10+ min on the laptop); while iterating, run
-# just the file or test you touched instead (see CLAUDE.md "Running things").
+# Static checks, as in CI: pyright (api, engines/common, textpipe), ruff for
+# all Python, and TypeScript's checker on the desktop's JavaScript.
+types:
+    cd apps/api && uv run pyright
+    cd packages/textpipe && uv run pyright
+    cd apps/api && uv run ruff check ../..
+    cd apps/desktop && npm run types
+
+# The textpipe, api and web suites: under a minute on the laptop. While
+# iterating, run just the file or test you touched instead (see CLAUDE.md
+# "Running things").
 test:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -55,6 +62,19 @@ test:
     if [ -f apps/web/package.json ]; then
         (cd apps/web && npm run test)
     fi
+
+# The local `dev` integration branch: see CLAUDE.md "Getting changes into main".
+# Land a finished branch on dev, after the local checks for what it changed.
+land branch msg="":
+    scripts/dev-land.sh {{branch}} {{ if msg != "" { "-m " + quote(msg) } else { "" } }}
+
+# Run the CI jobs for these changed files locally (--all for every job).
+dev-check *args:
+    scripts/dev-check.sh {{args}}
+
+# Open the dev -> main PR after every check; `just promote --sync` once it merged.
+promote *args:
+    scripts/dev-promote.sh {{args}}
 
 # Chaos tests (docs/chaos-testing-plan.md, findings in
 # docs/chaos-findings-2026-12-14.md), left out of `just test`: the api
@@ -161,11 +181,20 @@ diagrams-check:
 generate-api-types:
     ./scripts/generate-api-types.sh
 
+# Rewrite the examples of the api's answers that the phone's tests parse
+# (apps/mobile/test/fixtures/api). An api test fails when they are out of date.
+generate-phone-fixtures:
+    cd apps/api && UPDATE_PHONE_FIXTURES=1 uv run pytest -q tests/test_phone_fixtures.py
+
 # The counterpart of `diagrams-check` for the web's API types: fails when
 # the committed generated files no longer match what the schema currently
 # produces (the same check CI's api-types job runs).
 check-api-types:
     ./scripts/check-api-types.sh
+
+# Publish a test build of dev now, instead of waiting for tonight's (ADR 51).
+test-build:
+    gh workflow run package.yml --ref dev
 
 # Optional: run any recipe on arch-server against a snapshot of this working
 # tree (uncommitted edits included) in the separate ~/aldea/Kotoba-dev
@@ -182,6 +211,13 @@ remote-shell:
 # (yay -U). Re-run to update. See the script for --no-install.
 install-app *ARGS:
     ./scripts/install-app.sh {{ARGS}}
+
+# Every worktree's version of the app in the browser: http://localhost:7000
+# lists them (start, stop, what changed), http://<name>.localhost:7000 is one
+# worktree's app with live reload. Ctrl-C stops everything it started.
+# `just hub --start main foo` also starts those. See scripts/hub/README.md.
+hub *ARGS:
+    node scripts/hub/hub.mjs {{ARGS}}
 
 # Run the desktop app in dev mode with live reload: Vite HMR for the web app,
 # uvicorn --reload for the api/textpipe, electronmon for the Electron shell.

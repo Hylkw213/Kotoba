@@ -1,0 +1,641 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-22T22:55:02+00:00",
+  "title": "Design System: Kotoba",
+  "extensions": {
+    "colorMeta": {
+      "page-dark": {
+        "role": "neutral",
+        "displayName": "Page (dark)",
+        "canonical": "#1e1e1e",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "sidebar-dark": {
+        "role": "neutral",
+        "displayName": "Sidebar (dark)",
+        "canonical": "#2a2a2a",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "player-dark": {
+        "role": "neutral",
+        "displayName": "Player Floor (dark)",
+        "canonical": "#181818",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "raised-dark": {
+        "role": "neutral",
+        "displayName": "Raised (dark)",
+        "canonical": "#2c2c2e",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "selected-dark": {
+        "role": "neutral",
+        "displayName": "Selected (dark)",
+        "canonical": "#3a3a3c",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "hairline-dark": {
+        "role": "neutral",
+        "displayName": "Hairline (dark)",
+        "canonical": "#3a3a3c",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "ink-dark": {
+        "role": "neutral",
+        "displayName": "Ink (dark)",
+        "canonical": "#f5f5f7",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "ink-muted-dark": {
+        "role": "neutral",
+        "displayName": "Muted Ink (dark)",
+        "canonical": "#98989d",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "accent-dark": {
+        "role": "primary",
+        "displayName": "Silver Accent (dark)",
+        "canonical": "#e8e8e8",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "track-dark": {
+        "role": "neutral",
+        "displayName": "Track (dark)",
+        "canonical": "#4d4d4d",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "play-dark": {
+        "role": "primary",
+        "displayName": "Bright Play (dark)",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "on-play-dark": {
+        "role": "primary",
+        "displayName": "On-Play (dark)",
+        "canonical": "#111111",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "danger-dark": {
+        "role": "status",
+        "displayName": "Danger (dark)",
+        "canonical": "#ff6961",
+        "tonalRamp": [
+          "#410e0b",
+          "#8c1d18",
+          "#b3261e",
+          "#c62828",
+          "#e5534b",
+          "#ff6961",
+          "#f9a8a3",
+          "#f9dedc"
+        ]
+      },
+      "ready-dark": {
+        "role": "status",
+        "displayName": "Ready Green (dark)",
+        "canonical": "#67c587",
+        "tonalRamp": [
+          "#0f2a1a",
+          "#1a4a2e",
+          "#2e7d4f",
+          "#3f9a64",
+          "#67c587",
+          "#8fd6a6",
+          "#b9e6c8",
+          "#e3f5ea"
+        ]
+      },
+      "page-light": {
+        "role": "neutral",
+        "displayName": "Page (light)",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "sidebar-light": {
+        "role": "neutral",
+        "displayName": "Sidebar (light)",
+        "canonical": "#f5f5f7",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "player-light": {
+        "role": "neutral",
+        "displayName": "Player Floor (light)",
+        "canonical": "#fafafa",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "raised-light": {
+        "role": "neutral",
+        "displayName": "Raised (light)",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "selected-light": {
+        "role": "neutral",
+        "displayName": "Selected (light)",
+        "canonical": "#e8e8ed",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "hairline-light": {
+        "role": "neutral",
+        "displayName": "Hairline (light)",
+        "canonical": "#e5e5ea",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "ink-light": {
+        "role": "neutral",
+        "displayName": "Ink (light)",
+        "canonical": "#1d1d1f",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "ink-muted-light": {
+        "role": "neutral",
+        "displayName": "Muted Ink (light)",
+        "canonical": "#6e6e73",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "accent-light": {
+        "role": "primary",
+        "displayName": "Silver Accent (light)",
+        "canonical": "#1d1d1f",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "track-light": {
+        "role": "neutral",
+        "displayName": "Track (light)",
+        "canonical": "#d1d1d6",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "play-light": {
+        "role": "primary",
+        "displayName": "Bright Play (light)",
+        "canonical": "#1d1d1f",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "on-play-light": {
+        "role": "primary",
+        "displayName": "On-Play (light)",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#181818",
+          "#1e1e1e",
+          "#2a2a2a",
+          "#3a3a3c",
+          "#6e6e73",
+          "#98989d",
+          "#d1d1d6",
+          "#f5f5f7"
+        ]
+      },
+      "danger-light": {
+        "role": "status",
+        "displayName": "Danger (light)",
+        "canonical": "#c62828",
+        "tonalRamp": [
+          "#410e0b",
+          "#8c1d18",
+          "#b3261e",
+          "#c62828",
+          "#e5534b",
+          "#ff6961",
+          "#f9a8a3",
+          "#f9dedc"
+        ]
+      },
+      "ready-light": {
+        "role": "status",
+        "displayName": "Ready Green (light)",
+        "canonical": "#2e7d4f",
+        "tonalRamp": [
+          "#0f2a1a",
+          "#1a4a2e",
+          "#2e7d4f",
+          "#3f9a64",
+          "#67c587",
+          "#8fd6a6",
+          "#b9e6c8",
+          "#e3f5ea"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "page-title": {
+        "displayName": "Page Title",
+        "purpose": "One per page."
+      },
+      "section": {
+        "displayName": "Section",
+        "purpose": "Rows such as Continue and All books."
+      },
+      "brand": {
+        "displayName": "Brand",
+        "purpose": "The Kotoba word in the sidebar."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Book titles, player title, nav items."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Lists, settings, menus, inputs."
+      },
+      "meta": {
+        "displayName": "Meta",
+        "purpose": "Authors, secondary lines, player bar base."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Sidebar section headers."
+      },
+      "time": {
+        "displayName": "Time",
+        "purpose": "Elapsed and remaining time, tabular figures."
+      },
+      "reading": {
+        "displayName": "Reading",
+        "purpose": "Book text in the reader."
+      }
+    },
+    "shadows": [
+      {
+        "name": "cover",
+        "value": "0 2px 8px rgba(0,0,0,0.35)",
+        "purpose": "Every book cover (0.12 alpha on light)."
+      },
+      {
+        "name": "popover",
+        "value": "0 8px 28px rgba(0,0,0,0.35), 0 2px 6px rgba(0,0,0,0.2)",
+        "purpose": "Chapter, audio-mode and reading-settings menus."
+      },
+      {
+        "name": "modal",
+        "value": "0 20px 60px rgba(0,0,0,0.45)",
+        "purpose": "Dialogs such as Settings."
+      },
+      {
+        "name": "toast",
+        "value": "0 6px 20px rgba(0,0,0,0.28)",
+        "purpose": "The inverted toast."
+      },
+      {
+        "name": "hairline-ring",
+        "value": "inset 0 0 0 1px var(--border)",
+        "purpose": "Outlines a tile without depth."
+      }
+    ],
+    "motion": [
+      {
+        "name": "hover-colour",
+        "value": "120ms ease-out",
+        "purpose": "Background and colour changes on hover."
+      },
+      {
+        "name": "enter",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Toasts and recentring (180 to 260ms)."
+      },
+      {
+        "name": "panel",
+        "value": "220ms cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Sidebar show and hide."
+      },
+      {
+        "name": "exit",
+        "value": "160ms cubic-bezier(0.4, 0, 1, 1)",
+        "purpose": "Things leaving."
+      },
+      {
+        "name": "press",
+        "value": "0.12s ease-out",
+        "purpose": "Play button scale."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "narrow",
+        "value": "720px"
+      },
+      {
+        "name": "compact",
+        "value": "520px"
+      },
+      {
+        "name": "wide",
+        "value": "1150px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Play Button",
+      "kind": "button",
+      "refersTo": "button-play",
+      "description": "The one bright control: play/pause at the centre of the player bar.",
+      "html": "<button class=\"ds-play\" aria-label=\"Play\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path d=\"M5 3.5v9l7-4.5z\" fill=\"currentColor\"/></svg></button>",
+      "css": ".ds-play{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:var(--play-bg,#fff);color:var(--play-fg,#111);cursor:pointer;transition:transform .12s ease-out}.ds-play:hover{transform:scale(1.06)}.ds-play:active{transform:scale(.97)}.ds-play:focus-visible{outline:2px solid var(--focus,rgba(255,255,255,.55));outline-offset:2px}@media (prefers-reduced-motion:reduce){.ds-play{transition:none}}"
+    },
+    {
+      "name": "Icon Button",
+      "kind": "button",
+      "refersTo": "button-icon",
+      "description": "Transport and tool buttons in the player bar.",
+      "html": "<button class=\"ds-icon-btn\" aria-label=\"Back 15 seconds\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 10a6 6 0 1 0 2-4.5\"/><path d=\"M4 3v3h3\"/></svg></button>",
+      "css": ".ds-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:none;color:var(--text-muted,#98989d);cursor:pointer;transition:color .12s ease-out}.ds-icon-btn:hover,.ds-icon-btn:active{color:var(--text,#f5f5f7)}.ds-icon-btn:focus-visible{outline:2px solid var(--focus,rgba(255,255,255,.55));outline-offset:2px}"
+    },
+    {
+      "name": "Soft Button",
+      "kind": "button",
+      "refersTo": "button-soft",
+      "description": "Filled, borderless action in dialogs and settings.",
+      "html": "<button class=\"ds-soft-btn\">Choose folder</button>",
+      "css": ".ds-soft-btn{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;min-height:30px;padding:0 12px;border:none;border-radius:7px;background:color-mix(in srgb,var(--text,#f5f5f7) 10%,transparent);color:var(--text,#f5f5f7);font-size:13px;font-weight:500;cursor:pointer}.ds-soft-btn:hover{background:var(--bg-selected,#3a3a3c)}.ds-soft-btn:active{background:var(--bg-selected,#3a3a3c);opacity:.85}.ds-soft-btn:focus-visible{outline:2px solid var(--focus,rgba(255,255,255,.55));outline-offset:2px}.ds-soft-btn:disabled{opacity:.45;cursor:default}"
+    },
+    {
+      "name": "Nav Item",
+      "kind": "nav",
+      "refersTo": "nav-item",
+      "description": "Sidebar row; active state fills Selected.",
+      "html": "<nav class=\"ds-nav\"><div class=\"ds-nav-label\">Library</div><button class=\"ds-nav-item ds-active\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><rect x=\"2\" y=\"2\" width=\"5\" height=\"12\" rx=\"1\"/><rect x=\"9\" y=\"2\" width=\"5\" height=\"12\" rx=\"1\"/></svg>All</button><button class=\"ds-nav-item\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"><rect x=\"4.5\" y=\"1.5\" width=\"7\" height=\"13\" rx=\"1.5\"/></svg>On phone</button></nav>",
+      "css": ".ds-nav{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;width:216px;padding:22px 10px;background:var(--bg-sidebar,#2a2a2a);display:flex;flex-direction:column;gap:2px}.ds-nav-label{padding:0 10px 6px;font-size:12px;font-weight:600;color:var(--text-muted,#98989d)}.ds-nav-item{display:flex;align-items:center;gap:10px;width:100%;height:32px;padding:0 10px;border:0;border-radius:8px;background:none;color:var(--text,#f5f5f7);font:inherit;font-size:14px;text-align:left;cursor:pointer;transition:background-color 120ms ease-out}.ds-nav-item svg{color:var(--text-muted,#98989d)}.ds-nav-item:hover{background:var(--bg-raised,#2c2c2e)}.ds-nav-item:active,.ds-nav-item.ds-active{background:var(--bg-selected,#3a3a3c)}.ds-nav-item.ds-active{font-weight:600}.ds-nav-item.ds-active svg{color:var(--accent,#e8e8e8)}.ds-nav-item:focus-visible{outline:2px solid var(--focus,rgba(255,255,255,.55));outline-offset:2px}"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "search-field",
+      "description": "Library search in the page header.",
+      "html": "<label class=\"ds-search\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\"><circle cx=\"7\" cy=\"7\" r=\"4.5\"/><path d=\"M10.5 10.5 14 14\"/></svg><input type=\"search\" placeholder=\"Search\"></label>",
+      "css": ".ds-search{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;display:flex;align-items:center;gap:8px;width:232px;height:32px;padding:0 10px;border:1px solid var(--border,#3a3a3c);border-radius:8px;background:var(--bg-raised,#2c2c2e);color:var(--text-muted,#98989d)}.ds-search:hover{border-color:var(--text-muted,#98989d)}.ds-search:focus-within{outline:2px solid var(--focus,rgba(255,255,255,.55));outline-offset:1px}.ds-search input{flex:1;min-width:0;padding:0;border:0;background:none;color:var(--text,#f5f5f7);font:inherit;font-size:13px;outline:none}.ds-search input::placeholder{color:var(--text-muted,#98989d)}"
+    },
+    {
+      "name": "Book Cover Tile",
+      "kind": "card",
+      "refersTo": "cover",
+      "description": "2:3 cover with soft shadow, title and author below.",
+      "html": "<a class=\"ds-tile\" href=\"#\"><span class=\"ds-tile-cover\"></span><span class=\"ds-tile-title\">Dr. Jekyll and Mr. Hyde</span><span class=\"ds-tile-meta\">Robert Louis Stevenson</span></a>",
+      "css": ".ds-tile{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;display:flex;flex-direction:column;gap:8px;width:140px;color:var(--text,#f5f5f7);text-decoration:none;border-radius:6px}.ds-tile-cover{display:block;aspect-ratio:2/3;border-radius:4px;background:linear-gradient(160deg,#5b3a29,#2b1d16);box-shadow:var(--cover-shadow,0 2px 8px rgba(0,0,0,.35));transition:box-shadow 150ms ease-out}.ds-tile:hover .ds-tile-cover{box-shadow:0 6px 20px rgba(0,0,0,.4)}.ds-tile:active .ds-tile-cover{box-shadow:var(--cover-shadow,0 2px 8px rgba(0,0,0,.35))}.ds-tile:focus-visible{outline:2px solid var(--focus,rgba(255,255,255,.55));outline-offset:2px}.ds-tile-title{font-size:14px;font-weight:600;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ds-tile-meta{font-size:12px;color:var(--text-muted,#98989d);margin-top:-6px}"
+    },
+    {
+      "name": "Progress Track",
+      "kind": "custom",
+      "refersTo": "progress-track",
+      "description": "4px track with Silver Accent fill: seek, volume, continue progress.",
+      "html": "<div class=\"ds-track\" role=\"progressbar\" aria-valuenow=\"40\" aria-valuemin=\"0\" aria-valuemax=\"100\"><div class=\"ds-track-fill\" style=\"width:40%\"></div></div>",
+      "css": ".ds-track{position:relative;width:240px;height:4px;border-radius:2px;background:var(--track,#4d4d4d);overflow:hidden}.ds-track-fill{height:100%;border-radius:2px;background:var(--accent,#e8e8e8);transition:width .2s ease-out}.ds-track:hover .ds-track-fill{background:var(--text,#f5f5f7)}@media (prefers-reduced-motion:reduce){.ds-track-fill{transition:none}}"
+    },
+    {
+      "name": "Toast",
+      "kind": "custom",
+      "refersTo": "toast",
+      "description": "Inverted bar with an optional action.",
+      "html": "<div class=\"ds-toast\" role=\"status\">Moved to Trash<button class=\"ds-toast-action\">Undo</button></div>",
+      "css": ".ds-toast{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;display:inline-flex;align-items:center;gap:16px;padding:10px 10px 10px 16px;border-radius:12px;background:var(--text,#f5f5f7);color:var(--bg,#1e1e1e);font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.28)}.ds-toast-action{padding:4px 10px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;font-weight:600;cursor:pointer}.ds-toast-action:hover{background:color-mix(in srgb,var(--bg,#1e1e1e) 12%,transparent)}.ds-toast-action:active{background:color-mix(in srgb,var(--bg,#1e1e1e) 20%,transparent)}.ds-toast-action:focus-visible{outline:2px solid currentColor;outline-offset:1px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Shelf",
+    "overview": "Kotoba is a grey shelf with colourful books on it. The chrome is a run of near-neutral greys, the accent is itself grey or white, and the only real colour on screen comes from the book covers and, when a book plays, the sentence being read. Everything else steps back. The app should feel like a library app the visitor already knows (the desktop players of Apple Music, Spotify or Audible) built at that level of craft, so that every action is one they have done before and the attention goes to the book.\n\nCharacter comes from precision rather than decoration: a real type scale on the system font, hairline separators instead of boxes, 1.6px stroke icons, covers with a soft shadow, and one bright control, the round play button. Kotoba refuses themed chrome: no brand colour washes, no gradients behind the shell, no Material You wallpaper colours on the phone. Dark and light themes follow the same rules and switch with the system.\n\nThe desktop app (`apps/web`, loaded by Electron) and the Android phone app (`apps/mobile`, Flutter) share one palette. The phone expresses it through a static Material 3 `ColorScheme` and stock Material components, so it behaves like a native Android app while looking like the desktop one.",
+    "keyCharacteristics": [
+      "Neutral greys for every surface; covers are the colour.",
+      "A colourless accent: `#e8e8e8` on dark, `#1d1d1f` on light.",
+      "System UI type with a real scale; a serif only where the user reads a book.",
+      "Flat surfaces separated by 1px hairlines; shadows only on covers and floating layers.",
+      "One persistent player bar, three zones, the round play button at its centre."
+    ],
+    "rules": [
+      {
+        "name": "The Both Themes Rule",
+        "body": "Every colour exists in dark and light. On the desktop a new colour is a CSS custom property set in `:root` and again in the `prefers-color-scheme: dark` block of `styles.css`; on the phone it is a role in both `ColorScheme`s. A hard-coded hex in a component rule is a bug.",
+        "section": "colors"
+      },
+      {
+        "name": "The Covers Are the Colour Rule",
+        "body": "Chrome stays in the grey ladder so covers carry the hue. Status colours mark state on a small badge or a line of text, never a large surface.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do add every new colour to both themes: a custom property in `:root` and in the dark block on the desktop, a role in both `ColorScheme`s on the phone.",
+      "Do give every transition and animation a `prefers-reduced-motion: reduce` fallback (usually `transition: none` or `animation: none`), as the 11 existing blocks do.",
+      "Do keep interface motion short: 120ms ease-out for hover colour, 150 to 220ms for small movements, `cubic-bezier(0.16, 1, 0.3, 1)` or `cubic-bezier(0.22, 1, 0.36, 1)` for things that enter.",
+      "Do separate areas with 1px Hairlines and tonal steps; keep shadows for covers and floating layers.",
+      "Do use tabular figures for times, counts and progress numbers.",
+      "Do keep the player bar's three zones and the play button at the centre of the centre zone.",
+      "Do use stock Material 3 components on the phone and theme them, rather than drawing custom ones."
+    ],
+    "donts": [
+      "Don't hard-code a hex value in a component rule or widget; read a token or role.",
+      "Don't ship an animation without its reduced-motion fallback.",
+      "Don't put a large coloured surface in the chrome; colour belongs to covers and small status marks.",
+      "Don't add drop shadows to cards, rows or panels that sit on the page; use a Hairline.",
+      "Don't turn on dynamic (wallpaper) colour or a seed-colour theme on the phone.",
+      "Don't add font sizes between the existing steps (11, 12, 13, 14, 17, 20, 28px)."
+    ]
+  }
+}

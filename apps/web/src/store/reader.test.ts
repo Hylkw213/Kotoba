@@ -19,6 +19,7 @@ const baseDoc: Document = {
   engine_id: null,
   voice_id: null,
   speed: 1,
+  learning: false,
   skip_captions: false,
   skip_footnotes: false,
   skip_tables: false,
@@ -80,9 +81,10 @@ const baseSettings: Settings = {
   auto_rewind: true,
   skip_back_s: 15,
   skip_forward_s: 30,
-  learn_pool_size: true,
   opus_bitrate_kbps: 24,
   downloads_paused: false,
+  keep_earlier_voices: true,
+  organize_library: false,
 };
 
 describe("useReaderStore", () => {
@@ -749,6 +751,42 @@ describe("removeDocument clears synthesisProgress for the deleted doc", () => {
     const progress = useReaderStore.getState().synthesisProgress;
     expect(progress["doc-a"]).toBeUndefined();
     expect(progress["doc-b"]).toBeDefined();
+  });
+
+  it("the player's late position save for the deleted book is skipped until it is restored (#352)", async () => {
+    const calls: string[] = [];
+    useReaderStore.setState({ documents: [{ ...baseDoc, id: "doc-a" }] });
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      return new Response(JSON.stringify(url.endsWith("/api/docs") || url.includes("trash") ? [] : baseDoc), { status: 200 });
+    }) as unknown as typeof fetch;
+    const save = () =>
+      useReaderStore
+        .getState()
+        .updateDocumentPositionById("doc-a", { position_sentence_id: "b1:s0", position_offset_s: 0 });
+    const puts = () => calls.filter((c) => c.startsWith("PUT"));
+
+    const removed = useReaderStore.getState().removeDocument("doc-a");
+    await save();
+    await removed;
+    await save();
+    expect(puts()).toEqual([]);
+
+    await useReaderStore.getState().restoreDocument("doc-a");
+    await save();
+    expect(puts()).toEqual(["PUT /api/docs/doc-a/position"]);
+  });
+
+  it("saves positions again when the delete failed", async () => {
+    globalThis.fetch = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === "DELETE"
+        ? new Response(JSON.stringify({ detail: "busy" }), { status: 500 })
+        : new Response(JSON.stringify(baseDoc), { status: 200 }),
+    ) as unknown as typeof fetch;
+    await expect(useReaderStore.getState().removeDocument("doc-c")).rejects.toThrow();
+    await useReaderStore.getState().updateDocumentPositionById("doc-c", { position_sentence_id: null, position_offset_s: 0 });
+    expect(vi.mocked(globalThis.fetch).mock.calls.at(-1)?.[1]?.method).toBe("PUT");
   });
 });
 

@@ -271,6 +271,49 @@ void main() {
     );
 
     test(
+      'an item whose export was deleted on the computer (410) is acked, not retried (#241)',
+      () async {
+        final tmp = Directory.systemTemp.createTempSync('kotoba-inbox-gone');
+        addTearDown(() => tmp.deleteSync(recursive: true));
+        desk.downloadGone = true;
+        final downloads = DownloadManager(prefs: prefs, baseDir: tmp, app: app);
+        final notifier = RecordingNotifier();
+        final inbox = InboxManager(
+          app: app,
+          downloads: downloads,
+          notifier: notifier,
+          wait: 1,
+          retryDelay: const Duration(milliseconds: 100),
+        );
+        addTearDown(inbox.dispose);
+        await pairedAndConnected();
+        await waitFor(() => desk.inboxPolls >= 1);
+
+        desk.inbox.add({
+          'id': 'i1',
+          'export_id': 'e1',
+          'doc_id': 'd1',
+          'title': 'Moby Dick',
+          'format': 'm4b',
+          'size_bytes': 100000,
+          'queued_at': 'now',
+        });
+        await waitFor(() => desk.acked.contains('i1'));
+        // Asked once, then let go: no retries, nothing kept, no notification.
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        expect(
+          desk.paths.where((p) => p == 'GET /api/exports/e1/download').length,
+          1,
+        );
+        expect(downloads.forExport('e1'), isNull);
+        expect(downloads.active, isEmpty);
+        expect(notifier.shown, isEmpty);
+        expect(inbox.received, isEmpty);
+      },
+      skip: hasSsl ? false : opensslSkip,
+    );
+
+    test(
       'delivered is sent after download + timeline; retried after restart when it fails',
       () async {
         final tmp = Directory.systemTemp.createTempSync('kotoba-deliv');

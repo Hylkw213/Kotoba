@@ -7,6 +7,7 @@ import '../logic/download_text.dart';
 import '../logic/history.dart';
 import '../logic/labels.dart';
 import '../player/left_off_text.dart';
+import '../theme/tokens.dart';
 import '../widgets/cover.dart';
 import '../player/player_entry.dart';
 import '../protocol/friendly_error.dart';
@@ -19,7 +20,9 @@ import '../widgets/confirm_stop.dart';
 import '../widgets/connection_banner.dart';
 import '../theme/kotoba_theme.dart' show inactiveTrack;
 import '../widgets/export_error.dart';
+import '../ui/ui.dart';
 import 'home_shell.dart' show homeTab, kDownloadsTab, kLibraryTab;
+import 'library_screen.dart' show ComputerScope, openComputerBooks;
 
 class DownloadsScreen extends StatefulWidget {
   const DownloadsScreen({super.key});
@@ -122,6 +125,9 @@ class _DownloadsScreenState extends State<DownloadsScreen>
     final deps = Deps.of(context);
     final dm = deps.downloads;
     final tracker = deps.tracker;
+    // The computer's library as the app keeps it, up to date with what is
+    // changed elsewhere (finished on the phone, say); else read here.
+    final computer = ComputerScope.maybeOf(context);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Downloads'),
@@ -130,18 +136,22 @@ class _DownloadsScreenState extends State<DownloadsScreen>
       // The list's shape only; rows with progress listen for themselves
       // (the manager ticks with every saved part).
       body: ListenableBuilder(
-        listenable: Listenable.merge([dm.layout, tracker, deps.app]),
+        listenable: Listenable.merge([dm.layout, tracker, deps.app, computer]),
         builder: (context, _) {
           final connected = deps.app.isConnected;
+          final shared = computer?.docs;
+          final docs = shared == null
+              ? _docs
+              : {for (final d in shared) d.id: d};
           if (!connected) {
             _loaded = false;
-          } else if (!_loaded && !_loading) {
+          } else if (computer == null && !_loaded && !_loading) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) _loadDocs();
             });
           }
           final queue = connected ? _queue : null;
-          String? author(String id) => _docs[id]?.author;
+          String? author(String id) => docs[id]?.author;
 
           // Audiobook files the computer is making for this phone. One that
           // is done and being downloaded shows once, under "Downloading".
@@ -159,7 +169,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
           final waiting = <BookDownloader>[];
           final paused = <BookDownloader>[];
           for (final b in dm.books.values) {
-            if (b.isComplete) continue;
+            if (b.isComplete || dm.sentAll(b.docId)) continue;
             if (b.status == BookDownloadStatus.paused) {
               paused.add(b);
             } else if (b.status == BookDownloadStatus.queued) {
@@ -207,27 +217,39 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'Nothing on this phone yet',
+                      deps.app.isPaired
+                          ? 'Nothing on this phone yet'
+                          : 'No downloads',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'To listen without your computer, open a book in the '
-                      'Library, tap ⋮ and choose Download to this phone. To '
-                      'download several, press and hold a book in the '
-                      'Library.',
+                      deps.app.isPaired
+                          ? "To get books from your computer, tap its name "
+                                'at the top of the Library. What you get '
+                                'shows here until it is on this phone.'
+                          : 'This is for audio that Kotoba makes on a paired '
+                                'computer. The books you add on this phone '
+                                'are in the Library.',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: cs.onSurfaceVariant,
                       ),
                     ),
                     const SizedBox(height: 24),
-                    FilledButton(
-                      key: const Key('go-to-library'),
-                      onPressed: () => homeTab.value = kLibraryTab,
-                      child: const Text('Go to Library'),
-                    ),
+                    if (deps.app.isConnected)
+                      FilledButton(
+                        key: const Key('get-from-computer'),
+                        onPressed: () => openComputerBooks(context),
+                        child: const Text('Get books from your computer'),
+                      )
+                    else
+                      FilledButton(
+                        key: const Key('go-to-library'),
+                        onPressed: () => homeTab.value = kLibraryTab,
+                        child: const Text('Go to Library'),
+                      ),
                   ],
                 ),
               ),
@@ -315,8 +337,14 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                   ),
                 ),
               ),
-              for (final g in entries)
-                _BookTile(g, desktopDoc: connected ? _docs[g.docId] : null),
+              // A book's files together: chapter files under the book,
+              // not as books of their own with the same title.
+              for (final (i, g) in _byBook(entries).indexed)
+                _BookTile(
+                  g,
+                  desktopDoc: connected ? docs[g.docId] : null,
+                  part: i > 0 && _byBook(entries)[i - 1].docId == g.docId,
+                ),
             ],
           ];
           // Rows are built as they scroll into view.
@@ -455,7 +483,7 @@ class _Card extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(8, 16, 8, 0),
       child: Material(
         color: cs.surfaceContainer,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(Radii.xl),
         clipBehavior: Clip.antiAlias,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
@@ -613,7 +641,7 @@ class _BarPct extends StatelessWidget {
           child: LinearProgressIndicator(
             value: known ? value : null,
             minHeight: 3,
-            borderRadius: BorderRadius.circular(2),
+            borderRadius: BorderRadius.circular(Radii.xs),
           ),
         ),
         if (known) ...[
@@ -969,6 +997,22 @@ class _Entry {
 
 /// Books fully saved on the phone, files of the same book (e.g. the
 /// audiobook and the MP3) together.
+/// [entries] with each book's files next to each other, books in the order
+/// they first come.
+List<_Entry> _byBook(List<_Entry> entries) {
+  final order = <String, List<_Entry>>{};
+  for (final e in entries) {
+    (order[e.docId] ??= []).add(e);
+  }
+  // The whole book first, its chapter files under it.
+  return [
+    for (final l in order.values) ...[
+      ...l.where((e) => e.chapters == null),
+      ...l.where((e) => e.chapters != null),
+    ],
+  ];
+}
+
 List<_Entry> _entries(DownloadManager dm) {
   final byDoc = <String, _Entry>{};
   for (final d in dm.downloads) {
@@ -980,7 +1024,7 @@ List<_Entry> _entries(DownloadManager dm) {
     byDoc.putIfAbsent(d.docId, () => _Entry(d.docId, d.docTitle)).files.add(d);
   }
   for (final b in dm.books.values) {
-    if (!b.isComplete) continue;
+    if (!b.isComplete && !dm.sentAll(b.docId)) continue;
     byDoc.putIfAbsent(b.docId, () => _Entry(b.docId, b.title)).parts = b;
   }
   return byDoc.values.toList();
@@ -1136,24 +1180,12 @@ Future<void> _confirmDeleteParts(
   DownloadManager dm,
   BookDownloader b,
 ) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      title: const Text('Delete from this phone?'),
-      content: Text(
+  final ok = await showConfirmDialog(
+    context,
+    title: 'Delete from this phone?',
+    message:
         '"${b.title}" (${sizeText(b.bytesOnPhone)}) will be removed from this phone. It stays on your computer.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(c, true),
-          child: const Text('Delete'),
-        ),
-      ],
-    ),
+    confirmLabel: 'Delete',
   );
   if (ok == true) await dm.deleteBook(b.docId);
 }
@@ -1163,8 +1195,12 @@ Future<void> _confirmDeleteParts(
 /// time left and the size. Tap opens it in the player; the check button
 /// (or a long press) offers Play and Delete.
 class _BookTile extends StatelessWidget {
-  const _BookTile(this.entry, {this.desktopDoc});
+  const _BookTile(this.entry, {this.desktopDoc, this.part = false});
   final _Entry entry;
+
+  /// Another file of the book in the row above: named by what it holds
+  /// ("Chapters 2-3"), not by the book's title again.
+  final bool part;
 
   /// The desktop's view of this book; null when unknown or not connected.
   final DocSummary? desktopDoc;
@@ -1220,9 +1256,17 @@ class _BookTile extends StatelessWidget {
         return _Row(
           key: Key('book-${_id(main)}'),
           docId: main.docId,
-          title: entry.title,
-          author: author,
-          meta: [?entry.chapters, ?time, formatBytes(entry.bytes)].join(' · '),
+          title: part ? entry.chapters ?? 'Whole book' : entry.title,
+          author: part ? null : author,
+          meta: [
+            if (!part) ?entry.chapters,
+            ?time,
+            if (entry.parts case final p? when files.isEmpty && !p.isComplete)
+              p.shown.saved == 0
+                  ? 'Text only, for the phone voice'
+                  : 'Audio ${(p.shown.fraction * 100).floor()}%',
+            formatBytes(entry.bytes),
+          ].join(' · '),
           metaKey: const Key('left-off-subtitle'),
           onTap: () => _play(context),
           onLongPress: () => _showActions(context),
@@ -1241,63 +1285,61 @@ class _BookTile extends StatelessWidget {
     final dm = Deps.of(context).downloads;
     final parts = entry.parts;
     final count = files.length + (parts == null ? 0 : 1);
-    final pick = await showModalBottomSheet<Object>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  [entry.title, ?entry.chapters].join(', '),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(ctx).textTheme.titleSmall,
-                ),
+    final pick = await showSheet<Object>(
+      context,
+      isScrollControlled: false,
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                [entry.title, ?entry.chapters].join(', '),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(ctx).textTheme.titleSmall,
               ),
             ),
+          ),
+          ListTile(
+            key: const Key('sheet-play'),
+            leading: const Icon(Icons.play_arrow_rounded),
+            title: const Text('Play'),
+            onTap: () => Navigator.pop(ctx, 'play'),
+          ),
+          for (final d in files)
             ListTile(
-              key: const Key('sheet-play'),
-              leading: const Icon(Icons.play_arrow_rounded),
-              title: const Text('Play'),
-              onTap: () => Navigator.pop(ctx, 'play'),
+              key: Key('delete-${d.format}'),
+              leading: Icon(
+                Icons.delete_outline_rounded,
+                color: Theme.of(ctx).colorScheme.error,
+              ),
+              title: Text(
+                count == 1
+                    ? 'Delete download'
+                    : 'Delete ${formatShort(d.format)} file',
+                style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+              ),
+              subtitle: Text(formatBytes(d.sizeBytes)),
+              onTap: () => Navigator.pop(ctx, d),
             ),
-            for (final d in files)
-              ListTile(
-                key: Key('delete-${d.format}'),
-                leading: Icon(
-                  Icons.delete_outline_rounded,
-                  color: Theme.of(ctx).colorScheme.error,
-                ),
-                title: Text(
-                  count == 1
-                      ? 'Delete download'
-                      : 'Delete ${formatShort(d.format)} file',
-                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
-                ),
-                subtitle: Text(formatBytes(d.sizeBytes)),
-                onTap: () => Navigator.pop(ctx, d),
+          if (parts != null)
+            ListTile(
+              key: const Key('delete-parts'),
+              leading: Icon(
+                Icons.delete_outline_rounded,
+                color: Theme.of(ctx).colorScheme.error,
               ),
-            if (parts != null)
-              ListTile(
-                key: const Key('delete-parts'),
-                leading: Icon(
-                  Icons.delete_outline_rounded,
-                  color: Theme.of(ctx).colorScheme.error,
-                ),
-                title: Text(
-                  'Delete download',
-                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
-                ),
-                subtitle: Text(formatBytes(parts.bytesOnPhone)),
-                onTap: () => Navigator.pop(ctx, parts),
+              title: Text(
+                'Delete download',
+                style: TextStyle(color: Theme.of(ctx).colorScheme.error),
               ),
-          ],
-        ),
+              subtitle: Text(formatBytes(parts.bytesOnPhone)),
+              onTap: () => Navigator.pop(ctx, parts),
+            ),
+        ],
       ),
     );
     if (!context.mounted) return;
@@ -1315,24 +1357,12 @@ class _BookTile extends StatelessWidget {
     DownloadManager dm,
     Download d,
   ) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Delete from this phone?'),
-        content: Text(
+    final ok = await showConfirmDialog(
+      context,
+      title: 'Delete from this phone?',
+      message:
           '"${d.docTitle}" (${[?d.chapters, formatShort(d.format), formatBytes(d.sizeBytes)].join(', ')}) will be removed from this phone. It stays on your computer.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Delete',
     );
     if (ok == true) await dm.delete(d);
   }

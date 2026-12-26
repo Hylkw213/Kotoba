@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Pace } from "../api/types";
 import { ListenButton, type Listen } from "./ListenButton";
 import type { Voice } from "../lib/voiceSamples";
+import { Button, Select, TextInput } from "../ui";
 
 const PACES: [Pace, string][] = [
   ["very-slow", "Very slow"],
@@ -50,7 +51,7 @@ export function PaceForm({
     >
       <p className="blend-form-hint">The voice itself speaks slower or faster, apart from the playback speed.</p>
       <div className="design-form-row">
-        <select
+        <Select
           className="blend-form-name"
           aria-label="Voice"
           value={voice}
@@ -61,8 +62,8 @@ export function PaceForm({
               {v.name} ({v.language_label})
             </option>
           ))}
-        </select>
-        <select
+        </Select>
+        <Select
           className="blend-form-name"
           aria-label="Pace"
           value={pace}
@@ -71,10 +72,9 @@ export function PaceForm({
           {PACES.map(([value, label]) => (
             <option key={value} value={value}>{label}</option>
           ))}
-        </select>
+        </Select>
       </div>
-      <input
-        type="text"
+      <TextInput
         className="blend-form-name"
         placeholder="Name this voice"
         aria-label="Voice name"
@@ -90,12 +90,12 @@ export function PaceForm({
           make={() => onTry(voice, pace)}
           disabled={busy}
         />
-        <button type="button" className="voice-picker-manage" onClick={onCancel}>
+        <Button className="voice-picker-manage" onClick={onCancel}>
           Cancel
-        </button>
-        <button type="submit" className="settings-save" disabled={!ready}>
+        </Button>
+        <Button variant="primary" type="submit" className="settings-save" disabled={!ready}>
           {busy ? "Saving\u2026" : "Save and use"}
-        </button>
+        </Button>
       </div>
     </form>
   );

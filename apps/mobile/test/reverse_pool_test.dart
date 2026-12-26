@@ -25,22 +25,44 @@ void main() {
     cert.dispose();
   });
 
-  test(
-    'accepts the pinned certificate and parks the socket',
-    () async {
-      final pool = ReversePool(fingerprint: cert.fingerprint, ports: const [0]);
-      addTearDown(pool.close);
-      await pool.start();
-      expect(await desk.dial(pool.port!), isTrue);
-      await pool.whenAvailable(const Duration(seconds: 2));
-      expect(pool.idleCount, 1);
-      final s = await pool.take();
-      expect(pool.idleCount, 0);
-      expect(pool.leasedCount, 1);
-      s.destroy();
-    },
-    skip: hasSsl ? false : opensslSkip,
-  );
+  test('accepts the pinned certificate and parks the socket', () async {
+    final pool = ReversePool(fingerprint: cert.fingerprint, ports: const [0]);
+    addTearDown(pool.close);
+    await pool.start();
+    expect(await desk.dial(pool.port!), isTrue);
+    await pool.whenAvailable(const Duration(seconds: 2));
+    expect(pool.idleCount, 1);
+    final s = await pool.take();
+    expect(pool.idleCount, 0);
+    expect(pool.leasedCount, 1);
+    s.destroy();
+  }, skip: hasSsl ? false : opensslSkip);
+
+  test('take hands out the newest socket first (#345)', () async {
+    final pool = ReversePool(fingerprint: cert.fingerprint, ports: const [0]);
+    addTearDown(pool.close);
+    await pool.start();
+    final mine = <SecureSocket>[];
+    for (var i = 0; i < 2; i++) {
+      final raw = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        pool.port!,
+      );
+      mine.add(await SecureSocket.secureServer(raw, cert.serverContext()));
+    }
+    addTearDown(() {
+      for (final m in mine) {
+        m.destroy();
+      }
+    });
+    while (pool.idleCount < 2) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    // The older one may be dead after a dropped link; the newest is not.
+    final s = await pool.take();
+    expect(s.remotePort, mine.last.port);
+    s.destroy();
+  }, skip: hasSsl ? false : opensslSkip);
 
   test(
     'rejects a different fingerprint (no system CA fallback) and closes the socket',
@@ -200,32 +222,28 @@ void main() {
     expect(await pool.start(), freePort);
   });
 
-  test(
-    'hello over the pool drives the connected state',
-    () async {
-      final pool = ReversePool(fingerprint: cert.fingerprint, ports: const [0]);
-      addTearDown(pool.close);
-      await pool.start();
-      final states = <bool>[];
-      pool.connectedChanges.listen(states.add);
-      await desk.keepDialing(pool.port!, n: 2);
-      await pool.whenAvailable(const Duration(seconds: 2));
-      expect(pool.isConnected, isFalse); // sockets but no hello yet
-      final api = KotobaApi(
-        pool: pool,
-        credentials: const Credentials('dev1', 'sekret'),
-      );
-      addTearDown(api.close);
-      final h = await api.hello();
-      pool.noteHello();
-      expect(h.desktopId, 'desk-1');
-      expect(pool.isConnected, isTrue);
-      expect(states, [true]);
-      await pool.stop();
-      expect(pool.isConnected, isFalse);
-    },
-    skip: hasSsl ? false : opensslSkip,
-  );
+  test('hello over the pool drives the connected state', () async {
+    final pool = ReversePool(fingerprint: cert.fingerprint, ports: const [0]);
+    addTearDown(pool.close);
+    await pool.start();
+    final states = <bool>[];
+    pool.connectedChanges.listen(states.add);
+    await desk.keepDialing(pool.port!, n: 2);
+    await pool.whenAvailable(const Duration(seconds: 2));
+    expect(pool.isConnected, isFalse); // sockets but no hello yet
+    final api = KotobaApi(
+      pool: pool,
+      credentials: const Credentials('dev1', 'sekret'),
+    );
+    addTearDown(api.close);
+    final h = await api.hello();
+    pool.noteHello();
+    expect(h.desktopId, 'desk-1');
+    expect(pool.isConnected, isTrue);
+    expect(states, [true]);
+    await pool.stop();
+    expect(pool.isConnected, isFalse);
+  }, skip: hasSsl ? false : opensslSkip);
 
   test(
     'take waits for a socket that arrives later; times out otherwise',
@@ -306,23 +324,19 @@ void main() {
     timeout: const Timeout(Duration(seconds: 30)),
   );
 
-  test(
-    'a destroyed leased socket stops counting as leased',
-    () async {
-      // HttpClient-destroyed sockets don't always complete `done`; a stress
-      // run showed 20 "leased" with 8 real connections.
-      final pool = ReversePool(fingerprint: cert.fingerprint, ports: const [0]);
-      addTearDown(pool.close);
-      await pool.start();
-      await desk.dial(pool.port!);
-      await pool.whenAvailable(const Duration(seconds: 2));
-      final s = await pool.take();
-      expect(pool.leasedCount, 1);
-      s.destroy();
-      expect(pool.leasedCount, 0);
-    },
-    skip: hasSsl ? false : opensslSkip,
-  );
+  test('a destroyed leased socket stops counting as leased', () async {
+    // HttpClient-destroyed sockets don't always complete `done`; a stress
+    // run showed 20 "leased" with 8 real connections.
+    final pool = ReversePool(fingerprint: cert.fingerprint, ports: const [0]);
+    addTearDown(pool.close);
+    await pool.start();
+    await desk.dial(pool.port!);
+    await pool.whenAvailable(const Duration(seconds: 2));
+    final s = await pool.take();
+    expect(pool.leasedCount, 1);
+    s.destroy();
+    expect(pool.leasedCount, 0);
+  }, skip: hasSsl ? false : opensslSkip);
 
   test(
     'synthesis/all shares the client: no socket beyond its 6',

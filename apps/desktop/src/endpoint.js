@@ -42,7 +42,7 @@ function freePort({ createServer = net.createServer } = {}) {
     srv.unref?.();
     srv.on("error", reject);
     srv.listen(0, LOOPBACK, () => {
-      const { port } = srv.address();
+      const { port } = /** @type {net.AddressInfo} */ (srv.address());
       srv.close(() => resolve(port));
     });
   });

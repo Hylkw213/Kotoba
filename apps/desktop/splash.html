@@ -195,7 +195,13 @@
         const same = retried && $("error-text").textContent === payload.text;
         $("note").textContent = same ? (payload.programs ? "Still not installed" : "Same problem as before") : "";
 
-        const [lead, log] = splitDetail(payload.detail);
+        // A screen can give its plain-words advice and its folded details
+        // separately (`advice`, `details`: see fail() in main.js), or both in
+        // `detail`, split at the first blank line.
+        const [lead, log] =
+          payload.advice != null || payload.details != null
+            ? [payload.advice || "", payload.details || ""]
+            : splitDetail(payload.detail);
         $("error-text").textContent = payload.text || "Something went wrong";
         setText($("lead"), lead);
 

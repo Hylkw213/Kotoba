@@ -1,6 +1,7 @@
 /** Typed fetch wrappers for the M2 `/api/docs` endpoints, plus the M3
  * audio/engine/synthesis endpoints (see the pinned M3 API contract). */
 
+import { textInUnits } from "../lib/codePoints";
 import type {
   AudioMode,
   Bookmark,
@@ -27,6 +28,9 @@ import type {
   GpuStatus,
   Job,
   LanguageImpact,
+  LibraryStatus,
+  LibraryTidy,
+  LibraryTidyResult,
   LibrarySyncResult,
   Pace,
   PositionUpdate,
@@ -59,7 +63,7 @@ export const OPEN_TIMEOUT_MS = 30_000;
 /** Thrown (as an `ApiError` with status 0) when a request exceeds its timeout. */
 export const TIMEOUT_MESSAGE = "Kotoba's engine didn't respond in time.";
 
-async function request<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
   if (timeoutMs == null) return requestInner<T>(path, init);
   // The timer covers the body read too: a stream that stalls mid-body must
   // reject as well. Aborting rejects both fetch() and res.text().
@@ -101,17 +105,19 @@ async function requestInner<T>(path: string, init?: RequestInit): Promise<T> {
   }
 }
 
+/** Into the library folder, too, when there is one. A book made from this very
+ * file is answered instead of added again. */
 export async function uploadDocument(file: File): Promise<Document> {
   const form = new FormData();
   form.append("file", file);
-  return request<Document>("/api/docs", { method: "POST", body: form });
+  return request<Document>("/api/docs?library=true&reuse=true", { method: "POST", body: form });
 }
 
 export function listDocuments(): Promise<Document[]> {
   return request<Document[]>("/api/docs");
 }
 
-const JSON_HEADERS = { "content-type": "application/json" };
+export const JSON_HEADERS = { "content-type": "application/json" };
 
 export function listCollections(): Promise<Collection[]> {
   return request<Collection[]>("/api/collections");
@@ -157,10 +163,13 @@ export function restoreDocument(id: string): Promise<Document> {
   return request<Document>(`/api/docs/${id}/restore`, { method: "POST" });
 }
 
-export function getDocumentText(id: string): Promise<DocumentText> {
-  return request<DocumentText>(`/api/docs/${id}/text`, undefined, OPEN_TIMEOUT_MS);
+/** The offsets in it are UTF-16 units, not the api's code points. */
+export async function getDocumentText(id: string): Promise<DocumentText> {
+  return textInUnits(await request<DocumentText>(`/api/docs/${id}/text`, undefined, OPEN_TIMEOUT_MS));
 }
 
+/** The offsets are the api's code points: `chunksInUnits` turns them into
+ * string indexes, for which it needs the text. */
 export function getDocumentChunks(id: string): Promise<ChunksResponse> {
   return request<ChunksResponse>(`/api/docs/${id}/chunks`, undefined, OPEN_TIMEOUT_MS);
 }
@@ -328,17 +337,6 @@ export function getChunkDurations(
   );
 }
 
-export interface PreparedVoice {
-  engine_id: string;
-  voice_id: string;
-  duration_s: number;
-}
-
-/** The voices a book already has audio in, most audio first. */
-export async function getPreparedVoices(docId: string): Promise<PreparedVoice[]> {
-  return (await request<{ voices: PreparedVoice[] }>(`/api/docs/${docId}/audio/voices`)).voices;
-}
-
 // ---- M3: synthesis control ----
 
 export function postSynthesisPriority(
@@ -349,6 +347,57 @@ export function postSynthesisPriority(
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ chunk_ids: chunkIds }),
+  });
+}
+
+/** A stretch of the book in one voice; `end_index` is the part after it. */
+export interface VoiceSegment {
+  engine_id: string;
+  voice_id: string;
+  first_chunk_id: string;
+  last_chunk_id: string;
+  first_index: number;
+  end_index: number;
+  parts: number;
+  /** Still being made in this voice; the old audio plays until then. */
+  to_make: number;
+}
+
+export interface MixedVoices {
+  kept: { engine_id: string; voice_id: string; parts: number }[];
+  total_parts: number;
+  segments: VoiceSegment[];
+  /** Indexes of the parts still being made in another voice. */
+  waiting: number[];
+  /** Which part plays in which voice, to compare; null = one voice. */
+  mix_id: string | null;
+  /** What has to be made to have the whole book in its own voice. */
+  remake_parts: number;
+  remake_seconds: number;
+  error?: string | null;
+}
+
+/** Which parts of the book play in which voice (#161). */
+export function getMixedVoices(docId: string): Promise<MixedVoices> {
+  return request<MixedVoices>(`/api/docs/${docId}/mixed-voices`);
+}
+
+/** The whole book in its own voice again. */
+export function setOneVoice(docId: string): Promise<MixedVoices> {
+  return request<MixedVoices>(`/api/docs/${docId}/mixed-voices`, { method: "DELETE" });
+}
+
+/** Gives a stretch another voice, made in the background; null = the book's
+ * own voice again. */
+export function setVoiceRange(
+  docId: string,
+  range: { first_chunk_id: string; last_chunk_id: string },
+  voice: { engine_id: string; voice_id: string } | null,
+): Promise<MixedVoices> {
+  return request<MixedVoices>(`/api/docs/${docId}/mixed-voices/range`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ first_chunk_id: range.first_chunk_id, last_chunk_id: range.last_chunk_id, ...voice }),
   });
 }
 
@@ -523,7 +572,9 @@ export function listModels(): Promise<VoiceModel[]> {
   return request<VoiceModel[]>("/api/models");
 }
 
-/** Turns a voice model on (downloading it the first time) or off. */
+/** Downloads a voice model (`enabled: true`), or cancels its download
+ * (`false`). There is no on/off: a downloaded model's engine runs only
+ * while something needs it (ADR 0038). */
 export function setModelEnabled(id: string, enabled: boolean): Promise<VoiceModel[]> {
   return request<VoiceModel[]>(`/api/models/${encodeURIComponent(id)}`, {
     method: "PUT",
@@ -532,7 +583,7 @@ export function setModelEnabled(id: string, enabled: boolean): Promise<VoiceMode
   });
 }
 
-/** Turns a voice model off and deletes its download. */
+/** Deletes a voice model's download (refused while it is in use). */
 export function removeModelDownload(id: string): Promise<VoiceModel[]> {
   return request<VoiceModel[]>(`/api/models/${encodeURIComponent(id)}/download`, { method: "DELETE" });
 }
@@ -540,13 +591,36 @@ export function removeModelDownload(id: string): Promise<VoiceModel[]> {
 // ---- Library folder auto-import ("sync") ----
 
 /** `POST /api/library/sync` -- scans the configured library folder and
- * imports every not-yet-imported PDF/EPUB it finds (see `LibraryTab.tsx`'s
- * "Rescan folder" button and `SettingsDialog.tsx`'s post-save sync). A 400
+ * imports every not-yet-imported PDF/EPUB it finds (Settings' "Rescan now"
+ * button and its post-save sync, both in `SettingsDialog.tsx`). A 400
  * (library not configured/not resolvable) surfaces via the thrown
  * `ApiError`'s `.message` (the server's `detail`), same as every other
  * endpoint here. */
 export function syncLibrary(): Promise<LibrarySyncResult> {
   return request<LibrarySyncResult>("/api/library/sync", { method: "POST" });
+}
+
+/** `GET /api/library/status` -- whether the last sync could reach the
+ * library folder (a network share that stopped answering can't, #251). The
+ * `library.status` event says when it changes. */
+export function getLibraryStatus(): Promise<LibraryStatus> {
+  return request<LibraryStatus>("/api/library/status");
+}
+
+/** `GET /api/library/tidy` -- what naming the books in the library folder
+ * after their titles would rename. The `library.tidy` event says it may have changed. */
+export function getLibraryTidy(): Promise<LibraryTidy> {
+  return request<LibraryTidy>("/api/library/tidy");
+}
+
+/** Renames them, and new books from now on. */
+export function tidyLibrary(): Promise<LibraryTidyResult> {
+  return request<LibraryTidyResult>("/api/library/tidy", { method: "POST" });
+}
+
+/** Puts every old name back and turns tidying off. Counts files, not books. */
+export function undoLibraryTidy(): Promise<LibraryTidyResult> {
+  return request<LibraryTidyResult>("/api/library/tidy/undo", { method: "POST" });
 }
 
 // ---- Synthesis coverage ----
@@ -647,6 +721,12 @@ export function getStorageAudio(): Promise<StorageAudio> {
 /** 409 (ApiError.status) while the doc is playing. */
 export async function deleteDocAudio(docId: string): Promise<void> {
   await request<void>(`/api/docs/${encodeURIComponent(docId)}/audio`, { method: "DELETE" });
+}
+
+/** Deletes the audio the book doesn't play. 409 while it is exported or
+ * parts are being made in another voice. */
+export async function deleteUnusedAudio(docId: string): Promise<void> {
+  await request<void>(`/api/docs/${encodeURIComponent(docId)}/audio/unused`, { method: "DELETE" });
 }
 
 export function getPhoneNowPlaying(): Promise<NowPlaying | null> {

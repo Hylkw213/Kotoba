@@ -41,8 +41,6 @@ export function useBlockWindow(
   blocks: Block[],
   forced: Array<number | undefined>,
   columnRef: RefObject<HTMLElement | null>,
-  chapterId: string,
-  activeInChapter: boolean,
   /** The reading settings' effect on heights; a new `key` drops every
    * measured height, since all the text is laid out again. */
   layout: { key: string; textScale: number; lineHeight: number },
@@ -114,21 +112,12 @@ export function useBlockWindow(
     setRange((prev) => (prev[0] === r[0] && prev[1] === r[1] ? prev : r));
   }, [computeRange]);
 
-  const lastChapterRef = useRef<string | null>(null);
-
-  // After every change to what is mounted: reset scroll on chapter switch,
-  // measure the mounted blocks, compensate scrollTop for anything that
-  // resized above the viewport, and re-derive the window.
+  // After every change to what is mounted: measure the mounted blocks,
+  // compensate scrollTop for anything that resized above the viewport, and
+  // re-derive the window.
   useLayoutEffect(() => {
     const column = columnRef.current;
     const sc = scroller(column);
-    if (lastChapterRef.current !== chapterId) {
-      const hadChapter = lastChapterRef.current !== null;
-      lastChapterRef.current = chapterId;
-      // Browsing to another chapter: start at its first block. (When the
-      // active sentence is in it, TextView's land effect scrolls there.)
-      if (hadChapter && !activeInChapter && sc) sc.scrollTop = 0;
-    }
     if (column) {
       const w = column.clientWidth || column.getBoundingClientRect().width;
       if (w > 0) widthRef.current = w;
@@ -198,7 +187,7 @@ export function useBlockWindow(
       }
     }
     updateRange();
-  }, [blocks, offsets, intervalsKey, tick, chapterId, activeInChapter, columnRef, updateRange]);
+  }, [blocks, offsets, intervalsKey, tick, columnRef, updateRange]);
 
   // Scrolling moves the window.
   const hasColumn = blocks.length > 0;

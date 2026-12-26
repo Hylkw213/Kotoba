@@ -18,8 +18,9 @@ with an English word error rate of 6% (Kokoro: 5%).
   `phonemizer` and `espeakng_loader` resolved to Kokoro's stand-ins, which
   run the `espeak-ng` program as a separate process
   (`engine_kokoro/espeak_cli.py`, ADR 26). Nothing GPL is imported.
-- **Word timings**: none from the model; `timing_source="aligned"` makes
-  the server time the words with the recognizer (`common/align.py`).
+- **Word timings**: native. The model predicts how long each phoneme lasts,
+  like Kokoro; kittenml uses that only to cut the ends off. `_speak` keeps it,
+  and `common/spoken_words.py` says which phonemes are which word.
 - **Blends**: a voice is a pack of style vectors, and one model speaks every
   language, so a weighted sum of packs is a voice too, also across languages
   (`common/blends.py`). It reads the language of the voice that weighs most.
@@ -38,11 +39,12 @@ import sys
 
 import numpy as np
 
+from common import spoken_words
 from common.backend import EngineBackend, ProgressCallback, SynthResult, UnknownVoiceError, VoiceManagementError
 from common.blends import BlendStore
 from common.languages import label
 from common.own_voices import default_dir
-from common.schemas import BlendComponent, InfoResponse, Voice
+from common.schemas import BlendComponent, InfoResponse, Voice, WordTiming
 
 logger = logging.getLogger("engine.kitten")
 
@@ -51,6 +53,7 @@ REPO_ID = "KittenML/kitten-tts-2-mini"
 # fetched at, so a moved `main` can't swap the weights.
 REVISION = "8e89ae2a718ee4bb893c67d67657e520e6112faf"
 SAMPLE_RATE = 24000
+FRAMES_PER_SECOND = 40  # of the durations the model predicts
 MAX_CHARS = 300
 KITTENML_VERSION = "0.9.9"
 
@@ -112,6 +115,27 @@ def install_espeak_cli() -> None:
         else:
             os.environ["ESPEAK_DATA_PATH"] = saved_data_path
     sys.modules[_ESPEAK_MODULE] = module
+
+
+def per_chunk(tokens: list[spoken_words.Token], chunks: list[str]) -> list[list[spoken_words.Token]]:
+    """`tokens` of the whole text, divided over the phoneme chunks the model
+    says one by one (joined by a space in `tokens`)."""
+    out: list[list[spoken_words.Token]] = []
+    rest = list(tokens)
+    for chunk in chunks:
+        mine: list[spoken_words.Token] = []
+        left = len(chunk)
+        while rest and left > 0:
+            t = rest.pop(0)
+            if len(t.phonemes) > left:  # a number, say, with a chunk's end inside
+                rest.insert(0, spoken_words.Token("", t.phonemes[left:].lstrip(), t.whitespace))
+                t = spoken_words.Token(t.text, t.phonemes[:left], "")
+            left -= len(t.phonemes) + len(t.whitespace)
+            mine.append(t)
+        if mine:
+            mine[-1].whitespace = ""
+        out.append(mine)
+    return out
 
 
 def _gender(description: str) -> str | None:
@@ -194,7 +218,7 @@ class Backend(EngineBackend):
             license="Apache-2.0",
             max_chars=MAX_CHARS,
             supports_speed=True,
-            timing_source="aligned",
+            timing_source="native",
             coresident=True,
             sample_rate=SAMPLE_RATE,
             languages=sorted(set(LANGUAGES.values())),
@@ -342,12 +366,68 @@ class Backend(EngineBackend):
                 torch.manual_seed(seed)
             except ImportError:
                 pass
-        audio = self._model.generate(text, voice=key, language=lang, speed=speed)
+        audio, words = self._speak(text, key, lang, speed)
         audio_i16 = np.clip(np.asarray(audio, dtype=np.float32) * 32767.0, -32768, 32767).astype(np.int16)
         return SynthResult(
             audio=audio_i16,
             sample_rate=self._model.sample_rate,
-            words=None,
+            words=words,
             seed=seed,
             language=LANGUAGES[lang],
+            expected_words=len(words),
         )
+
+    def _speak(self, text: str, key: str, lang: str, speed: float) -> tuple[np.ndarray, list[WordTiming]]:
+        """What `KittenTTS2Tiny.generate` does, with the time of each word."""
+        from engine_kokoro.frontend import join_timestamps
+        from kittenml.kittentts2_tiny.model import GAP_S
+
+        model = self._model
+        chunks = model.frontend(text, lang)[0]
+        runs = per_chunk(spoken_words.tokens(text, " ".join(chunks), lambda words: self._alone(words, lang)), chunks)
+        rate = model.sample_rate
+        gap = np.zeros(int(GAP_S * rate), dtype=np.float32)
+        parts: list[np.ndarray] = []
+        words: list[WordTiming] = []
+        durations: list[np.ndarray] = []
+
+        def keep(*args):
+            wav, dur = type(model)._run(model, *args)
+            durations.append(np.asarray(dur).reshape(-1))
+            return wav, dur
+
+        cursor = 0
+        offset = 0.0
+        for i, (phonemes, tokens) in enumerate(zip(chunks, runs)):
+            model._run = keep
+            try:
+                audio = model._chunk(lang, key, phonemes, float(speed), keep_start=(i == 0))
+            finally:
+                del model._run
+            dur = durations.pop()
+            for t in tokens:  # what `_tokens` gives the model
+                t.phonemes = "".join(c for c in t.phonemes if c in model.vocab or c in "()")
+            join_timestamps(tokens, dur[:-1])  # without the last pad: before it is the end mark
+            # `_chunk` cuts the pause before every chunk but the first.
+            cut = 0.0 if i == 0 else max(0, int(dur[0]) - 1) / FRAMES_PER_SECOND
+            length = len(audio) / rate
+            for t in tokens:
+                if t.start_ts is not None and t.end_ts is not None:
+                    t.start_ts = min(max(0.0, t.start_ts - cut), length)
+                    t.end_ts = min(max(0.0, t.end_ts - cut), length)
+            found, cursor = spoken_words.word_timings(text, tokens, length, offset, cursor)
+            words += found
+            if parts:
+                parts.append(gap)
+            parts.append(audio)
+            offset += length + GAP_S
+        return (np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)), words
+
+    def _alone(self, words: list[str], lang: str) -> list[str]:
+        """The phonemes of each word on its own."""
+        g2p = self._model.frontend.g2p(lang)
+        if lang != "en":  # by espeak-ng: all in one run
+            for old, new in g2p.mod.TEXT_MAP.get(lang, {}).items():
+                words = [w.replace(old, new) for w in words]
+            g2p.g2p.backend.prepare_words(words)
+        return [g2p(w).phonemes for w in words]

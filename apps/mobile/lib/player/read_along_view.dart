@@ -1,21 +1,28 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
-    show RenderAbstractViewport, RenderSliverMultiBoxAdaptor;
+    show RenderAbstractViewport, RenderParagraph, RenderSliverMultiBoxAdaptor;
 
 import '../app.dart';
 import '../protocol/book_text.dart' show BookImage;
+import '../protocol/code_points.dart';
+import '../protocol/friendly_error.dart';
+import '../protocol/learning.dart';
+import '../protocol/models.dart' show ApiException;
 import '../protocol/text_models.dart';
 import '../state/reading_settings.dart';
 import '../theme/kotoba_theme.dart' show sentenceHighlight, wordHighlight;
+import '../ui/ui.dart' show showMessage;
 import 'book_image.dart';
 import 'logic/read_along.dart';
 import 'player_controller.dart';
 import 'player_parts.dart';
 import 'read_along_model.dart';
+import 'word_sheet.dart';
 
 /// The book text under the player: the sentence being read is highlighted
 /// (and the word, when timings are known), the list follows playback until
@@ -84,17 +91,43 @@ class _ReadAlongViewState extends State<ReadAlongView> {
   @override
   void didUpdateWidget(ReadAlongView old) {
     super.didUpdateWidget(old);
-    if (old.controller != widget.controller) _point.rebind();
+    if (old.controller != widget.controller) {
+      _point.rebind();
+      old.controller.removeListener(_onPlayer);
+      c.addListener(_onPlayer);
+    }
   }
 
   @override
+  void initState() {
+    super.initState();
+    c.addListener(_onPlayer);
+    // Not while it is being built.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _onPlayer();
+    });
+  }
+
+  void _onPlayer() {
+    if (c.playing) c.learning?.begin();
+  }
+
+  /// A tap looks words up in this book, once it has been read aloud.
+  bool _looksUp(ReadingSettings? look) =>
+      !widget.small &&
+      (look?.tapWords ?? true) &&
+      (c.learning?.canLookUp ?? false);
+
+  @override
   void dispose() {
+    c.removeListener(_onPlayer);
     _point.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
-  /// The layout the text was last built with ([ReadingSettings.layoutKey]).
+  /// What the text was last laid out with: [ReadingSettings.layoutKey] and
+  /// the translation under it.
   Object? _layout;
 
   /// The next scroll goes there at once: the text was just laid out anew.
@@ -239,14 +272,128 @@ class _ReadAlongViewState extends State<ReadAlongView> {
     _lastEntry = -1; // forces a scroll on the next build
   }
 
-  Future<void> _tap(int entry, int sentence) async {
+  /// Counts taps: a word asked for before the last one is not opened when it
+  /// comes in after all.
+  int _taps = 0;
+
+  Future<void> _tap(int entry, int sentence, int at) async {
+    final tap = ++_taps;
+    final prefs = Deps.maybeOf(context)?.reading;
+    if (_looksUp(prefs?.reading)) {
+      if (!c.learning!.began) return _readFrom(entry, sentence, aloud: true);
+      if (await _lookUp(entry, sentence, at, tap) || !mounted) return;
+      if (tap != _taps) return;
+    }
+    await _readFrom(entry, sentence);
+  }
+
+  /// Opens the word at [at] of the entry's text; false when there is none to
+  /// look up (another language, no computer, between two words).
+  Future<bool> _lookUp(int entry, int sentence, int at, int tap) async {
+    final learning = c.learning, e = m.index?.entries[entry];
+    final language = learning?.language(), api = learning?.api();
+    final id = e?.sentenceId(sentence), chapter = e?.chunk.chapterId;
+    final range = id == null ? null : m.book?.sentences[id];
+    if (e == null || language == null || api == null) return false;
+    if (chapter == null || range == null) return false;
+    // Tokens count code points from the start of the whole sentence, which
+    // can have begun in the entry before.
+    final shift = range.start - e.chunk.charStart;
+    final cp = e.codePoints;
+    final WordToken? token;
+    try {
+      token = tokenAt(
+        await learning!.wordsOf(chapter, id!),
+        cp.point(at) - shift,
+      );
+    } on ApiException catch (e) {
+      // An older computer has no words: the tap reads from there.
+      if (e.status < 500) return false;
+      if (mounted && tap == _taps) {
+        showMessage(context, "Words can't be looked up right now");
+      }
+      return true;
+    } catch (e) {
+      // It took a while: jumping there now would come out of nowhere.
+      if (mounted && tap == _taps) showMessage(context, requestErrorText(e));
+      return true;
+    }
+    if (token == null || !mounted || tap != _taps) return false;
+    final unspaced = language == 'zh' || language == 'ja';
+    final match = learning.matchOf(id);
+    final group = match?.sentences ?? [id];
+    final nth = group.indexOf(id), between = unspaced ? '' : ' ';
+    // A sentence can go on in the next entry.
+    final whole = m.sentenceText(id) ?? '';
+    final wcp = CodePoints(whole);
+    final from = wcp.unit(token.start), to = wcp.unit(token.end);
+    // Quiet while the word is open, also to hear it.
+    final wasPlaying = c.playing;
+    if (wasPlaying) unawaited(c.pause());
+    final examples = [
+      for (final other in learning.sentencesWith(chapter, token.lemma, id))
+        if (m.sentenceText(other) case final said?)
+          (said.trim(), learning.translationOf(other)),
+    ]..sort((a, b) => a.$1.length.compareTo(b.$1.length)); // the short ones
+    await showWordSheet(
+      context,
+      api: api,
+      word: TappedWord(
+        language: language,
+        docId: c.download.docId,
+        sentenceId: id,
+        sentence: whole.trim(),
+        surface: whole.substring(from, to),
+        token: token,
+        before: whole.substring(wcp.unit(token.start - 20), from),
+        after: whole.substring(to, wcp.unit(token.end + 20)),
+        translation: match?.text,
+        translationLanguage: learning.reference?.language,
+        machine: learning.reference?.isMachines(id) ?? false,
+        translatedBefore: [
+          for (final s in group.take(nth)) m.sentenceText(s) ?? '',
+          whole.substring(0, from),
+        ].join(between),
+        translatedAfter: [
+          whole.substring(to),
+          for (final s in group.skip(nth + 1)) m.sentenceText(s) ?? '',
+        ].join(between),
+        examples: examples.take(2).toList(),
+      ),
+      onReadFromHere: () => unawaited(
+        _readFrom(
+          entry,
+          sentence,
+          // From the word itself: a sentence can be many lines long.
+          at: math.max(0, cp.unit(token!.start + shift)),
+          aloud: true,
+        ),
+      ),
+    );
+    if (wasPlaying && !c.playing) await c.play();
+    return true;
+  }
+
+  /// [aloud]: also when it was paused.
+  Future<void> _readFrom(
+    int entry,
+    int sentence, {
+    int? at,
+    bool aloud = false,
+  }) async {
     final idx = m.index;
     if (idx == null) return;
     final id = idx.entries[entry].id;
-    final ms = idx.seekMs(c.map, entry, sentence, words: m.wordsFor(id));
+    final words = m.wordsFor(id);
+    final ms = idx.seekMs(c.map, entry, sentence, words: words, at: at);
     if (ms == null) return;
     setState(() => _follow = true);
+    // From now on a tap is for a word.
+    c.learning?.begin();
+    // Phone or computer: neither, but here.
+    if (c.choice != null) c.dismissChoice();
     await c.seekTo(ms);
+    if (aloud && !c.playing) await c.play();
   }
 
   @override
@@ -256,7 +403,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
     return ListenableBuilder(
       // Position ticks (~10 a second) only rebuild the text when the spoken
       // chunk, sentence or word moved.
-      listenable: Listenable.merge([_point, m, reading]),
+      listenable: Listenable.merge([_point, m, reading, c.learning]),
       builder: (context, _) {
         switch (m.status) {
           case TextStatus.loading:
@@ -316,13 +463,21 @@ class _ReadAlongViewState extends State<ReadAlongView> {
       _lineEntry = -1;
     }
     final first = widget.small ? math.max(0, _base) : 0;
-    if (_layout != look.layoutKey) {
+    // A translation that comes in makes the paragraphs taller too.
+    final layout = (
+      look.layoutKey,
+      look.translation && !widget.small ? c.learning?.reference : null,
+      // The phone's own text size, or its screen shared with another app.
+      widget.small ? null : MediaQuery.textScalerOf(context),
+      widget.small ? null : MediaQuery.sizeOf(context).width,
+    );
+    if (_layout != layout) {
       if (_layout != null && _follow && cur != null) {
         // Every paragraph has another height: go back to the spoken text.
         _jump = true;
         _queueScroll(cur.entry - first, idx.entries.length - first);
       }
-      _layout = look.layoutKey;
+      _layout = layout;
     }
     if (_follow &&
         cur != null &&
@@ -355,9 +510,10 @@ class _ReadAlongViewState extends State<ReadAlongView> {
     return Column(
       children: [
         Expanded(
-          child: NotificationListener<ScrollStartNotification>(
+          child: NotificationListener<ScrollUpdateNotification>(
             onNotification: (n) {
-              // A finger on the list (not our own scrolling) stops following.
+              // A finger moving the list (not our own scrolling, nor a tap
+              // while that is going on) stops following.
               if (n.dragDetails != null && _follow) {
                 setState(() => _follow = false);
               }
@@ -378,10 +534,10 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: const [
-                    Color(0x00000000),
-                    Color(0xFF000000),
-                    Color(0xFF000000),
-                    Color(0x00000000),
+                    Colors.transparent,
+                    Colors.black,
+                    Colors.black,
+                    Colors.transparent,
                   ],
                   stops: [
                     0,
@@ -455,7 +611,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                                     ? wordColor
                                     : null,
                                 wordLine: wordLine,
-                                onTapSentence: (s) => _tap(i, s),
+                                onTapSentence: (s, at) => _tap(i, s, at),
                                 onLine: isCur
                                     ? (r) => _onLine(
                                         item,
@@ -466,6 +622,19 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                               ),
                             ),
                           ),
+                          if (look.translation && !widget.small)
+                            if (c.learning?.translationsFor(idx, e.id)
+                                case final parts? when parts.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 14),
+                                child: Text(
+                                  parts.join(' '),
+                                  style: base.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                    fontSize: (base.fontSize ?? 16) * 0.9,
+                                  ),
+                                ),
+                              ),
                         ],
                       );
                     },
@@ -475,6 +644,28 @@ class _ReadAlongViewState extends State<ReadAlongView> {
             ),
           ),
         ),
+        if (_looksUp(look) && !c.learning!.began)
+          Padding(
+            key: const Key('start-hint'),
+            padding: const EdgeInsets.fromLTRB(24, 4, 12, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Tap where you want to start listening',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  key: const Key('look-up-instead'),
+                  onPressed: c.learning!.begin,
+                  child: const Text('Look up words instead'),
+                ),
+              ],
+            ),
+          ),
         // Its own row under the text (not floating over it), so the lines
         // it would cover stay readable.
         AnimatedSize(
@@ -571,7 +762,9 @@ class _ChunkText extends StatefulWidget {
   final TextStyle style;
   final Color? sentenceColor, wordColor;
   final double wordLine;
-  final void Function(int sentence) onTapSentence;
+
+  /// The sentence tapped, and where in the text.
+  final void Function(int sentence, int offset) onTapSentence;
 
   /// Told the line being read (the word's, else the sentence's first) each
   /// time the highlight moved or was laid out again.
@@ -649,10 +842,36 @@ class _ChunkTextState extends State<_ChunkText> {
   Object? _rectsKey;
   (List<Rect>, List<Rect>) _rects = (const [], const []);
 
+  final _textKey = GlobalKey();
+
+  /// The character of the text under [at]; -1 beside the text.
+  int _offsetAt(Offset at) {
+    final box = _textKey.currentContext?.findRenderObject();
+    if (box is! RenderParagraph) return -1;
+    final p = box.globalToLocal(at);
+    final near = box.getPositionForOffset(p).offset;
+    // The nearest edge between two characters: the one tapped is before or
+    // after it.
+    for (final i in [near, near - 1]) {
+      if (i < 0 || i >= widget.text.length) continue;
+      final hit = box
+          .getBoxesForSelection(
+            TextSelection(baseOffset: i, extentOffset: i + 1),
+          )
+          .any((b) => b.toRect().inflate(1).contains(p));
+      if (hit) return i;
+    }
+    return near;
+  }
+
   TapGestureRecognizer _recognizer(int i) {
     while (_rec.length <= i) {
       final k = _rec.length;
-      _rec.add(TapGestureRecognizer()..onTap = () => widget.onTapSentence(k));
+      _rec.add(
+        TapGestureRecognizer()
+          ..onTapUp = (d) =>
+              widget.onTapSentence(k, _offsetAt(d.globalPosition)),
+      );
     }
     return _rec[i];
   }
@@ -671,7 +890,7 @@ class _ChunkTextState extends State<_ChunkText> {
     final span = _spanFor(w);
     final cur = w.currentSentence;
     if (cur == null || cur >= w.sentences.length) {
-      return Text.rich(span);
+      return Text.rich(span, key: _textKey);
     }
     // The highlight is painted behind the text as one rounded rectangle per
     // line (a background on the text itself is a ragged block). Plain
@@ -725,7 +944,7 @@ class _ChunkTextState extends State<_ChunkText> {
             wordColor: w.wordColor,
             wordLine: w.wordLine,
           ),
-          child: Text.rich(span),
+          child: Text.rich(span, key: _textKey),
         );
       },
     );
@@ -770,13 +989,15 @@ class HighlightPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (sentenceColor case final color?) {
-      final sp = Paint()..color = color;
+      // One shape: lines that touch (Japanese, tight spacing) would be darker
+      // where they overlap.
+      final all = Path();
       for (final r in sentence) {
-        canvas.drawRRect(
+        all.addRRect(
           RRect.fromRectAndRadius(r.inflate(3), const Radius.circular(3)),
-          sp,
         );
       }
+      canvas.drawPath(all, Paint()..color = color);
     }
     // The current word: an underline (a shape cue, not only colour).
     if (wordColor case final color?) {

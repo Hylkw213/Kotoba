@@ -26,9 +26,7 @@ const serverMod = require("./server");
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 function codedError(code, message) {
-  const err = new Error(message);
-  err.code = code;
-  return err;
+  return Object.assign(new Error(message), { code });
 }
 
 // Wraps the dialer's host enumeration so `extra` hosts are always swept too
@@ -50,7 +48,15 @@ class PhoneService extends EventEmitter {
   // userDataDir: Electron's userData (or any dir); the files go in <it>/phone/.
   // `dialer` carries the dialer's injectable parts ({net, tls, timers,
   // interfaces, enumerate, options}).
-  constructor({ userDataDir, apiSocket, apiToken, desktopName = os.hostname(), appVersion, httpRequest = http.request, generate, now, closeTimeoutMs = 2000, exportPollMs = 10000, timeouts, dialer = {}, extraHosts = [], samplesDirs = [] } = {}) {
+  /**
+   * @param {{
+   *   userDataDir: string, apiSocket: any, apiToken: string, desktopName?: string, appVersion?: string,
+   *   httpRequest?: typeof http.request, generate?: (desktopId: string) => Promise<{ cert: string, key: string }>,
+   *   now?: () => number, closeTimeoutMs?: number, exportPollMs?: number, timeouts?: Record<string, number>,
+   *   dialer?: Record<string, any>, extraHosts?: string[], samplesDirs?: string[],
+   * }} options
+   */
+  constructor({ userDataDir, apiSocket, apiToken, desktopName = os.hostname(), appVersion, httpRequest = http.request, generate, now, closeTimeoutMs = 2000, exportPollMs = 10000, timeouts, dialer = {}, extraHosts = [], samplesDirs = [] }) {
     super();
     // Where the shipped voice samples are (first that has the file wins).
     this.samplesDirs = samplesDirs;
@@ -71,6 +77,7 @@ class PhoneService extends EventEmitter {
       deviceIds: () => this.devices.list().map((d) => d.id),
       onDone: (deviceId, jobId) => this.sendToPhone(deviceId, jobId),
       emit: (evt) => this._emit(evt),
+      afterTick: () => this.reconcileInbox(),
       intervalMs: exportPollMs,
     });
     this.timeouts = timeouts;
@@ -82,6 +89,7 @@ class PhoneService extends EventEmitter {
     this.server = null; // the request handler (server.js)
     this.dialer = null;
     this.chain = Promise.resolve(); // start/stop run strictly one after another
+    this._reconciling = null; // the reconcileInbox() run in progress
   }
 
   _queue(fn) {
@@ -102,7 +110,9 @@ class PhoneService extends EventEmitter {
       const req = this.httpRequest({ ...connectOpts(this.apiSocket), method: "DELETE", path: "/api/phone/now-playing", headers: { host: "kotoba", authorization: `Bearer ${this.apiToken}`, "x-kotoba-device-id": deviceId, "accept-encoding": "identity" } });
       req.setTimeout(5000, () => req.destroy());
       req.on("error", () => {});
-      req.on("response", (res) => res.resume());
+      // The api quitting mid-answer resets the socket: without a listener
+      // that is an unhandled "aborted" error in the main process (#206).
+      req.on("response", (res) => res.on("error", () => {}).resume());
       req.end();
     } catch {}
   }
@@ -228,6 +238,57 @@ class PhoneService extends EventEmitter {
     return removed;
   }
 
+  // Takes an export back from every phone's inbox: it (or its book) was
+  // deleted, so the phone could never download it (#241). Returns the ids of
+  // the devices that had it.
+  withdrawExport(exportId) {
+    const touched = this.inbox.withdraw(exportId);
+    for (const deviceId of touched) this._emit({ type: "inbox", deviceId, pending: this.inbox.pending(deviceId) });
+    return touched;
+  }
+
+  // Asks the api about every export waiting in an inbox and withdraws the
+  // ones that are gone: the export deleted, or its book deleted (in the
+  // trash, or purged from it). Unknown answers (api down, 5xx) keep the item.
+  // Resolves the export ids withdrawn. Never runs twice at once.
+  reconcileInbox() {
+    if (this._reconciling) return this._reconciling;
+    const run = (async () => {
+      const withdrawn = [];
+      for (const exportId of this.inbox.exportIds()) {
+        if (await this._exportGone(exportId)) {
+          this.withdrawExport(exportId);
+          withdrawn.push(exportId);
+        }
+      }
+      return withdrawn;
+    })();
+    this._reconciling = run;
+    const done = () => {
+      if (this._reconciling === run) this._reconciling = null;
+    };
+    run.then(done, done);
+    return run;
+  }
+
+  // True only when the api says so: no such export job, or no such book.
+  async _exportGone(exportId) {
+    let job;
+    try {
+      job = await this._apiGet(`/api/jobs/${encodeURIComponent(exportId)}`);
+    } catch {
+      return false;
+    }
+    if (job.status === 404) return true;
+    if (job.status !== 200 || !job.json || typeof job.json.doc_id !== "string") return false;
+    try {
+      const doc = await this._apiGet(`/api/docs/${encodeURIComponent(job.json.doc_id)}`);
+      return doc.status === 404;
+    } catch {
+      return false;
+    }
+  }
+
   _apiGet(pathname) {
     return new Promise((resolve, reject) => {
       const req = this.httpRequest({ ...connectOpts(this.apiSocket), method: "GET", path: pathname, headers: { host: "kotoba", authorization: `Bearer ${this.apiToken}`, "accept-encoding": "identity" } });
@@ -296,4 +357,22 @@ class PhoneService extends EventEmitter {
   }
 }
 
-module.exports = { PhoneService, parseExtraHosts, withExtraHosts };
+const DELETE_EXPORT_RE = /^\/api\/exports\/([A-Za-z0-9_-]{1,128})$/;
+const DELETE_DOC_RE = /^\/api\/docs\/[A-Za-z0-9_-]{1,128}$/;
+
+// main.js calls this after the app window's DELETE on the api succeeded:
+// an export deleted is withdrawn from the inboxes at once, a book deleted
+// has its waiting exports checked (#241). Anything else is ignored.
+function afterApiDelete(service, url) {
+  let pathname;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    return;
+  }
+  const m = DELETE_EXPORT_RE.exec(pathname);
+  if (m) service.withdrawExport(m[1]);
+  else if (DELETE_DOC_RE.test(pathname)) service.reconcileInbox().catch(() => {});
+}
+
+module.exports = { PhoneService, parseExtraHosts, withExtraHosts, afterApiDelete };

@@ -365,6 +365,15 @@ describe("MediaElementEngine", () => {
       expect(element.paused).toBe(false);
     });
 
+    it("also when its audio is loaded already", () => {
+      const { engine, mediaSource, element } = setup();
+      engine.primeAt(CHUNK_A.id, 0);
+      engine.play();
+      appendAndComplete(mediaSource, engine, CHUNK_A, 4);
+      engine.seekToChunk(CHUNK_A.id, 0, { resolveOffsetS: () => 3.1 });
+      expect(element.currentTime).toBe(3.1);
+    });
+
     it("keeps the target through a pause before its audio arrives", () => {
       const { engine, mediaSource, element } = setup();
       engine.primeAt(CHUNK_A.id, 0);

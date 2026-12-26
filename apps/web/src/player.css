@@ -1,15 +1,15 @@
-/* Player bar (now-playing bar). All player styling lives here. Tokens come
- * from :root in styles.css; the fallbacks keep the bar rendering on its own. */
+/* Player bar (now-playing bar). All player styling lives here. Tokens:
+ * ui/tokens.css. */
 
 .player-bar {
-  --pb-bg: var(--bg-player, #181818);
-  --pb-raised: var(--bg-raised, #2c2c2e);
-  --pb-border: var(--border, #3a3a3c);
-  --pb-text: var(--text, #f5f5f7);
-  --pb-muted: var(--text-muted, #98989d);
-  --pb-accent: var(--accent, #e8e8e8);
-  --pb-track: var(--track, #4d4d4d);
-  --pb-focus: var(--focus, #8ab4ff);
+  --pb-bg: var(--bg-player);
+  --pb-raised: var(--bg-raised);
+  --pb-border: var(--border);
+  --pb-text: var(--text);
+  --pb-muted: var(--text-muted);
+  --pb-accent: var(--accent);
+  --pb-track: var(--track);
+  --pb-focus: var(--focus);
 
   display: grid;
   /* The sides share what's left equally, so the transport stays centred;
@@ -17,18 +17,20 @@
    * the right-aligned buttons spill left over the transport). */
   grid-template-columns: minmax(120px, 1fr) minmax(min-content, 1.6fr) minmax(max-content, 1fr);
   align-items: center;
-  column-gap: 16px;
+  column-gap: var(--space-7);
   height: 88px;
   box-sizing: border-box;
-  padding: 0 16px;
+  padding: 0 var(--space-7);
   background: var(--pb-bg);
   border-top: 1px solid var(--pb-border);
   color: var(--pb-text);
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   position: relative;
 }
 
-.player-bar button,
+/* Raw controls only: a ui part in the bar keeps its own look. The :where()
+ * keeps the specificity of a plain `.player-bar button`. */
+.player-bar button:where(:not(.ui-button, .ui-icon-button, .ui-menu-item)),
 .player-bar select {
   font: inherit;
   color: inherit;
@@ -48,19 +50,30 @@
   min-width: 0;
   display: flex;
   align-items: center;
+  gap: var(--space-4);
+}
+
+.player-bar-left > .player-bar-now {
+  flex: 0 1 auto;
+}
+
+/* Bookmark this sentence: at the end of the book zone. */
+.player-bar-left > .player-bar-icon {
+  flex: none;
+  margin-left: auto;
 }
 
 .player-bar-now {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-6);
   min-width: 0;
   max-width: 100%;
   padding: 0;
   margin: 0;
   background: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   text-align: left;
 }
 
@@ -73,9 +86,9 @@
   width: 56px;
   height: 56px;
   flex: none;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-raised);
   background: var(--pb-raised);
 }
 
@@ -101,18 +114,18 @@
 }
 
 .player-bar-left.has-status .player-bar-meta {
-  padding-bottom: 16px;
+  padding-bottom: var(--space-7);
 }
 
 .player-bar-title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--font-size-lg);
+  font-weight: var(--weight-bold);
   color: var(--pb-text);
 }
 
 .player-bar-sub,
 .player-bar-status {
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   color: var(--pb-muted);
 }
 
@@ -127,11 +140,11 @@
 .player-bar-status {
   position: absolute;
   left: 68px;
-  right: 0;
+  right: 40px; /* clear of the bookmark button */
   top: 50%;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
   height: 16px;
   line-height: 16px;
   min-width: 0;
@@ -149,27 +162,9 @@
   min-width: 0;
 }
 
-.player-bar-making,
 .player-bar-retry {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--pb-muted);
-  cursor: pointer;
   text-align: left;
   max-width: 100%;
-}
-
-.player-bar-making:hover {
-  color: var(--pb-text);
-}
-
-.player-bar-retry {
-  flex: none;
-  color: var(--pb-text);
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 
 .player-bar-status.state-failed > span {
@@ -182,7 +177,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   min-width: 0;
   width: 100%;
   max-width: 560px;
@@ -193,60 +188,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 16px;
+  gap: var(--space-7);
   height: 36px;
-}
-
-.player-bar-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  color: var(--pb-muted);
-  cursor: pointer;
-  transition: color 0.12s ease-out;
-}
-
-.player-bar-icon:hover,
-.player-bar-icon.active {
-  color: var(--pb-text);
-}
-
-.player-bar .player-bar-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--play-bg, #fff);
-  color: var(--play-fg, #111);
-  cursor: pointer;
-  transition: transform 0.12s ease-out;
-}
-
-.player-bar-toggle:hover:not(:disabled) {
-  transform: scale(1.06);
-}
-
-.player-bar-toggle:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.player-bar .player-bar-toggle:disabled {
-  /* disabled / nothing loaded: the whole button dims; glyph colours stay */
-  background: var(--play-bg, #fff);
-  color: var(--play-fg, #111);
-  opacity: 0.45;
-  cursor: default;
 }
 
 .pb-spinner {
@@ -262,13 +205,13 @@
 .player-bar-progress {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
   width: 100%;
 }
 
 .player-bar-time {
   flex: none;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   line-height: 16px;
   color: var(--pb-muted);
   font-variant-numeric: tabular-nums;
@@ -284,92 +227,7 @@
   text-align: left;
 }
 
-/* ---------- shared track (seek + volume) ---------- */
-
-.player-bar-scrub {
-  --pct: 0%;
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  height: 16px; /* hit area; the visible track is the 4px ::before */
-  display: flex;
-  align-items: center;
-}
-
-.player-bar-scrub::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 6px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--pb-track);
-}
-
-.player-bar-fill {
-  position: absolute;
-  left: 0;
-  top: 6px;
-  height: 4px;
-  width: var(--pct);
-  border-radius: 2px;
-  background: var(--pb-accent);
-  pointer-events: none;
-}
-
-.player-bar-knob {
-  position: absolute;
-  top: 2px;
-  left: var(--pct);
-  width: 12px;
-  height: 12px;
-  margin-left: -6px;
-  border-radius: 50%;
-  background: var(--pb-text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  opacity: 0;
-  transform: scale(0.6);
-  transition: opacity 0.12s ease-out, transform 0.12s ease-out;
-  pointer-events: none;
-}
-
-.player-bar-scrub:hover .player-bar-knob,
-.player-bar-scrub:focus-within .player-bar-knob,
-.player-bar-scrub.dragging .player-bar-knob {
-  opacity: 1;
-  transform: scale(1);
-}
-
-/* the native input is the interaction layer: invisible, full size */
-.player-range {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  opacity: 0;
-  cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
-  background: transparent;
-}
-
-/* focus ring on the visible track, since the input itself is transparent */
-.player-bar-scrub:has(.player-range:focus-visible)::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 4px;
-  outline: 2px solid var(--pb-focus);
-  outline-offset: 1px;
-  pointer-events: none;
-}
-
-.player-bar .player-range:focus-visible {
-  outline: none;
-}
+/* ---------- seek track: the <Slider> is ui/atoms/Slider.css ---------- */
 
 /* buffer band: a lighter strip on the track, under the fill */
 .player-bar-buffer {
@@ -378,7 +236,7 @@
   right: 0;
   top: 6px;
   height: 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
   pointer-events: none;
 }
@@ -405,7 +263,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 40;
+  z-index: var(--z-player);
 }
 
 .player-bar-actions {
@@ -413,57 +271,28 @@
   align-items: center;
   height: 36px;
   justify-content: flex-end;
-  gap: 12px;
+  /* between groups; the 32px hit areas inside a group sit close */
+  gap: var(--space-7);
   min-width: 0;
   /* centre line = the transport row's: centre column is 58px tall in an
    * 88px bar, so its top row sits 15px down. */
   align-self: start;
-  margin-top: 15px;
+  margin-top: var(--space-7);
 }
 
-.player-bar-speed {
-  appearance: none;
-  -webkit-appearance: none;
-  background: transparent;
-  border: 0;
-  border-radius: 6px;
-  height: 32px;
-  padding: 0 6px;
-  line-height: 32px;
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--pb-muted);
-  cursor: pointer;
-  text-align: center;
-}
-
-.player-bar-speed:hover {
-  color: var(--pb-text);
+.player-bar-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 /* Same quiet text button as the speed; the icon takes over when the bar
  * gets narrow, and the "…" menu's Voice entry after that. */
 .player-bar-voice {
-  appearance: none;
-  -webkit-appearance: none;
   flex: 0 1 auto;
   min-width: 0;
   max-width: 120px;
-  height: 32px;
-  padding: 0 6px;
-  background: transparent;
-  border: 0;
-  border-radius: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 32px;
-  color: var(--pb-muted);
-  cursor: pointer;
-}
-.player-bar-voice:hover,
-.player-bar-voice[aria-expanded="true"] {
-  color: var(--pb-text);
 }
 .player-bar-voice > svg {
   display: none;
@@ -474,6 +303,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Only in the menu while the bar has no room for its own voice button. */
 .player-bar-menu-voice {
   display: none;
 }
@@ -488,14 +318,14 @@
   transform: translateX(50%);
   min-width: 264px;
   gap: 0;
-  padding: 14px 12px 12px;
+  padding: var(--space-6) var(--space-6) var(--space-6);
 }
 
 /* the current speed heads the popover; the trigger already shows it small */
 .player-bar-speed-value {
   text-align: center;
-  font-size: 20px;
-  font-weight: 600;
+  font-size: var(--font-size-3xl);
+  font-weight: var(--weight-bold);
   line-height: 24px;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
@@ -504,22 +334,15 @@
 .player-bar-speed-row {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin: 8px 0 12px;
-}
-
-/* the shared seek/volume track; its knob stays visible here, since the
- * popover exists to be dragged */
-.player-bar-speed-track .player-bar-knob {
-  opacity: 1;
-  transform: scale(1);
+  gap: var(--space-2);
+  margin: var(--space-4) 0 var(--space-6);
 }
 
 .player-bar-speed-nudge {
   flex: none;
   width: 28px;
   height: 28px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 
 .player-bar-speed-nudge:hover:not(:disabled) {
@@ -531,56 +354,22 @@
   cursor: default;
 }
 
-/* presets: one segmented control, equal segments */
-.player-bar-speed-presets {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--pb-text) 8%, transparent);
-}
-
-.player-bar-speed-chip {
-  height: 28px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--pb-muted);
-  font-size: 13px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: color 0.12s ease-out, background-color 0.12s ease-out;
-}
-
-.player-bar-speed-chip:hover {
-  color: var(--pb-text);
-}
-
-.player-bar-speed-chip[aria-pressed="true"] {
-  background: var(--pb-accent);
-  color: var(--pb-bg);
-  font-weight: 600;
-}
-
 .player-bar-volume {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
   flex: none;
-}
-
-.player-bar-mute {
-  width: 28px;
-  height: 28px;
 }
 
 .player-bar-volume-track {
   width: 90px;
   flex: none;
+}
+
+/* wide bar: the popover wrapper is layout-neutral, the track sits inline */
+.player-bar-volume-pop {
+  display: contents;
 }
 
 /* ---------- More popover ---------- */
@@ -591,97 +380,46 @@
 }
 
 .player-bar-popover {
-  position: absolute;
   right: 0;
   bottom: calc(100% + 12px);
-  z-index: 30;
   min-width: 260px;
   max-width: 320px;
-  padding: 8px;
-  border-radius: 10px;
-  background: var(--pb-raised);
-  color: var(--pb-text);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.2);
-  font-size: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.player-bar-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--pb-text);
-  font-size: 14px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.player-bar-menu-item:hover {
-  background: color-mix(in srgb, var(--pb-text) 10%, transparent);
-}
-
-.player-bar-menu-item svg {
-  flex: none;
-  color: var(--pb-muted);
-}
-
-.player-bar-menu-label {
-  flex: none;
 }
 
 .player-bar-menu-hint {
-  flex: 1;
-  min-width: 0;
-  text-align: right;
-  font-size: 12px;
-  color: var(--pb-muted);
-  white-space: nowrap;
+  max-width: 10rem;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.player-bar-menu-back {
-  font-weight: 600;
+  white-space: nowrap;
 }
 
 .player-bar-skip {
-  margin: 4px 0 0;
-  padding: 0 8px;
+  margin: var(--space-2) 0 0;
+  padding: 0 var(--space-4);
   border: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-4);
 }
 
 .player-bar-skip legend {
   padding: 0;
-  margin-bottom: 6px;
-  font-size: 12px;
+  margin-bottom: var(--space-3);
+  font-size: var(--font-size-sm);
   color: var(--pb-muted);
 }
 
 .player-bar-skip-toggle {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 14px;
+  gap: var(--space-4);
+  font-size: var(--font-size-lg);
   cursor: pointer;
 }
 
-.player-bar-skip-toggle input {
-  accent-color: var(--pb-accent);
-}
-
-.player-bar .settings-error {
-  padding: 4px 8px;
-  font-size: 12px;
+.player-bar-skip-error {
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--font-size-sm);
   color: var(--pb-text);
 }
 
@@ -699,8 +437,7 @@
   opacity: 1;
 }
 
-.player-bar-placeholder .player-bar-icon:disabled,
-.player-bar-placeholder .player-bar-speed:disabled {
+.player-bar-placeholder .player-bar-icon:disabled {
   cursor: default;
 }
 
@@ -712,15 +449,54 @@
   display: block;
   width: 120px;
   height: 10px;
-  margin-top: 5px;
-  border-radius: 4px;
+  margin-top: var(--space-2);
+  border-radius: var(--radius-sm);
 }
 
 /* ---------- responsive ---------- */
 
 @media (max-width: 960px) {
+  /* narrow bar: no room for the inline track, so hovering (or focusing)
+   * the speaker opens it as a vertical slider above it, up for louder */
+  .player-bar-volume-pop {
+    display: block;
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 8px);
+    z-index: var(--z-popover);
+    width: 36px;
+    height: 132px;
+    border-radius: var(--radius-xl);
+    background: var(--pb-raised);
+    box-shadow: var(--shadow-popover);
+    visibility: hidden;
+    opacity: 0;
+    transform: translateX(-50%);
+    transition: opacity 0.12s ease-out, visibility 0s linear 0.12s;
+  }
+  /* bridges the gap to the speaker, so the pointer can move up into it */
+  .player-bar-volume-pop::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    height: 8px;
+  }
+  .player-bar-volume:hover .player-bar-volume-pop,
+  .player-bar-volume:has(:focus-visible) .player-bar-volume-pop,
+  .player-bar-volume.is-dragging .player-bar-volume-pop {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity 0.12s ease-out, visibility 0s;
+  }
+  /* the horizontal track, turned so its start is at the bottom */
   .player-bar-volume-track {
-    display: none;
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 108px;
+    transform: translate(-50%, -50%) rotate(-90deg);
   }
   .player-bar-voice {
     flex: none;
@@ -738,6 +514,13 @@
   }
 }
 
+@media (max-width: 640px) {
+  /* no room: the S key does the same */
+  .player-bar-turtle {
+    display: none;
+  }
+}
+
 @media (max-width: 720px) {
   .player-bar-voice {
     display: none;
@@ -750,8 +533,8 @@
 @media (max-width: 800px) {
   .player-bar {
     grid-template-columns: minmax(56px, 24%) 1fr auto;
-    column-gap: 8px;
-    padding: 0 8px;
+    column-gap: var(--space-4);
+    padding: 0 var(--space-4);
   }
   .player-bar-sub,
   .player-bar-status:not(.state-failed) {
@@ -765,19 +548,22 @@
     padding-bottom: 0;
   }
   .player-bar-left:has(.state-failed) .player-bar-meta {
-    padding-bottom: 16px;
+    padding-bottom: var(--space-7);
   }
   .player-bar-title {
-    font-size: 13px;
+    font-size: var(--font-size-md);
   }
   .player-bar-now {
-    gap: 8px;
+    gap: var(--space-4);
   }
   .player-bar-transport {
-    gap: 8px;
+    gap: var(--space-4);
   }
   .player-bar-actions {
-    gap: 4px;
+    gap: var(--space-4);
+  }
+  .player-bar-group {
+    gap: 0;
   }
   .player-bar-time-elapsed,
   .player-bar-time-remaining {
@@ -789,34 +575,56 @@
   .pb-spinner {
     animation-duration: 2s;
   }
-  .player-bar-knob,
-  .player-bar-toggle,
-  .player-bar-icon {
+  .player-bar-icon,
+  .player-bar-sleep-ring-left {
     transition: none;
   }
 }
 
-/* Sleep timer (moon button + remaining time) */
+/* Stop timer: stopwatch button; while it runs, a ring around it empties as
+ * the time runs out. The button keeps its 32px, so nothing shifts. */
 .player-bar-sleep {
-  width: auto;
-  border-radius: 16px;
-  gap: 4px;
-  padding: 0 6px;
+  position: relative;
 }
 .player-bar-sleep.active {
   color: var(--pb-accent);
 }
-.player-bar-sleep-time {
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+.player-bar-sleep-ring {
+  position: absolute;
+  inset: 0;
+  width: 32px;
+  height: 32px;
+  transform: rotate(-90deg);
+  fill: none;
+  stroke-width: 1.6;
+  pointer-events: none;
+}
+.player-bar-sleep-ring-track {
+  stroke: var(--pb-track);
+}
+.player-bar-sleep-ring-left {
+  stroke: currentColor;
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.25s linear;
 }
 .player-bar-sleep-popover {
   right: 50%;
   transform: translateX(50%);
   min-width: 160px;
 }
-.player-bar-sleep-popover .player-bar-menu-item[aria-pressed="true"] {
-  font-weight: 600;
-  color: var(--pb-accent);
+
+/* Narrower than all the buttons together. What goes is within reach elsewhere:
+ * the title, the chapters and the bookmarks are in the reader's own bar, and
+ * a right-click on a sentence bookmarks it. A failure keeps its room. */
+@media (max-width: 560px) {
+  .player-bar:not(:has(.state-failed)) { grid-template-columns: 56px 1fr auto; }
+  .player-bar-left:not(:has(.state-failed)) .player-bar-meta,
+  .player-bar-left > .player-bar-icon,
+  .player-bar-transport > :is(:first-child, :last-child) { display: none; }
+  .player-bar-transport { gap: var(--space-2); }
+}
+
+@media (max-width: 420px) {
+  .player-bar:not(:has(.state-failed)) { grid-template-columns: 1fr auto; }
+  .player-bar-left:not(:has(.state-failed)) { display: none; }
 }

@@ -30,7 +30,7 @@ function setup(state: string) {
   useAudioStore.setState({ playbackState: state, currentChunkId: "c0" } as never);
   decodedChunks.clear();
   const engine = { getState: () => state, currentPosition: () => ({ chunkId: "c0", offsetS: 1 }),
-    seekToChunk: vi.fn(), play: vi.fn(), pause: vi.fn() };
+    seekToChunk: vi.fn(), getBufferedChunkIds: () => [], play: vi.fn(), pause: vi.fn() };
   const rt = createPlayerRuntime();
   rt.engine = engine as never;
   return { rt, engine };

@@ -9,6 +9,7 @@ import pytest
 
 from app.config import get_docs_dir
 from app.services import export
+from tests.dbwrite import write
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not on PATH")
 
@@ -168,11 +169,11 @@ async def test_orphan_sweep_removes_only_old_unreferenced_export_files(data_dir,
             os.utime(f, (old, old))
     db = await open_db(tmp_path / "t.sqlite")
     try:
-        await db.execute(
+        await write(
+            db,
             "INSERT INTO jobs (id, doc_id, kind, status, progress, result_path, created_at) VALUES ('j', 'doc-1', 'export', 'done', 1, ?, 'now')",
             (str(kept),),
         )
-        await db.commit()
         assert await export_mod.sweep_orphan_exports(db) == 2
     finally:
         await db.close()

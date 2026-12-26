@@ -7,6 +7,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/app.dart';
+import 'package:kotoba_companion/player/voice_sheet.dart'
+    show androidVoiceRegion;
 import 'package:kotoba_companion/player/audio_backend.dart';
 import 'package:kotoba_companion/player/player_controller.dart';
 import 'package:kotoba_companion/player/player_host.dart';
@@ -47,6 +49,9 @@ class _Computer extends FakeApi {
   int? refuse;
   bool down = false;
 
+  /// The book's language as the computer gives it.
+  String? language = 'en';
+
   DocSummary get doc => DocSummary(
     id: 'd1',
     title: 'Book',
@@ -54,7 +59,7 @@ class _Computer extends FakeApi {
     format: 'epub',
     status: 'ready',
     hasCover: false,
-    language: 'en',
+    language: language,
     engineId: 'kokoro',
     voiceId: voice,
   );
@@ -167,6 +172,8 @@ class _Computer extends FakeApi {
         EngineVoice(id: 'af_bella', name: 'Bella'),
         EngineVoice(id: 'bf_emma', name: 'Emma', language: 'en-GB'),
         EngineVoice(id: 'ef_dora', name: 'Dora', language: 'es'),
+        // The user's own mix: the engine lists it after its own voices.
+        EngineVoice(id: 'af_blend_1', name: 'Heart+', made: 'blend'),
       ],
     ),
   ];
@@ -305,6 +312,18 @@ Future<void> _until(WidgetTester t, String what, bool Function() ok) async {
   fail('never: $what');
 }
 
+/// Lets the sheet close and the player catch up. Not pumpAndSettle: while a
+/// new voice gets going the play button shows a spinner, and its loading
+/// runs in real time, which pumpAndSettle never lets pass.
+Future<void> _settle(WidgetTester t) async {
+  for (var i = 0; i < 20; i++) {
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await t.pump(const Duration(milliseconds: 50));
+  }
+}
+
 Future<void> _open(WidgetTester t, _Rig r) async {
   t.view.physicalSize = const Size(1080, 2400);
   t.view.devicePixelRatio = 2.8125;
@@ -334,6 +353,11 @@ Future<void> _computerVoices(WidgetTester t) async {
 }
 
 void main() {
+  test('phone voices are named by their region (#292)', () {
+    expect(androidVoiceRegion('English (United Kingdom)'), 'United Kingdom');
+    expect(androidVoiceRegion('Nederlands'), 'Nederlands');
+  });
+
   group('requests', () {
     test('wait for the computer, also across a restart', () async {
       final r = await _rig();
@@ -421,7 +445,15 @@ void main() {
     expect(again.canSample('kokoro/af_bella'), isTrue);
     expect(
       [for (final v in again.voicesFor('en')) again.nameOf(v.key)],
-      ['Heart', 'Bella', 'Emma'],
+      ['Heart', 'Bella', 'Emma', 'Heart+'],
+    );
+    // Still known as the user's own (#331).
+    expect(
+      [
+        for (final v in again.voicesFor('en'))
+          if (v.voice.isOwn) v.voice.id,
+      ],
+      ['af_blend_1'],
     );
     // Not seen yet: made from the id.
     expect(again.nameOf('kokoro/am_adam'), 'Adam');
@@ -480,7 +512,7 @@ void main() {
     // One of Android's voices starts at once.
     await t.tap(find.byKey(const Key('phone-voice-en-b')));
     await _until(t, 'phone voice', () => r.c.phoneVoice.inUse);
-    await t.pumpAndSettle();
+    await _settle(t);
     expect(find.text('Phone voice'), findsOneWidget);
     expect(r.host.phoneVoices!.choiceFor('d1'), isTrue);
 
@@ -488,7 +520,7 @@ void main() {
     await _sheet(t);
     await t.tap(find.byKey(const Key('voice-saved-kokoro/af_heart')));
     await _until(t, 'saved voice', () => !r.c.phoneVoice.inUse);
-    await t.pumpAndSettle();
+    await _settle(t);
     expect(find.text('Heart'), findsOneWidget);
     expect(r.choices.requestFor('d1'), isNull); // changed their mind
     await t.runAsync(r.host.close);
@@ -586,6 +618,62 @@ void main() {
     expect(r.pc.places.last, ('b1:s1', 0.0)); // seconds differ per voice
     expect(r.c.positionMs, closeTo(5000 + 5000 / 3, 250));
     expect(find.text('Emma'), findsOneWidget);
+    await t.runAsync(r.host.close);
+  });
+
+  testWidgets('streamed, not saved: the voice playing is shown on top (#292)', (
+    t,
+  ) async {
+    final r = await t.runAsync(_rig) as _Rig;
+    r.connect();
+    await t.runAsync(r.choices.refresh);
+    await _open(t, r);
+    await t.runAsync(r.c.play);
+    await _until(t, 'sound', () => r.players.last.list.isNotEmpty);
+    await _sheet(t);
+    expect(find.text('Playing now'), findsOneWidget);
+    expect(find.text('From your computer'), findsOneWidget);
+    // Folded away below too, but this one is in sight.
+    expect(
+      find.byKey(const Key('voice-saved-kokoro/af_heart')),
+      findsOneWidget,
+    );
+    await t.runAsync(r.host.close);
+  });
+
+  testWidgets('a book the player knows no language of: the computer says it, '
+      'and the user\'s own voices come first (#331)', (t) async {
+    final r = await t.runAsync(_rig) as _Rig;
+    r.connect();
+    await t.runAsync(r.choices.refresh);
+    r.pc.language = null;
+    await _open(t, r);
+    expect(r.c.knownDoc?.language, isNull);
+    r.pc.language = 'en';
+    await _sheet(t);
+    await _computerVoices(t);
+    // Only the English voices, the Spanish one left out.
+    expect(find.byKey(const Key('voice-kokoro/ef_dora')), findsNothing);
+    double y(String k) => t.getTopLeft(find.byKey(Key(k))).dy;
+    expect(y('voice-kokoro/af_blend_1'), lessThan(y('voice-kokoro/af_bella')));
+    expect(find.textContaining('Your voice'), findsOneWidget);
+    await t.runAsync(r.host.close);
+  });
+
+  testWidgets('voices of several languages say which they speak (#331)', (
+    t,
+  ) async {
+    final r = await t.runAsync(_rig) as _Rig;
+    r.connect();
+    await t.runAsync(r.choices.refresh);
+    r.pc.language = null;
+    await _open(t, r);
+    r.disconnect(); // the computer can't be asked
+    await _sheet(t);
+    await _computerVoices(t);
+    expect(find.byKey(const Key('voice-kokoro/ef_dora')), findsOneWidget);
+    expect(find.text('Spanish'), findsOneWidget);
+    expect(find.text('English · Your voice'), findsOneWidget);
     await t.runAsync(r.host.close);
   });
 

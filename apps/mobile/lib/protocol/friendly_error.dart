@@ -1,5 +1,7 @@
 // Plain-language text for audiobook-preparation failures. Pure Dart.
 
+import 'models.dart' show ApiException;
+
 /// A failure shown as [summary] with the raw text ([details]) behind a
 /// "Details" expander.
 class FriendlyError {
@@ -16,6 +18,12 @@ const _generic = 'The audiobook could not be prepared on your computer.';
 const computerErrorText =
     "Kotoba on your computer couldn't do that. Try again; if it keeps "
     'happening, restart Kotoba on your computer.';
+
+/// What went wrong with a small request: the computer said no, or it didn't
+/// answer.
+String requestErrorText(Object error) => error is ApiException
+    ? computerErrorText
+    : "Couldn't reach your computer. Check that it is on and connected.";
 
 /// A saved audiobook file that the phone's player can't open.
 const downloadUnreadableText =

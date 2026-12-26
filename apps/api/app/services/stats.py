@@ -22,7 +22,29 @@ def parse_ts(value: str) -> datetime | None:
 
 def normalize_ts(value: str) -> str | None:
     dt = parse_ts(value)
-    return dt.astimezone(UTC).isoformat() if dt else None
+    try:
+        return dt.astimezone(UTC).isoformat() if dt else None
+    except OverflowError:  # year 1 or 9999, a time zone away from UTC
+        return None
+
+
+# Bounds of a believable listening session (#270): none before this, none
+# ending further ahead of this computer's clock than a phone's clock can be
+# off by.
+EARLIEST_SESSION = datetime(2000, 1, 1, tzinfo=UTC)
+CLOCK_SLACK = timedelta(days=1)
+
+
+def session_problem(started: str, ended: str) -> str | None:
+    """What's impossible about a session with these normalized times."""
+    start, end = datetime.fromisoformat(started), datetime.fromisoformat(ended)
+    if start < EARLIEST_SESSION:
+        return f"started_at must not be before {EARLIEST_SESSION.year}"
+    if end > datetime.now(UTC) + CLOCK_SLACK:
+        return "ended_at must not be in the future"
+    if end < start:
+        return "ended_at must not be before started_at"
+    return None
 
 
 def local_day(ts: str, tz_offset_min: int) -> date | None:

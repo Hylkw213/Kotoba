@@ -2,6 +2,7 @@
  * and `TextView.tsx`). Framework-free so it can be unit-tested directly. */
 
 import type { Block } from "../api/types";
+import { startsInCjk } from "../lib/language";
 
 /** Layout constants matching `.reader-column` in styles.css (1.08rem serif,
  * line-height 1.7, ~72ch wide). Only used for the ESTIMATE shown before a
@@ -9,6 +10,7 @@ import type { Block } from "../api/types";
 const LINE_PX = 29.4;
 const LINE_HEIGHT = 1.65;
 const CHAR_PX = 8.3;
+const CJK_CHAR_PX = 19;
 const BLOCK_MARGIN_PX = 18;
 const FALLBACK_COLUMN_PX = 620;
 
@@ -28,7 +30,8 @@ export function estimateBlockHeight(block: Block, columnWidth: number, textScale
     return block.text.split("\n").length * CODE_LINE_PX * textScale + 48;
   }
   const scale = block.kind === "title" ? 1.6 : block.kind === "section-header" ? 1.2 : 1;
-  const charsPerLine = Math.max(10, Math.floor(width / (CHAR_PX * scale * textScale)));
+  const charPx = startsInCjk(block.text) ? CJK_CHAR_PX : CHAR_PX;
+  const charsPerLine = Math.max(10, Math.floor(width / (charPx * scale * textScale)));
   const lines = Math.max(1, Math.ceil(block.text.length / charsPerLine));
   const margin =
     block.kind === "title" ? 24 : block.kind === "section-header" ? 44 : BLOCK_MARGIN_PX;

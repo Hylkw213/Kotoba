@@ -13,6 +13,7 @@ from app.config import get_docs_dir
 from app.engine_schemas import SynthesizeMeta, SynthesizeResponse
 from app.services import audio_store
 from tests.fake_engine import make_wav_b64
+from tests.dbwrite import write
 
 DOC_ID = "doc-audio-test"
 CHUNK = {"id": "chunk-00000", "text": "Hello there friend", "text_hash": "hash-1"}
@@ -42,11 +43,11 @@ async def _mark_ready(
 
 async def _seed_doc(client) -> None:
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) VALUES (?,?,?,?,?)",
         (DOC_ID, "t", "f.pdf", "ready", "now"),
     )
-    await db.commit()
     doc_dir = get_docs_dir() / DOC_ID
     doc_dir.mkdir(parents=True, exist_ok=True)
     (doc_dir / "chunks.json").write_text(json.dumps([CHUNK]))
@@ -154,7 +155,7 @@ async def test_priority_background_flag_is_optional_and_ignored(client):
 
 
 async def test_audio_endpoints_404_for_missing_document(client):
-    r = await client.get(f"/api/docs/doc-does-not-exist/audio/chunk-00000.opus?e=kokoro&v=af_heart&s=1.0")
+    r = await client.get("/api/docs/doc-does-not-exist/audio/chunk-00000.opus?e=kokoro&v=af_heart&s=1.0")
     assert r.status_code == 404
 
 
@@ -361,10 +362,10 @@ async def test_synthesis_progress_defaults_to_doc_engine_voice(client):
     engine/voice (the Library/Reader UI's common case)."""
     await _seed_doc(client)
     db = client.app.state.db
-    await db.execute(
+    await write(
+        db,
         "UPDATE documents SET engine_id=?, voice_id=? WHERE id=?", ("kokoro", "af_heart", DOC_ID)
     )
-    await db.commit()
     await _mark_ready(client, CHUNK["id"], text_hash=CHUNK["text_hash"])
 
     r = await client.get(f"/api/docs/{DOC_ID}/synthesis")
@@ -433,8 +434,7 @@ async def test_priority_request_rearms_transient_failure_immediately(client):
 
     await _seed_doc(client)
     db = client.app.state.db
-    await db.execute("UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
-    await db.commit()
+    await write(db, "UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
     await audio_store.set_status(
         db, DOC_ID, CHUNK["id"], "kokoro", "af_heart", 1.0, "failed", error=f"{TRANSIENT_ERROR_PREFIX}boom"
     )
@@ -450,8 +450,7 @@ async def test_synthesize_whole_book_queues_once_and_skips_finished(client):
     r = await client.post(f"/api/docs/{DOC_ID}/synthesis/all")
     assert r.status_code == 409  # no voice yet
 
-    await db.execute("UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
-    await db.commit()
+    await write(db, "UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
     r = await client.post(f"/api/docs/{DOC_ID}/synthesis/all")
     assert r.status_code == 200
     assert r.json() == {"queued": True, "remaining": 1, "added": True}
@@ -462,8 +461,7 @@ async def test_synthesize_whole_book_queues_once_and_skips_finished(client):
     again = (await client.post(f"/api/docs/{DOC_ID}/synthesis/all")).json()
     assert again["queued"] is True and again["added"] is False
 
-    await db.execute("UPDATE documents SET background_synthesis=0, queue_position=NULL WHERE id=?", (DOC_ID,))
-    await db.commit()
+    await write(db, "UPDATE documents SET background_synthesis=0, queue_position=NULL WHERE id=?", (DOC_ID,))
     await _mark_ready(client, CHUNK["id"], text_hash=CHUNK["text_hash"])
     r = await client.post(f"/api/docs/{DOC_ID}/synthesis/all")
     assert r.json() == {"queued": False, "remaining": 0, "added": False}
@@ -482,8 +480,7 @@ async def test_synthesize_whole_book_remakes_parts_whose_audio_is_gone(client):
     forever. The row goes back to `pending` and the book is queued."""
     await _seed_doc(client)
     db = client.app.state.db
-    await db.execute("UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
-    await db.commit()
+    await write(db, "UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
     await _mark_ready(client, CHUNK["id"], text_hash=CHUNK["text_hash"])
     for path in (
         audio_store.opus_path(DOC_ID, "kokoro", "af_heart", 1.0, CHUNK["id"]),
@@ -505,8 +502,7 @@ async def test_synthesize_whole_book_remakes_parts_whose_audio_is_gone(client):
 async def test_stop_whole_book_takes_it_out_of_the_queue(client):
     await _seed_doc(client)
     db = client.app.state.db
-    await db.execute("UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
-    await db.commit()
+    await write(db, "UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
     assert (await client.post(f"/api/docs/{DOC_ID}/synthesis/all")).json()["queued"] is True
     r = await client.delete(f"/api/docs/{DOC_ID}/synthesis/all")
     assert r.status_code == 200 and r.json() == {"queued": False}
@@ -523,8 +519,7 @@ async def test_synthesize_whole_book_added_is_false_for_a_book_already_queued(cl
     phone's `synthesis/all` reports `added: false` for it."""
     await _seed_doc(client)
     db = client.app.state.db
-    await db.execute("UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
-    await db.commit()
+    await write(db, "UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
     assert (await client.post("/api/generation/queue", json={"doc_id": DOC_ID})).status_code < 300
     r = (await client.post(f"/api/docs/{DOC_ID}/synthesis/all")).json()
     assert r["queued"] is True and r["added"] is False

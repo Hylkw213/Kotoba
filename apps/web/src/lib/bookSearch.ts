@@ -30,17 +30,27 @@ export interface BookSearchResult {
   total: number;
 }
 
+/** Letters NFD doesn't split into a plain letter and an accent, but that
+ * are still searched as the plain one (#283; the same as the phone's
+ * `foldForSearch`, apps/mobile/lib/logic/search_fold.dart). Lowercase:
+ * they're applied after `toLowerCase`. */
+const MORE_FOLDS: Record<string, string> = { ß: "ss", æ: "ae", œ: "oe", ø: "o", ł: "l", đ: "d", ı: "i" };
+const MORE_FOLDS_RE = new RegExp(`[${Object.keys(MORE_FOLDS).join("")}]`, "g");
+
 /** Case-folds and strips accents so "RÉSUMÉ" and "resume" match each
  * other, and folds curly apostrophes (U+2018, U+2019) to the straight
  * one, so either way of writing "don't" finds the other. NFD decomposes
  * `é` to `e` + combining acute; the combining range U+0300–U+036F is then
- * dropped. */
+ * dropped. "Straße", "Æsop" and "Łódź" fold to "strasse", "aesop" and
+ * "lodz". Used by the in-book search and the library search, and the
+ * phone's search folds the same way. */
 export function normalizeForSearch(s: string): string {
   return s
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[\u2018\u2019]/g, "'")
-    .toLowerCase();
+    .toLowerCase()
+    .replace(MORE_FOLDS_RE, (c) => MORE_FOLDS[c]);
 }
 
 interface CorpusEntry {

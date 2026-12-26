@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from app.services import extraction
+from tests.dbwrite import write
 
 
 async def _start(slots, order, doc_id):
@@ -108,7 +109,8 @@ async def test_cancelling_a_book_in_an_extra_place():
 async def test_read_next_endpoint(client, monkeypatch):
     slots, order = extraction._Slots(1), []
     monkeypatch.setattr(extraction, "_slots", slots)
-    await client.app.state.db.execute(
+    await write(
+        client.app.state.db,
         "INSERT INTO documents (id, title, filename, status, created_at) VALUES ('b', 'B', 'b.pdf', 'uploaded', '2026')"
     )
     async with slots.hold("busy"):

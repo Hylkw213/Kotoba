@@ -72,6 +72,9 @@ class Sentence(BaseModel):
     block_id: str
     char_start: int
     char_end: int
+    # Not a sentence of its own but the next part of the one before it, which
+    # was too long to follow as a whole (`sentence_parts.py`).
+    continues: bool = False
 
 
 class Emphasis(BaseModel):
@@ -124,6 +127,8 @@ class Chunk(BaseModel):
     text_hash: str
     gap_before_ms: int = 0
     is_heading: bool = False
+    # Starts in the middle of a sentence: no pause before it.
+    continues: bool = False
     # The language `normalized_text` was normalized for (its chapter's,
     # else the book's; None: unknown, read as English). Needed to normalize
     # `text` the same way again (`apps/api` word timings).

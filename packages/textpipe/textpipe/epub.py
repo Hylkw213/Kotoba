@@ -44,14 +44,13 @@ import logging
 import re
 from pathlib import Path
 
-from lxml import etree
+from lxml import etree  # pyright: ignore[reportAttributeAccessIssue] -- compiled, ships no types
 
 from . import images as _images
-from .ebook import open_book
+from .ebook import AnyBook, open_book
 from .emphasis import BOLD, Stylesheet, ranges, respace
 from .epub_reader import (
     MAX_XML_BYTES,
-    EpubBook,
     ManifestItem,
     TocEntry,
     parse_html_document,
@@ -59,6 +58,7 @@ from .epub_reader import (
 )
 from .generated_book import CODE_CLASS
 from .extract import Box, Line, Page, RawDocument, Span
+from .language import cjk_chapter, join_lines
 from .metadata import epub_series
 
 _log = logging.getLogger(__name__)
@@ -161,7 +161,7 @@ def _is_embeddable_image(item: ManifestItem) -> bool:
     return item.media_type in IMAGE_EXT_BY_MEDIA_TYPE and not item.is_cover_image
 
 
-def _resolve_manifest_item(book: EpubBook, base_href: str, href: str) -> ManifestItem | None:
+def _resolve_manifest_item(book: AnyBook, base_href: str, href: str) -> ManifestItem | None:
     """Resolves `href` (as it appears in an `<img src>`/SVG `<image
     xlink:href>` inside the spine document at zip path `base_href`)
     against the EPUB manifest, returning the matching item, or `None` if
@@ -290,8 +290,14 @@ def _flatten_text(el) -> str:
 def _flatten_styled(el, sheet: Stylesheet | None) -> tuple[str, bytes | None]:
     """``_flatten_text``, and the italic/bold style of each character (see
     ``emphasis.py``; ``None``: no emphasis, or no ``sheet`` given)."""
+    return _tidy(*_raw_styled(el, sheet))
+
+
+def _raw_styled(el, sheet: Stylesheet | None) -> tuple[str, bytes | None, bool]:
+    """The text as it is in the file, its styles, and whether something was
+    left out of it."""
     if _is_back_link(el):
-        return "", None
+        return "", None, False
     parts: list[str] = []
     styles: list[int] = []  # one per part
     dropped = False
@@ -309,6 +315,8 @@ def _flatten_styled(el, sheet: Stylesheet | None) -> tuple[str, bytes | None]:
             tag = _tagname(child)
             if tag == "br":
                 add(" ", style)
+            elif tag in ("rt", "rp", "rtc"):
+                pass  # how the characters before it are read: not text
             elif _is_noteref(child) or _is_back_link(child):
                 dropped = True
             else:
@@ -318,13 +326,43 @@ def _flatten_styled(el, sheet: Stylesheet | None) -> tuple[str, bytes | None]:
 
     walk(el, sheet.inherited_by(el) if sheet else 0)
     raw = "".join(parts)
-    out = raw
+    all_styles = b"".join(bytes([s]) * len(p) for p, s in zip(parts, styles)) if any(styles) else None
+    return raw, all_styles, dropped
+
+
+def _tidy(raw: str, styles: bytes | None, dropped: bool = False) -> tuple[str, bytes | None]:
+    """The text of an element with its white space as a browser shows it,
+    and without the line ends inside Chinese and Japanese."""
+    out = join_lines(raw.strip())
     if dropped:
         out = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", _WS_RE.sub(" ", out))
     out = _WS_RE.sub(" ", out).strip()
-    if not any(styles):
-        return out, None
-    return out, respace(raw, b"".join(bytes([s]) * len(p) for p, s in zip(parts, styles)), out)
+    return out, respace(raw, styles, out) if styles is not None else None
+
+
+# A new line that starts with a full-width space: a paragraph of a Chinese
+# book whose file has a whole chapter in one <p>.
+_CJK_PARAGRAPH_RE = re.compile(r"\n[ \t\r\n]*(?=\u3000)")
+_DRAWN_LINE_RE = re.compile(r"^[ \t]*[\u2014\u2015\u2500_-]{10,}[ \t\r]*$", re.M)
+
+
+def _flatten_paragraphs(el, sheet: Stylesheet | None) -> list[tuple[str, bytes | None]]:
+    """``_flatten_styled``, in paragraphs."""
+    raw, styles, dropped = _raw_styled(el, sheet)
+    ends = {m.start() for m in _CJK_PARAGRAPH_RE.finditer(raw)}
+    # So is a line that is the title of a chapter.
+    for m in re.finditer(r"[^\n]*\u7b2c[^\n]*", raw):
+        if "\n" in raw and cjk_chapter(m[0]):
+            ends |= {m.start(), m.end()}
+    # A line drawn with dashes under it is no text.
+    for m in _DRAWN_LINE_RE.finditer(raw):
+        ends |= {m.start(), m.end()}
+    ends = sorted(ends - {0, len(raw)})
+    parts = [
+        _tidy(raw[a:b], styles[a:b] if styles is not None else None, dropped)
+        for a, b in zip([0, *ends], [*ends, len(raw)])
+    ]
+    return [p for p in parts if p[0] and not _DRAWN_LINE_RE.fullmatch(p[0])]
 
 
 def _is_footnote_type(types: set[str]) -> bool:
@@ -446,10 +484,8 @@ def _flush_inline_buffer(
     if not buffer:
         return
     raw = "".join(part for part, _ in buffer)
-    text = _WS_RE.sub(" ", raw).strip()
-    styles = None
-    if any(s for _, s in buffer):
-        styles = respace(raw, b"".join(s or bytes(len(part)) for part, s in buffer), text)
+    styled = b"".join(s or bytes(len(part)) for part, s in buffer) if any(s for _, s in buffer) else None
+    text, styles = _tidy(raw, styled)
     buffer.clear()
     if text:
         boxes.append(state.next_box("text", text, styles=styles))
@@ -579,8 +615,8 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
 
     if tag == "p":
         _append_descendant_images(el, boxes, state, book, base_href)
-        text, styles = _flatten_styled(el, state.sheet)
-        if not text:
+        paragraphs = _flatten_paragraphs(el, state.sheet)
+        if not paragraphs:
             return
         tokens = _class_tokens(el)
         if _has_credit_marker(tokens, types):
@@ -589,7 +625,8 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
             kind = "caption"
         else:
             kind = "text"
-        boxes.append(state.next_box(kind, text, styles=styles))
+        for text, styles in paragraphs:
+            boxes.append(state.next_box(kind, text, styles=styles))
         return
 
     if tag == "li":
@@ -854,7 +891,7 @@ _FONT_OBFUSCATION_ALGORITHMS = {
 }
 
 
-def _check_not_drm(book: EpubBook) -> None:
+def _check_not_drm(book: AnyBook) -> None:
     """Raises ``ValueError`` if ``book`` has a
     ``META-INF/encryption.xml`` declaring real content-document DRM
     (Adobe ADEPT or any other whole-book encryption scheme) rather than
@@ -930,7 +967,7 @@ def _is_spine_content_item(item: ManifestItem) -> bool:
     return item.path.lower().endswith(_CONTENT_EXTENSIONS)
 
 
-def spine_content_items(book: EpubBook, *, include_nav: bool = False) -> list[ManifestItem]:
+def spine_content_items(book: AnyBook, *, include_nav: bool = False) -> list[ManifestItem]:
     """The spine's content documents in reading order (linear or not),
     without the EPUB3 nav document unless ``include_nav`` -- the list
     ``extract_epub`` numbers its pages by."""
@@ -945,7 +982,7 @@ class _Stylesheets:
     """Loads the stylesheets a book's content documents use. They nearly
     always all use the same ones, so each set is parsed once."""
 
-    def __init__(self, book: EpubBook) -> None:
+    def __init__(self, book: AnyBook) -> None:
         self._book = book
         self._css: dict[str, str] = {}
         self._sheets: dict[tuple[str, ...], Stylesheet] = {}
@@ -975,9 +1012,30 @@ class _Stylesheets:
         return self._sheets[key]
 
 
-def _first_metadata(book: EpubBook, name: str) -> str:
+def _first_metadata(book: AnyBook, name: str) -> str:
     values = book.metadata_values(name)
     return (values[0] or "").strip() if values else ""
+
+
+def _promote_cjk_chapters(pages: list[Page], toc: list[tuple[int, str, int]]) -> list[tuple[int, str, int]]:
+    """Chinese books often have their chapter titles ("\u7b2c\u4e8c\u56de \u2026") as ordinary
+    paragraphs, and no table of contents that names them. When a book has a
+    few of those and no such heading, they are its headings. Returns the table
+    of contents with them in it."""
+    found: list[tuple[int, Box]] = []
+    for page in pages:
+        for box in page.boxes:
+            if box.boxclass in ("text", "section-header", "title") and cjk_chapter(box.raw_text):
+                if box.boxclass != "text":
+                    return toc
+                found.append((page.page_number + 1, box))
+    if len(found) < 3 or any(cjk_chapter(title) for _, title, _ in toc):
+        return toc
+    for _, box in found:
+        box.boxclass = "section-header"
+        box.header_level = 2
+        box.max_fontsize = _HEADING_FONTSIZE["h2"]
+    return sorted([*toc, *((1, box.raw_text, page) for page, box in found)], key=lambda e: e[2]) if toc else toc
 
 
 def extract_epub(path: str | Path) -> RawDocument:
@@ -1012,7 +1070,7 @@ def extract_epub(path: str | Path) -> RawDocument:
         for i, item in enumerate(spine_items):
             content = book.read(item)
             boxes: list[Box] = []
-            body = None
+            root = body = None
             if content.strip():
                 try:
                     root = parse_html_document(content)
@@ -1028,7 +1086,7 @@ def extract_epub(path: str | Path) -> RawDocument:
             pages.append(Page(page_number=i, width=1000.0, height=1000.0, boxes=boxes))
 
         toc_anchors: dict = {}
-        toc = _flatten_toc(book.toc, file_to_page, toc_anchors=toc_anchors)
+        toc = _promote_cjk_chapters(pages, _flatten_toc(book.toc, file_to_page, toc_anchors=toc_anchors))
 
         authors = [v.strip() for v in book.metadata_values("creator") if v]
         metadata = {

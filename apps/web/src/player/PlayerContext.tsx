@@ -20,9 +20,11 @@ import { usePositionPersistence } from "./hooks/usePositionPersistence";
 import { useTabLock } from "./hooks/useTabLock";
 import { useMediaSessionSync } from "./hooks/useMediaSessionSync";
 import { useScreenOverlay } from "./hooks/useScreenOverlay";
+import { useLearnerListening } from "./hooks/useLearnerListening";
 import { useListeningSessions } from "./hooks/useListeningSessions";
 import { usePlayerApi } from "./hooks/usePlayerApi";
 import { useConnectSync } from "../connect/useConnectSync";
+import { useDocRemovedSync } from "./hooks/useDocRemovedSync";
 import { useDesktopReporter } from "../connect/useDesktopReporter";
 import type { TransferResult } from "../connect/transfer";
 
@@ -36,23 +38,32 @@ export interface PlayerApi {
    * highlighted sentence (ArrowLeft/ArrowRight shortcuts) — a no-op past
    * either end of the document. */
   seekRelativeSentence: (dir: 1 | -1) => void;
+  /** Says the current sentence again slowly; pressed again, word by word; and so on. */
+  saySlowly: () => void;
   /** Skip back (-1) / forward (+1) by the `skip_back_s` / `skip_forward_s`
    * setting (the player bar's skip buttons, J / L). */
   skip: (dir: 1 | -1) => void;
-  /** Bookmark the sentence being played (the `B` key, player bar button). */
-  bookmarkHere: () => void;
+  /** Bookmark the sentence being played, or remove its bookmark when it has
+   * one (the `B` key, player bar button). */
+  toggleBookmarkHere: () => void;
   nextChapter: () => void;
   prevChapter: () => void;
   /** Sidebar chapter click (`Reader.tsx`) — browses to `chapterId` without
-   * seeking; see `chapterBrowsing.ts`. */
-  browseChapter: (chapterId: string) => void;
+   * seeking; see `chapterBrowsing.ts`. `follow`: a pick in the chapter
+   * list, which also decides whether the reader follows the voice (see
+   * `chapterSync.ts`). */
+  browseChapter: (chapterId: string, opts?: { follow?: boolean }) => void;
   /** "Take me back to what's being read" (the player bar's re-centre
    * button): opens the chapter the highlighted sentence is in (ending any
    * browsing) and asks `TextView` to scroll it back to the middle. Never
    * seeks or changes playback. */
   recenter: () => void;
   setSpeed: (speed: number) => Promise<void>;
-  setEngineVoice: (engineId: string, voiceId: string) => Promise<void>;
+  /** `fromChunkId`: where the new voice starts (default: here). */
+  setEngineVoice: (engineId: string, voiceId: string, fromChunkId?: string) => Promise<void>;
+  /** The same voice, but its audio changed on the server (#161): fetches it
+   * again and continues at the same sentence. */
+  reloadAudio: () => void;
   /** Clears every chunk the Prefetcher has given up on (410) and
    * re-requests audio for everything around the playhead — a 410 is not
    * permanent (the API re-queues transient failures once the engine is
@@ -123,7 +134,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useMediaSessionSync(rt);
   useScreenOverlay();
   useListeningSessions();
+  useLearnerListening(rt);
   useConnectSync(rt);
+  useDocRemovedSync(rt);
   useDesktopReporter(rt);
 
   const value = usePlayerApi(rt);

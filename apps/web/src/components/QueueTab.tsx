@@ -1,25 +1,30 @@
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import type { ReactNode } from "react";
 import * as api from "../api/client";
 import type { GenerationItem } from "../api/types";
 import { loadQueueSpeedStat, subscribeQueueSpeedStat } from "../lib/queueSpeedStat";
 import { useEnginePool } from "../lib/useEnginePool";
 import { useReaderStore } from "../store/reader";
 import { CoverThumb } from "./CoverThumb";
+import { useSettingsSaver } from "../lib/useSettingsSaver";
 import { busyName, engines } from "./enginePool";
+import { EnginesButton } from "./EnginesButton";
 import { FailedPartsDialog } from "./FailedPartsDialog";
-import { IconEllipsis, IconNavSettings, IconPause, IconPlay } from "./icons";
-
-/** "12 min left", "1 h 5 min left", "less than a minute left"; null = unknown. */
-export function formatEta(seconds: number | null): string | null {
-  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
-  const mins = Math.round(seconds / 60);
-  if (mins < 1) return "less than a minute left";
-  if (mins < 60) return `${mins} min left`;
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  return m === 0 ? `${h} h left` : `${h} h ${m} min left`;
-}
+import { IconEllipsis, IconNavSettings, PauseGlyph, PlayGlyph } from "../ui/icons";
+import { formatTimeLeft } from "../lib/format";
+import {
+  Button,
+  EmptyState,
+  ErrorText,
+  IconButton,
+  Menu,
+  MenuItem,
+  MenuLabel,
+  ProgressBar,
+  SectionHeader,
+  TextButton,
+  useDropdown,
+} from "../ui";
 
 function percent(item: GenerationItem): number {
   return Math.max(0, Math.min(100, Math.floor(item.fraction * 100)));
@@ -37,114 +42,59 @@ interface MenuAction {
 }
 
 function RowMenu({ title, actions }: { title: string; actions: MenuAction[] }) {
-  const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState<MenuAction | null>(null);
-  const wrap = useRef<HTMLSpanElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useDropdown({ onOpenChange: (open) => !open && setConfirming(null) });
   const menuId = useId();
 
-  const close = useCallback((refocus: boolean) => {
-    setOpen(false);
-    setConfirming(null);
-    if (refocus) trigger.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    const items = wrap.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
-    items?.[0]?.focus();
-    const onDown = (e: MouseEvent) => {
-      if (wrap.current && !wrap.current.contains(e.target as Node)) close(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open, confirming, close]);
-
-  function onKeyDown(e: ReactKeyboardEvent): void {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      close(true);
-      return;
-    }
-    if (e.key === "Tab") {
-      close(false);
-      return;
-    }
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-    e.preventDefault();
-    const items = [
-      ...(wrap.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []),
-    ];
-    if (items.length === 0) return;
-    const at = items.indexOf(document.activeElement as HTMLButtonElement);
-    let next = at;
-    if (e.key === "ArrowDown") next = (at + 1) % items.length;
-    else if (e.key === "ArrowUp") next = (at - 1 + items.length) % items.length;
-    else if (e.key === "Home") next = 0;
-    else next = items.length - 1;
-    items[next].focus();
-  }
-
   return (
-    <span className="dl-menu-wrap" ref={wrap}>
-      <button
-        ref={trigger}
-        type="button"
+    <span className="dl-menu-wrap" ref={menu.wrapRef}>
+      <IconButton
+        ref={menu.triggerRef}
         className="dl-menu-button"
-        aria-label={`More actions for ${title}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        onClick={() => (open ? close(false) : setOpen(true))}
+        label={`More actions for ${title}`}
+        aria-controls={menu.open ? menuId : undefined}
+        {...menu.triggerProps}
       >
         <IconEllipsis />
-      </button>
-      {open && (
-        <div id={menuId} className="dl-menu" role="menu" aria-label={`Actions for ${title}`} onKeyDown={onKeyDown}>
+      </IconButton>
+      {menu.open && (
+        // Keyed: the question step opens with focus on its first item.
+        <Menu key={confirming ? "confirm" : "actions"} id={menuId} className="dl-menu" label={`Actions for ${title}`} onClose={menu.close}>
           {confirming ? (
             <>
-              <div className="dl-menu-question" role="none">
-                {confirming.confirm?.question}
-              </div>
-              <button
-                type="button"
-                role="menuitem"
-                className="dl-menu-item dl-menu-danger"
-                onClick={() => {
+              <MenuLabel className="dl-menu-question">{confirming.confirm?.question}</MenuLabel>
+              <MenuItem
+                danger
+                onSelect={() => {
                   const run = confirming.onSelect;
-                  close(true);
+                  menu.close(true);
                   run();
                 }}
               >
                 {confirming.confirm?.yes}
-              </button>
-              <button type="button" role="menuitem" className="dl-menu-item" onClick={() => setConfirming(null)}>
-                Cancel
-              </button>
+              </MenuItem>
+              <MenuItem onSelect={() => setConfirming(null)}>Cancel</MenuItem>
             </>
           ) : (
             actions.map((a) => (
-              <button
+              <MenuItem
                 key={a.label}
-                type="button"
-                role="menuitem"
-                className={`dl-menu-item${a.confirm ? " dl-menu-danger" : ""}`}
+                danger={!!a.confirm}
                 disabled={a.disabled}
-                onClick={() => {
+                onSelect={() => {
                   if (a.confirm) {
                     setConfirming(a);
                     return;
                   }
-                  close(true);
+                  menu.close(true);
                   a.onSelect();
                 }}
               >
                 {a.label}
-              </button>
+              </MenuItem>
             ))
           )}
-        </div>
+        </Menu>
       )}
     </span>
   );
@@ -206,18 +156,6 @@ function partsText(n: number): string {
 
 /** Steam-style section header: title, quiet count, hairline to the right,
  * optional action at the end. */
-export function SectionHeader({ title, count, action }: { title: string; count: number; action?: React.ReactNode }) {
-  return (
-    <div className="dl-section-head">
-      <h2 className="dl-section-title">
-        {title} <span className="dl-count">{count}</span>
-      </h2>
-      <span className="dl-rule" aria-hidden="true" />
-      {action}
-    </div>
-  );
-}
-
 interface Made {
   /** Audio seconds prepared so far, and the whole book's estimate. */
   madeS: number;
@@ -321,29 +259,29 @@ export function Row({
         <CoverThumb docId={docId} src={api.docCoverUrl(docId)} hasCover={hasCover} />
       </div>
       <div className="dl-body">
-        <button type="button" className="dl-title" title={title} onClick={onOpen}>
+        <TextButton truncate className="dl-title" title={title} onClick={onOpen}>
           {title}
-        </button>
+        </TextButton>
         {meta && <div className="dl-meta">{meta}</div>}
         {failedText && (
           <div className="dl-failed">
             {failedText}
             {onRetry && (
-              <button type="button" className="dl-link" onClick={onRetry}>
+              <Button variant="link" className="dl-link" onClick={onRetry}>
                 Retry
-              </button>
+              </Button>
             )}
             {onDetails && (
-              <button type="button" className="dl-link" onClick={onDetails}>
+              <Button variant="link" className="dl-link" onClick={onDetails}>
                 Details
-              </button>
+              </Button>
             )}
           </div>
         )}
         {error && (
-          <div className="dl-error" role="alert">
+          <ErrorText as="div">
             {error}
-          </div>
+          </ErrorText>
         )}
       </div>
       {trailing}
@@ -399,6 +337,9 @@ export function QueueTab({
   const busy = items.length > 0;
   const pausedAll = generation?.downloads_paused ?? false;
   const gpuPaused = generation?.paused ?? false;
+  // The disk is full (#243), or the data folder can't be written (#244):
+  // nothing new can be saved until that changes.
+  const diskFull = generation?.disk_full ?? null;
 
   useEffect(() => {
     mounted.current = true;
@@ -470,17 +411,24 @@ export function QueueTab({
   // next (held by a pause). With several books being
   // prepared at once (one per engine) no one book is special: the banner
   // sums them all up and holds every one of them as a row.
-  const preparing = items.filter((i) => i.state === "generating");
+  // The book open in the player has its next parts made right away, beside
+  // whatever the queue is preparing: one engine runs several parts at a
+  // time. That isn't the queue preparing a second book at once (#335), so
+  // the open book counts as preparing only when nothing else is.
+  const generating = items.filter((i) => i.state === "generating");
+  const queueWork = generating.filter((i) => i.doc_id !== generation?.playing_doc_id);
+  const preparing = queueWork.length > 0 ? queueWork : generating;
   const atOnce = preparing.length;
   // How many engines the automatic pool is running right now (it grows and
   // shrinks with free video memory; every one works on the book being
   // prepared). Shown only while something is being prepared.
   const pool = useEnginePool();
+  const saver = useSettingsSaver();
   const engineCount = atOnce > 0 && pool && pool.running > 0 ? pool.running : null;
   const group = atOnce > 1;
   const hero = preparing[0] ?? items[0] ?? null;
-  const upNext = items.filter((i) => i !== hero && i.state !== "generating");
-  const heroActive = hero?.state === "generating";
+  const upNext = items.filter((i) => i !== hero && !preparing.includes(i));
+  const heroActive = hero ? preparing.includes(hero) : false;
   const made = useMade(hero);
 
   const inQueue = new Set(allItems.map((i) => i.doc_id));
@@ -505,7 +453,7 @@ export function QueueTab({
   }
 
   function menuFor(item: GenerationItem, index: number) {
-    const isActive = item.state === "generating";
+    const isActive = preparing.includes(item);
     const actions: MenuAction[] = [];
     if (!isActive) {
       actions.push({
@@ -576,12 +524,12 @@ export function QueueTab({
         error={rowError?.id === item.doc_id ? rowError.message : null}
         trailing={
           <div className="dl-row-actions">
-            <button type="button" className="dl-ghost" onClick={() => onSelect(item.doc_id)}>
+            <Button size="sm" className="dl-ghost" onClick={() => onSelect(item.doc_id)}>
               Listen anyway
-            </button>
-            <button type="button" className="dl-ghost" onClick={() => void run(item.doc_id, () => retry(item.doc_id))}>
+            </Button>
+            <Button size="sm" className="dl-ghost" onClick={() => void run(item.doc_id, () => retry(item.doc_id))}>
               Retry
-            </button>
+            </Button>
           </div>
         }
         menu={
@@ -605,7 +553,7 @@ export function QueueTab({
   function preparingRow(item: GenerationItem) {
     const info = docInfo(item.doc_id);
     const pct = percent(item);
-    const eta = formatEta(item.eta_s);
+    const eta = formatTimeLeft(item.eta_s);
     return (
       <Row
         key={item.doc_id}
@@ -623,12 +571,10 @@ export function QueueTab({
           // the trailing column holds the bar and its percent on one line,
           // ending on the same edge as Up next's "#n".
           <div className="dl-preparing-progress">
-            <progress
-              className="dl-progress"
-              max={100}
+            <ProgressBar
               value={pct}
-              aria-label={`Preparing progress for ${item.title}`}
-              aria-valuetext={`${pct} percent${eta ? `, ${eta}` : ""}`}
+              label={`Preparing progress for ${item.title}`}
+              valueText={`${pct} percent${eta ? `, ${eta}` : ""}`}
             />
             <span className="dl-preparing-pct">{pct}%</span>
           </div>
@@ -641,6 +587,7 @@ export function QueueTab({
   /** "Preparing" or why the queue is held, plus the reason line under the bar. */
   function heldState(): { label: string; reason: string | null } {
     if (pausedAll) return { label: "Paused", reason: null };
+    if (diskFull) return { label: diskFull.kind === "not_writable" ? "Can't save" : "Disk full", reason: diskFull.message };
     if (gpuPaused) return { label: "Paused", reason: "Waiting for another app to free up the graphics card." };
     return { label: "Preparing", reason: null };
   }
@@ -667,12 +614,11 @@ export function QueueTab({
           <span className="dl-hero-state">{label}</span>
           <span className="dl-hero-pct">{pct}%</span>
         </div>
-        <progress
-          className="dl-progress"
-          max={100}
+        <ProgressBar
+          tone="current"
           value={pct}
-          aria-label={`Preparing progress for ${what}`}
-          aria-valuetext={`${pct} percent${eta ? `, ${eta} left` : ""}`}
+          label={`Preparing progress for ${what}`}
+          valueText={`${pct} percent${eta ? `, ${eta} left` : ""}`}
         />
         {reason && (
           <div className="dl-hero-reason">
@@ -685,15 +631,15 @@ export function QueueTab({
 
   function pauseButton() {
     return (
-      <button
-        type="button"
+      <IconButton
+        variant="play"
         className="dl-hero-pause"
-        aria-label={pausedAll ? "Resume preparing" : "Pause preparing"}
+        label={pausedAll ? "Resume preparing" : "Pause preparing"}
         title={pausedAll ? "Resume" : "Pause all"}
         onClick={() => void run("", () => setPaused(!pausedAll))}
       >
-        {pausedAll ? <IconPlay /> : <IconPause />}
-      </button>
+        {pausedAll ? <PlayGlyph /> : <PauseGlyph />}
+      </IconButton>
     );
   }
 
@@ -786,22 +732,22 @@ export function QueueTab({
             <CoverThumb docId={item.doc_id} src={api.docCoverUrl(item.doc_id)} hasCover={info?.has_cover ?? false} />
           </div>
           <div className="dl-hero-text">
-            <button type="button" className="dl-hero-title" title={item.title} onClick={() => onSelect(item.doc_id)}>
+            <TextButton className="dl-hero-title" title={item.title} onClick={() => onSelect(item.doc_id)}>
               {item.title}
-            </button>
+            </TextButton>
             {info?.author && <div className="dl-hero-author">{info.author}</div>}
             {item.failed > 0 && (
               <div className="dl-failed">
                 {partsText(item.failed)}
-                <button type="button" className="dl-link" onClick={() => void run(item.doc_id, () => retry(item.doc_id))}>
+                <Button variant="link" className="dl-link" onClick={() => void run(item.doc_id, () => retry(item.doc_id))}>
                   Retry
-                </button>
+                </Button>
               </div>
             )}
             {rowError?.id === item.doc_id && (
-              <div className="dl-error" role="alert">
+              <ErrorText as="div">
                 {rowError.message}
-              </div>
+              </ErrorText>
             )}
           </div>
           {stats.length > 0 && (
@@ -828,19 +774,19 @@ export function QueueTab({
 
   const tools = (
     <div className="dl-toolbar-actions">
-      <button type="button" className="dl-ghost" onClick={chooseBooks}>
+      {saver && <EnginesButton saver={saver} pool={pool} />}
+      <Button size="sm" className="dl-ghost" onClick={chooseBooks}>
         Choose books
-      </button>
+      </Button>
       {onOpenQueueSettings && (
-        <button
-          type="button"
+        <IconButton
           className="dl-cog"
-          aria-label="Queue settings"
+          label="Queue settings"
           title="Queue settings"
           onClick={onOpenQueueSettings}
         >
           <IconNavSettings />
-        </button>
+        </IconButton>
       )}
     </div>
   );
@@ -862,11 +808,17 @@ export function QueueTab({
         </p>
       )}
 
+      {diskFull && !busy && (
+        <ErrorText className="dl-disk-full">
+          {diskFull.message}
+        </ErrorText>
+      )}
+
       <div className="visually-hidden" role="status" aria-live="polite">
         {announcement}
       </div>
 
-      {!loaded && <p className="library-tab-message">Loading…</p>}
+      {!loaded && <EmptyState role="status">Loading…</EmptyState>}
 
       {group ? groupBanner(preparing) : hero && banner(hero)}
 
@@ -891,13 +843,16 @@ export function QueueTab({
       {detailsItem && <FailedPartsDialog item={detailsItem} onClose={() => setDetailsFor(null)} />}
 
       {nothing && (
-        <div className="dl-empty">
-          <h2 className="dl-empty-title">Nothing in the queue</h2>
-          <p className="dl-empty-text">Choose books to prepare them for listening, or to send them to your phone.</p>
-          <button type="button" className="dl-ghost" onClick={chooseBooks}>
+        <EmptyState
+          title="Nothing in the queue"
+          action={
+            <Button size="sm" className="dl-ghost" onClick={chooseBooks}>
             Choose books
-          </button>
-        </div>
+          </Button>
+          }
+        >
+          Choose books to prepare them for listening, or to send them to your phone.
+        </EmptyState>
       )}
 
       {completed.length > 0 && (
@@ -906,9 +861,9 @@ export function QueueTab({
             title="Completed"
             count={completed.length}
             action={
-              <button type="button" className="dl-link" onClick={clearCompleted}>
+              <Button variant="link" className="dl-link" onClick={clearCompleted}>
                 Clear all
-              </button>
+              </Button>
             }
           />
           <ul className="dl-list">

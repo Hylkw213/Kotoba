@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ComputeBridge, ComputeChoice, ComputeInfo } from "../lib/desktop";
 import { SettingItem, SettingsGroup } from "./settingsUi";
+import { Button, ErrorText, Select } from "../ui";
 
 const LABELS: Record<ComputeChoice, string> = {
   auto: "Automatic",
@@ -52,7 +53,7 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
   if (!info || saved == null)
     return (
       <SettingsGroup>
-        {error ? <div className="settings-error">{error}</div> : <p className="settings-loading">Loading…</p>}
+        {error ? <ErrorText as="div" className="settings-error">{error}</ErrorText> : <p className="settings-loading">Loading…</p>}
       </SettingsGroup>
     );
 
@@ -94,7 +95,7 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
         status={activeName ? { id: "settings-compute-status", text: `Running on: ${activeName}${why}` } : undefined}
         error={error}
       >
-        <select
+        <Select size="sm"
           id="settings-compute-device"
           value={saved}
           disabled={restarting}
@@ -105,13 +106,13 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
               {optionLabel(c, info)}
             </option>
           ))}
-        </select>
+        </Select>
       </SettingItem>
       {pending && (
         <SettingItem label="Applies after a restart.">
-          <button type="button" className="settings-voice-button" disabled={restarting} onClick={() => void restart()}>
+          <Button className="settings-voice-button" disabled={restarting} onClick={() => void restart()}>
             {restarting ? "Restarting…" : "Restart now"}
-          </button>
+          </Button>
         </SettingItem>
       )}
     </SettingsGroup>

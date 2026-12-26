@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   engines: [] as Engine[],
   loadSettings: vi.fn(),
   saveSettings: vi.fn(),
+  loadLibrary: vi.fn(async () => {}),
 }));
 
 vi.mock("../store/reader", () => ({
@@ -48,6 +49,7 @@ const sse = vi.hoisted(() => ({
   handlers: {} as Record<string, (d: unknown) => void>,
 }));
 const getEnginePool = vi.fn<() => Promise<EnginePool>>();
+const syncLibrary = vi.fn(async () => ({ imported: 2, skipped: 0, total: 2, errors: 0 }));
 vi.mock("../api/sse", () => ({
   globalEventsUrl: () => "/api/events",
   subscribeToEvents: (
@@ -64,6 +66,8 @@ vi.mock("../api/client", async (importOriginal) => {
     ...actual,
     getGpuStatus: () => getGpuStatus(),
     getEnginePool: () => getEnginePool(),
+    syncLibrary: () => syncLibrary(),
+    getLibraryTidy: async () => ({ enabled: true, confirmed: true, moves: [], pending: 0, pdf: 0, calibre: 0, undoable: 0 }),
     getStorageAudio: async () => ({
       total_bytes: 0,
       docs: [],
@@ -102,9 +106,10 @@ function baseSettings(): Settings {
     auto_rewind: true,
     skip_back_s: 15,
     skip_forward_s: 30,
-    learn_pool_size: true,
     opus_bitrate_kbps: 24,
     downloads_paused: false,
+    keep_earlier_voices: true,
+    organize_library: false,
   };
 }
 
@@ -219,6 +224,10 @@ describe("SettingsDialog", () => {
       ".settings-voice-button",
     ) as HTMLButtonElement;
     expect(voiceButton.textContent).toBe("Kokoro · Heart");
+    const keep = container.querySelector<HTMLInputElement>("#settings-keep-earlier-voices")!;
+    expect(keep.checked).toBe(true);
+    await act(async () => keep.click());
+    expect(state.saveSettings).toHaveBeenCalledWith({ keep_earlier_voices: false });
     await selectCategory("Playback");
     const speedSelect = container.querySelector(
       "#settings-default-speed",
@@ -255,35 +264,45 @@ describe("SettingsDialog", () => {
     expect(container.querySelector(".settings-loading")).toBeTruthy();
   });
 
-  it("offers a voice per other language and saves the choice", async () => {
+  it("voice per language: only the chosen languages, an Add menu with every language, each opening the voice menu", async () => {
     const engine = kokoroEngine();
     engine.voices = [
       { id: "af_heart", name: "Heart", language: "en-US", language_label: "American English" },
       { id: "bf_emma", name: "Emma", language: "en-GB", language_label: "British English" },
-      { id: "ef_dora", name: "Dora", language: "es", language_label: "Spanish" },
+      { id: "ef_dora", name: "Dora", language: "es", language_label: "Spanish", installed: false },
       { id: "em_alex", name: "Alex", language: "es", language_label: "Spanish" },
       { id: "if_sara", name: "Sara", language: "it", language_label: "Italian", installed: false },
     ];
     state.engines = [engine];
+    state.settings = { ...state.settings!, preferred_voices: { kokoro: { es: "ef_dora" } } };
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
     await selectCategory("Voices");
 
-    // The default voice's language (English, either variant) has no row.
+    // No row per language: only Spanish, which has a voice chosen.
+    expect(container.querySelector("#settings-language-voice-it")).toBeNull();
     expect(container.querySelector("#settings-language-voice-en")).toBeNull();
-    const italian = container.querySelector("#settings-language-voice-it") as HTMLSelectElement;
-    expect(Array.from(italian.options).map((o) => o.textContent)).toEqual(["Automatic"]);
-    expect(container.textContent).toContain("No voice installed yet");
+    const spanish = container.querySelector<HTMLButtonElement>("#settings-language-voice-es")!;
+    expect(spanish.textContent).toBe("kokoro · Dora");
+    expect(container.querySelector("#settings-language-voices select")).toBeNull();
 
-    const spanish = container.querySelector("#settings-language-voice-es") as HTMLSelectElement;
-    expect(spanish.value).toBe("");
-    expect(Array.from(spanish.options).map((o) => o.textContent)).toEqual(["Automatic", "Dora", "Alex"]);
-    await act(async () => {
-      spanish.value = "em_alex";
-      spanish.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(state.saveSettings).toHaveBeenCalledWith({ preferred_voices: { kokoro: { es: "em_alex" } } });
+    // Add language is the app's menu, with the other languages, English included.
+    const add = container.querySelector<HTMLButtonElement>("#settings-language-voice-add")!;
+    await act(async () => add.click());
+    const items = [...container.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')];
+    expect(items.map((i) => i.textContent)).toEqual(["English", "Italian"]);
+    await act(async () => items[0].click());
+    expect(document.querySelector('[role="dialog"][aria-label="Voice for English"]')).not.toBeNull();
+    expect(document.querySelector('[role="radiogroup"][aria-label="Voice model"]')).not.toBeNull();
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Cancel")!;
+    await act(async () => cancel.click());
+
+    // A chosen language's button opens the same menu; "Use automatic" removes it.
+    await act(async () => spanish.click());
+    const automatic = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Use automatic")!;
+    await act(async () => automatic.click());
+    expect(state.saveSettings).toHaveBeenLastCalledWith({ preferred_voices: {} });
   });
 
   it("changing the speed select saves just the speed", async () => {
@@ -516,7 +535,7 @@ describe("SettingsDialog", () => {
       expect(input.placeholder).toBe("Automatic");
       expect(container.textContent).toContain("Engines per book");
       expect(container.textContent).toContain(
-        "Automatic adds engines while there's video memory to spare",
+        "Automatic adds engines while there's video memory and RAM to spare",
       );
       expect(container.textContent).toContain(
         "Enter a number to always use exactly that many.",
@@ -578,19 +597,6 @@ describe("SettingsDialog", () => {
       );
       expect(status()).toBe("1 engine on this computer");
     });
-
-    it("has a learn-pool-size switch, on by default, that saves immediately", async () => {
-      await open();
-      const sw = container.querySelector<HTMLInputElement>(
-        "#settings-learn-pool",
-      )!;
-      expect(sw.checked).toBe(true);
-      expect(container.textContent).toContain("never which apps");
-      await act(async () => sw.click());
-      expect(state.saveSettings).toHaveBeenCalledWith({
-        learn_pool_size: false,
-      });
-    });
   });
 
   it("blurring the VRAM-reserve input commits it via saveSettings", async () => {
@@ -603,7 +609,9 @@ describe("SettingsDialog", () => {
     const input = container.querySelector<HTMLInputElement>(
       "#settings-vram-reserve",
     )!;
-    expect(input.value).toBe("4096");
+    // Asked in GB, like the meter (#287); saved in MB.
+    expect(input.value).toBe("4");
+    expect(input.nextElementSibling?.textContent).toBe("GB");
 
     // React tracks a controlled input's value via a hidden property set by
     // the native `value` setter -- assigning `input.value = ...` directly
@@ -615,7 +623,7 @@ describe("SettingsDialog", () => {
       "value",
     )!.set!;
     await act(async () => {
-      nativeSetter.call(input, "2048");
+      nativeSetter.call(input, "2.5");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => {
@@ -623,7 +631,22 @@ describe("SettingsDialog", () => {
       await Promise.resolve();
     });
 
-    expect(state.saveSettings).toHaveBeenCalledWith({ vram_reserve_mb: 2048 });
+    expect(state.saveSettings).toHaveBeenCalledWith({ vram_reserve_mb: 2560 });
+  });
+
+  it("says so beside a reserve of more than the card has (#232)", async () => {
+    getGpuStatus.mockImplementation(readableGpu);
+    state.settings = { ...baseSettings(), vram_reserve_mb: 24000 };
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Performance");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("More than this card has (19.5 GB): nothing can be prepared.");
+    const input = container.querySelector<HTMLInputElement>("#settings-vram-reserve")!;
+    expect(input.max).toBe("19.53");
   });
 
   it("does not call saveSettings on blur when the reserve input is unchanged", async () => {
@@ -674,6 +697,40 @@ describe("SettingsDialog", () => {
       "#settings-library-path",
     )!;
     expect(input.value).toBe("/home/user/Books");
+  });
+
+  it("Rescan now syncs the library folder and says what it found", async () => {
+    state.settings = {
+      ...baseSettings(),
+      library_folder_path: "/home/user/Books",
+    };
+    syncLibrary.mockClear();
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Library");
+
+    const button = container.querySelector<HTMLButtonElement>(
+      ".settings-library-rescan-button",
+    )!;
+    expect(button.textContent).toBe("Rescan now");
+    await act(async () => {
+      button.click();
+    });
+    expect(syncLibrary).toHaveBeenCalledTimes(1);
+    expect(state.loadLibrary).toHaveBeenCalled();
+    expect(
+      container.querySelector(".settings-library-rescan [role=status]")
+        ?.textContent,
+    ).toBe("Imported 2 new books");
+  });
+
+  it("offers no Rescan now without a library folder", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Library");
+    expect(container.querySelector(".settings-library-rescan-button")).toBeNull();
   });
 
   it("blurring the library folder path input commits it via saveSettings", async () => {
@@ -825,9 +882,6 @@ describe("SettingsDialog", () => {
         Boolean(container.querySelector("#settings-parallel-prepare")),
       ).toBe(gpu);
       expect(Boolean(container.querySelector("#settings-vram-reserve"))).toBe(
-        gpu,
-      );
-      expect(Boolean(container.querySelector("#settings-learn-pool"))).toBe(
         gpu,
       );
       expect(Boolean(container.querySelector("#settings-cpu-only-note"))).toBe(
@@ -1075,6 +1129,7 @@ describe("SettingsDialog", () => {
       "Voices",
       "Playback",
       "Text to skip",
+      "Languages",
       "Library",
       "Storage",
       "Performance",

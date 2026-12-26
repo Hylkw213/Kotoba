@@ -2,17 +2,26 @@
  * pointer, or the sentences of the current selection (a range). Used by
  * `TextView`. */
 
-import { useCallback, useEffect, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { sentenceText } from "../lib/bookmarks";
 import { useBookmarksStore } from "../store/bookmarks";
+import { letterAt, offsetIn } from "../lib/textPoint";
+import { usePlayer } from "../player/PlayerContext";
+import { getSentenceMap } from "../player/playerRuntime";
+import { useLearningStore } from "../store/learning";
 import { useReaderStore } from "../store/reader";
+import { Menu, MenuItem, MenuSeparator, useOutsidePress } from "../ui";
 
 interface MenuState {
   x: number;
   y: number;
   sentenceId: string;
+  /** The letter of the book under the pointer, when that is known. */
+  charOffset?: number;
   endSentenceId: string | null;
   quote: string;
+  /** Every sentence it is about. */
+  ids: string[];
   /** An existing bookmark that covers the clicked sentence. */
   existingId: string | null;
 }
@@ -20,6 +29,15 @@ interface MenuState {
 function sentenceIdOf(node: EventTarget | null): string | null {
   const el = node instanceof Element ? node : node instanceof Node ? node.parentElement : null;
   return el?.closest("[data-sentence-id]")?.getAttribute("data-sentence-id") ?? null;
+}
+
+/** Only in the text itself: on a page, a sentence is a few boxes over it. */
+function letterUnder(e: ReactMouseEvent, sentenceId: string): number | undefined {
+  const el = e.target instanceof Element ? e.target.closest(".sentence") : null;
+  const place = el && letterAt(e.clientX, e.clientY);
+  const offset = place && offsetIn(el, place);
+  const start = getSentenceMap().get(sentenceId)?.char_start;
+  return offset === null || start === undefined ? undefined : start + offset;
 }
 
 /** Ids of the rendered sentences the (non-collapsed) selection touches, in
@@ -40,6 +58,7 @@ export function useSentenceContextMenu(
   /** sentence id -> id of a bookmark covering it. */
   bookmarkBySentence: ReadonlyMap<string, string>,
 ): { onContextMenu: (e: ReactMouseEvent) => void; menu: ReactNode } {
+  const player = usePlayer();
   const [state, setState] = useState<MenuState | null>(null);
   const close = useCallback(() => setState(null), []);
 
@@ -60,6 +79,8 @@ export function useSentenceContextMenu(
         x: e.clientX,
         y: e.clientY,
         sentenceId: first,
+        charOffset: useSelection ? undefined : letterUnder(e, clicked),
+        ids,
         endSentenceId: last !== first ? last : null,
         quote: ids.map((id) => sentenceText(text, id)).join(" "),
         existingId: ids.length === 1 ? (bookmarkBySentence.get(clicked) ?? null) : null,
@@ -68,21 +89,15 @@ export function useSentenceContextMenu(
     [columnRef, bookmarkBySentence],
   );
 
+  // Escape is the menu's own; a click outside, a scroll or leaving the
+  // window closes it too.
+  const menuRef = useRef<HTMLDivElement>(null);
+  useOutsidePress(menuRef, !!state, close);
   useEffect(() => {
     if (!state) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    const onDown = (e: MouseEvent) => {
-      if (!(e.target instanceof Element) || !e.target.closest(".sentence-menu")) close();
-    };
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("mousedown", onDown);
     window.addEventListener("scroll", close, true);
     window.addEventListener("blur", close);
     return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("mousedown", onDown);
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("blur", close);
     };
@@ -90,6 +105,7 @@ export function useSentenceContextMenu(
 
   let menu: ReactNode = null;
   if (state) {
+    const learning = useLearningStore.getState();
     const range = state.endSentenceId !== null;
     const run = (fn: () => void | Promise<unknown>) => () => {
       close();
@@ -97,41 +113,48 @@ export function useSentenceContextMenu(
     };
     const docId = useBookmarksStore.getState().docId;
     menu = (
-      <div
+      <Menu
+        ref={menuRef}
         className="sentence-menu"
-        role="menu"
+        label="Bookmark"
+        onClose={close}
         style={{ left: Math.min(state.x, window.innerWidth - 220), top: Math.min(state.y, window.innerHeight - 120) }}
       >
+        {learning.language && (
+          <>
+            <MenuItem
+              onSelect={run(() => {
+                useReaderStore.getState().setFollowingPlayback(true);
+                player.seekToSentence(state.sentenceId, state.charOffset);
+              })}
+            >
+              Read from here
+            </MenuItem>
+            <MenuSeparator />
+          </>
+        )}
         {state.existingId ? (
           <>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={run(() => useBookmarksStore.getState().openEditor({ mode: "edit", id: state.existingId! }))}
-            >
+            <MenuItem onSelect={run(() => useBookmarksStore.getState().openEditor({ mode: "edit", id: state.existingId! }))}>
               Edit bookmark note…
-            </button>
-            <button type="button" role="menuitem" onClick={run(() => useBookmarksStore.getState().remove(state.existingId!))}>
+            </MenuItem>
+            <MenuItem onSelect={run(() => useBookmarksStore.getState().remove(state.existingId!))}>
               Remove bookmark
-            </button>
+            </MenuItem>
           </>
         ) : (
           <>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={run(() =>
+            <MenuItem
+              onSelect={run(() =>
                 docId
                   ? useBookmarksStore.getState().add(docId, { sentence_id: state.sentenceId, end_sentence_id: state.endSentenceId })
                   : undefined,
               )}
             >
               {range ? "Bookmark selection" : "Bookmark"}
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={run(() =>
+            </MenuItem>
+            <MenuItem
+              onSelect={run(() =>
                 useBookmarksStore.getState().openEditor({
                   mode: "new",
                   sentenceId: state.sentenceId,
@@ -141,10 +164,30 @@ export function useSentenceContextMenu(
               )}
             >
               {range ? "Bookmark selection with note…" : "Bookmark with note…"}
-            </button>
+            </MenuItem>
           </>
         )}
-      </div>
+        {learning.language && (
+          <>
+            <MenuSeparator />
+            {learning.text?.kind === "edition" && (
+              <MenuItem onSelect={run(() => learning.setDialog({ kind: "match", sentenceIds: state.ids.slice(0, 20) }))}>
+                Correct the translation…
+              </MenuItem>
+            )}
+            <MenuItem
+              onSelect={run(() => {
+                learning.setLoop({ start: state.ids[0], end: state.ids[state.ids.length - 1] });
+                useReaderStore.getState().setFollowingPlayback(true);
+                player.seekToSentence(state.ids[0]);
+              })}
+            >
+              {range ? "Repeat the selection" : "Repeat this sentence"}
+            </MenuItem>
+            {learning.loop && <MenuItem onSelect={run(() => learning.setLoop(null))}>Stop repeating</MenuItem>}
+          </>
+        )}
+      </Menu>
     );
   }
   return { onContextMenu, menu };

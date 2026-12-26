@@ -5,6 +5,7 @@
  * time) is measured on this computer once it has made some audio, a
  * first guess before that. Audio already prepared is left out. */
 import type { VoiceModel } from "../api/types";
+import { formatBytes } from "./format";
 
 export const WORDS_PER_MINUTE = 155;
 
@@ -57,5 +58,5 @@ export function speedLabel(model: Pick<VoiceModel, "speed_x" | "speed_measured">
 
 export function formatSize(mb: number | null | undefined): string | null {
   if (mb == null || mb <= 0) return null;
-  return mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.round(mb)} MB`;
+  return formatBytes(mb * 1e6);
 }

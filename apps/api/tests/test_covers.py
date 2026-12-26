@@ -26,10 +26,11 @@ import time
 
 import pytest
 
-from app.routers import documents as documents_router
+from app.services import documents as documents_service
 from app.services import extraction
 from app.services.events import GLOBAL_TOPIC
 from tests.conftest import OUTLINE_PDF
+from tests.dbwrite import write
 
 
 async def _poll_status(client, doc_id: str, timeout: float = 60.0) -> dict:
@@ -80,11 +81,11 @@ async def _fake_run_extraction_no_cover(*, db, bus, doc_id, doc_dir, source_file
         json.dumps({"title": title, "page_count": 1, "chapters": [], "blocks": []}), encoding="utf-8"
     )
     (doc_dir / "chunks.json").write_text(json.dumps([]), encoding="utf-8")
-    await db.execute(
+    await write(
+        db,
         "UPDATE documents SET status = 'ready', title = ?, page_count = ?, total_words = ? WHERE id = ?",
         (title, 1, 2, doc_id),
     )
-    await db.commit()
     await bus.publish(
         f"doc:{doc_id}",
         "extract.done",
@@ -94,7 +95,7 @@ async def _fake_run_extraction_no_cover(*, db, bus, doc_id, doc_dir, source_file
 
 @pytest.fixture
 def no_cover_extraction(monkeypatch):
-    monkeypatch.setattr(documents_router, "run_extraction", _fake_run_extraction_no_cover)
+    monkeypatch.setattr(documents_service, "run_extraction", _fake_run_extraction_no_cover)
 
 
 async def _upload_outline(client) -> str:
@@ -187,11 +188,11 @@ async def test_backfill_covers_generates_for_legacy_doc_dir(client, data_dir):
     doc_dir = data_dir / "docs" / "doc-legacy-cover"
     doc_dir.mkdir(parents=True)
     shutil.copyfile(OUTLINE_PDF, doc_dir / "source.pdf")
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES ('doc-legacy-cover', 'legacy', 'legacy.pdf', 'ready', '2024-01-01T00:00:00Z')"
     )
-    await db.commit()
 
     assert list(doc_dir.glob("cover.*")) == []
 
@@ -211,11 +212,11 @@ async def test_backfill_covers_is_idempotent(client, data_dir):
     doc_dir = data_dir / "docs" / "doc-legacy-cover-2"
     doc_dir.mkdir(parents=True)
     shutil.copyfile(OUTLINE_PDF, doc_dir / "source.pdf")
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES ('doc-legacy-cover-2', 'legacy2', 'legacy2.pdf', 'ready', '2024-01-01T00:00:00Z')"
     )
-    await db.commit()
 
     first = await extraction.backfill_covers(db, data_dir / "docs")
     assert first == 1
@@ -228,11 +229,11 @@ async def test_backfill_covers_skips_doc_with_no_source_file(client, data_dir):
     db = client.app.state.db
     doc_dir = data_dir / "docs" / "doc-no-source"
     doc_dir.mkdir(parents=True)
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES ('doc-no-source', 'x', 'x.pdf', 'ready', '2024-01-01T00:00:00Z')"
     )
-    await db.commit()
 
     generated = await extraction.backfill_covers(db, data_dir / "docs")
     assert generated == 0
@@ -244,18 +245,18 @@ async def test_cover_is_served_for_a_document_in_the_trash(client, data_dir):
     every *other* endpoint treats a trashed doc as gone (404), but the
     thumbnail is exactly what makes the trash readable, and its `cover.*`
     is still on disk. Regression: `GET /api/docs/{id}/cover` went through
-    the plain `_fetch_doc_row`, so every card in the trash rendered a
+    the plain `fetch_doc_row`, so every card in the trash rendered a
     broken image despite reporting `has_cover: true`."""
     db = client.app.state.db
     doc_dir = data_dir / "docs" / "doc-trashed-cover"
     doc_dir.mkdir(parents=True)
     (doc_dir / "cover.jpg").write_bytes(b"\xff\xd8\xff\xe0 not really a jpeg")
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at, deleted_at) "
         "VALUES ('doc-trashed-cover', 'gone', 'gone.pdf', 'ready', "
         "'2024-01-01T00:00:00Z', '2024-02-01T00:00:00Z')"
     )
-    await db.commit()
 
     trashed = (await client.get("/api/docs/trash")).json()
     assert [d["id"] for d in trashed] == ["doc-trashed-cover"]
@@ -289,12 +290,12 @@ async def test_cover_is_served_for_a_document_in_the_trash(client, data_dir):
 
 
 async def _insert_stub_document(db, doc_id: str) -> None:
-    await db.execute(
+    await write(
+        db,
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES (?, 'stub', 'stub.pdf', 'uploaded', '2024-01-01T00:00:00Z')",
         (doc_id,),
     )
-    await db.commit()
 
 
 def _fake_pipeline_success(source_file_path, opts_dict, doc_dir, progress_queue, open_early=False):

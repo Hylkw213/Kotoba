@@ -21,7 +21,7 @@ import wave
 
 from textpipe.chunk import split_long_text
 
-from app.engine_schemas import SynthesizeResponse
+from app.engine_schemas import SynthesizeMeta, SynthesizeResponse, WordTiming
 
 # The engine contract's 400 detail (`engines/common/server.py`).
 _MAX_CHARS_RE = re.compile(r"text exceeds max_chars \((\d+) > (\d+)\)")
@@ -59,7 +59,7 @@ def join_synths(pieces: list[tuple[int, SynthesizeResponse]], seed: int | None) 
     rate: int | None = None
     params = None
     frames: list[bytes] = []
-    words: list[dict] | None = []
+    words: list[WordTiming] | None = []
     elapsed = 0.0
     gen_time = 0.0
     retries = 0
@@ -81,13 +81,13 @@ def join_synths(pieces: list[tuple[int, SynthesizeResponse]], seed: int | None) 
                 source = synth.timing_source
                 for w in synth.words:
                     words.append(
-                        {
-                            "w": w.w,
-                            "s": w.s + elapsed,
-                            "e": w.e + elapsed,
-                            "char_start": w.char_start + offset,
-                            "char_end": w.char_end + offset,
-                        }
+                        WordTiming(
+                            w=w.w,
+                            s=w.s + elapsed,
+                            e=w.e + elapsed,
+                            char_start=w.char_start + offset,
+                            char_end=w.char_end + offset,
+                        )
                     )
         assert rate is not None
         elapsed += n / rate
@@ -109,5 +109,5 @@ def join_synths(pieces: list[tuple[int, SynthesizeResponse]], seed: int | None) 
         audio_wav_b64=base64.b64encode(buf.getvalue()).decode("ascii"),
         words=words,
         timing_source=source if words is not None else "none",
-        meta={"seed": seed, "gen_time_s": gen_time, "retries": retries, "degraded": degraded},
+        meta=SynthesizeMeta(seed=seed, gen_time_s=gen_time, retries=retries, degraded=degraded),
     )

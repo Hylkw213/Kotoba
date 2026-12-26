@@ -29,7 +29,7 @@ def use_standard_attention(torch_module=None) -> bool:
     torch = torch_module
     if torch is None:
         try:
-            import torch  # noqa: PLC0415 -- heavy; only engines that have it pay
+            import torch  # pyright: ignore[reportMissingImports] -- heavy; only engines that have it pay
         except ImportError:
             return False
     if not getattr(torch.version, "hip", None):

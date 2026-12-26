@@ -21,3 +21,11 @@ String hoursMinutes(int ms) {
   final h = m ~/ 60, r = m % 60;
   return h == 0 ? '$r m' : '$h h ${r.toString().padLeft(2, '0')} m';
 }
+
+/// [name] in quotes, for messages: “The Mill and the River”. A long one is
+/// cut to about [max] characters with "…", so it can't fill the screen.
+String quoted(String name, {int max = 60}) {
+  final r = name.trim().runes;
+  if (r.length <= max) return '“${name.trim()}”';
+  return '“${String.fromCharCodes(r.take(max - 1)).trimRight()}…”';
+}

@@ -35,6 +35,8 @@ dev = [
     "reportlab",
     "pytest-xdist>=3.9",
     "hypothesis>=6.173.3",
+    "pyright==1.1.414",
+    "ruff==0.17.8",
 ]
 
 [build-system]
@@ -49,3 +51,14 @@ packages = ["textpipe"]
 # runs them, `just test` leaves them out.
 markers = ["chaos: randomized fault-injection / fuzz tests, run with `just chaos`"]
 addopts = "-m 'not chaos'"
+
+# `just types`.
+[tool.pyright]
+include = ["textpipe"]
+typeCheckingMode = "basic"
+pythonVersion = "3.12"
+venvPath = "."
+venv = ".venv"
+# Only `pyright: ignore[rule] -- reason` counts, and only while it is needed.
+enableTypeIgnoreComments = false
+reportUnnecessaryTypeIgnoreComment = "error"

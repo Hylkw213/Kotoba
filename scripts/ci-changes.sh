@@ -15,11 +15,16 @@ set -euo pipefail
 
 declare -A AREAS=(
     [textpipe]='^(packages/textpipe/|samples/)'
-    [api]='^(apps/api/|packages/textpipe/|engines/common/|samples/|scripts/prune\.sh$)'
+    [api]='^(apps/api/|packages/textpipe/|engines/common/|samples/|scripts/prune\.sh$|apps/mobile/test/fixtures/api/|apps/desktop/src/phone/server\.js$)'
     [web]='^apps/web/'
-    [desktop]='^apps/desktop/'
+    # scripts/release-manifest.py writes what src/updateinstall.js reads;
+    # test/releasemanifest.test.js checks the two together.
+    [desktop]='^(apps/desktop/|scripts/release-manifest\.py$)'
+    # Its fixtures/api are examples of the api's answers, which an api test
+    # keeps up to date (tests/test_phone_fixtures.py): so an api change the
+    # phone can notice changes them, and runs this too.
     [mobile]='^apps/mobile/'
-    [schema_mirror]='^(engines/common/|apps/api/app/engine_schemas\.py$|scripts/check-schema-mirror\.sh$)'
+    [schema_mirror]='^(engines/common/|apps/api/app/(engine_schemas|security|serve)\.py$|scripts/check-schema-mirror\.sh$)'
     # The web's API types are generated from the api's OpenAPI schema
     # (scripts/generate-api-types.sh): any api change (models, routers,
     # dependencies) can move the schema, textpipe changes can move the

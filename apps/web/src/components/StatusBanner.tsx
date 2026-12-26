@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import * as api from "../api/client";
 import type { Engine, GpuStatus } from "../api/types";
-import { availabilityReason, bannerEngines, detailedReason, shortReason } from "./engineAvailability";
+import { availabilityReason, availabilityTone, bannerEngines, detailedReason, shortReason } from "./engineAvailability";
 import { useReaderStore } from "../store/reader";
+import { formatMemory } from "../lib/format";
+import { Notice } from "../ui";
 
 // How often the banner polls `GET /api/gpu` for `pressure` while mounted
 // (i.e. always -- see the module docstring below) -- `pressure` isn't part
@@ -11,15 +13,28 @@ import { useReaderStore } from "../store/reader";
 // own GPU-section poll cadence for consistency.
 const GPU_POLL_INTERVAL_MS = 3000;
 
-function DismissIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true" focusable="false">
-      <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" />
-    </svg>
-  );
+
+/** What the VRAM-pressure notice says. When "Video memory to keep free" is
+ * what leaves too little room (more than the card has, or more than other
+ * apps use), it names that setting instead of blaming other apps (#232). */
+export function gpuPressureText(gpu: GpuStatus | null): string {
+  const reserve = gpu?.reserve_mb;
+  const total = gpu?.total_mb;
+  const others = gpu?.others_mb;
+  const fix = "Lower it in Settings > Performance.";
+  if (reserve != null && total != null && reserve >= total) {
+    return `Synthesis paused — Video memory to keep free (${formatMemory(reserve)}) is more than this card has (${formatMemory(total)}). ${fix}`;
+  }
+  if (reserve != null && total != null && others != null && others < reserve) {
+    return `Synthesis paused — Video memory to keep free (${formatMemory(reserve)}) and other apps (${formatMemory(others)}) leave too little of this card's ${formatMemory(total)}. ${fix}`;
+  }
+  if (others != null) {
+    return `Synthesis paused — other apps are using ${Math.round(others)} MB of VRAM`;
+  }
+  return "Synthesis paused — not enough free VRAM";
 }
 
-/** Engine load/download progress strip, seeded from `GET /api/engines` and
+/** Engine load/download progress strip/** Engine load/download progress strip, seeded from `GET /api/engines` and
  * kept live by the global SSE stream's `engine.status` events (see
  * `App.tsx`). Scoped to the current document's own active engine
  * (`activeEngineId`, i.e. `doc.engine_id`) — an unrelated engine stuck
@@ -83,10 +98,7 @@ export function StatusBanner({
   }, [settings, loadSettings]);
 
   const showPressureNotice = Boolean(gpuStatus?.pressure) && !pressureNoticeDismissed;
-  const pressureText =
-    gpuStatus?.pressure && gpuStatus.others_mb != null
-      ? `Synthesis paused — other apps are using ${Math.round(gpuStatus.others_mb)} MB of VRAM`
-      : "Synthesis paused — not enough free VRAM";
+  const pressureText = gpuPressureText(gpuStatus);
 
   const notable = bannerEngines(engines, activeEngineId).filter(
     (e) => dismissed[e.id] !== (availabilityReason(e) ?? ""),
@@ -96,37 +108,29 @@ export function StatusBanner({
   return (
     <div className="status-banner" role="status">
       {showPressureNotice && (
-        <span className="engine gpu-pressure-notice">
-          <span className="status-banner-text gpu-paused-text">{pressureText}</span>
-          <button
-            type="button"
-            className="status-banner-dismiss"
-            aria-label="Dismiss VRAM-pressure notice"
-            onClick={() => setPressureNoticeDismissed(true)}
-          >
-            <DismissIcon />
-          </button>
-        </span>
+        <Notice
+          status="busy"
+          className="gpu-pressure-notice"
+          dismissLabel="Dismiss VRAM-pressure notice"
+          onDismiss={() => setPressureNoticeDismissed(true)}
+        >
+          {pressureText}
+        </Notice>
       )}
       {notable.map((e) => {
         const reason = availabilityReason(e);
         const fullTitle = detailedReason(e);
         return (
-          <span className="engine" key={e.id} title={fullTitle}>
-            <span className={`status-dot ${e.availability}`} />
-            <span className="status-banner-text">
-              {e.display_name}
-              {reason && <span className="engine-progress"> — {shortReason(reason, 120)}</span>}
-            </span>
-            <button
-              type="button"
-              className="status-banner-dismiss"
-              aria-label={`Dismiss ${e.display_name} status`}
-              onClick={() => setDismissed((d) => ({ ...d, [e.id]: reason ?? "" }))}
-            >
-              <DismissIcon />
-            </button>
-          </span>
+          <Notice
+            key={e.id}
+            title={fullTitle}
+            status={availabilityTone(e.availability)}
+            dismissLabel={`Dismiss ${e.display_name} status`}
+            onDismiss={() => setDismissed((d) => ({ ...d, [e.id]: reason ?? "" }))}
+          >
+            {e.display_name}
+            {reason && ` — ${shortReason(reason, 120)}`}
+          </Notice>
         );
       })}
     </div>

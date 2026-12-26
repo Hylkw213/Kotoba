@@ -1,0 +1,4 @@
+Resolved 98 packages in 51ms
+Downloading onnxruntime (12.9MiB)
+error: Failed to install: onnxruntime-1.23.2-cp312-cp312-win_amd64.whl (onnxruntime==1.23.2)
+  Caused by: failed to write to file `C:\Users\u\AppData\Local\Kotoba\runtime\cache\archive-v0\a1\onnxruntime\capi\onnxruntime.dll`: There is not enough space on the disk. (os error 112)

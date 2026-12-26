@@ -610,3 +610,40 @@ def test_marker_removal_whitespace_clean(tmp_path):
         '<p>It ended <a epub:type="noteref" href="#n1">1</a>. Then <a epub:type="noteref" href="#n2">*</a> it began.</p>',
     )
     assert out == ["It ended. Then it began."]
+
+
+# --------------------------------------------------------------------------
+# Chinese and Japanese
+# --------------------------------------------------------------------------
+
+
+def _kinds_and_texts(raw) -> list[tuple[str, str]]:
+    return [(b.boxclass, b.raw_text) for p in raw.pages for b in p.boxes]
+
+
+def test_readings_above_characters_are_not_text(tmp_path):
+    body = (
+        "<h2><ruby>吾輩<rt>わがはい</rt></ruby>は<ruby>猫<rp>（</rp><rt>ねこ</rt><rp>）</rp></ruby></h2>"
+        "<p><ruby><rb>名前</rb><rt>なまえ</rt></ruby>はまだ<i><ruby>無<rt>な</rt></ruby>い</i>。</p>"
+    )
+    raw = extract_epub(_write_epub(tmp_path, [_html_doc("d", "d.xhtml", body)]))
+    assert _kinds_and_texts(raw) == [("section-header", "吾輩は猫"), ("text", "名前はまだ無い。")]
+    assert raw.pages[0].boxes[1].emphasis == [(5, 7, "italic")]
+
+
+def test_line_ends_are_no_spaces_in_chinese(tmp_path):
+    body = "<p>寶玉卻明\n白，忙低了頭：\n“快請出甄\n爺來！”</p><p>one\ntwo 漢字\nthree</p><p>한국어\n문장</p>"
+    raw = extract_epub(_write_epub(tmp_path, [_html_doc("d", "d.xhtml", body)]))
+    assert [t for _, t in _kinds_and_texts(raw)] == ["寶玉卻明白，忙低了頭：“快請出甄爺來！”", "one two 漢字 three", "한국어 문장"]
+
+
+def test_chinese_chapters_written_as_paragraphs(tmp_path):
+    body = (
+        "<p>第一回　靈根育孕源流出</p><p>　　詩曰。\n　　又一段\n落。\n第二回　悟徹菩提\n話說。</p><p>第三回\n————————————-\n　　且說。</p><p>--------------------</p>"
+        "<p>第三回了．你怎么嘗不出來？</p>"
+    )
+    docs = [_html_doc("d", "d.xhtml", body), _html_doc("e", "e.xhtml", "<h2>License</h2><p>x</p>")]
+    path = _write_epub(tmp_path, docs, toc=[Toc("License", "e.xhtml")])
+    doc, _ = pipeline.run(path, PipelineOptions())
+    assert [c.title for c in doc.chapters] == ["第一回 靈根育孕源流出", "第二回 悟徹菩提", "第三回", "License"]
+    assert [b.text for b in doc.blocks if b.kind == "text"][:5] == ["詩曰。", "又一段落。", "話說。", "且說。", "第三回了.你怎么嘗不出來？"]

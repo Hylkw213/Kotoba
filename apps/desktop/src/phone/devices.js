@@ -18,7 +18,8 @@ const MAX_NETS = 8;
 
 const sha256 = (s) => crypto.createHash("sha256").update(s).digest();
 
-function createDevices({ phoneDir, fs = nodeFs, now = () => Date.now() } = {}) {
+/** @param {{ phoneDir: string, fs?: typeof nodeFs, now?: () => number }} options */
+function createDevices({ phoneDir, fs = nodeFs, now = () => Date.now() }) {
   const file = path.join(phoneDir, "devices.json");
 
   // In-memory copy so verify() doesn't hit the disk per request; only this
