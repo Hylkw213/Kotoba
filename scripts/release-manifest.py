@@ -23,10 +23,10 @@ app would only ever take the first.
     scripts/release-manifest.py DIR --version 1.0.0 [--require KIND,...]
         prints the manifest for the files in DIR (not in subfolders)
     scripts/release-manifest.py --dev-version RUN
-        prints the latest-build pre-release version: the next minor after
+        prints a test build's version: the next minor after
         apps/desktop/package.json's version, -dev.RUN (0.2.0 -> 0.3.0-dev.RUN)
 
-Used by .github/workflows/package.yml (the release and latest-build jobs);
+Used by .github/workflows/package.yml (the release and test-build jobs);
 a manual release runs the same. Tested by
 apps/desktop/test/releasemanifest.test.js.
 """
@@ -122,7 +122,7 @@ def main():
     p.add_argument("dir", nargs="?", help="folder with the release's files")
     p.add_argument("--version", help="the release's version (x.y.z, or x.y.z-dev.n)")
     p.add_argument("--require", default="", help="comma-separated kinds that must be there")
-    p.add_argument("--dev-version", type=int, metavar="RUN", help="print the latest-build version for this run number")
+    p.add_argument("--dev-version", type=int, metavar="RUN", help="print the test-build version for this run number")
     a = p.parse_args()
     if a.dev_version is not None:
         if a.dev_version < 1:

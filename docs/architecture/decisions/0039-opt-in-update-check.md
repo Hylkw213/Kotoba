@@ -6,7 +6,8 @@ Date: 2026-12-19
 
 Accepted. Adds one exception to "no network use after setup" (ADR 28);
 keeps ADR 30's rule that the window itself can't reach the network.
-Amended by ADR 47: on the AppImage and on Windows the user can now install
+Amended by ADR 51 (a second request, for the notes, once a new release was
+found) and by ADR 47: on the AppImage and on Windows the user can now install
 the new version from inside the app, still only on a click.
 
 ## Context
@@ -24,7 +25,7 @@ server by itself tells that server who uses it and when.
   (tested in `apps/desktop/test/updates.test.js`).
 - **The main process asks, not the window** (`apps/desktop/src/updates.js`):
   one GET to GitHub's `releases/latest` for this repository, which leaves
-  out drafts and pre-releases such as `latest-build`. Tags that aren't a
+  out drafts and pre-releases such as the test builds. Tags that aren't a
   plain `vX.Y.Z` are ignored too. No cookies, and the User-Agent is only
   "Kotoba", without the version. The settings page says GitHub is contacted
   and that it sees the IP address.

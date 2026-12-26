@@ -170,7 +170,7 @@ function Parts() {
           <RowButton highlight className="gallery-row">Row with a hover</RowButton>
           <RowButton active className="gallery-row">Active row</RowButton>
           <NavItem icon={<IconSearch />} selected>Selected place</NavItem>
-          <NavItem icon={<IconSearch />}>Another place</NavItem>
+          <NavItem icon={<IconSearch />} badge={3} aria-label="Another place, 3 waiting">Another place</NavItem>
         </div>
       </Part>
       <Part name="Chip">

@@ -12,7 +12,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const { parseManifest, KINDS } = require("../src/updateinstall");
-const { parseTestBuild, isNewer } = require("../src/updates");
+const { isNewer, isTestVersion } = require("../src/updates");
 
 const REPO = path.join(__dirname, "..", "..", "..");
 const SCRIPT = path.join(REPO, "scripts", "release-manifest.py");
@@ -67,11 +67,11 @@ test("a release's manifest lists every package with its kind, size and hash, and
   assert.equal(parsed.schema, schema());
 });
 
-test("latest-build: fixed names and a pre-release version", () => {
+test("a test build: a pre-release version the app reads", () => {
   const dir = folder({
-    "Kotoba-x86_64.AppImage": "a",
-    "Kotoba-windows-x64-setup.exe": "b",
-    "Kotoba-x86_64.deb": "c",
+    "Kotoba-1.1.0-dev.57-x86_64.AppImage": "a",
+    "Kotoba-1.1.0-dev.57-windows-x64-setup.exe": "b",
+    "kotoba-audiobooks_1.1.0-dev.57_amd64.deb": "c",
   });
   const dev = run(["--dev-version", "57"]);
   assert.equal(dev.code, 0, dev.err);
@@ -83,7 +83,7 @@ test("latest-build: fixed names and a pre-release version", () => {
   const json = JSON.parse(r.out);
   // updates.js (#321) takes it as a test build, newer than this version
   // and older than the release it leads to.
-  assert.ok(parseTestBuild(json), "updates.js doesn't take it as a test build");
+  assert.ok(isTestVersion(json.version), "updates.js doesn't take it as a test build");
   assert.ok(isNewer(version, pkg.join(".")));
   assert.ok(isNewer(`${pkg[0]}.${Number(pkg[1]) + 1}.0`, version));
   const parsed = parseManifest(json, version);

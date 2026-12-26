@@ -43,7 +43,9 @@ function ForceInstall({
         <li>Expect errors: your library may not open at all.</li>
         <li>
           Your library is backed up first, to <strong>Documents › Kotoba backups</strong>. To go back, install Kotoba{" "}
-          {currentVersion} again from this list, then restore that backup in Settings › Backup if anything is missing.
+          {currentVersion} again, then restore that backup in Settings › Backup if anything is missing. If{" "}
+          {entry.version} doesn&apos;t start, download {currentVersion} from Kotoba&apos;s releases page on GitHub: your
+          library is still there.
         </li>
         <li>
           Versions released before Kotoba checked the library format don&apos;t check it at all: they open your library
@@ -99,7 +101,9 @@ function VersionRow({
   return (
     <li className="settings-version">
       <div className="settings-version-head">
-        <span className="settings-version-name">Kotoba {entry.version}</span>
+        <span className="settings-version-name">
+          {entry.testBuild ? "Test build" : "Kotoba"} {entry.version}
+        </span>
         {entry.installed && <span className="settings-version-tag">Installed</span>}
         {!entry.installed && entry.needsForce && (
           <span className="settings-version-note">
@@ -158,7 +162,8 @@ export function VersionList({ bridge, install, currentVersion }: { bridge: Updat
     <SettingsGroup title="All versions" id="settings-all-versions">
       <div className="settings-update">
         <Hint className="settings-desc">
-          Install any version from 1.0 on, an older one too. Your library is backed up before each install.
+          Install any version from 1.0 on, an older one too. Your library is backed up before each install; Kotoba keeps the
+          five newest of those backups, and the last one from before you left a release.
         </Hint>
         <Button className="settings-voice-button" disabled={loading} onClick={() => void load()}>
           {loading ? "Asking GitHub…" : list ? "Refresh the list" : "Show all versions"}

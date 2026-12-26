@@ -19,6 +19,7 @@ import {
 import { StatsTab } from "./StatsTab";
 import { AppearanceSetting } from "./AppearanceSetting";
 import { UpdatesSetting } from "./UpdatesSetting";
+import { useAvailableUpdate } from "./useAvailableUpdate";
 import { BackupSetting } from "./BackupSetting";
 import { PerformanceSetting } from "./PerformanceSetting";
 import { PlaybackSetting } from "./PlaybackSetting";
@@ -285,6 +286,7 @@ export function SettingsDialog({
   const saver = useSettingsSaver();
   const desktop = getDesktopBridge();
 
+  const availableUpdate = useAvailableUpdate();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [category, setCategoryState] = useState<CategoryId>(initialCategory ?? lastCategory);
   function setCategory(id: CategoryId): void {
@@ -400,6 +402,8 @@ export function SettingsDialog({
                     aria-controls="settings-panel"
                     className="settings-nav-item"
                     icon={<Icon />}
+                    badge={id === "general" && availableUpdate ? 1 : 0}
+                    aria-label={id === "general" && availableUpdate ? `${label}, Kotoba ${availableUpdate} is available` : undefined}
                     onClick={() => setCategory(id)}
                   >
                     <span>{label}</span>

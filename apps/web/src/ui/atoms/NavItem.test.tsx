@@ -42,6 +42,22 @@ describe("NavItem", () => {
   });
 });
 
+describe("NavItem badge", () => {
+  it("shows a count, and nothing for 0", () => {
+    act(() =>
+      root.render(
+        <>
+          <NavItem badge={3}>Queue</NavItem>
+          <NavItem badge={0}>Library</NavItem>
+        </>,
+      ),
+    );
+    const badges = container.querySelectorAll(".ui-nav-item-badge");
+    expect([...badges].map((b) => b.textContent)).toEqual(["3"]);
+    expect(badges[0].getAttribute("aria-hidden")).toBe("true");
+  });
+});
+
 describe("TextButton", () => {
   it("is a plain button that can truncate", () => {
     act(() => root.render(<TextButton truncate>Dr. Jekyll and Mr. Hyde</TextButton>));

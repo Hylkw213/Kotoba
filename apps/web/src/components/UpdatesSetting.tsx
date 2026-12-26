@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AvailableUpdate, InstallState, UpdatesBridge, UpdatesState } from "../lib/desktop";
+import { UPDATE_MARK_EVENT } from "./useAvailableUpdate";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { VersionList } from "./VersionList";
 import { Button, ErrorText, Hint, ProgressBar, Switch } from "../ui";
@@ -73,6 +74,7 @@ export function InstallUpdate({
       <div className="settings-update-install">
         <Hint className="settings-desc" role="status">
           Kotoba {available.version} is downloaded and checked. {later ? whenLater : "Restart Kotoba to start using it."}
+          {!later && install.kind === "nsis" && " Its window stays away for up to a minute, then it opens by itself."}
         </Hint>
         {!later && (
           <div className="settings-update-actions">
@@ -110,6 +112,9 @@ export function InstallUpdate({
     </div>
   );
 }
+
+/** What a notice about a new version scrolls Settings to. */
+export const UPDATES_GROUP_ID = "settings-updates";
 
 /** Desktop only: the Updates group in Settings > General (ADR 0039). Nothing here uses the network
  * except the buttons and, once turned on, the weekly check. */
@@ -159,8 +164,27 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
       setState(await bridge.setTestBuilds!(on));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    // The confirmation says so: show the newest one right away.
+    if (on) await check();
+  }
+
+  async function skip(version: string | null) {
+    setError(null);
+    try {
+      setState(await bridge.skip!(version));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     }
   }
+
+  // The mark on Settings (useAvailableUpdate) follows what is shown here.
+  const marked = state?.available && !state.available.skipped ? state.available.version : null;
+  useEffect(() => {
+    if (state) window.dispatchEvent(new CustomEvent(UPDATE_MARK_EVENT, { detail: marked }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!state, marked]);
 
   async function setWeekly(on: boolean) {
     setError(null);
@@ -173,7 +197,7 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
 
   if (!state)
     return (
-      <SettingsGroup title="Updates">
+      <SettingsGroup title="Updates" id={UPDATES_GROUP_ID}>
         {error ? <ErrorText as="div" className="settings-error">{error}</ErrorText> : <p className="settings-loading">Loading…</p>}
       </SettingsGroup>
     );
@@ -183,7 +207,7 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
   const selfInstall = !!install?.self && !!bridge.install && !unwritable;
   return (
     <>
-      <SettingsGroup title="Updates">
+      <SettingsGroup title="Updates" id={UPDATES_GROUP_ID}>
         <SettingItem
           label="Check for updates"
           description="Asks GitHub, where Kotoba is published, for the latest version. Nothing about you, your computer or your books is sent; like any website, GitHub sees your IP address."
@@ -199,7 +223,7 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
           </ErrorText>
         )}
         <SettingItem
-          label="Check once a week"
+          label={state.testBuilds ? "Check once a day" : "Check once a week"}
           description="Kotoba checks by itself while it's open, and tells you when there's a new version. Off: it only checks when you press the button."
           htmlFor="settings-updates-weekly"
         >
@@ -210,7 +234,7 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
             <summary>Advanced</summary>
             <SettingItem
               label="Show test builds"
-              description="Also offers the newest test build: what's coming next, before it is released."
+              description="Also offers the newest test build: what's coming next, before it is released. A new one comes out every night something changed."
               htmlFor="settings-updates-test-builds"
             >
               <Switch
@@ -223,7 +247,8 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
               <div className="settings-confirm" role="alertdialog" aria-label="Show test builds?">
                 <Hint className="settings-desc">
                   Test builds are less tested than releases, and can change your library&apos;s format before a release
-                  does. Going back to a release may then need a forced downgrade or restoring a backup.
+                  does. Going back to a release may then need a forced downgrade or restoring a backup. Kotoba asks GitHub
+                  for the newest one right away.
                 </Hint>
                 <div className="settings-update-actions">
                   <Button className="settings-voice-button" onClick={() => void setTestBuilds(true)}>
@@ -268,6 +293,22 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
             <a href={available.url} target="_blank" rel="noreferrer">
               {packageManager || selfInstall ? "Read more on GitHub" : `Download Kotoba ${available.version} from GitHub`}
             </a>
+            {bridge.skip && !(install?.version === available.version && install.phase !== "idle" && install.phase !== "error") && (
+              <div className="settings-update-actions">
+                {available.skipped && (
+                  <Hint className="settings-desc">
+                    You skipped this version. Kotoba tells you again when there is a newer one.
+                  </Hint>
+                )}
+                <Button
+                  variant="link"
+                  className="dl-link"
+                  onClick={() => void skip(available.skipped ? null : available.version)}
+                >
+                  {available.skipped ? "Don't skip it" : "Skip this version"}
+                </Button>
+              </div>
+            )}
             {available.notes && (
               <div className="settings-update-notes" tabIndex={0} role="region" aria-label="Release notes">
                 {available.notes}

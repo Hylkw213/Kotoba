@@ -129,9 +129,9 @@ tagged `v1.2.3`. The desktop app and the phone app always share one version.
 While the version is `0.x` (pre-1.0), a breaking change bumps MINOR, not
 MAJOR. `1.0.0` is the maintainer's call.
 
-Merging to `main` is not a release. Every build of `main` goes to the
-[Latest build](https://github.com/Hylkw213/Kotoba/releases/tag/latest-build)
-pre-release; a version is cut when there's something worth shipping:
+Merging to `main` is not a release. Every night that `dev` changed, it is
+built and published as a test build, a pre-release tagged
+`test-X.Y.Z-dev.N` (`just test-build` makes one at once; ADR 51). A version is cut when there's something worth shipping:
 
 1. Check the release notes with `scripts/release.sh --notes Unreleased`: the
    entries in `changelog.d/` plus any under `## Unreleased` in `CHANGELOG.md`.

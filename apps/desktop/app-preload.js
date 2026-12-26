@@ -53,7 +53,9 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
     get: () => ipcRenderer.invoke("kotoba:updates:get"),
     check: () => ipcRenderer.invoke("kotoba:updates:check"),
     setWeekly: (on) => ipcRenderer.invoke("kotoba:updates:setWeekly", on),
-    // "Show test builds" (#321, off by default): latest-build in the check.
+    // "Skip this version": no notice or mark for it; null takes it back.
+    skip: (version) => ipcRenderer.invoke("kotoba:updates:skip", version),
+    // "Show test builds" (#321, off by default): the nightly ones, in the check and the list.
     setTestBuilds: (on) => ipcRenderer.invoke("kotoba:updates:setTestBuilds", on),
     onFound: (cb) => {
       const handler = (_event, release) => cb(release);

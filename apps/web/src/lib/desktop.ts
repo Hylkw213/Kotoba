@@ -94,8 +94,10 @@ export interface AvailableUpdate {
   url: string;
   /** Plain text. */
   notes: string;
-  /** The rolling `latest-build` test build (X.Y.Z-dev.N), not a release. */
+  /** A test build (X.Y.Z-dev.N), not a release. */
   testBuild?: boolean;
+  /** The user skipped it: still offered here, but no notice or mark. */
+  skipped?: boolean;
 }
 
 export interface UpdatesState {
@@ -104,7 +106,7 @@ export interface UpdatesState {
   isTestBuild?: boolean;
   /** "Show test builds" (Settings > Updates > Advanced), off by default. */
   testBuilds?: boolean;
-  /** The weekly check is on (off by default). */
+  /** The automatic check is on (off by default): weekly, or daily with test builds. */
   weekly: boolean;
   /** Epoch milliseconds of the last check that got an answer. */
   checkedAt: number | null;
@@ -126,6 +128,8 @@ export interface VersionEntry {
   fit: "same" | "newer" | "older" | "unknown";
   needsForce: boolean;
   installed: boolean;
+  /** Only listed while "Show test builds" is on. */
+  testBuild?: boolean;
 }
 
 export interface VersionList {
@@ -160,6 +164,8 @@ export interface UpdatesBridge {
   /** Asks GitHub for the latest release. */
   check(): Promise<UpdatesState | { error: string }>;
   setWeekly(on: boolean): Promise<UpdatesState>;
+  /** "Skip this version"; null takes it back. Optional: an older desktop has none. */
+  skip?(version: string | null): Promise<UpdatesState>;
   /** Show test builds. Optional: an older desktop has none. */
   setTestBuilds?(on: boolean): Promise<UpdatesState>;
   /** A weekly check found a new version. Returns an unsubscribe function. */

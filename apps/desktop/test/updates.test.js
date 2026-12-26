@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createUpdates, isNewer, isTestVersion, parseRelease, plainNotes, installedBy, LATEST_URL, TEST_MANIFEST_URL, WEEK_MS } = require("../src/updates");
+const { createUpdates, isNewer, isTestVersion, parseRelease, plainNotes, installedBy, parseTestBuilds, notesSince, LATEST_URL, LIST_URL, DAY_MS, WEEK_MS } = require("../src/updates");
 
 const release = (tag, extra = {}) => ({ tag_name: tag, draft: false, prerelease: false, body: "- **New** thing", ...extra });
 
@@ -13,7 +13,9 @@ function setup({ settings = {}, answer = release("v0.3.0"), version = "0.2.0" } 
   const s = { settings, answer, requests: [], found: [], time: 1_800_000_000_000, timer: null };
   const updates = createUpdates({
     fetch: async (url, opts) => {
-      s.requests.push({ url, opts });
+      // `requests` counts the checks: the list that follows a found release
+      // (for its notes) has tests of its own below.
+      if (url === LATEST_URL || (s.settings.updates || {}).testBuilds) s.requests.push({ url, opts });
       if (s.answer instanceof Error) throw s.answer;
       return s.answer.status ? { ok: false, status: s.answer.status } : { ok: true, status: 200, json: async () => s.answer };
     },
@@ -91,6 +93,7 @@ test("the button finds a new version, without turning the weekly check on", asyn
     version: "0.3.0",
     url: "https://github.com/Hylkw213/Kotoba/releases/tag/v0.3.0",
     notes: "• New thing",
+    skipped: false,
   });
   assert.equal(state.weekly, false);
   assert.deepEqual(s.found, []);
@@ -164,16 +167,16 @@ test("installedBy: only the AUR package's marker counts", (t) => {
 });
 
 // ---- test builds (#321) ----
-const TEST_MANIFEST = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/latest-build/release.json"), "utf8"));
+const testRelease = (version, extra = {}) => release(`test-${version}`, { prerelease: true, assets: [{ name: "release.json" }], ...extra });
 
-// A fake GitHub answering both the latest release and latest-build's release.json.
-function withTestBuilds({ settings = {}, version = "1.2.0", stable = release("v1.2.0"), test = TEST_MANIFEST } = {}) {
+// A fake GitHub answering both the latest release and the list of releases.
+function withTestBuilds({ settings = {}, version = "1.2.0", stable = release("v1.2.0"), list = [testRelease("1.3.0-dev.7"), release("v1.2.0")] } = {}) {
   const s = { settings, requests: [] };
   const updates = createUpdates({
     fetch: async (url, opts) => {
       s.requests.push({ url, opts });
       if (url === LATEST_URL) return { ok: true, status: 200, json: async () => stable };
-      if (url === TEST_MANIFEST_URL) return test ? { ok: true, status: 200, json: async () => test } : { ok: false, status: 404 };
+      if (url === LIST_URL) return { ok: true, status: 200, json: async () => list };
       return { ok: false, status: 404 };
     },
     readSettings: () => s.settings,
@@ -200,21 +203,20 @@ test("shown, the newer test build is offered, marked as one", async () => {
   const st = await updates.check();
   assert.deepEqual(
     s.requests.map((r) => r.url),
-    [LATEST_URL, TEST_MANIFEST_URL],
+    [LATEST_URL, LIST_URL],
   );
   assert.equal(st.available.version, "1.3.0-dev.7");
   assert.equal(st.available.testBuild, true);
-  assert.equal(st.available.url, "https://github.com/Hylkw213/Kotoba/releases/tag/latest-build");
+  assert.equal(st.available.url, "https://github.com/Hylkw213/Kotoba/releases/tag/test-1.3.0-dev.7");
+  assert.equal(st.available.notes, "• New thing");
   for (const { opts } of s.requests) assert.equal(opts.headers["User-Agent"], "Kotoba");
 });
 
 test("a release newer than the test build wins; no test build is fine", async () => {
   let { updates } = withTestBuilds({ version: "1.2.0", stable: release("v1.3.0"), settings: { updates: { testBuilds: true } } });
   assert.equal((await updates.check()).available.version, "1.3.0");
-  ({ updates } = withTestBuilds({ test: null, settings: { updates: { testBuilds: true } } }));
+  ({ updates } = withTestBuilds({ list: [], settings: { updates: { testBuilds: true } } }));
   assert.equal((await updates.check()).available, null);
-  ({ updates } = withTestBuilds({ test: { ...TEST_MANIFEST, version: "1.3.0" }, settings: { updates: { testBuilds: true } } }));
-  assert.equal((await updates.check()).available, null); // not a test build's version
 });
 
 test("turned off, test builds are hidden again and nothing is downgraded", async () => {
@@ -227,7 +229,7 @@ test("turned off, test builds are hidden again and nothing is downgraded", async
   assert.equal(st.isTestBuild, true);
   s.requests.length = 0;
   await updates.check();
-  assert.ok(!s.requests.some((r) => r.url === TEST_MANIFEST_URL));
+  assert.ok(!s.requests.some((r) => r.url === LIST_URL));
   // A release after the test build is offered as normal.
   st = await withTestBuilds({ version: "1.3.0-dev.7", stable: release("v1.3.0") }).updates.check();
   assert.equal(st.available.version, "1.3.0");
@@ -242,4 +244,76 @@ test("pre-release ordering: 1.0.0 < 1.1.0-dev.5 < 1.1.0-dev.6 < 1.1.0", () => {
   assert.ok(!isNewer("1.1.0-dev.5", "1.1.0-dev.5"));
   assert.ok(!isNewer("1.1.0-rc.1", "1.0.0"));
   assert.ok(isTestVersion("1.1.0-dev.5") && !isTestVersion("1.1.0"));
+});
+
+test("the newest published test build is picked, whatever the list's order", () => {
+  const list = parseTestBuilds([
+    testRelease("1.3.0-dev.9"),
+    testRelease("1.3.0-dev.10"),
+    testRelease("1.4.0-dev.12", { draft: true }), // still being uploaded
+    testRelease("1.4.0-dev.13", { assets: [] }),
+    testRelease("1.4.0-dev.14", { prerelease: false }),
+    release("v1.4.0-dev.15", { prerelease: true, assets: [{ name: "release.json" }] }),
+    release("test-1.4.0", { prerelease: true, assets: [{ name: "release.json" }] }),
+    release("latest-build", { prerelease: true, assets: [{ name: "release.json" }] }),
+    null,
+  ]);
+  assert.deepEqual(
+    list.map((r) => r.version),
+    ["1.3.0-dev.10", "1.3.0-dev.9"],
+  );
+  assert.deepEqual(parseTestBuilds({ message: "rate limited" }), []);
+});
+
+test("with test builds on, the automatic check is daily and says each version once", async () => {
+  const { s, updates } = setup({ settings: { updates: { weekly: true, testBuilds: true } }, answer: [testRelease("0.3.0-dev.7")] });
+  updates.start();
+  await s.advance(3 * DAY_MS + 60_000);
+  assert.equal(s.requests.length, 4 * 2);
+  assert.deepEqual(s.found, ["0.3.0-dev.7"]);
+  s.answer = [testRelease("0.3.0-dev.8")];
+  await s.advance(DAY_MS);
+  assert.deepEqual(s.found, ["0.3.0-dev.7", "0.3.0-dev.8"]);
+});
+
+test("notes: every test build since this copy, once each", () => {
+  const build = (n, ...changes) =>
+    testRelease(`1.3.0-dev.${n}`, {
+      body: `A test build.\n\n### Since the last test build\n\n${changes.map((c) => `- ${c}`).join("\n")}\n\n### Since Kotoba 1.2.0\n\n- **Everything**\n\nBuilt from commit abc.`,
+    });
+  const list = [build(9, "Nine"), build(8, "Eight", "Shared"), build(7, "Seven", "Shared"), build(6, "Six"), release("v1.2.0")];
+  assert.equal(notesSince(list, "1.3.0-dev.9", "1.3.0-dev.6"), "A test build.\n\nSince your version (1.3.0-dev.6)\n\n• Nine\n• Eight\n• Shared\n• Seven");
+  // This copy is no longer listed, or is the release itself: everything since the release.
+  for (const current of ["1.3.0-dev.5", "1.2.0"]) {
+    const notes = notesSince(list, "1.3.0-dev.9", current);
+    assert.match(notes, /Since Kotoba 1\.2\.0\n\n• Everything/);
+    assert.ok(!notes.includes("last test build"), notes);
+  }
+  // An older release also gets the notes of the one it missed.
+  assert.match(notesSince(list, "1.3.0-dev.9", "1.1.0"), /• Everything[\s\S]*Kotoba 1\.2\.0\n\n• New thing/);
+  assert.equal(notesSince(null, "1.3.0-dev.9", "1.2.0"), null);
+});
+
+test("notes: releases in between are in there too, and a failed list doesn't matter", async () => {
+  const list = [release("v1.4.0", { body: "- Four" }), release("v1.3.0", { body: "- Three" }), release("v1.2.0", { body: "- Two" }), testRelease("1.5.0-dev.1")];
+  const { s, updates } = withTestBuilds({ stable: list[0], list });
+  assert.equal((await updates.check()).available.notes, "Kotoba 1.4.0\n\n• Four\n\nKotoba 1.3.0\n\n• Three");
+  assert.deepEqual(s.requests.map((r) => r.url), [LATEST_URL, LIST_URL]);
+  const offline = withTestBuilds({ stable: list[0], list: /** @type {any} */ (null) });
+  assert.equal((await offline.updates.check()).available.notes, "• Four");
+});
+
+test("a skipped version gives no notice, until a newer one is found", async () => {
+  const { s, updates } = setup({ settings: { updates: { weekly: true } } });
+  assert.equal((await updates.check()).available.skipped, false);
+  assert.equal(updates.skip("0.3.0").available.skipped, true);
+  updates.start();
+  await s.advance(2 * WEEK_MS);
+  assert.deepEqual(s.found, []);
+  s.answer = release("v0.4.0");
+  await s.advance(WEEK_MS);
+  assert.deepEqual(s.found, ["0.4.0"]);
+  assert.equal(updates.state().available.skipped, false);
+  updates.skip("0.4.0");
+  assert.equal(updates.skip(null).available.skipped, false);
 });

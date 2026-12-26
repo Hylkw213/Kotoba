@@ -14,18 +14,18 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { getGithubJson } = require("./github");
+const { REPO, getGithubJson, isTestVersion, releaseTag } = require("./github");
 
-const REPO = "Hylkw213/Kotoba";
-// GitHub leaves drafts and pre-releases (our `latest-build`) out of this one.
+// GitHub leaves drafts and pre-releases (our test builds) out of this one.
 const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
 // The test builds channel (#321, off by default and hidden under Advanced):
-// the `latest-build` pre-release, rebuilt from main, versioned
-// X.Y.Z-dev.N in its release.json (#318). Only asked for while it is on.
-const TEST_TAG = "latest-build";
-const TEST_MANIFEST_URL = `https://github.com/${REPO}/releases/download/${TEST_TAG}/release.json`;
-const TEST_NOTES = "A test build of what's coming next, made from the newest changes. Less tested than a release: it can change the library's format before a release does.";
-const WEEK_MS = 7 * 24 * 3600 * 1000;
+// each one is a pre-release of its own, tagged test-X.Y.Z-dev.N and built
+// from `dev` every night something changed (ADR 51). The newest releases of
+// any kind: asked for while the switch is on, and otherwise only once a new
+// release was found, for the notes of the ones the user skipped.
+const LIST_URL = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
+const DAY_MS = 24 * 3600 * 1000;
+const WEEK_MS = 7 * DAY_MS;
 // How often an open app looks whether a week has passed (no network), and so
 // also how soon a weekly check that found no connection is tried again.
 const TICK_MS = 6 * 3600 * 1000;
@@ -47,8 +47,6 @@ function parseAnyVersion(text) {
   return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? null : Number(m[4])] : null;
 }
 
-const isTestVersion = (text) => !!parseAnyVersion(text) && parseAnyVersion(text)[3] !== null;
-
 // A test build comes before its release: 1.0.0 < 1.1.0-dev.5 < 1.1.0-dev.6 < 1.1.0.
 function isNewer(candidate, current) {
   const a = parseAnyVersion(candidate);
@@ -61,16 +59,24 @@ function isNewer(candidate, current) {
   return a[3] > b[3];
 }
 
-// latest-build's release.json as a found version, or null when it isn't a
-// test build's. The link is built here.
-function parseTestBuild(json) {
-  if (!json || typeof json !== "object" || !isTestVersion(json.version)) return null;
-  return {
-    version: json.version,
-    url: `https://github.com/${REPO}/releases/tag/${TEST_TAG}`,
-    notes: TEST_NOTES,
-    testBuild: true,
-  };
+// The test builds in GitHub's list of releases, newest first: published
+// pre-releases tagged test-X.Y.Z-dev.N that carry a release.json.
+function parseTestBuilds(json) {
+  if (!Array.isArray(json)) return [];
+  const out = [];
+  for (const r of json) {
+    if (!r || typeof r !== "object" || r.draft || !r.prerelease) continue;
+    const version = String(r.tag_name || "").replace(/^test-/, "");
+    if (!isTestVersion(version) || r.tag_name !== releaseTag(version)) continue;
+    if (!Array.isArray(r.assets) || !r.assets.some((a) => a && a.name === "release.json")) continue;
+    out.push({
+      version,
+      url: `https://github.com/${REPO}/releases/tag/${r.tag_name}`,
+      notes: plainNotes(r.body),
+      testBuild: true,
+    });
+  }
+  return out.sort((a, b) => (isNewer(a.version, b.version) ? -1 : 1));
 }
 
 // CHANGELOG.md's markdown as readable plain text: no checksums (the release
@@ -92,7 +98,7 @@ function plainNotes(body) {
     else if (line && last) out[out.length - 1] = `${last} ${line}`;
     else out.push(line);
   }
-  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 20_000);
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, NOTES_MAX);
 }
 
 // The release as the settings page shows it, or null if it isn't a
@@ -107,6 +113,42 @@ function parseRelease(json) {
   };
 }
 
+const NOTES_MAX = 20_000;
+const LAST_BUILD = "Since the last test build"; // scripts/publish-test-build.sh
+
+// What is new between this copy and `target`, from GitHub's list of
+// releases: also of the versions in between, which the user never had.
+// Null when the list doesn't say (then target's own notes do).
+function notesSince(json, target, currentVersion) {
+  if (!Array.isArray(json)) return null;
+  const between = json
+    .filter((r) => r && typeof r === "object" && !r.draft)
+    .map((r) => ({ version: String(r.tag_name || "").replace(/^(test-|v)/, ""), tag: r.tag_name, body: String(r.body || "").replace(/\r\n/g, "\n") }))
+    .filter((r) => parseAnyVersion(r.version) && r.tag === releaseTag(r.version))
+    .filter((r) => !isNewer(r.version, target) && !isNewer(currentVersion, r.version))
+    .sort((a, b) => (isNewer(a.version, b.version) ? -1 : 1));
+  const newer = between.filter((r) => r.version !== currentVersion);
+  const releases = newer.filter((r) => !isTestVersion(r.version)).map((r) => `Kotoba ${r.version}\n\n${plainNotes(r.body)}`);
+  if (!isTestVersion(target)) return releases.length > 1 ? releases.join("\n\n").slice(0, NOTES_MAX) : null;
+
+  const build = newer.find((r) => r.version === target);
+  if (!build) return null;
+  const sections = (body) => body.split(/^(?=### )/m);
+  const isLast = (s) => s.startsWith(`### ${LAST_BUILD}\n`);
+  // From one test build to another: every build's own changes, if the list
+  // still goes back to this copy.
+  const builds = newer.filter((r) => isTestVersion(r.version));
+  const changes = builds.map((r) => sections(r.body).find(isLast));
+  if (isTestVersion(currentVersion) && between.length > newer.length && changes.every(Boolean)) {
+    const lines = new Set(changes.flatMap((s) => String(s).split("\n").filter((l) => l.startsWith("- "))));
+    return plainNotes(`${sections(build.body)[0]}\n### Since your version (${currentVersion})\n\n${[...lines].join("\n")}`);
+  }
+  // From a release (or a test build long gone): everything since the last
+  // release, and the releases in between.
+  const all = plainNotes(sections(build.body).filter((s) => !isLast(s)).join(""));
+  return [all, ...releases].join("\n\n").slice(0, NOTES_MAX);
+}
+
 // "aur" when the AUR package installed this copy (packaging/aur/PKGBUILD
 // writes the marker): pacman owns the files, so the user updates there.
 function installedBy(resourcesPath) {
@@ -119,7 +161,7 @@ function installedBy(resourcesPath) {
 
 // `onFound(release)`: a weekly check (never the button) found a new version.
 // settings.json keeps { updates: { weekly, checkedAt, latest, testBuilds,
-// latestTest } }.
+// latestTest, notified, skipped } }.
 function createUpdates({
   fetch,
   readSettings,
@@ -147,7 +189,7 @@ function createUpdates({
   const testBuilds = () => saved().testBuilds === true;
 
   function state() {
-    const { checkedAt, latest, latestTest } = saved();
+    const { checkedAt, latest, latestTest, skipped } = saved();
     // Gone by itself once that version is installed. A test build only
     // while the switch is on, and only when it is newer than the release.
     let available = latest && isNewer(latest.version, currentVersion) ? latest : null;
@@ -159,18 +201,23 @@ function createUpdates({
       weekly: weekly(),
       testBuilds: testBuilds(),
       checkedAt: typeof checkedAt === "number" ? checkedAt : null,
-      available,
+      available: available && { ...available, skipped: available.version === skipped },
       packageManager,
       install: installer ? installer.state() : null,
     };
   }
 
-  const getJson = (url, accept, missingOk = false) => getGithubJson(fetch, url, accept, { missingOk, log, label: "update check" });
+  const getJson = (url) => getGithubJson(fetch, url, "application/vnd.github+json", { log, label: "update check" });
 
   async function request() {
-    const latest = parseRelease(await getJson(LATEST_URL, "application/vnd.github+json"));
-    // The test build only while the switch is on: off, no request is made.
-    const latestTest = testBuilds() ? parseTestBuild(await getJson(TEST_MANIFEST_URL, "application/json", true)) : null;
+    const latest = parseRelease(await getJson(LATEST_URL));
+    const newRelease = !!latest && isNewer(latest.version, currentVersion);
+    // The list only for test builds, while the switch is on, or for the notes
+    // of the releases in between: without it the newest one's have to do.
+    const list = testBuilds() ? await getJson(LIST_URL) : newRelease ? await getJson(LIST_URL).catch(() => null) : null;
+    const latestTest = (testBuilds() && parseTestBuilds(list)[0]) || null;
+    for (const found of [latest, latestTest])
+      if (found && isNewer(found.version, currentVersion)) found.notes = notesSince(list, found.version, currentVersion) || found.notes;
     save({ checkedAt: now(), latest, latestTest });
     return state();
   }
@@ -185,10 +232,11 @@ function createUpdates({
     return inFlight;
   }
 
+  // Once a week; once a day with test builds on, which come out nightly.
   function due() {
     const { checkedAt } = saved();
     // A time in the future means the clock was wrong then.
-    return typeof checkedAt !== "number" || checkedAt > now() || now() - checkedAt >= WEEK_MS;
+    return typeof checkedAt !== "number" || checkedAt > now() || now() - checkedAt >= (testBuilds() ? DAY_MS : WEEK_MS);
   }
 
   function schedule(ms) {
@@ -203,7 +251,12 @@ function createUpdates({
     if (due()) {
       try {
         const { available } = await check();
-        if (available && running) onFound(available);
+        // The daily check says each version once; the weekly one repeats itself.
+        const again = testBuilds() && !!available && saved().notified === available.version;
+        if (available && running && !again && !available.skipped) {
+          save({ notified: available.version });
+          onFound(available);
+        }
       } catch {
         // No connection: quietly try again at the next tick.
       }
@@ -222,6 +275,12 @@ function createUpdates({
     // Off only hides test builds again: nothing is downgraded.
     setTestBuilds(on) {
       save({ testBuilds: on === true, ...(on === true ? {} : { latestTest: null }) });
+      return state();
+    },
+    // "Skip this version": no notice and no mark until a newer one is found.
+    // null takes it back.
+    skip(version) {
+      save({ skipped: parseAnyVersion(version) ? version : null });
       return state();
     },
     start() {
@@ -243,10 +302,11 @@ module.exports = {
   isTestVersion,
   plainNotes,
   parseRelease,
-  parseTestBuild,
+  parseTestBuilds,
   installedBy,
   LATEST_URL,
-  TEST_MANIFEST_URL,
-  TEST_TAG,
+  LIST_URL,
+  notesSince,
+  DAY_MS,
   WEEK_MS,
 };

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AvailableUpdate, InstallState, UpdatesBridge, UpdatesState } from "../lib/desktop";
 import { UpdatesSetting } from "./UpdatesSetting";
 import { UpdateToast } from "./UpdateToast";
+import { useAvailableUpdate } from "./useAvailableUpdate";
 
 const BASE: UpdatesState = { currentVersion: "0.2.0", weekly: false, checkedAt: null, available: null, packageManager: null };
 const NEW: AvailableUpdate = { version: "0.3.0", url: "https://github.com/Hylkw213/Kotoba/releases/tag/v0.3.0", notes: "• A thing" };
@@ -138,7 +139,8 @@ describe("UpdatesSetting", () => {
   });
 
   it("test builds: hidden under Advanced, off, and turned on only after confirming", async () => {
-    const b = bridge();
+    const newest: AvailableUpdate = { ...NEW, version: "0.3.0-dev.7", testBuild: true };
+    const b = bridge({ check: vi.fn(async () => ({ ...BASE, testBuilds: true, checkedAt: 1, available: newest })) });
     await show(<UpdatesSetting bridge={b} />);
     const details = container.querySelector<HTMLDetailsElement>("details.settings-advanced")!;
     expect(details.open).toBe(false);
@@ -156,10 +158,15 @@ describe("UpdatesSetting", () => {
     await act(async () => buttonNamed("Show test builds")!.click());
     expect(b.setTestBuilds).toHaveBeenCalledWith(true);
     expect(sw().checked).toBe(true);
+    // The newest one shows at once, and the automatic check is a daily one.
+    expect(b.check).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain("Test build 0.3.0-dev.7 is available");
+    expect(container.textContent).toContain("Check once a day");
 
     // Off needs no confirming: it only hides them again.
     await act(async () => sw().click());
     expect(b.setTestBuilds).toHaveBeenLastCalledWith(false);
+    expect(b.check).toHaveBeenCalledOnce();
   });
 
   it("marks a test build: the one offered and the one in use", async () => {
@@ -191,6 +198,41 @@ describe("UpdatesSetting", () => {
     await act(async () => container.querySelector<HTMLInputElement>("#settings-updates-weekly")!.click());
     expect(b.setWeekly).toHaveBeenCalledWith(true);
     expect(container.querySelector<HTMLInputElement>("#settings-updates-weekly")!.checked).toBe(true);
+  });
+});
+
+describe("useAvailableUpdate", () => {
+  function Probe() {
+    return <p id="mark">{useAvailableUpdate() ?? "none"}</p>;
+  }
+  const mark = () => container.querySelector("#mark")!.textContent;
+
+  it("knows an update found earlier or now, and forgets a skipped one", async () => {
+    const skip = vi.fn(async (v: string | null) => ({ ...SELF, available: { ...NEW, skipped: v !== null } }));
+    const b = bridge({ get: async () => SELF, skip });
+    window.kotobaDesktop = { pickFolder: async () => null, updates: b };
+    await show(<Probe />);
+    expect(mark()).toBe("0.3.0");
+    await act(async () => found!({ ...NEW, version: "0.4.0" }));
+    expect(mark()).toBe("0.4.0");
+    await show(<><Probe /><UpdatesSetting bridge={b} /></>);
+    expect(mark()).toBe("0.3.0");
+    await act(async () => buttonNamed("Skip this version")!.click());
+    expect(skip).toHaveBeenLastCalledWith("0.3.0");
+    expect(mark()).toBe("none");
+    expect(container.textContent).toContain("You skipped this version");
+    expect(buttonNamed("Install Kotoba 0.3.0")).toBeTruthy(); // still possible
+    await act(async () => buttonNamed("Don't skip it")!.click());
+    expect(skip).toHaveBeenLastCalledWith(null);
+    expect(mark()).toBe("0.3.0");
+    expect(b.check).not.toHaveBeenCalled();
+  });
+  it("is nothing for a version skipped earlier, or in a browser", async () => {
+    await show(<Probe key="browser" />);
+    expect(mark()).toBe("none");
+    window.kotobaDesktop = { pickFolder: async () => null, updates: bridge({ get: async () => ({ ...SELF, available: { ...NEW, skipped: true } }) }) };
+    await show(<Probe key="skipped" />);
+    expect(mark()).toBe("none");
   });
 });
 
