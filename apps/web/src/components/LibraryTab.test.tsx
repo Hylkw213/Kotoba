@@ -11,7 +11,12 @@ vi.mock("../api/sse", () => ({ globalEventsUrl: () => "/events", subscribeToEven
 vi.mock("../api/client", async (original) => ({
   ...(await original<object>()),
   getLibraryStatus: async () => ({ reachable: true }),
-  listCollections: async () => [{ id: "c1", name: "Trip" }],
+  listCollections: async () => collections,
+  createCollection: async (name: string) => {
+    const made = { id: "c2", name };
+    collections = [...collections, made];
+    return made;
+  },
 }));
 vi.mock("./Library", () => ({ Library: () => null }));
 vi.mock("./ContinueRow", () => ({ ContinueRow: () => null }));
@@ -19,11 +24,13 @@ vi.mock("./TidyLibrary", () => ({ TidyNotice: () => null }));
 vi.mock("./AddToLearningDialog", () => ({ AddToLearningDialog: ({ files }: { files?: File[] }) => <p>learn {files?.[0]?.name}</p> }));
 vi.mock("../lib/useReferences", () => ({ useReferences: () => ({}) }));
 
+let collections = [{ id: "c1", name: "Trip" }];
 const book = new File(["x"], "a.epub");
 let root: Root;
 let box: HTMLDivElement;
 beforeEach(() => {
   localStorage.clear();
+  collections = [{ id: "c1", name: "Trip" }];
   box = document.body.appendChild(document.createElement("div"));
   root = createRoot(box);
   useReaderStore.setState({
@@ -42,12 +49,16 @@ const show = async (props: Partial<Parameters<typeof LibraryTab>[0]> = {}) => {
   await act(async () => root.render(<LibraryTab currentDocId={null} onSelect={() => {}} fullPage onAdd={onAdd} {...props} />));
   return onAdd;
 };
-const choose = () =>
+/** Chooses `files` in the file dialog, which opens the one with collections. */
+const choose = (files = [book]) =>
   act(async () => {
     const input = box.querySelector<HTMLInputElement>('input[type="file"]')!;
-    Object.defineProperty(input, "files", { value: [book], configurable: true });
+    Object.defineProperty(input, "files", { value: files, configurable: true });
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
+const add = () => act(async () => document.querySelector<HTMLButtonElement>('.add-books-dialog button[type="submit"]')!.click());
+const pick = (collection: string) =>
+  act(async () => [...document.querySelectorAll<HTMLButtonElement>(".add-books-into button")].find((b) => b.textContent === collection)!.click());
 
 describe("adding books in the library", () => {
   it("offers it among the tools of the page, as quiet as the others", async () => {
@@ -61,6 +72,7 @@ describe("adding books in the library", () => {
     await act(async () => items[1].click());
     expect(box.textContent).toContain("learn");
     await choose();
+    await add();
     expect(onAdd).toHaveBeenCalledWith([book], null);
   });
 
@@ -68,6 +80,7 @@ describe("adding books in the library", () => {
     localStorage.setItem("library.shelf", "c:c1");
     const onAdd = await show();
     await choose();
+    await add();
     expect(onAdd).toHaveBeenCalledWith([book], "c1");
     expect(localStorage.getItem("library.shelf")).toBe("c:c1");
   });
@@ -76,6 +89,7 @@ describe("adding books in the library", () => {
     localStorage.setItem("library.shelf", "finished");
     const onAdd = await show();
     await choose();
+    await add();
     expect(onAdd).toHaveBeenCalledWith([book], null);
     expect(localStorage.getItem("library.shelf")).not.toBe("finished");
   });
@@ -88,8 +102,51 @@ describe("adding books in the library", () => {
     root = createRoot(box);
     const again = await show({ dropped: [book] });
     expect(again).not.toHaveBeenCalled();
-    expect(box.querySelector(".ui-page-header-tools button")!.textContent).toBe("Add language book…");
+    expect(box.querySelector(".ui-page-header-tools button")!.textContent).toBe("Add book…");
     expect(box.textContent).toContain("learn a.epub");
+  });
+
+  it("puts them in the collection chosen for them, and shows it", async () => {
+    const onAdd = await show();
+    await choose();
+    expect(onAdd).not.toHaveBeenCalled();
+    await pick("Trip");
+    await add();
+    expect(onAdd).toHaveBeenCalledWith([book], "c1");
+    expect(localStorage.getItem("library.shelf")).toBe("c:c1");
+    expect(document.querySelector(".add-books-dialog")).toBeNull();
+  });
+
+  it("says at once which file can't be read, and leaves it out", async () => {
+    const onAdd = await show();
+    await choose([book, new File(["x"], "photo.png")]);
+    expect(document.querySelector(".add-books-files")!.textContent).toContain("photoOnly PDF, EPUB");
+    expect(document.querySelector('.add-books-dialog button[type="submit"]')!.textContent).toBe("Add book");
+    await add();
+    expect(onAdd).toHaveBeenCalledWith([book], null);
+  });
+
+  it("can leave the collection that is shown out", async () => {
+    localStorage.setItem("library.shelf", "c:c1");
+    const onAdd = await show();
+    await choose();
+    await pick("Trip");
+    await add();
+    expect(onAdd).toHaveBeenCalledWith([book], null);
+  });
+
+  it("makes a new collection there and then", async () => {
+    const onAdd = await show();
+    await choose();
+    await pick("New collection");
+    const name = document.querySelector<HTMLInputElement>('[aria-label="New collection name"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Summer");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(collections).toHaveLength(1); // not before the books are added
+    await add();
+    expect(onAdd).toHaveBeenCalledWith([book], "c2");
   });
 
   it("says how it is going and what couldn't be read", async () => {

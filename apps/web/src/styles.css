@@ -933,6 +933,22 @@ body.is-resizing * {
 
 .library-first-actions { display: flex; flex-wrap: wrap; gap: var(--space-5); }
 .library-tab-sync-error, .add-books-status { margin-bottom: var(--space-7); }
+/* The books just chosen, and the collection they go into. */
+.add-books-dialog { width: 27rem; }
+.add-books { display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-2) var(--space-9) var(--space-9); }
+.add-books-files { display: flex; flex-direction: column; gap: var(--space-6); max-height: 42vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.add-books-files li { display: flex; align-items: center; gap: var(--space-6); }
+.add-books-cover { display: flex; flex: none; align-items: center; justify-content: center; width: 36px; aspect-ratio: 2 / 3; border-radius: var(--radius-sm); background: var(--fill-subtle); box-shadow: inset 0 0 0 1px var(--border); color: var(--text-muted); font-size: var(--font-size-xs); overflow: hidden; }
+.add-books-cover img { width: 100%; height: 100%; border-radius: inherit; outline: 1px solid var(--border); outline-offset: -1px; object-fit: cover; }
+.add-books-file { display: flex; flex: 1; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.add-books-name { overflow: hidden; font-size: var(--font-size-lg); font-weight: var(--weight-medium); text-overflow: ellipsis; white-space: nowrap; }
+.add-books-about { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.add-books-into { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding-top: var(--space-7); border-top: 1px solid var(--border); }
+.add-books-label { flex-basis: 100%; margin-bottom: var(--space-2); }
+.add-books-chip { max-width: 100%; }
+.add-books-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.add-books-new { width: 11rem; }
+.add-books-submit { align-self: flex-end; }
 
 /* ---- tidying the library folder (TidyLibrary.tsx) ---- */
 

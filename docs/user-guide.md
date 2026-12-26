@@ -10,8 +10,9 @@ Choose **Add book… > Books to listen to** at the top of the library, or drop f
 window. With a library folder (see below) the book's file is put in that folder
 too, as soon as it is read in, so it holds every book. Nothing in the folder is
 overwritten, and a book you have already isn't added twice. If the folder can't
-be reached the book is in Kotoba at once and in the folder later. With a
-collection open, the new book goes into it. **Uploads** is only in the sidebar
+be reached the book is in Kotoba at once and in the folder later. Right
+after choosing the files you can put them in a collection, or in a new one; the
+collection that is open is picked for you. **Uploads** is only in the sidebar
 while some of your books aren't in the folder; to put such a book there, add its
 file again.
 
