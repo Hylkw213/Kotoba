@@ -104,19 +104,22 @@ Docker. Get it from the
 ### Linux (AppImage)
 
 1. Install the programs Kotoba uses from your distribution: ffmpeg,
-   espeak-ng, and tesseract with its English data.
+   espeak-ng, tesseract with its English data, and FUSE 2, which the
+   AppImage needs to start.
 
    ```sh
    # Debian / Ubuntu
-   sudo apt install ffmpeg espeak-ng tesseract-ocr tesseract-ocr-eng
+   sudo apt install ffmpeg espeak-ng tesseract-ocr tesseract-ocr-eng libfuse2
    # Fedora
-   sudo dnf install ffmpeg-free espeak-ng tesseract tesseract-langpack-eng
+   sudo dnf install ffmpeg-free espeak-ng tesseract tesseract-langpack-eng fuse fuse-libs
    # Arch
-   sudo pacman -S ffmpeg espeak-ng tesseract tesseract-data-eng
+   sudo pacman -S ffmpeg espeak-ng tesseract tesseract-data-eng fuse2
    ```
 
    If one is missing, Kotoba tells you at startup and shows the command
-   for your distribution.
+   for your distribution. It can't do that for FUSE: without it the
+   AppImage doesn't open at all, and a terminal shows
+   `error loading libfuse.so.2`.
 
    Scanned books in another language need Tesseract's data for it too, for
    example `tesseract-ocr-deu` (Debian / Ubuntu), `tesseract-langpack-deu`
