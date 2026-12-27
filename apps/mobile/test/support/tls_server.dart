@@ -80,12 +80,11 @@ class FakeDesktop {
   /// The version it tells the phone; null leaves it out (0.2.0 or older).
   String? appVersion;
 
-  /// The code a server without a phone offers (GET /phone/v1/offer); null: a
-  /// 404, like the desktop app. The name it goes by is [offerName].
-  String? offerCode;
-  String offerName = 'Shelf';
+  /// An always-on server ([listen]) has one; null: 404s, like the desktop app.
+  String? password;
+  String serverName = 'Shelf';
 
-  /// The body of the last POST /phone/v1/pair.
+  /// The body of the last POST /phone/v1/pair or login.
   Map<dynamic, dynamic>? pairBody;
 
   /// Makes GET /phone/v1/hello hang (a link that went silent).
@@ -170,6 +169,30 @@ class FakeDesktop {
   Future<bool> dial(int port, {SecurityContext? context}) async {
     _dialPort = port;
     final raw = await Socket.connect(InternetAddress.loopbackIPv4, port);
+    return _serve(raw, context);
+  }
+
+  ServerSocket? _listener;
+
+  /// Listens like an always-on server. Returns the port.
+  Future<int> listen([int port = 0]) async {
+    final l = await ServerSocket.bind(InternetAddress.loopbackIPv4, port);
+    _listener = l;
+    l.listen((raw) => _serve(raw, null).ignore());
+    return l.port;
+  }
+
+  /// As if it was turned off.
+  Future<void> hangUp() async {
+    await _listener?.close();
+    _listener = null;
+    for (final k in _sockets.toList()) {
+      k.destroy();
+    }
+    _sockets.clear();
+  }
+
+  Future<bool> _serve(Socket raw, SecurityContext? context) async {
     SecureSocket tls;
     try {
       tls = await SecureSocket.secureServer(
@@ -251,25 +274,32 @@ class FakeDesktop {
       await res.close();
     }
 
-    if (req.uri.path == '/phone/v1/offer') {
-      if (offerCode == null) return json(404, {'detail': 'Not found'});
+    if (req.uri.path == '/phone/v1/server') {
+      if (password == null) return json(404, {'detail': 'Not found'});
+      return json(200, {'desktop_id': desktopId, 'desktop_name': serverName});
+    }
+    if (req.uri.path == '/phone/v1/login') {
+      pairBody = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+      if (pairBody!['password'] != password) {
+        return json(401, {'detail': 'Wrong password'});
+      }
       return json(200, {
+        'device_id': 'dev1',
+        'device_secret': 'sekret',
         'desktop_id': desktopId,
-        'desktop_name': offerName,
-        'code': offerCode,
+        'desktop_name': serverName,
       });
     }
     if (req.uri.path == '/phone/v1/pair') {
       final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
       pairBody = body;
-      if (body['code'] == 'goodcode' || body['code'] == offerCode) {
+      if (body['code'] == 'goodcode') {
         return json(200, {
           'device_id': 'dev1',
           'device_secret': 'sekret',
           'desktop_id': desktopId,
           'desktop_name': 'Test Desktop',
           'app_version': ?appVersion,
-          if (offerCode != null) 'server': true,
         });
       }
       return json(401, {'error': 'bad code'});
@@ -279,8 +309,7 @@ class FakeDesktop {
     }
     switch ((req.method, req.uri.path)) {
       case ('DELETE', '/phone/v1/device'):
-      case ('POST', '/phone/v1/open'):
-        return json(200, {'expires_at': 1});
+        return json(200, {});
       case ('GET', '/phone/v1/hello'):
         if (helloHang) await Future<void>.delayed(const Duration(seconds: 30));
         return json(200, {
@@ -479,6 +508,7 @@ class FakeDesktop {
 
   Future<void> stop() async {
     _stopped = true;
+    await _listener?.close();
     idleTarget = 0;
     for (final k in _sockets) {
       k.destroy();

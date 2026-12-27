@@ -91,6 +91,7 @@ class SettingsScreen extends StatelessWidget {
         builder: (context, _) {
           final d = app.desktop;
           final fp = d?.fp ?? '';
+          final server = d?.isServer ?? false;
           // A column of at most 600 (centred) on wide screens.
           final side = math.max(
             0.0,
@@ -114,8 +115,12 @@ class SettingsScreen extends StatelessWidget {
                     )
                   else ...[
                     ListTile(
-                      title: const Text('Paired computer'),
-                      subtitle: Text(d?.name ?? 'None'),
+                      title: Text(server ? 'Server' : 'Paired computer'),
+                      subtitle: Text(
+                        server
+                            ? '${d!.name} (${d.addresses.first})'
+                            : d?.name ?? 'None',
+                      ),
                     ),
                     if (versionNote(
                           phone: appVersion,
@@ -132,7 +137,11 @@ class SettingsScreen extends StatelessWidget {
                       subtitle: Text(switch (app.status) {
                         ConnStatus.connected => 'Connected',
                         ConnStatus.connecting => 'Connecting…',
+                        ConnStatus.searching when server =>
+                          'Looking for your server…',
                         ConnStatus.searching => 'Looking for your computer…',
+                        ConnStatus.revoked when server =>
+                          'Signed out by the server',
                         ConnStatus.revoked => 'Removed on your computer',
                         ConnStatus.unpaired => 'Not paired',
                       }),
@@ -211,23 +220,9 @@ class SettingsScreen extends StatelessWidget {
                 const _Section('Pairing'),
                 _Group(
                   children: [
-                    if (app.onServer)
-                      ListTile(
-                        key: const Key('let-phone-pair'),
-                        enabled: app.isConnected,
-                        leading: const Icon(Icons.add_to_home_screen_rounded),
-                        title: const Text('Let another phone pair'),
-                        subtitle: Text(
-                          app.isConnected
-                              ? 'Opens ${d?.name ?? 'your server'} to one more '
-                                    'phone for 5 minutes'
-                              : 'When ${d?.name ?? 'your server'} is in reach',
-                        ),
-                        onTap: () => _letAnotherPair(context, app),
-                      ),
                     ListTile(
                       leading: const Icon(Icons.qr_code_scanner_rounded),
-                      title: const Text('Re-pair'),
+                      title: Text(server ? 'Connect again' : 'Re-pair'),
                       subtitle: const Text(
                         'With this or another computer or server',
                       ),
@@ -243,7 +238,7 @@ class SettingsScreen extends StatelessWidget {
                         color: Theme.of(context).colorScheme.error,
                       ),
                       title: Text(
-                        'Forget this computer',
+                        server ? 'Sign out' : 'Forget this computer',
                         style: TextStyle(
                           color: Theme.of(context).colorScheme.error,
                         ),
@@ -307,28 +302,15 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _letAnotherPair(BuildContext context, AppState app) async {
-    final name = app.desktop?.name ?? 'your server';
-    String said;
-    try {
-      await app.api!.letAnotherPhonePair();
-      said =
-          'On the other phone, open Kotoba, choose "$pairLabel", and tap '
-          '$name.';
-    } catch (_) {
-      said = "Couldn't reach $name. Try again.";
-    }
-    if (context.mounted) showMessage(context, said);
-  }
-
   Future<void> _forget(BuildContext context, AppState app) async {
+    final server = app.desktop?.isServer ?? false;
     final ok = await showConfirmDialog(
       context,
-      title: 'Forget this computer?',
+      title: server ? 'Sign out?' : 'Forget this computer?',
       message:
-          'You will need to pair again to connect. '
+          '${server ? 'You will need the password to connect again.' : 'You will need to pair again to connect.'} '
           'Downloaded books stay on this phone.',
-      confirmLabel: 'Forget',
+      confirmLabel: server ? 'Sign out' : 'Forget',
     );
     if (ok == true) await app.forget();
   }

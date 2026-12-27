@@ -251,6 +251,25 @@ class KotobaApi {
     return PairResult.fromJson(j as Map<String, dynamic>);
   }
 
+  /// Signs in on an always-on server: [pair] with a password.
+  Future<PairResult> signIn(
+    String password,
+    String deviceName, {
+    Credentials? replaces,
+  }) async {
+    final j = await _json(
+      'POST',
+      '/phone/v1/login',
+      jsonBody: {
+        'password': password,
+        'device_name': deviceName,
+        'replaces': ?replaces?.bearer,
+      },
+      auth: false,
+    );
+    return PairResult.fromJson(j as Map<String, dynamic>);
+  }
+
   Future<Hello> hello({Duration? timeout}) async {
     final j = await _json(
       'GET',
@@ -260,11 +279,6 @@ class KotobaApi {
     );
     return Hello.fromJson(j as Map<String, dynamic>);
   }
-
-  /// Lets one more phone pair with the server this one is paired with, for
-  /// 5 minutes ([Hello.isServer] only).
-  Future<void> letAnotherPhonePair() =>
-      _json('POST', '/phone/v1/open', timeout: const Duration(seconds: 10));
 
   /// Has the computer forget this phone too.
   Future<void> unpairThisPhone() => _json(

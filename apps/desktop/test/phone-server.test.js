@@ -10,6 +10,7 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
+const https = require("node:https");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
@@ -182,10 +183,9 @@ async function fakePhone({ fingerprint, pin = fingerprint, handshake = true } = 
 
 const FAST = { knownMs: 80, pairingSweepMs: 80, netPollMs: 80, unreachableSweepMs: 60000, sweepConnectMs: 400, handshakeMs: 1500, candidateWaitMs: 5000, knownConnectMs: 500 };
 
-function makeService({ dataDir, api, phonePort, hosts = ["127.0.0.1"], extraHosts = [], interfaces = () => ({}), options = {}, timeouts, desktopName = "testbox", samplesDirs = [], claimable = false }) {
+function makeService({ dataDir, api, phonePort, hosts = ["127.0.0.1"], extraHosts = [], interfaces = () => ({}), options = {}, timeouts, desktopName = "testbox", samplesDirs = [] }) {
   return new PhoneService({
     samplesDirs,
-    claimable,
     userDataDir: dataDir,
     apiSocket: api.sock,
     apiToken: TOKEN,
@@ -953,86 +953,155 @@ test("SSE /api/phone/remote streams through the proxy unbuffered and survives pa
   await until(() => s.api.sseClosed.count === 1, 3000, "upstream closed");
 });
 
-// -- a server without a screen (src/phone/claim.js) --------------------------
+// -- an always-on server (src/phone/listener.js, password.js) -----------------
 
-const askOffer = (phone) => phone.request({ path: "/phone/v1/offer" });
-const pairWith = (phone, code, name = "Pixel") =>
-  phone.request({ method: "POST", path: "/phone/v1/pair", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, device_name: name }) });
-const CLAIM = { claimable: true, options: { openSweepMs: 80, followMs: 50 } };
+const PASSWORD = "correct horse";
 
-test("claim: a server without a phone offers itself, the first phone gets it, then it is closed", async (t) => {
-  const { phone, svc, identity } = await setup(t, { serviceOpts: CLAIM });
-  await svc.start(); // nobody asked for a pairing code
-  const offer = await askOffer(phone);
-  assert.equal(offer.status, 200);
-  assert.equal(offer.json.desktop_id, identity.desktopId);
-  assert.equal(offer.json.desktop_name, "testbox");
+// A server that listens, and a phone that connects to it.
+async function setupServer(t, { password = PASSWORD, options = {} } = {}) {
+  const api = await fakeApi();
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-server-data-"));
+  const svc = new PhoneService({ userDataDir: dataDir, apiSocket: api.sock, apiToken: TOKEN, desktopName: "Shelf", appVersion: "1.2.3", listen: { port: 0, host: "127.0.0.1", options } });
+  const events = [];
+  svc.on("status", (e) => events.push(e));
+  if (password) await svc.password.set(password);
+  const { fingerprint } = await svc.start();
+  const port = svc.dialer.port();
+  t.after(async () => {
+    await svc.stop();
+    await api.close();
+  });
+  const agent = new https.Agent({ keepAlive: false, rejectUnauthorized: false });
+  const request = ({ method = "GET", path: p, headers = {}, body } = {}) =>
+    new Promise((resolve, reject) => {
+      const req = https.request({ agent, host: "127.0.0.1", port, method, path: p, headers }, (res) => {
+        const pin = /** @type {tls.TLSSocket} */ (res.socket).getPeerCertificate().raw;
+        let text = "";
+        res.on("data", (c) => (text += c));
+        res.on("end", () => resolve({ status: res.statusCode, json: text ? JSON.parse(text) : null, fp: crypto.createHash("sha256").update(pin).digest("hex") }));
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+  const signIn = (pw, more = {}) =>
+    request({ method: "POST", path: "/phone/v1/login", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: pw, device_name: "Pixel", ...more }) });
+  return { api, svc, events, dataDir, port, fingerprint, request, signIn };
+}
 
-  assert.equal((await pairWith(phone, "wrong")).status, 401);
-  const paired = await pairWith(phone, offer.json.code);
-  assert.equal(paired.status, 200);
-  assert.equal(paired.json.server, true);
-  assert.equal(svc.listDevices().length, 1);
+test("server: says who it is, takes the password, and then the phone's own secret", async (t) => {
+  const s = await setupServer(t);
+  const who = await s.request({ path: "/phone/v1/server" });
+  assert.equal(who.status, 200);
+  assert.equal(who.json.desktop_name, "Shelf");
+  assert.equal(who.fp, s.fingerprint);
+  assert.equal((await s.request({ path: "/api/docs" })).status, 401);
 
-  assert.equal((await askOffer(phone)).status, 404);
-  assert.equal((await pairWith(phone, offer.json.code)).status, 401, "a code lets one phone in");
+  assert.equal((await s.signIn("wrong")).status, 401);
+  assert.equal((await s.signIn(undefined)).status, 401);
+  const res = await s.signIn(PASSWORD);
+  assert.equal(res.status, 200);
+  assert.equal((await s.request({ path: "/api/docs", headers: authOf(res.json) })).status, 200);
+  assert.ok(s.events.some((e) => e.type === "connected" && e.deviceId === res.json.device_id));
+  await until(() => s.events.some((e) => e.type === "disconnected"), 2000, "a disconnect once its sockets are gone");
+
+  // Any number of phones, and none of this in the files in plain text.
+  assert.equal((await s.signIn(PASSWORD)).status, 200);
+  assert.equal(s.svc.listDevices().length, 2);
+  for (const f of ["password.json", "devices.json"]) {
+    const file = path.join(s.dataDir, "phone", f);
+    assert.ok(!fs.readFileSync(file, "utf8").includes(PASSWORD));
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  }
+  await assert.rejects(s.svc.createPairing(), /password/);
 });
 
-test("claim: a paired phone lets one more in; a stranger can't", async (t) => {
-  const { phone, svc } = await setup(t, { serviceOpts: CLAIM });
-  await svc.start();
-  const first = (await pairWith(phone, (await askOffer(phone)).json.code)).json;
-  assert.equal((await phone.request({ method: "POST", path: "/phone/v1/open" })).status, 401);
-  assert.equal((await askOffer(phone)).status, 404);
-
-  const opened = await phone.request({ method: "POST", path: "/phone/v1/open", headers: authOf(first) });
-  assert.equal(opened.status, 200);
-  assert.ok(opened.json.expires_at > Date.now());
-  assert.equal((await pairWith(phone, (await askOffer(phone)).json.code, "Tablet")).status, 200);
-  assert.deepEqual(svc.listDevices().map((d) => d.name).sort(), ["Pixel", "Tablet"]);
-  assert.equal((await askOffer(phone)).status, 404, "closed again after one");
+test("server: no password yet, and signing out", async (t) => {
+  const s = await setupServer(t, { password: null });
+  assert.equal((await s.signIn("")).status, 409);
+  await assert.rejects(s.svc.password.set("short"), /at least 8/);
+  await s.svc.password.set(PASSWORD);
+  const res = await s.signIn(PASSWORD);
+  assert.equal((await s.request({ method: "DELETE", path: "/phone/v1/device", headers: authOf(res.json) })).status, 204);
+  await until(() => s.svc.listDevices().length === 0, 2000, "the phone to be gone");
+  assert.equal((await s.request({ path: "/phone/v1/hello", headers: authOf(res.json) })).status, 401);
 });
 
-test("claim: a phone that forgets the server frees it", async (t) => {
-  const { phone, svc, events } = await setup(t, { serviceOpts: CLAIM });
-  await svc.start();
-  const first = (await pairWith(phone, (await askOffer(phone)).json.code)).json;
-  assert.equal((await phone.request({ method: "DELETE", path: "/phone/v1/device", headers: authOf(first) })).status, 204);
-  await until(() => svc.listDevices().length === 0, 2000, "the phone to be gone");
-  assert.ok(events.some((e) => e.type === "unpaired" && e.device.name === "Pixel"));
-  // Its old sockets close meanwhile; one of those can still be picked.
-  const offer = await until(() => askOffer(phone).catch(() => null), 2000, "an offer");
-  assert.equal(offer.status, 200);
+test("server: ten wrong passwords and the address has to wait, also when sent at once", async (t) => {
+  const s = await setupServer(t);
+  let now = 1e6;
+  const { createPassword, BLOCK_MS } = require("../src/phone/password");
+  const pw = createPassword({ phoneDir: path.join(s.dataDir, "phone"), now: () => now });
+  const tries = [];
+  for (let i = 0; i < 5; i++) tries.push(...(await Promise.all([1, 2, 3].map(() => pw.check("nope", "10.0.0.9")))));
+  assert.equal(tries.filter((r) => r === "wrong").length, 10);
+  assert.equal(await pw.check(PASSWORD, "10.0.0.9"), "blocked");
+  assert.equal(await pw.check(PASSWORD, "10.0.0.8"), "ok");
+  now += BLOCK_MS;
+  assert.equal(await pw.check(PASSWORD, "10.0.0.9"), "ok");
+});
+
+test("server: a socket that never signs in is closed; idle ones of a phone stay", async (t) => {
+  const s = await setupServer(t, { options: { waitMs: 200, handshakeMs: 200 } });
+  const open = () =>
+    new Promise((resolve, reject) => {
+      const c = tls.connect({ host: "127.0.0.1", port: s.port, rejectUnauthorized: false }, () => resolve(c));
+      c.on("error", reject);
+      c.resume();
+    });
+  const silent = net.connect(s.port, "127.0.0.1");
+  silent.on("error", () => {});
+  const stranger = await open();
+  await Promise.all([silent, stranger].map((c) => new Promise((r) => c.once("close", r))));
+
+  // One socket that is signed in keeps the phone's others.
+  const { json } = await s.signIn(PASSWORD);
+  const main = await open();
+  main.write(`GET /phone/v1/hello HTTP/1.1\r\nhost: x\r\nauthorization: ${authOf(json).authorization}\r\n\r\n`);
+  await new Promise((r) => main.once("data", r));
+  const idle = await open();
+  await sleep(600);
+  assert.equal(idle.destroyed, false);
+  main.destroy();
+  await new Promise((r) => idle.once("close", r));
+});
+
+test("server: answers a phone that asks the network, and nothing else", async (t) => {
+  const s = await setupServer(t);
+  const socket = require("node:dgram").createSocket("udp4");
+  t.after(() => socket.close());
+  const answers = [];
+  socket.on("message", (m) => answers.push(JSON.parse(m.toString())));
+  socket.send("hello", s.port, "127.0.0.1");
+  socket.send("kotoba-server?", s.port, "127.0.0.1");
+  await until(() => answers.length, 2000, "an answer");
+  await sleep(100);
+  assert.deepEqual(answers.map((a) => [a.name, a.port]), [["Shelf", s.port]]);
+});
+
+test("server: only private addresses are served", () => {
+  const { isPrivate } = require("../src/phone/listener");
+  for (const ip of ["192.168.1.4", "10.1.2.3", "172.20.0.1", "100.101.102.103", "::ffff:192.168.1.4", "127.0.0.1"]) assert.ok(isPrivate(ip), ip);
+  for (const ip of ["8.8.8.8", "172.32.0.1", "100.128.0.1", "192.169.0.1", "", undefined, "::1"]) assert.ok(!isPrivate(ip), String(ip));
+});
+
+test("the desktop app has no password to sign in with", async (t) => {
+  const { phone, pair } = await setup(t);
+  const { res } = await pair();
+  assert.equal(res.status, 200);
+  assert.equal((await phone.request({ path: "/phone/v1/server" })).status, 404);
+  const login = { method: "POST", path: "/phone/v1/login", headers: { "content-type": "application/json" }, body: "{}" };
+  assert.equal((await phone.request(login)).status, 404);
 });
 
 test("pairing again replaces the phone's former self, and only its own", async (t) => {
-  const { phone, svc } = await setup(t, { serviceOpts: CLAIM });
-  await svc.start();
-  const first = (await pairWith(phone, (await askOffer(phone)).json.code)).json;
-  const again = async (replaces) => {
-    await phone.request({ method: "POST", path: "/phone/v1/open", headers: authOf(first) });
-    const { code } = (await askOffer(phone)).json;
-    return phone.request({ method: "POST", path: "/phone/v1/pair", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, device_name: "Again", replaces }) });
-  };
-  assert.equal((await again(`${first.device_id}.guess`)).status, 200);
+  const { signIn, svc, request } = await setupServer(t);
+  const first = (await signIn(PASSWORD)).json;
+  assert.equal((await signIn(PASSWORD, { replaces: `${first.device_id}.guess` })).status, 200);
   assert.equal(svc.listDevices().length, 2, "a wrong secret removes nobody");
-
-  const res = await again(`${first.device_id}.${first.device_secret}`);
-  assert.equal(res.status, 200);
+  const again = await signIn(PASSWORD, { replaces: `${first.device_id}.${first.device_secret}` });
+  assert.equal(again.status, 200);
   await until(() => !svc.listDevices().some((d) => d.id === first.device_id), 2000, "the former self to be gone");
-  const hello = await until(() => phone.request({ path: "/phone/v1/hello", headers: authOf(res.json) }).catch(() => null), 2000, "a hello");
-  assert.equal(hello.status, 200);
-});
-
-test("claim: the desktop app never offers itself", async (t) => {
-  const { phone, svc, pair } = await setup(t);
-  await svc.start();
-  await sleep(300);
-  assert.equal(phone.accepted?.() ?? 0, 0);
-  const { res } = await pair();
-  assert.equal(res.json.server, undefined);
-  assert.equal((await askOffer(phone)).status, 404);
-  assert.equal((await phone.request({ method: "POST", path: "/phone/v1/open", headers: authOf(res.json) })).status, 404);
+  assert.equal((await request({ path: "/phone/v1/hello", headers: authOf(again.json) })).status, 200);
 });
 
 test("a book's text goes compressed to a phone that asks for it, and only then (#354)", async (t) => {

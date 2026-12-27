@@ -273,7 +273,7 @@ function tokenBucket(rate, now = Date.now) {
 // ECONNRESET" (a 502 for the phone; seen in a stress test).
 const API_AGENT = new http.Agent({ keepAlive: false });
 
-function createPhoneServer({ identity, devices, pairing, claim = null, inbox, exportWatch = null, desktopName, appVersion, apiSocket, apiToken, emit = /** @type {(event: Record<string, any>) => void} */ (() => {}), httpRequest = http.request, timeouts = /** @type {Record<string, number>} */ ({}), samplesDirs = [], onOffer = /** @type {(ip: string) => void} */ (() => {}), onOpen = () => {}, onForget = /** @type {(deviceId: string) => void} */ (() => {}) }) {
+function createPhoneServer({ identity, devices, pairing, password = null, inbox, exportWatch = null, desktopName, appVersion, apiSocket, apiToken, emit = /** @type {(event: Record<string, any>) => void} */ (() => {}), httpRequest = http.request, timeouts = /** @type {Record<string, number>} */ ({}), samplesDirs = [], onForget = /** @type {(deviceId: string) => void} */ (() => {}) }) {
   const preAuthIdleMs = timeouts.preAuthIdleMs ?? PRE_AUTH_IDLE_MS;
   const streamIdleMs = timeouts.streamIdleMs ?? STREAM_IDLE_MS;
   const pairDeadlineMs = timeouts.pairDeadlineMs ?? PAIR_DEADLINE_MS;
@@ -323,17 +323,22 @@ function createPhoneServer({ identity, devices, pairing, claim = null, inbox, ex
     const deadline = setTimeout(() => req.socket.destroy(), pairDeadlineMs);
     res.on("close", () => clearTimeout(deadline));
     const body = await readJson(req);
-    if (!body || typeof body.code !== "string" || !(claim?.attempt(body.code) || pairing.attempt(body.code, ip))) {
+    if (!body || typeof body.code !== "string" || !pairing.attempt(body.code, ip)) {
       return sendJson(res, 401, { detail: "Invalid or expired pairing code" }, { connection: "close" });
     }
+    admit(req, res, body);
+  }
+
+  // Pairs the phone that sent `body`, and tells it its secret.
+  function admit(req, res, body) {
     const deviceName = typeof body.device_name === "string" && body.device_name.trim() ? body.device_name.trim() : "Phone";
     // A phone that pairs again says which one it was, so that it isn't listed
-    // twice (and a server isn't left with a phone that no longer exists).
+    // twice.
     const former = typeof body.replaces === "string" ? devices.verify(`Bearer ${body.replaces}`) : null;
     const { id, secret } = devices.pair(deviceName);
     socketDevice.set(req.socket, id);
     req.socket.setTimeout(streamIdleMs);
-    sendJson(res, 200, { device_id: id, device_secret: secret, desktop_id: identity.desktopId, desktop_name: desktopName, app_version: appVersion, server: claim?.enabled || undefined });
+    sendJson(res, 200, { device_id: id, device_secret: secret, desktop_id: identity.desktopId, desktop_name: desktopName, app_version: appVersion });
     server.emit("kotoba:authed", req.socket, id);
     const rec = devices.list().find((d) => d.id === id);
     const ms = (v) => (v ? Date.parse(v) : null);
@@ -341,15 +346,27 @@ function createPhoneServer({ identity, devices, pairing, claim = null, inbox, ex
     if (former) onForget(former.id);
   }
 
-  // A phone looking for a server (claim.js). 404 when closed, like any route
-  // it can't reach.
-  function handleOffer(req, res) {
+  // Signing in on an always-on server (password.js): what pairing by code is
+  // on the desktop app. 404 there, like any route a phone can't reach.
+  async function handleLogin(req, res) {
+    if (!password || req.method !== "POST") return sendJson(res, 404, { detail: "Not found" }, { connection: "close" });
     const ip = req.socket.remoteAddress || "";
     req.socket.setTimeout(preAuthIdleMs, () => req.socket.destroy());
-    const code = req.method === "GET" && pairLimiter.allow(ip) ? claim?.offer() : null;
-    if (!code) return sendJson(res, 404, { detail: "Not found" }, { connection: "close" });
-    sendJson(res, 200, { desktop_id: identity.desktopId, desktop_name: desktopName, code }, { connection: "close" });
-    onOffer(ip);
+    const deadline = setTimeout(() => req.socket.destroy(), pairDeadlineMs);
+    res.on("close", () => clearTimeout(deadline));
+    const body = await readJson(req);
+    const said = await password.check(body?.password, ip);
+    if (said === "ok") return admit(req, res, body);
+    if (said === "unset") return sendJson(res, 409, { detail: "This server has no password yet" }, { connection: "close" });
+    if (said === "blocked") return sendJson(res, 429, { detail: "Too many wrong passwords" }, { connection: "close" });
+    sendJson(res, 401, { detail: "Wrong password" }, { connection: "close" });
+  }
+
+  // Who we are, for a phone that is about to sign in.
+  function handleServer(req, res) {
+    req.socket.setTimeout(preAuthIdleMs, () => req.socket.destroy());
+    if (!password || req.method !== "GET") return sendJson(res, 404, { detail: "Not found" }, { connection: "close" });
+    sendJson(res, 200, { desktop_id: identity.desktopId, desktop_name: desktopName, app_version: appVersion }, { connection: "close" });
   }
 
   async function handleInboxPoll(req, res, device, url) {
@@ -555,26 +572,21 @@ function createPhoneServer({ identity, devices, pairing, claim = null, inbox, ex
     }
     const { pathname } = url;
     if (pathname === "/phone/v1/pair") return handlePair(req, res);
-    if (pathname === "/phone/v1/offer") return handleOffer(req, res);
+    if (pathname === "/phone/v1/login") return handleLogin(req, res);
+    if (pathname === "/phone/v1/server") return handleServer(req, res);
 
     const device = authenticate(req);
     if (!device) return unauthorized(res);
 
     if (pathname === "/phone/v1/hello" && req.method === "GET") {
       devices.touch(device.id);
-      return sendJson(res, 200, { desktop_id: identity.desktopId, desktop_name: desktopName, api_version: 1, app_version: appVersion, server: claim?.enabled || undefined });
+      return sendJson(res, 200, { desktop_id: identity.desktopId, desktop_name: desktopName, api_version: 1, app_version: appVersion });
     }
-    // The phone forgets this computer: so do we, and it can pair again.
+    // The phone forgets this computer: so do we.
     if (pathname === "/phone/v1/device" && req.method === "DELETE") {
       res.on("close", () => onForget(device.id));
       res.writeHead(204, { connection: "close" });
       return res.end();
-    }
-    // Let one more phone pair, without a code (claim.js).
-    if (pathname === "/phone/v1/open" && req.method === "POST" && claim?.enabled) {
-      const expiresAt = claim.open();
-      onOpen();
-      return sendJson(res, 200, { expires_at: expiresAt });
     }
     if (pathname === "/phone/v1/inbox" && req.method === "GET") return handleInboxPoll(req, res, device, url);
     if (pathname === "/phone/v1/inbox/ack" && req.method === "POST") return handleInboxAck(req, res, device);

@@ -1,5 +1,6 @@
 // Wire models (docs/phone-companion-plan.md). Pure Dart.
 
+import 'server_address.dart';
 import 'visible_text.dart';
 
 class Credentials {
@@ -16,7 +17,6 @@ class PairResult {
     required this.desktopId,
     required this.desktopName,
     this.appVersion = '',
-    this.isServer = false,
   });
   final String deviceId;
   final String deviceSecret;
@@ -26,17 +26,12 @@ class PairResult {
   /// The desktop's version of Kotoba; '' when it doesn't say (0.2.0 or older).
   final String appVersion;
 
-  /// An always-on server without a screen, not the desktop app: this phone
-  /// can let another one pair with it.
-  final bool isServer;
-
   factory PairResult.fromJson(Map<String, dynamic> j) => PairResult(
     deviceId: j['device_id'] as String,
     deviceSecret: j['device_secret'] as String,
     desktopId: j['desktop_id'] as String,
     desktopName: j['desktop_name'] as String,
     appVersion: j['app_version'] as String? ?? '',
-    isServer: j['server'] == true,
   );
 }
 
@@ -46,7 +41,6 @@ class Hello {
     this.desktopName,
     this.apiVersion, [
     this.appVersion = '',
-    this.isServer = false,
   ]);
   final String desktopId;
   final String desktopName;
@@ -55,15 +49,11 @@ class Hello {
   /// As [PairResult.appVersion].
   final String appVersion;
 
-  /// As [PairResult.isServer].
-  final bool isServer;
-
   factory Hello.fromJson(Map<String, dynamic> j) => Hello(
     j['desktop_id'] as String,
     j['desktop_name'] as String? ?? '',
     (j['api_version'] as num?)?.toInt() ?? 1,
     j['app_version'] as String? ?? '',
-    j['server'] == true,
   );
 }
 
@@ -799,17 +789,44 @@ class TransferCancelled implements Exception {
 
 /// What we remember about the paired desktop.
 class DesktopRecord {
-  const DesktopRecord({required this.id, required this.name, required this.fp});
+  const DesktopRecord({
+    required this.id,
+    required this.name,
+    required this.fp,
+    this.addresses = const [],
+  });
   final String id;
   final String name;
   final String fp;
 
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'fp': fp};
+  /// Where an always-on server is reached, the last that worked first; empty
+  /// for the desktop app, which connects to the phone.
+  final List<ServerAddress> addresses;
+  bool get isServer => addresses.isNotEmpty;
+
+  /// With [a] in front, and no more than a few older ones.
+  DesktopRecord reachedAt(ServerAddress a) => DesktopRecord(
+    id: id,
+    name: name,
+    fp: fp,
+    addresses: [a, ...addresses.where((x) => x != a)].take(4).toList(),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'fp': fp,
+    if (isServer) 'addresses': [for (final a in addresses) '$a'],
+  };
 
   factory DesktopRecord.fromJson(Map<String, dynamic> j) => DesktopRecord(
     id: j['id'] as String,
     name: j['name'] as String,
     fp: j['fp'] as String,
+    addresses: [
+      for (final a in j['addresses'] as List? ?? const [])
+        ServerAddress.parse(a as String),
+    ],
   );
 }
 

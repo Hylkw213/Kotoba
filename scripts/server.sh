@@ -2,16 +2,17 @@
 # Proof of concept (issue #166): an always-on Kotoba server for the phone.
 #
 #   ./scripts/server.sh up           build and start (again after a git pull)
-#   ./scripts/server.sh pair         show a QR code to pair with (the phone app finds a new server by itself)
-#   ./scripts/server.sh phones       list paired phones
-#   ./scripts/server.sh unpair ID    remove a paired phone
+#   ./scripts/server.sh password     set the password phones sign in with
+#   ./scripts/server.sh address      where phones reach it
+#   ./scripts/server.sh phones       list the phones that are signed in
+#   ./scripts/server.sh signout ID   sign a phone out
 #   ./scripts/server.sh stats        connections, memory and disk use
 #   ./scripts/server.sh logs         follow the logs
 #   ./scripts/server.sh backup       back up the library (--audio: prepared audio too)
 #   ./scripts/server.sh restore ZIP  replace the library with a backup's, also the desktop app's
 #   ./scripts/server.sh down         stop, until the next `up`
 #
-# The library, the pairings and the log of connections are in ./server-data
+# The library, the signed-in phones and the log of connections are in ./server-data
 # (or $KOTOBA_SERVER_DATA). How to use it: docs/server-poc.md.
 set -euo pipefail
 
@@ -52,6 +53,36 @@ in_container() { docker compose exec "$@"; }
 
 library() { in_container -T api python - "$@" <scripts/server-library.py; }
 
+phone_service() { in_container -T phone node scripts/phone-server.js "$@"; }
+
+# `address` exits with 3 when there is no password yet.
+has_password() { phone_service address >/dev/null </dev/null; }
+
+set_password() {
+    if [ ! -t 0 ]; then
+        echo "No password yet, so no phone can sign in. Set one: ./scripts/server.sh password" >&2
+        return
+    fi
+    local first second
+    echo "Choose a password for this server (at least 8 characters). Each phone asks for it once."
+    while true; do
+        read -rsp "Password: " first || exit 1; echo
+        read -rsp "Again: " second || exit 1; echo
+        if [ "$first" != "$second" ]; then
+            echo "Those aren't the same. Try again."
+        elif printf '%s' "$first" | phone_service password; then
+            return
+        fi
+    done
+}
+
+how_to_connect() {
+    echo "On your phone, open Kotoba, choose 'Connect to a computer or server' and tap this server."
+    echo "If it isn't in the list, enter its address:"
+    phone_service address </dev/null | sed 's/^/    /' || true
+    echo "A firewall on this machine has to allow port $(setting KOTOBA_PHONE_PORT 47800), TCP and UDP (ufw: sudo ufw allow $(setting KOTOBA_PHONE_PORT 47800))."
+}
+
 wait_until_up() {
     echo "==> Waiting for Kotoba to answer"
     for _ in $(seq 1 90); do
@@ -75,17 +106,17 @@ case "${1:-}" in
         docker compose up -d --build api engine-kokoro phone
         wait_until_up
         library folder /home/kotoba/Books
-        echo "Kotoba is running, and starts again by itself. To pair: open Kotoba on your phone, choose 'Pair with a computer or server', and tap this server. Do it now: the first phone to tap gets it."
+        has_password || set_password
+        echo "Kotoba is running, and starts again by itself."
+        how_to_connect
         ;;
-    pair | phones)
-        in_container phone node scripts/phone-server.js "$1"
-        ;;
-    unpair)
-        in_container phone node scripts/phone-server.js unpair "${2:-}"
-        ;;
+    password) set_password ;;
+    address) how_to_connect ;;
+    phones) phone_service phones ;;
+    signout) phone_service signout "${2:-}" ;;
     stats)
         echo "==> Phones"
-        in_container -T phone node scripts/phone-server.js phones
+        phone_service phones
         echo "==> Connections per day (from the phone service's log)"
         in_container -T phone node -e '
             const days = {};

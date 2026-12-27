@@ -103,7 +103,7 @@ class StartScreen extends StatelessWidget {
 }
 
 /// What opens [PairScreen] is called, everywhere.
-const pairLabel = 'Pair with a computer or server';
+const pairLabel = 'Connect to a computer or server';
 
 void openPairScreen(BuildContext context) => unawaited(
   Navigator.of(

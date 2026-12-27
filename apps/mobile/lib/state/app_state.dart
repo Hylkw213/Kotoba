@@ -10,6 +10,8 @@ import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
 import '../protocol/pair_uri.dart';
 import '../protocol/reverse_pool.dart';
+import '../protocol/server_address.dart';
+import '../protocol/server_finder.dart';
 import '../storage/stores.dart';
 
 /// `searching` = paired, listening, but the desktop has not connected yet.
@@ -33,9 +35,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     this.listenRetryMin = const Duration(seconds: 1),
     this.listenRetryMax = const Duration(seconds: 15),
     this.network,
+    this.makeFinder = ServerFinder.new,
     this.livenessInterval = const Duration(seconds: 5),
     this.livenessTimeout = const Duration(seconds: 3),
   });
+
+  /// Looks for a server that moved (tests inject one).
+  final ServerFinder Function() makeFinder;
 
   /// Android's connectivity changes (null in tests unless injected).
   final NetworkWatcher? network;
@@ -119,16 +125,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// version that tells its number can (#92); older ones would silently make
   /// the whole book. False while it isn't known yet.
   bool get canPickChapters => desktopVersion?.isNotEmpty ?? false;
-
-  /// Paired with a server without a screen, not the desktop app
-  /// ([PairResult.isServer]). False until it was in reach.
-  bool onServer = false;
-
-  void _noteServer(bool v) {
-    if (v == onServer) return;
-    onServer = v;
-    notifyListeners();
-  }
 
   void _noteDesktopVersion(String v) {
     if (v == desktopVersion) return;
@@ -410,6 +406,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       }
     } else if (isPaired && status != ConnStatus.revoked) {
       if (status != ConnStatus.connected) _startHelloTimer();
+      pool?.poke();
       if ((pool?.idleCount ?? 0) > 0) unawaited(_tryHello());
     }
   }
@@ -456,7 +453,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   void _bind() {
     final r = desktop!, c = credentials!;
     _unbind();
-    final p = ReversePool(fingerprint: r.fp, ports: ports);
+    final p = ReversePool(
+      fingerprint: r.fp,
+      ports: ports,
+      addresses: r.addresses,
+    );
     pool = p;
     api = KotobaApi(pool: p, credentials: c);
     _watch(p);
@@ -587,8 +588,49 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (status == ConnStatus.connected || !(pool?.isListening ?? false)) {
         return;
       }
-      if (pool!.idleCount > 0) unawaited(_tryHello());
+      if (pool!.idleCount > 0) {
+        unawaited(_tryHello());
+      } else if (_foreground &&
+          DateTime.now().difference(_lookedAt) > lookEvery) {
+        unawaited(_lookForServer());
+      }
     });
+  }
+
+  /// How often a server that doesn't answer where it was is looked for.
+  static const lookEvery = Duration(seconds: 15);
+  DateTime _lookedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// The server may have another address now (the router hands them out).
+  /// It is recognised by its certificate.
+  Future<void> _lookForServer() async {
+    final rec = desktop;
+    if (rec == null || !rec.isServer) return;
+    _lookedAt = DateTime.now();
+    final finder = makeFinder();
+    try {
+      final found = finder.changes
+          .map((_) => finder.servers.where((s) => s.fp == rec.fp).firstOrNull)
+          .firstWhere((s) => s != null)
+          .timeout(const Duration(seconds: 6));
+      found.ignore();
+      await finder.start();
+      final at = (await found)!.address;
+      final p = pool;
+      if (!identical(desktop, rec) || p == null || p.addresses.first == at) {
+        return;
+      }
+      desktop = rec.reachedAt(at);
+      await desktopStore.save(desktop!);
+      p.addresses
+        ..clear()
+        ..addAll(desktop!.addresses);
+      p.poke();
+    } catch (_) {
+      // Not on this network.
+    } finally {
+      await finder.close();
+    }
   }
 
   /// Says hello over a pooled socket; connected on success, revoked on 401.
@@ -608,7 +650,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       p.noteHello();
       _lostTimer?.cancel();
       _noteDesktopVersion(h.appVersion);
-      _noteServer(h.isServer);
       if (status != ConnStatus.connected) {
         listenError = null;
         status = ConnStatus.connected;
@@ -655,6 +696,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (isConnected) return;
     final p = pool;
     if (p == null || !p.isListening) return;
+    p.poke();
+    unawaited(_lookForServer());
     try {
       await p.whenAvailable(wait);
     } on SocketException {
@@ -670,13 +713,38 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// `POST /phone/v1/pair`. Throws [ApiException] on a refused code,
   /// [TimeoutException] when the desktop never showed up, [StateError] when
   /// nothing can listen, [PairCancelled] if [cancelPairing] was called.
-  ///
-  /// The computer it was paired with is told, when it is in reach: a server
-  /// that thinks it still has this phone stays closed to every other.
-  Future<void> pair(PairUri uri) async {
+  Future<void> pair(PairUri uri) => _pairWith(
+    fp: uri.fp,
+    wait: pairingWait,
+    notFound:
+        'Could not find ${uri.name}. Keep Kotoba open on your computer, on the same Wi-Fi, and try again.',
+    ask: (a, replaces) => a.pair(uri.code, deviceName, replaces: replaces),
+  );
+
+  /// Signs in on an always-on server, pinned to the certificate it answered
+  /// with. Throws like [pair]; the [ApiException] is a 401 for a wrong
+  /// password, 429 after too many, 409 when the server has none yet.
+  Future<void> signIn(ServerInfo server, String password) => _pairWith(
+    fp: server.fp,
+    address: server.address,
+    wait: const Duration(seconds: 10),
+    notFound: 'Could not reach ${server.name}. Try again.',
+    ask: (a, replaces) => a.signIn(password, deviceName, replaces: replaces),
+  );
+
+  /// The computer it was paired with is told, when it is in reach, so that it
+  /// doesn't keep a phone that is gone.
+  Future<void> _pairWith({
+    required String fp,
+    ServerAddress? address,
+    required Duration wait,
+    required String notFound,
+    required Future<PairResult> Function(KotobaApi a, Credentials? replaces)
+    ask,
+  }) async {
     final prevDesktop = desktop, prevCreds = credentials;
     // By certificate: anyone can claim an id, and this gets our secret.
-    final again = prevDesktop?.fp == uri.fp;
+    final again = prevDesktop?.fp == fp;
     final leaving = isConnected && !again && pool != null
         ? (api: api!, pool: pool!)
         : null;
@@ -689,7 +757,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _unbind();
     status = ConnStatus.connecting;
     notifyListeners();
-    final p = ReversePool(fingerprint: uri.fp, ports: ports);
+    final p = ReversePool(fingerprint: fp, ports: ports, addresses: [?address]);
     final a = KotobaApi(pool: p);
     _pairPool = p;
     var adopted = false;
@@ -704,19 +772,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         );
       }
       listenError = null;
-      final arrived = p.whenAvailable(pairingWait);
+      final arrived = p.whenAvailable(wait);
       final abort = _pairAbort!.future.then<void>((_) => throw PairCancelled());
       try {
         await Future.any([arrived, abort]);
       } on SocketException {
-        throw TimeoutException(
-          'Could not find ${uri.name}. Keep Kotoba open on your computer, on the same Wi-Fi, and try again.',
-        );
+        throw TimeoutException(notFound);
       }
       final r = await Future.any([
-        a
-            .pair(uri.code, deviceName, replaces: again ? prevCreds : null)
-            .timeout(const Duration(seconds: 15)),
+        ask(a, again ? prevCreds : null).timeout(const Duration(seconds: 15)),
         abort.then<PairResult>((_) => throw PairCancelled()),
       ]);
       final cred = Credentials(r.deviceId, r.deviceSecret);
@@ -725,10 +789,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       }
       await credentialStore.save(cred);
       credentials = cred;
-      desktop = DesktopRecord(id: r.desktopId, name: r.desktopName, fp: uri.fp);
+      desktop = DesktopRecord(
+        id: r.desktopId,
+        name: r.desktopName,
+        fp: fp,
+        // Also where it was before: at home, or over a VPN.
+        addresses: again && address != null ? prevDesktop!.addresses : const [],
+      );
+      if (address != null) {
+        desktop = desktop!.reachedAt(address);
+        for (final x in desktop!.addresses.skip(1)) {
+          p.addresses.add(x);
+        }
+      }
       await desktopStore.save(desktop!);
       await desktopStore.saveDesktopVersion(r.appVersion);
-      onServer = r.isServer;
       // Adopt the pairing pool: its sockets are already open.
       pool = p;
       // The pairing client kept its socket for keep-alive; let it go, or
@@ -818,8 +893,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Tells the computer when it is in reach, so a server is free to pair
-  /// again; an older desktop doesn't know the request.
+  /// Tells the computer when it is in reach; an older desktop doesn't know
+  /// the request.
   Future<void> forget() async {
     cancelPairing();
     if (isConnected) {
@@ -827,7 +902,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         await api!.unpairThisPhone();
       } catch (_) {}
     }
-    onServer = false;
     _unbind();
     desktop = null;
     credentials = null;

@@ -1,10 +1,13 @@
-// Finding an always-on server on the network, over real TLS sockets (#166).
+// An always-on server (#166) over real sockets: finding it, signing in, and
+// staying connected. The screens are in server_sign_in_test.dart.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kotoba_companion/platform.dart';
 import 'package:kotoba_companion/protocol/models.dart';
-import 'package:kotoba_companion/protocol/pair_uri.dart';
+import 'package:kotoba_companion/protocol/server_address.dart';
 import 'package:kotoba_companion/protocol/server_finder.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/storage/stores.dart';
@@ -12,180 +15,228 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/tls_server.dart';
 
+class _Online implements NetworkWatcher {
+  @override
+  Stream<bool> get changes => const Stream.empty();
+  @override
+  Future<bool> current() async => true;
+}
+
+Future<void> waitFor(bool Function() ok) async {
+  final from = StackTrace.current;
+  final t = Stopwatch()..start();
+  while (!ok()) {
+    if (t.elapsed.inSeconds > 10) fail('waited too long: $from');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+}
+
 void main() {
-  group('finding servers', () {
+  test('addresses, as people type them', () {
+    String read(String s) => ServerAddress.parse(s).toString();
+    expect(read(' 192.168.1.20 '), '192.168.1.20');
+    expect(read('192.168.1.20:47800'), '192.168.1.20');
+    expect(read('https://shelf.local:5000/books'), 'shelf.local:5000');
+    for (final bad in ['', 'my server', '1.2.3.4:99999', '1.2.3.4:x', '::1']) {
+      expect(() => read(bad), throwsFormatException, reason: bad);
+    }
+  });
+
+  group('a server', () {
     final skip = opensslAvailable ? false : opensslSkip;
     late TestCert cert;
     late FakeDesktop desk;
-    late ServerFinder finder;
+    late ServerAddress at;
+    final apps = <AppState>[];
+
+    Future<AppState> phone({ServerFinder Function()? finder}) async {
+      final app = AppState(
+        desktopStore: DesktopStore(await SharedPreferences.getInstance()),
+        credentialStore: MemoryCredentialStore(),
+        helloRetry: const Duration(milliseconds: 100),
+        lostGrace: const Duration(milliseconds: 100),
+        makeFinder: finder ?? ServerFinder.new,
+        network: _Online(), // turns on the check that the server is there
+        livenessInterval: const Duration(milliseconds: 200),
+      );
+      apps.add(app);
+      await app.init();
+      return app;
+    }
 
     setUp(() async {
       if (!opensslAvailable) return;
+      SharedPreferences.setMockInitialValues({});
       cert = TestCert.generate();
       desk = await FakeDesktop.start(cert);
-      finder = ServerFinder(ports: const [0]);
-      await finder.start();
+      desk.password = 'correct horse';
+      at = ServerAddress('127.0.0.1', await desk.listen());
     });
     tearDown(() async {
       if (!opensslAvailable) return;
-      await finder.close();
+      for (final a in apps) {
+        a.dispose();
+      }
+      apps.clear();
       await desk.stop();
       cert.dispose();
     });
 
-    test('a server that offers itself, pinned to its certificate', () async {
-      desk.offerCode = 'c1';
-      final news = finder.changes.first;
-      await desk.dial(finder.port!);
-      await news.timeout(const Duration(seconds: 5));
-      final s = finder.servers.single;
-      expect((s.name, s.id, s.code), ('Shelf', 'desk-1', 'c1'));
-      expect(s.fp, cert.fingerprint);
+    test('says who it is; other things say they are no server', () async {
+      final s = await ServerFinder.ask(at);
+      expect((s.name, s.id, s.fp), ('Shelf', 'desk-1', cert.fingerprint));
 
-      // The same one again is no second entry.
-      await desk.dial(finder.port!);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(finder.servers, hasLength(1));
-    }, skip: skip);
+      desk.serverName = 'My\n\nshelf ${'x' * 300}';
+      final long = (await ServerFinder.ask(at)).name;
+      expect(long, startsWith('My shelf x'));
+      expect(long.length, 60);
 
-    test('not the desktop app, a stranger, or a silent caller', () async {
-      await desk.dial(finder.port!); // no offer
-      (await Socket.connect('127.0.0.1', finder.port!)).write('hello\n');
-      await Socket.connect('127.0.0.1', finder.port!);
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      expect(finder.servers, isEmpty);
-      // It still answers after that.
-      desk.offerCode = 'c1';
-      await desk.dial(finder.port!);
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      expect(finder.servers, hasLength(1));
-    }, skip: skip);
-
-    test('a name is shown on one line, and not endlessly', () async {
-      desk
-        ..offerCode = 'c1'
-        ..offerName = 'My\n\nshelf ${'x' * 300}';
-      await desk.dial(finder.port!);
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      expect(finder.servers.single.name, startsWith('My shelf x'));
-      expect(finder.servers.single.name.length, 60);
-    }, skip: skip);
-
-    test('stop frees the port for pairing', () async {
-      final port = finder.port!;
-      await finder.stop();
-      await (await ServerSocket.bind(InternetAddress.anyIPv4, port)).close();
-    }, skip: skip);
-
-    test('found, tapped, paired; forgetting tells the server', () async {
-      SharedPreferences.setMockInitialValues({});
-      desk.offerCode = 'c1';
-      await desk.dial(finder.port!);
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      final server = finder.servers.single;
-      await finder.stop();
-
-      final app = AppState(
-        desktopStore: DesktopStore(await SharedPreferences.getInstance()),
-        credentialStore: MemoryCredentialStore(),
-        ports: const [0],
+      desk.password = null; // the desktop app
+      await expectLater(ServerFinder.ask(at), throwsFormatException);
+      final plain = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(() => plain.close(force: true));
+      await expectLater(
+        ServerFinder.ask(ServerAddress('127.0.0.1', plain.port)),
+        throwsException, // it may just wait: a time-out
       );
-      addTearDown(app.dispose);
-      final pairing = app.pair(server);
-      while (app.listenPort == null) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      await desk.keepDialing(app.listenPort!, n: 2);
-      await pairing;
-      expect(app.isConnected, isTrue);
-      expect(app.onServer, isTrue);
-
-      await app.forget();
-      expect(app.isPaired, isFalse);
-      expect(desk.paths, contains('DELETE /phone/v1/device'));
     }, skip: skip);
 
-    group('pairing when already paired', () {
-      late TestCert otherCert;
-      late FakeDesktop other;
-      late AppState app;
-
-      Future<void> pairWith(FakeDesktop d, String code) async {
-        final pairing = app.pair(
-          PairUri(
-            id: d.desktopId,
-            name: 'x',
-            fp: d.cert.fingerprint,
-            code: code,
-          ),
-        );
-        // Dialed until pairing is over, like a server does.
-        var over = false;
-        final done = pairing.whenComplete(() => over = true);
-        done.ignore();
-        while (!over) {
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-          final port = app.listenPort;
-          if (port != null) await d.dial(port).catchError((_) => false);
-        }
-        await done;
-      }
-
-      setUp(() async {
-        if (!opensslAvailable) return;
-        SharedPreferences.setMockInitialValues({});
-        otherCert = TestCert.generate();
-        other = await FakeDesktop.start(otherCert);
-        other.desktopId = 'desk-2';
-        // One real port: the new server has to find the phone where the old
-        // one did.
-        final s = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
-        final port = s.port;
-        await s.close();
-        app = AppState(
-          desktopStore: DesktopStore(await SharedPreferences.getInstance()),
-          credentialStore: MemoryCredentialStore(),
-          ports: [port],
-        );
-        await pairWith(desk, 'goodcode');
-        await desk.keepDialing(port, n: 2);
+    /// Answers on UDP for the server at [to].
+    Future<RawDatagramSocket> answering(int Function() to) async {
+      final udp = await RawDatagramSocket.bind('127.0.0.1', 0);
+      udp.listen((_) {
+        final d = udp.receive();
+        if (d == null) return;
+        expect(utf8.decode(d.data), 'kotoba-server?');
+        udp.send(utf8.encode('junk'), d.address, d.port);
+        final a = jsonEncode({'kotoba': 1, 'id': 'x', 'port': to()});
+        udp.send(utf8.encode(a), d.address, d.port);
       });
-      tearDown(() async {
-        if (!opensslAvailable) return;
-        app.dispose();
+      addTearDown(udp.close);
+      return udp;
+    }
+
+    test('is found, once', () async {
+      final udp = await answering(() => at.port);
+      final finder = ServerFinder(
+        port: udp.port,
+        targets: [
+          InternetAddress('203.0.113.1'), // maybe no route: no harm
+          InternetAddress.loopbackIPv4,
+        ],
+        every: const Duration(milliseconds: 50),
+      );
+      addTearDown(finder.close);
+      await finder.start();
+      await waitFor(() => finder.servers.isNotEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(finder.servers.single.address, at);
+    }, skip: skip);
+
+    test('password, connected, back after a restart, signed out', () async {
+      final app = await phone();
+      final server = await ServerFinder.ask(at);
+      await expectLater(
+        app.signIn(server, 'wrong'),
+        throwsA(isA<ApiException>().having((e) => e.status, 'status', 401)),
+      );
+      expect(app.isPaired, isFalse);
+      await app.signIn(server, 'correct horse');
+      expect(app.isConnected, isTrue);
+      expect((await app.api!.listDocs()).single.title, 'Moby Dick');
+      // More requests at once than sockets kept ready.
+      await Future.wait([for (var i = 0; i < 12; i++) app.api!.listDocs()]);
+
+      await desk.hangUp();
+      await waitFor(() => app.status == ConnStatus.searching);
+      await desk.listen(at.port);
+      await waitFor(() => app.isConnected);
+
+      // Closed and opened again: from what was stored.
+      final stored = app.desktopStore.load()!;
+      expect(stored.addresses, [at]);
+      await app.forget();
+      expect(desk.paths, contains('DELETE /phone/v1/device'));
+      expect(app.isPaired, isFalse);
+      await app.desktopStore.save(stored);
+      await app.credentialStore.save(const Credentials('dev1', 'sekret'));
+      final again = AppState(
+        desktopStore: app.desktopStore,
+        credentialStore: app.credentialStore,
+        helloRetry: const Duration(milliseconds: 100),
+      );
+      apps.add(again);
+      await again.init();
+      await waitFor(() => again.isConnected);
+    }, skip: skip);
+
+    test('is found again at another address, and keeps the old one', () async {
+      var port = at.port;
+      final udp = await answering(() => port);
+      final app = await phone(
+        finder: () => ServerFinder(
+          port: udp.port,
+          targets: [InternetAddress.loopbackIPv4],
+        ),
+      );
+      await app.signIn(await ServerFinder.ask(at), 'correct horse');
+      await desk.hangUp();
+      port = await desk.listen();
+      await waitFor(() => app.desktop!.addresses.first.port == port);
+      await waitFor(() => app.isConnected);
+      expect(app.desktopStore.load()!.addresses, [
+        ServerAddress('127.0.0.1', port),
+        at,
+      ]);
+    }, skip: skip);
+
+    test('another certificate at its address is refused', () async {
+      final app = await phone();
+      await app.signIn(await ServerFinder.ask(at), 'correct horse');
+      await desk.hangUp();
+      final other = TestCert.generate();
+      final impostor = await FakeDesktop.start(other);
+      addTearDown(() async {
+        await impostor.stop();
+        other.dispose();
+      });
+      await impostor.listen(at.port);
+      await waitFor(() => app.status == ConnStatus.searching);
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      expect(app.isConnected, isFalse);
+      expect(impostor.paths, isEmpty);
+    }, skip: skip);
+
+    test('changing servers tells the old one, once it worked', () async {
+      final app = await phone();
+      await app.signIn(await ServerFinder.ask(at), 'correct horse');
+      final otherCert = TestCert.generate();
+      final other = await FakeDesktop.start(otherCert);
+      addTearDown(() async {
         await other.stop();
         otherCert.dispose();
       });
+      other
+        ..desktopId = 'desk-2'
+        ..password = 'other password';
+      final otherAt = ServerAddress('127.0.0.1', await other.listen());
+      final info = await ServerFinder.ask(otherAt);
+      const told = 'DELETE /phone/v1/device';
 
-      test('another server: the old one is told, once it worked', () async {
-        await pairWith(other, 'goodcode');
-        expect(app.desktop!.id, 'desk-2');
-        expect(app.isConnected, isTrue);
-        for (var i = 0; i < 100; i++) {
-          if (desk.paths.contains('DELETE /phone/v1/device')) break;
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-        }
-        expect(desk.paths, contains('DELETE /phone/v1/device'));
-        expect(other.paths, isNot(contains('DELETE /phone/v1/device')));
-        // Its secret stays between the two of them.
-        expect(other.pairBody, isNot(contains('replaces')));
-      }, skip: skip);
+      await expectLater(app.signIn(info, 'no'), throwsA(isA<ApiException>()));
+      expect(app.desktop!.id, 'desk-1');
+      await waitFor(() => app.isConnected); // back with the first
+      expect(desk.paths, isNot(contains(told)));
 
-      test('refused by the other: stays with the old one', () async {
-        await expectLater(
-          pairWith(other, 'wrong'),
-          throwsA(isA<ApiException>()),
-        );
-        expect(app.desktop!.id, 'desk-1');
-        await Future<void>.delayed(const Duration(milliseconds: 200));
-        expect(desk.paths, isNot(contains('DELETE /phone/v1/device')));
-      }, skip: skip);
+      await app.signIn(info, 'other password');
+      expect(app.desktop!.id, 'desk-2');
+      expect(app.desktop!.addresses, [otherAt]);
+      await waitFor(() => desk.paths.contains(told));
+      // Its secret stays between the two of them.
+      expect(other.pairBody, isNot(contains('replaces')));
 
-      test('the same server again: says which phone it was', () async {
-        await pairWith(desk, 'goodcode');
-        expect(desk.pairBody!['replaces'], 'dev1.sekret');
-        expect(desk.paths, isNot(contains('DELETE /phone/v1/device')));
-      }, skip: skip);
-    });
+      await app.signIn(info, 'other password');
+      expect(other.pairBody!['replaces'], 'dev1.sekret');
+    }, skip: skip);
   });
 }

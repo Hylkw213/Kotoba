@@ -26,10 +26,7 @@
 //     Otherwise (on start, on network change (interfaces polled every 10 s)
 //     and at most every 2 min while a paired phone is unreachable) only the
 //     subnets in the union of the paired devices' known_nets that we are on;
-//     none = no sweep. A server that is open to a new phone (claim.js)
-//     sweeps like pairing does, every 10 s; and a phone that asked for its
-//     offer is dialed every second for a minute (follow), so tapping the
-//     server pairs at once. Dev extra hosts (index.js withExtraHosts) are added by
+//     none = no sweep. Dev extra hosts (index.js withExtraHosts) are added by
 //     enumerate() itself, so they are swept regardless.
 // A swept socket that doesn't finish the TLS handshake (handshake timeout), or
 // whose first request neither authenticates nor pairs, is closed and not
@@ -49,10 +46,6 @@ const DEFAULTS = {
   ports: [47800, 47801, 47802, 47803],
   knownMs: 3000,
   pairingSweepMs: 2000,
-  openSweepMs: 10000,
-  followMs: 1000,
-  followForMs: 60000,
-  maxFollowed: 16,
   netPollMs: 10000,
   unreachableSweepMs: 120000,
   sweepConnectMs: 400,
@@ -73,7 +66,6 @@ function createDialer({
   httpServer, // the never-listening http.Server (for its "request" events)
   feed, // (tlsSocket) => void, hands a secured socket to the http server
   isPairing = () => false,
-  isOpen = () => false, // open to a new phone without a code (claim.js)
   emit = /** @type {(event: Record<string, any>) => void} */ (() => {}),
   interfaces = () => nodeOs.networkInterfaces(),
   enumerate = (allowedNets) => hostsMod.subnetHosts(interfaces(), allowedNets),
@@ -107,10 +99,9 @@ function createDialer({
   const connByTls = new Map(); // tls socket -> conn
   const allConns = new Set();
   const connected = new Set(); // device ids currently connected
-  const followed = new Map(); // host -> until when (ms) it is dialed every second
 
   const keyOf = (host, port) => `${host}:${port}`;
-  const wantDiscovery = () => devices.list().length > 0 || isPairing() || isOpen();
+  const wantDiscovery = () => devices.list().length > 0 || isPairing();
 
   function deviceConnected(id) {
     for (const ep of endpoints.values()) if (ep.deviceId === id && ep.authed && ep.conns.size > 0) return true;
@@ -262,7 +253,6 @@ function createDialer({
     const former = ep.deviceId;
     ep.deviceId = deviceId;
     ep.authed = true;
-    followed.delete(ep.host);
     liveness.touch(deviceId);
     if (conn.state === "idle") conn.state = "used";
     for (const c of ep.conns) T.clearTimeout(c.timers.wait);
@@ -297,7 +287,7 @@ function createDialer({
   // Which networks a sweep may cover: null = all (pairing), else the networks
   // our paired phones were reached on (possibly none: only extra hosts then).
   function allowedNets() {
-    if (isPairing() || isOpen()) return null;
+    if (isPairing()) return null;
     const out = new Set();
     for (const d of devices.list()) for (const k of d.known_nets || []) out.add(k);
     return [...out];
@@ -401,20 +391,6 @@ function createDialer({
     sweep();
   }
 
-  // A phone at `host` was told our offer: it closes that connection and waits
-  // for one it can pair on.
-  function follow(host) {
-    if (stopped || (followed.size >= o.maxFollowed && !followed.has(host))) return;
-    followed.set(host, now() + o.followForMs);
-  }
-
-  function dialFollowed() {
-    for (const [host, until] of followed) {
-      if (now() >= until || !isOpen()) followed.delete(host);
-      else for (const port of o.ports) if (!endpoints.has(keyOf(host, port))) dial(host, port, null, o.sweepConnectMs);
-    }
-  }
-
   function start() {
     if (!stopped) return;
     stopped = false;
@@ -428,8 +404,6 @@ function createDialer({
     loops.known = T.setInterval(tick, o.knownMs);
     loops.net = T.setInterval(networkChanged, o.netPollMs);
     loops.unreachable = T.setInterval(unreachableSweep, o.unreachableSweepMs);
-    loops.open = T.setInterval(() => isOpen() && sweep(), o.openSweepMs);
-    loops.follow = T.setInterval(dialFollowed, o.followMs);
     loops.alive = T.setInterval(checkAlive, o.liveCheckMs);
     tick();
     sweep();
@@ -463,7 +437,6 @@ function createDialer({
     endpoints.clear();
     connByTls.clear();
     connected.clear();
-    followed.clear();
     searching = false;
   }
 
@@ -487,7 +460,6 @@ function createDialer({
     start,
     stop,
     startPairing,
-    follow,
     forgetDevice,
     refresh: () => updateSearching(),
     sweep,

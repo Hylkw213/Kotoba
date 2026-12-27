@@ -14,13 +14,14 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 
-const claimMod = require("./claim");
 const devicesMod = require("./devices");
 const exportWatchMod = require("./exportwatch");
 const dialerMod = require("./dialer");
 const identityMod = require("./identity");
 const inboxMod = require("./inbox");
+const listenerMod = require("./listener");
 const pairingMod = require("./pairing");
+const passwordMod = require("./password");
 const qrMod = require("./qr");
 const serverMod = require("./server");
 
@@ -55,11 +56,11 @@ class PhoneService extends EventEmitter {
    *   httpRequest?: typeof http.request, generate?: (desktopId: string) => Promise<{ cert: string, key: string }>,
    *   now?: () => number, closeTimeoutMs?: number, exportPollMs?: number, timeouts?: Record<string, number>,
    *   dialer?: Record<string, any>, extraHosts?: string[], samplesDirs?: string[],
-   *   claimable?: boolean,
+   *   listen?: { port?: number, host?: string, options?: Record<string, number> },
    *   pairingTtlMs?: number,
    * }} options
    */
-  constructor({ userDataDir, apiSocket, apiToken, desktopName = os.hostname(), appVersion, httpRequest = http.request, generate, now, closeTimeoutMs = 2000, exportPollMs = 10000, timeouts, dialer = {}, extraHosts = [], samplesDirs = [], claimable = false, pairingTtlMs }) {
+  constructor({ userDataDir, apiSocket, apiToken, desktopName = os.hostname(), appVersion, httpRequest = http.request, generate, now, closeTimeoutMs = 2000, exportPollMs = 10000, timeouts, dialer = {}, extraHosts = [], samplesDirs = [], listen, pairingTtlMs }) {
     super();
     // Where the shipped voice samples are (first that has the file wins).
     this.samplesDirs = samplesDirs;
@@ -73,8 +74,10 @@ class PhoneService extends EventEmitter {
     this.generate = generate;
     this.devices = devicesMod.createDevices({ phoneDir: this.phoneDir, now });
     this.pairing = pairingMod.createPairingStore({ now, ttlMs: pairingTtlMs });
-    // Pairing without a QR code; only for a server without a screen.
-    this.claim = claimMod.createClaim({ enabled: claimable, devices: this.devices, now });
+    // Only an always-on server has these two: phones connect to it, and sign
+    // in with a password. The desktop app dials out and pairs by QR code.
+    this.listen = listen;
+    this.password = listen ? passwordMod.createPassword({ phoneDir: this.phoneDir, now }) : null;
     this.inbox = inboxMod.createInbox({ phoneDir: this.phoneDir, now });
     this.exportWatch = exportWatchMod.createExportWatcher({
       phoneDir: this.phoneDir,
@@ -143,7 +146,7 @@ class PhoneService extends EventEmitter {
         identity: this.identity,
         devices: this.devices,
         pairing: this.pairing,
-        claim: this.claim,
+        password: this.password,
         inbox: this.inbox,
         exportWatch: this.exportWatch,
         desktopName: this.desktopName,
@@ -154,8 +157,6 @@ class PhoneService extends EventEmitter {
         timeouts: this.timeouts,
         samplesDirs: this.samplesDirs,
         emit,
-        onOffer: (ip) => this.dialer?.follow(ip.replace(/^::ffff:/, "")),
-        onOpen: () => this.dialer?.sweep(),
         onForget: (id) => {
           const device = this.listDevices().find((d) => d.id === id);
           if (!device) return;
@@ -163,17 +164,18 @@ class PhoneService extends EventEmitter {
           this._emit({ type: "unpaired", device: { id, name: device.name } });
         },
       });
-      this.dialer = dialerMod.createDialer({
+      const link = {
         identity: this.identity,
         devices: this.devices,
         httpServer: this.server.server,
         feed: (socket) => this.server.feed(socket),
-        isPairing: () => this.pairing.isActive(),
-        isOpen: () => this.claim.isOpen(),
         emit,
-        ...this.dialerOpts,
-      });
-      this.dialer.start();
+      };
+      const dialer = this.listen
+        ? listenerMod.createListener({ ...link, name: this.desktopName, ...this.listen })
+        : dialerMod.createDialer({ ...link, isPairing: () => this.pairing.isActive(), ...this.dialerOpts });
+      await dialer.start();
+      this.dialer = dialer;
       this.exportWatch.start();
       return this._info();
     } catch (err) {
@@ -201,6 +203,7 @@ class PhoneService extends EventEmitter {
 
   // Resolves {uri, qrDataUrl, expiresAt}; starts the service if needed.
   async createPairing() {
+    if (this.listen) throw codedError("no_code", "Phones sign in with the password here");
     await this.start();
     const dialer = this.dialer;
     const identity = this.identity;

@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import 'server_address.dart';
+
 /// Lowercase hex SHA-256 of a certificate's DER bytes.
 String certFingerprint(X509Certificate cert) =>
     sha256.convert(cert.der).toString();
@@ -26,6 +28,11 @@ String certFingerprint(X509Certificate cert) =>
 /// Every accepted handshake is verified twice: `onBadCertificate` and an
 /// explicit post-handshake check of the peer certificate's fingerprint.
 ///
+/// With [addresses] it is the other way round: an always-on server listens and
+/// the pool connects to it, keeping [_idleTarget] sockets ready like a desktop
+/// would. Everything else is the same: we are the TLS client, and the
+/// certificate is pinned.
+///
 /// Pure Dart. Nothing here knows about HTTP.
 class ReversePool {
   ReversePool({
@@ -38,9 +45,23 @@ class ReversePool {
     this.maxStuckPerIp = 8,
     this.maxIdle = 8,
     this.takeTimeout = const Duration(seconds: 10),
-  }) : _fp = fingerprint.toLowerCase();
+    List<ServerAddress> addresses = const [],
+  }) : addresses = List.of(addresses),
+       _fp = fingerprint.toLowerCase();
 
   final String _fp;
+
+  /// Where the server may be (at home, over a VPN), the one that worked last
+  /// first; empty for a desktop, which connects to us.
+  final List<ServerAddress> addresses;
+  bool get _dials => addresses.isNotEmpty;
+  bool _dialing = false; // started, for a server
+  int _dialsOut = 0;
+  int _nextAddress = 0;
+  int _failures = 0;
+  Timer? _redial;
+  static const _idleTarget = 2;
+  static const _maxSockets = 16;
 
   /// Ports tried in order; 0 means "any free port" (tests).
   final List<int> ports;
@@ -89,7 +110,8 @@ class ReversePool {
   bool _helloOk = false;
   bool _lastConnected = false;
 
-  bool get isListening => _server != null;
+  /// Reachable for the desktop, or connecting to the server.
+  bool get isListening => _server != null || _dialing;
   int? get port => _server?.port;
   int get idleCount => _idle.length;
   int get leasedCount {
@@ -159,6 +181,7 @@ class ReversePool {
   }
 
   void _emit() {
+    _topUp(); // a socket was taken, or is gone
     final c = isConnected;
     if (c != _lastConnected) {
       _lastConnected = c;
@@ -170,6 +193,12 @@ class ReversePool {
   /// Idempotent while listening.
   Future<int> start() async {
     if (_closed) throw StateError('pool is closed');
+    if (_dials) {
+      _dialing = true;
+      _failures = 0;
+      _topUp();
+      return addresses.first.port;
+    }
     if (_server != null) return _server!.port;
     Object? last;
     for (final p in ports) {
@@ -203,8 +232,61 @@ class ReversePool {
     throw last ?? const SocketException('no port to listen on');
   }
 
+  /// Tries the server again now, instead of when it is next due: the network
+  /// came back, the user asks, or [addresses] changed.
+  void poke() {
+    _failures = _nextAddress = 0;
+    _redial?.cancel();
+    _redial = null;
+    _topUp();
+  }
+
+  void _topUp() {
+    if (!_dialing || _closed || _redial != null) return;
+    final waiting = _waiters.where((w) => !w.isCompleted).length;
+    while (_idle.length + _dialsOut < _idleTarget + waiting &&
+        _idle.length + _dialsOut + leasedCount < _maxSockets) {
+      _dialsOut++;
+      unawaited(_dialOnce());
+    }
+  }
+
+  Future<void> _dialOnce() async {
+    final at = addresses[_nextAddress % addresses.length];
+    final before = _made;
+    try {
+      final raw = await Socket.connect(
+        at.host,
+        at.port,
+        timeout: handshakeTimeout,
+      );
+      await _handshake(raw, at.host);
+    } catch (_) {}
+    _dialsOut--;
+    if (_made > before) {
+      _failures = 0;
+      if (addresses.remove(at)) addresses.insert(0, at);
+      _nextAddress = 0;
+      _topUp();
+    } else if (_dialing && !_closed && _redial == null) {
+      // Both sockets that were tried fail: one of them plans the next try.
+      _nextAddress++;
+      _failures++;
+      final s = _failures < addresses.length ? 0 : 1 << _failures.clamp(0, 4);
+      _redial = Timer(Duration(seconds: s.clamp(0, 15)), () {
+        _redial = null;
+        _topUp();
+      });
+    }
+  }
+
+  int _made = 0; // pinned sockets so far
+
   /// Frees the port, but keeps the sockets that are there for a last request.
   Future<void> stopAccepting() async {
+    _dialing = false;
+    _redial?.cancel();
+    _redial = null;
     final s = _server;
     _server = null;
     await _sub?.cancel();
@@ -217,13 +299,7 @@ class ReversePool {
   /// Stops accepting and drops every socket; [start] may be called again.
   /// Sockets currently leased to HTTP requests are destroyed too.
   Future<void> stop() async {
-    final s = _server;
-    _server = null;
-    await _sub?.cancel();
-    _sub = null;
-    try {
-      await s?.close();
-    } catch (_) {}
+    await stopAccepting();
     for (final k in _idle.toList()) {
       k.destroy();
     }
@@ -347,12 +423,13 @@ class ReversePool {
       } catch (_) {}
       return;
     }
-    if (_closed || _server == null) {
+    if (_closed || !isListening) {
       tls.destroy();
       return;
     }
     _trusted.add(ip);
     if (_trusted.length > _maxTrusted) _trusted.remove(_trusted.first);
+    _made++;
     _offer(tls);
   }
 
@@ -415,6 +492,7 @@ class ReversePool {
     }
     final w = Completer<SecureSocket>();
     _waiters.addLast(w);
+    _topUp();
     return w.future.timeout(
       timeout,
       onTimeout: () {
