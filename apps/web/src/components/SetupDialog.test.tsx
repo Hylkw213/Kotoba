@@ -34,6 +34,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   delete window.kotobaDesktop;
+  localStorage.clear();
 });
 
 async function mount(b: SetupBridge) {
@@ -80,18 +81,30 @@ describe("SetupDialog", () => {
     expect(bar?.hasAttribute("aria-valuenow")).toBe(false);
   });
 
-  it("hides to a pill and comes back; an error brings it back by itself", async () => {
+  it("asks for the books folder during the download, keeps the answer, and lets you change it", async () => {
     const b = fakeBridge({ phase: "progress", text: "Downloading…", fraction: 0.5 });
     await mount(b);
-    act(() => button("Hide")!.click());
-    expect(container.querySelector('[role="dialog"]')).toBeNull();
-    expect(container.querySelector(".setup-pill")?.textContent).toContain("50%");
-    act(() => button("Setting up Kotoba")!.click());
-    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    const pickFolder = vi.fn<(at?: string) => Promise<string | null>>().mockResolvedValueOnce(null).mockResolvedValueOnce("/home/me/Books").mockResolvedValue("/home/me/More");
+    window.kotobaDesktop!.pickFolder = pickFolder;
+    expect(container.textContent).toContain("Where are your books?");
+    await act(async () => button("Choose folder")!.click()); // cancelled
+    expect(localStorage.getItem("kotoba.firstFolder")).toBeNull();
+    await act(async () => button("Choose folder")!.click());
+    expect(localStorage.getItem("kotoba.firstFolder")).toBe("/home/me/Books");
+    expect(container.querySelector(".setup-folder")?.textContent).toContain("/home/me/Books");
+    await act(async () => button("Change")!.click());
+    expect(pickFolder).toHaveBeenLastCalledWith("/home/me/Books");
+    expect(localStorage.getItem("kotoba.firstFolder")).toBe("/home/me/More");
+    b.push({ phase: "progress", text: "Downloading…", fraction: 0.6 });
+    expect(container.textContent).toContain("/home/me/More");
+  });
 
-    act(() => button("Hide")!.click());
-    b.push({ phase: "error", text: "Setup couldn't finish", detail: "Kept.\n\nboom", buttons: [{ id: "retry", label: "Retry" }, { id: "quit", label: "Quit" }] });
-    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+  it("doesn't welcome someone who has a library already (an update needs new packages)", async () => {
+    await mount(fakeBridge({ phase: "progress", text: "Downloading…", fraction: 0.5, returning: true }));
+    expect(container.querySelector("h2")?.textContent).toBe("Getting Kotoba ready");
+    expect(container.textContent).toContain("Your books and settings stay as they are.");
+    expect(container.textContent).not.toContain("only happens once");
+    expect(container.textContent).not.toContain("Where are your books?");
   });
 
   it("shows an error with its buttons, command and details, and sends the actions", async () => {

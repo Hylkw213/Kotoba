@@ -161,6 +161,9 @@ export interface ReaderState {
   extraction: ExtractionProgress | null;
   engines: Engine[];
   libraryLoading: boolean;
+  /** `documents` was asked for and answered (or failed) at least once: until
+   * then an empty list says nothing. */
+  libraryLoaded: boolean;
   docLoading: boolean;
   /** Why opening `currentDocId` failed (timeout, server error); null otherwise.
    * Reader shows the "Couldn't open this book" panel while it's set. */
@@ -184,6 +187,8 @@ export interface ReaderState {
    * why the panel itself doesn't need its own subscription. */
   generation: GenerationState | null;
 
+  /** A library folder was just chosen and is being read (`saveLibraryFolder`). */
+  findingBooks: boolean;
   loadLibrary: () => Promise<void>;
   /** Fetches the Trash tab's list (see `Trash.tsx`). */
   loadTrash: () => Promise<void>;
@@ -402,20 +407,22 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   textPartial: false,
   engines: [],
   libraryLoading: false,
+  libraryLoaded: false,
   docLoading: false,
   openError: null,
   error: null,
   settings: null,
   synthesisProgress: {},
   generation: null,
+  findingBooks: false,
 
   loadLibrary: async () => {
     set({ libraryLoading: true, error: null });
     try {
       const documents = await api.listDocuments();
-      set({ documents, libraryLoading: false });
+      set({ documents, libraryLoading: false, libraryLoaded: true });
     } catch (err) {
-      set({ error: String(err), libraryLoading: false });
+      set({ error: String(err), libraryLoading: false, libraryLoaded: true });
     }
   },
 

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { getDesktopBridge, type SetupStatus } from "../lib/desktop";
-import { Button, Modal, ProgressBar } from "../ui";
+import { firstFolder, setFirstFolder } from "../lib/firstFolder";
+import { Button, ErrorText, Modal, ProgressBar, SectionTitle } from "../ui";
+import { IconFolder } from "../ui/icons";
 import "../setup.css";
 
 /** The desktop app's first-run setup, as a popup over the app: on the first
@@ -9,13 +11,16 @@ import "../setup.css";
  * this shows how far along that is. The desktop reloads the page once the
  * api is up, so after that `get()` says "ready" and nothing renders. Outside
  * the desktop app (or in an older shell without `setup`) it renders nothing.
+ *
+ * A new user is asked for the books folder here, while the download runs:
+ * that is all Kotoba needs to know, and then nobody has to wait for it. It
+ * can't be hidden, since no page works before the api does.
  */
 export function SetupDialog() {
   const bridge = getDesktopBridge()?.setup;
   const [status, setStatus] = useState<SetupStatus | null>(null);
   // Latched: a later status from the same run may not repeat it.
   const [resumed, setResumed] = useState(false);
-  const [minimized, setMinimized] = useState(false);
 
   useEffect(() => {
     if (!bridge) return;
@@ -24,8 +29,6 @@ export function SetupDialog() {
       if (!live) return;
       setStatus(s);
       if (s.resumed) setResumed(true);
-      // An error always needs seeing.
-      if (s.phase === "error") setMinimized(false);
     };
     const off = bridge.onStatus(apply);
     bridge
@@ -46,37 +49,18 @@ export function SetupDialog() {
   const fraction = typeof status.fraction === "number" ? Math.max(0, Math.min(1, status.fraction)) : null;
   const pct = fraction == null ? null : Math.floor(fraction * 100);
 
-  if (minimized && status.phase === "progress") {
-    return (
-      <Button pill floating
-        className="setup-pill"
-        onClick={() => setMinimized(false)}
-        aria-label={`Setting up Kotoba${pct == null ? "" : `, ${pct}%`}. Show details`}
-      >
-        <span className="setup-pill-spinner" aria-hidden="true" />
-        Setting up Kotoba{pct == null ? "…" : ` · ${pct}%`}
-      </Button>
-    );
-  }
-
   const isError = status.phase === "error";
-  const title = isError ? (status.text ?? "Setup couldn’t finish") : status.phase === "ready" ? "Kotoba is ready" : "Setting up Kotoba";
+  const returning = status.returning === true;
+  const title = isError
+    ? (status.text ?? "Setup couldn’t finish")
+    : status.phase === "ready"
+      ? "Kotoba is ready"
+      : returning
+        ? "Getting Kotoba ready"
+        : "Setting up Kotoba";
 
   return (
-    <Modal
-      title={title}
-      titleId="setup-title"
-      className="setup-dialog"
-      overlayClassName="setup-overlay"
-      headerExtra={
-        !isError &&
-        status.phase === "progress" && (
-          <Button variant="ghost" size="sm" className="setup-hide" onClick={() => setMinimized(true)}>
-            Hide
-          </Button>
-        )
-      }
-    >
+    <Modal title={title} titleId="setup-title" className="setup-dialog" overlayClassName="setup-overlay">
       <div className="setup-body">
         {isError ? (
           <SetupError status={status} onAction={(id, payload) => bridge.action(id, payload)} />
@@ -84,20 +68,81 @@ export function SetupDialog() {
           <>
             <p className="setup-intro">
               {resumed
-                ? "Continuing where the last setup stopped."
-                : "Kotoba is downloading the speech engine it needs to read aloud. This only happens once."}{" "}
+                ? "Continuing where the last setup stopped. "
+                : returning
+                  ? "This version needs some new parts. Your books and settings stay as they are. "
+                  : "Kotoba is downloading what it needs to read aloud on this computer. This only happens once. "}
               You can close Kotoba at any time: it picks up from here next time.
             </p>
-            <ProgressBar className="setup-bar" size="md" value={pct == null ? null : fraction! * 100} label="Setup progress" />
-            <div className="setup-step">
-              <span className="setup-step-text">{status.phase === "ready" ? "Done" : status.text}</span>
-              {pct != null && <span className="setup-pct">{pct}%</span>}
+            <div className="setup-progress">
+              <ProgressBar size="md" value={fraction == null ? null : fraction * 100} label="Setup progress" valueText={pct == null ? undefined : `${pct}%, ${status.text ?? ""}`} />
+              <div className="setup-step">
+                <span className="setup-step-text">{status.phase === "ready" ? "Done" : status.text}</span>
+                {pct != null && <span className="setup-pct">{pct}%</span>}
+              </div>
+              {/* Always there, so the dialog doesn't change height with every step. */}
+              <div className="setup-detail">{status.phase === "progress" ? status.detail : ""}</div>
             </div>
-            {status.detail && status.phase === "progress" && <div className="setup-detail">{status.detail}</div>}
+            {!returning && <BooksFolder />}
           </>
         )}
       </div>
     </Modal>
+  );
+}
+
+/** "Where are your books?" during the download. The answer is kept until the
+ * api is there to save it (`WelcomeDialog`). */
+function BooksFolder() {
+  const [folder, setFolder] = useState(firstFolder);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function pick(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      const chosen = await getDesktopBridge()?.pickFolder(folder ?? undefined);
+      if (chosen) {
+        setFirstFolder(chosen);
+        setFolder(chosen);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="setup-books" aria-labelledby="setup-books-title">
+      <SectionTitle id="setup-books-title" className="setup-books-title">{folder ? "Your books" : "Where are your books?"}</SectionTitle>
+      {folder ? (
+        <div className="setup-folder" role="status">
+          <IconFolder />
+          <div className="setup-folder-text">
+            <div className="setup-folder-name">{folder.split(/[\\/]/).filter(Boolean).pop() ?? folder}</div>
+            <div className="setup-detail" title={folder}>
+              {folder}
+            </div>
+          </div>
+          <Button size="sm" disabled={busy} onClick={() => void pick()}>
+            Change
+          </Button>
+        </div>
+      ) : (
+        <p className="setup-intro">Pick the folder with your books now, and they are here when setup is done. No books yet? An empty folder is fine.</p>
+      )}
+      {error && <ErrorText>{error}</ErrorText>}
+      {!folder && (
+        <div className="setup-actions">
+          <Button variant="primary" size="lg" disabled={busy} onClick={() => void pick()}>
+            <IconFolder />
+            Choose folder
+          </Button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -139,8 +184,8 @@ function SetupError({ status, onAction }: { status: SetupStatus; onAction: (id: 
         {buttons.map((b, i) => (
           <Button
             key={b.id}
-            variant="primary"
-            className={i === 0 ? "settings-save setup-primary" : "settings-save"}
+            variant={i === 0 ? "primary" : "secondary"}
+            size="lg"
             onClick={() => onAction(b.id)}
           >
             {b.label}

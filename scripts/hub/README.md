@@ -32,6 +32,21 @@ look at the "Something went wrong" screen. Reload there brings the app back.
 Only the dev server has it, not the released app
 (`apps/web/src/dev/crashOnPurpose.tsx`).
 
+**First start** (in the same two places) opens that app as a new user meets
+it, at **http://first-start.\<name\>.localhost:7000**: the setup popup, then
+"Where are your books?". Each time is a first time: it has an api of its own
+on an empty data folder (`<state>/<name>/first-start/`), and the worktree's
+library stays as it is. Nothing is downloaded: the worktree's own installer
+(`apps/desktop/src/runtime.js`) runs against a stand-in for `uv`, so the
+steps, texts and error screens are its own, in about 30 seconds. The bar in
+the corner starts over, plays the setup after an update instead (someone who
+has books already), finishes setup at once, closes and reopens Kotoba
+halfway, or makes setup fail (no internet, disk full, no permission,
+something else). The folder picker is a stand-in with a folder of test
+books, an empty one and one that can't be read. Not in it: the GPU
+downloads, and what comes before the app's window (the splash screen,
+missing programs).
+
 Ctrl-C stops the hub and everything it started.
 
 ## The phone app
@@ -202,14 +217,15 @@ config live next to it.
 
 Ports: the hub 7000, the engine 7099, the voice model engines 7096-7098
 (Kitten, Zonos, VoxCPM2), then two per worktree from 7100 (kept
-the same between runs, in `slots.json`). `KOTOBA_HUB_PORT`,
+the same between runs, in `slots.json`), and one from 9100 for its first start. `KOTOBA_HUB_PORT`,
 `KOTOBA_HUB_PORT_BASE` and `KOTOBA_HUB_ENGINE_PORT` change them.
 
 ## What it doesn't do
 
 - What only the Electron shell offers (`window.kotobaDesktop`): folder
-  picker, phone pairing, updates, the overlay, first-run setup. The web app
-  falls back as in any browser; for those, use the real app.
+  picker, phone pairing, updates, the overlay. The web app falls back as in
+  any browser; for those, use the real app. First-run setup is played, not
+  done (**First start** above).
 - A change to another voice model's engine than Kokoro: those run main's
   code. Use `just dev-app` in that worktree.
 

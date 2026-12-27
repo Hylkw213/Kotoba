@@ -42,6 +42,7 @@ const voiceModelsMod = require("./src/voicemodels");
 const runMod = require("./src/run");
 const runtimeMod = require("./src/runtime");
 const setupFailMod = require("./src/setupfailure");
+const setupModelsMod = require("./src/setupmodels");
 const startFailMod = require("./src/startfailure");
 const schemeMod = require("./src/scheme");
 const securityMod = require("./src/security");
@@ -141,6 +142,10 @@ let activeFlavor = null; // the runtime flavor this launch runs on (src/gpu.js),
 // answers. The popup lives in the web app (SetupDialog.tsx) and reads
 // lastStatus / "kotoba:setup:status" through app-preload.js.
 let setupMode = false;
+// Setup also runs after an update that needs new packages, or another device
+// picked in Settings: then there is a library already, and the popup mustn't
+// welcome anyone (`returning` in its status).
+let hadLibrary = false;
 let lastStatus = { phase: "progress", text: "Starting…" };
 let setupAbort = null; // AbortController for the resumable downloads (src/wheels.js)
 let fallbackFrom = null; // the GPU flavor picked in Settings but not found (running on CPU instead)
@@ -190,7 +195,7 @@ function sendStatus(payload) {
 // `extra`: { fraction (0..1, or null for "no idea"), detail, resumed } for
 // the setup popup; splash.html shows only the text.
 function progress(text, extra = {}) {
-  sendStatus({ phase: "progress", text, fraction: null, detail: "", ...extra });
+  sendStatus({ phase: "progress", text, fraction: null, detail: "", ...(hadLibrary ? { returning: true } : {}), ...extra });
 }
 
 // Quit is always offered alongside whatever's retryable, so a stuck error
@@ -302,7 +307,9 @@ async function prefetch(python, modelsDir) {
   const marker = path.join(modelsDir, PREFETCH_MARKER);
   if (fs.existsSync(marker)) return;
   const result = await runMod.run(python, ["-c", PREFETCH_PY], {
-    env: { HF_HOME: path.join(modelsDir, "hf"), NLTK_DATA: path.join(modelsDir, "nltk_data") },
+    // Plain HTTP: as fast for one file, and the file on disk grows steadily
+    // (src/setupmodels.js reads the progress off it), which Xet's doesn't.
+    env: { HF_HOME: path.join(modelsDir, "hf"), NLTK_DATA: path.join(modelsDir, "nltk_data"), HF_HUB_DISABLE_XET: "1" },
   });
   if (result.code !== 0) {
     throw new Error(`Downloading the text-processing models failed (exit ${result.code}):\n${result.out.slice(-2000)}`);
@@ -564,17 +571,24 @@ async function start() {
     const needRuntime = !runtime.isReady();
     const needModels = !prefetchDone(paths.modelsDir);
     setupWhere = needRuntime ? { dir: paths.runtimeDir, needBytes: runtime.setupBytes } : { dir: paths.runtimeDir };
+    if (!setupMode) hadLibrary = fs.existsSync(path.join(paths.dataDir, "app.sqlite"));
     if ((needRuntime || needModels) && !setupMode) {
       if (!(await openAppForSetup(paths))) return;
     }
-    // The popup's bar: the runtime is nearly all of it, the models the rest.
-    const runtimeShare = needRuntime ? (needModels ? 0.95 : 1) : 0;
+    // One bar over both, by what each downloads.
+    let runtimeShare = 0;
+    let resumed = false;
     if (needRuntime) {
       progress("Getting ready to download…", { fraction: 0 });
       setupAbort = new AbortController();
       await runtime.install({
         signal: setupAbort.signal,
-        onProgress: (p) => progress(p.text, { fraction: p.fraction * runtimeShare, detail: p.detail, resumed: p.resumed }),
+        afterBytes: needModels ? setupModelsMod.MODELS_BYTES : 0,
+        onProgress: ({ text, ...p }) => {
+          runtimeShare = p.fraction;
+          resumed = p.resumed;
+          progress(text, p);
+        },
       });
       setupAbort = null;
       if (bail()) return;
@@ -589,8 +603,13 @@ async function start() {
     if (freed) console.log(`[kotoba] removed ${(freed / 1e9).toFixed(1)} GB of GPU code for other GPUs from the runtime`);
 
     if (needModels) {
-      progress("Downloading text-processing models…", { fraction: runtimeShare });
-      await prefetch(runtime.python, paths.modelsDir);
+      await setupModelsMod.trackModels({
+        modelsDir: paths.modelsDir,
+        download: () => prefetch(runtime.python, paths.modelsDir),
+        from: runtimeShare,
+        resumed,
+        onProgress: ({ text, ...p }) => progress(text, p),
+      });
       if (bail()) return;
     }
 
@@ -717,7 +736,7 @@ async function start() {
       // that got one never retries).
       sendStatus({ phase: "ready", text: "Kotoba is ready", fraction: 1 });
       setupMode = false;
-      await new Promise((r) => setTimeout(r, 700));
+      await new Promise((r) => setTimeout(r, 400));
       if (bail() || !appWin || appWin.isDestroyed()) return;
       // After the reload, or the page that is going away could take the news.
       appWin.webContents.once("did-finish-load", () => openFiles.ready());

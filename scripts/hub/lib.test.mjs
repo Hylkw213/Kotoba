@@ -33,7 +33,7 @@ test("uniqueNames", () => {
 
 test("assignSlots keeps known slots and fills gaps", () => {
   assert.deepEqual(assignSlots(["a", "b", "c"], { b: 0, gone: 2 }), { b: 0, gone: 2, a: 1, c: 3 });
-  assert.deepEqual(portsFor(3, 7100), { vite: 7106, api: 7107, engine: 8103 });
+  assert.deepEqual(portsFor(3, 7100), { vite: 7106, api: 7107, engine: 8103, firstStart: 9103 });
 });
 
 test("routeHost", () => {
@@ -43,6 +43,8 @@ test("routeHost", () => {
   assert.equal(routeHost("main.localhost:7001", 7000), null);
   assert.equal(routeHost("evil.example:7000", 7000), null);
   assert.equal(routeHost("a.b.localhost:7000", 7000), null);
+  assert.deepEqual(routeHost("first-start.dev.localhost:7000", 7000), { kind: "worktree", name: "dev", firstStart: true });
+  assert.deepEqual(routeHost("first-start.localhost:7000", 7000), { kind: "worktree", name: "first-start" });
   assert.equal(routeHost(undefined, 7000), null);
 });
 

@@ -24,10 +24,10 @@ const live = new Set();
 /**
  * @param {string} cmd
  * @param {string[]} args
- * @param {{ env?: NodeJS.ProcessEnv, cwd?: string, onLine?: (line: string) => void, spawn?: typeof spawn }} [options]
+ * @param {{ env?: NodeJS.ProcessEnv, cwd?: string, onLine?: (line: string) => void, onSpawn?: (child: import("node:child_process").ChildProcess) => void, spawn?: typeof spawn }} [options]
  * @returns {Promise<{ code: number | null, out: string, killed?: boolean }>}
  */
-function run(cmd, args, { env, cwd, onLine, spawn: spawnFn = spawn } = {}) {
+function run(cmd, args, { env, cwd, onLine, onSpawn, spawn: spawnFn = spawn } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
@@ -43,6 +43,7 @@ function run(cmd, args, { env, cwd, onLine, spawn: spawnFn = spawn } = {}) {
     }
     const entry = { child, killed: false };
     live.add(entry);
+    if (onSpawn) onSpawn(child);
 
     let out = "";
     let buf = "";

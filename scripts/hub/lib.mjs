@@ -56,7 +56,7 @@ export function uniqueNames(names) {
 
 /** Ports for each name, kept stable between runs: `known` ({ name: slot })
  * is what an earlier run gave out. A new name gets the lowest free slot.
- * Slot i is Vite on base + 2i and the api on base + 2i + 1. Returns the
+ * Slot i is Vite on base + 2i and the api on base + 2i + 1 (portsFor). Returns the
  * updated map (a new object). */
 export function assignSlots(names, known = {}) {
   const slots = { ...known };
@@ -72,11 +72,12 @@ export function assignSlots(names, known = {}) {
 }
 
 export function portsFor(slot, base) {
-  return { vite: base + 2 * slot, api: base + 2 * slot + 1, engine: base + 1000 + slot };
+  return { vite: base + 2 * slot, api: base + 2 * slot + 1, engine: base + 1000 + slot, firstStart: base + 2000 + slot };
 }
 
 /** Which page a request's Host header asks for: { kind: "hub" } for
- * localhost / 127.0.0.1, { kind: "worktree", name } for <name>.localhost,
+ * localhost / 127.0.0.1, { kind: "worktree", name } for <name>.localhost
+ * (with firstStart: true for first-start.<name>.localhost, first-start.mjs),
  * or null for anything else (refused: DNS rebinding). Port must match. */
 export function routeHost(host, port) {
   if (!host) return null;
@@ -85,8 +86,9 @@ export function routeHost(host, port) {
   if (Number(m[2] || 80) !== port) return null;
   const h = m[1].toLowerCase();
   if (h === "localhost" || h === "127.0.0.1" || h === "[::1]") return { kind: "hub" };
-  const sub = /^([a-z0-9-]+)\.localhost$/.exec(h);
-  return sub ? { kind: "worktree", name: sub[1] } : null;
+  const sub = /^(first-start\.)?([a-z0-9-]+)\.localhost$/.exec(h);
+  if (!sub) return null;
+  return { kind: "worktree", name: sub[2], ...(sub[1] ? { firstStart: true } : {}) };
 }
 
 /** Whether an Origin header may make changes on the hub: the hub page itself

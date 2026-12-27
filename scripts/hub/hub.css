@@ -5,7 +5,7 @@
  * a page. lib.test.mjs fails on copies. */
 
 /* ---- tokens and elements */
-:root{
+:root,:host{
   --bg:#121417;--panel:#171a1e;--raise:#1d2126;--sel:#23282e;--line:#272b31;--line-strong:#363b43;
   --text:#e7e9ec;--dim:#a8adb5;--faint:#8f959e;
   /* green: running and "looks good" only */

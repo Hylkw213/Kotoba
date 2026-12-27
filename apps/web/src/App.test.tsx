@@ -25,6 +25,8 @@ import type { Document, GenerationState, Settings } from "./api/types";
  */
 
 let mockDocuments: Document[] = [];
+let mockLibraryLoaded = true;
+let mockFindingBooks = false;
 let mockSettings: Settings | null = { ...baseSettings(), library_folder_path: null };
 let mockGeneration: GenerationState | null = null;
 const providerMounts = vi.hoisted(() => ({ mount: vi.fn(), unmount: vi.fn() }));
@@ -96,6 +98,8 @@ vi.mock("./store/reader", () => ({
   useReaderStore: (selector: (s: Record<string, unknown>) => unknown) =>
     selector({
       documents: mockDocuments,
+      libraryLoaded: mockLibraryLoaded,
+      findingBooks: mockFindingBooks,
       settings: mockSettings,
       loadLibrary: mockLoadLibrary,
       loadSettings: mockLoadSettings,
@@ -712,6 +716,7 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
   });
 
   it("puts the Library title and search field in the page header, and an 'All books' heading on the grid", async () => {
+    mockDocuments = [testDoc({ id: "a" })];
     mockSettings = { ...baseSettings(), library_folder_path: "/home/me/Books" };
     await act(async () => {
       root.render(<App />);
@@ -761,26 +766,34 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
     expect(mockLoadLibrary).toHaveBeenCalled();
   });
 
-  it("passes the no-books-found emptyMessage down to Library when configured but no search text", async () => {
-    // `Library` itself is mocked in this file (its own empty-state
-    // rendering is `Library.test.tsx`'s job) -- assert on the
-    // `emptyMessage` prop LibraryTab computed and passed down instead of
-    // on rendered DOM text.
+  it("an empty library folder: says where to put books, and looks again on request", async () => {
     mockSettings = { ...baseSettings(), library_folder_path: "/home/me/Books" };
+    await act(async () => root.render(<App />));
+    await act(async () => switchToLibraryTab());
+    const page = () => container.textContent!;
+    expect(page()).toContain("No books yet");
+    expect(page()).toContain("Put books in /home/me/Books");
+    expect(page()).not.toContain("Choose a library folder");
+    mockLoadLibrary.mockClear();
+    const again = [...container.querySelectorAll("button")].find((b) => b.textContent === "Look again")!;
+    await act(async () => again.click());
+    expect(mockLoadLibrary).toHaveBeenCalled();
+  });
 
-    await act(async () => {
-      root.render(<App />);
-    });
-    await act(async () => {
-      switchToLibraryTab();
-    });
-
-    expect(capturedLibraryProps?.emptyMessage).toBe(
-      "No books found in /home/me/Books — add one here (PDF, EPUB, MOBI, Word, text or Markdown), or put books in that folder and choose Rescan now in Settings.",
-    );
-    // Every book, uploads too.
-    expect(capturedLibraryProps?.filter?.(testDoc({ library_book_id: "x.epub" }))).toBe(true);
-    expect(capturedLibraryProps?.filter?.(testDoc({ library_book_id: null }))).toBe(true);
+  it("doesn't say there are no books before it knows", async () => {
+    mockSettings = { ...baseSettings(), library_folder_path: "/home/me/Books" };
+    mockLibraryLoaded = false;
+    await act(async () => root.render(<App />));
+    await act(async () => switchToLibraryTab());
+    expect(container.textContent).toContain("Loading…");
+    expect(container.textContent).not.toContain("No books");
+    mockLibraryLoaded = true;
+    mockFindingBooks = true; // a folder was just chosen
+    await act(async () => root.render(<App key="again" />));
+    await act(async () => switchToLibraryTab());
+    expect(container.textContent).toContain("Looking for your books…");
+    expect(container.textContent).not.toContain("No books");
+    mockFindingBooks = false;
   });
 
   const chip = () => [...document.querySelectorAll<HTMLButtonElement>(".collection-chip")].find((b) => b.textContent!.startsWith("Language learning"));
