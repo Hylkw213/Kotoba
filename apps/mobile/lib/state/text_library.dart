@@ -162,10 +162,8 @@ class TextLibrary extends ChangeNotifier {
         have.textVersion == d.textVersion &&
         have.skips == d.skips) {
       final learning = have.learning != d.learning;
-      // Not there yet the last time (it was still being made)?
-      if (d.learning &&
-          (learning ||
-              !await File(learningSidecarPath(chunksPath(d.id))).exists())) {
+      // Made, or more of it, while the phone was away?
+      if (d.learning && (learning || !_isFresh(d.id))) {
         await _saveReference(d.id);
       }
       if (learning || have.title != d.title || have.language != d.language) {
@@ -206,20 +204,32 @@ class TextLibrary extends ChangeNotifier {
   /// Optional: opening the book with the computer in reach gets it too.
   Future<void> _saveReference(String docId) async {
     try {
-      final r = await api()?.getReferenceText(docId);
-      if (r != null) await writeReference(chunksPath(docId), r);
+      final a = api();
+      if (a == null) return;
+      final r = await a.getReferenceText(docId);
+      await writeReference(chunksPath(docId), r);
+      if (r != null) _readAt[docId] = DateTime.now();
     } catch (_) {}
+  }
+
+  /// When the translation of a book was read from the computer. In reach, the
+  /// computer says itself that there is another one ([referenceChanged]); what
+  /// it said while the phone was away is caught up with here, but not at every
+  /// listing: a novel's is a megabyte or more.
+  final _readAt = <String, DateTime>{};
+  bool _isFresh(String docId) {
+    final at = _readAt[docId];
+    return at != null &&
+        DateTime.now().difference(at) < const Duration(minutes: 10);
   }
 
   /// The computer has another translation for [docId], or more of it, or
   /// none any more.
   Future<void> referenceChanged(String docId) async {
     if (!(_books[docId]?.learning ?? false)) return;
-    try {
-      final a = api();
-      if (a == null) return;
-      await writeReference(chunksPath(docId), await a.getReferenceText(docId));
-    } catch (_) {}
+    // Missed: the next listing reads it.
+    _readAt.remove(docId);
+    await _saveReference(docId);
   }
 
   Future<void> _forget(String docId) async {

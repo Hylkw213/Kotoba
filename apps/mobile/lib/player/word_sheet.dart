@@ -52,12 +52,17 @@ Future<void> showWordSheet(
   required KotobaApi api,
   required TappedWord word,
   required VoidCallback onReadFromHere,
+  VoidCallback? onDictionary,
 }) => showSheet<void>(
   context,
   maxHeightFactor: 0.7,
   maxWidth: 640,
-  builder: (_) =>
-      WordSheet(api: api, word: word, onReadFromHere: onReadFromHere),
+  builder: (_) => WordSheet(
+    api: api,
+    word: word,
+    onReadFromHere: onReadFromHere,
+    onDictionary: onDictionary,
+  ),
 );
 
 /// A word's audio in the cache folder, made by the computer the first time.
@@ -78,10 +83,14 @@ class WordSheet extends StatefulWidget {
     required this.api,
     required this.word,
     required this.onReadFromHere,
+    this.onDictionary,
   });
   final KotobaApi api;
   final TappedWord word;
   final VoidCallback onReadFromHere;
+
+  /// The language has a dictionary now.
+  final VoidCallback? onDictionary;
 
   @override
   State<WordSheet> createState() => _WordSheetState();
@@ -301,7 +310,10 @@ class _WordSheetState extends State<WordSheet> {
                       language: w.language,
                       api: () => widget.api,
                       // Now it can say what the word means.
-                      onInstalled: () => unawaited(_load()),
+                      onInstalled: () {
+                        widget.onDictionary?.call();
+                        unawaited(_load());
+                      },
                       fallback: Text(
                         'There is no dictionary for this language yet.',
                         style: muted,

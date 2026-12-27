@@ -16,3 +16,10 @@
   and holding Space down no longer starts and stops the book over and over.
 - A book added last night says "yesterday" this morning, not "today".
 - Stats: switching quickly between the last 7 and 30 days always shows the chosen one.
+- Phone, language learning: a translation that was still being made when the phone
+  saved it is completed the next time your computer is in reach, also in the open
+  book. Offline it stayed as short as it was.
+- Phone: with a new dictionary, words are found the right way at once, not only after
+  opening the book again; and the word no longer stays without a meaning when the
+  dictionary arrives just as you tap.
+- Phone: tapping a long sentence in Saved words reads all of it, not only the word.

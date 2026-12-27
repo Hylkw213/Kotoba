@@ -360,6 +360,8 @@ class _ReadAlongViewState extends State<ReadAlongView> {
         ].join(between),
         examples: examples.take(2).toList(),
       ),
+      // It says where words end, and their base forms.
+      onDictionary: learning.forgetWords,
       onReadFromHere: () => unawaited(
         _readFrom(
           entry,
