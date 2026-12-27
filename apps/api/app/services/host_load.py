@@ -52,7 +52,7 @@ COMPOSITORS = frozenset({
 class Load:
     cpu_cores: float  # other programs' CPU use, in cores
     gpu_share: float  # other programs' graphics-card busy time, 0..1+
-    top: str | None  # the program using the most, by its process name
+    top: str | None  # the program using the most, by its process name; None: nothing did anything
 
 
 class HostLoad:
@@ -148,7 +148,8 @@ class HostLoad:
         for (pid, _), share in gpu_d.items():
             per_pid[pid] = per_pid.get(pid, 0.0) + share
         top_gpu = max(per_pid, key=per_pid.__getitem__, default=None)
-        top_cpu = max(cpu_d, key=cpu_d.__getitem__, default=None)
+        # Nobody, when nothing used any: else it is whichever /proc lists first.
+        top_cpu = max((pid for pid, used in cpu_d.items() if used > 0), key=cpu_d.__getitem__, default=None)
         gpu_share = sum(per_pid.values())
         top = top_gpu if top_gpu is not None and per_pid[top_gpu] >= 0.01 else top_cpu
         return Load(cpu_cores=sum(cpu_d.values()), gpu_share=gpu_share, top=names.get(top) if top else None)
