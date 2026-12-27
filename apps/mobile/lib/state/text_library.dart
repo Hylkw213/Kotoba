@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
-import '../player/learning_model.dart' show learningSidecarPath, writeReference;
+import '../player/learning_model.dart' show writeReference;
 import '../player/text_source.dart';
 import '../protocol/download_api.dart';
 import '../protocol/models.dart';
