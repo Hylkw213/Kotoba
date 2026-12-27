@@ -83,7 +83,7 @@ with you.
 
 ## Project status
 
-Pre-1.0. Linux is the main platform. The Windows app is new and
+Stable since 1.0. Linux is the main platform. The Windows app is new and
 **still in testing**: expect rough edges, and please
 [report what breaks](https://github.com/Hylkw213/Kotoba/issues). Windows
 runs on the CPU only, with Kokoro as its only voice model.
