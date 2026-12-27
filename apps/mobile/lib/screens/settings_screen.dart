@@ -657,8 +657,9 @@ class ListeningStatsTile extends StatelessWidget {
   }
 }
 
-/// "2 books, 1 downloading · 808.3 MB": what is on the phone; a book counts
-/// as downloaded once all of it is here.
+/// "2 books, 1 downloading, 1 partly saved · 808.3 MB": what is on the phone;
+/// a book counts as downloaded once all of it is here. One that is paused, or
+/// was sent with what the computer had, isn't downloading.
 String storageSummary(DownloadManager dm) {
   final done = <String>{
     for (final d in dm.downloads) d.docId,
@@ -668,12 +669,17 @@ String storageSummary(DownloadManager dm) {
   };
   final going = {
     for (final id in dm.books.keys)
-      if (!done.contains(id)) id,
+      if (!done.contains(id) && !dm.isPaused(id)) id,
+  };
+  final partly = {
+    for (final id in dm.books.keys)
+      if (!done.contains(id) && dm.isPaused(id)) id,
   };
   String books(int n) => '$n ${n == 1 ? 'book' : 'books'}';
   final what = [
-    if (done.isNotEmpty || going.isEmpty) books(done.length),
+    if (done.isNotEmpty || going.isEmpty && partly.isEmpty) books(done.length),
     if (going.isNotEmpty) '${going.length} downloading',
+    if (partly.isNotEmpty) '${partly.length} partly saved',
   ].join(', ');
   return '$what · ${formatBytes(dm.totalBytes + dm.local.totalBytes)}';
 }

@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Block, BoxKind, DocumentText, Sentence } from "../api/types";
 import { attachKeyboardShortcuts, type KeyboardShortcutActions } from "../player/keyboardShortcuts";
+import { keepComposingKeysFromApp } from "../lib/composing";
 import { useReaderStore } from "../store/reader";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -131,6 +132,23 @@ describe("BookSearch", () => {
     // Empty query: a hint, no results, no count line.
     expect(container.querySelector(".book-search-empty")?.textContent).toContain("Type to search");
     expect(container.querySelector(".book-search-count")).toBeNull();
+  });
+
+  it("leaves the keys of an input method alone: Enter takes the word, not the result", () => {
+    const detach = keepComposingKeysFromApp();
+    try {
+      openPanel();
+      type("kotoba");
+      const input = container.querySelector(".book-search-input");
+      for (const key of ["Enter", "ArrowDown", "Escape"]) press(key, { isComposing: true });
+      press("Enter", { keyCode: 229 });
+      expect(seekToSentence).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(input);
+      press("Enter");
+      expect(seekToSentence).toHaveBeenCalledWith("b1-s0");
+    } finally {
+      detach();
+    }
   });
 
   it("lists hits with chapter, page and a quoted match, and the match count", () => {

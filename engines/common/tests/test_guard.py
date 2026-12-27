@@ -111,6 +111,14 @@ def test_duration_in_bounds_unaffected_by_coverage_fix():
 
 
 
+def test_a_very_short_text_takes_longer_per_character():
+    """"Yes." is over in half a second, and more with the silence around it."""
+    for text, duration_s in (("5.", 0.55), ("Yes.", 1.3), ("Seven.", 1.6)):
+        assert duration_in_bounds(duration_s, spoken_length(text)), text
+    assert not duration_in_bounds(5.0, spoken_length("Yes."))  # rambling on
+    assert not duration_in_bounds(2.5, 12)
+
+
 def test_incomplete_attempt_is_retried_and_flagged():
     """Aligned engines: an attempt the recognizer heard stop early fails
     even with a plausible duration; a complete one passes."""

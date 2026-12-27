@@ -155,6 +155,9 @@ export class Prefetcher {
   /** Chunk ids explicitly requested via `requestChunk` (a seek/resume
    * target) that haven't been delivered yet — see `_flushDeliverable`. */
   private explicitlyRequested = new Set<string>();
+  /** A skipped chunk the anchor was set at (a click on a sentence in one)
+   * whose audio isn't here yet: what follows waits for it. */
+  private anchoredAtSkipped: string | null = null;
   /** The chunk id most recently passed to `setPlayhead` — used by
    * `retryFailed()` to re-ensure the ahead window around wherever
    * playback actually is. */
@@ -230,6 +233,8 @@ export class Prefetcher {
   arm(): void {
     if (this.destroyed || this.armed) return;
     this.armed = true;
+    // `disarm` dropped their timers: without this they'd never be tried again.
+    this.failed.clear();
     if (this.lastPlayheadChunkId) this.setPlayhead(this.lastPlayheadChunkId);
     for (const id of this.explicitlyRequested) {
       this._ensureFetching(id);
@@ -255,8 +260,9 @@ export class Prefetcher {
   resetDeliveryAnchor(chunkId: string): void {
     if (this.destroyed) return;
     const idx = this.indexOf(chunkId);
-    if (idx === -1 || this.deps.isChunkSkipped(this.deps.chunks[idx])) return;
+    if (idx === -1) return;
     this.anchorGeneration = this.getGeneration();
+    this.anchoredAtSkipped = null;
     // A chunk already in `decoded` AND no longer sitting in
     // `pendingDelivery` was fetched, decoded, and delivered in an earlier
     // pass — its payload is gone (consumed by that delivery) and it will
@@ -288,7 +294,19 @@ export class Prefetcher {
     const all = this.deps.chunks;
     const isDelivered = (id: string) => this.decoded.has(id) && !this.pendingDelivery.has(id);
     let through = idx - 1;
-    for (let i = idx; i < all.length; i++) {
+    let from = idx;
+    if (this.deps.isChunkSkipped(all[idx])) {
+      // Delivered on its own (see `_flushDeliverable`), not by the walk: that
+      // goes on after it, once it is there.
+      through = idx;
+      from = idx + 1;
+      if (!isDelivered(chunkId)) {
+        this.anchoredAtSkipped = chunkId;
+        this.deliveredThroughIndex = through;
+        return;
+      }
+    }
+    for (let i = from; i < all.length; i++) {
       if (i > idx && this.deps.isChunkSkipped(all[i])) continue;
       if (!isDelivered(all[i].id)) break;
       through = i;
@@ -487,6 +505,7 @@ export class Prefetcher {
     const prevDelay = this.failedRetryDelayS.get(chunkId);
     const delay = prevDelay ? Math.min(prevDelay * 2, this.failedRetryCapS) : this.failedRetryBaseS;
     this.failedRetryDelayS.set(chunkId, delay);
+    if (!this.armed) return; // `arm` tries it again
     const timer = this.setTimeoutImpl(() => {
       this.retryTimers.delete(chunkId);
       this.failed.delete(chunkId);
@@ -616,8 +635,10 @@ export class Prefetcher {
       if (!payload) continue;
       this.pendingDelivery.delete(chunkId);
       this.explicitlyRequested.delete(chunkId);
+      if (this.anchoredAtSkipped === chunkId) this.anchoredAtSkipped = null;
       this.deps.onDecoded(chunkId, { ...payload, generation: this.anchorGeneration });
     }
+    if (this.anchoredAtSkipped && this.explicitlyRequested.has(this.anchoredAtSkipped)) return;
 
     // Walk ALL chunks from the anchor, applying the skip set as it is NOW
     // (see `deliveredThroughIndex`).

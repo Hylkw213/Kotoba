@@ -16,9 +16,11 @@
  *   ArrowUp/Down       speed +/- 0.1, Shift 0.05 (clamped, see `constants.ts`)
  *   ?                  toggle the shortcuts help overlay
  *   f                  toggle focus mode (text + player only)
- *   b                  hide/show the app sidebar (chapter list stays)
  *   Escape             close the help overlay, else leave focus mode
  *                      (otherwise ignored)
+ *
+ * The letters do the same with Caps Lock on. Holding a key down repeats the
+ * steps (sentences, chapters, skips, speed), never the switches.
  *
  * Ignored: any event whose target is an input/textarea/select/
  * contenteditable element, or held with ctrl/meta/alt (shift is fine —
@@ -68,7 +70,15 @@ export function handleShortcutKeydown(e: KeyboardEvent, actions: KeyboardShortcu
   if (isEditableTarget(e.target)) return;
   if (isModalOpen()) return;
 
-  switch (e.key) {
+  // Not `e.key` as it is: Caps Lock turns the letters' case around.
+  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  /** For what is on or off: held down, the key would flip it back and forth. */
+  const once = (action: () => void) => {
+    e.preventDefault();
+    if (!e.repeat) action();
+  };
+
+  switch (key) {
     case "Escape":
       if (actions.isHelpOpen()) {
         e.preventDefault();
@@ -79,43 +89,32 @@ export function handleShortcutKeydown(e: KeyboardEvent, actions: KeyboardShortcu
       }
       return;
     case "f":
-    case "F":
       if (e.shiftKey) return;
-      e.preventDefault();
-      actions.toggleFocus();
+      once(actions.toggleFocus);
       return;
     case "j":
-    case "J":
       if (e.shiftKey) return;
       e.preventDefault();
       actions.skip(-1);
       return;
     case "l":
-    case "L":
       if (e.shiftKey) return;
       e.preventDefault();
       actions.skip(1);
       return;
     case "s":
-      e.preventDefault();
-      actions.saySlowly();
+      if (e.shiftKey) return;
+      once(actions.saySlowly);
       return;
-    case "b":
-      e.preventDefault();
-      actions.bookmark();
-      return;
-    case "B": // Shift+b (bookmarking took plain b)
-      e.preventDefault();
-      actions.toggleSidebar();
+    case "b": // Shift+b hides the sidebar (bookmarking took plain b)
+      once(e.shiftKey ? actions.toggleSidebar : actions.bookmark);
       return;
     case "?":
-      e.preventDefault();
-      actions.toggleHelp();
+      once(actions.toggleHelp);
       return;
     case " ":
     case "Spacebar": // old Firefox/IE value for Space, kept just in case
-      e.preventDefault();
-      actions.toggle();
+      once(actions.toggle);
       return;
     case "ArrowLeft":
       e.preventDefault();

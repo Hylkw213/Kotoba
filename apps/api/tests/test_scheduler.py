@@ -659,6 +659,7 @@ async def test_reclassify_stale_degraded_chunks_repairs_wrong_text_guard_hits(da
         make_chunk(0, text=source_text, normalized_text=normalized_text),  # heuristic-only false positive
         make_chunk(1, text=source_text, normalized_text=normalized_text),  # engine itself said degraded
         make_chunk(2, text="hi", normalized_text="hi"),  # still genuinely out of bounds
+        make_chunk(3, text="Yes.", normalized_text="Yes."),  # too short for the engine's own guard once
     ]
     write_doc_files(doc_id, chunks)
     db = await open_db(tmp_path / "test.sqlite")
@@ -669,6 +670,7 @@ async def test_reclassify_stale_degraded_chunks_repairs_wrong_text_guard_hits(da
             ("chunk-00000", duration_s, False),
             ("chunk-00001", duration_s, True),
             ("chunk-00002", 5.0, False),  # 5s for "hi" -- way out of bounds either way
+            ("chunk-00003", 0.6, True),
         ]
         for chunk_id, dur, engine_degraded in cases:
             jpath = audio_store.json_path(doc_id, "kokoro", "v1", 1.0, chunk_id)
@@ -689,7 +691,9 @@ async def test_reclassify_stale_degraded_chunks_repairs_wrong_text_guard_hits(da
             )
 
         fixed = await reclassify_stale_degraded_chunks(db)
-        assert fixed == 1
+        assert fixed == 2
+        row3 = await audio_store.get_chunk_audio(db, doc_id, "chunk-00003", "kokoro", "v1", 1.0)
+        assert row3["status"] == "ready"
 
         row0 = await audio_store.get_chunk_audio(db, doc_id, "chunk-00000", "kokoro", "v1", 1.0)
         assert row0["status"] == "ready"

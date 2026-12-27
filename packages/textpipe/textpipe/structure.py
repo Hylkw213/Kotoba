@@ -17,6 +17,9 @@ Three tiers, tried in order, first non-empty result wins:
    document's modal body font size, short (<=80 chars, <=2 lines), and
    either bold or matching ``^(chapter|part|book)\\s+<number>``.
 
+A chapter's number and its title in two headings become one chapter
+(``_join_numbers``).
+
 If none of the three find anything, the caller (pipeline.py) creates a
 single synthetic "Document" chapter spanning everything.
 """
@@ -24,10 +27,11 @@ single synthetic "Document" chapter spanning everything.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .clean import strip_superscript_markers
 from .extract import Box, RawDocument, modal_font_size
+from .language import cjk_chapter
 
 _NUMBER_WORDS = (
     "one two three four five six seven eight nine ten eleven twelve "
@@ -235,14 +239,80 @@ def from_font_clustering(raw: RawDocument) -> list[ChapterSeed]:
     return seeds
 
 
+# A heading that is only a chapter's number: "I", "12.", "Chapter IV",
+# "Chapitre premier", "第三章". "Part"/"Book" are left out on purpose: those
+# group chapters, and stay a chapter of their own.
+_NUMBER_ONLY_RE = re.compile(
+    r"(?:(?P<word>chapter|chapitre|kapitel|hoofdstuk|cap[ií]tulo|capitolo)\s+)?"
+    r"(?:\d{1,3}|(?=[ivxlc])(?:c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})|(?P<spelled>premier|"
+    + "|".join(_NUMBER_WORDS)
+    + r"))\s*[.:]?",
+    re.IGNORECASE,
+)
+
+
+def _is_chapter_number(text: str) -> bool:
+    text = text.strip()
+    cjk = cjk_chapter(text)
+    if cjk:
+        return cjk["word"] in "章話话回" and not cjk["rest"]
+    m = _NUMBER_ONLY_RE.fullmatch(text)
+    # Bare "One" is as likely a title, and a bare "C" or "L" a letter of an index.
+    return bool(m) and (bool(m["word"]) or (not m["spelled"] and text.rstrip(" .:").lower() not in ("c", "l")))
+
+
+def _names_a_chapter(text: str) -> bool:
+    """A heading that starts a chapter (or part) by itself, so isn't the title
+    that goes with the number before it."""
+    return _is_chapter_number(text) or looks_like_chapter_heading(text) or bool(cjk_chapter(text))
+
+
+def _join_numbers(raw: RawDocument, seeds: list[ChapterSeed]) -> list[ChapterSeed]:
+    """``<h2>I</h2><h3>Marseille</h3>`` is one chapter, "I. Marseille", not an
+    empty "I" and a "Marseille" (#355). Only with nothing to read between the
+    two, and not when the book's numbers mostly have several headings below
+    them: then they number its parts. (Mostly: a last chapter can have "The
+    End" as a second one.)"""
+    boxes = [
+        (page.page_number, bi)
+        for page in raw.pages
+        for bi, box in enumerate(page.boxes)
+        if box.role != "drop" and box.raw_text.strip()
+    ]
+    order = {ref: i for i, ref in enumerate(boxes)}
+
+    def goes_with_title(seed: ChapterSeed, title: ChapterSeed) -> bool:
+        return (
+            _is_chapter_number(seed.title)
+            and seed.box_ref in order
+            and title.box_ref in order
+            and order[title.box_ref] == order[seed.box_ref] + 1
+            and title.level >= seed.level
+            and not _names_a_chapter(title.title)
+        )
+
+    def has_several_below(i: int) -> bool:
+        for later in seeds[i + 2 :]:
+            if later.level <= seeds[i].level:
+                return False
+            if later.level <= seeds[i + 1].level:
+                return True
+        return False
+
+    numbers = {i for i in range(len(seeds) - 1) if goes_with_title(seeds[i], seeds[i + 1])}
+    if 2 * sum(has_several_below(i) for i in numbers) >= max(len(numbers), 1):
+        return seeds
+    out: list[ChapterSeed] = []
+    for i, seed in enumerate(seeds):
+        if i - 1 in numbers:
+            continue  # the title of the number before it
+        if i in numbers:
+            number, title = seed.title.rstrip(" .:"), seeds[i + 1].title
+            seed = replace(seed, title=f"{number}\u3000{title}" if cjk_chapter(number) else f"{number}. {title}")
+        out.append(seed)
+    return out
+
+
 def detect_chapters(raw: RawDocument) -> list[ChapterSeed]:
-    seeds = from_toc(raw)
-    if seeds:
-        return seeds
-    seeds = from_heading_boxes(raw)
-    if seeds:
-        return seeds
-    seeds = from_font_clustering(raw)
-    if seeds:
-        return seeds
-    return []
+    seeds = from_toc(raw) or from_heading_boxes(raw) or from_font_clustering(raw)
+    return _join_numbers(raw, seeds)

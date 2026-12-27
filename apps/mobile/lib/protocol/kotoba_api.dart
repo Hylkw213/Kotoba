@@ -187,8 +187,17 @@ class KotobaApi {
     }
   }
 
+  /// Asks the desktop for a compressed answer, where it has one (a book's
+  /// text, #354). Not `accept-encoding`: HttpClient sends that by itself,
+  /// also from the apps that couldn't unpack the answer, so the desktop
+  /// can't go by it. An older desktop doesn't know this one.
+  static const _acceptGzip = {'x-kotoba-accept-encoding': 'gzip'};
+
   Future<String> _readBody(HttpClientResponse res, {Duration? idle}) {
-    final f = res.transform(utf8.decoder).join();
+    final packed =
+        res.headers.value(HttpHeaders.contentEncodingHeader) == 'gzip';
+    final Stream<List<int>> bytes = packed ? res.transform(gzip.decoder) : res;
+    final f = bytes.transform(utf8.decoder).join();
     return idle == null ? f : f.timeout(idle);
   }
 
@@ -207,6 +216,7 @@ class KotobaApi {
       method,
       path,
       jsonBody: jsonBody,
+      headers: method == 'GET' ? _acceptGzip : null,
       timeout: timeout,
       auth: auth,
       retry: retry,
@@ -632,8 +642,13 @@ class KotobaApi {
 
   // --- streaming playback ---
 
-  /// The book's chunks in reading order.
-  Future<List<StreamChunk>> getChunks(String docId) async {
+  /// The book's chunks in reading order. The same answer has their text
+  /// (MBs for a big book): [onText] gets it, so [getTextChunks] needn't ask
+  /// for it again.
+  Future<List<StreamChunk>> getChunks(
+    String docId, {
+    void Function(List<TextChunk> chunks)? onText,
+  }) async {
     final j =
         await _json(
               'GET',
@@ -645,6 +660,7 @@ class KotobaApi {
       for (final c in (j['chunks'] as List? ?? const []))
         StreamChunk.fromJson(c as Map<String, dynamic>),
     ]..sort((a, b) => a.index.compareTo(b.index));
+    onText?.call(_textChunks(j));
     return list;
   }
 
@@ -657,11 +673,13 @@ class KotobaApi {
               timeout: const Duration(seconds: 60),
             )
             as Map<String, dynamic>;
-    return [
-      for (final c in (j['chunks'] as List? ?? const []))
-        TextChunk.fromJson(c as Map<String, dynamic>),
-    ]..sort((a, b) => a.index.compareTo(b.index));
+    return _textChunks(j);
   }
+
+  static List<TextChunk> _textChunks(Map<String, dynamic> j) => [
+    for (final c in (j['chunks'] as List? ?? const []))
+      TextChunk.fromJson(c as Map<String, dynamic>),
+  ]..sort((a, b) => a.index.compareTo(b.index));
 
   /// The book's chapters and exact sentence ranges (the desktop's text.json).
   /// Large for a big book, so ask once and keep it.

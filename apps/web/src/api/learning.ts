@@ -12,6 +12,11 @@ export interface ReferenceState {
   status: "waiting" | "running" | "ready" | "failed";
   stage: "downloading" | "matching" | "translating" | null;
   pct: number | null;
+  /** While it is translating: sentences done, of how many, and the seconds
+   * left (null until a few are done). */
+  done: number | null;
+  total: number | null;
+  eta_s: number | null;
   error: string | null;
   /** Share of the book's sentences that have a match, 0 to 1. */
   covered: number | null;

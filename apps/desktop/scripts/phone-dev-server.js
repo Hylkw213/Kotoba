@@ -19,6 +19,10 @@
 const path = require("node:path");
 const { PhoneService } = require("../src/phone");
 
+// The link is compiled into the phone app, so its code has to outlive the
+// build: a first Android build can take longer than the real app's 5 minutes.
+const PAIRING_TTL_MS = 60 * 60 * 1000;
+
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
@@ -34,8 +38,13 @@ async function main() {
     process.exit(2);
   }
   const apiSocket = args["api-port"] ? { host: "127.0.0.1", port: Number(args["api-port"]) } : args["api-socket"];
-  const phone = new PhoneService({ userDataDir: args["data-dir"], apiSocket, apiToken: args["api-token"], extraHosts: (args["extra-hosts"] || "").split(",").filter(Boolean), appVersion: args["app-version"] ?? require("../package.json").version, samplesDirs: [path.join(__dirname, "..", "..", "web", "public", "voice-samples")] });
-  phone.on("status", (evt) => console.error(`[phone] ${JSON.stringify(evt)}`));
+  const phone = new PhoneService({ userDataDir: args["data-dir"], apiSocket, apiToken: args["api-token"], extraHosts: (args["extra-hosts"] || "").split(",").filter(Boolean), pairingTtlMs: PAIRING_TTL_MS, appVersion: args["app-version"] ?? require("../package.json").version, samplesDirs: [path.join(__dirname, "..", "..", "web", "public", "voice-samples")] });
+  phone.on("status", (evt) => {
+    console.error(`[phone] ${JSON.stringify(evt)}`);
+    // An app that was paired already never uses the code: drop it, or the
+    // dialer keeps sweeping the network for a new phone until it expires.
+    if (evt.type === "connected" && phone.listDevices().some((d) => d.id === evt.deviceId)) phone.cancelPairing();
+  });
   const { uri } = await phone.createPairing();
   console.log(JSON.stringify({ uri }));
 

@@ -20,6 +20,7 @@ import asyncio
 import json
 import logging
 import time
+from collections import deque
 from typing import Any
 
 import aiosqlite
@@ -40,6 +41,31 @@ TRANSLATION_WRITE_S = 15.0
 # app): nothing is translated until the user asks.
 SAME_BOOK = 0.45
 
+# The time left is told by the last so many reports (a batch of 8
+# sentences each): enough to even out long and short sentences.
+PACE_REPORTS = 240
+
+
+class Pace:
+    """How long the rest takes, by how fast it went lately."""
+
+    def __init__(self) -> None:
+        self._seen: deque[tuple[float, int]] = deque(maxlen=PACE_REPORTS)
+
+    def left(self, done: int, total: int, now: float) -> float | None:
+        """Seconds; None until there is something to go by. The first report
+        comes before the model is loaded, so that one doesn't count."""
+        if not self._seen:
+            self._seen.append((now, -1))
+            return None
+        if self._seen[0][1] < 0:
+            self._seen.clear()
+        self._seen.append((now, done))
+        since, before = self._seen[0]
+        if done <= before or now <= since:
+            return None
+        return round((total - done) * (now - since) / (done - before))
+
 
 class LearningEditions:
     def __init__(self, db: Database, bus: EventBus) -> None:
@@ -51,7 +77,8 @@ class LearningEditions:
         # Books whose gaps are to be translated, in order, and what went wrong.
         self._gaps: dict[str, None] = {}
         self._gap_error: dict[str, str] = {}
-        # The running job's `{"stage", "pct"}`.
+        # The running job's `{"stage", "pct"}`, and of a translation also
+        # `{"done", "total", "eta_s"}` (sentences, seconds left).
         self._progress: dict[str, Any] = {}
         # Models being downloaded on their own (Settings), and how far.
         self._downloads: dict[str, asyncio.Task] = {}
@@ -92,6 +119,9 @@ class LearningEditions:
             "status": row["status"],
             "stage": self._progress.get("stage") if running else None,
             "pct": self._progress.get("pct") if running else None,
+            "done": self._progress.get("done") if running else None,
+            "total": self._progress.get("total") if running else None,
+            "eta_s": self._progress.get("eta_s") if running else None,
             "error": row["error"] or self._gap_error.get(row["document_id"]),
             "covered": row["covered"],
         }
@@ -315,11 +345,11 @@ class LearningEditions:
             if not (todo := await fill()):
                 return
             await self._need(assets.TRANSLATOR, doc_id)
-            written = time.monotonic()
+            written, pace = time.monotonic(), Pace()
 
-            async def on_event(stage: str, done: int, total: int) -> None:
+            async def on_event(_stage: str, done: int, total: int) -> None:
                 nonlocal written
-                await self._report(doc_id, stage, 100 * done / max(1, total))
+                await self._report_translated(doc_id, pace, done, total)
                 if time.monotonic() - written > TRANSLATION_WRITE_S:
                     written = time.monotonic()
                     await fill()
@@ -360,12 +390,16 @@ class LearningEditions:
             if row["reference_document_id"]:
                 await self._queue_gaps(doc_id)
 
-    async def _report(self, doc_id: str, stage: str, pct: float) -> None:
-        pct = round(pct, 1)
-        if self._progress == {"stage": stage, "pct": pct}:
+    async def _report(self, doc_id: str, stage: str, pct: float, **more: Any) -> None:
+        progress = {"stage": stage, "pct": round(pct, 1), **more}
+        if self._progress == progress:
             return
-        self._progress = {"stage": stage, "pct": pct}
+        self._progress = progress
         await self._publish(doc_id)
+
+    async def _report_translated(self, doc_id: str, pace: Pace, done: int, total: int) -> None:
+        left = pace.left(done, total, time.monotonic())
+        await self._report(doc_id, "translating", 100 * done / max(1, total), done=done, total=total, eta_s=left)
 
     async def _match(self, row: aiosqlite.Row) -> float:
         doc_id = row["document_id"]
@@ -395,11 +429,11 @@ class LearningEditions:
         doc_id, language = row["document_id"], row["language"]
         doc_dir = get_docs_dir() / doc_id
         await self._need(assets.TRANSLATOR, doc_id)
-        written = time.monotonic()
+        written, pace = time.monotonic(), Pace()
 
-        async def on_event(stage: str, done: int, total: int) -> None:
+        async def on_event(_stage: str, done: int, total: int) -> None:
             nonlocal written
-            await self._report(doc_id, stage, 100 * done / max(1, total))
+            await self._report_translated(doc_id, pace, done, total)
             if time.monotonic() - written > TRANSLATION_WRITE_S:
                 written = time.monotonic()
                 await asyncio.to_thread(reference.write_translation, doc_dir, language)

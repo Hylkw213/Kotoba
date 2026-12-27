@@ -11,13 +11,21 @@ String formatRelativeTime(DateTime then, DateTime now) {
   if (d.inHours < 24) {
     return d.inHours == 1 ? '1 hour ago' : '${d.inHours} hours ago';
   }
-  if (d.inDays == 1) return 'yesterday';
-  if (d.inDays < 30) return '${d.inDays} days ago';
-  if (d.inDays < 365) {
-    final m = (d.inDays / 30).floor();
+  // Days of the calendar: 47 hours ago is not yesterday. In UTC, where each
+  // has 24 hours.
+  DateTime day(DateTime t) {
+    final l = t.toLocal();
+    return DateTime.utc(l.year, l.month, l.day);
+  }
+
+  final days = day(now).difference(day(then)).inDays;
+  if (days <= 1) return 'yesterday';
+  if (days < 30) return '$days days ago';
+  if (days < 365) {
+    final m = (days / 30).floor();
     return m == 1 ? '1 month ago' : '$m months ago';
   }
-  final y = (d.inDays / 365).floor();
+  final y = (days / 365).floor();
   return y == 1 ? '1 year ago' : '$y years ago';
 }
 
@@ -86,9 +94,10 @@ List<DocSummary> continueDocs(
     final t = desk == null
         ? phone
         : (phone != null && phone.isAfter(desk) ? phone : desk);
+    if (isFinished(d) && phone == null) continue;
     if (t != null) {
       timed.add((d, t));
-    } else if (!isFinished(d) && (d.readingProgress ?? 0) > 0) {
+    } else if ((d.readingProgress ?? 0) > 0) {
       untimed.add(d);
     }
   }

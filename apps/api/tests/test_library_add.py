@@ -188,3 +188,37 @@ async def test_a_move_that_fails_is_said(client, monkeypatch, folder, tmp_path):
     await client.post("/api/library/sync")  # and tried again
     await placed(client)
     assert names(folder) == ["Postwar.epub"]
+
+
+async def test_added_again_after_its_file_and_itself_were_thrown_out(client, monkeypatch, folder, tmp_path):
+    """#356: it got the trashed book's path, and the next sync deleted it for good."""
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    old = await add(client)
+    await placed(client)
+    (folder / "Postwar.epub").unlink()
+    await client.delete(f"/api/docs/{old['id']}")
+    new = await add(client)
+    (doc,) = await placed(client)
+    assert doc["library_book_id"] == "Postwar (2).epub"
+    assert (await client.post("/api/library/sync")).json()["deduplicated"] == 0
+    assert [d["id"] for d in (await client.get("/api/docs")).json()] == [new["id"]]
+    assert [d["id"] for d in (await client.get("/api/docs/trash")).json()] == [old["id"]]
+
+
+async def test_a_trashed_book_with_the_same_path_lets_go_of_it(client, monkeypatch, folder, tmp_path):
+    """A library that has two books with one path already (#356)."""
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    old = await add(client)
+    await placed(client)
+    await client.delete(f"/api/docs/{old['id']}")
+    new = await add(client)
+    await placed(client)
+    (folder / "Postwar (2).epub").unlink()
+    await write(client.app.state.db, "UPDATE documents SET library_book_id = 'Postwar.epub' WHERE id = ?", (new["id"],))
+    for _ in range(2):
+        r = (await client.post("/api/library/sync")).json()
+        assert (r["deduplicated"], r["imported"]) == (0, 0)
+    (live,) = (await client.get("/api/docs")).json()
+    (trashed,) = (await client.get("/api/docs/trash")).json()
+    assert (live["id"], live["library_book_id"]) == (new["id"], "Postwar.epub")
+    assert (trashed["id"], trashed["library_book_id"]) == (old["id"], None)

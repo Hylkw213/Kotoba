@@ -234,6 +234,11 @@ class BookDownloader extends ChangeNotifier {
   bool _kicked = false; // `synthesis/all` sent on this connection
   DateTime _kickedAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _textDone = false;
+
+  /// The text that came with the chunk list, for [_saveText] in the same
+  /// look at the desktop (the same [DocSummary]): a later one asks again, as
+  /// the book may have been extracted anew.
+  (DocSummary, List<TextChunk>)? _textWithChunks;
   bool _picturesDone = false;
   Completer<void>? _wake;
   bool _dirty = false; // book.json / size cache behind the saved parts
@@ -898,6 +903,7 @@ class BookDownloader extends ChangeNotifier {
       await _saveText(a, doc);
       if (_stopped) return false;
     }
+    _textWithChunks = null;
     if (_textDone && !_picturesDone && !_extrasRunning) {
       _extras = _savePictures(a);
     }
@@ -1092,7 +1098,10 @@ class BookDownloader extends ChangeNotifier {
     if (doc == null || e == null || v == null) {
       throw ApiException(409, 'This book has no voice selected yet.');
     }
-    final chunks = await a.getChunks(docId);
+    final chunks = await a.getChunks(
+      docId,
+      onText: (text) => _textWithChunks = (doc, text),
+    );
     if (_stopped) return null;
     if (voiceChanged && old != null) {
       await _persist(force: true); // what was saved so far, as it is now
@@ -1354,6 +1363,8 @@ class BookDownloader extends ChangeNotifier {
   /// than a full phone is left for the next look: the audio needn't wait.
   Future<void> _saveText(DownloadApi a, DocSummary? doc) async {
     final folder = _textFolder;
+    final came = _textWithChunks;
+    _textWithChunks = null;
     try {
       final have = doc == null ? null : await savedText?.call(doc);
       if (have != null) {
@@ -1373,7 +1384,9 @@ class BookDownloader extends ChangeNotifier {
           // Gone meanwhile: fetched below.
         }
       }
-      final text = await a.getTextChunks(docId);
+      final text = came != null && identical(came.$1, doc)
+          ? came.$2
+          : await a.getTextChunks(docId);
       await _write(() => writeTextSidecar(store.textChunksPath(folder), text));
       final b = await a.getBookText(docId);
       if (_stopped) return;

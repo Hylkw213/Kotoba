@@ -110,6 +110,11 @@ describe("PrepareDialog", () => {
     expect(defaultVoice(nl, kitten, "kitten", doc({ engine_id: "kitten", voice_id: "nl_daan" }))).toBe("nl_daan");
   });
 
+  it("takes as long for a book that is played faster: audio is made at normal speed", () => {
+    act(() => root.render(<PrepareDialog doc={doc({ speed: 2 })} onClose={() => {}} />));
+    expect(container.querySelector('[data-model="kitten"]')!.textContent).toContain("Ready in about 30 min");
+  });
+
   it("shows each model's time for this book and greys out the ones that can't read it", () => {
     act(() => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
     const row = (id: string) => container.querySelector(`[data-model="${id}"]`)!;

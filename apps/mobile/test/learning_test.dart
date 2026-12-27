@@ -2,6 +2,7 @@
 // up a tapped word, the word list (#325).
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -167,8 +168,12 @@ class _Api extends Fake implements KotobaApi {
 
   @override
   void close({bool force = true}) {}
+  int referencesRead = 0;
   @override
-  Future<ReferenceText?> getReferenceText(String docId) async => reference;
+  Future<ReferenceText?> getReferenceText(String docId) async {
+    referencesRead++;
+    return reference;
+  }
 
   /// The status the words are refused with, if they are.
   int? wordsRefused;
@@ -212,7 +217,12 @@ class _Api extends Fake implements KotobaApi {
   DictionaryChoice? dictionary;
   DictionaryProgress? getting;
   @override
-  Future<DictionaryChoice?> dictionaryFor(String language) async => dictionary;
+  Future<DictionaryChoice?> dictionaryFor(String language) async {
+    whenAsked?.call();
+    return dictionary;
+  }
+
+  void Function()? whenAsked;
   @override
   Future<DictionaryProgress?> dictionaryProgress(String l, String r) async =>
       getting;
@@ -245,6 +255,13 @@ class _Api extends Fake implements KotobaApi {
 
   @override
   Future<List<SavedWord>> savedWords() async => words;
+
+  final said = <String>[];
+  @override
+  Future<Uint8List> say(String language, String text, {String? docId}) async {
+    said.add(text);
+    throw ApiException(409, 'no voice');
+  }
 }
 
 class _App extends AppState {
@@ -409,6 +426,30 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('house, home'), findsOneWidget);
     expect(find.byKey(const Key('get-dictionary')), findsNothing);
+  });
+
+  testWidgets('the words of the book are cut anew with a new dictionary, which '
+      'can be there just as the sheet opens', (t) async {
+    await open(t);
+    api
+      ..found = const WordLookup(entries: [], parts: [])
+      ..dictionary = const DictionaryChoice(
+        language: 'en',
+        installed: true,
+        name: 'Wiktionary',
+      );
+    final show = tapWord(t, 'casa', settle: false);
+    api.whenAsked = () => api.found = null;
+    await show;
+    await t.pumpAndSettle();
+    expect(find.textContaining('house, home'), findsOneWidget);
+    await t.tapAt(const Offset(10, 10));
+    await t.pumpAndSettle();
+    api.tokens = {
+      's1': const [WordToken(3, 17, 'casa grande', null)],
+    };
+    await tapWord(t, 'grande');
+    expect(api.lookedUp.last.$2, 'casa es grande');
   });
 
   testWidgets('the first tap starts reading there, the next looks a word up', (
@@ -739,6 +780,18 @@ void main() {
     expect(File(learningSidecarPath(path)).existsSync(), isFalse);
   });
 
+  test('Norwegian is one language, however the book writes it', () async {
+    final app = (await makeDeps(ConnStatus.connected)).app;
+    for (final tag in ['nb', 'nb-NO', 'nn', 'no']) {
+      final doc = DocSummary.fromJson({
+        'id': 'd1',
+        'language': tag,
+        'learning': true,
+      });
+      expect(app.learningLanguage(doc), 'no', reason: tag);
+    }
+  });
+
   testWidgets('learning turned on while the book is open, seen when the '
       'computer is in reach again', (t) async {
     DocSummary? doc;
@@ -753,6 +806,74 @@ void main() {
     await player.refreshLearning();
     await t.pumpAndSettle();
     expect(find.textContaining('The dog runs.'), findsOneWidget);
+  });
+
+  testWidgets('more of the translation was made while the computer was out of '
+      'reach', (t) async {
+    final doc = DocSummary.fromJson(const {
+      'id': 'd1',
+      'title': 'Libro',
+      'language': 'es',
+      'learning': true,
+    });
+    final whole = _Api().reference;
+    await open(
+      t,
+      fetchDoc: () async => doc,
+      with_: _Api()
+        ..reference = ReferenceText(
+          language: 'en',
+          machine: true,
+          matches: whole!.matches.take(1).toList(),
+        ),
+    );
+    expect(find.text('The dog runs.'), findsOneWidget);
+    api.reference = whole;
+    await player.refreshLearning();
+    await t.pumpAndSettle();
+    expect(find.text('The dog runs. The house is big.'), findsOneWidget);
+    // Nothing new: the text on screen is not laid out again.
+    final shown = player.learning!.reference;
+    api.reference = _Api().reference;
+    await player.refreshLearning();
+    expect(player.learning!.reference, same(shown));
+  });
+
+  testWidgets('a long sentence of the word list is read whole', (t) async {
+    final base = await makeDeps(ConnStatus.connected);
+    final sentence = 'La casa es grande. ' * 40;
+    api = _Api()
+      ..words = [
+        SavedWord(
+          language: 'es',
+          lemma: 'casa',
+          known: false,
+          sentence: sentence,
+        ),
+      ];
+    await t.pumpWidget(
+      Deps(
+        app: _App(base.app, api),
+        downloads: base.downloads,
+        uploads: base.uploads,
+        tracker: base.tracker,
+        child: MaterialApp(
+          home: WordsScreen(
+            cacheFile: () async => throw const FileSystemException(),
+            voiceBackend: FakeBackend.new,
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('casa'));
+    for (var i = 0; i < 5; i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await t.pump();
+    }
+    expect(api.said, [sentence.trim()]);
   });
 
   testWidgets('the word list, also offline', (t) async {

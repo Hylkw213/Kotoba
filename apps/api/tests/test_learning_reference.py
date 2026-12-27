@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 import errno
 import json
+import sys
+import threading
+import types
 
 import httpx
 import numpy as np
@@ -12,8 +15,9 @@ import pytest
 
 from app import config
 from app.config import get_docs_dir
+from app.services.doc_language import LANGUAGE_VERSION
 from app.services.events import GLOBAL_TOPIC, REMOTE_TOPIC
-from app.services.learning import assets, embed, reference, translate, worker
+from app.services.learning import assets, editions, embed, reference, translate, worker
 from tests.dbwrite import write
 from tests.test_bookmarks import add_doc, write_text
 
@@ -57,8 +61,14 @@ def models(monkeypatch):
 async def two_books(client):
     await add_doc(client, "es", ES)
     await add_doc(client, "en", EN)
+    # With the version, so the backfill of the app's start leaves them alone
+    # (on a busy computer it runs after this, and guessed another language).
     for code in ("es", "en"):
-        await write(client.app.state.db, "UPDATE documents SET language = ? WHERE id = ?", (code, code))
+        await write(
+            client.app.state.db,
+            "UPDATE documents SET language = ?, language_version = ? WHERE id = ?",
+            (code, LANGUAGE_VERSION, code),
+        )
 
 
 async def settled(client, doc_id="es"):
@@ -185,6 +195,92 @@ async def test_translating_goes_on_where_it_was(client, models, monkeypatch):
     assert (await matches(client))[0] == (["b0:s0"], [], "De zee was kalm.")
     fix = {"sentence_ids": ["b1:s1"], "reference_sentence_ids": []}
     assert (await client.post("/api/docs/es/reference/fixes", json=fix)).status_code == 409
+
+
+async def test_a_translation_says_how_far_it_is(client, models, monkeypatch):
+    await two_books(client)
+    go = threading.Event()
+
+    async def fake_run(fn, *args, on_event=None):
+        for done in (0, 1, 3):
+            await on_event("translating", done, 5)
+            await asyncio.sleep(0.01)
+        await asyncio.to_thread(go.wait, 5)
+        return 5
+
+    monkeypatch.setattr(worker, "run", fake_run)
+    await client.put("/api/docs/es/reference", json={"translate_to": "nl"})
+    for _ in range(300):
+        state = (await client.get("/api/docs/es/reference")).json()
+        if state["done"] == 3:
+            break
+        await asyncio.sleep(0.01)
+    go.set()
+    assert (state["stage"], state["pct"], state["total"]) == ("translating", 60, 5) and state["eta_s"] is not None
+    done = await settled(client)
+    assert (done["done"], done["total"], done["eta_s"]) == (None, None, None)
+
+
+def test_the_time_left_goes_by_the_latest_pace():
+    pace = editions.Pace()
+    assert pace.left(600, 10_000, 0) is None  # before the model is loaded
+    assert pace.left(624, 10_000, 60) is None  # one batch: no pace yet
+    assert pace.left(648, 10_000, 72) == 4676
+    for n in range(editions.PACE_REPORTS):  # it goes twice as fast now
+        left = pace.left(652 + 4 * n, 10_000, 73 + n)
+    assert left == round((10_000 - (648 + 4 * editions.PACE_REPORTS)) / 4)
+
+
+def test_translating_saves_and_reports_each_batch_as_it_is_done(tmp_path, monkeypatch):
+    """Not only at the end of a round: a short book is less than one."""
+    asked, reports = [], []
+
+    class Result:
+        def __init__(self, text):
+            self.hypotheses = [[text]]
+
+    class Pending:
+        def __init__(self, n, text):
+            self.n, self.text = n, text
+
+        def done(self):  # the second batch once the first has been reported
+            return self.n < 2 or len(reports) > 2
+
+        def result(self):
+            return Result(self.text)
+
+    class Translator:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def translate_batch(self, tokens, **_kwargs):
+            asked.extend(tokens)
+            return [Pending(n, f"T{n}") for n in range(len(tokens))]
+
+    class Pieces:
+        def __init__(self, _path):
+            pass
+
+        def encode(self, text, out_type):
+            return [text]
+
+        def decode(self, tokens):
+            return tokens[0]
+
+    monkeypatch.setitem(sys.modules, "ctranslate2", types.SimpleNamespace(Translator=Translator))
+    monkeypatch.setitem(sys.modules, "sentencepiece", types.SimpleNamespace(SentencePieceProcessor=Pieces))
+    monkeypatch.setattr(translate, "POLL_S", 0)
+    cache = tmp_path / "t.jsonl"
+
+    def report(_stage, done, total):
+        reports.append((done, total, len(translate.load_cache(cache))))
+
+    assert translate.translate("m", "es", ["a", "b", "* * *", "c", "d"], str(cache), report) == 5
+    assert len(asked) == 4
+    # Before and after loading the model, then as each batch is done and saved.
+    assert reports == [(0, 5, 0), (0, 5, 0), (3, 5, 3), (5, 5, 5)]
+    have = translate.load_cache(cache)
+    assert [have[translate.key(s)] for s in ("a", "b", "* * *", "c", "d")] == ["T0", "T1", "* * *", "T2", "T3"]
 
 
 def test_a_chapter_beside_another_text_is_no_match():

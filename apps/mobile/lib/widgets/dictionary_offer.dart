@@ -26,7 +26,8 @@ class DictionaryOffer extends StatefulWidget {
   /// Null while the computer is out of reach.
   final KotobaApi? Function() api;
 
-  /// It wasn't there at first, and is now.
+  /// It wasn't there at first, and is now. With [atOnce] whoever shows this
+  /// has just seen that it isn't there, so also when it is by now.
   final VoidCallback? onInstalled;
 
   /// Gets it without being asked, for somebody who wants to know what a word
@@ -90,7 +91,9 @@ class _DictionaryOfferState extends State<DictionaryOffer> {
             (p?.error == null || p!.error!.contains('downloaded again'))) {
           return await _get(d);
         }
-        if (had && (d?.installed ?? false)) widget.onInstalled?.call();
+        if ((had || widget.atOnce) && (d?.installed ?? false)) {
+          widget.onInstalled?.call();
+        }
       } on ApiException {
         // An older desktop: it can only be had there.
         if (mounted) setState(() => _asked = true);

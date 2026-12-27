@@ -329,6 +329,25 @@ class MainActivity : AudioServiceActivity() {
         return uri.lastPathSegment?.substringAfterLast('/')
     }
 
+    // A file name can be 255 bytes, not characters: about 80 of Japanese. Only
+    // for the copy; Dart gets the whole name.
+    private fun shortName(name: String): String {
+        val most = 200
+        if (name.toByteArray().size <= most) return name
+        val ext = name.substringAfterLast('.', "").takeIf { it.length in 1..10 }?.let { ".$it" } ?: ""
+        val out = StringBuilder()
+        var bytes = ext.toByteArray().size
+        var i = 0
+        while (i < name.length - ext.length) {
+            val c = String(Character.toChars(name.codePointAt(i)))
+            bytes += c.toByteArray().size
+            if (bytes > most) break
+            out.append(c)
+            i += c.length
+        }
+        return out.append(ext).toString()
+    }
+
     private class TooLarge : java.io.IOException()
 
     private fun copyToCache(uri: Uri, mime: String?): Map<String, String?> {
@@ -340,7 +359,7 @@ class MainActivity : AudioServiceActivity() {
         val dir = incomingDir().apply { mkdirs() }
         val id = System.currentTimeMillis() * 1000 + seq.incrementAndGet() % 1000
         val part = File(dir, "$id.part")
-        val dest = File(dir, "$id-$fname")
+        val dest = File(dir, "$id-${shortName(fname)}")
         try {
             contentResolver.openInputStream(uri)!!.use { ins ->
                 java.io.FileOutputStream(part).use { out ->
@@ -414,7 +433,7 @@ class MainActivity : AudioServiceActivity() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val n = Notification.Builder(this, "kotoba_received")
-            .setSmallIcon(applicationInfo.icon)
+            .setSmallIcon(R.drawable.ic_stat_kotoba)
             .setContentTitle(title)
             .setContentText(body)
             .setContentIntent(open)

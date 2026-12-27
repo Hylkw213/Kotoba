@@ -61,6 +61,20 @@ describe("StatsTab", () => {
     container.remove();
   });
 
+  it("keeps the chosen period when the answer for the other one comes late", async () => {
+    let late!: (s: Stats) => void;
+    h.getStats.mockReset().mockResolvedValueOnce(stats()).mockReturnValueOnce(new Promise((r) => (late = r)));
+    await mount();
+    const choose = (label: string) =>
+      act(async () => [...container.querySelectorAll<HTMLElement>(".stats-period *")].find((el) => el.textContent === label)!.click());
+    await choose("Last 30 days");
+    h.getStats.mockResolvedValue(stats({ finished_this_year: 7 }));
+    await choose("Last 7 days");
+    await act(async () => late(stats({ finished_this_year: 99 })));
+    expect(container.textContent).toContain("7 books");
+    expect(container.textContent).not.toContain("99 books");
+  });
+
   it("shows totals, streak, finished this year, the chart and the per-book list", async () => {
     await mount();
     const t = container.textContent!;

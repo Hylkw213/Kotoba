@@ -7,6 +7,9 @@
   "status": "ready",
   "stage": null,
   "pct": null,
+  "done": null,
+  "total": null,
+  "eta_s": null,
   "error": null,
   "covered": null
 }

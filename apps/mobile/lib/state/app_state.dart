@@ -4,9 +4,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 
+import '../logic/prepare_estimate.dart' show primaryLanguage;
 import '../platform.dart';
 import '../protocol/kotoba_api.dart';
-import '../protocol/learning.dart' show primaryLanguage;
 import '../protocol/models.dart';
 import '../protocol/pair_uri.dart';
 import '../protocol/reverse_pool.dart';

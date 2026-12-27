@@ -173,13 +173,13 @@ class _PrepareSheetState extends State<PrepareSheet> {
 
   /// Audio [modelId] would still have to make: what's left for books
   /// already on it, the whole book for the others (switching starts over).
+  /// Always made at normal speed, however fast the book is played.
   double? _audioFor(String modelId) {
     var n = 0.0;
     for (final d in _docs) {
       n +=
           remainingAudioSeconds(
             d.totalWords,
-            speed: d.speed,
             fractionDone: d.engineId == modelId ? _fraction(d) : 0,
           ) ??
           0;

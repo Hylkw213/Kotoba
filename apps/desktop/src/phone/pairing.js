@@ -1,5 +1,6 @@
 // The one-time pairing code behind the QR: 32 random bytes (base64url),
-// valid 5 minutes, consumed by the first success. Guessing a 256-bit code is
+// valid 5 minutes (`ttlMs`: longer for scripts/phone-dev-server.js, whose
+// code is compiled into the phone app), consumed by the first success. Guessing a 256-bit code is
 // hopeless, so failed attempts never kill the code (a global failure limit
 // would let one rogue LAN host cancel every pairing). Instead failures are
 // counted per remote IP: an ip with MAX_FAILURES_PER_IP (20) failures is
@@ -16,7 +17,7 @@ const TTL_MS = 5 * 60 * 1000;
 const MAX_FAILURES_PER_IP = 20;
 const MAX_TRACKED_IPS = 1024; // bound on the per-ip failure map
 
-function createPairingStore({ now = () => Date.now(), randomBytes = crypto.randomBytes } = {}) {
+function createPairingStore({ now = () => Date.now(), randomBytes = crypto.randomBytes, ttlMs = TTL_MS } = {}) {
   let current = null; // { code, expiresAt, failures: Map<ip, n> }
 
   function active() {
@@ -26,7 +27,7 @@ function createPairingStore({ now = () => Date.now(), randomBytes = crypto.rando
 
   // Replaces any earlier code. Returns { code, expiresAt } (epoch ms).
   function create() {
-    current = { code: randomBytes(32).toString("base64url"), expiresAt: now() + TTL_MS, failures: new Map() };
+    current = { code: randomBytes(32).toString("base64url"), expiresAt: now() + ttlMs, failures: new Map() };
     return { code: current.code, expiresAt: current.expiresAt };
   }
 

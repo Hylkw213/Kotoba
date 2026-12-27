@@ -96,6 +96,13 @@ def test_a_taken_name_gets_a_number(tmp_path):
     assert targets(tmp_path, book("a.epub"), book("b.epub")) == ["Postwar (2).epub", "Postwar (3).epub"]
 
 
+def test_the_name_of_a_book_whose_file_is_gone_is_taken(tmp_path):
+    """Two books with one path are one to a sync, which deletes the other (#356)."""
+    touch(tmp_path, "x.epub")
+    gone = book("Postwar.epub", trashed=True)
+    assert targets(tmp_path, book("x.epub"), gone, ignored={"Postwar.epub"}) == ["Postwar (2).epub"]
+
+
 def test_what_is_left_alone(tmp_path):
     touch(tmp_path, "b.pdf", "notes/c.md", "d.epub", "e.epub", "f.epub", "g.epub")
     touch(tmp_path, "metadata.db", "Tony Judt/Postwar (3)/h.epub", "Tony Judt/Postwar (3)/metadata.opf")

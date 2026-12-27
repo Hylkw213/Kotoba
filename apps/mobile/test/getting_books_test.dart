@@ -24,18 +24,23 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'chunk_download_test.dart' show FakeDesktop, ch, cid, until;
 
-DocSummary _doc(String id, {int? version, String filename = 'b.epub'}) =>
-    DocSummary(
-      id: id,
-      title: 'Book $id',
-      filename: filename,
-      format: 'epub',
-      status: 'ready',
-      hasCover: false,
-      engineId: 'kokoro',
-      voiceId: 'af',
-      textVersion: version,
-    );
+DocSummary _doc(
+  String id, {
+  int? version,
+  String filename = 'b.epub',
+  bool learning = false,
+}) => DocSummary(
+  id: id,
+  title: 'Book $id',
+  filename: filename,
+  format: 'epub',
+  status: 'ready',
+  hasCover: false,
+  engineId: 'kokoro',
+  voiceId: 'af',
+  textVersion: version,
+  learning: learning,
+);
 
 /// Writes down the order things are asked in.
 class _Desk extends FakeDesktop {
@@ -213,6 +218,17 @@ void main() {
       b.dispose();
     });
 
+    test('text that came with the part list is not asked for again (#354)', () async {
+      final store = ChunkStore(tmp);
+      final d = _Desk([ch(0)], ready: {0})..textWithChunks = true;
+      final b = book(store, d)..start();
+      await until(() => b.isComplete);
+      // The one of the part list itself.
+      expect(d.log, ['text doc1', 'audio']);
+      expect(File(store.textChunksPath('doc1')).existsSync(), isTrue);
+      b.dispose();
+    });
+
     test('text the phone has already is not fetched twice', () async {
       final store = ChunkStore(tmp);
       final d = _Desk([ch(0)], ready: {0});
@@ -257,6 +273,44 @@ void main() {
         b.dispose();
       },
     );
+
+    test('a translation saved half made is completed the next time', () async {
+      const half = ReferenceText(
+        language: 'nl',
+        machine: true,
+        matches: [
+          (sentences: ['b0:s0'], text: 'Een.'),
+        ],
+      );
+      final d = _Desk([ch(0)])..reference = half;
+      String saved(TextLibrary t) =>
+          File(learningSidecarPath(t.chunksPath('doc1'))).readAsStringSync();
+      final texts = TextLibrary(baseDir: tmp, api: () => d);
+      await texts.sync([_doc('doc1', version: 3, learning: true)]);
+      expect(saved(texts), isNot(contains('Twee.')));
+      // It went on while the phone was away.
+      d.reference = ReferenceText(
+        language: 'nl',
+        machine: true,
+        matches: [
+          ...half.matches,
+          (sentences: ['b0:s1'], text: 'Twee.'),
+        ],
+      );
+      final later = TextLibrary(baseDir: tmp, api: () => d);
+      await later.sync([_doc('doc1', version: 3, learning: true)]);
+      expect(saved(later), contains('Twee.'));
+      // Not for every listing: a novel's is a megabyte or more.
+      d.reference = half;
+      await later.sync([_doc('doc1', version: 3, learning: true)]);
+      expect(saved(later), contains('Twee.'));
+      // Out of reach, what there is stays.
+      await TextLibrary(
+        baseDir: tmp,
+        api: () => null,
+      ).sync([_doc('doc1', version: 3, learning: true)]);
+      expect(saved(later), contains('Twee.'));
+    });
 
     test('a translation that never comes does not hold the audio up', () async {
       final store = ChunkStore(tmp);
@@ -397,6 +451,16 @@ void main() {
       expect(um.items.single.error, contains('no longer on this phone'));
       expect(app.isConnected, isTrue);
       expect(api.sent, isEmpty);
+    });
+
+    test('a long Japanese name: 255 bytes are 85 characters', () async {
+      final (app, um, _) = await rig();
+      app.status = ConnStatus.searching; // it stays in line
+      final name = '${'吾輩は猫である' * 14}.epub';
+      expect(await um.enqueue(epub('a.epub').path, name: name), isNull);
+      expect(um.items.single.name, name);
+      expect(File(um.items.single.path).existsSync(), isTrue);
+      expect(um.items.single.path, endsWith('.epub'));
     });
 
     test('Kotoba just starting on the computer is not a refusal', () async {

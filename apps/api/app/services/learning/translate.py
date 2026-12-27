@@ -14,10 +14,18 @@ import html
 import json
 import os
 import re
+import time
 from collections.abc import Callable
 from pathlib import Path
 
-BATCH = 24
+# Sentences the model takes at once, and how many are handed over at a time:
+# the translator sorts those by length, so that short sentences don't wait for
+# long ones, and shares them out between its workers. Saved and reported per
+# batch: a round takes minutes, and a short book is less than one. Batches of
+# 24 were no faster than 8 on a CPU, and said how far it is a third as often.
+BATCH = 8
+ROUND = 12 * BATCH
+POLL_S = 0.2
 # MADLAD was trained on single sentences; a very long one is cut here.
 MAX_TOKENS = 256
 
@@ -84,13 +92,18 @@ def translate(folder: str, target: str, sentences: list[str], cache_file: str, r
     if not todo:
         return total
     cores = max(1, (os.cpu_count() or 2) // 2)
-    translator = ctranslate2.Translator(folder, device="cpu", compute_type="int8", intra_threads=cores)
+    # Two workers with half the threads each are faster than one with all.
+    workers = 2 if cores >= 4 else 1
+    translator = ctranslate2.Translator(
+        folder, device="cpu", compute_type="int8", inter_threads=workers, intra_threads=cores // workers
+    )
     pieces = sentencepiece.SentencePieceProcessor(str(Path(folder) / "spiece.model"))
+    report("translating", done, total)  # the time left counts from here
     with open(path, "a", encoding="utf-8") as out:
         if path.stat().st_size:
             out.write("\n")  # after a line a crash cut off
-        for at in range(0, len(todo), BATCH):
-            batch = todo[at : at + BATCH]
+        for at in range(0, len(todo), ROUND):
+            batch = todo[at : at + ROUND]
             spoken = [s for s in batch if _LETTER.search(s)]
             results = translator.translate_batch(
                 [model_input(pieces.encode(f"<2{target}> {s}", out_type=str)) for s in spoken],
@@ -98,11 +111,22 @@ def translate(folder: str, target: str, sentences: list[str], cache_file: str, r
                 repetition_penalty=1.1,
                 no_repeat_ngram_size=5,
                 max_decoding_length=MAX_TOKENS,
+                max_batch_size=BATCH,
+                asynchronous=True,
             )
-            texts = {s: pieces.decode(r.hypotheses[0]).strip() for s, r in zip(spoken, results)}
-            for s in batch:
-                out.write(json.dumps([key(s), texts.get(s, s)], ensure_ascii=False) + "\n")
-            out.flush()
-            done += len(batch)
-            report("translating", done, total)
+            waiting = dict(zip(spoken, results))
+            texts = {s: s for s in batch if s not in waiting}  # "* * *" stays as it is
+            while waiting or texts:
+                ready = [s for s, r in waiting.items() if r.done()]
+                if waiting and not ready:
+                    time.sleep(POLL_S)
+                    continue
+                for s in ready:
+                    texts[s] = pieces.decode(waiting.pop(s).result().hypotheses[0]).strip()
+                for s, text in texts.items():
+                    out.write(json.dumps([key(s), text], ensure_ascii=False) + "\n")
+                out.flush()
+                done += len(texts)
+                texts = {}
+                report("translating", done, total)
     return total

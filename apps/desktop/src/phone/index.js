@@ -56,9 +56,10 @@ class PhoneService extends EventEmitter {
    *   now?: () => number, closeTimeoutMs?: number, exportPollMs?: number, timeouts?: Record<string, number>,
    *   dialer?: Record<string, any>, extraHosts?: string[], samplesDirs?: string[],
    *   claimable?: boolean,
+   *   pairingTtlMs?: number,
    * }} options
    */
-  constructor({ userDataDir, apiSocket, apiToken, desktopName = os.hostname(), appVersion, httpRequest = http.request, generate, now, closeTimeoutMs = 2000, exportPollMs = 10000, timeouts, dialer = {}, extraHosts = [], samplesDirs = [], claimable = false }) {
+  constructor({ userDataDir, apiSocket, apiToken, desktopName = os.hostname(), appVersion, httpRequest = http.request, generate, now, closeTimeoutMs = 2000, exportPollMs = 10000, timeouts, dialer = {}, extraHosts = [], samplesDirs = [], claimable = false, pairingTtlMs }) {
     super();
     // Where the shipped voice samples are (first that has the file wins).
     this.samplesDirs = samplesDirs;
@@ -71,7 +72,7 @@ class PhoneService extends EventEmitter {
     this.httpRequest = httpRequest;
     this.generate = generate;
     this.devices = devicesMod.createDevices({ phoneDir: this.phoneDir, now });
-    this.pairing = pairingMod.createPairingStore({ now });
+    this.pairing = pairingMod.createPairingStore({ now, ttlMs: pairingTtlMs });
     // Pairing without a QR code; only for a server without a screen.
     this.claim = claimMod.createClaim({ enabled: claimable, devices: this.devices, now });
     this.inbox = inboxMod.createInbox({ phoneDir: this.phoneDir, now });
