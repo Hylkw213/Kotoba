@@ -48,6 +48,9 @@ const MODEL_SMOKE_IMPORTS =
 // What the CPU's base (~85 small packages) and the voice models' part
 // without torch come to as downloads.
 const CPU_REST_WEIGHT = 220e6;
+// What uv writes to disk while downloading those (measured 2026-12-27; the
+// Japanese dictionary it builds after them comes on top).
+const CPU_REST_WRITTEN = 1.1e9;
 const MODELS_REST_WEIGHT = 190e6;
 // The voice models' part as a whole, for Settings' "... download".
 const MODEL_PACKAGES_MB = 380;
@@ -317,8 +320,8 @@ function createRuntime({
     }
   }
 
-  async function step(args, onLine, what, reusedVenv = false) {
-    const result = await run(uv, args, { env: uvEnv, onLine: onLine || undefined });
+  async function step(args, onLine, what, reusedVenv = false, onSpawn = undefined) {
+    const result = await run(uv, args, { env: uvEnv, onLine: onLine || undefined, onSpawn });
     if (result.code !== 0) {
       // The tail holds uv's error, after a long list of downloads.
       throw Object.assign(new Error(`${what} failed (exit ${result.code}):\n${result.out.slice(-6000)}`), { reusedVenv });
@@ -334,11 +337,14 @@ function createRuntime({
   //
   // onProgress({ fraction, text, detail, resumed }) is throttled; fraction
   // goes 0..1 over the whole install. `signal` aborts the downloads (uv and
-  // python children are stopped by run.js's killAll).
-  /** @param {{ onProgress?: (p: { fraction: number, text: string, detail: string, resumed: boolean }) => void, signal?: AbortSignal }} [options] */
-  async function install({ onProgress = () => {}, signal } = {}) {
+  // python children are stopped by run.js's killAll). `afterBytes`: what is
+  // downloaded after this on the same bar (src/setupmodels.js).
+  /** @param {{ onProgress?: (p: { fraction: number, text: string, detail: string, resumed: boolean }) => void, signal?: AbortSignal, afterBytes?: number }} [options] */
+  async function install({ onProgress = () => {}, signal, afterBytes = 0 } = {}) {
+    const partial = hasPartialInstall();
     const progress = createProgressReporter(onProgress, {
-      resumed: hasPartialInstall(),
+      resumed: partial,
+      afterBytes,
       ...(small ? { restWeight: CPU_REST_WEIGHT } : {}),
     });
     // Before anything is downloaded: a disk that can't hold the runtime is
@@ -348,7 +354,7 @@ function createRuntime({
     const stopped = stopLeftovers ? stopLeftovers(baseDir) : [];
     if (stopped.length) log(`[runtime] stopped processes an earlier Kotoba left running: ${stopped.join(", ")}`);
     try {
-      await installOnce(progress, signal, false);
+      await installOnce(progress, signal, false, partial);
     } catch (err) {
       if (!err.reusedVenv || signal?.aborted) throw err;
       progress.note("Repairing the half-finished install…");
@@ -362,7 +368,7 @@ function createRuntime({
     return fs.existsSync(venvDir) || fs.existsSync(downloadsDir) || fs.existsSync(cacheDir);
   }
 
-  async function installOnce(progress, signal, fresh) {
+  async function installOnce(progress, signal, fresh, partial = true) {
     fs.mkdirSync(baseDir, { recursive: true });
     // A shrunk venv is never reused: uv's metadata still lists the files
     // that were deleted, so syncing wouldn't bring them back.
@@ -389,12 +395,14 @@ function createRuntime({
     const syncFile = await downloadBig(big, { lockText, reqFile, key, downloadsDir, progress, fetchImpl, signal });
 
     // 3. Everything else, through uv (its cache is the resume).
-    progress.stage("rest", "Installing Python packages…");
+    progress.stage("rest", "Looking up Python packages…");
     await step(
       ["pip", "sync", "--python", python, "--require-hashes", "--torch-backend", TORCH_BACKEND[flavor], syncFile],
       (line) => progress.uvLine(line),
       "Installing Python packages",
       reuse,
+      // Not when resuming: how much is still to be written isn't known then.
+      small && !partial ? (child) => watchWritten(child, (n) => progress.written(n / CPU_REST_WRITTEN), { platform }) : undefined,
     );
     if (!small) {
       progress.stage("finish", "Installing Kokoro…");
@@ -469,6 +477,22 @@ function createRuntime({
   return { key, venvDir, python, isReady, install, gc, shrink, setupBytes: SETUP_BYTES[flavor] + SPACE_MARGIN };
 }
 
+/** Calls `cb` with what a running process has written so far, in bytes, until
+ * it exits. Linux only: elsewhere nothing is reported. */
+function watchWritten(child, cb, { platform = process.platform, pollMs = 500, read = fs.readFileSync } = {}) {
+  if (platform !== "linux" || !child.pid) return;
+  const timer = setInterval(() => {
+    try {
+      const m = /^wchar: (\d+)$/m.exec(String(read(`/proc/${child.pid}/io`, "utf8")));
+      if (m) cb(Number(m[1]));
+    } catch {
+      // it just exited
+    }
+  }, pollMs);
+  child.once("close", () => clearInterval(timer));
+  child.once("error", () => clearInterval(timer));
+}
+
 function modelPackagesName(lockDir) {
   return `models-${runtimeKey("cpu", [fs.readFileSync(path.join(lockDir, MODELS_LOCK), "utf8")])}`;
 }
@@ -513,7 +537,7 @@ function createModelPackages({ baseDir, lockDir, uv, run, python, fetchImpl = gl
     progress.setBigTotal(big.reduce((n, b) => n + (b.size || 0), 0));
     const file = await downloadBig(big, { lockText, reqFile, key: name, downloadsDir, progress, fetchImpl, signal });
     signal?.throwIfAborted();
-    progress.stage("rest", "Installing Python packages…");
+    progress.stage("rest", "Looking up Python packages…");
     const r = await run(
       uv,
       ["pip", "install", "--python", python, "--target", dir, "--no-deps", "--require-hashes", "--torch-backend", TORCH_BACKEND.cpu, "-r", file],
@@ -547,4 +571,5 @@ module.exports = {
   checkSpace,
   freeBytes,
   dirBytes,
+  watchWritten,
 };

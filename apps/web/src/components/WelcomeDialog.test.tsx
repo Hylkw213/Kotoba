@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   listDocuments: vi.fn(),
   updateSettings: vi.fn(),
   syncLibrary: vi.fn(),
+  preloadEngine: vi.fn(),
 }));
 vi.mock("../api/client", async (orig) => ({ ...(await orig<typeof import("../api/client")>()), ...api }));
 
@@ -23,6 +24,8 @@ beforeEach(() => {
   for (const f of Object.values(api)) f.mockReset();
   api.getSettings.mockResolvedValue(settings(null));
   api.listDocuments.mockResolvedValue([]);
+  api.preloadEngine.mockResolvedValue(undefined);
+  localStorage.clear();
   useReaderStore.setState({ settings: settings(null), documents: [] });
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -61,6 +64,42 @@ describe("WelcomeDialog", () => {
     expect(dialog()).toBeNull();
     act(() => useReaderStore.setState({ settings: settings(null) })); // cleared in Settings
     expect(dialog()).toBeNull();
+  });
+
+  it("saves the folder picked during setup without asking again, and fetches the voice model meanwhile", async () => {
+    window.kotobaDesktop = { pickFolder: async () => null };
+    localStorage.setItem("kotoba.firstFolder", "/home/me/Books");
+    api.updateSettings.mockResolvedValue(settings("/home/me/Books"));
+    let finding: boolean | null = null;
+    api.syncLibrary.mockImplementation(async () => void (finding = useReaderStore.getState().findingBooks));
+    await load();
+    expect(dialog()).toBeNull();
+    expect(api.updateSettings).toHaveBeenCalledWith({ library_folder_path: "/home/me/Books" });
+    expect(finding).toBe(true);
+    expect(useReaderStore.getState().findingBooks).toBe(false);
+    expect(api.preloadEngine).toHaveBeenCalledWith("kokoro");
+    expect(localStorage.getItem("kotoba.firstFolder")).toBeNull();
+  });
+
+  it("asks after all when that folder is refused, and says why", async () => {
+    window.kotobaDesktop = { pickFolder: async () => null };
+    localStorage.setItem("kotoba.firstFolder", "/mnt/gone");
+    api.updateSettings.mockRejectedValue(new Error("/mnt/gone is not a folder"));
+    await load();
+    expect(dialog()).toBeTruthy();
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe("/mnt/gone is not a folder");
+    expect(localStorage.getItem("kotoba.firstFolder")).toBeNull();
+    expect(useReaderStore.getState().findingBooks).toBe(false);
+  });
+
+  it("leaves a library alone that got books or a folder in another way", async () => {
+    window.kotobaDesktop = { pickFolder: async () => null };
+    localStorage.setItem("kotoba.firstFolder", "/home/me/Other");
+    api.getSettings.mockResolvedValueOnce(settings("/home/me/Books"));
+    await load();
+    expect(api.updateSettings).not.toHaveBeenCalled();
+    expect(api.preloadEngine).not.toHaveBeenCalled();
+    expect(localStorage.getItem("kotoba.firstFolder")).toBeNull();
   });
 
   it("says why a folder was refused and lets you pick another", async () => {

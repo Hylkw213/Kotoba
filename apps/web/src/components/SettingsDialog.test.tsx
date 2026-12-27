@@ -18,7 +18,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("../store/reader", () => ({
-  useReaderStore: (selector: (s: typeof state) => unknown) => selector(state),
+  useReaderStore: Object.assign((selector: (s: typeof state) => unknown) => selector(state), { setState: vi.fn() }),
 }));
 // `EngineVoicePicker` reads the player via `usePlayerOptional()` (returns
 // `null` outside a `PlayerProvider`, rather than throwing like

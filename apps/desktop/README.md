@@ -27,6 +27,7 @@ apps/desktop/
   src/runtime.js          build/verify/clean up the uv venv for a flavor
   src/wheels.js           resumable downloads of the giant wheels (torch, triton, nvidia-*)
   src/progress.js         one 0..1 fraction for the first-run setup popup
+  src/setupmodels.js      the text models' part of it
   src/procs.js            start/stop the engine + api, stale-process cleanup, logs
   src/scaler.js           grows/shrinks the engine pool from the api's `desired`
   runtime/                pinned, hashed lock files (scripts/lock-desktop-runtime.sh)
@@ -81,8 +82,19 @@ engine when the window closes.
    `kotobaDesktop.setup` in `app-preload.js`) showing a progress bar, the
    current step, and bytes/speed/time left. The page is served from disk
    meanwhile; `/api/*` answers 503 until the api is up, then the page is
-   reloaded. Errors show in the popup with Retry. The popup can be hidden
-   to a small pill.
+   reloaded. Errors show in the popup with Retry. The popup also asks for
+   the books folder while the download runs; the answer waits in
+   localStorage (`apps/web/src/lib/firstFolder.ts`) until the api can save
+   it (`WelcomeDialog.tsx`, which also has the voice model fetched then).
+   When there is a library already (an update with new packages, another
+   device), the status says `returning` and nobody is asked anything.
+
+   One bar covers the packages and the text models, by their bytes. uv names
+   a package only once it is whole, so on Linux the CPU runtime's bar also
+   follows what uv has written (`watchWritten` in `src/runtime.js`); the
+   models' progress is read off the files on disk (`src/setupmodels.js`).
+   The hub's **First start** plays all this without the download
+   (`scripts/hub/README.md`).
 
    **Resuming**: closing the app during setup loses (almost) nothing.
    The giant wheels (torch is 6.2 GB for ROCm) are fetched by

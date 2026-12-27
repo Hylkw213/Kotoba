@@ -23,7 +23,36 @@
   color: var(--text-muted);
 }
 
-.setup-bar { margin-top: var(--space-2); }
+.setup-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* The one question, apart from the download it doesn't have to wait for. */
+.setup-books {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-2);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--border);
+}
+.setup-books-title { margin: 0; }
+.setup-books .setup-actions { margin-top: var(--space-2); }
+.setup-folder {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  font-size: var(--font-size-md);
+}
+.setup-folder svg { flex: none; width: 18px; height: 18px; color: var(--text-muted); }
+.setup-folder-text { flex: 1; min-width: 0; }
+.setup-folder-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .setup-step {
   display: flex;
@@ -43,7 +72,7 @@
 }
 
 .setup-detail {
-  margin-top: calc(-1 * var(--space-3));
+  min-height: 1lh;
   font-size: var(--font-size-sm);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -92,53 +121,7 @@
   gap: var(--space-4);
   justify-content: flex-end;
 }
-.setup-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--play-fg);
-}
-
-/* Minimized: a small pill at the bottom right; clicking brings it back. */
-.setup-pill {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: var(--z-setup);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-6);
-  font-variant-numeric: tabular-nums;
-}
-.setup-pill-spinner {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  border: 2px solid var(--track);
-  border-top-color: var(--accent);
-  animation: setup-spin 0.9s linear infinite;
-}
-@keyframes setup-spin {
-  to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .setup-pill-spinner { animation: none; }
-}
 
 /* Books folder on a new install (components/WelcomeDialog.tsx). */
 /* Focused on opening for screen readers; a ring around it says nothing. */
 .modal.welcome-dialog:focus-visible { outline: none; }
-/* Full width, so a quiet fill: the white primary is too loud at this size. */
-.settings-save.welcome-choose {
-  min-height: 44px;
-  margin-top: var(--space-2);
-  border-color: var(--border);
-  background: var(--bg-selected);
-  color: var(--text);
-}
-.settings-save.welcome-choose:hover:not(:disabled) {
-  border-color: var(--text-muted);
-  opacity: 1;
-}
-.welcome-choose svg { width: 18px; height: 18px; }

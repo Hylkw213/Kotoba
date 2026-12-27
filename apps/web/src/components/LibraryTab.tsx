@@ -20,6 +20,7 @@ import {
   type LibrarySort,
 } from "../lib/libraryGrouping";
 import { learningNote, referenceStatusText } from "../lib/referenceStatus";
+import { firstFolder } from "../lib/firstFolder";
 import { useReferences } from "../lib/useReferences";
 import { normalizeForSearch } from "../lib/bookSearch";
 import { Button, EmptyState, ErrorText, PageHeader, SearchField, SelectMenu, TextInput } from "../ui";
@@ -68,6 +69,8 @@ export function LibraryTab({
   const loadSettings = useReaderStore((s) => s.loadSettings);
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
   const documents = useReaderStore((s) => s.documents);
+  const libraryLoaded = useReaderStore((s) => s.libraryLoaded);
+  const findingBooks = useReaderStore((s) => s.findingBooks);
   const generation = useReaderStore((s) => s.generation);
   const synthesisProgress = useReaderStore((s) => s.synthesisProgress);
 
@@ -140,6 +143,22 @@ export function LibraryTab({
     storeShelf(null);
   }, [learningGone]);
 
+  /** An empty library folder, looked at again on request. */
+  const [looking, setLooking] = useState(false);
+  const [lookError, setLookError] = useState<string | null>(null);
+  async function lookAgain(): Promise<void> {
+    setLooking(true);
+    setLookError(null);
+    try {
+      await api.syncLibrary();
+      await loadLibrary();
+    } catch (err) {
+      setLookError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLooking(false);
+    }
+  }
+
   const learn = () => setAdding((a) => ({ id: (a?.id ?? 0) + 1 }));
   /** Files just chosen, not added yet. */
   const [chosen, setChosen] = useState<File[] | null>(null);
@@ -155,7 +174,7 @@ export function LibraryTab({
   const banner = fullPage ? <BannerSlot /> : null;
 
 
-  if (!settings) {
+  if (!settings || (documents.length === 0 && !libraryLoaded)) {
     return (
       <>
         {title}
@@ -165,7 +184,17 @@ export function LibraryTab({
     );
   }
 
-  if (!settings.library_folder_path && documents.length === 0) {
+  if (documents.length === 0 && (findingBooks || (!settings.library_folder_path && firstFolder()))) {
+    return (
+      <>
+        {title}
+        {banner}
+        <EmptyState role="status">Looking for your books…</EmptyState>
+      </>
+    );
+  }
+
+  if (documents.length === 0 && !unreachable) {
     return (
       <>
         {title}
@@ -175,7 +204,11 @@ export function LibraryTab({
         action={
           <div className="library-first-actions">
             {onAdd && <AddBooksButton primary onFiles={setChosen} onLearn={learn} />}
-            {onOpenSettings && (
+            {settings.library_folder_path ? (
+              <Button disabled={looking} onClick={() => void lookAgain()}>
+                {looking ? "Looking…" : "Look again"}
+              </Button>
+            ) : onOpenSettings && (
               <Button className="library-tab-open-settings" onClick={onOpenSettings}>
                 Choose a library folder
               </Button>
@@ -183,8 +216,11 @@ export function LibraryTab({
           </div>
         }
       >
-        Add a book here or drop it on this page. With a library folder, every book in it shows up by itself.
+        {settings.library_folder_path
+          ? `Put books in ${settings.library_folder_path}, or add one here: PDF, EPUB, MOBI, Word, text or Markdown.`
+          : "Add a book here or drop it on this page. With a library folder, every book in it shows up by itself."}
       </EmptyState>
+      {lookError && <ErrorText>{lookError}</ErrorText>}
       <AddBooksStatus />
       {dialog}
       </>
@@ -205,7 +241,7 @@ export function LibraryTab({
     ? "No books match your search."
     : activeShelf
       ? "No books on this shelf."
-      : `No books found in ${libraryFolderPath} — add one here (PDF, EPUB, MOBI, Word, text or Markdown), or put books in that folder and choose Rescan now in Settings.`;
+      : `No books found in ${libraryFolderPath}.`; // only while it doesn't answer: see "No books yet" above
 
   const sortSelect = (
     <SelectMenu

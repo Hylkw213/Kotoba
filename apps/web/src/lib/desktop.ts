@@ -69,6 +69,9 @@ export interface SetupStatus {
   detail?: string;
   /** Picking up an install an earlier launch didn't finish. */
   resumed?: boolean;
+  /** There is a library already: an update needs new packages, or another
+   * device was picked in Settings. Not a new user. */
+  returning?: boolean;
   /** On an error: what happened and what to do, in plain words (shown),
    * and the technical details (folded under "Show details"). When set, they
    * take the place of `detail` (main.js's fail(), #244 and #253). */

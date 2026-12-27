@@ -185,7 +185,7 @@ See ADR 25 and ADR 28, `docs/native-desktop-plan.md`, and
   worktree's phone app on the hub's Android emulator, paired with its
   desktop app, hot-reloaded on save. Not covered, so the real app is still
   right for: Electron-only features (folder picker, phone pairing, updates,
-  overlay, setup), engine changes. Details: `scripts/hub/README.md`.
+  overlay), engine changes. First-run setup: the hub's **First start** button. Details: `scripts/hub/README.md`.
 - **Dev mode** (`cd apps/desktop && npm start`) runs this checkout's
   Python source (symlinked into the runtime dir's `dev-src/`) and
   `apps/web/dist` (build it first). It needs `uv` on PATH.

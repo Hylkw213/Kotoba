@@ -530,7 +530,7 @@ function createProcs({
 
   // True once the api answers /api/health; false on timeout or as soon
   // as either process has exited (no point waiting out the timeout then).
-  async function waitHealthy(timeoutMs, pollMs = 500) {
+  async function waitHealthy(timeoutMs, pollMs = 100) {
     const until = Date.now() + timeoutMs;
     while (true) {
       if (running.size < specs.length) return false;

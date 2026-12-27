@@ -395,3 +395,22 @@ test("runtime: aborting stops a big download and keeps the .part", async () => {
   assert.equal(rt.isReady(), false);
   assert.equal(fs.statSync(path.join(baseDir, "downloads", `${WHEEL_NAME}.part`)).size, 500);
 });
+
+test("runtime: watchWritten reads what a process wrote, until it exits", async () => {
+  const { EventEmitter } = require("node:events");
+  const { watchWritten } = require("../src/runtime");
+  const child = Object.assign(new EventEmitter(), { pid: 42 });
+  const seen = [];
+  let reads = 0;
+  const read = (file) => (reads++, assert.equal(file, "/proc/42/io"), `rchar: 9\nwchar: ${reads * 100}\nsyscr: 1\n`);
+  watchWritten(child, (n) => seen.push(n), { platform: "linux", pollMs: 1, read });
+  while (seen.length < 2) await new Promise((r) => setTimeout(r, 2));
+  assert.deepEqual(seen.slice(0, 2), [100, 200]);
+  child.emit("close");
+  const after = reads;
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(reads, after);
+  watchWritten(child, () => {}, { platform: "win32", pollMs: 1, read });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(reads, after, "nothing to read there");
+});

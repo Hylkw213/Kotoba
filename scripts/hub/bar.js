@@ -77,7 +77,7 @@
     menu.innerHTML = GROUPS.map(([k, t]) => {
       const items = data.list.filter((w) => w.move === k || (k === "open" && ["done", "empty"].includes(w.move) && w.name === data.me)).sort((a, b) => pin(a) - pin(b));
       return items.length ? `<h2>${t}</h2>${items.map(rowHtml).join("")}` : "";
-    }).join("") + `<div class="foot"><a href="${esc(data.hub)}#${esc(data.me)}" role="menuitem">Open the hub: brief, changes, verdict</a><a href="/?crash" role="menuitem" title="Crashes this app on purpose; Reload there brings it back">Show the crash screen</a></div>`;
+    }).join("") + `<div class="foot"><a href="${esc(data.hub)}#${esc(data.me)}" role="menuitem">Open the hub: brief, changes, verdict</a><a href="/?crash" role="menuitem" title="Crashes this app on purpose; Reload there brings it back">Show the crash screen</a><a href="//first-start.${esc(location.host)}/__hub/first-start" role="menuitem" title="This app as a new user meets it; your library here stays as it is">Show the first start</a></div>`;
   }
   // Its phone app: one click opens it (and starts it), in one tab per
   // worktree. The dot says whether it runs.
