@@ -8,6 +8,470 @@ To add an entry, don't edit this file: add a file to `changelog.d/` (see
 
 ## Unreleased
 
+## 1.1.0 (2026-12-27)
+
+- **Add a book to learn with in one go**: drop the same book in two languages
+  on Language learning, and Kotoba sees which one you are learning from, matches them
+  and shows how far it is. With only one of them, a machine translation is one
+  click. It also tells you when the two don't look like the same book. (#325)
+- **The right language for books with a wrong label**: a PDF printed from a
+  browser often says it is in English whatever it is in. Kotoba now goes by the
+  text when that is clearly in another language, so the book gets the right
+  voice. Re-extract a book to correct it. (#325)
+- **Add book…** is at the top of the whole library, not only in Language learning. The
+  file goes into your library folder by itself; one you have already isn't added
+  twice. Drop books on the page and they go the same way, into the collection
+  that is open. (#325)
+- **Uploads** only shows while some books aren't in your library folder. (#325)
+- **Language learning** is called that everywhere, with its own icon, and says
+  what it is. **Add book…** asks whether it is to listen to or to learn a
+  language with, and each book shows its two languages. (#325)
+- **All books** now really shows all your books: the ones you uploaded too, also
+  under **Continue**. (#325)
+- **Better dictionaries**: a word is explained in a few translations, the
+  usual ones first ("history, story"), with every meaning one click away.
+  Names, letters and rare senses no longer get in between. The dictionary
+  comes by itself with the first word you click: a small one within seconds,
+  then the full Wiktionary, for Spanish, French, German, Italian, Portuguese,
+  Polish, Russian, Finnish and more; when that site is down, the small one
+  does until it is back. Japanese words such as ほしぶどう are no longer cut in
+  two, and a compound the dictionary lacks is explained by its parts. (#325)
+- **A form of a word says what it means**: *esa* is "that", not "feminine
+  singular of ese". Coarse meanings no longer stand among the first ones, and a
+  Japanese word that needs a "not" keeps it. (#325)
+- **The Words page is quick with thousands of words**: searching 8,000 of them
+  took ten seconds, now a third of one. It opens at the language you last
+  saved a word in, and while searching each language shows how many words match.
+  (#325)
+- A moment without connection no longer takes the translation off the page, and
+  what changed meanwhile is caught up with. (#325)
+- Files damaged by a power cut repair themselves: matched editions, saved
+  translations and their caches are made again, and a broken dictionary asks to be
+  downloaded again instead of failing on every word. (#325)
+- Pause while the spoken translation is still being made stays quiet: it no
+  longer starts talking a moment later, or over the next sentence. (#325)
+- Cancelling an export of your words stops it, instead of reading on and saving
+  the file anyway. (#325)
+- **Chinese text files open**: `.txt` books in GBK, GB 18030 and Big5 are read;
+  they were refused or came out as gibberish. (#325)
+- **Books from Aozora Bunko open as books**: title, author and chapters are
+  found, and the readings and notes in the text (`《…》`, `［＃…］`) are no
+  longer shown and read out loud. The small readings above characters in
+  Japanese e-books aren't read out twice any more either. (#325)
+- Chinese chapters whose titles are ordinary lines (第二回 …) are found, and line
+  ends in a Chinese or Japanese paragraph no longer leave spaces in the middle of
+  words. For a book you already have: **Re-extract text** in its menu. (#325)
+- Chinese and Japanese books with short chapter titles start at their first
+  chapter; the first ones could be skipped as if they were empty. (#325)
+- Common Japanese words have their usual reading above them: 私 わたし, 日本 にほん,
+  明日 あした. 大分 (だいぶ) and a few others are no longer taken for names. (#325)
+- When you correct the language of a book's other edition, its translation goes
+  along: it is matched again and read out in the right language. (#325)
+- Correcting one sentence of an earlier correction no longer undoes the rest of
+  it the next time the books are matched. (#325)
+- **Learn a language with a book**: read and listen to a book in the language
+  you are learning with its translation beside it, under each sentence or on
+  a click. Choose **Add to Language learning…** in its menu, with the same book in
+  another language, and Kotoba matches the two sentence by sentence, or have it
+  translated on your own computer when there is no such edition. Click a word
+  to look it up in an offline dictionary, hear it, and save it with its
+  sentence; **Words** in the sidebar has the list, and exports it to Anki
+  with audio. For listening: a pause after each sentence, each sentence more
+  than once, a part over and over, and the translation read out loud after
+  it. New words can be coloured, the library shows how much of a book's words
+  you know, and Chinese and Japanese get readings above the text. The phone
+  has the translation, looking up words, the word list and the listening
+  modes too. The books you learn with are together in the **Language learning**
+  collection. Your other books stay as they are. (#325)
+- **Chinese and Japanese voices**: Kokoro, Zonos 3 and VoxCPM2 now read both,
+  with the spoken word highlighted. (#325)
+- Making a book one to learn with, or a normal one again, now counts at once
+  everywhere: for the book that is playing with the reader closed, and in the
+  computer's window when you do it on the phone. (#325)
+- A dictionary downloaded with an older version of Kotoba no longer breaks
+  looking up words: Kotoba asks to download it again. (#325)
+- Making a pair from files that are in your library already uses those books,
+  instead of adding a second copy. (#325)
+- Where the other book doesn't have a passage (a preface, a poem), Kotoba
+  translates it itself and says that it did, instead of leaving half the page
+  empty. Books paired before get this too. It asks first when the translator
+  still has to be downloaded. (#325)
+- In a narrow window the library's search and the reader's learning menu stay
+  inside it, and **Repeat this sentence** follows the voice again after you
+  scrolled away. (#325)
+- Machine translations no longer make up how a sentence or a chapter title goes
+  on. (#325)
+- The reader fits in a narrow window (half or a third of a screen): its buttons
+  and the player's no longer lie over each other. (#325)
+- The list of saved words: taking a word off can be undone, the page works in a
+  narrow window, and a meaning is no longer saved twice ("five, five"). (#325)
+- Big books: the Translation dialog of a book with hundreds of chapters opens
+  and scrolls without a hitch, and a preface is no longer put beside another
+  text that happens to stand in the same place in the other book. (#325)
+- A very long sentence is highlighted, clicked and repeated in parts, cut at
+  its commas and semicolons. The voice still reads it as one. Books already in
+  your library get this when you re-extract them. (#325)
+- **A word that can't be looked up says so**: with a **Try again** button, in
+  the word's popup and above the text when no word can be. Before, a click
+  could do nothing or jump to that place. The same on the phone. (#325)
+- **The same word lights up in both languages**: point at a word and see which
+  one it is in the translation, or the other way round. (#325)
+- **Choose your pace in a language you learn**: from very slow to faster than
+  normal, without silences between the words. The turtle button (`S`) says one
+  sentence again slowly, and pressed again slower still. (#325)
+- **Phone: add a book to learn with**: **+** in the Library takes the same book
+  in two languages at once (or one from your library, or a machine
+  translation), and shows how far matching or translating it is. A book's menu
+  has **Add to Language learning…** and **Translation…**, and the Library a **Language learning**
+  shelf. An open book gets its translation as soon as the computer has it.
+  A book you add is in the phone's own Library at once, with its translation
+  for when the computer is out of reach. A book that is only on the phone can
+  be put in Language learning too: it is sent to the computer for it. (#325)
+- **Learning on the phone, smoother**: the book is quiet while a word is open
+  and goes on after; a word in a sentence of several parts is looked up and
+  saved with the whole sentence; names are told from verbs; and a translation
+  that comes in late no longer pushes the text away. (#325)
+- **Pauses that stay quiet on the phone**: headphones pulled out or a call during
+  a learner's pause no longer start the book again, and the lock screen shows the
+  right place. (#325)
+- **Saved words on the phone** refresh when the computer comes in reach, show
+  which ones you know, and say when one can't be read out loud. (#325)
+- **Learning without the computer**: a downloaded book resumed out of reach
+  keeps its translation, paces and turtle; books that aren't downloaded keep their
+  translation too. (#325)
+- The sleep timer fades the spoken translation along with the book, and the text
+  stays at the sentence when the phone's text size changes. (#325)
+- **Get a dictionary from the phone**: a tapped word whose language has no
+  dictionary yet offers to get it, shows how far it is and then the meaning,
+  instead of sending you to the computer. A download that fails says that
+  there is no internet connection, not the system's code for it. (#325)
+- A book put in Language learning, or taken out of it, on the computer changes on the
+  phone at once, also while it is open there. (#325)
+- **Phone:** a word saved from the phone no longer has the same meaning twice,
+  and a passage that a machine translated because the other edition lacks it
+  says so in the word's sheet. (#325)
+- **Read from here starts at the word you picked**, in its popup and in the
+  right-click menu, not at the start of its sentence. It could also start
+  several sentences too early, when the audio of that place was loaded but
+  the times of its words were not. (#325)
+- Going back in a book no longer makes it fall silent for a few seconds
+  shortly after. (#325)
+- **Start reading or look a word up**: in a book you are learning from, the
+  first click in the text starts reading there, and a note says so. After that
+  a click looks a word up, and ▶ in the margin beside any line reads from that
+  line. On the phone the first tap does the same, and **Read from here** in a
+  word's sheet now also plays when the book was paused. (#325)
+- **A book gets a voice in its language later too**: a Dutch book added
+  before a voice model that speaks Dutch was there stayed with an English
+  voice. It moves to a Dutch one when the model is downloaded, or when you add
+  the book to Language learning, unless you chose its voice yourself. The voice panel
+  opens at a model that speaks the book's language. (#325)
+- **Words are found in more of their forms**: clicking a word now finds what it
+  is a form of in Turkish, Korean, Danish, Dutch, Norwegian, Swedish and Czech
+  too, with the usual meaning first. (#325)
+- **Small words mean what they usually mean**: Dutch *want* is "because" and no
+  longer a cloth, Italian *alla* is "to the", Russian *лев* a lion. A pronoun's
+  form, an Italian verb with a pronoun behind it (*raggiungerla*) and a Chinese
+  word that is only another spelling now say what they mean, instead of naming
+  the other word. German words keep their capital and ß in dictionaries
+  downloaded from now on, and the capital decides between *essen* and *Essen*.
+  Old Spanish spellings (*cojido*, *esclamó*) are found. (#325)
+- A translated sentence of more than 600 letters is read out loud too, instead of turning the spoken translations off. (#325)
+- **See how hard a Japanese word is**: in a book you are learning from, a
+  coloured line under each word shows its JLPT level, N5 to N1, and names are
+  coloured. The popup of a word says its level too. Switch it off with **JLPT
+  level under words** in the reader's language menu. (#325)
+- In a book you are learning from, only the word under the mouse lights up,
+  not its whole sentence and the translation. A click on the right half of a
+  Chinese or Japanese character no longer opens the next word. (#325)
+- **A clicked word says what it means in that sentence**: the word of the
+  translation that says it, with the right one of its meanings on top. Below
+  that its form ("polite, past"), how else it is written, its kanji, and
+  sentences with it. (#325)
+- **The highlighted word keeps step better, in every language**: Kokoro now
+  knows when it says each word in Spanish, French, Italian, Portuguese and Hindi
+  too, where it was guessed from the length of the words. Kitten's word times
+  come from the voice itself, and those of the other voice models are about
+  three times as close. (#325)
+- **Phone: ready for the Play Store**: Settings > About links to a privacy
+  policy, and a Kotoba installed from the Play Store leaves updates to it.
+  Starting a download no longer opens Android's battery question; when
+  downloads may pause with the screen off, Downloads and Settings say so and
+  take you to the setting. (#329)
+- **Phone: the pairing code is read without Google's ML Kit**, which sends
+  Google data on how it is used. An open-source reader (ZXing) does it now,
+  on the phone itself. (#329)
+- **Phone: Cancel works while pairing**: with the code still in front of the
+  camera, pairing started again at once. A refused code no longer retries by
+  itself either, so its message stays readable. (#329)
+- **Phone: a voice you just installed is found right away**, also when the
+  phone had voices for other languages only. It took a restart of the app.
+  (#329)
+- **Your own voices in the phone's voice list**: in the player and in
+  Prepare on computer, your own mixes and voices come first, and only
+  the ones in the book's language: the phone asks the computer for it when
+  it doesn't know it yet. When the list holds several languages, each voice
+  says which it speaks. Before, a book opened from a download listed every
+  voice of every model, unlabelled, with your own at the very end. (#331)
+- **Press and hold without the computer**: holding a book in the phone's
+  Library while the computer is out of reach now says that selecting books
+  needs the computer. Before, nothing was selected and the book opened, as
+  if tapped. (#334)
+- **Queue: one engine, one book being prepared**: the book open in the player
+  no longer shows in the Queue as a second book prepared "at once" beside the
+  one the queue is working on. Opening a book makes its next parts right
+  away, and that read as "2 at once · 1 engine". (#335)
+- **Dragging a cover no longer opens Uploads**: dragging a book's cover in the
+  library and letting go switched to Uploads with an "only PDF, EPUB, …"
+  error, because the cover image was taken for a dropped file. Only files
+  dragged in from outside the app count as uploads now. (#336)
+- **Select books by pressing on them**: press and hold a book in the library
+  to start selecting with it, click the circle that shows on a cover when you
+  point at it, or Shift-click a book. Ctrl-click still works. (#337)
+- **A simpler selection bar**: it has Prepare, Add to collection and Mark as
+  finished. Prepare next, the ⋯ button (which did nothing on a wide window),
+  Done and the Select button at the top of the library are gone: unticking
+  the last book or Escape ends selecting. Shift-click no longer highlights the
+  page's text. (#337)
+- **The Prepare dialog's voice list is the voice panel's**: a search box and a
+  chip per language at the top, and the same voice rows, instead of one long
+  list with a heading per language. (#338)
+- **Voice models are managed where you choose a voice**: Settings no
+  longer has a "Voice models" section. In the Prepare dialog (and in
+  Settings' voice per language) each model in the list has one small
+  action after Listen: download it (its size in the tooltip, progress and
+  cancel right in the row), or delete a downloaded one with the trash
+  button (it asks first, and won't delete a model that is in use). A model
+  this computer can't run is shown dimmed with the reason. (#340)
+- **No on/off for voice models**: a downloaded model can simply be used.
+  Its engine starts by itself when something needs it (preparing a book,
+  Listen, reading) and stops after 10 minutes without use, so it only
+  takes memory while it works. Kokoro is always on. (#340)
+- **Voice per language, in a smaller setting**: Settings > Voices no longer
+  lists every language with an "Automatic" menu. Every language gets a
+  fitting voice by itself; "Add language" (English too, and any language a
+  voice model speaks) opens the same voice menu as the Prepare dialog to
+  choose the voice, and a chosen language's button opens it again to change
+  it or go back to automatic. A voice chosen on a voice model turns that
+  model on and moves a new book in that language there. Choices made before
+  are kept. (#341)
+- **No more "Learn how many engines fit"**: the automatic engine count is
+  decided from the video memory free at that moment, and Kotoba keeps no
+  record of the pool sizes that fitted or of the video memory other apps
+  used. What earlier versions recorded is deleted. (#342)
+- **The phone has its own Library**: the Library on the phone is the books on
+  the phone, the same whether the computer is in reach or not. Tap the
+  computer's name at the top of the Library and its library slides down,
+  with its search and collections and the books on the phone marked: "Send
+  to phone" takes the text and the audio made so far (the phone voice reads
+  the rest), "Prepare and send" has the computer make it first. What you get
+  is followed in Downloads. Playing a book there puts it in the Library too.
+  "Remove from this phone" never touches the computer's copy. Books
+  downloaded or started before stay in the Library. The Library's first
+  filter is a drop-down, Full audio (the books with all their audio on the
+  phone, what it opens on), Partial audio or All books; the shelves filter
+  within it, and a search looks through every book. Out of reach, the
+  computer's name stays, with a hollow dot. (#344)
+- **PDFs on the phone**: the phone reads the text of a PDF itself, without
+  the running heads, footers and page numbers, with its lines and hyphenated
+  words joined. A scanned PDF goes to the computer, which can read it. (#344)
+- **The phone reconnects after being out of reach**: coming back to the
+  computer's Wi-Fi, the phone could stay "searching" for good, its requests
+  going out over connections that had died while it was away. It now uses
+  the newest connection first and is back within seconds. (#345)
+- **Pausing on the phone lets the computer get on with its queue**: a book
+  played on the phone stayed first in the computer's preparation queue while
+  it was paused, and for 15 minutes after the player closed. Now the phone
+  stops asking for it when paused and tells the computer when it stops. (#346)
+- **No loose commas and dashes where a citation was**: "the disease [3], [4]."
+  is now read as "the disease." instead of "the disease , .". Books already in
+  the library change when their text is read again. (#347)
+- **Books are prepared too when Kotoba runs at a low priority** (for example
+  started with `nice`); that failed before. (#348)
+- **No error screen when another book takes the player's place**: when the
+  computer started another book on the phone, or a bookmark opened the whole
+  book over a chapters file, the screen of the book that was closed stayed
+  behind and could show an error. It now goes away. (#349)
+- **Chinese and Japanese books keep their own punctuation**: `，` and `？` no
+  longer turn into `,` and `?`. Books already in the library change when
+  their text is read again. (#350)
+- **Fewer sentences cut in the middle**, most of all in Korean, German and
+  Japanese: no more pause where a sentence goes on. (#351)
+- **Deleting the book in the player** no longer tries to save its reading
+  position afterwards, which gave an error in the console. (#352)
+- **The highlight and clicks land on the right word after an emoji** on the
+  desktop. They were off by a character for each emoji before it. (#353)
+- **Add books straight into a collection**: after choosing files with **Add
+  book… > Books to listen to** you see your
+  books with their covers and titles, and can put them in a
+  collection, or in a new one. **Add book…** has the same menu in Language
+  learning now.
+- **Test builds work again, and come out every night**: with **Show test
+  builds** on (Settings > General > Updates > Advanced), Kotoba offers the
+  newest build of what's coming next, with a list of what changed since the
+  one before. The switch found nothing until now. If you also let Kotoba check
+  by itself, it does so once a day instead of once a week, and earlier test
+  builds are in the list of all versions, so you can go back to one.
+- **A new version stays marked** on Settings until you install it, instead of
+  only showing a notice that goes away. The notice's **What's new** now opens
+  Settings at Updates.
+- **What's new covers every version you missed**, not only the newest one, and
+  **Skip this version** hides a version until the next one comes out.
+- **Updates no longer pile up on your disk**: Kotoba deletes used installers,
+  and keeps the five newest of the library backups it makes before an update,
+  plus the last one from before you switched from a release to test builds.
+  Backups you made yourself, and those from before a forced downgrade, stay.
+- **Restart buttons bring Kotoba back** when it runs as an AppImage, after an
+  update and after choosing another speech engine. They only closed it.
+- **A crash or a full disk no longer wipes the app's own settings** (theme,
+  speech engine, updates), and a damaged settings file no longer keeps Kotoba
+  from starting.
+- **A download that stalls, drops or doesn't fit on the disk says so**, and a
+  failed update no longer leaves a library backup behind.
+- **A book you add again is safe**: after its file and the book itself were thrown
+  out, adding the book again could make the next library sync delete it for good.
+  Tidying the library folder could do the same to a book's reading position. (#356)
+- **Backups work while a book is being translated**, also of a big library or to a
+  slow disk. (#357)
+- Updates: choosing a version that was downloaded already no longer hangs on the
+  backup. (#358)
+- Tidying the library folder from Settings says which books couldn't be renamed,
+  instead of closing. (#359)
+- Markdown files with a page break inside a paragraph can be added. (#360)
+- Typing Japanese, Chinese or Korean in a search field: Enter, the arrows and Escape
+  work on the word being typed, instead of already opening a result or closing the
+  search.
+- Searching for か no longer finds が, nor 가 the word 각하.
+- Shortcuts work with Caps Lock on (B hid the sidebar instead of adding a bookmark),
+  and holding Space down no longer starts and stops the book over and over.
+- A book added last night says "yesterday" this morning, not "today".
+- Stats: switching quickly between the last 7 and 30 days always shows the chosen one.
+- Phone, language learning: a translation that was still being made when the phone
+  saved it is completed the next time your computer is in reach, also in the open
+  book. Offline it stayed as short as it was.
+- Phone: with a new dictionary, words are found the right way at once, not only after
+  opening the book again; and the word no longer stays without a meaning when the
+  dictionary arrives just as you tap.
+- Phone: tapping a long sentence in Saved words reads all of it, not only the word.
+- Phone: a book whose place is in a part you skip now (a footnote, a table) goes on
+  right after it, instead of starting from the beginning.
+- Phone: books you finished on the computer no longer stay in Continue.
+- Phone: "yesterday" is yesterday, no longer up to two days ago.
+- Phone: getting the dictionary for a Norwegian book shows how far it is.
+- Phone: a book removed while the last of its file came in stays removed.
+- Phone: a book with a very long title can be saved as an audiobook file.
+- Phone: a place in skipped notes at the very end opens the last part, not the
+  beginning.
+- Phone: the lock screen shows a book's real length while its audio is still being
+  made, and downloaded files show the newest translation offline.
+- Prepare: the time it takes no longer depends on how fast you play the book: at 2×
+  it said half of what it really takes. On the phone too.
+- Phone: a change made while the Library is being read shows at once, not only after
+  the next one.
+- **PDFs in Japanese and Chinese**: no more spaces in the middle of a word where a line
+  ends, and a paragraph that goes on over the page is one paragraph. Extract the text of
+  a book again to get this for one you have already.
+- Phone, PDFs read on the phone: paragraphs are kept apart when a page has several (a
+  novel often became a few enormous ones), Japanese PDFs made by Chrome have the right
+  characters, and words are no longer split or glued in PDFs that use standard fonts.
+  Remove a book and add it again to get this.
+- Phone, Settings: "Saved words" shows as soon as you have a first language book, and a
+  paused or partly sent book is no longer counted as downloading.
+- Phone: the "Downloading…" notification goes away also when the download was over before
+  you answered whether Kotoba may send notifications.
+- Phone: files with a long Japanese, Chinese or Russian name can be shared with Kotoba
+  and sent to your computer.
+- Phone: notifications have Kotoba's book as their icon instead of a white shape, and the
+  lock screen shows the cover of books added on the phone itself.
+- Phone: no more empty floating window after the app was started anew.
+- **The end of a book**: on the computer, playback reaches it. It hung on "Buffering" a
+  tenth of a second before the end of nearly every book, which then never counted as
+  finished. Play starts a finished book again.
+- Player: clicking a sentence in a part that is skipped (a footnote, say) plays it and
+  goes on after it, where it could hang. The next and previous sentence buttons pass
+  skipped parts, and the chapter buttons pass chapters with only a picture.
+- Player: a part that couldn't be made is tried again when you pause and press Play.
+- Very short lines ("Yes.", a page number) are no longer made three times and marked as
+  poor audio.
+- Chinese text with a small or circled digit (m², ①) can be read out loud by Kokoro.
+- Audiobook files: a long book no longer fills the memory of Linux computers while it is
+  made, chapters without any audio are left out, deleting one that is being made stops
+  it, and you can make it again after your phone has taken the file.
+- **E-books with a chapter's number and title in two headings** ("I", then
+  "Marseille") get one chapter, "I. Marseille", instead of an empty chapter for every
+  number. Extract the text of a book again to get this for one you have already. (#355)
+- Phone: opening or downloading a long book takes much less data: its text comes over
+  compressed and its parts only once (*War and Peace*: about 5 MB instead of 41). Needs
+  this version on the phone and the computer. (#354)
+- AMD graphics cards on Linux: without the C++ compiler's files no voice ever loaded.
+  Kotoba now says so when it starts, with the command that installs them, or runs on the
+  CPU if you prefer. (#363)
+- **Some e-books lost their paragraphs and chapter titles**: when a book wraps
+  its text in `<article>` or `<main>`, everything in it became one paragraph
+  with the words glued together. The page numbers of the printed book no longer
+  end up inside words ("sen12tence"), hidden text is left out, and a glossary's
+  terms are apart from their meanings. Extract a book's text again to fix it.
+- **Initials in Spanish and French names stay initials**: "Franklin D.
+  Roosevelt" was read as "Franklin don Roosevelt" and "J. M. Coetzee" as
+  "J. Monsieur Coetzee".
+- **Putting the old names back in the library folder** can be tried again when
+  a network folder drops out halfway. The old names were forgotten before.
+- **The Library's sort and group list looks like the rest of Kotoba**: it opens
+  as one of the app's own menus, with a check beside the choice in use,
+  instead of the plain list of the browser. The choices are the same.
+- **Fractions and powers in books**: "2½ cups" became "21⁄2 cups" and was read
+  as "twenty-one two", and 10⁶ became 106. They stay as they are and are read
+  "two and a half" and "ten to the power of six", "2 1/2" too. A book you have
+  already is read right at once; extract its text again to see it right.
+- **English numbers are read right in more places**: £, € and ¥, "$5M" and
+  "$2bn", a minus ("-5°C" was read as five degrees), ".5", dates such as
+  2020-01-15, versions such as 2.0.1, and "Main St." as a street. "At 5:30
+  Amy left" is no longer "five thirty a m y".
+- The raised number of a footnote is no longer read out loud in e-books and
+  text files that don't mark it as one.
+- **Abbreviations and units are read as words** in English: "Lt. Dan" was
+  "L T Dan" and "6 ft. tall" "six F T tall". Also Capt., Gen., Rev., Mt., Fig.,
+  pp., vol., Jan., kg, cm, mm, km/h, m², 5'10", #5 and WWII. Phone numbers and
+  ISBNs are read digit by digit instead of as thousands.
+- **Spanish, French, Italian and Portuguese numbers and titles**: "1.234" was
+  read as "one, two hundred thirty-four", "M. Dupont" as "em Dupont", "XIXe" as
+  noise and "2½" half in English. These, "3,50", -5, R$ 5,00, "Sr.", "Sig.",
+  "n.º 5" and more are read right now, and "1.º" no longer turns into "1.o" in
+  the text.
+- **Phone: faster downloads**: the phone waited for its storage after every
+  few seconds of audio, which could hold a download far below the speed of
+  the Wi-Fi. It now saves many pieces at once.
+- **Phone: the text comes first**: a book you send to the phone gets its text
+  before its audio, without waiting for the texts of your other books, so you
+  can read along from the first piece. Text that didn't arrive is fetched
+  again later.
+- **Phone: downloads go on after the connection drops**: they pick up as soon
+  as the computer is back, and audio files continue where they stopped
+  instead of failing. A busy transfer is no longer taken for a lost computer.
+- **Phone: adding a book is more reliable**: a book is no longer refused
+  because Kotoba is still starting on the computer, a file that is gone from
+  the phone says so instead of breaking the connection over and over, and a
+  different book with the same file name is no longer skipped on a retry.
+- **Move to All books**: a book under Uploads can be put in your library folder
+  with your other books, from its ⋯ menu or for several selected at once.
+- **Kotoba** at the top of the sidebar has a logo, and clicking it goes to All books.
+- **When Kotoba crashes**, the screen says so in plain words, with a button to copy
+  the error and details you can read.
+- A damaged link to a book opens the library instead of crashing Kotoba.
+- Searching Uploads without a match says so, instead of "No documents yet".
+- **Keep the library folder tidy**: a new switch in Settings > Storage, off by
+  default. Turned on, Kotoba names the books in your library folder
+  after their title (`Steve Jobs.epub`), instead of the long names downloads
+  come with. You see every new name first and nothing is renamed until you
+  agree. Books stay in the folder they are in, KOReader's `.sdr` folders and
+  other formats of a book are renamed along with it, and books managed by
+  Calibre are left alone. **Put the old
+  names back** undoes all of it.
+- **Open folder** in Settings > Library opens your library folder in the file
+  manager.
+- **A book being translated** shows how many sentences are done and about how long
+  it still takes, on its card and in its Translation window. Translating is also faster on most computers.
+
 ## 1.0.0 (2026-12-22)
 
 - **An older Kotoba no longer runs on a newer library**: opening a library
