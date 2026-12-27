@@ -63,6 +63,26 @@ void main() {
     }
   });
 
+  test('an engine that stops says why, for the log', () async {
+    final dir = await Directory.systemTemp.createTemp('kt');
+    addTearDown(() => dir.delete(recursive: true));
+    final program = File('${dir.path}/engine')
+      ..writeAsStringSync('#!/bin/sh\necho "no matrices here" >&2\nexit 3\n');
+    await Process.run('chmod', ['+x', program.path]);
+    final pack = catalog.packs(TranslationModel.firefox, 'es', 'en')!.single;
+    final e = FirefoxEngine(program: program.path, folders: [(pack, dir.path)]);
+    await expectLater(
+      e.translate(['Hola.']),
+      throwsA(
+        isA<TranslationFailed>().having(
+          (f) => f.detail,
+          'detail',
+          allOf(contains('exit code 3'), contains('no matrices here')),
+        ),
+      ),
+    );
+  });
+
   test('a phone with too little memory is told so', () {
     expect(memoryFit(TranslationModel.hymt, 3 * gb), MemoryFit.tooLittle);
     expect(memoryFit(TranslationModel.hymt, 4 * gb), MemoryFit.tight);
@@ -221,6 +241,9 @@ void main() {
       expect(r.machine, isTrue);
       expect(r.matches.length, t.done);
       final done = t.done;
+      // Opened again in the player: what there is stays on screen.
+      await t.open(id);
+      expect(t.referenceOf(id), same(r));
       engine = FakeEngine();
       await t.retry(); // the same as opening it again
       await until(() => t.done == done);

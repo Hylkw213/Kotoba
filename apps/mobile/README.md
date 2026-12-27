@@ -64,6 +64,7 @@ Flutter stable (Dart ^3.12, see `pubspec.yaml`). From the repo root:
 | `just mobile-linux` | Runs the app as a Linux desktop Flutter app, already paired with the Kotoba running on this machine (start it first with `just dev-app`). The quickest dev loop; no phone or emulator needed |
 | Worktree hub, **Phone** | This worktree's app on an Android emulator in the browser (`http://<name>.localhost:7000/__hub/phone`): built and installed as its own app, paired with the worktree's desktop app on the hub, hot reload on save, the phone's sound in the tab. No phone needed, and the phone voice works ([scripts/hub/README.md](../../scripts/hub/README.md#the-phone-app)) |
 | `just mobile-offline-e2e` | The offline player end to end: `integration_test/offline_test.dart` on the Linux build, paired with a computer that is never in reach, two books saved (one with a gap). Uses a throwaway data folder; needs ffmpeg |
+| `scripts/translation-engines.sh` | Builds the engines for translating on the phone (Firefox's Bergamot, llama.cpp) into `android/app/src/main/jniLibs/`, which is gitignored. Needed once per worktree before building the app; a rebuild reuses `~/.cache/kotoba/translation-engines`. Without them the app says it can't translate |
 | `just mobile-apk` | Release APK at `build/app/outputs/flutter-apk/app-release.apk` (see Signing) |
 
 Two tests need Android, with an offline English voice installed (an emulator

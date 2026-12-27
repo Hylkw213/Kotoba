@@ -47,6 +47,9 @@ build() { # abi, bergamot's options, llama.cpp's options
 # armv8.2 with dot products: every phone with the memory for Hy-MT3 has them.
 build arm64-v8a "-DBUILD_ARCH=armv8-a -DANDROID_ARM_NEON=TRUE" \
   "-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod"
-build x86_64 "-DBUILD_ARCH=x86-64-v3 -DUSE_INTGEMM=ON -DUSE_ONNX_SGEMM=ON" \
-  "-DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON"
+# The emulator's processor has AVX but no AVX2, FMA or BMI2. Ruy does the
+# matrices, as on arm: without it Bergamot has nothing for them on x86_64, and
+# aborts at the first sentence (it ignores -DUSE_ONNX_SGEMM).
+build x86_64 "-DBUILD_ARCH=x86-64-v2 -DUSE_INTGEMM=ON -DUSE_RUY=ON -DUSE_RUY_SGEMM=ON" \
+  "-DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_F16C=ON -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_BMI2=OFF"
 du -sh "$OUT"/*

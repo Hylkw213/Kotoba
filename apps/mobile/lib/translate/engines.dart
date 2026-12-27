@@ -9,8 +9,11 @@ import 'model_store.dart';
 import 'models.dart';
 
 class TranslationFailed implements Exception {
-  const TranslationFailed(this.message);
+  const TranslationFailed(this.message, [this.detail = '']);
   final String message;
+
+  /// The last the engine itself said, for the log.
+  final String detail;
   @override
   String toString() => message;
 }
@@ -50,6 +53,21 @@ TranslationEngine openEngine(
   ),
 };
 
+/// The end of what a program says on [stream], however much it is.
+class _Said {
+  _Said(Stream<List<int>> stream) {
+    done = stream
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .forEach((s) {
+          text += s;
+          if (text.length > 2000) text = text.substring(text.length - 2000);
+        })
+        .catchError((Object _) {});
+  }
+  String text = '';
+  late final Future<void> done;
+}
+
 int get _threads => (Platform.numberOfProcessors ~/ 2).clamp(1, 4);
 
 /// Firefox's own translation engine (Bergamot). One run per batch: it starts
@@ -59,6 +77,7 @@ class FirefoxEngine implements TranslationEngine {
   final String program;
   final List<(ModelPack, String)> folders;
   Process? _running;
+  bool _closed = false;
 
   @override
   int get batch => 24;
@@ -101,6 +120,7 @@ ssplit-mode: sentence
     String folder,
     List<String> lines,
   ) async {
+    if (_closed) throw const TranslationFailed('Stopped.');
     final config = File(p.join(folder, 'config.yml'));
     await config.writeAsString(FirefoxEngine.config(pack));
     final r = _running = await Process.start(program, [
@@ -110,7 +130,8 @@ ssplit-mode: sentence
       '$_threads',
     ]);
     final out = r.stdout.transform(utf8.decoder).join();
-    unawaited(r.stderr.drain<void>().catchError((Object _) {}));
+    final said = _Said(r.stderr);
+    if (_closed) r.kill(); // while it was starting
     try {
       r.stdin.add(utf8.encode('${lines.join('\n')}\n'));
       await r.stdin.close();
@@ -118,7 +139,11 @@ ssplit-mode: sentence
     final code = await r.exitCode;
     _running = null;
     if (code != 0) {
-      throw const TranslationFailed('The translation model stopped working.');
+      await said.done;
+      throw TranslationFailed(
+        'The translation model stopped working.',
+        'exit code $code: ${said.text}',
+      );
     }
     final got = (await out).trimRight().split('\n');
     if (got.length == lines.length) return [for (final l in got) l.trim()];
@@ -130,7 +155,10 @@ ssplit-mode: sentence
   }
 
   @override
-  Future<void> close() async => _running?.kill();
+  Future<void> close() async {
+    _closed = true;
+    _running?.kill();
+  }
 }
 
 /// Hy-MT3 on llama.cpp, kept loaded while it is needed. It listens on a
@@ -148,6 +176,7 @@ class HyMtEngine implements TranslationEngine {
   Process? _server;
   HttpClient? _client;
   bool _ended = false;
+  _Said? _said;
 
   @override
   int get batch => 1;
@@ -165,7 +194,7 @@ class HyMtEngine implements TranslationEngine {
       '--host', socket.path,
     ]);
     unawaited(s.stdout.drain<void>().catchError((Object _) {}));
-    unawaited(s.stderr.drain<void>().catchError((Object _) {}));
+    _said = _Said(s.stderr);
     unawaited(s.exitCode.then((_) => _ended = true));
     _client = HttpClient()
       ..connectionFactory = (_, _, _) => Socket.startConnect(
@@ -175,10 +204,7 @@ class HyMtEngine implements TranslationEngine {
     final until = DateTime.now().add(const Duration(minutes: 3));
     while (DateTime.now().isBefore(until)) {
       if (_ended) {
-        throw const TranslationFailed(
-          'The translation model stopped: this phone has too little free '
-          'memory for it. Close other apps, or choose Firefox.',
-        );
+        throw _stopped;
       }
       try {
         final r = await (await _client!.getUrl(
@@ -189,8 +215,18 @@ class HyMtEngine implements TranslationEngine {
       } catch (_) {} // not up yet
       await Future<void>.delayed(const Duration(milliseconds: 300));
     }
-    throw const TranslationFailed('The translation model took too long.');
+    throw TranslationFailed(
+      'The translation model took too long to start.',
+      _said?.text ?? '',
+    );
   }
+
+  /// Android ends a program that takes too much without a word.
+  TranslationFailed get _stopped => TranslationFailed(
+    'The translation model stopped. This phone may have too little free '
+    'memory for it: close other apps, or choose Firefox.',
+    _said?.text ?? '',
+  );
 
   /// The wording its makers trained it on.
   String prompt(String text) =>
@@ -228,12 +264,11 @@ class HyMtEngine implements TranslationEngine {
             (((j['choices'] as List).first as Map)['message'] as Map)['content']
                 as String;
         out.add(text.trim().replaceAll(RegExp(r'\s+'), ' '));
-      } catch (_) {
+      } catch (e) {
+        if (_ended) throw _stopped;
         throw TranslationFailed(
-          _ended
-              ? 'The translation model stopped: this phone has too little '
-                    'free memory for it. Close other apps, or choose Firefox.'
-              : "The translation model couldn't do this sentence.",
+          "The translation model couldn't translate a sentence.",
+          '$e: ${_said?.text}',
         );
       }
     }

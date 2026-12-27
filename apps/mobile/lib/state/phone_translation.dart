@@ -240,7 +240,10 @@ class PhoneTranslation extends ChangeNotifier {
   List<({String id, String text})> _sentences = const [];
   ReferenceText? _reference;
 
-  /// What there is of [docId]'s translation, when it is the active one.
+  /// What there is of the [active] book's translation.
+  ReferenceText? get reference => _reference;
+
+  /// The same, of [docId] only.
   ReferenceText? referenceOf(String docId) =>
       docId == active ? _reference : null;
 
@@ -273,7 +276,7 @@ class PhoneTranslation extends ChangeNotifier {
   /// The book was opened: goes on with its translation, if it has one.
   Future<void> open(String docId) async {
     final t = of(docId);
-    if (t == null || (active == docId && _loop != null)) return;
+    if (t == null || (active == docId && error == null)) return;
     await _stop();
     final run = _run;
     active = docId;
@@ -409,10 +412,15 @@ class PhoneTranslation extends ChangeNotifier {
         _madeChanged(t);
       }
     } on TranslationFailed catch (e) {
-      if (!over()) error = e.message;
-    } catch (_) {
-      if (!over())
-        error = "The translation stopped. There may be no space left.";
+      if (!over()) {
+        error = e.message;
+        debugPrint('translation: ${e.message} ${e.detail}');
+      }
+    } catch (e) {
+      if (!over()) {
+        error = 'The translation stopped. There may be no space left.';
+        debugPrint('translation: $e');
+      }
     } finally {
       try {
         await out?.close();

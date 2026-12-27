@@ -149,14 +149,15 @@ class PlayerHost extends ChangeNotifier
 
   ReferenceText? _shownTranslation;
 
-  /// More was translated of the open book.
+  /// More was translated of an open book: the loaded one, or one only looked
+  /// at beside it.
   void _onTranslation() {
-    final c = current;
-    if (c == null) return;
-    final r = translation!.referenceOf(c.download.docId);
+    final r = translation!.reference;
     if (identical(r, _shownTranslation)) return;
     _shownTranslation = r;
-    c.learning?.madeMore();
+    for (final c in [current, preview]) {
+      if (c?.learning?.made != null) c!.learning!.madeMore();
+    }
   }
 
   /// The computer's voices and what was asked of it (null in tests that do
@@ -400,6 +401,7 @@ class PlayerHost extends ChangeNotifier
   /// since it was loaded, so the place question is checked again (#215).
   Future<PlayerController> _again(PlayerController c) {
     unawaited(c.recheckDesktop());
+    _translateFor(c);
     return Future.value(c);
   }
 
@@ -453,7 +455,13 @@ class PlayerHost extends ChangeNotifier
     if (preview != c) return;
     preview = null;
     notifyListeners();
+    _translateFor(current);
     await c.close();
+  }
+
+  /// One book is translated at a time: the one in front.
+  void _translateFor(PlayerController? c) {
+    if (c != null) unawaited(translation?.open(c.download.docId));
   }
 
   Future<PlayerController> _open(Download d, bool asPreview) async {

@@ -29,8 +29,8 @@ enum TranslationModel {
     summary:
         'Small and quick. Enough to follow a story, but clumsy, and it '
         'misses parts of Japanese sentences.',
-    memoryBytes: 300 * 1000 * 1000,
-    license: 'Mozilla, MPL-2.0',
+    memoryBytes: 450 * 1024 * 1024,
+    license: 'Mozilla (MPL-2.0)',
   ),
   hymt(
     label: 'Hy-MT3 1.8B',
@@ -38,7 +38,7 @@ enum TranslationModel {
         'Clearly better sentences, also from Japanese. Large, slower, and '
         'it needs a phone with a lot of memory.',
     memoryBytes: 2200 * 1000 * 1000,
-    license: 'Tencent, Apache-2.0',
+    license: 'Tencent (Apache-2.0)',
   );
 
   const TranslationModel({

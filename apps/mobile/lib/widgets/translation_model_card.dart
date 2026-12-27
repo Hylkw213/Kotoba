@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../logic/download_text.dart' show formatBytes;
+import '../logic/download_text.dart' show formatBytes, sizeText;
 import '../translate/models.dart';
 
 /// A translation model to choose: what it is like and what it costs.
@@ -39,7 +39,7 @@ class TranslationModelCard extends StatelessWidget {
     final muted = t.textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant);
     final has = phoneMemory == null
         ? ''
-        : '; this phone has ${formatBytes(phoneMemory)}';
+        : '; this phone has ${sizeText(phoneMemory!)}';
     Widget fact(String name, String value, {bool warn = false}) => Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Row(
@@ -69,7 +69,7 @@ class TranslationModelCard extends StatelessWidget {
           subtitle: Text(model.summary),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(60, 0, 24, 16),
+          padding: const EdgeInsets.fromLTRB(68, 0, 24, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -80,13 +80,13 @@ class TranslationModelCard extends StatelessWidget {
               ),
               fact('Memory', switch (fit) {
                 MemoryFit.fine =>
-                  'About ${formatBytes(model.memoryBytes)} while it works',
+                  'About ${sizeText(model.memoryBytes)} while it works',
                 MemoryFit.tight =>
-                  'About ${formatBytes(model.memoryBytes)} while it works$has, '
+                  'About ${sizeText(model.memoryBytes)} while it works$has, '
                       'so Android may stop it',
                 MemoryFit.tooLittle =>
-                  'Needs about ${formatBytes(model.memoryBytes)}$has: too '
-                      'little to run it',
+                  'Needs about ${sizeText(model.memoryBytes)}$has, which is '
+                      'too little to run it',
               }, warn: fit != MemoryFit.fine),
               fact(
                 'Speed',
@@ -95,7 +95,7 @@ class TranslationModelCard extends StatelessWidget {
                     : 'About ${speed!.round()} sentences a minute on this phone',
               ),
               fact('Languages', languages),
-              fact('From', model.license),
+              fact('Made by', model.license),
               ?footer,
             ],
           ),

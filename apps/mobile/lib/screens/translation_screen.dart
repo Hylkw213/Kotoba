@@ -73,8 +73,8 @@ class _TranslationScreenState extends State<TranslationScreen> {
         context,
         title: 'Download ${formatBytes(bytes)}?',
         message:
-            'Better over Wi-Fi. Keep Kotoba open meanwhile; a download that '
-            'stops goes on where it was.',
+            'Wi-Fi is best for this. Keep Kotoba open while it downloads. If '
+            'it stops, you can continue where it left off.',
         confirmLabel: 'Download',
       );
       if (!ok || !mounted) return false;
@@ -98,8 +98,8 @@ class _TranslationScreenState extends State<TranslationScreen> {
       context,
       title: 'Delete this model?',
       message:
-          'This frees ${formatBytes(_t.store.bytesOf(k))}. What it translated '
-          'stays in your books.',
+          'This frees ${formatBytes(_t.store.bytesOf(k))}. What it has '
+          'translated stays in your books.',
       confirmLabel: 'Delete',
       destructive: true,
     );
@@ -136,14 +136,14 @@ class _TranslationScreenState extends State<TranslationScreen> {
 
   String _download(TranslationModel m) {
     if (widget.book == null && m == TranslationModel.firefox) {
-      return 'Per language, about 20 to 80 MB. Fetched when you translate a '
-          'book.';
+      return 'About 20 to 50 MB for each language, when you first translate '
+          'a book from or into it';
     }
     final packs = widget.book == null ? [TranslationCatalog.hymt] : _packs(m);
     if (_from == null && widget.book != null) return 'Choose a language first';
     if (packs == null) return "Doesn't translate between these languages";
     final all = packs.fold(0, (n, k) => n + k.bytes);
-    final via = packs.length > 1 ? ', by way of English' : '';
+    final via = packs.length > 1 ? ', through English' : '';
     return _missing(packs) == 0
         ? '${formatBytes(all)}$via, already here'
         : '${formatBytes(all)}$via';
@@ -182,7 +182,9 @@ class _TranslationScreenState extends State<TranslationScreen> {
               children: [
                 Expanded(
                   child: TaskProgress(
-                    label: 'Downloading ${_direction(k)}…',
+                    label: k.from == null
+                        ? 'Downloading…'
+                        : 'Downloading ${_direction(k)}…',
                     fraction: v,
                   ),
                 ),
@@ -204,11 +206,11 @@ class _TranslationScreenState extends State<TranslationScreen> {
                 if (!store.has(k) && widget.book == null)
                   TextButton(
                     onPressed: _busy ? null : () => _fetch([k]),
-                    child: const Text('Go on'),
+                    child: const Text('Continue'),
                   ),
                 IconButton(
                   key: Key('translation-delete-${k.id}'),
-                  tooltip: 'Delete ${_direction(k)}',
+                  tooltip: 'Delete ${k.from == null ? m.label : _direction(k)}',
                   onPressed: () => _delete(k),
                   icon: const Icon(Icons.delete_outline_rounded),
                 ),
@@ -322,7 +324,10 @@ class _TranslationScreenState extends State<TranslationScreen> {
                       ] else if (!_t.working &&
                           !_now!.whole &&
                           _t.done < _t.total)
-                        note('Far enough ahead. It goes on as you read.'),
+                        note(
+                          'It is far enough ahead of you, and continues as '
+                          'you read.',
+                        ),
                     ],
                     if (book != null)
                       _language(
@@ -379,8 +384,8 @@ class _TranslationScreenState extends State<TranslationScreen> {
                               download: _download(m),
                               onPhone: _t.bytesOf(m),
                               languages: m == TranslationModel.firefox
-                                  ? '${catalog.languageCount(m)}, by way of '
-                                        'English'
+                                  ? '${catalog.languageCount(m)}. Between two '
+                                        'others it goes through English'
                                   : '${catalog.languageCount(m)}',
                               speed: _t.speedOf(m),
                               enabled: !_busy,
@@ -397,8 +402,8 @@ class _TranslationScreenState extends State<TranslationScreen> {
                         ),
                         title: const Text('Translate the whole book now'),
                         subtitle: const Text(
-                          'Off: it stays a few pages ahead of you, which '
-                          'saves battery',
+                          'Otherwise it stays a few pages ahead of you, '
+                          'which saves battery',
                         ),
                         value: _whole,
                         onChanged: _busy
