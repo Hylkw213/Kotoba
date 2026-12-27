@@ -7,7 +7,7 @@ import type { DictionaryChoice, ReferenceState } from "../api/learning";
 import { looksWrong } from "../lib/learningPair";
 import { languageName, primaryLanguage } from "../lib/language";
 import { navigateToDoc } from "../lib/navigate";
-import { STAGES } from "../lib/referenceStatus";
+import { STAGES, translatedText } from "../lib/referenceStatus";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { useReference } from "../lib/useReference";
 import { useReaderStore } from "../store/reader";
@@ -39,7 +39,7 @@ function Progress({ reference: r }: { reference: ReferenceState }) {
           <TaskProgress
             fraction={(r.pct ?? 0) / 100}
             indeterminate={r.pct == null}
-            label={r.stage ? `${STAGES[r.stage]}…` : r.status === "waiting" ? "Next in line…" : "Starting…"}
+            label={translatedText(r) ?? (r.stage ? `${STAGES[r.stage]}…` : r.status === "waiting" ? "Next in line…" : "Starting…")}
           />
         </div>
         <Hint>

@@ -19,7 +19,7 @@ import {
   storeSort,
   type LibrarySort,
 } from "../lib/libraryGrouping";
-import { learningLine, referenceStatusText } from "../lib/referenceStatus";
+import { learningNote, referenceStatusText } from "../lib/referenceStatus";
 import { useReferences } from "../lib/useReferences";
 import { normalizeForSearch } from "../lib/bookSearch";
 import { Button, EmptyState, ErrorText, PageHeader, SearchField, SelectMenu, TextInput } from "../ui";
@@ -285,7 +285,7 @@ export function LibraryTab({
           learning
             ? (d) => {
                 const r = references[d.id];
-                return r ? { text: learningLine(d.language, r), title: referenceStatusText(r) } : { text: learningLine(d.language, null) };
+                return { lines: learningNote(d.language, r ?? null), title: r ? referenceStatusText(r) : undefined };
               }
             : undefined
         }

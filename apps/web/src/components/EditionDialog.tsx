@@ -10,7 +10,7 @@ import type { Chapter, DocumentText } from "../api/types";
 import { sizeText } from "../lib/learning";
 import { looksWrong } from "../lib/learningPair";
 import { languageName } from "../lib/language";
-import { referenceStatusText, STAGES } from "../lib/referenceStatus";
+import { referenceStatusText, STAGES, translatedText } from "../lib/referenceStatus";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { useReference } from "../lib/useReference";
 import { useReaderStore } from "../store/reader";
@@ -135,7 +135,7 @@ function MissingPassages({ reference, onAsked }: { reference: ReferenceState; on
         <TaskProgress
           fraction={(reference.pct ?? 0) / 100}
           indeterminate={reference.pct == null}
-          label={stage === "downloading" ? "Downloading the translator…" : "Translating what the other book doesn't have…"}
+          label={stage === "downloading" ? "Downloading the translator…" : (translatedText(reference) ?? "Translating what the other book doesn't have…")}
         />
         <Hint>You can close this and read on.</Hint>
       </>
