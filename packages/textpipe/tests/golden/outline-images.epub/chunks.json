@@ -51,7 +51,7 @@
     "chapter_id": "ch-0",
     "block_id": "b5",
     "text": "Fig. 1. The annex reading room, photographed before the 1999 cataloguing project began.",
-    "normalized_text": "Fig. one. The annex reading room, photographed before the nineteen ninety-nine cataloguing project began.",
+    "normalized_text": "Figure one. The annex reading room, photographed before the nineteen ninety-nine cataloguing project began.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -83,7 +83,7 @@
     "chapter_id": "ch-1",
     "block_id": "b9",
     "text": "Fig. 2. Route of the 2005 mountain crossing, redrawn from the original letter.",
-    "normalized_text": "Fig. two. Route of the two thousand and five mountain crossing, redrawn from the original letter.",
+    "normalized_text": "Figure two. Route of the two thousand and five mountain crossing, redrawn from the original letter.",
     "gap_before_ms": 400,
     "is_heading": false
   },

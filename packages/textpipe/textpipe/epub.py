@@ -111,7 +111,15 @@ _HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 _BLOCK_TAGS = {
     "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li",
     "table", "figure", "section", "aside", "nav", "blockquote",
+    "article", "main", "header", "footer", "address", "center", "details", "summary", "dl", "dt", "dd",
 }
+
+# Walked like a <div>: a container, or a paragraph when it holds only text.
+_DIV_TAGS = {"div", "article", "main", "header", "footer", "address", "center", "details", "summary", "dl", "dt", "dd"}
+
+# Text on either side of one of these is not one word, when all of it goes
+# into one box ("<li><p>One.</p><p>Two.</p></li>").
+_SPACED_TAGS = _BLOCK_TAGS | {"figcaption", "pre", "tr", "td", "th", "hr"}
 
 # Tags `_walk_element` has a dedicated branch for (produces its own box(es)
 # via recursion, or is deliberately dropped, e.g. nav/script/style/head) --
@@ -275,6 +283,38 @@ def _is_back_link(el) -> bool:
     return parent is None or _el_text(parent).lower() == "back"
 
 
+_PAGE_NUMBER_RE = re.compile(r"[\[({]?\s*(?:(?:pages?|pgs?|p)\b\.?\s*)?(?:\d{1,4}|[ivxlc]{1,8})\s*[\])}]?", re.IGNORECASE)
+_PAGE_NUMBER_CLASS_RE = re.compile(r"(?:^|[\s_-])page[_-]?(?:num(?:ber)?|no|break)s?(?:$|[\s_-])", re.IGNORECASE)
+
+
+def _is_page_number(el) -> bool:
+    """The number of a page of the printed book, in the middle of the text:
+    marked as one, and nothing but a number."""
+    marked = (
+        "pagebreak" in _epub_types(el)
+        or el.get("role") == "doc-pagebreak"
+        or _PAGE_NUMBER_CLASS_RE.search(el.get("class") or "") is not None
+    )
+    return marked and _PAGE_NUMBER_RE.fullmatch(_el_text(el)) is not None
+
+
+_HIDDEN_STYLE_RE = re.compile(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b", re.IGNORECASE)
+
+
+def _is_hidden(el) -> bool:
+    """Not shown by a reading app. A heading stays, as a book may hide the
+    title of a chapter that has it as a picture; so does a note."""
+    if _tagname(el) in _HEADING_TAGS or _is_footnote_type(_epub_types(el)):
+        return False
+    if el.get("hidden") is None and not _HIDDEN_STYLE_RE.search(el.get("style") or ""):
+        return False
+    return not any(_tagname(d) in _HEADING_TAGS for d in el.iter())
+
+
+def _is_left_out(el) -> bool:
+    return _is_noteref(el) or _is_back_link(el) or _is_page_number(el) or _is_hidden(el)
+
+
 _SPACE_BEFORE_PUNCT_RE = re.compile(r"\s+([.,;:!?)\]\u201d\u2019])")
 
 
@@ -291,6 +331,22 @@ def _flatten_styled(el, sheet: Stylesheet | None) -> tuple[str, bytes | None]:
     """``_flatten_text``, and the italic/bold style of each character (see
     ``emphasis.py``; ``None``: no emphasis, or no ``sheet`` given)."""
     return _tidy(*_raw_styled(el, sheet))
+
+
+_RAISED_RE = re.compile(r"[-\u2212]?\d{1,3}")
+_TO_RAISED = str.maketrans("0123456789-\u2212", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁻")
+
+
+def _raised_number(el) -> str | None:
+    """A ``<sup>`` number that is part of the text, as the characters that say
+    it is raised ("10⁶"; without them it is 106). As it is when it is the top of a
+    fraction (``2<sup>1</sup>/<sub>2</sub>``), with a space before."""
+    if _tagname(el) != "sup" or not _RAISED_RE.fullmatch(text := _el_text(el)):
+        return None
+    below = el.getnext()
+    if (el.tail or "").strip() in ("/", "\u2044") and below is not None and _tagname(below) in ("sub", "small"):
+        return " " + text
+    return text.translate(_TO_RAISED)
 
 
 def _raw_styled(el, sheet: Stylesheet | None) -> tuple[str, bytes | None, bool]:
@@ -317,8 +373,14 @@ def _raw_styled(el, sheet: Stylesheet | None) -> tuple[str, bytes | None, bool]:
                 add(" ", style)
             elif tag in ("rt", "rp", "rtc"):
                 pass  # how the characters before it are read: not text
-            elif _is_noteref(child) or _is_back_link(child):
+            elif _is_left_out(child):
                 dropped = True
+            elif (raised := _raised_number(child)) is not None:
+                add(raised, style)
+            elif tag in _SPACED_TAGS:
+                add(" ", style)
+                walk(child, style)
+                add(" ", style)
             else:
                 walk(child, style)
             if child.tail:
@@ -504,6 +566,11 @@ def _is_recognized_container_child(child) -> bool:
     return tag in _RECOGNIZED_CONTAINER_CHILD_TAGS
 
 
+def _holds_blocks(el) -> bool:
+    """Whether paragraphs and such are inside `el` (`<span><p>...`)."""
+    return bool(_tagname(el)) and any(_tagname(d) in _BLOCK_TAGS for d in el.iter() if d is not el)
+
+
 def _walk_mixed_content(el, boxes: list[Box], state: _WalkState, book, base_href: str) -> None:
     """Walks a container element (`body`, a `<div>` with some block
     descendant, `section`/`aside`/`blockquote`/`figure`/`html`/`ul`/`ol`/
@@ -529,14 +596,14 @@ def _walk_mixed_content(el, boxes: list[Box], state: _WalkState, book, base_href
     if el.text:
         add(el.text)
     for child in el:
-        if _is_recognized_container_child(child):
+        if _is_recognized_container_child(child) or _holds_blocks(child):
             _flush_inline_buffer(buffer, boxes, state)
             _walk_element(child, boxes, state, book, base_href)
         else:
             tag = _tagname(child)
             if tag == "br":
                 add(" ")
-            elif tag:
+            elif tag and not _is_left_out(child):
                 inline = _flatten_styled(child, state.sheet)
                 if inline[0]:
                     buffer.append(inline)
@@ -548,6 +615,9 @@ def _walk_mixed_content(el, boxes: list[Box], state: _WalkState, book, base_href
 def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href: str = "") -> None:
     tag = _tagname(el)
     if not tag or tag in ("script", "style", "head"):
+        return
+
+    if _is_page_number(el) or _is_hidden(el):
         return
 
     if tag == "nav":
@@ -654,8 +724,8 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
             boxes.append(state.next_box("text", text, styles=styles))
         return
 
-    if tag == "div":
-        if any(_tagname(d) in _BLOCK_TAGS for d in el.iter() if d is not el):
+    if tag in _DIV_TAGS:
+        if _holds_blocks(el):
             _walk_mixed_content(el, boxes, state, book, base_href)
         else:
             _append_descendant_images(el, boxes, state, book, base_href)
@@ -668,11 +738,10 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
         _walk_mixed_content(el, boxes, state, book, base_href)
         return
 
-    # Unrecognized block-level tag (or an inline tag that somehow appears
-    # as a direct block child in malformed markup): ignore rather than
-    # guess -- its text would otherwise double up with an ancestor's
-    # flattened text if one gets picked up higher in the tree.
-    return
+    # An inline or unknown tag around paragraphs. Without any, its text is
+    # its container's (`_walk_mixed_content`).
+    if _holds_blocks(el):
+        _walk_mixed_content(el, boxes, state, book, base_href)
 
 
 # --- photo credit lines -----------------------------------------------------

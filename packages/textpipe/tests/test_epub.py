@@ -624,12 +624,20 @@ def test_content_superscripts_kept(tmp_path):
         tmp_path,
         "<p>An area of 5 m<sup>2</sup>, where x<sup>n</sup> and the 1<sup>st</sup> case hold.</p>",
     )
-    assert out == ["An area of 5 m2, where xn and the 1st case hold."]
+    assert out == ["An area of 5 m², where xn and the 1st case hold."]
 
 
 def test_unlinked_numeric_sup_kept(tmp_path):
     out = _texts(tmp_path, "<p>Value 10<sup>3</sup> units.</p>")
-    assert out == ["Value 103 units."]
+    assert out == ["Value 10³ units."]
+
+
+def test_raised_numbers_and_fractions_are_not_glued_to_the_number_before(tmp_path):
+    out = _texts(
+        tmp_path,
+        "<p>Add 2<sup>1</sup>/<sub>2</sub> cups, <sup>3</sup>\u2044<sub>4</sub> spoon, 1½ eggs and 10<sup>\u22126</sup> g.</p>",
+    )
+    assert out == ["Add 2 1/2 cups, 3⁄4 spoon, 1½ eggs and 10⁻⁶ g."]
 
 
 def test_marker_removal_whitespace_clean(tmp_path):
@@ -675,3 +683,44 @@ def test_chinese_chapters_written_as_paragraphs(tmp_path):
     doc, _ = pipeline.run(path, PipelineOptions())
     assert [c.title for c in doc.chapters] == ["第一回 靈根育孕源流出", "第二回 悟徹菩提", "第三回", "License"]
     assert [b.text for b in doc.blocks if b.kind == "text"][:5] == ["詩曰。", "又一段落。", "話說。", "且說。", "第三回了.你怎么嘗不出來？"]
+
+
+# --------------------------------------------------------------------------
+# Markup around and inside paragraphs
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("tag", ["article", "main", "center", "span", "unknown-tag"])
+def test_paragraphs_in_any_wrapper_stay_apart(tmp_path, tag):
+    body = f"<{tag}><h1>One</h1><p>First.</p><p>Second.</p></{tag}>"
+    raw = extract_epub(_write_epub(tmp_path, [_html_doc("d", "d.xhtml", body)]))
+    assert _kinds_and_texts(raw) == [("title", "One"), ("text", "First."), ("text", "Second.")]
+
+
+def test_paragraphs_in_one_box_are_not_glued(tmp_path):
+    body = "<ul><li><p>One.</p><p>Two.</p></li></ul>"
+    raw = extract_epub(_write_epub(tmp_path, [_html_doc("d", "d.xhtml", body)]))
+    assert _kinds_and_texts(raw) == [("list-item", "One. Two.")]
+
+
+def test_glossary_term_and_meaning_are_apart(tmp_path):
+    assert _texts(tmp_path, "<dl><dt>Term</dt><dd>Its meaning.</dd></dl>") == ["Term", "Its meaning."]
+
+
+def test_page_numbers_of_the_printed_book_are_left_out(tmp_path):
+    body = (
+        '<p>The sen<span epub:type="pagebreak" title="12">12</span>tence goes on '
+        '<a class="pagenum" id="p13">[Pg 13]</a>here, <span class="x-page-number">xiv</span>.</p>'
+        '<div role="doc-pagebreak">15</div>'
+        '<p>He counted <span class="pagenum">twelve pages</span> and 12 <span class="num">13</span>.</p>'
+    )
+    assert _texts(tmp_path, body) == ["The sentence goes on here,.", "He counted twelve pages and 12 13."]
+
+
+def test_hidden_text_is_left_out(tmp_path):
+    body = (
+        '<p>Seen <span hidden="hidden">not </span>this.</p><p style="color:red; display: none">No.</p>'
+        '<div hidden="hidden"><p>No.</p></div><h2 hidden="hidden">Two</h2><p style="display:block">Yes.</p>'
+    )
+    raw = extract_epub(_write_epub(tmp_path, [_html_doc("d", "d.xhtml", body)]))
+    assert [text for _, text in _kinds_and_texts(raw)] == ["Seen this.", "Two", "Yes."]

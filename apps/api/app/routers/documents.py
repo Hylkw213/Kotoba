@@ -542,7 +542,7 @@ async def get_document_image(doc_id: str, name: str, request: Request) -> Respon
     """
     db: Database = request.app.state.db
     await fetch_doc_row(db, doc_id)  # 404 if the document itself doesn't exist
-    if not name or "/" in name or "\\" in name or name in (".", ".."):
+    if not name or "/" in name or "\\" in name or "\0" in name or name in (".", ".."):
         raise HTTPException(400, "invalid image name")
     images_dir = get_docs_dir() / doc_id / "images"
     image_path = images_dir / name

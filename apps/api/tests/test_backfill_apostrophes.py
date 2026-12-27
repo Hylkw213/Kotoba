@@ -199,7 +199,7 @@ async def test_backfill_numbers_next_to_letters(client, data_dir):
         return {"id": cid, "index": 0, "text": text, "normalized_text": nt, "text_hash": PH(nt), "language": "en"}
 
     water = old("g0", "drink H2O now", "drink Htwo O now")
-    apart = old("g1", "drink 2 cups, 5km on", "drink two cups, five km on")
+    apart = old("g1", "drink 2 cups, 5pm on", "drink two cups, five pm on")
     (doc_dir / "chunks.json").write_text(json.dumps([water, apart]))
     await write(
         db,
@@ -215,4 +215,30 @@ async def test_backfill_numbers_next_to_letters(client, data_dir):
     assert chunks[1] == apart
     args = (doc_id, "kokoro", "af", audio_store.BASE_SPEED)
     assert [audio_store.status(c, *args) for c in chunks] == ["pending", "ready"]
+    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0
+
+
+async def test_backfill_reads_money_and_fractions_right(client, data_dir):
+    """Books extracted before `clean.nfkc` kept "2½" have "21⁄2" as text."""
+    doc_dir = data_dir / "docs" / "doc-money"
+    doc_dir.mkdir(parents=True)
+
+    def old(cid, text, nt, language):
+        return {"id": cid, "index": 0, "text": text, "normalized_text": nt, "text_hash": H(nt), "language": language}
+
+    chunks = [
+        old("m0", "Add 21⁄2 cups.", "Add twenty-one⁄two cups.", "en"),
+        old("m1", "It cost $5M.", "It cost five dollars M.", "en"),
+        old("m2", "Cuesta £5.", "Cuesta £5.", "es"),
+    ]
+    (doc_dir / "chunks.json").write_text(json.dumps(chunks))
+    db = client.app.state.db
+    await write(
+        db,
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES ('doc-money', 't', 't.epub', 'ready', '2024-01-01T00:00:00Z')",
+    )
+    await extraction.backfill_normalization_fixes(db, data_dir / "docs")
+    stored = json.loads((doc_dir / "chunks.json").read_text())
+    assert [c["normalized_text"] for c in stored] == ["Add two and a half cups.", "It cost five million dollars.", "Cuesta £5."]
     assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0

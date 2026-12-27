@@ -724,6 +724,9 @@ async def test_pdf_figures_extracted_as_images_and_served(client, data_dir):
     r = await client.get(f"/api/docs/{doc_id}/images/..%2F..%2Fsource.pdf")
     assert r.status_code in (400, 404)
 
+    r = await client.get(f"/api/docs/{doc_id}/images/%00")
+    assert r.status_code == 400
+
 
 async def test_reextract_clears_stale_images_directory(client, data_dir):
     """A re-extraction must not leave behind image files the new

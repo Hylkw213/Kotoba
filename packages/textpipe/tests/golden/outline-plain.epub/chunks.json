@@ -147,7 +147,7 @@
     "chapter_id": "ch-front",
     "block_id": "b18",
     "text": "ISBN 0-000-00000-0",
-    "normalized_text": "ISBN zero-zero-zero-zero",
+    "normalized_text": "ISBN zero, zero zero zero, zero zero zero zero zero, zero",
     "gap_before_ms": 400,
     "is_heading": false
   },
