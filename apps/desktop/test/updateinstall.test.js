@@ -360,3 +360,14 @@ test("a stalled or dropped download, and a full disk, say so; the old version st
   assert.equal(full.code, "disk-full");
   assert.match(full.error, /free disk space/);
 });
+
+test("a version that is ready already is ready again after another step (#358)", async () => {
+  const g = github();
+  const { file } = appImage();
+  const inst = createInstaller({ fetch: g.fetch, kind: "appimage", appImagePath: file, tempDir: tmp() });
+  await inst.install("1.2.0");
+  const asked = g.requests.length;
+  inst.report({ phase: "backup", version: "1.2.0", error: null, code: null, received: 0, total: 0 });
+  assert.equal((await inst.install("1.2.0")).phase, "ready");
+  assert.equal(g.requests.length, asked); // not downloaded again
+});

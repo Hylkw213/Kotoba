@@ -258,7 +258,11 @@ function createInstaller({
     if (!canSelfInstall(kind)) throw new Error("this install can't update itself");
     if (typeof version !== "string" || !/^\d+\.\d+\.\d+(-dev\.\d+)?$/.test(version)) throw new Error("bad version");
     if (st.phase === "downloading") return state();
-    if (ready && ready.version === version) return state();
+    if (ready && ready.version === version) {
+      // Another version may have failed since, or a backup was made for this one.
+      set({ phase: "ready", version, error: null, code: null });
+      return state();
+    }
     const ac = new AbortController();
     abort = ac;
     set({ phase: "downloading", version, received: 0, total: 0, error: null, code: null });

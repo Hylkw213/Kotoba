@@ -155,6 +155,8 @@ export function TidySetting() {
   const saveSettings = useReaderStore((s) => s.saveSettings);
   const loadSettings = useReaderStore((s) => s.loadSettings);
   const [open, setOpen] = useState(false);
+  /** Agreed to in the dialog, which stays to say what couldn't be renamed. */
+  const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -189,6 +191,10 @@ export function TidySetting() {
       );
     });
 
+  const close = () => {
+    setOpen(false);
+    setAgreed(false);
+  };
   const waiting = enabled && tidy && !tidy.confirmed ? tidy.moves.length : 0;
   return (
     <>
@@ -227,7 +233,16 @@ export function TidySetting() {
           </Button>
         </SettingItem>
       )}
-      {open && tidy && waiting > 0 && <TidyDialog tidy={tidy} onClose={() => setOpen(false)} onDone={reload} />}
+      {open && tidy && (waiting > 0 || agreed) && (
+        <TidyDialog
+          tidy={tidy}
+          onClose={close}
+          onDone={() => {
+            setAgreed(true);
+            reload();
+          }}
+        />
+      )}
     </>
   );
 }

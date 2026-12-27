@@ -312,3 +312,9 @@ def test_relocate_reworded_sentence_restarts_it():
 def test_relocate_unknown_id_or_empty_text():
     assert svc.relocate(_sents([["A."]]), _sents([["A."]]), "b9:s9") is None
     assert svc.relocate(_sents([["A."]]), [], "b0:s0") is None
+
+
+async def test_a_time_no_calendar_has_is_refused(client):
+    for value in ("9999-12-31T23:59:59-14:00", "0001-01-01T00:00:00+14:00"):
+        assert (await client.get("/api/bookmarks", params={"updated_since": value})).status_code in (400, 422)
+        assert (await client.get("/api/words", params={"updated_since": value})).status_code == 422

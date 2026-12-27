@@ -388,3 +388,11 @@ def test_an_aozora_file(tmp_path, encoding):
     assert text[0] == "親譲りの無鉄砲で、ある日の夕方折戸の蔭にいた。"
     assert text[1].startswith("おくれんかなと") and "譃" in text[1] and not set("［※《｜〓") & set(text[1])
     assert text[2] == "二つ目。" and not any("底本" in t for t in text)
+
+
+def test_a_page_break_in_a_markdown_paragraph(tmp_path):
+    """Text converted from a PDF has one at the start of a page (#360)."""
+    path = tmp_path / "a.md"
+    path.write_text("It was a dark night.\n\fChapter two begins here.\n", encoding="utf-8")
+    document, _ = run(path)
+    assert [b.text for b in document.blocks] == ["It was a dark night.", "Chapter two begins here."]

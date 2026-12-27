@@ -47,7 +47,7 @@ from pydantic import BaseModel
 
 from app import config
 from app.config import get_docs_dir
-from app.db import Database, Reads
+from app.db import Database, Reads, Transaction
 from app.services import doc_files, koreader_sidecar, library_add, library_io, library_scan, library_tidy
 from app.services.documents import create_document_from_source
 from app.services.events import GLOBAL_TOPIC
@@ -317,12 +317,16 @@ async def _still_ignored(db: Database, library_path: Path, present: set[str]) ->
         async with db.transaction() as tx:
             for rel_id in freed:
                 _log.info("library file %r is not the book that was deleted; importing it", rel_id)
-                await tx.execute("DELETE FROM library_ignored WHERE library_book_id = ?", (rel_id,))
-                await tx.execute(
-                    "UPDATE documents SET library_book_id = NULL WHERE library_book_id = ? AND deleted_at IS NOT NULL",
-                    (rel_id,),
-                )
+                await _release_from_trash(tx, rel_id)
     return ignored
+
+
+async def _release_from_trash(tx: Transaction, rel_id: str) -> None:
+    """The file is another book's now: a trashed document of it lets go."""
+    await tx.execute("DELETE FROM library_ignored WHERE library_book_id = ?", (rel_id,))
+    await tx.execute(
+        "UPDATE documents SET library_book_id = NULL WHERE library_book_id = ? AND deleted_at IS NOT NULL", (rel_id,)
+    )
 
 
 async def _remove_duplicate_imports(app: FastAPI, db: Database) -> int:
@@ -331,9 +335,10 @@ async def _remove_duplicate_imports(app: FastAPI, db: Database) -> int:
     `ready` doc over one still extracting, then the oldest) and deletes the
     rest the same way `DELETE /api/docs/{id}` does. Returns how many were
     removed. Docs a user uploaded by hand (library_book_id NULL) are never
-    touched."""
+    touched. A book in the trash is no duplicate of one that isn't: it only
+    lets go of the file (#356)."""
     cur = await db.execute(
-        "SELECT id, library_book_id, status FROM documents "
+        "SELECT id, library_book_id, status, deleted_at FROM documents "
         "WHERE library_book_id IS NOT NULL ORDER BY created_at, id"
     )
     by_book: dict[str, list[aiosqlite.Row]] = {}
@@ -341,7 +346,12 @@ async def _remove_duplicate_imports(app: FastAPI, db: Database) -> int:
         by_book.setdefault(row["library_book_id"], []).append(row)
 
     extra: list[str] = []
+    freed: list[str] = []
     for rel_id, rows in by_book.items():
+        live = [r for r in rows if r["deleted_at"] is None]
+        if live and len(live) < len(rows):
+            freed.append(rel_id)
+            rows = live
         if len(rows) < 2:
             continue
         keep = next((r for r in rows if r["status"] == "ready"), rows[0])
@@ -350,6 +360,10 @@ async def _remove_duplicate_imports(app: FastAPI, db: Database) -> int:
                 continue
             _log.info("removing duplicate library import %s of %r (keeping %s)", row["id"], rel_id, keep["id"])
             extra.append(row["id"])
+    if freed:
+        async with db.transaction() as tx:
+            for rel_id in freed:
+                await _release_from_trash(tx, rel_id)
     if not extra:
         return 0
     for doc_id in extra:

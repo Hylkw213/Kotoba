@@ -1223,3 +1223,24 @@ async def test_a_book_stored_once_is_cancelled_and_cleaned_up(old, new, tmp_path
         await prepare(target, data, home, home / "Books", cancel=cancel, progress=progress)
     assert tree(home / "Books") == {}
     assert os.listdir(data) == []
+
+
+async def test_a_book_being_translated_does_not_hold_up_a_backup(old, tmp_path):
+    """#357: the translation is written every few seconds, for half an hour."""
+    data, home = old
+    await make_library(data, home)
+    doc = data / "docs" / "doc-a"
+    learning = [doc / n for n in ("translation-en-2.jsonl", "reference.json", "words.json")]
+    for p in learning:
+        p.write_text("{}\n")
+
+    calls = iter(range(40))  # not for ever: a file that always grows has no end to copy to
+
+    def translating(_done, _total):
+        for p in learning if next(calls, None) is not None else []:
+            with p.open("a") as f:
+                f.write("{}\n")
+
+    target = tmp_path / "b.zip"
+    make_backup(data, target, home, progress=translating)
+    assert {f"docs/doc-a/{p.name}" for p in learning} <= set(names_in(target))
