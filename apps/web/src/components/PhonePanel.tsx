@@ -244,7 +244,7 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
         </details>
 
         <Hint className="settings-desc">
-          Get the Android app: build it with <code>just mobile-apk</code>
+          The Android app isn't available to download yet.
         </Hint>
       </div>
     </Modal>
