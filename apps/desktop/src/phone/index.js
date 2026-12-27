@@ -54,9 +54,10 @@ class PhoneService extends EventEmitter {
    *   httpRequest?: typeof http.request, generate?: (desktopId: string) => Promise<{ cert: string, key: string }>,
    *   now?: () => number, closeTimeoutMs?: number, exportPollMs?: number, timeouts?: Record<string, number>,
    *   dialer?: Record<string, any>, extraHosts?: string[], samplesDirs?: string[],
+   *   pairingTtlMs?: number,
    * }} options
    */
-  constructor({ userDataDir, apiSocket, apiToken, desktopName = os.hostname(), appVersion, httpRequest = http.request, generate, now, closeTimeoutMs = 2000, exportPollMs = 10000, timeouts, dialer = {}, extraHosts = [], samplesDirs = [] }) {
+  constructor({ userDataDir, apiSocket, apiToken, desktopName = os.hostname(), appVersion, httpRequest = http.request, generate, now, closeTimeoutMs = 2000, exportPollMs = 10000, timeouts, dialer = {}, extraHosts = [], samplesDirs = [], pairingTtlMs }) {
     super();
     // Where the shipped voice samples are (first that has the file wins).
     this.samplesDirs = samplesDirs;
@@ -69,7 +70,7 @@ class PhoneService extends EventEmitter {
     this.httpRequest = httpRequest;
     this.generate = generate;
     this.devices = devicesMod.createDevices({ phoneDir: this.phoneDir, now });
-    this.pairing = pairingMod.createPairingStore({ now });
+    this.pairing = pairingMod.createPairingStore({ now, ttlMs: pairingTtlMs });
     this.inbox = inboxMod.createInbox({ phoneDir: this.phoneDir, now });
     this.exportWatch = exportWatchMod.createExportWatcher({
       phoneDir: this.phoneDir,
