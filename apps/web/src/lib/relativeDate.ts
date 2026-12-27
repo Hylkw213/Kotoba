@@ -7,7 +7,10 @@ export function formatRelativeDate(iso: string, now: Date = new Date()): string 
   if (Number.isNaN(then.getTime())) return "unknown date";
 
   const dayMs = 24 * 60 * 60 * 1000;
-  const diffDays = Math.floor((now.getTime() - then.getTime()) / dayMs);
+  // Days of the calendar: last night was yesterday, also this morning.
+  // Rounded, as a day with a clock change is an hour shorter or longer.
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((midnight(now) - midnight(then)) / dayMs);
 
   if (diffDays <= 0) return "today";
   if (diffDays === 1) return "yesterday";
