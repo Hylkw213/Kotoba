@@ -56,6 +56,12 @@ CREATE TABLE IF NOT EXISTS documents (
     -- (services/library_tidy.py). NULL = never. Another file name than in
     -- `library_book_id`: the user renamed it since; left alone.
     placed_path TEXT,
+    -- The collection's folder Kotoba put the file in, and the path without
+    -- extension it had before that (services/library_folders.py). NULL = never.
+    -- In another folder than `placed_folder`: the user moved it since.
+    -- SCHEMA_VERSION 52.
+    placed_folder TEXT,
+    home_path TEXT,
     -- 1 = added in the app: its file still has to be put in the library
     -- folder (services/library_add.py). SCHEMA_VERSION 51.
     to_library INTEGER NOT NULL DEFAULT 0,
@@ -333,7 +339,12 @@ CREATE TABLE IF NOT EXISTS settings (
     -- the user agreed to that for: another one is asked about first.
     -- SCHEMA_VERSION 49.
     organize_library INTEGER NOT NULL DEFAULT 0,
-    tidied_folder TEXT
+    tidied_folder TEXT,
+    -- GLOBAL: 1 = books in a collection are in a folder named after it
+    -- (app/services/library_folders.py, ADR 52), and the library folder that
+    -- was agreed to for. SCHEMA_VERSION 52.
+    collection_folders INTEGER NOT NULL DEFAULT 0,
+    collection_folders_in TEXT
 );
 
 -- Every file Kotoba renamed in a library folder (paths relative to `folder`),

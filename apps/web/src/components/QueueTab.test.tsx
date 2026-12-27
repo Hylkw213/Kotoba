@@ -387,6 +387,67 @@ describe("QueueTab", () => {
     expect(container.querySelector(".dl-hero-reason")!.textContent).toContain("can't write to its data folder");
   });
 
+  describe("dragging an Up next row", () => {
+    const row = (id: string) => container.querySelector<HTMLElement>(`.dl-row[data-doc-id="${id}"]`)!;
+    const order = () => [...container.querySelectorAll(".dl-row")].map((r) => r.getAttribute("data-doc-id"));
+    const fire = (el: EventTarget, type: string, y: number) =>
+      act(async () => void el.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientY: y })));
+    const setup = async () => {
+      setGen(gen(["g", "a", "b", "c"].map((id) => item({ doc_id: id, title: id.toUpperCase(), state: id === "g" ? "generating" : "queued" }))));
+      await mount();
+      // jsdom has no layout: 80px rows from the top.
+      ["a", "b", "c"].forEach((id, i) => {
+        row(id).getBoundingClientRect = () => ({ top: i * 80, bottom: i * 80 + 80, height: 80, left: 0, right: 0, width: 0 }) as DOMRect;
+      });
+    };
+
+    it("up past the others sends the new order, shows it at once and doesn't open the book", async () => {
+      await setup();
+      let answer!: () => void;
+      h.reorder.mockReturnValue(new Promise<void>((r) => (answer = r)));
+      const title = row("c").querySelector(".dl-title")!;
+      await fire(title, "pointerdown", 200);
+      await fire(window, "pointermove", 30);
+      expect(row("c").hasAttribute("data-dragging")).toBe(true);
+      // A browser sends the click right behind the pointerup, in one go.
+      await act(async () => {
+        window.dispatchEvent(new MouseEvent("pointerup", { clientY: 30 }));
+        title.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      expect(h.reorder).toHaveBeenCalledWith(["g", "c", "a", "b"]);
+      expect(order()).toEqual(["c", "a", "b"]);
+      expect(onSelect).not.toHaveBeenCalled();
+      await act(async () => answer());
+    });
+
+    it("a refused order goes back and says why", async () => {
+      await setup();
+      h.reorder.mockRejectedValue(new Error("No connection"));
+      await fire(row("a"), "pointerdown", 40);
+      await fire(window, "pointermove", 130);
+      await fire(window, "pointerup", 130);
+      expect(h.reorder).toHaveBeenCalledWith(["g", "b", "a", "c"]);
+      expect(order()).toEqual(["a", "b", "c"]);
+      expect(row("a").textContent).toContain("No connection");
+    });
+
+    it("a still press, Escape, or a press on the menu moves nothing", async () => {
+      await setup();
+      await fire(row("b"), "pointerdown", 100);
+      await fire(window, "pointermove", 102);
+      await fire(window, "pointerup", 102);
+      await fire(row("b"), "pointerdown", 100);
+      await fire(window, "pointermove", 10);
+      await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+      await fire(window, "pointerup", 10);
+      await fire(row("b").querySelector(".dl-menu-button")!, "pointerdown", 100);
+      await fire(window, "pointermove", 10);
+      await fire(window, "pointerup", 10);
+      expect(h.reorder).not.toHaveBeenCalled();
+      expect(container.querySelector("[data-dragging]")).toBeNull();
+    });
+  });
+
   it("up next row menu: prepare next, move up/down, open book, remove from queue", async () => {
     setGen(
       gen([

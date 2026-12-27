@@ -629,6 +629,19 @@ export function undoLibraryTidy(): Promise<LibraryTidyResult> {
   return request<LibraryTidyResult>("/api/library/tidy/undo", { method: "POST" });
 }
 
+/** The same three for a folder per collection (ADR 52). */
+export function getCollectionFolders(): Promise<LibraryTidy> {
+  return request<LibraryTidy>("/api/library/collection-folders");
+}
+
+export function applyCollectionFolders(): Promise<LibraryTidyResult> {
+  return request<LibraryTidyResult>("/api/library/collection-folders", { method: "POST" });
+}
+
+export function undoCollectionFolders(): Promise<LibraryTidyResult> {
+  return request<LibraryTidyResult>("/api/library/collection-folders/undo", { method: "POST" });
+}
+
 // ---- Synthesis coverage ----
 
 /** Fetches how much of a document has been synthesized (base speed 1.0),

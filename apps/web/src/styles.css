@@ -1482,6 +1482,38 @@ body.is-resizing * {
   background: var(--bg-selected);
 }
 
+/* Up next: drag a row anywhere on it to reorder (lib/dragReorder.ts). */
+.dl-row-draggable {
+  user-select: none;
+}
+
+.is-reordering .dl-row {
+  cursor: grabbing;
+  transition: transform 140ms ease-out;
+}
+
+.is-reordering .dl-row * {
+  cursor: grabbing;
+}
+
+.is-reordering .dl-row:not([data-dragging]):hover {
+  background: none;
+}
+
+.is-reordering .dl-row[data-dragging] {
+  position: relative;
+  z-index: 1;
+  background: var(--bg-selected);
+  box-shadow: var(--shadow-popover);
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-reordering .dl-row {
+    transition: none;
+  }
+}
+
 .dl-cover {
   flex: 0 0 40px;
   width: 40px;

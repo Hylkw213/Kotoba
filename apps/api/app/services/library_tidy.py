@@ -81,6 +81,8 @@ class Book:
     ready: bool
     trashed: bool
     placed_path: str | None  # what Kotoba last called it
+    placed_folder: str | None = None  # see services/library_folders.py
+    home_path: str | None = None
 
 
 @dataclass
@@ -103,17 +105,17 @@ class Plan:
 
 
 @dataclass
-class _Entry:
+class Entry:
     name: str
     is_dir: bool
     is_link: bool
 
 
-def _walk(root: Path, progress: Callable[[], None]) -> dict[str, list[_Entry]]:
+def walk(root: Path, progress: Callable[[], None]) -> dict[str, list[Entry]]:
     """Every folder in the library (relative, "" is the folder itself) with
     what is in it. Links and junctions are listed but not followed, as in
     `library_scan.scan_library`."""
-    out: dict[str, list[_Entry]] = {}
+    out: dict[str, list[Entry]] = {}
     stack = [""]
     while stack:
         rel = stack.pop()
@@ -128,17 +130,17 @@ def _walk(root: Path, progress: Callable[[], None]) -> dict[str, list[_Entry]]:
         for e in found:
             link = e.is_symlink() or e.is_junction()
             is_dir = not link and e.is_dir(follow_symlinks=False)
-            entries.append(_Entry(e.name, is_dir, link))
+            entries.append(Entry(e.name, is_dir, link))
             if is_dir:
                 stack.append(f"{rel}/{e.name}" if rel else e.name)
     return out
 
 
-def _join(*parts: str) -> str:
+def join(*parts: str) -> str:
     return "/".join(p for p in parts if p)
 
 
-def _members(entries: list[_Entry], stem: str) -> list[_Entry]:
+def members(entries: list[Entry], stem: str) -> list[Entry]:
     return [
         e
         for e in entries
@@ -146,7 +148,7 @@ def _members(entries: list[_Entry], stem: str) -> list[_Entry]:
     ]
 
 
-def _kept_by_calibre(tree: dict[str, list[_Entry]], folder: str) -> bool:
+def kept_by_calibre(tree: dict[str, list[Entry]], folder: str) -> bool:
     def has(where: str, name: str) -> bool:
         return any(e.name == name for e in tree.get(where, ()))
 
@@ -156,26 +158,36 @@ def _kept_by_calibre(tree: dict[str, list[_Entry]], folder: str) -> bool:
     return any(has("" if p == "." else p, "metadata.db") for p in parents)
 
 
-def make_plan(root: Path, books: list[Book], ignored: set[str], *, progress: Callable[[], None]) -> Plan:
-    """Blocking: reads the folder, changes nothing."""
-    tree = _walk(root, progress)
-    plan = Plan()
-    # What is there, whatever its case: on Windows "a.epub" is "A.epub".
+def taken_names(tree: dict[str, list[Entry]], books: list[Book], ignored: set[str]) -> set[str]:
+    """What is there, without extension and whatever its case: on Windows
+    "a.epub" is "A.epub"."""
     taken = {
-        _join(rel, PurePosixPath(e.name).stem).casefold()
+        join(rel, PurePosixPath(e.name).stem).casefold()
         for rel, entries in tree.items()
         for e in entries
         if not e.is_dir or e.name.endswith(".sdr")
     }
     # And the names of books whose file is gone or that are in the Trash: two
     # books with one path are one to a sync (#356).
-    taken |= {str(PurePosixPath(path).with_suffix("")).casefold() for path in ignored.union(b.path for b in books)}
+    return taken | {str(PurePosixPath(path).with_suffix("")).casefold() for path in ignored.union(b.path for b in books)}
 
+
+def by_file(books: list[Book]) -> list[tuple[tuple[str, str], list[Book]]]:
+    """The books per (folder, name without extension): formats of one book."""
     groups: dict[tuple[str, str], list[Book]] = {}
     for book in books:
         path = PurePosixPath(book.path)
         folder = "" if str(path.parent) == "." else str(path.parent)
         groups.setdefault((folder, path.stem), []).append(book)
+    return sorted(groups.items(), key=lambda g: g[0])
+
+
+def make_plan(root: Path, books: list[Book], ignored: set[str], *, progress: Callable[[], None]) -> Plan:
+    """Blocking: reads the folder, changes nothing."""
+    tree = walk(root, progress)
+    plan = Plan()
+    taken = taken_names(tree, books, ignored)
+    groups = dict(by_file(books))
 
     # Books in the folder that Kotoba has yet to import. Without them a full
     # folder it hasn't looked at would pass for one with nothing to rename.
@@ -183,24 +195,24 @@ def make_plan(root: Path, books: list[Book], ignored: set[str], *, progress: Cal
         (rel, PurePosixPath(e.name).stem)
         for rel, entries in tree.items()
         for e in entries
-        if not e.is_dir and PurePosixPath(e.name).suffix.lower() in _LEAD_ORDER and _join(rel, e.name) not in ignored
+        if not e.is_dir and PurePosixPath(e.name).suffix.lower() in _LEAD_ORDER and join(rel, e.name) not in ignored
     }
     plan.pending = len(unread - groups.keys())
 
-    for (folder, stem), group in sorted(groups.items()):
+    for (folder, stem), group in groups.items():
         entries = tree.get(folder, [])
-        members = _members(entries, stem)
-        names = {_join(folder, e.name) for e in members}
+        files_there = members(entries, stem)
+        names = {join(folder, e.name) for e in files_there}
         if any(b.path not in names for b in group):
             continue  # the file is gone, or behind a link
-        if any(b.trashed for b in group) or names & ignored or any(e.is_link for e in members):
+        if any(b.trashed for b in group) or names & ignored or any(e.is_link for e in files_there):
             continue
         by_format = {PurePosixPath(b.path).suffix.lower(): b for b in group}
         suffix = next((s for s in _LEAD_ORDER if s in by_format), None)
         if suffix is None:
             continue  # Word, text or Markdown
         book = by_format[suffix]
-        if _kept_by_calibre(tree, folder):
+        if kept_by_calibre(tree, folder):
             plan.calibre += 1
             continue
         if any(not b.ready for b in group):
@@ -218,14 +230,14 @@ def make_plan(root: Path, books: list[Book], ignored: set[str], *, progress: Cal
             plan.placed.extend((b.doc_id, b.path) for b in group)
             continue
         new_stem, n = title, 1
-        own = _join(folder, stem).casefold()
-        while (wanted := _join(folder, new_stem).casefold()) in taken and wanted != own:
+        own = join(folder, stem).casefold()
+        while (wanted := join(folder, new_stem).casefold()) in taken and wanted != own:
             n += 1
             new_stem = f"{title} ({n})"
         taken.add(wanted)
         files = [
-            (_join(folder, e.name), _join(folder, f"{new_stem}{e.name[len(stem):]}"))
-            for e in sorted(members, key=lambda e: _join(folder, e.name) != book.path)
+            (join(folder, e.name), join(folder, f"{new_stem}{e.name[len(stem):]}"))
+            for e in sorted(files_there, key=lambda e: join(folder, e.name) != book.path)
         ]
         plan.moves.append(Move(book.title, files[0][0], files[0][1], files))
     return plan
@@ -242,7 +254,7 @@ def _rename(root: Path, src: str, dst: str) -> None:
     os.rename(a, b)
 
 
-def _move_files(root: Path, files: list[tuple[str, str]]) -> None:
+def move_files(root: Path, files: list[tuple[str, str]]) -> None:
     """All of a book's files, or none of them."""
     done: list[tuple[str, str]] = []
     try:
@@ -270,6 +282,8 @@ async def read_books(db: Reads) -> tuple[list[Book], set[str]]:
             ready=row["status"] == "ready",
             trashed=row["deleted_at"] is not None,
             placed_path=row["placed_path"],
+            placed_folder=row["placed_folder"],
+            home_path=row["home_path"],
         )
         for row in rows
         if row["status"] != "failed"
@@ -285,7 +299,7 @@ async def plan(db: Reads, library_path: Path) -> Plan:
     return await library_io.run(library_path, make_plan, library_path, books, ignored, progress=True)
 
 
-async def _repoint(tx: Transaction, src: str, dst: str) -> list[aiosqlite.Row]:
+async def repoint(tx: Transaction, src: str, dst: str) -> list[aiosqlite.Row]:
     """The documents of file `src` are now those of `dst`."""
     rows = await tx.execute_fetchall("SELECT id, filename FROM documents WHERE library_book_id = ?", (src,))
     for row in rows:
@@ -311,7 +325,7 @@ async def apply(db: Database, library_path: Path, plan: Plan) -> tuple[int, int]
     moved = failed = 0
     for move in plan.moves:
         try:
-            await library_io.run(library_path, _move_files, library_path, move.files)
+            await library_io.run(library_path, move_files, library_path, move.files)
         except library_scan.LibraryUnreachable:
             raise
         except OSError:
@@ -325,7 +339,7 @@ async def apply(db: Database, library_path: Path, plan: Plan) -> tuple[int, int]
                 [(str(library_path), src, dst, now) for src, dst in move.files],
             )
             for src, dst in move.files:
-                for row in await _repoint(tx, src, dst):
+                for row in await repoint(tx, src, dst):
                     await tx.execute("UPDATE documents SET placed_path = ? WHERE id = ?", (dst, row["id"]))
         _log.info("library book %r is now %r", move.from_path, move.to_path)
         moved += 1
@@ -366,7 +380,7 @@ async def undo(db: Database, library_path: Path) -> tuple[int, int]:
         ok = await library_io.run(library_path, _put_back, library_path, row["to_path"], row["from_path"])
         async with db.transaction() as tx:
             if ok:
-                await _repoint(tx, row["to_path"], row["from_path"])
+                await repoint(tx, row["to_path"], row["from_path"])
             await tx.execute("DELETE FROM library_moves WHERE id = ?", (row["id"],))
         restored, failed = restored + ok, failed + (not ok)
     async with db.transaction() as tx:
@@ -384,9 +398,10 @@ class TidyMove(BaseModel):
 
 
 class LibraryTidy(BaseModel):
-    """`GET /api/library/tidy`: what tidying the library folder would do."""
+    """`GET /api/library/tidy`: what tidying the library folder would do.
+    `GET /api/library/collection-folders`: the same for collection folders."""
 
-    enabled: bool  # settings.organize_library
+    enabled: bool  # settings.organize_library, or settings.collection_folders
     # The user has agreed to it for this folder (or there was nothing to
     # rename in it): books are tidied by themselves from then on.
     confirmed: bool
@@ -395,7 +410,10 @@ class LibraryTidy(BaseModel):
     pending: int = 0
     pdf: int = 0
     calibre: int = 0
-    # Files that `POST /api/library/tidy/undo` would rename back.
+    # Only for collection folders: books in a collection that were uploaded,
+    # so they have no file in the library folder.
+    uploads: int = 0
+    # Files that the `/undo` next to it would put back.
     undoable: int = 0
 
 

@@ -415,6 +415,7 @@ async def test_a_database_without_the_tidying_gets_it(tmp_path, version):
     try:
         for table, column in (
             ("settings", "organize_library"), ("settings", "tidied_folder"), ("documents", "placed_path"), ("documents", "to_library"),
+            ("settings", "collection_folders"), ("settings", "collection_folders_in"), ("documents", "placed_folder"), ("documents", "home_path"),
         ):
             await write(conn, f"ALTER TABLE {table} DROP COLUMN {column}")
         await write(conn, "DROP TABLE library_moves")
@@ -432,6 +433,10 @@ async def test_a_database_without_the_tidying_gets_it(tmp_path, version):
         assert tuple(await cur.fetchone()) == (0, None, 0)
         cur = await migrated.execute("SELECT languages_read_json, organize_library, tidied_folder FROM settings")
         assert tuple(await cur.fetchone()) == ("[]", 0, None)
+        cur = await migrated.execute("SELECT collection_folders, collection_folders_in FROM settings")
+        assert tuple(await cur.fetchone()) == (0, None)
+        cur = await migrated.execute("SELECT placed_folder, home_path FROM documents")
+        assert tuple(await cur.fetchone()) == (None, None)
         cur = await migrated.execute("SELECT count(*) FROM library_moves")
         assert (await cur.fetchone())[0] == 0
     finally:

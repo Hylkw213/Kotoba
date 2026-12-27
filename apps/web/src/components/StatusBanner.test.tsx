@@ -54,6 +54,7 @@ function baseSettings(): Settings {
     downloads_paused: false,
     keep_earlier_voices: true,
     organize_library: false,
+    collection_folders: false,
   };
 }
 

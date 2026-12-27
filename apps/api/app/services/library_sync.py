@@ -38,7 +38,7 @@ import hashlib
 import logging
 import os
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import aiosqlite
@@ -48,7 +48,7 @@ from pydantic import BaseModel
 from app import config
 from app.config import get_docs_dir
 from app.db import Database, Reads, Transaction
-from app.services import doc_files, koreader_sidecar, library_add, library_io, library_scan, library_tidy
+from app.services import doc_files, koreader_sidecar, library_add, library_folders, library_io, library_scan, library_tidy
 from app.services.documents import create_document_from_source
 from app.services.events import GLOBAL_TOPIC
 from app.services.extraction import delete_doc_dir, sniff_format, source_extension, source_path
@@ -579,10 +579,15 @@ async def _put_added(app: FastAPI) -> None:
 TIDY_DELAY_S = 1.0
 
 
-async def _tidy_settings(db: Reads, library_path: Path) -> tuple[bool, bool]:
+# Per kind of tidying: its switch, and the folder the user agreed to it for.
+_NAMES = ("organize_library", "tidied_folder")
+_FOLDERS = ("collection_folders", "collection_folders_in")
+
+
+async def _tidy_settings(db: Reads, library_path: Path, kind: tuple[str, str]) -> tuple[bool, bool]:
     """`(on, agreed to for this folder)`."""
-    row = await (await db.execute("SELECT organize_library, tidied_folder FROM settings WHERE id = 1")).one()
-    return bool(row["organize_library"]), row["tidied_folder"] == str(library_path)
+    row = await (await db.execute("SELECT * FROM settings WHERE id = 1")).one()
+    return bool(row[kind[0]]), row[kind[1]] == str(library_path)
 
 
 async def _tidy_locked(app: FastAPI, library_path: Path) -> None:
@@ -590,22 +595,31 @@ async def _tidy_locked(app: FastAPI, library_path: Path) -> None:
     it for, nothing is renamed: the library page shows what would be. One
     with nothing to rename (a new, empty one) needs no asking."""
     db: Database = app.state.db
-    on, agreed = await _tidy_settings(db, library_path)
-    if not on:
-        return
-    plan = await library_tidy.plan(db, library_path)
-    if not agreed:
-        if plan.moves or plan.pending:
-            return
-        await _agree(db, library_path)
-    await library_tidy.apply(db, library_path, plan)
+    if await _may_tidy(db, library_path, _NAMES, library_tidy.plan):
+        await library_tidy.apply(db, library_path, await library_tidy.plan(db, library_path))
+    if await _may_tidy(db, library_path, _FOLDERS, library_folders.plan):
+        await library_folders.apply(db, library_path, await library_folders.plan(db, library_path))
 
 
-async def _agree(db: Database, library_path: Path) -> None:
+async def _may_tidy(
+    db: Database,
+    library_path: Path,
+    kind: tuple[str, str],
+    make_plan: Callable[[Reads, Path], Awaitable[library_tidy.Plan]],
+) -> bool:
+    on, agreed = await _tidy_settings(db, library_path, kind)
+    if not on or agreed:
+        return on
+    plan = await make_plan(db, library_path)
+    if plan.moves or plan.pending:
+        return False
+    await _agree(db, library_path, kind)
+    return True
+
+
+async def _agree(db: Database, library_path: Path, kind: tuple[str, str]) -> None:
     async with db.transaction() as tx:
-        await tx.execute(
-            "UPDATE settings SET organize_library = 1, tidied_folder = ? WHERE id = 1", (str(library_path),)
-        )
+        await tx.execute(f"UPDATE settings SET {kind[0]} = 1, {kind[1]} = ? WHERE id = 1", (str(library_path),))
 
 
 def tidy_soon(app: FastAPI) -> None:
@@ -641,7 +655,7 @@ async def _announce_tidy(app: FastAPI) -> None:
 async def tidy_preview(app: FastAPI) -> library_tidy.LibraryTidy:
     db: Database = app.state.db
     library_path = await resolve_configured_library(db)
-    on, agreed = await _tidy_settings(db, library_path)
+    on, agreed = await _tidy_settings(db, library_path, _NAMES)
     plan = await library_tidy.plan(db, library_path)
     return library_tidy.LibraryTidy(
         enabled=on,
@@ -660,7 +674,7 @@ async def tidy_now(app: FastAPI) -> library_tidy.LibraryTidyResult:
     async with _sync_lock(app):
         library_path = await resolve_configured_library(db)
         plan = await library_tidy.plan(db, library_path)
-        await _agree(db, library_path)
+        await _agree(db, library_path, _NAMES)
         moved, failed = await library_tidy.apply(db, library_path, plan)
     await _after_tidy(app)
     return library_tidy.LibraryTidyResult(moved=moved, failed=failed)
@@ -677,6 +691,48 @@ async def undo_tidy(app: FastAPI) -> library_tidy.LibraryTidyResult:
         restored, failed = await library_tidy.undo(db, library_path)
     await _after_tidy(app)
     return library_tidy.LibraryTidyResult(moved=restored, failed=failed)
+
+
+async def folders_preview(app: FastAPI) -> library_tidy.LibraryTidy:
+    db: Database = app.state.db
+    library_path = await resolve_configured_library(db)
+    on, agreed = await _tidy_settings(db, library_path, _FOLDERS)
+    plan = await library_folders.plan(db, library_path)
+    return library_tidy.LibraryTidy(
+        enabled=on,
+        confirmed=agreed,
+        moves=[library_tidy.TidyMove(title=m.title, from_path=m.from_path, to_path=m.to_path) for m in plan.moves],
+        pending=plan.pending,
+        calibre=plan.calibre,
+        uploads=await library_folders.uploads(db),
+        undoable=await library_folders.placed_books(db),
+    )
+
+
+async def folders_now(app: FastAPI) -> library_tidy.LibraryTidyResult:
+    """The user agreed: a folder for each collection, now and from now on."""
+    db: Database = app.state.db
+    async with _sync_lock(app):
+        library_path = await resolve_configured_library(db)
+        plan = await library_folders.plan(db, library_path)
+        await _agree(db, library_path, _FOLDERS)
+        moved, failed = await library_folders.apply(db, library_path, plan)
+    await _after_tidy(app)
+    return library_tidy.LibraryTidyResult(moved=moved, failed=failed)
+
+
+async def undo_folders(app: FastAPI) -> library_tidy.LibraryTidyResult:
+    """Every book back to the folder it came from, and collection folders off."""
+    db: Database = app.state.db
+    async with _sync_lock(app):
+        library_path = await resolve_configured_library(db)
+        async with db.transaction() as tx:
+            await tx.execute(
+                "UPDATE settings SET collection_folders = 0, collection_folders_in = NULL WHERE id = 1"
+            )
+        moved, failed = await library_folders.undo(db, library_path)
+    await _after_tidy(app)
+    return library_tidy.LibraryTidyResult(moved=moved, failed=failed)
 
 
 async def _after_tidy(app: FastAPI) -> None:

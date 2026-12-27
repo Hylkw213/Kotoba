@@ -1593,6 +1593,30 @@ describe("Library selection mode", () => {
     expect(updateDocumentSettingsById).not.toHaveBeenCalledWith("b01", expect.anything());
   });
 
+  it("Delete asks first, then moves every selected book to Trash", async () => {
+    removeDocument.mockClear();
+    setDocs(3);
+    render();
+    enter();
+    expect(btn("Delete").disabled).toBe(true);
+    click(card("b00"));
+    click(card("b02"));
+    const labels = [...container.querySelectorAll(".selection-bar button")].map((b) => b.textContent);
+    expect(labels.slice(-2)).toEqual(["Mark as finished", "Delete"]);
+    click(btn("Delete"));
+    expect(container.querySelector(".selection-bar-confirm-text")!.textContent).toContain("Move 2 books to Trash?");
+    // Escape and Cancel only take the question away.
+    key("Escape");
+    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("2 selected");
+    click(btn("Delete"));
+    click(btn("Cancel"));
+    expect(removeDocument).not.toHaveBeenCalled();
+    click(btn("Delete"));
+    await act(async () => btn("Delete").click());
+    expect(removeDocument.mock.calls.map((c) => c[0])).toEqual(["b00", "b02"]);
+    expect(bar()).toBeNull();
+  });
+
   it("moves uploads to All books, from the bar and from a book's menu", async () => {
     const move = moveToLibrary;
     try {

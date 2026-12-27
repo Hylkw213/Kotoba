@@ -84,6 +84,26 @@ details**.
 - **Put the old names back**, below the switch, undoes every rename and turns it
   off.
 
+**A folder for each collection** (Settings > Storage, off by default) puts the
+books of each of your collections in a folder with its name, in your library folder:
+`History/Postwar.epub`. Turning it on first shows every move; nothing is moved
+until you agree. After that the files follow when you add or remove a book,
+or rename, reorder or delete a collection.
+
+- A file can be in one folder. A book in several collections goes in the
+  folder of the one highest in your list (**Manage**, on the library page). In
+  Kotoba it is still in all of them.
+- Books in no collection stay where they are. A book you take out of its last
+  collection goes back to the folder it came from.
+- A folder with the collection's name that is there already is used. A
+  collection gets its folder with its first book; an empty one has none.
+- Take a file out of the folder yourself, and Kotoba leaves it where you put it.
+- Not moved: uploads (they have no file in the library folder) and books managed
+  by Calibre. **Language learning** gets no folder: it is not a collection of
+  your own.
+- **Put the books back**, below the switch, moves everything back to where it was
+  and turns it off.
+
 **Open folder** in Settings > Library shows the folder in your file manager.
 
 Kotoba's database, prepared audio and voice models are never in this folder. They
