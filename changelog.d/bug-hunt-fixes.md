@@ -34,3 +34,7 @@
   beginning.
 - Phone: the lock screen shows a book's real length while its audio is still being
   made, and downloaded files show the newest translation offline.
+- Prepare: the time it takes no longer depends on how fast you play the book: at 2×
+  it said half of what it really takes. On the phone too.
+- Phone: a change made while the Library is being read shows at once, not only after
+  the next one.

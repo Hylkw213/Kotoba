@@ -9,6 +9,7 @@ import 'package:kotoba_companion/platform.dart';
 import 'package:kotoba_companion/protocol/kotoba_api.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/state/app_state.dart';
+import 'package:kotoba_companion/state/computer_library.dart';
 import 'package:kotoba_companion/state/download_manager.dart';
 import 'package:kotoba_companion/state/export_tracker.dart';
 import 'package:kotoba_companion/state/inbox_manager.dart';
@@ -115,7 +116,18 @@ class FakeApi extends KotobaApi {
   }
 
   @override
-  Future<List<DocSummary>> listDocs() async => [_doc];
+  Future<List<DocSummary>> listDocs() async {
+    listed++;
+    await listHold?.future;
+    return [_doc];
+  }
+
+  int listed = 0;
+  Completer<void>? listHold;
+  @override
+  Future<List<PhoneCollection>> listCollections() async => const [];
+  @override
+  Future<DesktopQueue> desktopQueue() async => const DesktopQueue();
   @override
   Future<List<ExportItem>> listExports(
     String docId, {
@@ -513,6 +525,24 @@ void main() {
       expect(r.downloads.active, isEmpty);
       expect(folder.existsSync(), isFalse);
     });
+
+    test(
+      'the library is read again after a change while it was being read',
+      () async {
+        final r = await Rig.make();
+        r.api.listHold = Completer<void>();
+        final library = ComputerLibrary(app: r.app, downloads: r.downloads);
+        addTearDown(library.dispose);
+        await until(() => r.api.listed == 1);
+        r.app.bumpLibrary(); // "Mark as finished", say
+        r.app.bumpLibrary();
+        await Future<void>.delayed(Duration.zero);
+        r.api.listHold!.complete();
+        await until(() => r.api.listed == 2);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(r.api.listed, 2);
+      },
+    );
 
     test('of a book with a very long title is saved', () async {
       final r = await Rig.make();

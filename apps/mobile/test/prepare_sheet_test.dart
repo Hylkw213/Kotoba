@@ -21,6 +21,7 @@ DocSummary book(
   int? words = 15500, // 100 min of audio
   String? language = 'en',
   String status = 'ready',
+  double speed = 1,
 }) => DocSummary(
   id: id,
   title: title,
@@ -31,6 +32,7 @@ DocSummary book(
   engineId: engine,
   voiceId: voice,
   totalWords: words,
+  speed: speed,
   language: language,
 );
 
@@ -424,6 +426,12 @@ void main() {
       );
       // The switch remembers its last position.
       expect(prepareDownloadDefault, isTrue);
+    });
+
+    testWidgets('played twice as fast: it takes as long to make', (t) async {
+      await open(t, [book('a', title: 'Alpha', speed: 2)]);
+      await selectAndPrepare(t, ['Alpha']);
+      expect(subtitleOf(t, 'kitten'), 'Ready in about 10 min');
     });
 
     testWidgets('a Dutch book: models without Dutch are out', (t) async {
