@@ -4,6 +4,7 @@ ADR 50): the names, the plan, the renames and undoing them, on real folders."""
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
 from pathlib import Path
 
@@ -306,3 +307,35 @@ async def test_undo_leaves_a_file_whose_old_name_is_taken(
     assert (library / "x -- 97b25a.epub").read_bytes() == b"something else"
     assert (library / "Postwar.epub").exists()
     assert "Postwar.epub" in await _ids(client)
+
+
+async def test_undo_can_be_tried_again_when_the_share_dropped(
+    client, monkeypatch, library, tmp_path, fake_extraction, quick  # noqa: F811
+):
+    await _import(client, monkeypatch, library, tmp_path)
+    before = files_in(library)
+    await client.post("/api/library/tidy")
+
+    lstat = os.lstat
+
+    def dropped(path, *args, **kwargs):
+        if Path(path).name == "Postwar.epub":
+            raise OSError(errno.EIO, "Input/output error")
+        return lstat(path, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "lstat", dropped)
+        assert (await client.post("/api/library/tidy/undo")).status_code == 503
+    assert (await client.get("/api/library/tidy")).json()["undoable"] > 0
+
+    assert (await client.post("/api/library/tidy/undo")).json()["failed"] == 0
+    assert files_in(library) == before
+
+
+async def test_undo_skips_a_file_that_is_gone(
+    client, monkeypatch, library, tmp_path, fake_extraction, quick  # noqa: F811
+):
+    await _import(client, monkeypatch, library, tmp_path)
+    await client.post("/api/library/tidy")
+    (library / "Postwar.epub").unlink()
+    assert (await client.post("/api/library/tidy/undo")).json() == {"moved": 2, "failed": 1}

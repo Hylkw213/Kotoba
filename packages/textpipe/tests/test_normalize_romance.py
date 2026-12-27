@@ -15,6 +15,11 @@ from textpipe.normalize import normalize, reads_otherwise
         ("es", "1,234 en México, 3.50, 0.234", "1,234 en México, 3.50, 0.234"),
         ("es", "El Sr. López y D. Juan", "El señor López y don Juan"),
         ("es", "D. H. Lawrence", "D. H. Lawrence"),
+        ("es", "Franklin D. Roosevelt, J. D. Salinger", "Franklin D. Roosevelt, J. D. Salinger"),
+        ("es", "Según D. Juan, el Rey D. Felipe y a D. Luis", "Según don Juan, el Rey don Felipe y a don Luis"),
+        ("es", "Vino Ana. D. Juan no.", "Vino Ana. don Juan no."),
+        ("fr", "Edward M. Forster, J. M. Coetzee, J.-M. Roux", "Edward M. Forster, J. M. Coetzee, J.-M. Roux"),
+        ("fr", "Selon M. Dupont, D’après M. Roux, dit M. Petit", "Selon Monsieur Dupont, D’après Monsieur Roux, dit Monsieur Petit"),
         ("es", "Voy con Ud. No sé, Ud. sabe.", "Voy con usted. No sé, usted sabe."),
         ("es", "2½ tazas, 1½ litro, ½ taza", "2 y media tazas, 1 y medio litro, media taza"),
         ("es", "21⁄2 tazas", "2 y media tazas"),
@@ -42,6 +47,10 @@ def test_romance_numbers(language, src, want):
     assert "".join(src[a:b] for *_, a, b in n.spans) == src
     assert "".join(n.text[a:b] for a, b, *_ in n.spans) == n.text
     assert reads_otherwise(src, language) or n.text == src
+
+
+def test_a_book_read_with_an_initial_as_a_title_is_read_again():
+    assert reads_otherwise("Franklin D. Roosevelt", "es")
 
 
 def test_ordinal_signs_stay_in_the_text():
