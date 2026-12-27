@@ -64,4 +64,4 @@ def test_leaves_the_desktop_compositor_out(tmp_path):
     got = load.sample()
     assert got is not None
     assert got.gpu_share == 0.0
-    assert got.top != "Hyprland"
+    assert got.top is None  # not whichever /proc lists first
