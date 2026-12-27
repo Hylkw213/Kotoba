@@ -1,0 +1,1 @@
+- **E-book chapters**: when an EPUB puts a chapter number and its title in adjacent headings, they now appear together in the chapter list instead of creating an extra chapter for the number. (#355)

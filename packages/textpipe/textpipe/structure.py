@@ -40,6 +40,14 @@ _CHAPTER_HEADING_RE = re.compile(
     re.IGNORECASE,
 )
 
+# A number on its own line can be the first half of an EPUB chapter
+# heading. Require a valid Roman numeral so words like "Civil" stay titles.
+_CHAPTER_NUMBER_RE = re.compile(
+    r"(?:chapter\s+)?(?:\d+|(?=[mdclxvi])m{0,3}(?:cm|cd|d?c{0,3})"
+    r"(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3}))[.:]?",
+    re.IGNORECASE,
+)
+
 # Opening quotation marks (straight and curly). A "heading" that starts with
 # one of these is almost always a quoted line from the body (dialogue, a
 # letter's salutation/sign-off) that layout classification misfiled as
@@ -198,6 +206,20 @@ def from_heading_boxes(raw: RawDocument) -> list[ChapterSeed]:
             if _looks_like_body_fragment(text):
                 continue
             if _indistinguishable_from_body(box, modal):
+                continue
+            # Some EPUBs split a single heading across e.g. <h2>I</h2>
+            # and <h3>Marseille</h3>. Keep the number's position and level
+            # so both boxes still belong to the chapter when read aloud.
+            if (
+                raw.metadata.get("format") == "epub"
+                and seeds
+                and seeds[-1].box_ref == (page.page_number, bi - 1)
+                and _CHAPTER_NUMBER_RE.fullmatch(seeds[-1].title)
+                and not _CHAPTER_NUMBER_RE.fullmatch(text)
+                and not looks_like_chapter_heading(text)
+            ):
+                number = seeds[-1].title.rstrip(".:")
+                seeds[-1].title = f"{number}. {text}"
                 continue
             level = box.header_level or 1
             seeds.append(
