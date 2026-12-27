@@ -19,6 +19,7 @@ import pytest
 
 from textpipe import pipeline
 from textpipe.epub import extract_epub
+from textpipe.structure import detect_chapters
 from textpipe.types import PipelineOptions
 
 from .conftest import SAMPLES_DIR
@@ -337,6 +338,33 @@ def test_notoc_sample_falls_back_to_heading_boxes_with_same_chapters_as_toc_samp
 
     assert [c.title for c in with_toc.chapters] == [c.title for c in without_toc.chapters]
     assert [c.start_page for c in with_toc.chapters] == [c.start_page for c in without_toc.chapters]
+
+
+def test_split_chapter_headings_keep_number_as_start(tmp_path):
+    doc = _html_doc(
+        "d1", "d1.xhtml",
+        "<h2>I</h2><h3>Marseille.—L'arrivée.</h3><p>First paragraph.</p>"
+        "<h2>Chapter 2.</h2><h2>The return</h2><p>Second paragraph.</p>",
+    )
+    raw = extract_epub(_write_epub(tmp_path, [doc]))
+    seeds = detect_chapters(raw)
+    assert [(s.title, s.level, s.box_ref) for s in seeds] == [
+        ("I. Marseille.—L'arrivée.", 2, (0, 0)),
+        ("Chapter 2. The return", 2, (0, 3)),
+    ]
+
+
+def test_split_chapter_headings_respect_boundaries(tmp_path):
+    first = _html_doc(
+        "d1", "d1.xhtml",
+        "<h1>BOOK ONE: 1805</h1><h2>CHAPTER I</h2><p>Some prose.</p>"
+        "<h2>Interlude</h2><h2>II</h2><h2>III</h2>",
+    )
+    second = _html_doc("d2", "d2.xhtml", "<h2>Afterword</h2><p>The end.</p>")
+    raw = extract_epub(_write_epub(tmp_path, [first, second]))
+    assert [s.title for s in detect_chapters(raw)] == [
+        "BOOK ONE: 1805", "CHAPTER I", "Interlude", "II", "III", "Afterword",
+    ]
 
 
 def test_notoc_epub_has_empty_raw_toc(tmp_path):
