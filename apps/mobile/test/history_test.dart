@@ -80,6 +80,15 @@ void main() {
     );
   });
 
+  test('yesterday and days ago go by the calendar', () {
+    final morning = DateTime(2026, 11, 12, 9);
+    String f(DateTime d) => formatRelativeTime(d.toUtc(), morning);
+    expect(f(DateTime(2026, 11, 11, 23)), '10 hours ago');
+    expect(f(DateTime(2026, 11, 11, 8)), 'yesterday');
+    expect(f(DateTime(2026, 11, 10, 10)), '2 days ago'); // 47 hours
+    expect(f(DateTime(2026, 11, 9, 10)), '3 days ago');
+  });
+
   test('historyLine / progressText', () {
     expect(
       historyLine(
@@ -115,6 +124,18 @@ void main() {
     expect([for (final d in r) d.id], ['phone', 'desk', 'old', 'untimed']);
     expect(continueDocs(docs, limit: 2).length, 2);
     expect(continueDocs([doc('none')]), isEmpty);
+    // Finished: nothing to continue, unless it is listened to here again.
+    final done = doc(
+      'done',
+      progress: 1,
+      finished: true,
+      active: '2026-11-10T00:00:00Z',
+    );
+    expect(continueDocs([done]), isEmpty);
+    expect(
+      continueDocs([done], phoneTimes: {'done': DateTime.utc(2026, 11, 11)}),
+      hasLength(1),
+    );
   });
 
   group('DocCard', () {

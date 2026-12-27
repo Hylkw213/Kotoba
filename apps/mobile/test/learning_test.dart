@@ -780,6 +780,18 @@ void main() {
     expect(File(learningSidecarPath(path)).existsSync(), isFalse);
   });
 
+  test('Norwegian is one language, however the book writes it', () async {
+    final app = (await makeDeps(ConnStatus.connected)).app;
+    for (final tag in ['nb', 'nb-NO', 'nn', 'no']) {
+      final doc = DocSummary.fromJson({
+        'id': 'd1',
+        'language': tag,
+        'learning': true,
+      });
+      expect(app.learningLanguage(doc), 'no', reason: tag);
+    }
+  });
+
   testWidgets('learning turned on while the book is open, seen when the '
       'computer is in reach again', (t) async {
     DocSummary? doc;

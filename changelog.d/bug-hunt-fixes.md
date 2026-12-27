@@ -23,3 +23,8 @@
   opening the book again; and the word no longer stays without a meaning when the
   dictionary arrives just as you tap.
 - Phone: tapping a long sentence in Saved words reads all of it, not only the word.
+- Phone: a book whose place is in a part you skip now (a footnote, a table) goes on
+  right after it, instead of starting from the beginning.
+- Phone: books you finished on the computer no longer stay in Continue.
+- Phone: "yesterday" is yesterday, no longer up to two days ago.
+- Phone: getting the dictionary for a Norwegian book shows how far it is.

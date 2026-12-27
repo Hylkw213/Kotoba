@@ -425,11 +425,6 @@ class WordLookup {
   }
 }
 
-/// "es-MX" -> "es": languages are compared by this alone.
-String? primaryLanguage(String? tag) => tag == null || tag.isEmpty
-    ? null
-    : tag.split(RegExp('[-_]')).first.toLowerCase();
-
 enum ReferenceStatus { waiting, running, ready, failed }
 
 /// Where the text beside a book stands (`GET /api/docs/{id}/reference`):

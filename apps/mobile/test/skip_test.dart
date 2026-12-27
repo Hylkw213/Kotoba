@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/player/logic/read_along.dart';
 import 'package:kotoba_companion/player/logic/stream_plan.dart';
 import 'package:kotoba_companion/player/logic/timeline_map.dart';
+import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/stream_source.dart';
 import 'package:kotoba_companion/protocol/text_models.dart';
@@ -51,28 +52,68 @@ void main() {
     expect(tl.totalMs, b.chunks.length * 2000);
   });
 
-  test('start: no position or one inside skipped part -> first playable', () {
-    final b = StreamBook.playable(all, List<double?>.filled(all.length, 1.0));
-    final tl = StreamTimeline(b.chunks, b.durationsS).toTimeline('d');
-    final map = TimelineMap(tl);
-    DocSummary doc(String? sid) => DocSummary(
+  test(
+    'start: no position -> first playable, skipped part -> what follows',
+    () {
+      final b = StreamBook.playable(all, List<double?>.filled(all.length, 1.0));
+      final tl = StreamTimeline(b.chunks, b.durationsS).toTimeline('d');
+      final map = TimelineMap(tl);
+      DocSummary doc(String? sid) => DocSummary(
+        id: 'd',
+        title: 't',
+        filename: 'f',
+        format: 'epub',
+        status: 'ready',
+        hasCover: false,
+        positionSentenceId: sid,
+      );
+      expect(streamStartMs(map, doc(null)), 0);
+      final skippedSid = (raw[3]['sentence_ids'] as List).first as String;
+      // The first part (1 s) comes before it: on with the one after it.
+      expect(streamStartMs(map, doc(skippedSid)), 1000);
+      // A real position in content that follows is still honored.
+      final later = (raw[14]['sentence_ids'] as List).first as String;
+      expect(
+        streamStartMs(map, doc(later)),
+        b.chunks.indexWhere((c) => c.index == 14) * 1000,
+      );
+    },
+  );
+
+  test('a place in a part that is skipped now: on with what follows it', () {
+    // Ten parts of 10 s; the fifth, a footnote, is left out.
+    final chunks = [
+      for (var i = 0; i < 10; i++)
+        if (i != 4)
+          StreamChunk(
+            id: 'c$i',
+            index: i,
+            sentenceIds: ['b$i:s0'],
+            textLength: 100,
+          ),
+    ];
+    final map = TimelineMap(
+      StreamTimeline(chunks, List.filled(9, 10.0)).toTimeline('d'),
+    );
+    final doc = DocSummary(
       id: 'd',
       title: 't',
       filename: 'f',
       format: 'epub',
       status: 'ready',
       hasCover: false,
-      positionSentenceId: sid,
+      positionSentenceId: 'b4:s0',
+      positionOffsetS: 3,
     );
-    expect(streamStartMs(map, doc(null)), 0);
-    final skippedSid = (raw[3]['sentence_ids'] as List).first as String;
-    expect(streamStartMs(map, doc(skippedSid)), 0);
-    // A real position in content that follows is still honored.
-    final later = (raw[14]['sentence_ids'] as List).first as String;
-    expect(
-      streamStartMs(map, doc(later)),
-      b.chunks.indexWhere((c) => c.index == 14) * 1000,
+    expect(streamStartMs(map, doc), 40000);
+    // The phone's own place too: the times saved then mean another one now.
+    final saved = SavedPosition(
+      43000 + 60000,
+      DateTime.utc(2026),
+      sentenceId: 'b4:s0',
+      offsetS: 3,
     );
+    expect(saved.msOn(map), 40000);
   });
 
   test('stream start: local position vs desktop (newer wins)', () {
