@@ -282,6 +282,18 @@ class PlayerHost extends ChangeNotifier
     _wasConnected = c;
   }
 
+  /// The text whose translation is read beside a book. The library's copy is
+  /// kept up to date with the computer's (a translation made after the
+  /// download comes there); [own] came with the audio.
+  String? _translated(String docId, String? own) {
+    final t = texts;
+    return t != null &&
+            t.has(docId) &&
+            File(learningSidecarPath(t.chunksPath(docId))).existsSync()
+        ? t.chunksPath(docId)
+        : own;
+  }
+
   /// Learning was turned on or off for a book that may be open.
   void refreshLearning() {
     for (final c in [current, preview]) {
@@ -470,7 +482,7 @@ class PlayerHost extends ChangeNotifier
         docId: d.docId,
         api: () => app.isConnected ? app.api : null,
         language: () => app.learningLanguage(c.knownDoc ?? texts?.doc(d.docId)),
-        textPath: textSidecarPath(d.path),
+        textPath: _translated(d.docId, textSidecarPath(d.path)),
       ),
       fetchDoc: () async =>
           app.isConnected ? await app.api!.getDoc(d.docId) : null,
@@ -603,16 +615,7 @@ class PlayerHost extends ChangeNotifier
                 d.language == null ? texts?.doc(d.id) ?? d : d,
               );
             },
-            // The library's copy is kept up to date with the computer's
-            // (a translation made after the download comes there).
-            textPath:
-                texts != null &&
-                    texts.has(doc.id) &&
-                    File(
-                      learningSidecarPath(texts.chunksPath(doc.id)),
-                    ).existsSync()
-                ? texts.chunksPath(doc.id)
-                : text.cachePath,
+            textPath: _translated(doc.id, text.cachePath),
           );
     final voices = phoneVoices;
     if (voices != null) {

@@ -13,6 +13,7 @@ import 'player_host.dart';
 class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
   PlayerController? _c;
   String? _lastTitle;
+  int _lastDurationMs = 0;
   bool? _lastPlaying;
   double? _lastSpeed;
   AudioProcessingState? _lastProcessing;
@@ -115,8 +116,12 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
     if (c == null) return;
     final title = c.chapterTitle;
     _resolveArt(c.download.docId);
-    if (title != _lastTitle || mediaItem.value == null) {
+    // A streamed book's length is an estimate until its audio is there: the
+    // system's bar is as long as it said last.
+    final longer = (c.durationMs - _lastDurationMs).abs() >= 1000;
+    if (title != _lastTitle || longer || mediaItem.value == null) {
       _lastTitle = title;
+      _lastDurationMs = c.durationMs;
       mediaItem.add(
         MediaItem(
           id: c.download.exportId,

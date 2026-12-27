@@ -48,8 +48,9 @@ void main() {
       expect(m.msForSentenceOrNext('b3:s1', 0), 5000);
       expect(m.msForSentenceOrNext('b9:s20', 0), 5000); // numeric, not lexical
     });
-    test('past everything or unparseable is null', () {
-      expect(m.msForSentenceOrNext('b99:s1', 0), isNull);
+    test('past everything: the last one; unparseable: null', () {
+      // Skipped notes at the very end: the last part, not the beginning.
+      expect(m.msForSentenceOrNext('b99:s1', 0), 5000);
       expect(m.msForSentenceOrNext('weird', 0), isNull);
     });
   });

@@ -28,3 +28,9 @@
 - Phone: books you finished on the computer no longer stay in Continue.
 - Phone: "yesterday" is yesterday, no longer up to two days ago.
 - Phone: getting the dictionary for a Norwegian book shows how far it is.
+- Phone: a book removed while the last of its file came in stays removed.
+- Phone: a book with a very long title can be saved as an audiobook file.
+- Phone: a place in skipped notes at the very end opens the last part, not the
+  beginning.
+- Phone: the lock screen shows a book's real length while its audio is still being
+  made, and downloaded files show the newest translation offline.
