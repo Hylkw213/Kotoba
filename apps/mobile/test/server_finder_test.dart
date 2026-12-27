@@ -49,7 +49,10 @@ void main() {
     late ServerAddress at;
     final apps = <AppState>[];
 
-    Future<AppState> phone({ServerFinder Function()? finder}) async {
+    Future<AppState> phone({
+      ServerFinder Function()? finder,
+      Duration liveness = const Duration(milliseconds: 200),
+    }) async {
       final app = AppState(
         desktopStore: DesktopStore(await SharedPreferences.getInstance()),
         credentialStore: MemoryCredentialStore(),
@@ -57,7 +60,7 @@ void main() {
         lostGrace: const Duration(milliseconds: 100),
         makeFinder: finder ?? ServerFinder.new,
         network: _Online(), // turns on the check that the server is there
-        livenessInterval: const Duration(milliseconds: 200),
+        livenessInterval: liveness,
       );
       apps.add(app);
       await app.init();
@@ -168,6 +171,17 @@ void main() {
       apps.add(again);
       await again.init();
       await waitFor(() => again.isConnected);
+    }, skip: skip);
+
+    test('a restart does not fail the next request, whatever it is', () async {
+      final app = await phone(liveness: const Duration(minutes: 1));
+      await app.signIn(await ServerFinder.ask(at), 'correct horse');
+      await Future<void>.delayed(const Duration(seconds: 4));
+      await desk.hangUp();
+      await desk.listen(at.port);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await app.api!.synthesizeAll('d1'); // a POST is never sent twice
+      expect(desk.synthesizeAllBodies, hasLength(1));
     }, skip: skip);
 
     test('is found again at another address, and keeps the old one', () async {

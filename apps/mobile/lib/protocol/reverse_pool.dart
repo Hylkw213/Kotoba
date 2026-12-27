@@ -63,6 +63,13 @@ class ReversePool {
   static const _idleTarget = 2;
   static const _maxSockets = 16;
 
+  /// A server's socket that waited longer than this isn't used any more. A
+  /// server that restarted closed it, which can't be seen here (see
+  /// [purgeIdle]), and unlike a desktop it doesn't bring a new one. Connecting
+  /// takes a moment on a home network; a request on a dead socket fails.
+  static const _staleAfter = Duration(seconds: 3);
+  final _since = Expando<DateTime>();
+
   /// Ports tried in order; 0 means "any free port" (tests).
   final List<int> ports;
   final Duration handshakeTimeout;
@@ -443,6 +450,7 @@ class ReversePool {
         return;
       }
     }
+    _since[s] = DateTime.now();
     _idle.addLast(s);
     if (!_arrivals.isClosed) _arrivals.add(null);
     while (_idle.length > maxIdle) {
@@ -479,6 +487,10 @@ class ReversePool {
   Future<SecureSocket> take({Duration timeout = const Duration(seconds: 10)}) {
     while (_idle.isNotEmpty) {
       final s = _idle.removeLast();
+      if (_dials && DateTime.now().difference(_since[s]!) > _staleAfter) {
+        s.destroy();
+        continue;
+      }
       // Skip sockets already known to be dead.
       try {
         s.remotePort; // throws on a closed socket

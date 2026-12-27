@@ -21,10 +21,12 @@ class ConnectionBanner extends StatelessWidget {
       builder: (context, _) {
         if (app.status != ConnStatus.revoked) return const SizedBox.shrink();
         return NoticeBanner(
-          message: 'This phone was removed on your computer — pair again',
+          message: app.desktop?.isServer ?? false
+              ? 'The server signed this phone out — sign in again'
+              : 'This phone was removed on your computer — pair again',
           isError: true,
           edgeToEdge: true,
-          actionLabel: 'Pair',
+          actionLabel: app.desktop?.isServer ?? false ? 'Sign in' : 'Pair',
           onAction: () async {
             final nav = Navigator.of(context);
             await app.forget();

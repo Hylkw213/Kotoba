@@ -67,7 +67,9 @@ class ComputerLibrary extends ChangeNotifier {
     _wasConnected = c;
   }
 
-  static const unreachableText = 'Make sure Kotoba is open on your computer.';
+  String get unreachableText => app.desktop?.isServer ?? false
+      ? 'Make sure the server is on, and this phone on its network.'
+      : 'Make sure Kotoba is open on your computer.';
 
   /// Lists the computer's books again. While it is out of reach, tries to
   /// reach it first (pull to refresh).

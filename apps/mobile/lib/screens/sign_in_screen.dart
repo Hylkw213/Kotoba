@@ -7,6 +7,7 @@ import '../app.dart';
 import '../protocol/models.dart';
 import '../protocol/server_address.dart';
 import '../protocol/server_finder.dart';
+import '../state/app_state.dart';
 
 /// Signing in on an always-on server: its password, and its address when it
 /// wasn't found on this network ([server] null). Pops `true` once signed in.
@@ -23,15 +24,19 @@ class SignInScreen extends StatefulWidget {
 class _SignInScreenState extends State<SignInScreen> {
   final _address = TextEditingController();
   final _password = TextEditingController();
+  final _passwordFocus = FocusNode();
   bool _busy = false;
   bool _shown = false;
   String? _addressError;
   String? _passwordError;
+  AppState? _signingIn;
 
   @override
   void dispose() {
+    _signingIn?.cancelPairing(); // backed out
     _address.dispose();
     _password.dispose();
+    _passwordFocus.dispose();
     super.dispose();
   }
 
@@ -57,7 +62,10 @@ class _SignInScreenState extends State<SignInScreen> {
     String? addressError, passwordError;
     try {
       final server = widget.server ?? await widget.ask(address!);
+      if (!mounted) return;
+      _signingIn = app;
       await app.signIn(server, _password.text);
+      _signingIn = null;
       if (mounted) nav.pop(true);
       return;
     } on ApiException catch (e) {
@@ -78,6 +86,7 @@ class _SignInScreenState extends State<SignInScreen> {
     } catch (_) {
       passwordError = "The server couldn't sign you in. Try again.";
     }
+    _signingIn = null;
     if (!mounted) return;
     setState(() {
       _busy = false;
@@ -86,6 +95,13 @@ class _SignInScreenState extends State<SignInScreen> {
       _passwordError =
           passwordError ?? (widget.server == null ? null : addressError);
     });
+    if (passwordError == null) return;
+    // Typing replaces the wrong one.
+    _passwordFocus.requestFocus();
+    _password.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _password.text.length,
+    );
   }
 
   String _unreachable(ServerAddress? a) {
@@ -121,7 +137,7 @@ class _SignInScreenState extends State<SignInScreen> {
                       TextField(
                         key: const Key('server-address'),
                         controller: _address,
-                        enabled: !_busy,
+                        readOnly: _busy, // disabled would close the keyboard
                         autofocus: true,
                         autocorrect: false,
                         keyboardType: TextInputType.url,
@@ -138,7 +154,8 @@ class _SignInScreenState extends State<SignInScreen> {
                     TextField(
                       key: const Key('server-password'),
                       controller: _password,
-                      enabled: !_busy,
+                      focusNode: _passwordFocus,
+                      readOnly: _busy, // disabled would close the keyboard
                       autofocus: server != null,
                       obscureText: !_shown,
                       autocorrect: false,
