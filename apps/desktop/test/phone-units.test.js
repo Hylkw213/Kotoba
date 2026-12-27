@@ -63,6 +63,18 @@ test("pairing: one-time, expires after 5 minutes", () => {
   assert.equal(store.attempt(second.code), false); // expired
 });
 
+test("pairing: ttlMs makes a code last longer (phone-dev-server.js)", () => {
+  let t = 1000;
+  const store = createPairingStore({ now: () => t, ttlMs: 2 * TTL_MS });
+  const { code, expiresAt } = store.create();
+  assert.equal(expiresAt, 1000 + 2 * TTL_MS);
+  t += TTL_MS + 1;
+  assert.equal(store.attempt(code), true);
+  store.create();
+  t += 2 * TTL_MS;
+  assert.equal(store.isActive(), false);
+});
+
 test("pairing: failures are per ip; one ip is blocked at 20, the code stays valid for others", () => {
   const store = createPairingStore();
   const { code } = store.create();
