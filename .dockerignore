@@ -5,6 +5,7 @@
 *
 !engines/
 !apps/api/app/
+!apps/api/pyproject.toml
 !apps/web/
 # The phone service of the server proof of concept (compose.server.yml).
 !apps/desktop/package.json

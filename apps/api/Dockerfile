@@ -32,10 +32,9 @@ WORKDIR /app
 # Layers run from least to most often changed, so editing textpipe's
 # source doesn't redo the dependency install and model downloads below.
 #
-# 1. Dependencies: textpipe's (read from its pyproject.toml, so the list
-#    isn't duplicated here) plus the api's own runtime deps (kept in sync
-#    with apps/api/pyproject.toml's [project.dependencies] -- plain pip,
-#    not uv, to keep the install straightforward and cacheable).
+# 1. Dependencies: textpipe's and the api's own, both read from their
+#    pyproject.toml, so no list is duplicated here (plain pip, not uv, to
+#    keep the install straightforward and cacheable).
 #
 #    tokenizers is held at uv.lock's version: wtpsplit-lite 0.2.0 doesn't
 #    work with newer ones (no Tokenizer.token_to_id).
@@ -49,19 +48,18 @@ WORKDIR /app
 #    build tools are purged in the same layer (the shared libs are marked
 #    manual first so they survive), and the check fails the build if a
 #    libiconv symbol ever creeps back into lxml.
-COPY packages/textpipe/pyproject.toml /tmp/textpipe/pyproject.toml
+COPY packages/textpipe/pyproject.toml /tmp/deps/textpipe.toml
+COPY apps/api/pyproject.toml /tmp/deps/api.toml
 RUN apt-get update && apt-get install -y --no-install-recommends \
         gcc libc6-dev pkg-config libxml2-dev libxslt1-dev zlib1g-dev binutils \
     && apt-mark manual $(dpkg-query -W -f '${Package}\n' 'libxml2*' 'libxslt1*' | grep -v -- '-dev$') \
-    && python -c "import tomllib; print('\n'.join(tomllib.load(open('/tmp/textpipe/pyproject.toml', 'rb'))['project']['dependencies']))" \
-        > /tmp/textpipe-requirements.txt \
-    && pip install --no-cache-dir --no-binary lxml -r /tmp/textpipe-requirements.txt \
-        "fastapi>=0.115" "uvicorn[standard]>=0.30" "aiosqlite>=0.20" \
-        "pydantic>=2.9" "httpx>=0.27" "pyyaml>=6.0" "python-multipart>=0.0.9" \
+    && python -c "import tomllib; print('\n'.join(d for f in ('textpipe', 'api') for d in tomllib.load(open(f'/tmp/deps/{f}.toml', 'rb'))['project']['dependencies'] if d != 'textpipe'))" \
+        > /tmp/deps/requirements.txt \
+    && pip install --no-cache-dir --no-binary lxml -r /tmp/deps/requirements.txt \
         "tokenizers==0.23.2" \
     && ! nm -D --defined-only "$(python -c 'import lxml.etree as e; print(e.__file__)')" | grep -qi libiconv \
     && apt-get purge -y --auto-remove gcc libc6-dev pkg-config libxml2-dev libxslt1-dev zlib1g-dev binutils \
-    && rm -rf /var/lib/apt/lists/* /tmp/textpipe /tmp/textpipe-requirements.txt \
+    && rm -rf /var/lib/apt/lists/* /tmp/deps \
     && python -c "import lxml.etree"
 
 # 2. Pre-fetch model weights so the container runs fully offline (no cloud

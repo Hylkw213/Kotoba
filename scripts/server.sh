@@ -7,6 +7,8 @@
 #   ./scripts/server.sh unpair ID    remove a paired phone
 #   ./scripts/server.sh stats        connections, memory and disk use
 #   ./scripts/server.sh logs         follow the logs
+#   ./scripts/server.sh backup       back up the library (--audio: prepared audio too)
+#   ./scripts/server.sh restore ZIP  replace the library with a backup's, also the desktop app's
 #   ./scripts/server.sh down         stop, until the next `up`
 #
 # The library, the pairings and the log of connections are in ./server-data
@@ -24,25 +26,37 @@ if [ -e /dev/kfd ] && [ -z "${KOTOBA_SERVER_CPU:-}" ]; then FILES+=:compose.gpu.
 export COMPOSE_FILE="$FILES:compose.server.yml"
 export COMPOSE_PATH_SEPARATOR=:
 
+DATA="${KOTOBA_SERVER_DATA:-./server-data}"
+KOTOBA_APP_VERSION=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' apps/desktop/package.json)
+export KOTOBA_APP_VERSION
+
 in_container() { docker compose exec "$@"; }
+
+library() { in_container -T api python - "$@" <scripts/server-backup.py; }
+
+wait_until_up() {
+    echo "==> Waiting for Kotoba to answer"
+    for _ in $(seq 1 90); do
+        if in_container -T api curl -sf http://127.0.0.1:8000/api/health >/dev/null 2>&1 &&
+            in_container -T phone node scripts/phone-server.js health >/dev/null 2>&1; then
+            return
+        fi
+        sleep 2
+    done
+    echo "FAIL: Kotoba didn't come up within 3 minutes. See: ./scripts/server.sh logs" >&2
+    exit 1
+}
 
 case "${1:-}" in
     up)
+        # Made here so they are yours: Docker would make them root's.
+        mkdir -p "$DATA/home/Books" "$DATA/backups"
         ./scripts/detect-gpu.sh >/dev/null # the GPU's group ids, in .env
         echo "==> Building (the first time downloads several GB)"
         docker compose build engine-base
         docker compose up -d --build api engine-kokoro phone
-        echo "==> Waiting for Kotoba to answer"
-        for _ in $(seq 1 90); do
-            if curl -sf http://127.0.0.1:8000/api/health >/dev/null &&
-                in_container -T phone node scripts/phone-server.js health >/dev/null 2>&1; then
-                echo "Kotoba is running, and starts again by itself. Pair a phone with: ./scripts/server.sh pair"
-                exit 0
-            fi
-            sleep 2
-        done
-        echo "FAIL: Kotoba didn't come up within 3 minutes. See: ./scripts/server.sh logs" >&2
-        exit 1
+        wait_until_up
+        echo "Kotoba is running, and starts again by itself. Pair a phone with: ./scripts/server.sh pair"
         ;;
     pair | phones)
         in_container phone node scripts/phone-server.js "$1"
@@ -68,10 +82,30 @@ case "${1:-}" in
         echo "==> Disk"
         docker compose exec -T api du -sh /data /models
         ;;
+    backup)
+        name="kotoba-backup-$(date +%Y-%m-%d-%H%M%S).zip"
+        library backup "/backups/$name" "${2:-}"
+        ls -lh "$DATA/backups/$name"
+        ;;
+    restore)
+        zip="${2:-}"
+        [ -f "$zip" ] || { echo "usage: ./scripts/server.sh restore BACKUP.zip" >&2; exit 2; }
+        incoming="$DATA/backups/restoring.zip"
+        trap 'rm -f "$incoming"' EXIT
+        cp -- "$zip" "$incoming"
+        library inspect /backups/restoring.zip
+        read -rp "Replace everything in this server's library with it? [y/N] " answer
+        [[ "$answer" == [yY]* ]] || { echo "Nothing changed."; exit 1; }
+        library restore /backups/restoring.zip
+        docker compose restart api
+        wait_until_up
+        library result
+        echo "Restored."
+        ;;
     logs) docker compose logs -f --tail 100 ;;
     down) docker compose down ;;
     *)
-        sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
         exit 2
         ;;
 esac
