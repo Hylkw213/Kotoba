@@ -17,7 +17,11 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
+# Sentences the model takes at once, and how many are handed over (and saved)
+# at a time: the translator sorts those by length, so that short sentences
+# don't wait for long ones, and shares them out between its workers.
 BATCH = 24
+ROUND = 4 * BATCH
 # MADLAD was trained on single sentences; a very long one is cut here.
 MAX_TOKENS = 256
 
@@ -84,13 +88,17 @@ def translate(folder: str, target: str, sentences: list[str], cache_file: str, r
     if not todo:
         return total
     cores = max(1, (os.cpu_count() or 2) // 2)
-    translator = ctranslate2.Translator(folder, device="cpu", compute_type="int8", intra_threads=cores)
+    # Two workers with half the threads each are faster than one with all.
+    workers = 2 if cores >= 4 else 1
+    translator = ctranslate2.Translator(
+        folder, device="cpu", compute_type="int8", inter_threads=workers, intra_threads=cores // workers
+    )
     pieces = sentencepiece.SentencePieceProcessor(str(Path(folder) / "spiece.model"))
     with open(path, "a", encoding="utf-8") as out:
         if path.stat().st_size:
             out.write("\n")  # after a line a crash cut off
-        for at in range(0, len(todo), BATCH):
-            batch = todo[at : at + BATCH]
+        for at in range(0, len(todo), ROUND):
+            batch = todo[at : at + ROUND]
             spoken = [s for s in batch if _LETTER.search(s)]
             results = translator.translate_batch(
                 [model_input(pieces.encode(f"<2{target}> {s}", out_type=str)) for s in spoken],
@@ -98,6 +106,7 @@ def translate(folder: str, target: str, sentences: list[str], cache_file: str, r
                 repetition_penalty=1.1,
                 no_repeat_ngram_size=5,
                 max_decoding_length=MAX_TOKENS,
+                max_batch_size=BATCH,
             )
             texts = {s: pieces.decode(r.hypotheses[0]).strip() for s, r in zip(spoken, results)}
             for s in batch:

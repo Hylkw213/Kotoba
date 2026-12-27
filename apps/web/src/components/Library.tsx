@@ -335,9 +335,9 @@ export function Library({
   /** Ordering / grouping: "recent" keeps the API's newest-first order;
    * "author" and "series" add section headers (`lib/libraryGrouping.ts`). */
   sort?: LibrarySort;
-  /** One more line under a book (the Learning collection: its translation,
+  /** More lines under a book (the Learning collection: its translation,
    * with how many of its words are known). */
-  note?: (doc: Document) => { text: string; title?: string };
+  note?: (doc: Document) => { lines: string[]; title?: string };
   /** The Uploads page: its books can be moved to All books (the library folder). */
   uploads?: boolean;
   /** Selection mode (multi-select + bulk actions). Controlled when both
@@ -1040,11 +1040,11 @@ export function Library({
             <span className="library-item-title">{doc.title}</span>
             {seriesLabel(doc) && <span className="library-item-series">{seriesLabel(doc)}</span>}
             {cardMeta(doc, prepared, doc.id === currentDocId)}
-            {note && (
-              <span className="library-item-series" title={note(doc).title}>
-                {note(doc).text}
+            {note?.(doc).lines.map((line, i) => (
+              <span key={i} className="library-item-series" title={note(doc).title}>
+                {line}
               </span>
-            )}
+            ))}
             {!note && doc.learning && (
               <span className="library-item-series">{doc.language ? `Learning ${languageName(primaryLanguage(doc.language)!)}` : "Language learning"}</span>
             )}

@@ -60,7 +60,7 @@ describe("the learning edition of a book", () => {
   const doc = (id: string, title: string, language: string) => ({ id, title, language, status: "ready" }) as Document;
   const ready = (over: Partial<ReferenceState>): ReferenceState => ({
     document_id: "es", kind: "translation", reference_document_id: null, reference_title: null, language: "en",
-    status: "waiting", stage: null, pct: null, error: null, covered: null, ...over,
+    status: "waiting", stage: null, pct: null, done: null, total: null, eta_s: null, error: null, covered: null, ...over,
   });
   beforeEach(() => {
     useReaderStore.setState({

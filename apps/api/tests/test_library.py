@@ -13,6 +13,7 @@ its idempotency/error handling), not extraction itself.
 from __future__ import annotations
 
 import asyncio
+import functools
 import io
 import json
 import shutil
@@ -28,6 +29,7 @@ from app.services import library_scan, library_sync
 from tests.dbwrite import write
 
 
+@functools.cache  # the zip holds the time: built twice, it could differ
 def _build_epub_bytes() -> bytes:
     """A minimal but well-formed EPUB (no cover image) -- same shape
     `test_documents_epub.py::_build_epub_bytes` uses."""

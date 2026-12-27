@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import json
+import threading
 
 import httpx
 import numpy as np
@@ -13,7 +14,7 @@ import pytest
 from app import config
 from app.config import get_docs_dir
 from app.services.events import GLOBAL_TOPIC, REMOTE_TOPIC
-from app.services.learning import assets, embed, reference, translate, worker
+from app.services.learning import assets, editions, embed, reference, translate, worker
 from tests.dbwrite import write
 from tests.test_bookmarks import add_doc, write_text
 
@@ -185,6 +186,40 @@ async def test_translating_goes_on_where_it_was(client, models, monkeypatch):
     assert (await matches(client))[0] == (["b0:s0"], [], "De zee was kalm.")
     fix = {"sentence_ids": ["b1:s1"], "reference_sentence_ids": []}
     assert (await client.post("/api/docs/es/reference/fixes", json=fix)).status_code == 409
+
+
+async def test_a_translation_says_how_far_it_is(client, models, monkeypatch):
+    await two_books(client)
+    go = threading.Event()
+
+    async def fake_run(fn, *args, on_event=None):
+        for done in (0, 1, 3):
+            await on_event("translating", done, 5)
+            await asyncio.sleep(0.01)
+        await asyncio.to_thread(go.wait, 5)
+        return 5
+
+    monkeypatch.setattr(worker, "run", fake_run)
+    await client.put("/api/docs/es/reference", json={"translate_to": "nl"})
+    for _ in range(300):
+        state = (await client.get("/api/docs/es/reference")).json()
+        if state["done"] == 3:
+            break
+        await asyncio.sleep(0.01)
+    go.set()
+    assert (state["stage"], state["pct"], state["total"]) == ("translating", 60, 5) and state["eta_s"] is not None
+    done = await settled(client)
+    assert (done["done"], done["total"], done["eta_s"]) == (None, None, None)
+
+
+def test_the_time_left_goes_by_the_latest_pace():
+    pace = editions.Pace()
+    assert pace.left(600, 1000, 0) is None  # before the model is loaded
+    assert pace.left(624, 1000, 60) is None  # one batch: no pace yet
+    assert pace.left(648, 1000, 72) == 176
+    for n in range(editions.PACE_REPORTS):  # it goes twice as fast now
+        left = pace.left(652 + 4 * n, 1000, 73 + n)
+    assert left == round((1000 - (648 + 4 * editions.PACE_REPORTS)) / 4)
 
 
 def test_a_chapter_beside_another_text_is_no_match():
