@@ -442,6 +442,16 @@ void main() {
       expect(api.sent, isEmpty);
     });
 
+    test('a long Japanese name: 255 bytes are 85 characters', () async {
+      final (app, um, _) = await rig();
+      app.status = ConnStatus.searching; // it stays in line
+      final name = '${'吾輩は猫である' * 14}.epub';
+      expect(await um.enqueue(epub('a.epub').path, name: name), isNull);
+      expect(um.items.single.name, name);
+      expect(File(um.items.single.path).existsSync(), isTrue);
+      expect(um.items.single.path, endsWith('.epub'));
+    });
+
     test('Kotoba just starting on the computer is not a refusal', () async {
       final (_, um, api) = await rig();
       api.failures = [ApiException(502, ''), ApiException(503, '')];

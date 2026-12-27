@@ -47,3 +47,10 @@
   Remove a book and add it again to get this.
 - Phone, Settings: "Saved words" shows as soon as you have a first language book, and a
   paused or partly sent book is no longer counted as downloading.
+- Phone: the "Downloading…" notification goes away also when the download was over before
+  you answered whether Kotoba may send notifications.
+- Phone: files with a long Japanese, Chinese or Russian name can be shared with Kotoba
+  and sent to your computer.
+- Phone: notifications have Kotoba's book as their icon instead of a white shape, and the
+  lock screen shows the cover of books added on the phone itself.
+- Phone: no more empty floating window after the app was started anew.
