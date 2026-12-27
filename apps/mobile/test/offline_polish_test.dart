@@ -191,6 +191,21 @@ void main() {
       final d = await makeDeps(ConnStatus.searching);
       d.downloads.downloads.add(dl('a', 'm4b', size: 1000));
       expect(storageSummary(d.downloads), startsWith('1 book · '));
+      final book = DocSummary.fromJson(const {'id': 'b', 'title': 'Book'});
+      await t.runAsync(() async {
+        await d.downloads.startBook(book);
+        expect(
+          storageSummary(d.downloads),
+          startsWith('1 book, 1 downloading · '),
+        );
+        // Paused, or sent with what the computer had: not on its way.
+        await d.downloads.pauseBook('b');
+        expect(
+          storageSummary(d.downloads),
+          startsWith('1 book, 1 partly saved · '),
+        );
+        await d.downloads.deleteBook('b');
+      });
     });
   });
 

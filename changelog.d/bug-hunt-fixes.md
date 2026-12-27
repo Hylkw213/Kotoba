@@ -45,3 +45,5 @@
   novel often became a few enormous ones), Japanese PDFs made by Chrome have the right
   characters, and words are no longer split or glued in PDFs that use standard fonts.
   Remove a book and add it again to get this.
+- Phone, Settings: "Saved words" shows as soon as you have a first language book, and a
+  paused or partly sent book is no longer counted as downloading.
