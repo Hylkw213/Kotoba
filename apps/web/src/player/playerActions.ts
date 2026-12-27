@@ -18,6 +18,7 @@ import {
   getDoc,
   getSentenceMap,
   getSkipPrefs,
+  getSkipState,
   getText,
   isActivePlaybackState,
   isChunkSkipped,
@@ -26,11 +27,12 @@ import {
 import { walkSeekOffset } from "./playbackMath";
 import { wordsInUnits } from "../lib/codePoints";
 import { audioUrl } from "../api/client";
-import type { Chunk, WordTiming } from "../api/types";
+import type { Chunk, DocumentText, Sentence, WordTiming } from "../api/types";
 import { matchWordAtOffset } from "./wordMatch";
 import {
   chapterIdForChunk,
   chunkForSentence,
+  isBlockSkipped,
   offsetForSentenceInChunk,
   orderedSentenceIds,
 } from "./textIndex";
@@ -189,9 +191,10 @@ function performSeek(
 }
 
 export function seekRelativeSentence(rt: PlayerRuntime, dir: 1 | -1): void {
-  const ids = orderedSentenceIds(getChunks());
-  if (ids.length === 0) return;
   const curId = useAudioStore.getState().currentSentenceId;
+  // Not the notes, captions and so on that are skipped.
+  const ids = orderedSentenceIds(getChunks().filter((c) => !isChunkSkipped(c) || (curId !== null && c.sentence_ids.includes(curId))));
+  if (ids.length === 0) return;
   const curIdx = curId ? ids.indexOf(curId) : -1;
   const nextIdx = Math.min(Math.max(curIdx + dir, 0), ids.length - 1);
   const targetId = ids[nextIdx];
@@ -304,16 +307,27 @@ export function skipByInterval(rt: PlayerRuntime, dir: 1 | -1): void {
 export function chapterNav(rt: PlayerRuntime, dir: 1 | -1, opts: { keepPaused?: boolean } = {}): void {
   const text = getText();
   if (!text) return;
-  const nextId = nextChapterIdForNav(text.chapters, playingChunkChapterId(), dir);
-  if (!nextId) return;
+  let nextId = nextChapterIdForNav(text.chapters, playingChunkChapterId(), dir);
+  let firstSentence = nextId ? firstSentenceOf(text, nextId) : undefined;
+  while (nextId && !firstSentence) {
+    // Only a picture, say: with nothing to play there, the next press would
+    // lead to the same chapter again.
+    nextId = nextChapterIdForNav(text.chapters, nextId, dir);
+    firstSentence = nextId ? firstSentenceOf(text, nextId) : undefined;
+  }
+  if (!nextId || !firstSentence) return;
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
   useReaderStore.getState().setFollowingPlayback(true);
   useReaderStore.getState().setCurrentChapter(nextId);
-  const firstBlock = text.blocks.find((b) => b.chapter_id === nextId);
-  const firstSentence = firstBlock?.sentences[0];
-  if (firstSentence) {
-    seekToSentence(rt, firstSentence.id, undefined, { keepPaused: opts.keepPaused ?? true });
-  }
+  seekToSentence(rt, firstSentence.id, undefined, { keepPaused: opts.keepPaused ?? true });
+}
+
+/** Where a chapter starts: its first sentence that isn't skipped, or its
+ * first one when all of them are. */
+function firstSentenceOf(text: DocumentText, chapterId: string): Sentence | undefined {
+  const blocks = text.blocks.filter((b) => b.chapter_id === chapterId && b.sentences.length > 0);
+  const skip = getSkipState();
+  return (blocks.find((b) => !skip || !isBlockSkipped(b, skip.prefs)) ?? blocks[0])?.sentences[0];
 }
 
 export async function play(rt: PlayerRuntime): Promise<void> {
@@ -332,6 +346,11 @@ export async function play(rt: PlayerRuntime): Promise<void> {
     await useReaderStore.getState().updateSettings({ engine_id: "kokoro", voice_id: voiceId, speed: d.speed || 1.0 });
     const fresh = useReaderStore.getState().currentDoc;
     if (fresh) ensurePrefetcherForSettings(rt, fresh);
+  }
+  if (rt.engine?.getState() === "ended") {
+    // The book is over: from the start again.
+    const start = defaultStartChunk(getChunks(), getBlockMap(), { ...(getSkipPrefs() ?? d), start_sentence_id: d.start_sentence_id });
+    if (start) seekToChunkOffset(rt, start.id, 0, d.start_sentence_id && start.sentence_ids.includes(d.start_sentence_id) ? d.start_sentence_id : undefined);
   }
   maybeAutoRewind(rt);
   rt.resume = { kind: "playing" };

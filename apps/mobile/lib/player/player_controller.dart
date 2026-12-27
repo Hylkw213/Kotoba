@@ -794,12 +794,16 @@ class PlayerController extends ChangeNotifier {
       doc = await fetchDoc!().timeout(const Duration(seconds: 4));
     } catch (_) {}
     if (_closed) return;
-    if (doc != null && doc.learning != (knownDoc?.learning ?? false)) {
+    if (doc != null &&
+        (doc.learning != (knownDoc?.learning ?? false) ||
+            doc.language != knownDoc?.language)) {
+      if (doc.language != knownDoc?.language) l.forgetWords();
       knownDoc = doc;
       l.languageChanged();
       notifyListeners();
     }
-    if (l.language() != null && l.reference == null) await l.load();
+    // Also when there is one: more of it can have been made meanwhile.
+    if (l.language() != null) await l.load();
   }
 
   /// Continue from the phone's position ([desktop] false) or the desktop's.

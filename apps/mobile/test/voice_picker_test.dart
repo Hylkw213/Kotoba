@@ -79,7 +79,10 @@ class _Computer extends FakeApi {
   @override
   Future<DocSummary> getDoc(String id) async => doc;
   @override
-  Future<List<StreamChunk>> getChunks(String id) async => chunks;
+  Future<List<StreamChunk>> getChunks(
+    String id, {
+    void Function(List<TextChunk> chunks)? onText,
+  }) async => chunks;
   @override
   Future<List<double?>> getDurations(String d, String e, String v) async => [
     for (var i = 0; i < 4; i++) i < ready ? lengths[v] : null,

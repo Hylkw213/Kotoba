@@ -122,6 +122,9 @@ _MAX_VOICE_FILES = 2 * own_voices.MAX_VOICES * len(own_voices.CLIP_ENGINES) + le
 
 _SOURCE_RE = re.compile(r"docs/[^/]+/source\.[a-z0-9]+")
 _LIBRARY_RE = re.compile(r"library/\d+\.\w+")
+# Written while a book is translated or its words are counted, every few
+# seconds: not part of what must match the database, and good at any moment.
+_LEARNING_RE = re.compile(r"docs/[^/]+/(?:translation-[^/]+\.jsonl|reference\.json|words\.json)")
 _LOG = "extract.log"
 _MIX = "mix.json"
 
@@ -466,7 +469,8 @@ def _write_archive(
         if status in ("ready", "failed"):
             if doc_id not in core and (docs / doc_id).is_dir():
                 raise _Changed(doc_id)  # added between the listing and the snapshot
-            must_match.extend(files)
+            for f in files:
+                (may_change if _LEARNING_RE.fullmatch(f.name) else must_match).append(f)
         else:
             may_change.extend(files)
             if doc_id not in core:

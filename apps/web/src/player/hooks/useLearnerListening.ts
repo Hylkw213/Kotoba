@@ -10,7 +10,7 @@ import { computeHighlight } from "../Highlighter";
 import { LAST_STEP_IN_S, pauseSeconds, sentenceEndS, stepsAfter, STEP_IN_S, type ListeningPrefs } from "../learnerListening";
 import { PACES, turtleSpeed } from "../pacing";
 import { pause, seekToChunkOffset } from "../playerActions";
-import { getChunks, getSentenceMap, type PlayerRuntime } from "../playerRuntime";
+import { getChunks, getSentenceMap, nextPlayableChunkId, type PlayerRuntime } from "../playerRuntime";
 import { chunkForSentence, offsetForSentenceInChunk, orderedSentenceIds, sentenceRangesForChunk } from "../textIndex";
 
 const TICK_MS = 50;
@@ -261,9 +261,7 @@ export function useLearnerListening(rt: PlayerRuntime): void {
       if (!pos) return false;
       if (pos.chunkId === chunkId) return Math.abs(pos.offsetS - at) < NEAR_S;
       // A late timer at the end of a part: just into the next one.
-      const chunks = getChunks();
-      const next = chunks[chunks.findIndex((c) => c.id === chunkId) + 1];
-      return pos.chunkId === next?.id && durationS - at + pos.offsetS < NEAR_S;
+      return pos.chunkId === nextPlayableChunkId(chunkId) && durationS - at + pos.offsetS < NEAR_S;
     };
 
     const tick = () => {
@@ -317,7 +315,7 @@ export function useLearnerListening(rt: PlayerRuntime): void {
       const end =
         range && sentenceEndS(range, ranges, { charStart: chunk.char_start, charEnd: chunk.char_end }, audio.words, audio.durationS);
       if (!range || end == null) return;
-      const last = end === audio.durationS && chunk.id === getChunks().at(-1)?.id;
+      const last = end === audio.durationS && nextPlayableChunkId(chunk.id) === undefined;
       const stepInAt = last ? Math.max(end - LAST_STEP_IN_S, Math.min(audio.words.at(-1)?.e ?? 0, end - STEP_IN_S)) : end - STEP_IN_S;
       const leftS = (stepInAt - pos.offsetS) / rate;
       if (leftS > (2.5 * TICK_MS) / 1000) {

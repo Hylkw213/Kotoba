@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 import tempfile
+import unicodedata
 from dataclasses import dataclass
 from typing import Callable
 
@@ -111,8 +112,8 @@ class Chinese:
                 words += [(w, self._ipa(w)) for w in self._cut(piece)]
             elif _LATIN.fullmatch(piece):
                 words.append((piece, self._english(piece)))
-            elif piece.isdigit():
-                words.append((piece, self._ipa("零一二三四五六七八九"[int(piece)])))
+            elif (digit := unicodedata.digit(piece, None)) is not None:  # "²" and "①", too
+                words.append((piece, self._ipa("零一二三四五六七八九"[digit])))
             else:
                 words.append((piece, "" if piece.isalnum() else self._mark(piece)))
         return _space(place(words, text))

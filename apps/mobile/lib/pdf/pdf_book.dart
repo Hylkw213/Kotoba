@@ -245,7 +245,89 @@ String _withoutCitations(String text) => text
     .replaceAll(RegExp(r'  +'), ' ')
     .trim();
 
-/// Ligatures and spaces as a voice reads them.
+/// Chinese characters that Chrome and others write as the radical that looks
+/// the same: U+2F00 to U+2FD5 in order, and ones of U+2E80 to U+2EF3.
+final _kangxi =
+    '一丨丶丿乙亅二亠人儿入八冂冖冫几凵刀力勹匕匚匸十卜卩厂厶又口囗土士夂夊夕大女子宀寸小尢尸屮山巛工己巾干幺广廴'
+            '廾弋弓彐彡彳心戈戶手支攴文斗斤方无日曰月木欠止歹殳毋比毛氏气水火爪父爻爿片牙牛犬玄玉瓜瓦甘生用田疋疒癶白皮皿'
+            '目矛矢石示禸禾穴立竹米糸缶网羊羽老而耒耳聿肉臣自至臼舌舛舟艮色艸虍虫血行衣襾見角言谷豆豕豸貝赤走足身車辛辰辵'
+            '邑酉釆里金長門阜隶隹雨靑非面革韋韭音頁風飛食首香馬骨高髟鬥鬯鬲鬼魚鳥鹵鹿麥麻黃黍黑黹黽鼎鼓鼠鼻齊齒龍龜龠'
+        .runes
+        .toList();
+const _radicals = {
+  0x2E81: '厂',
+  0x2E83: '乚',
+  0x2E85: '亻',
+  0x2E89: '刂',
+  0x2E8B: '㔾',
+  0x2E8C: '小',
+  0x2E8D: '小',
+  0x2E8E: '兀',
+  0x2E8F: '尣',
+  0x2E93: '幺',
+  0x2E96: '忄',
+  0x2E97: '心',
+  0x2E99: '攵',
+  0x2E9F: '母',
+  0x2EA0: '民',
+  0x2EA1: '氵',
+  0x2EA2: '氺',
+  0x2EA3: '灬',
+  0x2EA8: '犭',
+  0x2EAD: '礻',
+  0x2EB1: '罓',
+  0x2EB2: '罒',
+  0x2EB9: '耂',
+  0x2EBC: '月',
+  0x2EBE: '艹',
+  0x2EBF: '艹',
+  0x2EC0: '艹',
+  0x2EC1: '虎',
+  0x2EC2: '衤',
+  0x2EC4: '西',
+  0x2EC5: '见',
+  0x2EC6: '角',
+  0x2EC9: '贝',
+  0x2ECB: '车',
+  0x2ECC: '辶',
+  0x2ECD: '辶',
+  0x2ECE: '辶',
+  0x2ECF: '阝',
+  0x2ED0: '钅',
+  0x2ED1: '長',
+  0x2ED2: '镸',
+  0x2ED3: '长',
+  0x2ED4: '门',
+  0x2ED6: '阝',
+  0x2ED7: '雨',
+  0x2ED8: '青',
+  0x2ED9: '韦',
+  0x2EDA: '页',
+  0x2EDB: '风',
+  0x2EDC: '飞',
+  0x2EDD: '食',
+  0x2EDF: '飠',
+  0x2EE0: '饣',
+  0x2EE2: '马',
+  0x2EE3: '骨',
+  0x2EE4: '鬼',
+  0x2EE5: '鱼',
+  0x2EE6: '鸟',
+  0x2EE7: '卤',
+  0x2EE8: '麦',
+  0x2EE9: '黄',
+  0x2EEA: '黾',
+  0x2EEB: '斉',
+  0x2EEC: '齐',
+  0x2EED: '歯',
+  0x2EEE: '齿',
+  0x2EEF: '竜',
+  0x2EF0: '龙',
+  0x2EF2: '亀',
+  0x2EF3: '龟',
+};
+
+/// Ligatures, look-alikes and spaces as a voice reads them.
 String _clean(String s) {
   final out = StringBuffer();
   for (final r in s.runes) {
@@ -266,6 +348,10 @@ String _clean(String s) {
         out.write(' ');
       case 0xFFFD || 0xFEFF || 0x200B:
         break;
+      case >= 0x2F00 && <= 0x2FD5:
+        out.writeCharCode(_kangxi[r - 0x2F00]);
+      case >= 0x2E80 && <= 0x2EF3:
+        out.write(_radicals[r] ?? String.fromCharCode(r));
       default:
         if (r < 0x20 && r != 0x09) {
           out.write(' ');
@@ -297,7 +383,10 @@ List<_Line> _lines(int page, List<PdfRun> runs) {
         final gap = r.x0 - prev.x1;
         final s = math.max(r.size, prev.size);
         final text = buf.toString();
-        if (gap > s * .12 && !text.endsWith(' ') && !t.startsWith(' ')) {
+        if (gap > s * .12 &&
+            !text.endsWith(' ') &&
+            !t.startsWith(' ') &&
+            !_unspaced(text, t)) {
           buf.write(' ');
         }
       }
@@ -308,7 +397,11 @@ List<_Line> _lines(int page, List<PdfRun> runs) {
       if (r.text.length > main.text.length) main = r;
       prev = r;
     }
-    final text = buf.toString().replaceAll(_space, ' ').trim();
+    var text = buf.toString().replaceAll(_space, ' ').trim();
+    // The radical stands for the Chinese 戶 as well as the Japanese 戸.
+    if (text.contains('戶') && _kana.hasMatch(text)) {
+      text = text.replaceAll('戶', '戸');
+    }
     if (text.isNotEmpty) {
       out.add(
         _Line(
@@ -357,6 +450,21 @@ List<_Line> _lines(int page, List<PdfRun> runs) {
   flush();
   return out;
 }
+
+final _kana = RegExp(r'[\u3041-\u30ff]');
+final _cjk = RegExp(
+  r'[\u3000-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff'
+  r'\uff00-\uffef]|[\u{20000}-\u{3ffff}]',
+  unicode: true,
+);
+
+/// Whether [a] and [b] follow each other in Chinese or Japanese, which have
+/// no spaces: the end of a line is not the end of a word there.
+bool _unspaced(String a, String b) =>
+    a.isNotEmpty &&
+    b.isNotEmpty &&
+    _cjk.hasMatch(String.fromCharCode(a.runes.last)) &&
+    _cjk.hasMatch(String.fromCharCode(b.runes.first));
 
 final _mark = RegExp(r'^[\d,*†‡§¶\s]+$');
 
@@ -428,7 +536,13 @@ void _edges(List<_Line> lines) {
         (e) => e <= l.x0 + 1.5 && l.x0 - e < l.size * 4,
         orElse: () => l.x0,
       );
-      l.indent = l.x0 - edge;
+      // A column doesn't start this close to another: that is an indent, also
+      // when three paragraphs on the page have it.
+      var column = edge;
+      for (final e in edges.reversed) {
+        if (e < column && column - e < l.size * 4) column = e;
+      }
+      l.indent = l.x0 - column;
       (rights[edge] ??= []).add(l.x1);
       l.right = edge; // for now: its column
     }
@@ -442,7 +556,7 @@ void _edges(List<_Line> lines) {
   }
 }
 
-final _ends = RegExp(r'''[.!?…:;"”’»)\]]$''');
+final _ends = RegExp(r'''[.!?…:;"”’»)\]。！？：；」』）]$''');
 
 /// A numbered heading on a line of its own: "II. METHOD", "3.2 Results".
 final _numbered = RegExp(
@@ -450,12 +564,14 @@ final _numbered = RegExp(
   unicode: true,
 );
 final _noteMark = RegExp(r'^(?:\d{1,3}|[*†‡§¶]+)\s');
-final _sentenceEnd = RegExp(r'''[.!?…"”’»)]$''');
+final _sentenceEnd = RegExp(r'''[.!?…"”’»)。！？」』）]$''');
 
 /// Whether the first word of [l] would have fit at the end of [p]: then
 /// [p] ended its paragraph (works for ragged lines too). Widths are
 /// guessed for fonts that come without them: on the wide side.
 bool _roomFor(_Line p, _Line l) {
+  // Chinese and Japanese go on with any character, each as wide as it is high.
+  if (_unspaced(p.text, l.text)) return p.x1 + 2.5 * l.size < p.right;
   final word = l.text.split(' ').first;
   return p.x1 + (word.length + 1) * l.size * .55 + l.size < p.right;
 }
@@ -556,7 +672,9 @@ List<_Para> _paragraphs(List<_Line> lines, double body, List<double> heights) {
       } else if (sameFlow) {
         start =
             dy > spacing * 1.45 ||
-            (l.indent > l.size * .6 && p.indent <= l.size * .6) ||
+            (l.indent > l.size * .6 &&
+                (p.indent <= l.size * .6 ||
+                    (_roomFor(p, l) && !_lowerStart.hasMatch(l.text)))) ||
             (_sentenceEnd.hasMatch(p.text) && _roomFor(p, l));
       } else {
         // Over a page or column: one paragraph while the sentence goes on.
@@ -584,7 +702,7 @@ List<_Para> _paragraphs(List<_Line> lines, double body, List<double> heights) {
           ..write(keep ? text : text.substring(0, text.length - 1))
           ..write(l.text);
       } else {
-        cur.buf.write(' ');
+        if (!_unspaced(text, l.text)) cur.buf.write(' ');
         cur.buf.write(l.text);
       }
       cur.last = l;

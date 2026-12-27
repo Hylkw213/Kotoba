@@ -67,6 +67,10 @@ describe("findMatchingExport", () => {
     expect(findMatchingExport([missing], SETTINGS)).toBeNull();
   });
 
+  it("ignores one whose file went to the phone -- there is nothing here to download", () => {
+    expect(findMatchingExport([item({ download_url: null })], SETTINGS)).toBeNull();
+  });
+
   it("matches a running, pending, or cancelled export too", () => {
     expect(findMatchingExport([item({ status: "running", download_url: null })], SETTINGS)?.status).toBe("running");
     expect(findMatchingExport([item({ status: "pending", download_url: null })], SETTINGS)?.status).toBe("pending");

@@ -37,16 +37,20 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
   const mounted = useRef(true);
+  // The newest request: an older one, for the other period, can answer later.
+  const newest = useRef(0);
 
   const refresh = useCallback(async () => {
     const { from, to } = periodRange(period);
+    const request = ++newest.current;
+    const current = () => mounted.current && request === newest.current;
     try {
       const next = await api.getStats(from, to);
-      if (!mounted.current) return;
+      if (!current()) return;
       setData(next);
       setError(null);
     } catch (err) {
-      if (mounted.current) setError(err instanceof Error ? err.message : String(err));
+      if (current()) setError(err instanceof Error ? err.message : String(err));
     }
   }, [period]);
 

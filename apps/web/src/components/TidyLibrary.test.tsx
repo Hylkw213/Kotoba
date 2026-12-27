@@ -155,3 +155,13 @@ describe("TidySetting", () => {
     expect(mocks.saveSettings).toHaveBeenCalledWith({ organize_library: false });
   });
 });
+
+it("Settings keeps saying what couldn't be renamed (#359)", async () => {
+  mocks.get.mockResolvedValue(waiting);
+  await act(async () => root.render(<TidySetting />));
+  await click(".settings-tidy-review");
+  mocks.tidy.mockResolvedValue({ moved: 0, failed: 2 });
+  mocks.get.mockResolvedValue({ ...waiting, confirmed: true });
+  await click(".tidy-agree");
+  expect($(".tidy-dialog")!.textContent).toContain("2 books couldn't be renamed");
+});

@@ -52,11 +52,11 @@ def normalize_ts(value: str | None) -> str | None:
         return None
     try:
         dt = datetime.fromisoformat(value.strip())
-    except ValueError:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    except (ValueError, OverflowError):  # OverflowError: year 1 or 9999, a time zone away from UTC
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
 def _norm(text: str) -> str:

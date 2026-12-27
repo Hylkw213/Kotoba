@@ -36,6 +36,11 @@ from typing import Protocol
 
 MAX_S_PER_CHAR = 1 / 6
 MIN_S_PER_CHAR = 1 / 60
+# A word or two take longer per letter, and have silence around them: up to
+# this many seconds is never too slow. Without it every "Yes." and page number
+# was made three times and called degraded. The api has the same number
+# (`GUARD_SHORT_S`).
+SHORT_S = 2.0
 DEFAULT_COVERAGE_THRESHOLD = 0.85
 # Native-timing engines: share of the words the engine received that must
 # come back timed (i.e. were actually synthesized). A chunk missing a stretch
@@ -71,10 +76,11 @@ def spoken_length(text: str) -> float:
 
 
 def duration_in_bounds(duration_s: float, n_chars: float) -> bool:
-    """Plan bounds: reject if slower than 1/6 s/char or faster than 1/60 s/char."""
+    """Plan bounds: reject if slower than 1/6 s/char (and over `SHORT_S`) or
+    faster than 1/60 s/char."""
     if n_chars <= 0:
         return duration_s == 0
-    return (n_chars * MIN_S_PER_CHAR) <= duration_s <= (n_chars * MAX_S_PER_CHAR)
+    return (n_chars * MIN_S_PER_CHAR) <= duration_s <= max(n_chars * MAX_S_PER_CHAR, SHORT_S)
 
 
 def alignment_coverage_ok(coverage: float, threshold: float = DEFAULT_COVERAGE_THRESHOLD) -> bool:

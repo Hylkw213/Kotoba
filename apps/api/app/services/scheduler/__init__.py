@@ -164,6 +164,8 @@ ACTIVE_DOC_GRACE_S = 3 * IDLE_POLL_S
 # number/abbreviation expansion can make it 2-3x longer.
 GUARD_MAX_S_PER_CHAR = 1 / 6
 GUARD_MIN_S_PER_CHAR = 1 / 60
+# Never too slow up to here, however short the text (engines/common/guard.py).
+GUARD_SHORT_S = 2.0
 
 # The submodules read the tunables above through this package, so they must
 # be imported after the names are defined.
@@ -184,4 +186,5 @@ __all__ = [
     "MAX_REARM_ROUNDS",
     "GUARD_MAX_S_PER_CHAR",
     "GUARD_MIN_S_PER_CHAR",
+    "GUARD_SHORT_S",
 ]

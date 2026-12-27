@@ -88,13 +88,17 @@ class FakeDesktop implements DownloadApi {
   }
 
   @override
-  Future<List<StreamChunk>> getChunks(String docId) async {
+  Future<List<StreamChunk>> getChunks(
+    String docId, {
+    void Function(List<TextChunk> chunks)? onText,
+  }) async {
     _check();
     settingUp++;
     if (settingUp > mostSettingUp) mostSettingUp = settingUp;
     await Future<void>.delayed(const Duration(milliseconds: 10));
     await holdSetup?.future;
     settingUp--;
+    if (textWithChunks) onText?.call(await getTextChunks(docId));
     return chunks;
   }
 
@@ -102,6 +106,9 @@ class FakeDesktop implements DownloadApi {
   /// through the statics, since each test book has its own fake).
   static int settingUp = 0;
   static int mostSettingUp = 0;
+
+  /// Gives the text along with the chunk list, as the real one does.
+  bool textWithChunks = false;
 
   int durationsCalls = 0;
 

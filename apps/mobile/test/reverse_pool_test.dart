@@ -6,6 +6,7 @@ import 'package:kotoba_companion/protocol/download_api.dart';
 import 'package:kotoba_companion/protocol/kotoba_api.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/reverse_pool.dart';
+import 'package:kotoba_companion/protocol/text_models.dart';
 
 import 'support/tls_server.dart';
 
@@ -372,4 +373,30 @@ void main() {
     skip: hasSsl ? false : opensslSkip,
     timeout: const Timeout(Duration(seconds: 30)),
   );
+
+  test("a book's parts come compressed, once for their text too (#354)", () async {
+    final pool = ReversePool(fingerprint: cert.fingerprint, ports: const [0]);
+    addTearDown(pool.close);
+    await pool.start();
+    await desk.keepDialing(pool.port!, n: 2);
+    await pool.whenAvailable(const Duration(seconds: 2));
+    final api = KotobaApi(
+      pool: pool,
+      credentials: const Credentials('dev1', 'sekret'),
+    );
+    addTearDown(api.close);
+
+    Future<int> get() async {
+      var text = <TextChunk>[];
+      final chunks = await api.getChunks('d1', onText: (t) => text = t);
+      expect(chunks, hasLength(500));
+      expect(text.last.text, 'Één zin, 日本語. 499');
+      expect(chunks.last.textLength, text.last.text.length);
+      return desk.chunkListBytes;
+    }
+
+    final packed = await get();
+    desk.compresses = false; // an older desktop
+    expect(await get(), greaterThan(4 * packed));
+  }, skip: hasSsl ? false : opensslSkip);
 }

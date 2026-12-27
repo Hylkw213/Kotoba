@@ -94,7 +94,11 @@ async def get_stats(
     tz = timezone(timedelta(minutes=tz_offset))
     today = datetime.now(tz).date()
     d1 = _parse_day(to, "to") if to else today
-    d0 = _parse_day(from_, "from") if from_ else d1 - timedelta(days=6)
+    try:
+        d0 = _parse_day(from_, "from") if from_ else d1 - timedelta(days=6)
+        lo, hi = svc.day_bounds_utc(d0, d1, tz_offset)
+    except OverflowError:  # year 1 or 9999
+        raise HTTPException(422, "from and to are too far away") from None
     if d0 > d1:
         raise HTTPException(422, "from must not be after to")
     if (d1 - d0).days >= svc.MAX_RANGE_DAYS:
@@ -103,7 +107,6 @@ async def get_stats(
     # The streak needs history before the range, so read a generous window:
     # the range plus up to a year back (a longer streak is reported as 365+).
     lo_streak, _ = svc.day_bounds_utc(min(d0, today - timedelta(days=365)), today, tz_offset)
-    lo, hi = svc.day_bounds_utc(d0, d1, tz_offset)
     cur = await db.execute(
         # Intentionally no `d.deleted_at` filter: listening history outlives a trashed book.
         f"SELECT s.document_id, s.started_at, s.listened_s, s.content_s, {_TITLE} AS title "

@@ -164,20 +164,38 @@ class ForegroundKeepAlive implements KeepAlive {
     );
   }
 
+  /// The service is started, changed and stopped one after the other: a
+  /// transfer can be over while Android still asks about notifications.
+  static Future<void> _last = Future.value();
+  static Future<void> _next(Future<void> Function() f) =>
+      _last = _last.then((_) => f()).catchError((Object _) {
+        // Transfers still work while the app is in the foreground.
+      });
+
+  static const _icon = NotificationIcon(
+    metaDataName: 'app.kotoba.companion.notification_icon',
+  );
+
   @override
-  Future<void> begin(String text) async {
+  Future<void> begin(String text) {
     _users++;
-    try {
+    return _next(() async {
       init();
       // Ask only when it is missing and the app is on screen: asking from
       // the background pops the permission activity over whatever the user
       // is doing.
       final state = WidgetsBinding.instance.lifecycleState;
-      if ((state == null || state == AppLifecycleState.resumed) &&
+      if (_users > 0 &&
+          (state == null || state == AppLifecycleState.resumed) &&
           await FlutterForegroundTask.checkNotificationPermission() !=
               NotificationPermission.granted) {
-        await FlutterForegroundTask.requestNotificationPermission();
+        // Not for ever: the next transfers wait for this one.
+        await FlutterForegroundTask.requestNotificationPermission().timeout(
+          const Duration(minutes: 1),
+          onTimeout: () => NotificationPermission.denied,
+        );
       }
+      if (_users == 0) return; // over meanwhile
       if (await FlutterForegroundTask.isRunningService) {
         await FlutterForegroundTask.updateService(
           notificationTitle: 'Kotoba',
@@ -188,34 +206,30 @@ class ForegroundKeepAlive implements KeepAlive {
           serviceTypes: [ForegroundServiceTypes.dataSync],
           notificationTitle: 'Kotoba',
           notificationText: text,
+          notificationIcon: _icon,
         );
       }
-    } catch (_) {
-      // Transfers still work while the app is in the foreground.
+    });
+  }
+
+  @override
+  Future<void> update(String text) => _next(() async {
+    if (_users > 0 && await FlutterForegroundTask.isRunningService) {
+      await FlutterForegroundTask.updateService(
+        notificationTitle: 'Kotoba',
+        notificationText: text,
+      );
     }
-  }
+  });
 
   @override
-  Future<void> update(String text) async {
-    try {
-      if (await FlutterForegroundTask.isRunningService) {
-        await FlutterForegroundTask.updateService(
-          notificationTitle: 'Kotoba',
-          notificationText: text,
-        );
-      }
-    } catch (_) {}
-  }
-
-  @override
-  Future<void> end() async {
+  Future<void> end() {
     if (_users > 0) _users--;
-    if (_users > 0) return;
-    try {
-      if (await FlutterForegroundTask.isRunningService) {
+    return _next(() async {
+      if (_users == 0 && await FlutterForegroundTask.isRunningService) {
         await FlutterForegroundTask.stopService();
       }
-    } catch (_) {}
+    });
   }
 }
 

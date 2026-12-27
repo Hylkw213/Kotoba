@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'pdf_objects.dart';
+import 'pdf_widths.dart';
 
 /// One character code of a string shown in a font: what it reads as and how
 /// far it moves the pen (in thousandths of the font size).
@@ -15,6 +16,10 @@ class PdfFont {
   final bool bold, italic;
 
   bool _twoBytes = false;
+
+  /// How many bytes a code has is said by the kind of font: one, or two for
+  /// Identity. A ToUnicode map can say otherwise, by mistake.
+  bool _lengthKnown = false;
   List<(int, int, int)> _ranges = const []; // bytes, low, high
   final _unicode = <int, String>{};
   final _widths = <int, double>{};
@@ -86,6 +91,7 @@ class PdfFont {
       _codespace(doc.decode(enc));
     } else if (enc is PdfName && enc.name.startsWith('Identity')) {
       _identityLatin = false;
+      _lengthKnown = true;
     }
     final kids = doc.get(d['DescendantFonts']);
     final cid = kids is List && kids.isNotEmpty ? doc.get(kids.first) : null;
@@ -129,6 +135,7 @@ class PdfFont {
     String lower,
   ) {
     _ranges = const [(1, 0, 0xFF)];
+    _lengthKnown = true;
     final first = doc.get(d['FirstChar']);
     final widths = doc.get(d['Widths']);
     if (first is int && widths is List) {
@@ -139,8 +146,7 @@ class PdfFont {
     }
     final descriptor = _fontDescriptor(doc, d);
     final missing = doc.get(descriptor?['MissingWidth']);
-    // The 14 standard fonts come without widths: about half an em, a
-    // little less so that a gap is never missed.
+    // About half an em, a little less so that a gap is never missed.
     _defaultWidth = missing is num && missing > 0 ? missing.toDouble() : 450;
     if (sub == 'Type3') {
       // Widths in glyph space: scaled by the font matrix to thousandths.
@@ -195,6 +201,14 @@ class PdfFont {
       final u = glyphText(n);
       if (u != null) _unicode[c] = u;
     }
+    // The 14 standard fonts may come without widths: every reader has them.
+    if (_widths.isEmpty && sub != 'Type3') {
+      final known = standardWidths(lower, bold: bold, italic: italic);
+      if (known == null) return;
+      for (final e in _unicode.entries) {
+        if (known(e.value) case final w?) _widths[e.key] = w;
+      }
+    }
   }
 
   /// A ToUnicode map: `bfchar` and `bfrange`, and the code lengths.
@@ -210,7 +224,7 @@ class PdfFont {
         continue;
       }
       switch (t.word) {
-        case 'begincodespacerange':
+        case 'begincodespacerange' when !_lengthKnown:
           _ranges = [];
           _readCodespace(lex);
         case 'beginbfchar':

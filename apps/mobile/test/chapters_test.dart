@@ -12,6 +12,7 @@ import 'package:kotoba_companion/player/player_screen.dart';
 import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/protocol/book_text.dart';
 import 'package:kotoba_companion/protocol/models.dart';
+import 'package:kotoba_companion/protocol/text_models.dart';
 import 'package:kotoba_companion/screens/home_shell.dart'
     show homeTab, kDownloadsTab, kLibraryTab;
 import 'package:kotoba_companion/state/app_state.dart';
@@ -69,7 +70,10 @@ class _Api extends FakeApi {
   }
 
   @override
-  Future<List<StreamChunk>> getChunks(String docId) async => chunks;
+  Future<List<StreamChunk>> getChunks(
+    String docId, {
+    void Function(List<TextChunk> chunks)? onText,
+  }) async => chunks;
   @override
   Future<List<double?>> getDurations(String d, String e, String v) async => [
     120,

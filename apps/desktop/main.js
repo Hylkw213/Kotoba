@@ -505,6 +505,16 @@ async function start() {
         ],
       });
     }
+    const cxx = gpuInfo.flavor === "rocm" ? gpuMod.missingCxxHeaders({ osRelease: osRelease() }) : null;
+    if (cxx) {
+      return fail("Your AMD GPU needs one more thing", cxx.detail, {
+        command: cxx.command,
+        buttons: [
+          { id: "retry", label: "Check again" },
+          { id: "use-cpu", label: "Use CPU instead" },
+        ],
+      });
+    }
 
     const paths = pathsMod.resolvePaths({
       env: process.env,

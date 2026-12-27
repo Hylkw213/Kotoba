@@ -41,13 +41,15 @@ const MORE_FOLDS_RE = new RegExp(`[${Object.keys(MORE_FOLDS).join("")}]`, "g");
  * other, and folds curly apostrophes (U+2018, U+2019) to the straight
  * one, so either way of writing "don't" finds the other. NFD decomposes
  * `é` to `e` + combining acute; the combining range U+0300–U+036F is then
- * dropped. "Straße", "Æsop" and "Łódź" fold to "strasse", "aesop" and
+ * dropped. What is left goes back together: が and 각 are letters of their
+ * own, not か and 가 with something on top. "Straße", "Æsop" and "Łódź" fold to "strasse", "aesop" and
  * "lodz". Used by the in-book search and the library search, and the
  * phone's search folds the same way. */
 export function normalizeForSearch(s: string): string {
   return s
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .normalize("NFC")
     .replace(/[\u2018\u2019]/g, "'")
     .toLowerCase()
     .replace(MORE_FOLDS_RE, (c) => MORE_FOLDS[c]);

@@ -31,9 +31,14 @@ Future<Uri?> coverArtUri({
   Uri Function(File) toUri = coverUriFor,
 }) async {
   try {
-    if (await saved.exists()) return toUri(saved);
     final name = docId.replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_');
     final f = File(p.join(cacheDir.path, '$name.img'));
+    if (LocalBooks.owns(docId) && !await f.exists() && await saved.exists()) {
+      // Beside the book, where the content provider lets nobody read.
+      await f.parent.create(recursive: true);
+      await saved.copy(f.path);
+    }
+    if (!LocalBooks.owns(docId) && await saved.exists()) return toUri(saved);
     if (await f.exists()) return toUri(f);
     final a = api();
     if (a == null || LocalBooks.owns(docId)) return null;

@@ -23,6 +23,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .extract import SUPERSCRIPT_END, SUPERSCRIPT_START
+from .language import join_lines as _join_cjk
 
 _SOFT_HYPHEN = "­"
 
@@ -81,6 +82,8 @@ _WIDE_RE = re.compile(r"([，？！：；（）]+)")
 # Chinese and Japanese writing, with the punctuation only they have.
 _CJK_RE = re.compile(r"[\u3000-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003ffff]")
 
+_KANA_RE = re.compile(r"[\u3041-\u30ff]")
+
 
 def keeps_wide(text: str) -> bool:
     """Whether full-width punctuation belongs in `text`: it is Chinese or
@@ -94,8 +97,11 @@ def nfkc(text: str, wide: bool | None = None) -> str:
     if _WIDE_RE.search(text) and (keeps_wide(text) if wide is None else wide):
         parts = _WIDE_RE.split(text)
         parts[::2] = [unicodedata.normalize("NFKC", part) for part in parts[::2]]
-        return "".join(parts)
-    return unicodedata.normalize("NFKC", text)
+        text = "".join(parts)
+    else:
+        text = unicodedata.normalize("NFKC", text)
+    # Of the radical some PDFs have instead (U+2F3E), NFKC makes the Chinese one.
+    return text.replace("戶", "戸") if "戶" in text and _KANA_RE.search(text) else text
 
 
 def strip_soft_hyphens(text: str) -> str:
@@ -186,6 +192,8 @@ def dehyphenate_join(prev_line: str, next_line: str, word_counts: Mapping[str, i
             return prev + nxt
         # PDF line-wrap hyphenation: drop the hyphen and join directly
         return prev[:-1] + nxt
+    if "\n" not in _join_cjk(f"{prev[-1]}\n{nxt[0]}"):
+        return prev + nxt
     return prev + " " + nxt
 
 
@@ -216,6 +224,8 @@ def should_stitch(prev_block_text: str, next_block_text: str) -> bool:
     if prev[-1] in _SENTENCE_END_CHARS:
         return False
     first = nxt[0]
+    if _CJK_RE.match(prev[-1]) and _CJK_RE.match(first):
+        return True  # no capitals to go by, but no full stop either
     return first.isalpha() and first.islower()
 
 

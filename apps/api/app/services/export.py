@@ -77,7 +77,7 @@ from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.progress import ProgressTracker
 from app.services.scheduler import GUARD_MAX_S_PER_CHAR, GUARD_MIN_S_PER_CHAR, _duration_guard_degraded
-from app.services.scheduler.job_runner import _landed_from_disk
+from app.services.scheduler.job_runner import _landed_from_disk, describe_exc
 
 logger = logging.getLogger(__name__)
 
@@ -149,13 +149,25 @@ async def sweep_orphan_exports(db: Database, *, min_age_s: float = ORPHAN_MIN_AG
     (Windows can't delete an open file; the job row goes anyway), and an
     app stopped mid-encode (Windows stops the api with taskkill /F, so the
     cleanup in `_assemble` never runs, and the retry writes a new file).
-    A file still open is skipped and tried again next time."""
+    A file still open is skipped and tried again next time. The same for the
+    working folder (`.parts-<job id>`) of an export that isn't running or
+    waiting any more."""
     cur = await db.execute("SELECT result_path FROM jobs WHERE kind = 'export' AND result_path IS NOT NULL")
     keep = {_same_file_key(Path(r[0])) for r in await cur.fetchall()}
+    cur = await db.execute("SELECT id FROM jobs WHERE kind = 'export' AND status IN ('pending', 'running')")
+    working = {f".parts-{r[0]}" for r in await cur.fetchall()}
     now = datetime.datetime.now().timestamp()
 
     def sweep() -> int:
         removed = 0
+        for d in get_docs_dir().glob("*/exports/.parts-*"):
+            try:
+                if d.name in working or now - d.stat().st_mtime < min_age_s:
+                    continue
+            except OSError:
+                continue
+            audio_store.remove_tree(d, True)
+            removed += not d.exists()
         for f in get_docs_dir().glob("*/exports/exp-*"):
             main = f.with_name(f.name.removesuffix(".timeline.json"))
             if _same_file_key(main) in keep:
@@ -736,6 +748,7 @@ async def _run_export(
         # chunks are passed to `_assemble` so it knows not to look for their
         # (nonexistent) cached audio.
         skipped_ids: set[str] = set()
+        last_refusal = ""
 
         if pending:
             await engines.acquire(engine_id)
@@ -772,6 +785,7 @@ async def _run_export(
                         job_id, chunk["id"], exc,
                     )
                     skipped_ids.add(chunk["id"])
+                    last_refusal = describe_exc(exc)
                     tracker.advance(1, weight=_estimate_chunk_duration_s(chunk))
                     tracker.set_stage("synthesizing", f"synthesizing {int(tracker.done)}/{int(tracker.total)} chunks")
                     await publish(force=True)
@@ -791,6 +805,9 @@ async def _run_export(
                 # `_assemble`'s decode/encode ticks (see `publish` usage
                 # below), which fire far more often than that.
                 await publish(force=True)
+
+        if len(skipped_ids) == len(included):
+            raise ValueError(f"no part of it could be made into audio ({last_refusal})")
 
         # `_assemble` drives the tracker itself from here -- "decoding"
         # then "encoding", each `set_stage(..., total=..., unit=...)` with
@@ -1320,12 +1337,13 @@ async def _assemble(
     # Pre-calculate total audio duration for decoding stage (for accurate
     # progress rate tracking in audio-seconds per compute-second).
     pauses = chunk_pause.tail_pauses_ms(chunks, skip_audio_ids)
+    parts = parts_dir or audio_store.chunk_audio_dir(doc_id, engine_id, voice_id, speed)
     decoding_total_s = 0.0
     for chunk in chunks:
         if chunk["id"] in skip_audio_ids:
             continue
         gap_ms = pauses[chunk["id"]]
-        sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk["id"]) or {}
+        sidecar = _part_sidecar(parts, chunk["id"])
         duration_s = float(sidecar.get("duration_s") or 0.0)
         decoding_total_s += (gap_ms / 1000.0) + duration_s
 
@@ -1345,7 +1363,11 @@ async def _assemble(
             await publish(force=True)
 
     try:
-        with tempfile.TemporaryDirectory(prefix=f"audiobook-export-{job_id}-") as tmp:
+        # The whole book uncompressed, about 170 MB an hour: next to the book,
+        # not in /tmp, which is memory on many Linux systems.
+        if parts_dir is not None:
+            parts_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=f"audiobook-export-{job_id}-", dir=parts_dir) as tmp:
             tmp_path = Path(tmp)
             list_lines: list[str] = []
             cumulative_ms = 0.0
@@ -1380,9 +1402,7 @@ async def _assemble(
                     continue
                 pad_ms = pauses[chunk["id"]]
                 audio_start_ms = cumulative_ms
-                opus_path = (
-                    parts_dir or audio_store.chunk_audio_dir(doc_id, engine_id, voice_id, speed)
-                ) / f"{chunk['id']}.opus"
+                opus_path = parts / f"{chunk['id']}.opus"
                 wav_path = tmp_path / f"seg-{seq:05d}.wav"
                 gain_db = await asyncio.to_thread(voice_levels.gain_db, opus_path)
                 await _decode_opus_to_wav(opus_path, wav_path, pad_ms, gain_db)
@@ -1411,6 +1431,9 @@ async def _assemble(
 
             if current_chapter_id is not None:
                 chapter_bounds[current_chapter_id]["end"] = cumulative_ms
+
+            # One whose parts were all left out has nothing to go to.
+            chapter_bounds = {c: b for c, b in chapter_bounds.items() if b["end"] > b["start"]}
 
             list_txt = tmp_path / "list.txt"
             list_txt.write_text("\n".join(list_lines) + "\n", encoding="utf-8")

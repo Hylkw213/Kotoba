@@ -689,7 +689,14 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     if (_flushing) return;
     _flushing = true;
     try {
-      for (final id in pendingDelivered.toList()) {
+      final tried = <String>{};
+      // One can be added while another is being sent.
+      while (true) {
+        final id = pendingDelivered
+            .where((i) => !tried.contains(i))
+            .firstOrNull;
+        if (id == null) break;
+        tried.add(id);
         final api = app.api;
         if (api == null || !app.isConnected) break;
         try {
@@ -698,6 +705,11 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           await _savePending();
         } on ApiException catch (e) {
           if (e.unauthorized) app.noteTransportError(e);
+          if (e.notFound) {
+            // Deleted there, or of a computer paired before.
+            pendingDelivered.remove(id);
+            await _savePending();
+          }
           // 501 (older desktop) / 5xx: keep it for the next connect.
         } catch (_) {
           break; // offline: retry on next connect
@@ -766,6 +778,17 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     return c.isEmpty || RegExp(r'^\.+$').hasMatch(c) ? 'audiobook' : c;
   }
 
+  /// [safeName] for a file: Android takes at most 255 characters, and what
+  /// goes with the audio is named after it (".chunks.json.learning.json").
+  static String fileName(String s) {
+    final name = safeName(s), ext = p.extension(name);
+    const most = 150;
+    if (name.length <= most || ext.length > 10) {
+      return name.length <= most ? name : name.substring(0, most);
+    }
+    return '${name.substring(0, most - ext.length).trim()}$ext';
+  }
+
   /// Starts (or resumes) downloading [item] of [doc]. Returns when finished.
   Future<void> start(DocSummary doc, ExportItem item) async {
     final api = app.api;
@@ -785,7 +808,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     a._restart = () => start(doc, item);
     active[item.jobId] = a;
     notifyListeners();
-    final name = safeName(item.filename ?? '${doc.title}.${a.format}');
+    final name = fileName(item.filename ?? '${doc.title}.${a.format}');
     final dest = File(
       p.join(baseDir.path, 'downloads', safeName(item.jobId), name),
     );
@@ -847,6 +870,11 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
         final cover = await api.cover(doc.id);
         if (cover != null) await saveCover(doc.id, cover);
       } catch (_) {}
+      // Removed from the phone while the last of it came in.
+      if (a.cancelledByUser) {
+        await _deleteFolder(dest.parent);
+        throw TransferCancelled();
+      }
       downloads.removeWhere((d) => d.exportId == item.jobId);
       downloads.insert(
         0,
@@ -971,6 +999,12 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     if (a == null || a.status != ActiveStatus.failed || again == null) return;
     active.remove(exportId);
     await again();
+  }
+
+  Future<void> _deleteFolder(Directory dir) async {
+    try {
+      await dir.delete(recursive: true);
+    } catch (_) {}
   }
 
   Future<void> _deletePartial(File dest) async {

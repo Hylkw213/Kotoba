@@ -13,6 +13,7 @@ import android.os.Build
 import android.util.Rational
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
+import java.lang.ref.WeakReference
 
 /**
  * Picture-in-picture: leaving the app while a book plays with its text open
@@ -27,6 +28,13 @@ class SmallWindow(private val activity: Activity, messenger: BinaryMessenger) {
 
     init {
         current = this
+        if (lastMessenger?.get() !== messenger) {
+            // A new Dart, with no player open yet: what the one before it asked
+            // for would make an empty window.
+            lastMessenger = WeakReference(messenger)
+            auto = false
+            playing = false
+        }
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "update" -> {
@@ -103,6 +111,7 @@ class SmallWindow(private val activity: Activity, messenger: BinaryMessenger) {
         // repeat itself when Android makes a new one.
         private var auto = false
         private var playing = false
+        private var lastMessenger: WeakReference<BinaryMessenger>? = null
 
         fun onAction(id: String) {
             current?.channel?.invokeMethod("onAction", id)

@@ -134,8 +134,9 @@ class StreamTimeline {
   );
 }
 
-/// Where to start streaming: the desktop's reading position when it maps to
-/// a chunk of [map], otherwise the beginning. (The offset is chunk-relative
+/// Where to start streaming: the desktop's reading position, or what follows
+/// it when that part is skipped now (a footnote, say); the beginning without
+/// one. (The offset is chunk-relative
 /// seconds, as the desktop stores it, clamped into the chunk.)
 ///
 /// The phone's own saved position ([localMs], saved at [localUpdatedAt]) wins
@@ -150,7 +151,7 @@ int streamStartMs(
   final sid = doc?.resumeSentenceId;
   final desktop = sid == null
       ? null
-      : map.msForSentence(sid, doc!.resumeOffsetS);
+      : map.msForSentenceOrNext(sid, doc!.resumeOffsetS);
   final local = (localMs != null && localMs > 0) ? localMs : null;
   if (local == null) return desktop ?? 0;
   if (desktop == null) return local;

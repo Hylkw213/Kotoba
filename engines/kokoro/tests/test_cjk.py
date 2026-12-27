@@ -33,3 +33,15 @@ def test_a_number_at_the_end():
 def test_marks_have_no_space_on_their_inside():
     tokens = [cjk.Token(w, p) for w, p in [("「", "“"), ("は", "ha"), ("」", "”"), ("と", "to"), ("。", ".")]]
     assert "".join(t.phonemes + t.whitespace for t in cjk._space(tokens)) == "“ha” to. "
+
+
+def test_a_small_or_circled_digit_is_read_as_that_digit():
+    chinese = cjk.Chinese.__new__(cjk.Chinese)  # without its dictionaries
+    chinese._numbers = lambda text: text
+    chinese._cut = list
+    chinese._ipa = lambda word: f"<{word}>"
+    chinese._mark = lambda mark: mark
+    chinese._english = lambda word: word
+    assert [(t.text, t.phonemes) for t in chinese("5m²。①")] == [
+        ("5", "<五>"), ("m", "m"), ("²", "<二>"), ("。", "。"), ("①", "<一>"),
+    ]

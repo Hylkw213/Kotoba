@@ -27,11 +27,12 @@ class SavedPosition {
   /// Seconds into [sentenceId]'s chunk, as the desktop stores positions.
   final double offsetS;
 
-  /// [ms] mapped onto [map] through [sentenceId] when known; [ms] otherwise.
+  /// [ms] mapped onto [map] through [sentenceId] when known (what follows it
+  /// when that part is skipped now); [ms] otherwise.
   int msOn(TimelineMap? map) {
     final sid = sentenceId;
     if (sid == null || map == null) return ms;
-    return map.msForSentence(sid, offsetS) ?? ms;
+    return map.msForSentenceOrNext(sid, offsetS) ?? ms;
   }
 }
 

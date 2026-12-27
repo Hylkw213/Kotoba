@@ -289,6 +289,44 @@ describe("Prefetcher", () => {
     await vi.waitFor(() => expect(decodedPayloads.map(([id]) => id)).toEqual(["c0"]));
   });
 
+  it("a part that failed is tried again after a pause", async () => {
+    let gone = true;
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes("c0.webm") && gone) return jsonResponse(410, { error: "engine down" });
+      return jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
+    });
+    const p = makePrefetcher({ fetchImpl });
+    p.setPlayhead("c0");
+    await vi.waitFor(() => expect(failedChunks.length).toBe(1));
+    p.disarm();
+    gone = false;
+    p.arm();
+    await vi.waitFor(() => expect(decodedPayloads.map(([id]) => id)).toEqual(["c0", "c1", "c2"]));
+  });
+
+  it("goes on after a skipped part that was asked for, in order", async () => {
+    chunks.push(makeChunk("c4", 4), makeChunk("c5", 5));
+    let release = () => {};
+    const slow = new Promise<void>((r) => (release = r));
+    let generation = 0;
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes("c3.webm")) await slow;
+      return jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
+    });
+    const p = makePrefetcher({ fetchImpl, startChunkId: "c0", isChunkSkipped: (c) => c.id === "c3", getGeneration: () => generation });
+    // A click on a sentence in the skipped part: what the player does.
+    p.resetDeliveryAnchor("c3");
+    generation = 1;
+    p.resetDeliveryAnchor("c3");
+    p.requestChunk("c3");
+    p.setPlayhead("c3");
+    await vi.waitFor(() => expect(p.isAwaitingDelivery("c5")).toBe(true));
+    expect(decodedPayloads).toEqual([]); // nothing before the part itself
+    release();
+    await vi.waitFor(() => expect(decodedPayloads.map(([id]) => id)).toEqual(["c3", "c4", "c5"]));
+    expect(decodedPayloads.map(([, d]) => d.generation)).toEqual([1, 1, 1]);
+  });
+
   it("retryFailed() is a no-op when nothing has failed", () => {
     const fetchImpl = vi.fn(async () => jsonResponse(200, {}));
     const p = makePrefetcher({ fetchImpl });

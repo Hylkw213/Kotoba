@@ -20,6 +20,7 @@ Uint8List _pdf(
   bool xref = true,
   String extraTrailer = '',
   String? toUnicode,
+  bool oneByte = false,
 }) {
   final objects = <String>[
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -27,6 +28,8 @@ Uint8List _pdf(
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
     toUnicode == null
         ? '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>'
+        : oneByte
+        ? '<< /Type /Font /Subtype /TrueType /BaseFont /Some /ToUnicode ${5 + 2 * pages.length} 0 R >>'
         : '<< /Type /Font /Subtype /Type0 /BaseFont /Some-CJK /Encoding /Identity-H /ToUnicode ${5 + 2 * pages.length} 0 R >>',
   ];
   for (var i = 0; i < pages.length; i++) {
@@ -206,6 +209,99 @@ void main() {
         ),
       );
       expect(b.blocks.single.text, 'Hello world.');
+    });
+
+    test('three indented paragraphs on a page are paragraphs', () {
+      const long = 'All of the river lay still in the grey light of morning.';
+      final b = StringBuffer('BT /F1 11 Tf 14 TL 72 700 Td\n');
+      for (var i = 0; i < 4; i++) {
+        b.write('16 0 Td (Paragraph $i. $long) Tj -16 0 Td T*\n');
+        b.write('($long And $i went on) Tj T*\n');
+        b.write(i == 1 ? '(and said:) Tj T*\n' : '(until noon.) Tj T*\n');
+      }
+      final doc = readPdf(PdfDocument.open(_pdf(['${b}ET'])));
+      expect(
+        [for (final x in doc.blocks) x.text.substring(0, 12)],
+        ['Paragraph 0.', 'Paragraph 1.', 'Paragraph 2.', 'Paragraph 3.'],
+      );
+    });
+
+    test('a narrow column of centred lines is one paragraph', () {
+      const long = 'All of the river lay still in the grey light of morning.';
+      final doc = readPdf(
+        PdfDocument.open(
+          _pdf([
+            'BT /F1 11 Tf 14 TL 72 700 Td ($long) Tj T* ($long) Tj T* '
+                '($long) Tj 20 -80 Td (I had a spinach) Tj 5 -14 Td '
+                '(and banana) Tj -3 -14 Td (smoothie for) Tj ET',
+          ]),
+        ),
+      );
+      expect(doc.blocks.last.text, 'I had a spinach and banana smoothie for');
+    });
+
+    test('Japanese: no spaces where a line ends, and real characters', () {
+      // Written as Chrome does it, with radicals for some characters.
+      const text = '⻑い⽇にその⼾を⾒ました。次の';
+      final map = StringBuffer('1 begincodespacerange <0000> <FFFF> ')
+        ..write('endcodespacerange ${text.length} beginbfchar\n');
+      for (final (i, c) in text.codeUnits.indexed) {
+        map.write('<${(i + 1).toRadixString(16).padLeft(4, '0')}> ');
+        map.write('<${c.toRadixString(16).padLeft(4, '0')}>\n');
+      }
+      map.write('endbfchar');
+      String hex(int from, int to) => [
+        for (var i = from; i < to; i++)
+          (i + 1).toRadixString(16).padLeft(4, '0'),
+      ].join();
+      final doc = readPdf(
+        PdfDocument.open(
+          _pdf([
+            'BT /F2 12 Tf 16 TL 72 700 Td <${hex(0, 9)}> Tj T* '
+                '<${hex(9, text.length)}> Tj T* <${hex(0, 5)}> Tj ET',
+          ], toUnicode: '$map'),
+        ),
+      );
+      expect(doc.blocks.single.text, '長い日にその戸を見ました。次の長い日にそ');
+    });
+
+    test('the standard fonts have their own widths when none are given', () {
+      // "ill" is narrow and "Wom" wide: a guess glues or splits them.
+      final doc = readPdf(
+        PdfDocument.open(
+          _pdf([
+            'BT /F1 10 Tf 72 700 Td (ill) Tj 9.4 0 Td (will) Tj '
+                '18 0 Td (Wom) Tj 23.33 0 Td (bat) Tj ET',
+          ]),
+        ),
+      );
+      expect(doc.blocks.single.text, 'ill will Wombat');
+    });
+
+    test('references inside arrays in arrays, and dictionaries there', () {
+      Object? read(String s) =>
+          PdfLexer(Uint8List.fromList(s.codeUnits)).next();
+      final a = read('[(ch1) [5 0 R /XYZ null 700 0] << /W 9 0 R >> 1 2 true]');
+      a as List;
+      expect((a[1] as List).first, const PdfRef(5, 0));
+      expect((a[1] as List)[2], isNull);
+      expect((a[2] as PdfDict)['W'], const PdfRef(9, 0));
+      expect(a.sublist(3), [1, 2, true]);
+    });
+
+    test('a font with one byte a letter, whose map says two', () {
+      final doc = readPdf(
+        PdfDocument.open(
+          _pdf(
+            ['BT /F2 11 Tf 72 700 Td (ABBA) Tj ET'],
+            toUnicode:
+                '1 begincodespacerange <0000> <FFFF> endcodespacerange '
+                '2 beginbfchar <0041> <0078> <0042> <0079> endbfchar',
+            oneByte: true,
+          ),
+        ),
+      );
+      expect(doc.blocks.single.text, 'xyyx');
     });
 
     test('a font with a ToUnicode map', () {

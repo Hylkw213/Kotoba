@@ -58,6 +58,11 @@ async def test_validation(client):
     assert (await client.get("/api/stats?from=nope")).status_code == 422
 
 
+async def test_a_range_at_the_edge_of_the_calendar(client):
+    for query in ("to=0001-01-01", "from=9999-12-30&to=9999-12-31", "from=0001-01-01&to=0001-01-02&tz_offset=60"):
+        assert (await client.get(f"/api/stats?{query}")).status_code == 422, query
+
+
 async def test_per_day_per_book_and_range(client):
     await add_doc(client, "d1", "Alpha")
     await add_doc(client, "d2", "Beta")
