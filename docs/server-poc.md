@@ -70,7 +70,8 @@ Settings go in `.env`; run `up` again after a change:
 ### With ready-made images
 
 `deploy/compose.yml` and `deploy/env.example` (saved as `.env`) are all it takes,
-without the source: `docker compose up -d`, and `docker compose logs server` for
+without the source: `mkdir -p data/home/Books && docker compose up -d` (made by
+Docker, the books folder would be root's), and `docker compose logs server` for
 the address and the code. Update with
 `docker compose pull && docker compose up -d`. **The images aren't published
 yet**: the workflow "Server images" does that, by hand.
@@ -179,7 +180,10 @@ at least part of the time. So these are on the low side:
 The images take about 19 GB of disk with a GPU. Prepared audio is about 0.5 MB
 a minute.
 
-`apps/mobile/tool/e2e_server.dart` plays the phone. With it, these worked
-when phones still paired by a code: pairing, adding a book, preparing, exporting and downloading it, reconnecting after the
-server restarts, and syncing a position and a bookmark. Not tried yet: a real
-phone over Wi-Fi, real Docker, starting at boot, and days of use.
+Also on 2026-12-27, `deploy/compose.yml` ran in Docker on a laptop (CPU only,
+images built there: 6.4 GB on disk). In a browser: first visit, adding a book,
+backing up, downloading that backup, and restoring it (Kotoba was back in 9
+seconds). With `apps/mobile/tool/e2e_server.dart` playing the phone: signing in,
+adding, preparing, exporting and downloading a book, signing out. Not tried yet:
+a real phone over Wi-Fi, the AMD images in Docker, the "Server images" workflow,
+a reverse proxy, starting at boot, and days of use.

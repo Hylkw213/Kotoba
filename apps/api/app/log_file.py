@@ -24,4 +24,5 @@ def start() -> None:
     root = logging.getLogger()
     root.addHandler(handler)
     root.setLevel(min(root.level, logging.INFO))
-    logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per poll of an engine
+    for name in ("httpx", "httpx2"):  # a line for every poll of an engine
+        logging.getLogger(name).setLevel(logging.WARNING)

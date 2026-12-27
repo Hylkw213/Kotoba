@@ -42,6 +42,8 @@ if _log_file:
     _handler = RotatingFileHandler(_log_file, maxBytes=5_000_000, backupCount=1, encoding="utf-8")
     _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     logging.getLogger().addHandler(_handler)
+    for _name in ("httpx", "httpx2"):  # a line for every voice file
+        logging.getLogger(_name).setLevel(logging.WARNING)
 logger = logging.getLogger("common.run")
 
 

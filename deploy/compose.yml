@@ -1,6 +1,7 @@
 # Kotoba on an always-on server, with ready-made images. Put this file and
 # .env (from env.example, next to it) in a folder of their own, then:
 #
+#   mkdir -p data/home/Books       # yours, not root's: books go here
 #   docker compose up -d
 #   docker compose logs server     # the address, and the code to set it up
 #

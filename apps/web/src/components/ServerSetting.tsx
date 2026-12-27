@@ -16,7 +16,7 @@ export function describeEvent(e: ServerEvent, phoneName: (id: string) => string)
   switch (e.type) {
     case "browser_signed_in": return `${e.browser} signed in from ${e.ip}`;
     case "wrong_password": return `Wrong password from ${e.ip}`;
-    case "password_set": return "The password was changed";
+    case "password_set": return "A new password was set";
     case "paired": return `${(e.device as { name?: string })?.name ?? "A phone"} signed in`;
     case "unpaired": return `${(e.device as { name?: string })?.name ?? "A phone"} signed out`;
     case "connected": return `${phoneName(String(e.deviceId))} connected`;
