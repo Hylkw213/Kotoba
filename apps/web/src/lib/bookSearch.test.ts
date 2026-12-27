@@ -88,6 +88,15 @@ describe("normalizeForSearch", () => {
     expect(normalizeForSearch("Æsop Œuvre Ørsted Łódź Đorđe Iı")).toBe("aesop oeuvre orsted lodz dorde ii");
   });
 
+  it("keeps the letters of Japanese and Korean whole", () => {
+    const text = { ...makeText(), blocks: placeInDocument([makeBlock("b1", "c1", 1, ["私はがくせいです。", "각하가 왔다."])]) } as DocumentText;
+    expect(searchBook(text, "か").total).toBe(0);
+    expect(searchBook(text, "각하").total).toBe(1);
+    expect(searchBook(text, "하ᄀ").total).toBe(0);
+    const { hits } = searchBook(text, "がくせい".normalize("NFD"));
+    expect(hits[0].sentenceText.slice(hits[0].matchStart, hits[0].matchEnd)).toBe("がくせい");
+  });
+
   it("finds a folded letter and highlights the original", () => {
     const text = {
       ...makeText(),

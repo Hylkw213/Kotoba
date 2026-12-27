@@ -142,6 +142,11 @@
                 <action android:name="android.intent.action.MEDIA_BUTTON"/>
             </intent-filter>
         </receiver>
+        <!-- The transfer notification's icon (lib/platform.dart): one colour, as
+             Android draws the app's own icon there as a white blob. -->
+        <meta-data
+            android:name="app.kotoba.companion.notification_icon"
+            android:resource="@drawable/ic_stat_kotoba"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

@@ -76,7 +76,8 @@ def _duration_guard_degraded(text: str, duration_s: float) -> bool:
     if not audio_store.has_speakable_text(text):
         return False  # silent filler clip (see `audio_store.silent_synth`)
     n = max(spoken_length(text), 1)
-    return duration_s > n * tunables.GUARD_MAX_S_PER_CHAR or duration_s < n * tunables.GUARD_MIN_S_PER_CHAR
+    longest = max(n * tunables.GUARD_MAX_S_PER_CHAR, tunables.GUARD_SHORT_S)
+    return duration_s > longest or duration_s < n * tunables.GUARD_MIN_S_PER_CHAR
 
 
 def _is_engine_unreachable_exc(exc: Exception) -> bool:
@@ -109,8 +110,8 @@ def _is_engine_side_exc(exc: Exception) -> bool:
 async def reclassify_stale_degraded_chunks(db: Database) -> int:
     """Idempotent startup migration: re-checks every `degraded` `chunk_audio`
     row's sidecar against the duration guard (bounded against
-    `normalized_text`) and flips it to `ready` when the engine's own
-    `meta.degraded` was not the reason and the guard now passes. Cheap: one
+    `normalized_text`) and flips it to `ready` when the guard now passes and
+    the engine's own `meta.degraded` was not the reason. Cheap: one
     query plus one cached `chunks.json` read per affected document, no
     re-synthesis. Called once from `app.main`'s lifespan before the
     scheduler starts. Returns the number of rows flipped."""
@@ -130,8 +131,7 @@ async def reclassify_stale_degraded_chunks(db: Database) -> int:
         sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk_id)
         if sidecar is None:
             continue
-        if (sidecar.get("meta") or {}).get("degraded"):
-            continue  # the engine itself flagged this one; still degraded
+        by_engine = bool((sidecar.get("meta") or {}).get("degraded"))
         duration_s = sidecar.get("duration_s")
         if duration_s is None:
             continue
@@ -139,6 +139,10 @@ async def reclassify_stale_degraded_chunks(db: Database) -> int:
         if chunk is None:
             continue
         normalized_text = chunk.get("normalized_text") or chunk.get("text") or ""
+        # The engine itself flagged this one; still degraded. Not a word or two:
+        # its guard found all of those too slow (`GUARD_SHORT_S`).
+        if by_engine and spoken_length(normalized_text) * tunables.GUARD_MAX_S_PER_CHAR >= tunables.GUARD_SHORT_S:
+            continue
         if _duration_guard_degraded(normalized_text, duration_s):
             continue  # still legitimately out of bounds
         await audio_store.set_status(

@@ -167,6 +167,9 @@ def make_plan(root: Path, books: list[Book], ignored: set[str], *, progress: Cal
         for e in entries
         if not e.is_dir or e.name.endswith(".sdr")
     }
+    # And the names of books whose file is gone or that are in the Trash: two
+    # books with one path are one to a sync (#356).
+    taken |= {str(PurePosixPath(path).with_suffix("")).casefold() for path in ignored.union(b.path for b in books)}
 
     groups: dict[tuple[str, str], list[Book]] = {}
     for book in books:

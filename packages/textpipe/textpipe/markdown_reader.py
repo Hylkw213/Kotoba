@@ -44,7 +44,7 @@ def _parser() -> MarkdownIt:
 class MarkdownBook(GeneratedBook):
     def __init__(self, path: str | Path):
         super().__init__(path)
-        text = decode_text(read_limited(path))
+        text = decode_text(read_limited(path)).replace("\f", "\n\n")  # a page break; not allowed in XML
         front = _FRONT_MATTER_RE.match(text)
         if front:
             text = text[front.end() :]

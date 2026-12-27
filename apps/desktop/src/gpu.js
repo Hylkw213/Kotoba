@@ -70,6 +70,45 @@ function permissionHelp() {
   };
 }
 
+// What gives a distro the C++ standard library's headers, by os-release ID.
+// Debian's g++ and Arch's gcc bring libatomic along, which the ROCm torch
+// needs too; Fedora's gcc-c++ doesn't.
+/** @type {[RegExp, string][]} */
+const CXX_INSTALL = [
+  [/arch/, "sudo pacman -S --needed gcc"],
+  [/fedora|rhel/, "sudo dnf install -y gcc-c++ libatomic"],
+  [/debian|ubuntu/, "sudo apt install -y g++"],
+];
+
+// ROCm only: MIOpen compiles GPU kernels while it runs, against the system's
+// C++ headers. Without them no voice ever loads, and all it says is
+// "miopenStatusUnknownError" (#363). Returns the help to show, or null when
+// they are there -- or on a distro not in CXX_INSTALL, which may keep them
+// somewhere else: better to try than to stop a computer that works.
+/** @param {{ osRelease?: Record<string, string>, list?: (dir: string) => string[], exists?: (p: string) => boolean }} [host] */
+function missingCxxHeaders({ osRelease = {}, list = nodeList, exists = nodeExists } = {}) {
+  const id = `${osRelease.ID || ""} ${osRelease.ID_LIKE || ""}`.toLowerCase();
+  const command = CXX_INSTALL.find(([re]) => re.test(id))?.[1];
+  if (!command) return null;
+  const root = "/usr/include/c++";
+  if (list(root).some((version) => exists(path.posix.join(root, version, "type_traits")))) return null;
+  return {
+    command,
+    detail:
+      "To make speech on an AMD GPU, Kotoba needs the C++ compiler’s files, and this computer doesn’t " +
+      "have them. Install them with the command below. Or run Kotoba on the CPU instead: it works the " +
+      "same, just slower.",
+  };
+}
+
+function nodeList(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
 function nodeExists(p) {
   return fs.existsSync(p);
 }
@@ -120,4 +159,4 @@ function fallbackWarning(fallbackFrom) {
   };
 }
 
-module.exports = { detect, detectHost, hostOptions, choiceFromSettings, fallbackWarning, permissionHelp, CHOICES, GPU_FLAVORS };
+module.exports = { detect, detectHost, hostOptions, choiceFromSettings, fallbackWarning, permissionHelp, missingCxxHeaders, CHOICES, GPU_FLAVORS };

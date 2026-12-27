@@ -133,6 +133,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     onLearningChanged: () {
       player.refreshLearning();
       app.bumpLibrary(); // the Learning shelf, and the copy kept offline
+      unawaited(app.syncSettings()); // "Saved words" with the first language
     },
     // The computer moved a book's place: the Continue card follows (#246).
     onPositionChanged: app.bumpLibrary,

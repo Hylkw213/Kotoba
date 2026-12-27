@@ -13,6 +13,7 @@ import pytest
 
 from app import config
 from app.config import get_docs_dir
+from app.services.doc_language import LANGUAGE_VERSION
 from app.services.events import GLOBAL_TOPIC, REMOTE_TOPIC
 from app.services.learning import assets, editions, embed, reference, translate, worker
 from tests.dbwrite import write
@@ -58,8 +59,14 @@ def models(monkeypatch):
 async def two_books(client):
     await add_doc(client, "es", ES)
     await add_doc(client, "en", EN)
+    # With the version, so the backfill of the app's start leaves them alone
+    # (on a busy computer it runs after this, and guessed another language).
     for code in ("es", "en"):
-        await write(client.app.state.db, "UPDATE documents SET language = ? WHERE id = ?", (code, code))
+        await write(
+            client.app.state.db,
+            "UPDATE documents SET language = ?, language_version = ? WHERE id = ?",
+            (code, LANGUAGE_VERSION, code),
+        )
 
 
 async def settled(client, doc_id="es"):

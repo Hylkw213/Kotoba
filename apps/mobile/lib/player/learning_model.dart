@@ -65,9 +65,13 @@ class LearningModel extends ChangeNotifier {
 
   bool get canLookUp => language() != null && api() != null;
 
+  /// The newest [load]: an older one can get its answer later.
+  int _asked = 0;
+
   Future<void> load() async {
+    final asked = ++_asked;
     final path = textPath == null ? null : learningSidecarPath(textPath!);
-    if (path != null) {
+    if (path != null && _reference == null) {
       try {
         if (await File(path).exists()) {
           _reference = await readJsonFile(path, _fromJson);
@@ -78,11 +82,19 @@ class LearningModel extends ChangeNotifier {
     final a = api();
     if (a == null) return;
     try {
-      _reference = await a.getReferenceText(docId);
-      _byEntry = null;
-      _changed();
+      final r = await a.getReferenceText(docId);
+      if (asked != _asked) return;
+      // The same again: the text on screen needn't be laid out anew.
+      final other = jsonEncode(r?.toJson()) != jsonEncode(_reference?.toJson());
+      if (other) {
+        _reference = r;
+        _byEntry = null;
+        _changed();
+      }
       // Only beside a text that is saved: nothing is left behind otherwise.
-      if (path != null && await File(textPath!).exists()) {
+      if (path != null &&
+          (other || !await File(path).exists()) &&
+          await File(textPath!).exists()) {
         await writeReference(textPath!, _reference);
       }
     } catch (_) {
@@ -146,12 +158,22 @@ class LearningModel extends ChangeNotifier {
   Iterable<int>? wordEnds(String chapterId, String sentenceId) =>
       _words[chapterId]?[sentenceId]?.map((t) => t.end);
 
+  /// They are found in another way now (a new dictionary, another language).
+  void forgetWords() {
+    _found++;
+    _words.clear();
+    _loading.clear();
+  }
+
+  int _found = 0;
+
   Future<void> _fetchWords(String chapterId) async {
+    final found = _found;
     try {
       final w = await api()?.chapterWords(docId, chapterId);
-      if (w != null) _words[chapterId] = w;
+      if (w != null && found == _found) _words[chapterId] = w;
     } finally {
-      if (!_words.containsKey(chapterId)) {
+      if (found == _found && !_words.containsKey(chapterId)) {
         unawaited(_loading.remove(chapterId)?.catchError((Object _) {}));
       }
     }

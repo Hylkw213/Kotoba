@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,7 @@ import 'package:kotoba_companion/platform.dart';
 import 'package:kotoba_companion/protocol/kotoba_api.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/state/app_state.dart';
+import 'package:kotoba_companion/state/computer_library.dart';
 import 'package:kotoba_companion/state/download_manager.dart';
 import 'package:kotoba_companion/state/export_tracker.dart';
 import 'package:kotoba_companion/state/inbox_manager.dart';
@@ -95,9 +97,37 @@ class FakeApi extends KotobaApi {
   @override
   Future<String?> timelineJson(String exportId) async => null;
   @override
-  Future<void> markDelivered(String exportId) async {}
+  Future<void> markDelivered(String exportId) async {
+    delivered.add(exportId);
+    await deliverHold?.future;
+    if (goneThere.contains(exportId)) throw ApiException(404, 'none');
+  }
+
+  final delivered = <String>[];
+  final goneThere = <String>{};
+  Completer<void>? deliverHold;
+
+  /// Holds back the cover, the last thing fetched with a file.
+  Completer<void>? coverHold;
   @override
-  Future<List<DocSummary>> listDocs() async => [_doc];
+  Future<Uint8List?> cover(String docId) async {
+    await coverHold?.future;
+    return null;
+  }
+
+  @override
+  Future<List<DocSummary>> listDocs() async {
+    listed++;
+    await listHold?.future;
+    return [_doc];
+  }
+
+  int listed = 0;
+  Completer<void>? listHold;
+  @override
+  Future<List<PhoneCollection>> listCollections() async => const [];
+  @override
+  Future<DesktopQueue> desktopQueue() async => const DesktopQueue();
   @override
   Future<List<ExportItem>> listExports(
     String docId, {
@@ -464,6 +494,86 @@ void main() {
       r.app.status = ConnStatus.searching;
       await r.tracker.tick();
       expect(r.api.runningCalls, 0);
+    });
+  });
+
+  group('a file', () {
+    const item = ExportItem(
+      jobId: 'x1',
+      status: 'done',
+      progress: 100,
+      format: 'm4b',
+    );
+    Future<void> until(bool Function() ok) async {
+      for (var i = 0; i < 200 && !ok(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(ok(), isTrue);
+    }
+
+    test('of a book removed meanwhile does not come back', () async {
+      final r = await Rig.make();
+      r.api.coverHold = Completer<void>();
+      final done = r.downloads.start(_doc, item);
+      final folder = Directory('${r.tmp.path}/downloads/x1');
+      await until(() => folder.existsSync());
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await r.downloads.removeFromPhone('d1');
+      r.api.coverHold!.complete();
+      await done;
+      expect(r.downloads.downloads, isEmpty);
+      expect(r.downloads.active, isEmpty);
+      expect(folder.existsSync(), isFalse);
+    });
+
+    test(
+      'the library is read again after a change while it was being read',
+      () async {
+        final r = await Rig.make();
+        r.api.listHold = Completer<void>();
+        final library = ComputerLibrary(app: r.app, downloads: r.downloads);
+        addTearDown(library.dispose);
+        await until(() => r.api.listed == 1);
+        r.app.bumpLibrary(); // "Mark as finished", say
+        r.app.bumpLibrary();
+        await Future<void>.delayed(Duration.zero);
+        r.api.listHold!.complete();
+        await until(() => r.api.listed == 2);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(r.api.listed, 2);
+      },
+    );
+
+    test('of a book with a very long title is saved', () async {
+      final r = await Rig.make();
+      await r.downloads.start(
+        DocSummary(
+          id: 'd1',
+          title: 'On the origin of species ' * 12,
+          filename: 'o.pdf',
+          format: 'pdf',
+          status: 'ready',
+          hasCover: false,
+        ),
+        item,
+      );
+      expect(r.downloads.downloads, hasLength(1));
+      expect(r.downloads.downloads.single.path, endsWith('.m4b'));
+    });
+
+    test('is reported once: also one that came in meanwhile, and one the '
+        'computer no longer has', () async {
+      final r = await Rig.make();
+      r.api.deliverHold = Completer<void>();
+      r.downloads.pendingDelivered.add('old');
+      r.api.goneThere.add('old');
+      final first = r.downloads.flushDelivered();
+      r.downloads.pendingDelivered.add('later');
+      await r.downloads.flushDelivered();
+      r.api.deliverHold!.complete();
+      await first;
+      expect(r.api.delivered, ['old', 'later']);
+      expect(r.downloads.pendingDelivered, isEmpty);
     });
   });
 

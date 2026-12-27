@@ -14,6 +14,7 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const tls = require("node:tls");
+const zlib = require("node:zlib");
 
 const { PhoneService } = require("../src/phone");
 const { isAllowed, tokenBucket } = require("../src/phone/server");
@@ -58,6 +59,12 @@ async function fakeApi() {
       if (req.url === "/api/settings") {
         if (req.method === "PUT" && body.toString().includes("bad_value")) return json(res, 422, { detail: [{ loc: ["body", "skip_back_s"], msg: "bad" }] });
         return json(res, 200, { library_folder_path: "/home/u/Books", default_speed: 1.5, auto_rewind: true, skip_back_s: 15, skip_forward_s: 30, start_at_body: false, languages_learning: ["es"] });
+      }
+      if (/^\/api\/docs\/d1\/(text|chunks)$/.test(req.url) && req.headers["accept-encoding"] === "gzip") {
+        // Like the api's GZipMiddleware.
+        const data = zlib.gzipSync(JSON.stringify({ chunks: ["é".repeat(5000)] }));
+        res.writeHead(200, { "content-type": "application/json", "content-encoding": "gzip", "content-length": data.length });
+        return res.end(data);
       }
       if (req.url === "/api/docs/d1") return json(res, 200, { id: "d1", title: "Moby Dick" });
       if (req.url === "/api/docs/d1/settings" && req.method === "PATCH") {
@@ -151,7 +158,7 @@ async function fakePhone({ fingerprint, pin = fingerprint, handshake = true } = 
           try {
             json = JSON.parse(text);
           } catch {}
-          resolve({ status: res.statusCode, headers: res.headers, text, json });
+          resolve({ status: res.statusCode, headers: res.headers, text, json, raw: Buffer.concat(chunks) });
         });
       });
       req.on("error", reject);
@@ -943,4 +950,25 @@ test("SSE /api/phone/remote streams through the proxy unbuffered and survives pa
   assert.equal(decodeURIComponent(s.api.seen.at(-1).headers["x-kotoba-device-name"]), "Pixel");
   // phone hang-up propagates to the api so it can publish the disconnect
   await until(() => s.api.sseClosed.count === 1, 3000, "upstream closed");
+});
+
+test("a book's text goes compressed to a phone that asks for it, and only then (#354)", async (t) => {
+  const s = await setup(t);
+  const { res } = await s.pair();
+  const auth = authOf(res.json);
+  const ask = { ...auth, "accept-encoding": "gzip", "x-kotoba-accept-encoding": "gzip" };
+  for (const p of ["/api/docs/d1/text", "/api/docs/d1/chunks"]) {
+    const r = await s.phone.request({ path: p, headers: ask });
+    assert.equal(r.headers["content-encoding"], "gzip");
+    assert.equal(JSON.parse(zlib.gunzipSync(r.raw).toString()).chunks[0].length, 5000);
+    assert.equal(s.api.seen.at(-1).headers["x-kotoba-accept-encoding"], undefined);
+  }
+  // A phone app from before this says "accept-encoding: gzip" (Dart's
+  // HttpClient does on every request) but can't unpack it.
+  const old = await s.phone.request({ path: "/api/docs/d1/text", headers: { ...auth, "accept-encoding": "gzip" } });
+  assert.equal(old.headers["content-encoding"], undefined);
+  assert.equal(old.json.ok, true);
+  // Never audio.
+  await s.phone.request({ path: "/api/docs/d1/audio/chunk-00001.opus", headers: ask });
+  assert.equal(s.api.seen.at(-1).headers["accept-encoding"], "identity");
 });

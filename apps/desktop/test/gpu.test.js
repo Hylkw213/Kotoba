@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { detect, permissionHelp, choiceFromSettings } = require("../src/gpu");
+const { detect, permissionHelp, missingCxxHeaders, choiceFromSettings } = require("../src/gpu");
 
 // A host described as data: which paths exist and which this user can open.
 function host({ exists = [], access = [], renderNodes = ["/dev/dri/renderD128"] } = {}) {
@@ -108,4 +108,19 @@ test("gpu: fallbackWarning names the missing GPU", () => {
   const { fallbackWarning } = require("../src/gpu");
   assert.match(fallbackWarning("cuda").detail, /NVIDIA/);
   assert.match(fallbackWarning("rocm").detail, /AMD/);
+});
+
+test("gpu: the C++ headers MIOpen compiles against (#363)", () => {
+  const none = { list: () => [], exists: () => false };
+  const debian = { ID: "debian" };
+  assert.equal(missingCxxHeaders({ osRelease: debian, ...none }).command, "sudo apt install -y g++");
+  assert.equal(missingCxxHeaders({ osRelease: { ID: "cachyos", ID_LIKE: "arch" }, ...none }).command, "sudo pacman -S --needed gcc");
+  assert.equal(missingCxxHeaders({ osRelease: { ID: "fedora" }, ...none }).command, "sudo dnf install -y gcc-c++ libatomic");
+  // There, whatever the version.
+  const found = { list: (d) => (d === "/usr/include/c++" ? ["12"] : []), exists: (f) => f === "/usr/include/c++/12/type_traits" };
+  assert.equal(missingCxxHeaders({ osRelease: debian, ...found }), null);
+  // A folder left behind without them.
+  assert.ok(missingCxxHeaders({ osRelease: debian, list: () => ["12"], exists: () => false }));
+  // A distro that may keep them elsewhere isn't stopped.
+  assert.equal(missingCxxHeaders({ osRelease: { ID: "gentoo" }, ...none }), null);
 });

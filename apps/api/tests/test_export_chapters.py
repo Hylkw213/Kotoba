@@ -7,8 +7,10 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import tempfile
 from pathlib import Path
 
+import httpx
 import pytest
 
 from app.config import get_docs_dir
@@ -231,3 +233,57 @@ def test_chapters_label(positions, label):
 def test_a_long_title_never_pushes_the_chapters_out_of_the_name():
     name = _safe_filename("x" * 200, "Chapters 3-4")
     assert name.endswith("x - Chapters 3-4") and len(name) == 150
+
+
+def _refuse(monkeypatch, engine: FakeEngine, *words: str) -> None:
+    """The engine turns down every text with one of `words` in it."""
+    real = engine.handle
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/synthesize" and any(w in json.loads(request.content)["text"] for w in words):
+            return httpx.Response(400, json={"detail": "can't say this"})
+        return real(request)
+
+    monkeypatch.setattr(engine, "handle", handle)
+
+
+async def test_a_chapter_without_any_audio_is_left_out(data_dir, tmp_path, client, monkeypatch):
+    engine, _ = await _book(client)
+    _refuse(monkeypatch, engine, TITLES[1])
+    job_id = await _submit_export(client, DOC)
+    job = await _wait_for_status(client, job_id, "done", "failed")
+    assert job["status"] == "done", job
+    chapters = _ffprobe_chapters(Path(job["result_path"]))
+    assert [m["tags"]["title"] for m in chapters] == [TITLES[0], TITLES[2], TITLES[3]]
+    timeline = (await client.get(f"/api/exports/{job_id}/timeline")).json()
+    assert [c["title"] for c in timeline["chapters"]] == [TITLES[0], TITLES[2], TITLES[3]]
+
+
+async def test_nothing_the_engine_can_say_is_told_in_words(data_dir, tmp_path, client, monkeypatch):
+    engine, _ = await _book(client)
+    _refuse(monkeypatch, engine, "chapter")
+    job = await _wait_for_status(client, await _submit_export(client, DOC), "done", "failed")
+    assert job["status"] == "failed"
+    assert "no part of it could be made into audio" in job["message"] and "can't say this" in job["message"]
+
+
+async def test_the_uncompressed_book_isnt_put_in_the_systems_temp_folder(data_dir, tmp_path, client, monkeypatch):
+    """`/tmp` is memory on many Linux systems; a long book takes gigabytes."""
+    await _book(client)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "not-there"))
+    job = await _wait_for_status(client, await _submit_export(client, DOC), "done", "failed")
+    assert job["status"] == "done", job
+    assert sorted(p.suffix for p in Path(job["result_path"]).parent.iterdir()) == [".json", ".m4b"]  # nothing left
+
+
+async def test_deleting_an_export_that_is_being_made_stops_it(data_dir, tmp_path, client):
+    engine, _ = await _book(client)
+    engine.slow_synthesize = True
+    job_id = await _submit_export(client, DOC)
+    while not _spoken(engine):
+        await asyncio.sleep(0.02)
+    assert (await client.delete(f"/api/exports/{job_id}")).status_code == 204
+    said = len(_spoken(engine))
+    await asyncio.sleep(1.2)
+    assert len(_spoken(engine)) <= said + 1
+    assert not list((get_docs_dir() / DOC).glob("exports/*"))

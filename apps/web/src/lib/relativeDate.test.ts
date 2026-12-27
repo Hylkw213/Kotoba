@@ -12,6 +12,13 @@ describe("formatRelativeDate", () => {
     expect(formatRelativeDate("2026-09-12T01:00:00Z", NOW)).toBe("yesterday");
   });
 
+  it("counts days of the calendar, not of 24 hours", () => {
+    const morning = new Date(2026, 8, 13, 9);
+    expect(formatRelativeDate(new Date(2026, 8, 12, 23).toISOString(), morning)).toBe("yesterday");
+    expect(formatRelativeDate(new Date(2026, 8, 11, 23).toISOString(), morning)).toBe("2 days ago");
+    expect(formatRelativeDate(new Date(2026, 8, 13, 0, 5).toISOString(), morning)).toBe("today");
+  });
+
   it("returns 'N days ago' under a week", () => {
     expect(formatRelativeDate("2026-09-08T12:00:00Z", NOW)).toBe("5 days ago");
   });

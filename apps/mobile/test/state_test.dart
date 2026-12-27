@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/platform.dart';
 import 'package:kotoba_companion/player/logic/sync_decision.dart';
@@ -128,6 +129,47 @@ void main() {
       expect(t.segments[1].sentenceIds, isEmpty);
     });
   });
+
+  test(
+    'a transfer over before Android was answered leaves no service',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel('flutter_foreground_task/methods');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final answer = Completer<int>();
+      final calls = <String>[];
+      var running = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        switch (call.method) {
+          case 'checkNotificationPermission':
+            return 1; // denied: it is asked for
+          case 'requestNotificationPermission':
+            return answer.future;
+          case 'isRunningService':
+            return running;
+          case 'startService':
+            running = true;
+          case 'stopService':
+            running = false;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final k = ForegroundKeepAlive();
+      final begun = k.begin('Downloading');
+      await pumpEventQueue();
+      expect(calls, contains('requestNotificationPermission'));
+      final ended = k.end();
+      await pumpEventQueue();
+      answer.complete(0);
+      await begun;
+      await ended;
+      await pumpEventQueue();
+      expect(running, isFalse);
+    },
+  );
 
   test('M7: ForegroundKeepAlive is ref-counted', () async {
     final k = ForegroundKeepAlive();

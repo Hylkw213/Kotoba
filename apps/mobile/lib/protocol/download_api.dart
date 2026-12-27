@@ -12,7 +12,12 @@ import 'text_models.dart';
 /// Tests substitute a fake; [KotobaDownloadApi] is the real one.
 abstract class DownloadApi {
   Future<DocSummary> getDoc(String docId);
-  Future<List<StreamChunk>> getChunks(String docId);
+
+  /// [onText] gets the parts' text when it came in the same answer.
+  Future<List<StreamChunk>> getChunks(
+    String docId, {
+    void Function(List<TextChunk> chunks)? onText,
+  });
 
   /// Seconds per chunk (indexed like [getChunks]); null = not synthesized.
   Future<List<double?>> getDurations(String docId, String e, String v);
@@ -78,7 +83,10 @@ class KotobaDownloadApi implements DownloadApi {
   @override
   Future<DocSummary> getDoc(String docId) => api.getDoc(docId);
   @override
-  Future<List<StreamChunk>> getChunks(String docId) => api.getChunks(docId);
+  Future<List<StreamChunk>> getChunks(
+    String docId, {
+    void Function(List<TextChunk> chunks)? onText,
+  }) => api.getChunks(docId, onText: onText);
   @override
   Future<List<double?>> getDurations(String docId, String e, String v) =>
       api.getDurations(docId, e, v);

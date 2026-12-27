@@ -47,7 +47,8 @@ def _in_folder_already(root: Path, stored: Path, owned: set[str], progress: Call
 
 def _put(root: Path, stored: Path, name: str, owned: set[str], *, progress: Callable[[], None]) -> str:
     """Blocking: the book's path in the folder. Never overwrites: a name that is
-    taken, in any format, gets " (2)"."""
+    taken, in any format, gets " (2)". So does one of a book whose file is gone,
+    or that is in the Trash: two books with one path are one to a sync (#356)."""
     if (there := _in_folder_already(root, stored, owned, progress)) is not None:
         return there
     folder = library_scan._long_path(root)
@@ -59,6 +60,7 @@ def _put(root: Path, stored: Path, name: str, owned: set[str], *, progress: Call
                 progress()
         # Only now: during a slow copy another file can get the name.
         taken = {PurePosixPath(e.name).stem.casefold() for e in os.scandir(folder)}
+        taken |= {PurePosixPath(rel_id).stem.casefold() for rel_id in owned if "/" not in rel_id}
         wanted = library_tidy.safe_name(name) or "Book"
         stem, n = wanted, 1
         while stem.casefold() in taken:

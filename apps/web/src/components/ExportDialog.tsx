@@ -50,7 +50,8 @@ export function findMatchingExport(
       i.voice_id === settings.voiceId &&
       (i.mix_id ?? null) === (settings.mixId ?? null) &&
       (i.chapter_ids ?? null)?.join("\n") === settings.chapterIds?.join("\n") &&
-      (i.status === "done" || i.status === "running" || i.status === "pending" || i.status === "cancelled"),
+      // A finished one the phone took is no longer on this computer.
+      ((i.status === "done" && !!i.download_url) || i.status === "running" || i.status === "pending" || i.status === "cancelled"),
   );
   return candidates.find((i) => i.status === "done") ?? candidates[0] ?? null;
 }

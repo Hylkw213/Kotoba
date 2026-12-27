@@ -402,10 +402,11 @@ export function PrepareDialog({
   const fullS = all.reduce((n, d) => n + (remainingAudioSeconds(d.total_words, d.speed || 1, 0) ?? 0), 0);
   const leftS = all.reduce((n, d) => n + (remainingAudioSeconds(d.total_words, d.speed || 1, fractionOf(d)) ?? 0), 0);
   /** Audio a model would still have to make: what's left for books already
-   * on it, the whole book for the others (switching starts over). */
+   * on it, the whole book for the others (switching starts over). Always
+   * made at normal speed, however fast the book is played. */
   const audioFor = (id: string): number | null => {
     const n = all.reduce(
-      (sum, d) => sum + (remainingAudioSeconds(d.total_words, d.speed || 1, d.engine_id === id ? fractionOf(d) : 0) ?? 0),
+      (sum, d) => sum + (remainingAudioSeconds(d.total_words, 1, d.engine_id === id ? fractionOf(d) : 0) ?? 0),
       0,
     );
     return n > 0 ? n : null;

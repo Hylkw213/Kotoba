@@ -110,6 +110,10 @@ class FakeDesktop {
   /// false: GET /phone/v1/exports/running answers 404 (older desktop).
   bool runningSupported = true;
 
+  /// Sends a book's parts compressed when asked (an older desktop doesn't).
+  bool compresses = true;
+  int chunkListBytes = 0;
+
   /// `POST /api/docs/d1/audio/bundle`: 'serve', or a 404 like an older
   /// desktop's proxy ('proxy404') / api ('api404'), or 'docGone'.
   String bundleMode = 'serve';
@@ -296,6 +300,26 @@ class FakeDesktop {
             'has_cover': false,
           },
         ]);
+      case ('GET', '/api/docs/d1/chunks'):
+        final data = utf8.encode(
+          jsonEncode({
+            'chunks': [
+              for (var i = 0; i < 500; i++)
+                {'id': 'c$i', 'index': i, 'text': 'Één zin, 日本語. $i'},
+            ],
+          }),
+        );
+        final packed =
+            compresses &&
+            req.headers.value('x-kotoba-accept-encoding') == 'gzip';
+        final body = packed ? gzip.encode(data) : data;
+        if (packed) res.headers.set('content-encoding', 'gzip');
+        res.headers
+          ..contentType = ContentType.json
+          ..contentLength = body.length;
+        chunkListBytes = body.length;
+        res.add(body);
+        return res.close();
       case ('POST', '/api/exports/e1/delivered'):
         if (deliveredStatus == 204) {
           res.statusCode = 204;

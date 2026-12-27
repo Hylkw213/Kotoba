@@ -81,9 +81,9 @@ class _WordsScreenState extends State<WordsScreen> {
     // Not on top of the book.
     final book = Deps.of(context).player?.current;
     if (book != null && book.playing) unawaited(book.pause());
-    // The computer reads up to 600 characters at once.
+    // The computer reads up to 2000 characters at once.
     final sentence = w.sentence?.trim() ?? '';
-    final fits = sentence.isNotEmpty && sentence.runes.length <= 600;
+    final fits = sentence.isNotEmpty && sentence.runes.length <= 2000;
     unawaited(
       _voice.toggle(
         '${w.language}-${w.lemma}',

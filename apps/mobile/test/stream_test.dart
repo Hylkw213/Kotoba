@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/player/audio_backend.dart';
+import 'package:kotoba_companion/player/audio_handler.dart';
 import 'package:kotoba_companion/player/logic/stream_plan.dart';
 import 'package:kotoba_companion/player/logic/timeline_map.dart';
 import 'package:kotoba_companion/player/player_controller.dart';
@@ -402,6 +403,16 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(c.durationMs, 100000);
       expect(c.map!.locate(45000)!.segment.chunkId, 'chunk-00002');
+    });
+
+    test('the lock screen gets the new length too', () async {
+      final (c, b) = await make();
+      final h = KotobaAudioHandler()..attach(c);
+      addTearDown(() => h.attach(null));
+      expect(h.mediaItem.value!.duration, const Duration(seconds: 50));
+      b.refine([20, 20, 20, 20, 20]);
+      await Future<void>.delayed(Duration.zero);
+      expect(h.mediaItem.value!.duration, const Duration(seconds: 100));
     });
 
     testWidgets('player screen shows the waiting message and can pause', (

@@ -44,6 +44,10 @@ class ComputerLibrary extends ChangeNotifier {
   bool fresh = false;
 
   bool _loading = false;
+
+  /// Something changed while it was being read: what comes in can be from
+  /// before that.
+  bool _again = false;
   bool _wasConnected = false;
   int _seenVersion = -1;
   Timer? _queueTimer;
@@ -68,7 +72,11 @@ class ComputerLibrary extends ChangeNotifier {
   /// Lists the computer's books again. While it is out of reach, tries to
   /// reach it first (pull to refresh).
   Future<void> load() async {
-    if (_loading || _disposed) return;
+    if (_disposed) return;
+    if (_loading) {
+      _again = true;
+      return;
+    }
     if (!app.isConnected) {
       await app.reconnect();
       if (!app.isConnected) return;
@@ -101,6 +109,9 @@ class ComputerLibrary extends ChangeNotifier {
       notifyListeners();
     } finally {
       _loading = false;
+      final again = _again;
+      _again = false;
+      if (again && !_disposed && app.isConnected) scheduleMicrotask(load);
     }
   }
 

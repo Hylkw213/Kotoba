@@ -9,6 +9,10 @@
   `render` and `video` groups (`sudo usermod -aG render,video $USER`, then
   log out and back in), or choose to run on the CPU. Force a mode with
   `KOTOBA_FLAVOR=cpu`, `KOTOBA_FLAVOR=rocm` or `KOTOBA_FLAVOR=cuda`.
+- **AMD GPU: `miopenStatusUnknownError`, no voice loads**: the C++ compiler's
+  headers are missing (GPU kernels are compiled against them while Kotoba
+  runs). Install `g++` (Debian, Ubuntu), `gcc` (Arch) or `gcc-c++ libatomic`
+  (Fedora). On these the app checks at startup and shows the command.
 - **NVIDIA GPU problems**: NVIDIA support is untested on real hardware.
   Run with `KOTOBA_FLAVOR=cpu` to get going, and please open an issue with
   your card, driver version (`nvidia-smi`) and the logs.

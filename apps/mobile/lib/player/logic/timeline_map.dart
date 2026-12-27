@@ -83,21 +83,25 @@ class TimelineMap {
 
   /// Like [msForSentence], but a sentence that is not in the timeline (e.g.
   /// skipped front matter) falls to the start of the nearest FOLLOWING
-  /// segment in document order. Null only when nothing follows it either, or
-  /// when the timeline is [partial].
+  /// segment in document order, or to the last one when nothing follows it
+  /// (skipped notes at the end). Null for an id of another shape, or when the
+  /// timeline is [partial].
   int? msForSentenceOrNext(String sentenceId, double offsetS) {
     final exact = msForSentence(sentenceId, offsetS);
     if (exact != null || partial) return exact;
     final target = _sentenceKey(sentenceId);
     if (target == null) return null;
+    TimelineSegment? before;
     for (final s in segments) {
       final first = s.sentenceIds.isNotEmpty
           ? s.sentenceIds.first
           : s.sentenceId;
       final k = _sentenceKey(first);
-      if (k != null && _cmpKey(k, target) > 0) return s.startMs;
+      if (k == null) continue;
+      if (_cmpKey(k, target) > 0) return s.startMs;
+      before = s;
     }
-    return null;
+    return before?.startMs;
   }
 
   /// Index of the chapter containing [ms] (clamped), -1 without chapters.

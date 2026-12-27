@@ -148,6 +148,13 @@ const ALLOWLIST = [
   ["POST", /^\/api\/stats\/sessions$/],
 ];
 
+// The big JSON answers, sent compressed to a phone that asks for it (a long
+// novel's text is 14 MB, 2 MB as gzip; #354). It asks with a header of its
+// own: Dart's HttpClient puts "accept-encoding: gzip" on every request, also
+// in the phone apps from before this, which can't unpack an answer.
+const ACCEPT_HEADER = "x-kotoba-accept-encoding";
+const COMPRESSED_RE = new RegExp(`^/api/docs/${ID}/(?:text|chunks|words|reference/text|audio/durations)$`);
+
 // The settings a phone may read and write through /api/settings.
 const PHONE_SETTINGS = ["auto_rewind", "skip_back_s", "skip_forward_s", "start_at_body", "languages_read"];
 // ... and those it may only read.
@@ -375,6 +382,9 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
     delete headers["x-kotoba-device-id"];
     if (device.name) headers["x-kotoba-device-name"] = encodeURIComponent(String(device.name));
     headers["x-kotoba-device-id"] = device.id;
+    const gzip = req.method === "GET" && headers[ACCEPT_HEADER] === "gzip" && COMPRESSED_RE.test(url.pathname);
+    delete headers[ACCEPT_HEADER];
+    if (gzip) headers["accept-encoding"] = "gzip";
     if (hasBody) {
       if (Number.isFinite(declared)) headers["content-length"] = String(declared);
       else headers["transfer-encoding"] = "chunked";
@@ -388,7 +398,9 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
     });
     const exportDoc = exportWatch && req.method === "POST" ? EXPORT_START_RE.exec(url.pathname) : null;
     upstream.on("response", (up) => {
-      res.writeHead(up.statusCode, Object.fromEntries(responseHeadersToForward(up.headers)));
+      const out = Object.fromEntries(responseHeadersToForward(up.headers));
+      if (gzip && up.headers["content-encoding"]) out["content-encoding"] = up.headers["content-encoding"];
+      res.writeHead(up.statusCode, out);
       res.flushHeaders(); // SSE: the phone sees the stream open before the first event
       if (exportDoc && up.statusCode >= 200 && up.statusCode < 300) {
         // Peek (tee) at this one small JSON body; it is still streamed through.

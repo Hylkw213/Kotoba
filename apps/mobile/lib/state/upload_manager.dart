@@ -233,7 +233,9 @@ class UploadManager extends ChangeNotifier {
       if (same != null) return (item: same, problem: null);
     }
     final stamp = DateTime.now().microsecondsSinceEpoch;
-    final dest = File(p.join(stagingDir.path, '$stamp-$safe'));
+    // Not by its name: Android takes 255 bytes, some 80 characters of
+    // Japanese. The queue keeps the name.
+    final dest = File(p.join(stagingDir.path, '$stamp${p.extension(safe)}'));
     try {
       await stagingDir.create(recursive: true);
       await File(path).copy(dest.path);

@@ -134,6 +134,28 @@ describe("keyboardShortcuts", () => {
     expect(actions.toggleFocus).toHaveBeenCalledTimes(1);
   });
 
+  it("with Caps Lock on, the letters do the same", () => {
+    dispatch("B");
+    dispatch("S");
+    expect(actions.bookmark).toHaveBeenCalledTimes(1);
+    expect(actions.saySlowly).toHaveBeenCalledTimes(1);
+    expect(actions.toggleSidebar).not.toHaveBeenCalled();
+    dispatch("b", { shiftKey: true });
+    expect(actions.toggleSidebar).toHaveBeenCalledTimes(1);
+    expect(actions.bookmark).toHaveBeenCalledTimes(1);
+  });
+
+  it("a key that is held down switches something once, and steps on", () => {
+    for (const key of [" ", "b", "f", "s", "?"]) expect(dispatch(key, { repeat: true })).toBe(false);
+    dispatch("B", { shiftKey: true, repeat: true });
+    for (const name of ["toggle", "bookmark", "toggleFocus", "saySlowly", "toggleHelp", "toggleSidebar"] as const)
+      expect(actions[name]).not.toHaveBeenCalled();
+    dispatch("ArrowRight", { repeat: true });
+    dispatch("l", { repeat: true });
+    expect(actions.seekRelativeSentence).toHaveBeenCalledTimes(1);
+    expect(actions.skip).toHaveBeenCalledTimes(1);
+  });
+
   it("b bookmarks and Shift+B toggles the sidebar; typing in an input is ignored", () => {
     const prevented = !dispatch("b");
     expect(actions.bookmark).toHaveBeenCalledTimes(1);

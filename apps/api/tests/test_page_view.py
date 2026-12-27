@@ -71,3 +71,10 @@ async def test_unknown_document(client):
     for route in ("source", "positions"):
         for doc_id in ("nope", "..", "%2e%2e", "..%2fdocs", "%2fetc"):
             assert (await client.get(f"/api/docs/{doc_id}/{route}")).status_code == 404, doc_id
+
+
+async def test_the_source_of_a_text_file(client):
+    r = await client.post("/api/docs", files={"file": ("a.md", b"One sentence.\n", "text/markdown")})
+    r = await client.get(f"/api/docs/{r.json()['id']}/source")
+    assert r.status_code == 200 and r.content == b"One sentence.\n"
+    assert r.headers["content-type"].startswith("text/markdown")

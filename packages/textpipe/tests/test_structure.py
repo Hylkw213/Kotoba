@@ -222,3 +222,57 @@ def test_heading_title_drops_superscript_markers():
         metadata={},
     )
     assert [s.title for s in from_heading_boxes(raw)] == ["XIII."]
+
+
+def _headings(*boxes: tuple[int, str] | str) -> list[str]:
+    """The chapters of a page of headings (level, text) and body text."""
+    page = Page(
+        page_number=0,
+        width=600,
+        height=800,
+        boxes=[
+            _box("text", b, i) if isinstance(b, str) else _box("section-header", b[1], i, header_level=b[0])
+            for i, b in enumerate(boxes)
+        ],
+    )
+    return [s.title for s in detect_chapters(RawDocument(page_count=1, pages=[page], toc=[], metadata={}))]
+
+
+def test_number_and_title_in_two_headings_are_one_chapter():
+    assert _headings((2, "I"), (3, "Marseille"), "Text.", (2, "II"), (3, "Le père et le fils."), "Text.") == [
+        "I. Marseille",
+        "II. Le père et le fils.",
+    ]
+    # A closing line below the last one doesn't make it a part.
+    assert _headings(
+        (2, "I"), (3, "Marseille"), "Text.", (2, "II"), (3, "Le père"), "Text.",
+        (2, "III"), (3, "Italie"), "Text.", (3, "FIN"),
+    ) == ["I. Marseille", "II. Le père", "III. Italie", "FIN"]  # fmt: skip
+    assert _headings((2, "Chapter 4."), (2, "The Sea"), "Text.") == ["Chapter 4. The Sea"]
+    assert _headings((2, "第三章"), (3, "海"), "Text.") == ["第三章\u3000海"]
+
+
+def test_joined_chapter_starts_at_its_number_also_from_the_toc():
+    page = Page(
+        page_number=0,
+        width=600,
+        height=800,
+        boxes=[_box("section-header", "I"), _box("section-header", "Marseille", 1), _box("text", "Text.", 2)],
+    )
+    raw = RawDocument(page_count=1, pages=[page], toc=[(1, "I", 1), (2, "Marseille", 1)], metadata={})
+    (seed,) = detect_chapters(raw)
+    assert (seed.title, seed.level, seed.box_ref) == ("I. Marseille", 1, (0, 0))
+
+
+def test_numbers_that_stay_a_chapter_of_their_own():
+    for boxes in (
+        [(1, "BOOK ONE: 1805"), (2, "CHAPTER I"), "Text."],  # a part
+        [(1, "Part 1"), (2, "The Sea"), "Text."],
+        [(1, "I"), (2, "The Sea"), "Text.", (2, "The Land"), "Text."],  # a part, by what is below it
+        [(2, "I"), "Text.", (2, "The Sea"), "Text."],  # text between
+        [(2, "I"), (2, "II"), "Text."],
+        [(3, "I"), (2, "The Sea"), "Text."],  # the title is the higher heading
+        [(2, "C"), (3, "Cat"), "Text."],  # an index
+        [(2, "Mix"), (3, "The Sea"), "Text."],
+    ):
+        assert _headings(*boxes) == [b[1] for b in boxes if not isinstance(b, str)]
