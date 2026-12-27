@@ -41,9 +41,9 @@ TRANSLATION_WRITE_S = 15.0
 # app): nothing is translated until the user asks.
 SAME_BOOK = 0.45
 
-# The time left is told by the last so many reports (96 sentences each):
-# enough to even out long and short sentences.
-PACE_REPORTS = 20
+# The time left is told by the last so many reports (a batch of 8
+# sentences each): enough to even out long and short sentences.
+PACE_REPORTS = 240
 
 
 class Pace:

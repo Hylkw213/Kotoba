@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import errno
 import json
+import sys
 import threading
+import types
 
 import httpx
 import numpy as np
@@ -221,12 +223,64 @@ async def test_a_translation_says_how_far_it_is(client, models, monkeypatch):
 
 def test_the_time_left_goes_by_the_latest_pace():
     pace = editions.Pace()
-    assert pace.left(600, 1000, 0) is None  # before the model is loaded
-    assert pace.left(624, 1000, 60) is None  # one batch: no pace yet
-    assert pace.left(648, 1000, 72) == 176
+    assert pace.left(600, 10_000, 0) is None  # before the model is loaded
+    assert pace.left(624, 10_000, 60) is None  # one batch: no pace yet
+    assert pace.left(648, 10_000, 72) == 4676
     for n in range(editions.PACE_REPORTS):  # it goes twice as fast now
-        left = pace.left(652 + 4 * n, 1000, 73 + n)
-    assert left == round((1000 - (648 + 4 * editions.PACE_REPORTS)) / 4)
+        left = pace.left(652 + 4 * n, 10_000, 73 + n)
+    assert left == round((10_000 - (648 + 4 * editions.PACE_REPORTS)) / 4)
+
+
+def test_translating_saves_and_reports_each_batch_as_it_is_done(tmp_path, monkeypatch):
+    """Not only at the end of a round: a short book is less than one."""
+    asked, reports = [], []
+
+    class Result:
+        def __init__(self, text):
+            self.hypotheses = [[text]]
+
+    class Pending:
+        def __init__(self, n, text):
+            self.n, self.text = n, text
+
+        def done(self):  # the second batch once the first has been reported
+            return self.n < 2 or len(reports) > 2
+
+        def result(self):
+            return Result(self.text)
+
+    class Translator:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def translate_batch(self, tokens, **_kwargs):
+            asked.extend(tokens)
+            return [Pending(n, f"T{n}") for n in range(len(tokens))]
+
+    class Pieces:
+        def __init__(self, _path):
+            pass
+
+        def encode(self, text, out_type):
+            return [text]
+
+        def decode(self, tokens):
+            return tokens[0]
+
+    monkeypatch.setitem(sys.modules, "ctranslate2", types.SimpleNamespace(Translator=Translator))
+    monkeypatch.setitem(sys.modules, "sentencepiece", types.SimpleNamespace(SentencePieceProcessor=Pieces))
+    monkeypatch.setattr(translate, "POLL_S", 0)
+    cache = tmp_path / "t.jsonl"
+
+    def report(_stage, done, total):
+        reports.append((done, total, len(translate.load_cache(cache))))
+
+    assert translate.translate("m", "es", ["a", "b", "* * *", "c", "d"], str(cache), report) == 5
+    assert len(asked) == 4
+    # Before and after loading the model, then as each batch is done and saved.
+    assert reports == [(0, 5, 0), (0, 5, 0), (3, 5, 3), (5, 5, 5)]
+    have = translate.load_cache(cache)
+    assert [have[translate.key(s)] for s in ("a", "b", "* * *", "c", "d")] == ["T0", "T1", "* * *", "T2", "T3"]
 
 
 def test_a_chapter_beside_another_text_is_no_match():
