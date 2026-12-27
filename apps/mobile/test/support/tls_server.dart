@@ -85,6 +85,9 @@ class FakeDesktop {
   String? offerCode;
   String offerName = 'Shelf';
 
+  /// The body of the last POST /phone/v1/pair.
+  Map<dynamic, dynamic>? pairBody;
+
   /// Makes GET /phone/v1/hello hang (a link that went silent).
   bool helloHang = false;
   String validBearer = 'dev1.sekret';
@@ -258,6 +261,7 @@ class FakeDesktop {
     }
     if (req.uri.path == '/phone/v1/pair') {
       final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+      pairBody = body;
       if (body['code'] == 'goodcode' || body['code'] == offerCode) {
         return json(200, {
           'device_id': 'dev1',

@@ -670,8 +670,20 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// `POST /phone/v1/pair`. Throws [ApiException] on a refused code,
   /// [TimeoutException] when the desktop never showed up, [StateError] when
   /// nothing can listen, [PairCancelled] if [cancelPairing] was called.
+  ///
+  /// The computer it was paired with is told, when it is in reach: a server
+  /// that thinks it still has this phone stays closed to every other.
   Future<void> pair(PairUri uri) async {
     final prevDesktop = desktop, prevCreds = credentials;
+    // By certificate: anyone can claim an id, and this gets our secret.
+    final again = prevDesktop?.fp == uri.fp;
+    final leaving = isConnected && !again && pool != null
+        ? (api: api!, pool: pool!)
+        : null;
+    if (leaving != null) {
+      api = null;
+      pool = null; // _unbind would close them
+    }
     _pairing = true;
     _pairAbort = Completer<void>();
     _unbind();
@@ -682,6 +694,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _pairPool = p;
     var adopted = false;
     try {
+      await leaving?.pool.stopAccepting(); // the same port
       try {
         await p.start();
       } on SocketException {
@@ -701,7 +714,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         );
       }
       final r = await Future.any([
-        a.pair(uri.code, deviceName).timeout(const Duration(seconds: 15)),
+        a
+            .pair(uri.code, deviceName, replaces: again ? prevCreds : null)
+            .timeout(const Duration(seconds: 15)),
         abort.then<PairResult>((_) => throw PairCancelled()),
       ]);
       final cred = Credentials(r.deviceId, r.deviceSecret);
@@ -749,7 +764,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _pairAbort = null;
       _pairPool = null;
       _pairing = false;
+      if (leaving != null) {
+        unawaited(_leave(leaving.api, leaving.pool, tell: adopted));
+      }
     }
+  }
+
+  /// Lets go of the computer this phone was paired with.
+  Future<void> _leave(KotobaApi a, ReversePool p, {required bool tell}) async {
+    if (tell) {
+      try {
+        await a.unpairThisPhone();
+      } catch (_) {} // out of reach
+    }
+    a.close();
+    await p.close();
   }
 
   void cancelPairing() {

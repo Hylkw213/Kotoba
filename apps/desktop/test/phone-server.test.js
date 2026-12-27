@@ -1005,6 +1005,25 @@ test("claim: a phone that forgets the server frees it", async (t) => {
   assert.equal(offer.status, 200);
 });
 
+test("pairing again replaces the phone's former self, and only its own", async (t) => {
+  const { phone, svc } = await setup(t, { serviceOpts: CLAIM });
+  await svc.start();
+  const first = (await pairWith(phone, (await askOffer(phone)).json.code)).json;
+  const again = async (replaces) => {
+    await phone.request({ method: "POST", path: "/phone/v1/open", headers: authOf(first) });
+    const { code } = (await askOffer(phone)).json;
+    return phone.request({ method: "POST", path: "/phone/v1/pair", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, device_name: "Again", replaces }) });
+  };
+  assert.equal((await again(`${first.device_id}.guess`)).status, 200);
+  assert.equal(svc.listDevices().length, 2, "a wrong secret removes nobody");
+
+  const res = await again(`${first.device_id}.${first.device_secret}`);
+  assert.equal(res.status, 200);
+  await until(() => !svc.listDevices().some((d) => d.id === first.device_id), 2000, "the former self to be gone");
+  const hello = await until(() => phone.request({ path: "/phone/v1/hello", headers: authOf(res.json) }).catch(() => null), 2000, "a hello");
+  assert.equal(hello.status, 200);
+});
+
 test("claim: the desktop app never offers itself", async (t) => {
   const { phone, svc, pair } = await setup(t);
   await svc.start();

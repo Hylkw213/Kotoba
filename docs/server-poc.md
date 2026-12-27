@@ -39,8 +39,13 @@ app is needed. The phone app has to be built from this branch.
 phone on the network that taps it. After that it is closed. To add another
 phone, choose **Let another phone pair** in Settings on a paired phone; that
 lets one phone in, for 5 minutes. A server whose last phone is removed is open
-again. If the paired phone is lost, run `./scripts/server.sh phones` and
-`unpair ID`.
+again.
+
+The phone tells the server when it leaves: with **Forget** in Settings, or by
+pairing with another computer or server. That only works while the server is
+in reach. If it wasn't, or the phone is lost, or the app was removed or its
+data cleared, the server still counts that phone and stays closed. Then run
+`./scripts/server.sh phones` and `unpair ID`.
 
 After this it starts with the machine, and the phone finds it by
 itself. The first book needs the internet once, to download the voice.

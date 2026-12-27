@@ -232,11 +232,20 @@ class KotobaApi {
 
   // --- listener-owned ---
 
-  Future<PairResult> pair(String code, String deviceName) async {
+  /// [replaces]: what this phone was paired with the same computer as.
+  Future<PairResult> pair(
+    String code,
+    String deviceName, {
+    Credentials? replaces,
+  }) async {
     final j = await _json(
       'POST',
       '/phone/v1/pair',
-      jsonBody: {'code': code, 'device_name': deviceName},
+      jsonBody: {
+        'code': code,
+        'device_name': deviceName,
+        'replaces': ?replaces?.bearer,
+      },
       auth: false,
     );
     return PairResult.fromJson(j as Map<String, dynamic>);

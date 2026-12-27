@@ -327,6 +327,9 @@ function createPhoneServer({ identity, devices, pairing, claim = null, inbox, ex
       return sendJson(res, 401, { detail: "Invalid or expired pairing code" }, { connection: "close" });
     }
     const deviceName = typeof body.device_name === "string" && body.device_name.trim() ? body.device_name.trim() : "Phone";
+    // A phone that pairs again says which one it was, so that it isn't listed
+    // twice (and a server isn't left with a phone that no longer exists).
+    const former = typeof body.replaces === "string" ? devices.verify(`Bearer ${body.replaces}`) : null;
     const { id, secret } = devices.pair(deviceName);
     socketDevice.set(req.socket, id);
     req.socket.setTimeout(streamIdleMs);
@@ -335,6 +338,7 @@ function createPhoneServer({ identity, devices, pairing, claim = null, inbox, ex
     const rec = devices.list().find((d) => d.id === id);
     const ms = (v) => (v ? Date.parse(v) : null);
     emit({ type: "paired", device: { id, name: deviceName, pairedAt: rec ? ms(rec.paired_at) : Date.now(), lastSeenAt: rec ? ms(rec.last_seen_at) : null, connected: false } });
+    if (former) onForget(former.id);
   }
 
   // A phone looking for a server (claim.js). 404 when closed, like any route

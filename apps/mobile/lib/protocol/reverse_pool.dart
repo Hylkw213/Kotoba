@@ -203,6 +203,17 @@ class ReversePool {
     throw last ?? const SocketException('no port to listen on');
   }
 
+  /// Frees the port, but keeps the sockets that are there for a last request.
+  Future<void> stopAccepting() async {
+    final s = _server;
+    _server = null;
+    await _sub?.cancel();
+    _sub = null;
+    try {
+      await s?.close();
+    } catch (_) {}
+  }
+
   /// Stops accepting and drops every socket; [start] may be called again.
   /// Sockets currently leased to HTTP requests are destroyed too.
   Future<void> stop() async {
