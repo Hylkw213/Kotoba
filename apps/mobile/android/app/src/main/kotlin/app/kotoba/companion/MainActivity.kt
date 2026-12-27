@@ -109,6 +109,11 @@ class MainActivity : AudioServiceActivity() {
         super.onDestroy()
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        QrScanner.onPermissionResult(requestCode)
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         smallWindow?.onUserLeaveHint()
@@ -126,6 +131,7 @@ class MainActivity : AudioServiceActivity() {
         smallWindow?.dispose()
         smallWindow = SmallWindow(this, messenger)
         PhoneVoice.attach(applicationContext, messenger)
+        QrScanner.attach(this, flutterEngine)
         MethodChannel(messenger, "app.kotoba.companion/platform")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

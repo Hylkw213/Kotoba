@@ -28,13 +28,8 @@ computer, ends this.
 
 ## What goes to others
 
-- **Google (the QR code scanner).** The app reads the pairing code with
-  Google's ML Kit. The camera image is processed on the phone and is not
-  sent. ML Kit can send Google technical data for diagnostics and usage
-  statistics, such as the phone's model and Android version, the app's
-  version, how well the scanner performs, and an identifier for this
-  installation. See
-  [Google's description](https://developers.google.com/ml-kit/android-data-disclosure).
+Nothing, with one exception:
+
 - **GitHub (update checks).** Only in a copy that was not installed from the
   Play Store, and only when you tap "Check now" or turn on the weekly check:
   the app asks GitHub for the newest version number. GitHub then sees your IP
@@ -46,7 +41,8 @@ text-to-speech app on your phone, which has its own privacy policy.
 
 ## Permissions
 
-- **Camera:** scanning the pairing code. You can paste the pairing link
+- **Camera:** scanning the pairing code. The picture is read on the phone,
+  and not kept or sent. You can paste the pairing link
   instead.
 - **Notifications:** the player's controls, the progress of transfers, and a
   message when a book has arrived.

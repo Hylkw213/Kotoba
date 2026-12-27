@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/protocol/pair_uri.dart';
 import 'package:kotoba_companion/screens/pair_screen.dart';
 import 'package:kotoba_companion/theme/kotoba_theme.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:kotoba_companion/widgets/qr_scanner.dart';
 
 void main() {
   for (final b in Brightness.values) {
@@ -35,12 +35,7 @@ void main() {
   testWidgets('camera permission denied copy', (t) async {
     await t.pumpWidget(
       MaterialApp(
-        home: Scaffold(
-          body: cameraErrorState(
-            MobileScannerErrorCode.permissionDenied,
-            () {},
-          ),
-        ),
+        home: Scaffold(body: cameraErrorState(CameraFailure.denied, () {})),
       ),
     );
     expect(find.text('Camera access is off'), findsOneWidget);
@@ -53,7 +48,7 @@ void main() {
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: cameraErrorState(MobileScannerErrorCode.genericError, () {}),
+          body: cameraErrorState(CameraFailure.unavailable, () {}),
         ),
       ),
     );
@@ -67,7 +62,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: cameraErrorState(
-            MobileScannerErrorCode.permissionDenied,
+            CameraFailure.denied,
             () {},
             onOpenSettings: () => opened++,
           ),
@@ -84,7 +79,7 @@ void main() {
     expect(find.text('Pair with Kotoba on your computer'), findsOneWidget);
     expect(find.text('Pair with Kotoba'), findsNothing);
     expect(find.byKey(const Key('scan-code')), findsOneWidget);
-    expect(find.byType(MobileScanner), findsNothing);
+    expect(find.byType(QrScanner), findsNothing);
     expect(find.text('Paste link instead'), findsOneWidget);
   });
 

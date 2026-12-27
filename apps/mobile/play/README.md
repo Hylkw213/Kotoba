@@ -42,18 +42,15 @@ Every upload needs a higher version code. It comes from the version
 
 ## Data safety
 
-Kotoba itself sends nothing to us. The QR scanner (Google ML Kit) does send
-technical data to Google, and that has to be declared. Check
-[Google's page](https://developers.google.com/ml-kit/android-data-disclosure)
-again when filling this in.
-
 | Question | Answer |
 |---|---|
-| Collects or shares user data | Yes |
-| App info and performance > Diagnostics, Other app performance data | Collected, not shared; for analytics |
-| Device or other IDs | Collected, not shared; for analytics |
-| Encrypted in transit | Yes |
-| Books, progress, bookmarks | Not declared: they only go to the user's own computer, over an encrypted connection |
+| Collects or shares any of the required user data types | No |
+
+Books, progress and bookmarks only go to the user's own computer, over an
+encrypted connection, so they don't reach us or anyone else. The update check
+is off in the Play Store's copy. Look at this again whenever a package is
+added to the app: Google's ML Kit, which read the pairing code before, sent
+usage data and would have made this a "Yes".
 
 ## Foreground services
 

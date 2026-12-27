@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../app.dart';
 import '../protocol/friendly_error.dart';
@@ -11,6 +10,7 @@ import '../protocol/models.dart';
 import '../protocol/pair_uri.dart';
 import '../state/app_state.dart';
 import '../widgets/error_state.dart';
+import '../widgets/qr_scanner.dart';
 
 /// Onboarding / re-pair: scan the QR in Kotoba's Phone panel, or paste the
 /// `kotoba-pair:` link.
@@ -22,9 +22,6 @@ class PairScreen extends StatefulWidget {
 
 class _PairScreenState extends State<PairScreen> {
   final _link = TextEditingController();
-  final _scanner = MobileScannerController(
-    formats: const [BarcodeFormat.qrCode],
-  );
   bool _busy = false;
   bool _showPaste = false;
   bool _scanning = false;
@@ -34,7 +31,6 @@ class _PairScreenState extends State<PairScreen> {
 
   @override
   void dispose() {
-    _scanner.dispose();
     _link.dispose();
     super.dispose();
   }
@@ -79,31 +75,18 @@ class _PairScreenState extends State<PairScreen> {
     }
   }
 
-  Widget _scannerView() => MobileScanner(
-    controller: _scanner,
-    onDetect: (cap) {
-      for (final b in cap.barcodes) {
-        final v = b.rawValue;
-        if (v != null && v.startsWith('kotoba-pair:')) {
-          _submit(v);
-          break;
-        }
-      }
+  Widget _scannerView() => QrScanner(
+    onCode: (v) {
+      if (v.startsWith('kotoba-pair:')) _submit(v);
     },
-    errorBuilder: (context, e) {
-      // Hide the bottom toggle: the error state has the paste-link action
-      // itself.
-      if (!_cameraFailed) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) setState(() => _cameraFailed = true);
-        });
-      }
-      return cameraErrorState(
-        e.errorCode,
-        () => setState(() => _showPaste = true),
-        onOpenSettings: openAppSettings,
-      );
-    },
+    // Hide the bottom toggle: the error state has the paste-link action
+    // itself.
+    onFailing: (failing) => setState(() => _cameraFailed = failing),
+    failure: (f) => cameraErrorState(
+      f,
+      () => setState(() => _showPaste = true),
+      onOpenSettings: openAppSettings,
+    ),
   );
 
   @override
@@ -262,11 +245,11 @@ class _PairScreenState extends State<PairScreen> {
 /// Plain-language camera failure, with the paste-link action.
 @visibleForTesting
 Widget cameraErrorState(
-  MobileScannerErrorCode code,
+  CameraFailure failure,
   VoidCallback onPasteLink, {
   VoidCallback? onOpenSettings,
 }) {
-  final denied = code == MobileScannerErrorCode.permissionDenied;
+  final denied = failure == CameraFailure.denied;
   return ErrorState(
     icon: Icons.no_photography_outlined,
     actionLabel: denied && onOpenSettings != null ? 'Open settings' : null,
