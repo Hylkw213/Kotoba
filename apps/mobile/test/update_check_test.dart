@@ -49,6 +49,17 @@ Future<(UpdateChecker, FakeGitHub)> checker({
 }
 
 void main() {
+  test('no update check in an app from the Play Store', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    expect(updateCheckerFor(prefs, null), isNotNull);
+    expect(updateCheckerFor(prefs, true), isNull);
+    // Android couldn't be asked this time: still from the Play Store.
+    expect(updateCheckerFor(prefs, null), isNull);
+    expect(updateCheckerFor(prefs, false), isNotNull);
+    expect(updateCheckerFor(prefs, null), isNotNull);
+  });
+
   group('versions', () {
     test('only plain versions are compared, by number', () {
       expect(parseVersion('v1.2.3'), [1, 2, 3]);

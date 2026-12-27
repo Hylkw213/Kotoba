@@ -205,6 +205,19 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
   }
 }
 
+/// The app's [UpdateChecker]; null when the Play Store installed the app: it
+/// does the updating then, and Google doesn't want apps pointing elsewhere.
+///
+/// [fromPlay] is null when Android couldn't be asked this time; the last
+/// answer counts then.
+UpdateChecker? updateCheckerFor(SharedPreferences prefs, bool? fromPlay) {
+  const key = 'updates.from_play';
+  if (fromPlay != null) unawaited(prefs.setBool(key, fromPlay));
+  return fromPlay ?? prefs.getBool(key) ?? false
+      ? null
+      : UpdateChecker(prefs: prefs);
+}
+
 /// Why a check gave no answer, in words for the user.
 class UpdateCheckFailed implements Exception {
   const UpdateCheckFailed(this.message);

@@ -36,6 +36,16 @@ Future<void> keepScreenOn(bool on) async {
   }
 }
 
+/// Whether the Play Store installed the app; null when Android can't be asked
+/// (not Android, or started by a headset button without an Activity).
+Future<bool?> installedFromPlay() async {
+  try {
+    return await _channel.invokeMethod<bool>('fromPlayStore');
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Opens [url] in the browser; false when that didn't work.
 Future<bool> openInBrowser(String url) async {
   try {
@@ -81,7 +91,8 @@ abstract class BackgroundAllowance {
   /// True when allowed, or when unknown / not applicable (tests, non-Android).
   Future<bool> isAllowed();
 
-  /// Shows Android's request; true when something was shown.
+  /// Opens Android's page about the app, where Battery > Unrestricted allows
+  /// it; true when it was opened.
   Future<bool> request();
 }
 
@@ -110,10 +121,7 @@ class PlatformBackgroundAllowance implements BackgroundAllowance {
   @override
   Future<bool> request() async {
     try {
-      return await _channel.invokeMethod<bool>(
-            'requestIgnoreBatteryOptimizations',
-          ) ??
-          false;
+      return await _channel.invokeMethod<bool>('openAppSettings') ?? false;
     } catch (_) {
       return false;
     }

@@ -134,15 +134,8 @@ class MainActivity : AudioServiceActivity() {
                     "separateMediaKeys" -> result.success(
                         com.ryanheise.audioservice.KotobaMediaKeys.install()
                     )
-                    "openAppSettings" -> {
-                        startActivity(
-                            Intent(
-                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.fromParts("package", packageName, null)
-                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                        result.success(true)
-                    }
+                    "openAppSettings" -> result.success(openAppDetails())
+                    "fromPlayStore" -> result.success(fromPlayStore())
                     "openUrl" -> {
                         val url = Uri.parse(call.argument<String>("url") ?: "")
                         result.success(
@@ -162,7 +155,6 @@ class MainActivity : AudioServiceActivity() {
                         (getSystemService(Context.POWER_SERVICE) as PowerManager)
                             .isIgnoringBatteryOptimizations(packageName)
                     )
-                    "requestIgnoreBatteryOptimizations" -> result.success(requestIgnoreBattery())
                     // While reading along: the screen stays on (this window
                     // only; Android drops it when the app is left).
                     "keepScreenOn" -> {
@@ -385,22 +377,33 @@ class MainActivity : AudioServiceActivity() {
         private val COMPLETE = Regex("""(\d+)-(.+)""")
     }
 
-    // Shows Android's "allow this app to run in the background" dialog; if
-    // that can't be launched, the battery optimization settings list.
-    private fun requestIgnoreBattery(): Boolean {
-        val direct = Intent(
-            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-            Uri.parse("package:$packageName")
+    // Android's page about this app, where Battery > Unrestricted lets it work
+    // on with the screen off. Not the direct request dialog: Google Play only
+    // allows that for a few kinds of app, and Kotoba isn't one.
+    private fun openAppDetails(): Boolean = try {
+        startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null)
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
-        val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        for (i in listOf(direct, fallback)) {
-            try {
-                startActivity(i)
-                return true
-            } catch (_: Exception) {
-            }
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    // Installed (or last updated) by the Play Store, which then also does the
+    // updating.
+    private fun fromPlayStore(): Boolean = try {
+        val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            packageManager.getInstallSourceInfo(packageName).installingPackageName
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getInstallerPackageName(packageName)
         }
-        return false
+        installer == "com.android.vending"
+    } catch (_: Exception) {
+        false
     }
 
     // "<title> received from <desktop>" when an inbox download finishes.

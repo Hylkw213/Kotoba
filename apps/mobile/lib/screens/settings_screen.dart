@@ -199,7 +199,8 @@ class SettingsScreen extends StatelessWidget {
                       subtitle: Text(
                         deps.downloads.backgroundAllowed
                             ? 'Allowed'
-                            : "Tap so Android doesn't pause them",
+                            : 'Android may pause them. Tap, then choose '
+                                  'Battery > Unrestricted',
                       ),
                       onTap: deps.downloads.backgroundAllowed
                           ? null
@@ -275,13 +276,17 @@ class SettingsScreen extends StatelessWidget {
                     subtitle: const Text('Version $appVersion'),
                   ),
                   // From "Check for updates", where it took four lines.
-                  const ListTile(
-                    key: Key('privacy-note'),
-                    title: Text('Privacy'),
-                    subtitle: Text(
-                      'Update checks ask GitHub for the newest version only; '
-                      'like any website, it sees your IP address',
-                    ),
+                  ListTile(
+                    key: const Key('privacy-note'),
+                    title: const Text('Privacy policy'),
+                    subtitle: deps.updates == null
+                        ? null
+                        : const Text(
+                            'Update checks ask GitHub for the newest version '
+                            'only; like any website, it sees your IP address',
+                          ),
+                    trailing: const Icon(Icons.open_in_new_rounded),
+                    onTap: () => _openPrivacyPolicy(context),
                   ),
                 ],
               ),
@@ -290,6 +295,13 @@ class SettingsScreen extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+
+  Future<void> _openPrivacyPolicy(BuildContext context) async {
+    if (await openInBrowser(privacyPolicyUrl) || !context.mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      messageSnackBar("Couldn't open the browser. Go to $privacyPolicyUrl"),
     );
   }
 

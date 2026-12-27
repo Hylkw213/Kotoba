@@ -5,6 +5,7 @@ install it.
 
 ## Using Kotoba
 
+- [Privacy policy of the phone app](privacy.md)
 - [User guide](user-guide.md): the reader, playback, skip toggles, keyboard
   shortcuts, when audio gets generated, export, the library folder and
   trash, and the phone companion.
