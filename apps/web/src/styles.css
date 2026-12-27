@@ -878,6 +878,12 @@ body.is-resizing * {
   color: var(--text-muted);
 }
 
+.nav-brand-home {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
 .nav-brand + .nav-section {
   padding-top: 0;
 }

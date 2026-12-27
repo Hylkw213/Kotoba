@@ -15,6 +15,17 @@ function StrokeSvg({ className, children }: IconProps & { children: React.ReactN
   );
 }
 
+/** Kotoba's mark: 言 ("word"), with a sound wave for its mouth (口).
+ * `silent`: the wave is flat, for when the app has stopped. */
+export function KotobaMark({ className, silent }: IconProps & { silent?: boolean }): React.ReactElement {
+  return (
+    <Icon className={className} size={26} grid={24} weight={1.7}>
+      <path d="M9.8 3h4.4M3.5 6.5h17M7 10h10M7 13.4h10" />
+      <path d={silent ? "M5.6 18.8h0M8.8 18.8h0M12 18.8h0M15.2 18.8h0M18.4 18.8h0" : "M5.6 18.5v.6M8.8 17.4v2.8M12 16.5v4.6M15.2 17.4v2.8M18.4 18.5v.6"} />
+    </Icon>
+  );
+}
+
 /** Hamburger menu -- opens a library card's per-book actions (generate,
  * re-extract, mark finished, delete; see `Library.tsx`). */
 export function IconMenu({ className }: IconProps): React.ReactElement {

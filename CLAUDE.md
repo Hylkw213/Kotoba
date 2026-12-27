@@ -171,7 +171,9 @@ See ADR 25 and ADR 28, `docs/native-desktop-plan.md`, and
   `scripts/hub/hub up --title "…" --summary "…"` (`--issue N` too when
   there is one). It starts the hub if needed, saves your brief, starts
   your worktree at `http://<name>.localhost:7000` and prints the address:
-  give the maintainer that address. The title is one line saying what
+  give the maintainer that address. For a web or api change, first run
+  `scripts/hub/hub check`: it opens every page and book in a hidden browser
+  and fails if one crashes. The title is one line saying what
   this version is; the summary says what changed and why, for someone
   who hasn't read the code. Each worktree's app starts with five test books
   in its library from `samples/`: a novel PDF (*Dr. Jekyll and Mr. Hyde*),

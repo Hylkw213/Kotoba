@@ -341,6 +341,7 @@ describe("App library page nav (All books / Uploads / Queue)", () => {
     ]);
     // No phone bridge here, so no Phone item.
     expect(Array.from(nav().querySelectorAll("button")).map((b) => b.textContent)).toEqual([
+      "Kotoba",
       "All books",
       "Uploads",
       "Queue",
@@ -532,6 +533,13 @@ describe("App library page nav (All books / Uploads / Queue)", () => {
     expect(navItem("Uploads").getAttribute("aria-current")).toBe("page");
   });
 
+  it("the name at the top goes to All books", async () => {
+    window.localStorage.setItem("panels.sidebarTab", "queue");
+    await act(async () => root.render(<App />));
+    await act(async () => click(container.querySelector<HTMLElement>(".nav-brand button")!));
+    expect(navItem("All books").getAttribute("aria-current")).toBe("page");
+  });
+
   it("passes a filter to the Uploads Library grid that excludes library-imported documents", async () => {
     window.localStorage.setItem("panels.sidebarTab", "documents");
     await act(async () => {
@@ -558,6 +566,7 @@ describe("App library page nav (All books / Uploads / Queue)", () => {
     });
     expect(capturedLibraryProps?.filter?.(testDoc({ title: "outline" }))).toBe(true);
     expect(capturedLibraryProps?.filter?.(testDoc({ title: "other" }))).toBe(false);
+    expect(capturedLibraryProps?.emptyMessage).toBe("No books match your search.");
   });
 
   it("persists the selected page to localStorage and restores it on remount", async () => {

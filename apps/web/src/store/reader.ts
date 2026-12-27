@@ -206,6 +206,8 @@ export interface ReaderState {
    * "Generate" toggle) -- unlike `updateSettings` this doesn't require the
    * doc to be the open one. Keeps `currentDoc` in step if it is. */
   updateDocumentSettingsById: (id: string, update: DocumentSettingsUpdate) => Promise<void>;
+  /** Puts an uploaded book in the library folder, in the background. */
+  moveToLibrary: (id: string) => Promise<void>;
   reextractDocument: (id: string) => Promise<void>;
   updateDocumentDetails: (id: string, update: DocumentDetailsUpdate) => Promise<void>;
   /** Go to a chapter: the text view scrolls there. */
@@ -614,6 +616,16 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   updateDocumentSettingsById: async (id: string, update: DocumentSettingsUpdate) => {
     const doc = await api.updateDocumentSettings(id, update);
+    set((s) => ({
+      currentDoc: s.currentDocId === id ? doc : s.currentDoc,
+      documents: s.documents.map((d) => (d.id === id ? doc : d)),
+    }));
+  },
+
+  moveToLibrary: async (id: string) => {
+    // The answer, not the next refetch: a "listen only" book is kept from here
+    // on, and with the old copy closing it would still delete it.
+    const doc = await api.moveToLibrary(id);
     set((s) => ({
       currentDoc: s.currentDocId === id ? doc : s.currentDoc,
       documents: s.documents.map((d) => (d.id === id ? doc : d)),

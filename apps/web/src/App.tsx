@@ -38,6 +38,7 @@ import {
   IconNavUploads,
   IconNavWords,
   IconSidebar,
+  KotobaMark,
 } from "./ui/icons";
 import { ShellActionsContext } from "./shellActions";
 import { Reader } from "./components/Reader";
@@ -68,7 +69,7 @@ import { addAndOpen } from "./store/uploads";
 import "./settings.css";
 import "./bookmarks.css";
 import "./generation.css";
-import { IconButton, NavItem, PageHeader, SearchField } from "./ui";
+import { IconButton, NavItem, PageHeader, RowButton, SearchField } from "./ui";
 
 const PARTIAL_TEXT_POLL_MS = 10_000;
 
@@ -383,6 +384,8 @@ export default function App() {
       // already ran) -- only published when a cover was actually written,
       // so there's no "missing cover" case to also handle here.
       "library.placed": () => void loadLibrary(),
+      "library.not_placed": (data: { title: string }) =>
+        useReaderStore.getState().setNotice(`“${data.title}” couldn't be put in your library folder. It stays in Uploads; Kotoba tries again later.`),
       "cover.ready": (data: CoverReadyEvent) => onCoverReady(data.doc_id),
       "doc.preview": (data: DocPreviewEvent) => void onDocPreview(data.doc_id),
       "doc.learning": (data: DocLearningEvent) => onDocLearning(data),
@@ -468,6 +471,8 @@ export default function App() {
                 currentDocId={hashDocId}
                 onSelect={(docId) => navigateToDoc(docId)}
                 filter={uploadsFilter}
+                emptyMessage={uploadsQuery.trim() ? "No books match your search." : undefined}
+                uploads
               />
             </div>
           </>
@@ -562,7 +567,10 @@ export default function App() {
         inert={hideNav || undefined}
       >
         <div className="nav-brand">
-          <span>Kotoba</span>
+          <RowButton className="nav-brand-home" aria-label="Kotoba, all books" title="All books" onClick={() => goToTab("library")}>
+            <KotobaMark />
+            Kotoba
+          </RowButton>
           {!fullPage && (
             <IconButton
               className="nav-hide-button"

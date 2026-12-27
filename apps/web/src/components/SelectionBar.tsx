@@ -14,6 +14,7 @@ export function SelectionBar({
   onCancelConfirm,
   onAddToCollection,
   onMarkFinished,
+  onMoveToAllBooks,
 }: {
   /** Books selected. */
   selected: number;
@@ -30,6 +31,8 @@ export function SelectionBar({
   onCancelConfirm: () => void;
   onAddToCollection: () => void;
   onMarkFinished: () => void;
+  /** Only on the Uploads page. */
+  onMoveToAllBooks?: () => void;
 }) {
   const none = selected === 0;
 
@@ -75,6 +78,11 @@ export function SelectionBar({
         >
           {skipped > 0 && preparable > 0 ? `Prepare ${preparable}` : "Prepare"}
         </Button>
+        {onMoveToAllBooks && (
+          <Button size="lg" pill className="selection-secondary" disabled={none} onClick={onMoveToAllBooks}>
+            Move to All books
+          </Button>
+        )}
         <Button size="lg" pill className="selection-secondary" disabled={none} onClick={onAddToCollection}>
           Add to collection…
         </Button>

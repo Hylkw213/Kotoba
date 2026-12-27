@@ -244,6 +244,12 @@ export function readDocumentNext(id: string): Promise<void> {
  * flips it synchronously before this resolves); 409 if it's already
  * extracting. Live `extract.progress`/`extract.done`/`extract.failed`
  * updates arrive over SSE, same as the initial upload. */
+/** Puts an uploaded book in the library folder, in the background: the
+ * `library.placed` event says when it is there. */
+export function moveToLibrary(id: string): Promise<Document> {
+  return request<Document>(`/api/docs/${id}/to-library`, { method: "POST" });
+}
+
 export function reextractDocument(id: string): Promise<Document> {
   return request<Document>(`/api/docs/${id}/reextract`, { method: "POST" });
 }

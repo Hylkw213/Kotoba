@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as api from "../api/client";
 import type { Document, Engine, GenerationState, SynthesisProgress } from "../api/types";
 import { Library } from "./Library";
 import { useModelsStore } from "../store/models";
@@ -24,6 +25,8 @@ const removeDocument = vi.fn();
 const reextractDocument = vi.fn();
 const updateDocumentSettingsById = vi.fn(async () => {});
 const updateDocumentDetails = vi.fn(async () => {});
+const setNotice = vi.fn();
+const moveToLibrary = vi.fn(async (_id: string) => {});
 const refreshSynthesisProgress = vi.fn();
 const enqueueGeneration = vi.fn();
 const dequeueGeneration = vi.fn();
@@ -46,6 +49,8 @@ vi.mock("../store/reader", () => {
       refreshSynthesisProgress,
       updateDocumentSettingsById,
       updateDocumentDetails,
+      moveToLibrary,
+      setNotice,
       enqueueGeneration,
       dequeueGeneration,
       enqueueGenerationBatch,
@@ -1586,5 +1591,33 @@ describe("Library selection mode", () => {
     expect(updateDocumentSettingsById).toHaveBeenCalledWith("b00", { finished: true });
     expect(updateDocumentSettingsById).toHaveBeenCalledWith("b02", { finished: true });
     expect(updateDocumentSettingsById).not.toHaveBeenCalledWith("b01", expect.anything());
+  });
+
+  it("moves uploads to All books, from the bar and from a book's menu", async () => {
+    const move = moveToLibrary;
+    try {
+      setDocs(3);
+      act(() => root.render(<Library currentDocId={null} onSelect={() => {}} uploads />));
+      enter();
+      click(card("b00"));
+      click(card("b02"));
+      await act(async () => btn("Move to All books").click());
+      expect(move.mock.calls).toEqual([["b00"], ["b02"]]);
+      expect(bar()).toBeNull();
+      expect(setNotice).toHaveBeenLastCalledWith("Moving 2 books to All books");
+
+      move.mockRejectedValue(new api.ApiError(409, "no library folder"));
+      const item = () => openMenu(container, "b01").querySelector<HTMLElement>('[data-action="move-to-library"]');
+      const move1 = item()!;
+      await act(async () => move1.click());
+      expect(move).toHaveBeenLastCalledWith("b01");
+      expect(setNotice).toHaveBeenLastCalledWith("Choose a library folder in Settings first.");
+
+      // Only on the Uploads page.
+      act(() => root.render(<Library currentDocId={null} onSelect={() => {}} />));
+      expect(item()).toBeNull();
+    } finally {
+      move.mockReset();
+    }
   });
 });

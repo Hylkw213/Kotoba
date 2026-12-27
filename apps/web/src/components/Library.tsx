@@ -308,6 +308,7 @@ export function Library({
   intro,
   sort = "recent",
   note,
+  uploads = false,
   selecting: selectingProp,
   onSelectingChange,
 }: {
@@ -337,6 +338,8 @@ export function Library({
   /** One more line under a book (the Learning collection: its translation,
    * with how many of its words are known). */
   note?: (doc: Document) => { text: string; title?: string };
+  /** The Uploads page: its books can be moved to All books (the library folder). */
+  uploads?: boolean;
   /** Selection mode (multi-select + bulk actions). Controlled when both
    * props are given; otherwise the grid keeps the state itself (the
    * Library page does: a book is pressed, held or Ctrl/Shift-clicked). Either way the window event
@@ -352,6 +355,8 @@ export function Library({
   const removeDocument = useReaderStore((s) => s.removeDocument);
   const reextractDocument = useReaderStore((s) => s.reextractDocument);
   const updateDocumentSettingsById = useReaderStore((s) => s.updateDocumentSettingsById);
+  const moveToLibrary = useReaderStore((s) => s.moveToLibrary);
+  const setNotice = useReaderStore((s) => s.setNotice);
   const generation = useReaderStore((s) => s.generation);
   const enqueueGeneration = useReaderStore((s) => s.enqueueGeneration);
   const dequeueGeneration = useReaderStore((s) => s.dequeueGeneration);
@@ -548,6 +553,25 @@ export function Library({
     }
     if (toPrepare.length > LARGE_PREPARE) setConfirmingLarge(true);
     else void runPrepare();
+  }
+
+  /** The cards leave Uploads by themselves once their files are in the folder.
+   * Said as the app's own notice: this page may be empty by then, and a
+   * failure (`library.not_placed`) replaces it. */
+  async function moveToAllBooks(ids: string[]): Promise<boolean> {
+    // First: a failure can come in before the last answer does.
+    setNotice(`Moving ${ids.length === 1 ? "1 book" : `${ids.length} books`} to All books`);
+    try {
+      for (const id of ids) await moveToLibrary(id);
+    } catch (err) {
+      setNotice(
+        err instanceof api.ApiError && err.status === 409
+          ? "Choose a library folder in Settings first."
+          : `Couldn't move ${ids.length === 1 ? "that book" : "those books"} to All books. Try again.`,
+      );
+      return false;
+    }
+    return true;
   }
 
   async function markSelectedFinished(): Promise<void> {
@@ -929,6 +953,19 @@ export function Library({
                     </MenuItem>
                   </>
                 )}
+                {uploads && doc.status === "ready" && doc.library_book_id == null && (
+                  <MenuItem
+                    data-action="move-to-library"
+                    title="Put this book in your library folder, with your other books"
+                    onClick={() => {
+                      setOpenMenuDocId(null);
+                      void moveToAllBooks([doc.id]);
+                    }}
+                    icon={<IconMoveUp />}
+                  >
+                    Move to All books
+                  </MenuItem>
+                )}
                 <MenuItem
                   data-action="add-to-collection"
                   onClick={() => {
@@ -1037,6 +1074,11 @@ export function Library({
           onCancelConfirm={() => setConfirmingLarge(false)}
           onAddToCollection={() => setBulkCollecting(true)}
           onMarkFinished={() => void markSelectedFinished()}
+          onMoveToAllBooks={
+            uploads
+              ? () => void moveToAllBooks(selectedList.map((d) => d.id)).then((ok) => ok && exitSelection())
+              : undefined
+          }
         />
       )}
       {bulkCollecting && (

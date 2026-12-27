@@ -4,7 +4,12 @@ import { useReaderStore } from "../store/reader";
 /** `#/doc/<id>` is the reader. */
 export function parseDocIdFromHash(hash: string): string | null {
   const m = hash.match(/^#\/doc\/([^/]+)$/);
-  return m ? decodeURIComponent(m[1]) : null;
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return null; // a damaged link (a stray %): the library, not a crash
+  }
 }
 
 /** Opens a book in the reader (and loads it into the player). `sentenceId`:
