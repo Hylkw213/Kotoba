@@ -71,6 +71,40 @@ _WORDS = {
 # Read as English by the Spanish G2P.
 _ES_FRACTIONS = {"½": "medio", "¼": "un cuarto", "¾": "tres cuartos", "⅓": "un tercio", "⅔": "dos tercios"}
 
+# "D." and "M." are initials after a name or another initial ("Franklin D.
+# Roosevelt", "J. M. Coetzee"), and titles after these, capitalized as they
+# may be at the start of a sentence. After any other capitalized word the
+# letter stays: read as a letter is better than a wrong "don".
+_BEFORE_TITLE = {
+    "D.": frozenset(
+        "a al ante aquel aquí así aunque buenas bueno buenos como con conde contra cuando de del desde después "
+        "doctor donde dijo duque e el en entonces entre era eran es ese esta estaba este excelentísimo fue general "
+        "gracias ha había hacia hasta hoy ilustrísimo infante las le lo los marqués mas mientras muy más ni no "
+        "nuestro o para pero por porque presidente príncipe pues que querido quien rey se según señor si siempre "
+        "sin sobre su sí también tampoco tras un y ya".split()
+    ),
+    "M.": frozenset(
+        "a ah ainsi alors après au aujourd'hui aussi avant avec bien bon bonjour bonsoir car ce celui cependant "
+        "cet cette chaque cher chez comme comment contre d'abord d'ailleurs d'après dans de demain depuis derrière "
+        "des devant donc du déjà elle en enfin ensuite entre est et eh excepté feu hier hormis ici il jamais jusque là "
+        "le lorsque mais malgré merci moi même ni non notre nous on or ou outre où oui par parce pardon parfois "
+        "pendant pour pourquoi pourtant puis puisque quand quant que quel quelquefois qui quoique sa sans sauf "
+        "selon si sinon soit son sous souvent suivant sur tandis toujours tout toutefois un vers voici voilà "
+        "votre vous".split()
+    ),
+}
+_WORD_BEFORE_RE = re.compile(r"(?<![\w'’-])([^\W\d_][\w'’-]*)\s+$")
+_INITIAL_BEFORE_RE = re.compile(r"(?<!\w)[" + _UPPER + r"]\.(?:\s*|-)$")
+
+
+def _is_initial(title: str, before: str) -> bool:
+    if title not in _BEFORE_TITLE:
+        return False
+    if _INITIAL_BEFORE_RE.search(before):
+        return True
+    word = _WORD_BEFORE_RE.search(before)
+    return bool(word) and word[1][0].isupper() and word[1].lower().replace("’", "'") not in _BEFORE_TITLE[title]
+
 
 def _alternatives(words: dict[str, str]) -> str:
     return "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True))
@@ -133,7 +167,8 @@ def rules(language: str) -> tuple[str, Callable[[re.Match[str]], str]] | None:
     def say(m: re.Match[str]) -> str:
         kind, text = m.lastgroup, m[0]
         if kind == "x_title":
-            return words.titles[text]
+            before = m.string[max(0, m.start() - 40) : m.start()]
+            return text if _is_initial(text, before) else words.titles[text]
         if kind == "x_number":
             return words.before_number[text] + ("" if m.string[m.end()].isspace() else " ")
         if kind == "x_word":

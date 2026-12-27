@@ -341,9 +341,12 @@ def _put_back(root: Path, now_at: str, was_at: str) -> bool:
     """False when it can't: the file isn't there any more, or something else
     has its old name."""
     try:
-        if not os.path.lexists(library_scan._long_path(root / now_at)):
-            return False
+        # Not `lexists`: it also says "not there" when the share has dropped,
+        # and `undo` would then forget the old name.
+        os.lstat(library_scan._long_path(root / now_at))
         _rename(root, now_at, was_at)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
     except OSError as exc:
         if library_io.is_unreachable_error(exc):
             raise
