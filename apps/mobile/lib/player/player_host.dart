@@ -401,7 +401,7 @@ class PlayerHost extends ChangeNotifier
   /// since it was loaded, so the place question is checked again (#215).
   Future<PlayerController> _again(PlayerController c) {
     unawaited(c.recheckDesktop());
-    _translateFor(c);
+    inFront(c);
     return Future.value(c);
   }
 
@@ -455,12 +455,12 @@ class PlayerHost extends ChangeNotifier
     if (preview != c) return;
     preview = null;
     notifyListeners();
-    _translateFor(current);
+    inFront(current);
     await c.close();
   }
 
   /// One book is translated at a time: the one in front.
-  void _translateFor(PlayerController? c) {
+  void inFront(PlayerController? c) {
     if (c != null) unawaited(translation?.open(c.download.docId));
   }
 

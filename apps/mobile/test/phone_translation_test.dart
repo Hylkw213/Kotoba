@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/protocol/book_text.dart';
+import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/text_models.dart';
 import 'package:kotoba_companion/screens/translation_screen.dart';
 import 'package:kotoba_companion/state/local_books.dart';
@@ -81,6 +82,23 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('a sentence the engine stops at does not hold up the rest', () async {
+    final dir = await Directory.systemTemp.createTemp('kt');
+    addTearDown(() => dir.delete(recursive: true));
+    final program = File('${dir.path}/engine')
+      ..writeAsStringSync(r'''
+#!/bin/sh
+t=$(cat)
+case "$t" in *BAD*) exit 6;; esac
+echo "$t"
+''');
+    await Process.run('chmod', ['+x', program.path]);
+    final pack = catalog.packs(TranslationModel.firefox, 'es', 'en')!.single;
+    final e = FirefoxEngine(program: program.path, folders: [(pack, dir.path)]);
+    expect(await e.translate(['BAD', 'Uno.', 'Dos.']), ['', 'Uno.', 'Dos.']);
+    expect(await e.translate(['BAD']), ['']);
   });
 
   test('a phone with too little memory is told so', () {
@@ -207,16 +225,17 @@ void main() {
     });
 
     /// Sparse files of the right size: enough for [ModelStore.has].
-    void pretend(TranslationModel m) {
-      for (final k in t.catalog!.packs(m, 'es', 'en')!) {
-        Directory(t.store.pathOf(k)).createSync(recursive: true);
-        for (final f in k.files) {
-          File('${t.store.pathOf(k)}/${f.name}').openSync(mode: FileMode.write)
-            ..truncateSync(f.bytes)
-            ..closeSync();
-        }
+    void pretendPack(ModelPack k) {
+      Directory(t.store.pathOf(k)).createSync(recursive: true);
+      for (final f in k.files) {
+        File('${t.store.pathOf(k)}/${f.name}').openSync(mode: FileMode.write)
+          ..truncateSync(f.bytes)
+          ..closeSync();
       }
     }
+
+    void pretend(TranslationModel m) =>
+        t.catalog!.packs(m, 'es', 'en')!.forEach(pretendPack);
 
     Future<void> until(bool Function() f) async {
       for (var i = 0; i < 200 && !f(); i++) {
@@ -259,6 +278,99 @@ void main() {
       );
     });
 
+    test('another language to translate from starts over', () async {
+      await setUpBook();
+      pretend(TranslationModel.firefox);
+      await t.translate(id, how);
+      await until(() => t.done >= PhoneTranslation.ahead && !t.working);
+      for (final k in t.catalog!.packs(TranslationModel.firefox, 'pt', 'en')!) {
+        pretendPack(k);
+      }
+      engine = FakeEngine();
+      await t.translate(
+        id,
+        const BookTranslation(
+          model: TranslationModel.firefox,
+          from: 'pt',
+          to: 'en',
+        ),
+      );
+      await until(() => t.done >= PhoneTranslation.ahead && !t.working);
+      expect(engine.asked, isNotEmpty);
+    });
+
+    test('two asked for at once: only the last one works', () async {
+      await setUpBook();
+      pretend(TranslationModel.firefox);
+      final other = (await t.books.add(
+        '../../samples/outline-plain.epub',
+        filename: 'outline-plain.epub',
+      )).id;
+      await Future.wait([
+        t.translate(id, how),
+        t.translate(other, how),
+        t.open('phone-without'), // opened meanwhile, and has none
+      ]);
+      await until(() => t.done > 0 && !t.working);
+      expect(t.active, other);
+      expect(engine.asked.where((x) => x.contains('Mancha')), isEmpty);
+    });
+
+    test('another book leaves the one being read its translation', () async {
+      await setUpBook();
+      pretend(TranslationModel.firefox);
+      final other = (await t.books.add(
+        '../../samples/outline-plain.epub',
+        filename: 'outline-plain.epub',
+      )).id;
+      await t.translate(other, how); // short: all of it
+      await until(() => t.done > 0 && t.done == t.total);
+      final all = t.referenceOf(other)!;
+      await t.translate(id, how);
+      await until(() => t.done > 0);
+      expect(t.referenceOf(other), same(all));
+      await t.open(other); // there is nothing left to do for it
+      expect(t.active, id);
+      final part = t.referenceOf(id)!.matches.length;
+      await t.translate(
+        other,
+        const BookTranslation(
+          model: TranslationModel.firefox,
+          from: 'es',
+          to: 'en',
+          whole: true,
+        ),
+      );
+      expect(t.active, other);
+      expect(t.referenceOf(id)!.matches.length, greaterThanOrEqualTo(part));
+      await t.open(id);
+      expect(t.active, id);
+      await t.remove(id);
+      expect(t.referenceOf(id), isNull);
+    });
+
+    test('a book removed and added again has no translation', () async {
+      await setUpBook();
+      pretend(TranslationModel.firefox);
+      await t.translate(id, how);
+      await until(() => t.done > 0);
+      await t.books.remove(id);
+      await t.books.add(
+        '../../samples/quijote-es.epub',
+        filename: 'quijote-es.epub',
+      );
+      expect(t.of(id), isNull);
+    });
+
+    test('a reader in a part that is not read: from there on', () async {
+      await setUpBook();
+      pretend(TranslationModel.firefox);
+      t.placeOf = (_) => 'gone:s60';
+      await t.translate(id, how);
+      await until(() => t.done >= 4);
+      expect(t.referenceOf(id)!.matches.first.sentences.single, isNot('b0:s0'));
+    });
+
     test('without its model it says so', () async {
       await setUpBook();
       await t.translate(id, how);
@@ -286,6 +398,42 @@ void main() {
       expect(find.textContaining('too little to run it'), findsOneWidget);
       expect(find.text('Download 35.3 MB and translate'), findsOneWidget);
     });
+  });
+
+  testWidgets('a book already in that language says so', (tester) async {
+    tester.view.physicalSize = const Size(1080, 4200);
+    tester.view.devicePixelRatio = 2.6;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final dir = Directory.systemTemp.createTempSync('kt');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    late PhoneTranslation t;
+    late DocSummary book;
+    await tester.runAsync(() async {
+      final books = LocalBooks(baseDir: dir);
+      book = await books.add(
+        '../../samples/outline-plain.epub',
+        filename: 'outline-plain.epub',
+      );
+      t = PhoneTranslation(
+        prefs: await SharedPreferences.getInstance(),
+        books: books,
+        store: ModelStore(baseDir: dir),
+        host: () async => null,
+        temp: () async => dir,
+        catalog: () async => catalogText(),
+      );
+      await t.load();
+    });
+    addTearDown(t.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TranslationScreen(translation: t, book: book),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('is in English already'), findsOneWidget);
+    expect(find.textContaining("Doesn't translate"), findsNothing);
   });
 
   test('the settings of a book survive', () {

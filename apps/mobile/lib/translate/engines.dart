@@ -25,7 +25,7 @@ abstract class TranslationEngine {
   /// How many sentences to hand over at once.
   int get batch;
 
-  /// One translation for each of [sentences].
+  /// One translation for each of [sentences]; empty for one it can't do.
   Future<List<String>> translate(List<String> sentences);
   Future<void> close();
 }
@@ -78,6 +78,9 @@ class FirefoxEngine implements TranslationEngine {
   final List<(ModelPack, String)> folders;
   Process? _running;
   bool _closed = false;
+
+  /// It has translated something: when it stops, the sentence is to blame.
+  bool _works = false;
 
   @override
   int get batch => 24;
@@ -140,18 +143,42 @@ ssplit-mode: sentence
     _running = null;
     if (code != 0) {
       await said.done;
+      // Not when it was closed, or Android ended it (its memory).
+      final sentence = !_closed && code != -ProcessSignal.sigkill.signalNumber;
+      if (sentence && lines.length > 1) return _oneByOne(pack, folder, lines);
+      if (sentence && _works) return const [''];
       throw TranslationFailed(
         'The translation model stopped working.',
         'exit code $code: ${said.text}',
       );
     }
+    _works = true;
     final got = (await out).trimRight().split('\n');
     if (got.length == lines.length) return [for (final l in got) l.trim()];
     // Which line is whose can't be told any more: one by one.
     if (lines.length == 1) return [got.join(' ').trim()];
-    return [
-      for (final l in lines) (await _run(pack, folder, [l])).single,
-    ];
+    return _oneByOne(pack, folder, lines);
+  }
+
+  Future<List<String>> _oneByOne(
+    ModelPack pack,
+    String folder,
+    List<String> lines,
+  ) async {
+    final out = <String?>[];
+    TranslationFailed? failed;
+    for (final l in lines) {
+      try {
+        out.add((await _run(pack, folder, [l])).single);
+      } on TranslationFailed catch (e) {
+        if (_closed) rethrow;
+        failed = e;
+        out.add(null);
+      }
+    }
+    // None of them: it is the engine, not the sentences.
+    if (failed != null && out.every((t) => t == null)) throw failed;
+    return [for (final t in out) t ?? ''];
   }
 
   @override
@@ -175,7 +202,7 @@ class HyMtEngine implements TranslationEngine {
   final Directory temp;
   Process? _server;
   HttpClient? _client;
-  bool _ended = false;
+  bool _ended = false, _closed = false;
   _Said? _said;
 
   @override
@@ -188,6 +215,7 @@ class HyMtEngine implements TranslationEngine {
       await socket.delete();
     } catch (_) {} // there was none
     _ended = false;
+    if (_closed) throw const TranslationFailed('Stopped.');
     final s = _server = await Process.start(program, [
       '-m', model, //
       '--jinja', '-c', '2048', '-np', '1', '-t', '$_threads',
@@ -196,6 +224,7 @@ class HyMtEngine implements TranslationEngine {
     unawaited(s.stdout.drain<void>().catchError((Object _) {}));
     _said = _Said(s.stderr);
     unawaited(s.exitCode.then((_) => _ended = true));
+    if (_closed) s.kill(); // while it was starting
     _client = HttpClient()
       ..connectionFactory = (_, _, _) => Socket.startConnect(
         InternetAddress(socket.path, type: InternetAddressType.unix),
@@ -258,7 +287,10 @@ class HyMtEngine implements TranslationEngine {
         );
         final r = await q.close();
         final body = await r.transform(utf8.decoder).join();
-        if (r.statusCode != 200) throw HttpException('${r.statusCode}');
+        if (r.statusCode != 200) {
+          out.add(''); // too long for it, mostly
+          continue;
+        }
         final j = jsonDecode(body) as Map<String, dynamic>;
         final text =
             (((j['choices'] as List).first as Map)['message'] as Map)['content']
@@ -277,6 +309,7 @@ class HyMtEngine implements TranslationEngine {
 
   @override
   Future<void> close() async {
+    _closed = true;
     _client?.close(force: true);
     _server?.kill();
     _server = null;

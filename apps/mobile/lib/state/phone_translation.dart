@@ -75,6 +75,20 @@ List<({String id, String text})> sentencesOf(
   ];
 }
 
+/// Where sentence [id] is among those translated ([index]): itself, or when
+/// it is in a part that isn't read, the first one after it.
+int placeAmong(Map<String, int> index, String? id) {
+  if (id == null) return 0;
+  if (index[id] case final at?) return at;
+  int? number(String s) => int.tryParse(s.split(':s').last);
+  final n = number(id);
+  if (n == null) return 0;
+  for (final e in index.entries) {
+    if ((number(e.key) ?? -1) >= n) return e.value;
+  }
+  return 0;
+}
+
 /// Which sentences to do next: from [place] on, no further than [ahead]
 /// sentences unless that is null; then those before it. Empty when done.
 List<int> nextToTranslate(
@@ -110,6 +124,7 @@ class PhoneTranslation extends ChangeNotifier {
     this.engine = openEngine,
   }) : _catalogText = catalog {
     store.addListener(notifyListeners);
+    books.addListener(_onBooks);
   }
   final SharedPreferences _prefs;
   final LocalBooks books;
@@ -198,21 +213,41 @@ class PhoneTranslation extends ChangeNotifier {
     }
   }
 
-  Future<void> delete(ModelPack pack) async {
+  Future<void> delete(ModelPack pack) => _alone(() async {
     final b = active;
     if (b != null && (_packsOf(of(b))?.contains(pack) ?? false)) await _stop();
     await store.delete(pack);
     await load();
-  }
+  });
 
   // -- books ---------------------------------------------------------------
 
   String _folder(String docId) => p.dirname(books.chunksPath(docId));
   File _about(String docId) => File(p.join(_folder(docId), 'translation.json'));
-  File _lines(String docId, BookTranslation t) =>
-      File(p.join(_folder(docId), 'translation-${t.model.name}-${t.to}.jsonl'));
+  File _lines(String docId, BookTranslation t) => File(
+    p.join(
+      _folder(docId),
+      'translation-${t.model.name}-${t.from}-${t.to}.jsonl',
+    ),
+  );
 
   final _settings = <String, BookTranslation?>{};
+
+  /// A book that is gone takes its translation along; added again, it has none.
+  void _onBooks() {
+    _settings.removeWhere((id, _) => books.doc(id) == null);
+    _kept.removeWhere((id, _) => books.doc(id) == null);
+    if (active != null && books.doc(active!) == null) unawaited(_alone(_stop));
+  }
+
+  Future<void> _last = Future.value();
+
+  /// One change of what is translated at a time: two at once would both start.
+  Future<void> _alone(Future<void> Function() change) {
+    final r = _last.then((_) => change());
+    _last = r.catchError((Object _) {});
+    return r;
+  }
 
   /// How [docId] is translated here; null when it isn't.
   BookTranslation? of(String docId) {
@@ -243,22 +278,31 @@ class PhoneTranslation extends ChangeNotifier {
   /// What there is of the [active] book's translation.
   ReferenceText? get reference => _reference;
 
-  /// The same, of [docId] only.
+  /// What there was of the books worked on before it, for those still open,
+  /// and whether that is all of it.
+  final _kept = <String, ({ReferenceText text, bool all})>{};
+
+  /// What there is of [docId]'s translation, as far as it was read.
   ReferenceText? referenceOf(String docId) =>
-      docId == active ? _reference : null;
+      (docId == active ? _reference : null) ?? _kept[docId]?.text;
 
   /// Translates [docId] like [t], in place of how it was done before. What
   /// another model made is kept, for going back to it.
-  Future<void> translate(String docId, BookTranslation t) async {
-    await _stop();
-    _settings[docId] = t;
-    await _about(docId).writeAsString(jsonEncode(t.toJson()), flush: true);
-    await open(docId);
+  Future<void> translate(String docId, BookTranslation t) {
+    final ask = ++_asks;
+    return _alone(() async {
+      if (active == docId) await _stop();
+      _kept.remove(docId);
+      _settings[docId] = t;
+      await _about(docId).writeAsString(jsonEncode(t.toJson()), flush: true);
+      if (ask == _asks) await _open(docId);
+    });
   }
 
   /// Takes the translation off [docId], with all that was made of it.
-  Future<void> remove(String docId) async {
+  Future<void> remove(String docId) => _alone(() async {
     if (active == docId) await _stop();
+    _kept.remove(docId);
     _settings[docId] = null;
     try {
       await for (final f in Directory(_folder(docId)).list()) {
@@ -268,15 +312,27 @@ class PhoneTranslation extends ChangeNotifier {
       }
     } catch (_) {}
     notifyListeners();
-  }
+  });
 
   int _run = 0;
+
+  /// Counts what was asked for: only the last is started.
+  int _asks = 0;
   Future<void>? _loop;
 
   /// The book was opened: goes on with its translation, if it has one.
   Future<void> open(String docId) async {
+    if (of(docId) == null) return;
+    final ask = ++_asks;
+    return _alone(() async {
+      if (ask == _asks) await _open(docId);
+    });
+  }
+
+  Future<void> _open(String docId) async {
     final t = of(docId);
     if (t == null || (active == docId && error == null)) return;
+    if (_kept[docId]?.all ?? false) return; // the other one can go on
     await _stop();
     final run = _run;
     active = docId;
@@ -285,20 +341,27 @@ class PhoneTranslation extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> retry() async {
+  Future<void> retry() => _alone(() async {
     final b = active;
     if (b == null) return;
     await _stop();
-    await open(b);
-  }
+    await _open(b);
+  });
 
   Future<void> _stop() async {
     _run++;
     await _engine?.close();
     await _loop?.catchError((Object _) {});
     _loop = null;
+    if ((active, _reference) case (
+      final id?,
+      final text?,
+    ) when books.doc(id) != null) {
+      _kept[id] = (text: text, all: total > 0 && done >= total);
+    }
     active = null;
     working = false;
+    done = total = 0;
     _made.clear();
     _reference = null;
     notifyListeners();
@@ -326,7 +389,10 @@ class PhoneTranslation extends ChangeNotifier {
     try {
       if (catalog == null || _programs == null) await load();
       final chunks = await readTextSidecar(books.chunksPath(docId));
-      if (chunks == null || over()) return;
+      if (over()) return;
+      if (chunks == null) {
+        throw const TranslationFailed("This book's text can't be read.");
+      }
       final book = await readJsonFile(
         books.bookTextPath(docId),
         (j) => BookText.fromJson(j as Map<String, dynamic>),
@@ -358,7 +424,7 @@ class PhoneTranslation extends ChangeNotifier {
       out = file.openWrite(mode: FileMode.append)..writeln();
       DateTime? idle;
       while (!over()) {
-        final at = index[placeOf?.call(docId)] ?? 0;
+        final at = placeAmong(index, placeOf?.call(docId));
         final next = nextToTranslate(
           _sentences.length,
           (i) => _made.containsKey(_sentences[i].id),
@@ -405,7 +471,8 @@ class PhoneTranslation extends ChangeNotifier {
         for (final (k, i) in next.indexed) {
           final id = _sentences[i].id;
           _made[id] = got[k];
-          out.writeln(jsonEncode([id, got[k]]));
+          // One it couldn't do is tried again the next time.
+          if (got[k].isNotEmpty) out.writeln(jsonEncode([id, got[k]]));
         }
         await out.flush();
         _noteSpeed(t.model, next.length, clock.elapsed);
@@ -418,7 +485,9 @@ class PhoneTranslation extends ChangeNotifier {
       }
     } catch (e) {
       if (!over()) {
-        error = 'The translation stopped. There may be no space left.';
+        error = e is FileSystemException
+            ? "The translation couldn't be saved. There may be no space left."
+            : 'The translation stopped.';
         debugPrint('translation: $e');
       }
     } finally {
@@ -450,6 +519,7 @@ class PhoneTranslation extends ChangeNotifier {
   @override
   void dispose() {
     store.removeListener(notifyListeners);
+    books.removeListener(_onBooks);
     _run++;
     unawaited(_engine?.close());
     super.dispose();

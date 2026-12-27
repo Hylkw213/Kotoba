@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../logic/download_text.dart' show formatBytes;
 import '../logic/prepare_estimate.dart' show languageChoices, languageName;
+import '../protocol/learning.dart' show primaryLanguage;
 import '../protocol/models.dart';
 import '../state/phone_translation.dart';
 import '../translate/model_store.dart';
@@ -47,6 +48,10 @@ class _TranslationScreenState extends State<TranslationScreen> {
 
   List<ModelPack>? _packs(TranslationModel m) =>
       _from == null ? null : _t.catalog?.packs(m, _from!, _to);
+
+  /// The book is in the language it would be translated into.
+  bool get _already =>
+      _from != null && primaryLanguage(_from) == primaryLanguage(_to);
 
   static String _direction(ModelPack k) => k.from == null
       ? 'All languages'
@@ -141,6 +146,7 @@ class _TranslationScreenState extends State<TranslationScreen> {
     }
     final packs = widget.book == null ? [TranslationCatalog.hymt] : _packs(m);
     if (_from == null && widget.book != null) return 'Choose a language first';
+    if (_already) return 'Choose another language first';
     if (packs == null) return "Doesn't translate between these languages";
     final all = packs.fold(0, (n, k) => n + k.bytes);
     final via = packs.length > 1 ? ', through English' : '';
@@ -322,7 +328,7 @@ class _TranslationScreenState extends State<TranslationScreen> {
                           ),
                         ),
                       ] else if (!_t.working &&
-                          !_now!.whole &&
+                          _t.of(book.id)?.whole == false &&
                           _t.done < _t.total)
                         note(
                           'It is far enough ahead of you, and continues as '
@@ -345,6 +351,12 @@ class _TranslationScreenState extends State<TranslationScreen> {
                         if (book == null) unawaited(_t.setTo(l));
                       },
                     ),
+                    if (book != null && _already)
+                      note(
+                        'This book is in ${languageName(_from!)} already. '
+                        'Choose another language to translate into.',
+                        key: const Key('translation-already'),
+                      ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(24, 16, 24, 4),
                       child: Semantics(
@@ -433,6 +445,11 @@ class _TranslationScreenState extends State<TranslationScreen> {
                     key: const Key('translation-start'),
                     onPressed:
                         _busy ||
+                            // Asked for on another screen.
+                            (packs?.any(
+                                  (k) => _t.store.progress.containsKey(k.id),
+                                ) ??
+                                false) ||
                             packs == null ||
                             !_t.available ||
                             _t.fit(_model) == MemoryFit.tooLittle

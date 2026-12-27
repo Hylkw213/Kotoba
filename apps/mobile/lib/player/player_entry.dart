@@ -178,6 +178,7 @@ class _PlayerBackGestureState extends State<PlayerBackGesture>
 /// Not one already closed (another book was opened while it loaded).
 Future<void> showPlayer(BuildContext context, PlayerController controller) {
   if (controller.isClosed) return Future<void>.value();
+  Deps.maybeOf(context)?.player?.inFront(controller);
   return Navigator.of(context).push(playerRoute(controller));
 }
 
