@@ -104,6 +104,7 @@ async function serve() {
     desktopName: process.env.KOTOBA_SERVER_NAME || os.hostname(),
     appVersion: require("../package.json").version,
     extraHosts: (process.env.KOTOBA_PHONE_EXTRA_HOSTS || "").split(",").filter(Boolean),
+    claimable: true, // the first phone that looks for a server here gets it
     samplesDirs: [path.join(__dirname, "..", "..", "web", "public", "voice-samples")],
   });
   const log = (evt) => {

@@ -1519,7 +1519,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               'Other files, and scans, need Kotoba on a computer.',
           actionLabel: 'Add a book',
           onAction: _pick,
-          secondaryLabel: 'Pair with your computer',
+          secondaryLabel: pairLabel,
           onSecondary: () => openPairScreen(context),
         )
       : ErrorState(
@@ -1547,7 +1547,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         message:
             'Pair with Kotoba on your computer to get books from it, with '
             'the audio it makes.',
-        actionLabel: 'Pair with your computer',
+        actionLabel: pairLabel,
         onAction: () => openPairScreen(context),
       );
     }

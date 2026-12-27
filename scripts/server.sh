@@ -2,7 +2,7 @@
 # Proof of concept (issue #166): an always-on Kotoba server for the phone.
 #
 #   ./scripts/server.sh up           build and start (again after a git pull)
-#   ./scripts/server.sh pair         show the QR code that pairs a phone
+#   ./scripts/server.sh pair         show a QR code to pair with (the phone app finds a new server by itself)
 #   ./scripts/server.sh phones       list paired phones
 #   ./scripts/server.sh unpair ID    remove a paired phone
 #   ./scripts/server.sh stats        connections, memory and disk use
@@ -75,7 +75,7 @@ case "${1:-}" in
         docker compose up -d --build api engine-kokoro phone
         wait_until_up
         library folder /home/kotoba/Books
-        echo "Kotoba is running, and starts again by itself. Pair a phone with: ./scripts/server.sh pair"
+        echo "Kotoba is running, and starts again by itself. To pair: open Kotoba on your phone, choose 'Pair with a computer or server', and tap this server. Do it now: the first phone to tap gets it."
         ;;
     pair | phones)
         in_container phone node scripts/phone-server.js "$1"

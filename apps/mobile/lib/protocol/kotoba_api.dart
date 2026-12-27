@@ -242,6 +242,19 @@ class KotobaApi {
     return Hello.fromJson(j as Map<String, dynamic>);
   }
 
+  /// Lets one more phone pair with the server this one is paired with, for
+  /// 5 minutes ([Hello.isServer] only).
+  Future<void> letAnotherPhonePair() =>
+      _json('POST', '/phone/v1/open', timeout: const Duration(seconds: 10));
+
+  /// Has the computer forget this phone too.
+  Future<void> unpairThisPhone() => _json(
+    'DELETE',
+    '/phone/v1/device',
+    timeout: const Duration(seconds: 3),
+    control: true,
+  );
+
   /// Long-polls `GET /phone/v1/inbox?wait=N`: files the desktop wants to send.
   /// Returns `[]` after the desktop's wait elapses.
   Future<List<InboxItem>> inbox({int wait = 25, CancelToken? cancel}) async {

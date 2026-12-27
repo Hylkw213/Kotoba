@@ -120,6 +120,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// the whole book. False while it isn't known yet.
   bool get canPickChapters => desktopVersion?.isNotEmpty ?? false;
 
+  /// Paired with a server without a screen, not the desktop app
+  /// ([PairResult.isServer]). False until it was in reach.
+  bool onServer = false;
+
+  void _noteServer(bool v) {
+    if (v == onServer) return;
+    onServer = v;
+    notifyListeners();
+  }
+
   void _noteDesktopVersion(String v) {
     if (v == desktopVersion) return;
     unawaited(desktopStore.saveDesktopVersion(v));
@@ -598,6 +608,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       p.noteHello();
       _lostTimer?.cancel();
       _noteDesktopVersion(h.appVersion);
+      _noteServer(h.isServer);
       if (status != ConnStatus.connected) {
         listenError = null;
         status = ConnStatus.connected;
@@ -702,6 +713,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       desktop = DesktopRecord(id: r.desktopId, name: r.desktopName, fp: uri.fp);
       await desktopStore.save(desktop!);
       await desktopStore.saveDesktopVersion(r.appVersion);
+      onServer = r.isServer;
       // Adopt the pairing pool: its sockets are already open.
       pool = p;
       // The pairing client kept its socket for keep-alive; let it go, or
@@ -777,8 +789,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Tells the computer when it is in reach, so a server is free to pair
+  /// again; an older desktop doesn't know the request.
   Future<void> forget() async {
     cancelPairing();
+    if (isConnected) {
+      try {
+        await api!.unpairThisPhone();
+      } catch (_) {}
+    }
+    onServer = false;
     _unbind();
     desktop = null;
     credentials = null;

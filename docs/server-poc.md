@@ -29,10 +29,20 @@ git clone -b poc-server-166 https://github.com/Hylkw213/Kotoba.git
 cd Kotoba
 sudo systemctl enable --now docker   # so it starts at boot
 ./scripts/server.sh up               # an AMD GPU is used when there is one
-./scripts/server.sh pair             # scan the QR code with the phone
 ```
 
-That's all. After this it starts with the machine, and the phone finds it by
+Then, on the phone (on the same Wi-Fi), open Kotoba, choose **Pair with a
+computer or server**, and tap the server's name. No code, terminal or desktop
+app is needed. The phone app has to be built from this branch.
+
+**Pair right after installing.** A server without a phone goes to the first
+phone on the network that taps it. After that it is closed. To add another
+phone, choose **Let another phone pair** in Settings on a paired phone; that
+lets one phone in, for 5 minutes. A server whose last phone is removed is open
+again. If the paired phone is lost, run `./scripts/server.sh phones` and
+`unpair ID`.
+
+After this it starts with the machine, and the phone finds it by
 itself. The first book needs the internet once, to download the voice.
 
 Settings go in `.env`; run `up` again after a change:
@@ -49,7 +59,7 @@ Settings go in `.env`; run `up` again after a change:
 
 | Command | |
 | --- | --- |
-| `./scripts/server.sh pair` | A new QR code, valid once, for 5 minutes |
+| `./scripts/server.sh pair` | A QR code instead of tapping, valid once, for 5 minutes |
 | `./scripts/server.sh phones` | Paired phones, and whether they're connected |
 | `./scripts/server.sh unpair ID` | Remove a phone |
 | `./scripts/server.sh stats` | Connections per day, memory, disk |

@@ -61,7 +61,7 @@ class StartScreen extends StatelessWidget {
                       FilledButton.icon(
                         key: const Key('start-pair'),
                         icon: const Icon(Icons.computer_rounded),
-                        label: const Text('Pair with your computer'),
+                        label: const Text(pairLabel),
                         onPressed: () => openPairScreen(context),
                       ),
                       about(
@@ -101,6 +101,9 @@ class StartScreen extends StatelessWidget {
     if (said != null) showAppMessage(said);
   }
 }
+
+/// What opens [PairScreen] is called, everywhere.
+const pairLabel = 'Pair with a computer or server';
 
 void openPairScreen(BuildContext context) => unawaited(
   Navigator.of(

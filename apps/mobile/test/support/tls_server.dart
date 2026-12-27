@@ -80,6 +80,11 @@ class FakeDesktop {
   /// The version it tells the phone; null leaves it out (0.2.0 or older).
   String? appVersion;
 
+  /// The code a server without a phone offers (GET /phone/v1/offer); null: a
+  /// 404, like the desktop app. The name it goes by is [offerName].
+  String? offerCode;
+  String offerName = 'Shelf';
+
   /// Makes GET /phone/v1/hello hang (a link that went silent).
   bool helloHang = false;
   String validBearer = 'dev1.sekret';
@@ -239,15 +244,24 @@ class FakeDesktop {
       await res.close();
     }
 
+    if (req.uri.path == '/phone/v1/offer') {
+      if (offerCode == null) return json(404, {'detail': 'Not found'});
+      return json(200, {
+        'desktop_id': desktopId,
+        'desktop_name': offerName,
+        'code': offerCode,
+      });
+    }
     if (req.uri.path == '/phone/v1/pair') {
       final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
-      if (body['code'] == 'goodcode') {
+      if (body['code'] == 'goodcode' || body['code'] == offerCode) {
         return json(200, {
           'device_id': 'dev1',
           'device_secret': 'sekret',
           'desktop_id': desktopId,
           'desktop_name': 'Test Desktop',
           'app_version': ?appVersion,
+          if (offerCode != null) 'server': true,
         });
       }
       return json(401, {'error': 'bad code'});
@@ -256,6 +270,9 @@ class FakeDesktop {
       return json(401, {'error': 'unauthorized'});
     }
     switch ((req.method, req.uri.path)) {
+      case ('DELETE', '/phone/v1/device'):
+      case ('POST', '/phone/v1/open'):
+        return json(200, {'expires_at': 1});
       case ('GET', '/phone/v1/hello'):
         if (helloHang) await Future<void>.delayed(const Duration(seconds: 30));
         return json(200, {

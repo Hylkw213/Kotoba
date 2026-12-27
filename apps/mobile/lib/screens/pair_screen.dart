@@ -9,13 +9,18 @@ import '../app.dart';
 import '../protocol/friendly_error.dart';
 import '../protocol/models.dart';
 import '../protocol/pair_uri.dart';
+import '../protocol/server_finder.dart';
 import '../state/app_state.dart';
+import '../ui/ui.dart';
 import '../widgets/error_state.dart';
 
-/// Onboarding / re-pair: scan the QR in Kotoba's Phone panel, or paste the
-/// `kotoba-pair:` link.
+/// Onboarding / re-pair: tap a server on this network, scan the QR in Kotoba's
+/// Phone panel, or paste the `kotoba-pair:` link.
 class PairScreen extends StatefulWidget {
-  const PairScreen({super.key});
+  const PairScreen({super.key, this.finder});
+
+  /// Test seam; the screen makes and disposes its own otherwise.
+  final ServerFinder? finder;
   @override
   State<PairScreen> createState() => _PairScreenState();
 }
@@ -31,9 +36,18 @@ class _PairScreenState extends State<PairScreen> {
   bool _cameraFailed = false;
   String? _error;
   String? _waitingFor;
+  bool _waitingForServer = false;
+  late final _finder = widget.finder ?? ServerFinder();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_finder.start());
+  }
 
   @override
   void dispose() {
+    if (widget.finder == null) unawaited(_finder.close());
     _scanner.dispose();
     _link.dispose();
     super.dispose();
@@ -48,20 +62,49 @@ class _PairScreenState extends State<PairScreen> {
       setState(() => _error = e.message);
       return;
     }
+    await _pair(uri);
+  }
+
+  /// A tapped server. No code was scanned, so ask before it takes the place
+  /// of the computer this phone is paired with.
+  Future<void> _tapServer(PairUri server) async {
+    final now = Deps.of(context).app.desktop;
+    if (now != null && now.id != server.id) {
+      final ok = await showConfirmDialog(
+        context,
+        title: 'Pair with ${server.name}?',
+        message:
+            'It takes the place of ${now.name}. Bookmarks and places in books '
+            'that ${now.name} has not got yet are lost. Downloaded books stay '
+            'on this phone.',
+        confirmLabel: 'Pair',
+      );
+      if (!ok || !mounted) return;
+    }
+    await _pair(server, server: true);
+  }
+
+  Future<void> _pair(PairUri uri, {bool server = false}) async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
+      _waitingFor = uri.name;
+      _waitingForServer = server;
     });
     final deps = Deps.of(context);
     final nav = Navigator.of(context);
-    setState(() => _waitingFor = uri.name);
     try {
+      await _finder.stop(); // pairing listens on the same ports
       await deps.app.pair(uri);
       if (mounted && nav.canPop()) nav.pop();
     } on ApiException catch (e) {
       if (mounted) {
         setState(
-          () => _error = e.unauthorized
+          () => _error = e.unauthorized && server
+              ? '${uri.name} just paired with another phone. On that phone, '
+                    'go to Settings and choose "Let another phone pair".'
+              : e.unauthorized
               ? 'The pairing code was refused. Tap "Pair a new phone" again in Kotoba and rescan.'
               : pairFailedText,
         );
@@ -69,13 +112,22 @@ class _PairScreenState extends State<PairScreen> {
     } on PairCancelled {
       // The user backed out.
     } on TimeoutException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) {
+        setState(
+          () => _error = server
+              ? 'Could not reach ${uri.name}. Try again.'
+              : e.message,
+        );
+      }
     } on StateError catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
       if (mounted) setState(() => _error = pairFailedText);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        unawaited(_finder.start());
+      }
     }
   }
 
@@ -128,6 +180,14 @@ class _PairScreenState extends State<PairScreen> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      StreamBuilder(
+                        stream: _finder.changes,
+                        builder: (context, _) => _Servers(
+                          _finder.servers,
+                          onTap: _busy ? null : _tapServer,
+                        ),
+                      ),
+                      const SizedBox(height: 32),
                       Center(
                         child: Icon(
                           Icons.qr_code_scanner_rounded,
@@ -195,7 +255,9 @@ class _PairScreenState extends State<PairScreen> {
                         Semantics(
                           liveRegion: true,
                           child: Text(
-                            'Looking for ${_waitingFor ?? 'your computer'}… keep Kotoba open on your computer',
+                            _waitingForServer
+                                ? 'Pairing with $_waitingFor…'
+                                : 'Looking for ${_waitingFor ?? 'your computer'}… keep Kotoba open on your computer',
                           ),
                         ),
                         TextButton(
@@ -255,6 +317,61 @@ class _PairScreenState extends State<PairScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The servers on this network that a tap pairs with.
+class _Servers extends StatelessWidget {
+  const _Servers(this.servers, {required this.onTap});
+  final List<PairUri> servers;
+  final void Function(PairUri server)? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final muted = t.textTheme.bodyMedium?.copyWith(
+      color: t.colorScheme.onSurfaceVariant,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Pair with a Kotoba server',
+          style: t.textTheme.headlineSmall,
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 8),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            servers.isEmpty
+                ? 'Looking for one on this Wi-Fi…'
+                : 'Found on this Wi-Fi. Tap yours to pair.',
+            style: muted,
+            textAlign: TextAlign.center,
+          ),
+        ),
+        for (final s in servers)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: FilledButton.icon(
+              key: Key('server-${s.id}'),
+              onPressed: onTap == null ? null : () => onTap!(s),
+              icon: const Icon(Icons.dns_rounded),
+              label: Text(s.name, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        if (servers.isEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            'A server that already has a phone shows up after you choose '
+            '"Let another phone pair" in Settings on that phone.',
+            style: muted,
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ],
     );
   }
 }

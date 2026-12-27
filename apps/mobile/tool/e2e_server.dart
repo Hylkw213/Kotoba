@@ -4,6 +4,9 @@
 // server dials in (KOTOBA_PHONE_EXTRA_HOSTS when it runs on the same machine).
 //
 //   dart run tool/e2e_server.dart pair '<kotoba-pair:?...>' creds.json
+//   dart run tool/e2e_server.dart find creds.json              pair as the app does: no code
+//   dart run tool/e2e_server.dart open creds.json              let another phone pair
+//   dart run tool/e2e_server.dart forget creds.json            unpair
 //   dart run tool/e2e_server.dart book creds.json book.epub    add, prepare, play, download
 //   dart run tool/e2e_server.dart back creds.json              reconnect, sync what was made offline
 //
@@ -17,6 +20,7 @@ import 'package:kotoba_companion/protocol/kotoba_api.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/pair_uri.dart';
 import 'package:kotoba_companion/protocol/reverse_pool.dart';
+import 'package:kotoba_companion/protocol/server_finder.dart';
 
 void ok(String what, Stopwatch t) => print(
   'PASS  $what (${(t.elapsedMilliseconds / 1000).toStringAsFixed(1)} s)',
@@ -38,13 +42,21 @@ Future<ReversePool> connect(String fp) async {
 
 Future<void> main(List<String> args) async {
   if (args[0] == 'pair') {
-    final p = PairUri.parse(args[1]);
-    final pool = await connect(p.fp);
-    final r = await KotobaApi(pool: pool).pair(p.code, 'Scripted phone');
-    File(args[2]).writeAsStringSync(
-      jsonEncode({'fp': p.fp, 'id': r.deviceId, 'secret': r.deviceSecret}),
-    );
-    print('PASS  paired');
+    await pair(PairUri.parse(args[1]), File(args[2]));
+    exit(0);
+  }
+  if (args[0] == 'find') {
+    final t = Stopwatch()..start();
+    final finder = ServerFinder();
+    await finder.start();
+    try {
+      await finder.changes.first.timeout(const Duration(seconds: 40));
+    } catch (_) {
+      fail('no server found in 40 s');
+    }
+    ok('found ${finder.servers.map((s) => s.name).join(', ')}', t);
+    await finder.stop();
+    await pair(finder.servers.first, File(args[1]));
     exit(0);
   }
   final creds = File(args[1]);
@@ -54,13 +66,29 @@ Future<void> main(List<String> args) async {
     credentials: Credentials(c['id'] as String, c['secret'] as String),
   );
   print('INFO  ${(await api.hello()).desktopName}');
-  if (args[0] == 'book') {
+  if (args[0] == 'open') {
+    await api.letAnotherPhonePair();
+    print('PASS  open to another phone');
+  } else if (args[0] == 'forget') {
+    await api.unpairThisPhone();
+    print('PASS  forgotten');
+  } else if (args[0] == 'book') {
     c['doc'] = await book(api, File(args[2]));
     creds.writeAsStringSync(jsonEncode(c));
   } else {
     await back(api, c['doc'] as String);
   }
   exit(0);
+}
+
+Future<void> pair(PairUri p, File creds) async {
+  final t = Stopwatch()..start();
+  final pool = await connect(p.fp);
+  final r = await KotobaApi(pool: pool).pair(p.code, 'Scripted phone');
+  creds.writeAsStringSync(
+    jsonEncode({'fp': p.fp, 'id': r.deviceId, 'secret': r.deviceSecret}),
+  );
+  ok('paired with ${r.desktopName}', t);
 }
 
 Future<String> book(KotobaApi api, File file) async {

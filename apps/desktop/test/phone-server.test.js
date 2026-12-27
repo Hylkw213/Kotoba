@@ -175,9 +175,10 @@ async function fakePhone({ fingerprint, pin = fingerprint, handshake = true } = 
 
 const FAST = { knownMs: 80, pairingSweepMs: 80, netPollMs: 80, unreachableSweepMs: 60000, sweepConnectMs: 400, handshakeMs: 1500, candidateWaitMs: 5000, knownConnectMs: 500 };
 
-function makeService({ dataDir, api, phonePort, hosts = ["127.0.0.1"], extraHosts = [], interfaces = () => ({}), options = {}, timeouts, desktopName = "testbox", samplesDirs = [] }) {
+function makeService({ dataDir, api, phonePort, hosts = ["127.0.0.1"], extraHosts = [], interfaces = () => ({}), options = {}, timeouts, desktopName = "testbox", samplesDirs = [], claimable = false }) {
   return new PhoneService({
     samplesDirs,
+    claimable,
     userDataDir: dataDir,
     apiSocket: api.sock,
     apiToken: TOKEN,
@@ -943,4 +944,67 @@ test("SSE /api/phone/remote streams through the proxy unbuffered and survives pa
   assert.equal(decodeURIComponent(s.api.seen.at(-1).headers["x-kotoba-device-name"]), "Pixel");
   // phone hang-up propagates to the api so it can publish the disconnect
   await until(() => s.api.sseClosed.count === 1, 3000, "upstream closed");
+});
+
+// -- a server without a screen (src/phone/claim.js) --------------------------
+
+const askOffer = (phone) => phone.request({ path: "/phone/v1/offer" });
+const pairWith = (phone, code, name = "Pixel") =>
+  phone.request({ method: "POST", path: "/phone/v1/pair", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, device_name: name }) });
+const CLAIM = { claimable: true, options: { openSweepMs: 80, followMs: 50 } };
+
+test("claim: a server without a phone offers itself, the first phone gets it, then it is closed", async (t) => {
+  const { phone, svc, identity } = await setup(t, { serviceOpts: CLAIM });
+  await svc.start(); // nobody asked for a pairing code
+  const offer = await askOffer(phone);
+  assert.equal(offer.status, 200);
+  assert.equal(offer.json.desktop_id, identity.desktopId);
+  assert.equal(offer.json.desktop_name, "testbox");
+
+  assert.equal((await pairWith(phone, "wrong")).status, 401);
+  const paired = await pairWith(phone, offer.json.code);
+  assert.equal(paired.status, 200);
+  assert.equal(paired.json.server, true);
+  assert.equal(svc.listDevices().length, 1);
+
+  assert.equal((await askOffer(phone)).status, 404);
+  assert.equal((await pairWith(phone, offer.json.code)).status, 401, "a code lets one phone in");
+});
+
+test("claim: a paired phone lets one more in; a stranger can't", async (t) => {
+  const { phone, svc } = await setup(t, { serviceOpts: CLAIM });
+  await svc.start();
+  const first = (await pairWith(phone, (await askOffer(phone)).json.code)).json;
+  assert.equal((await phone.request({ method: "POST", path: "/phone/v1/open" })).status, 401);
+  assert.equal((await askOffer(phone)).status, 404);
+
+  const opened = await phone.request({ method: "POST", path: "/phone/v1/open", headers: authOf(first) });
+  assert.equal(opened.status, 200);
+  assert.ok(opened.json.expires_at > Date.now());
+  assert.equal((await pairWith(phone, (await askOffer(phone)).json.code, "Tablet")).status, 200);
+  assert.deepEqual(svc.listDevices().map((d) => d.name).sort(), ["Pixel", "Tablet"]);
+  assert.equal((await askOffer(phone)).status, 404, "closed again after one");
+});
+
+test("claim: a phone that forgets the server frees it", async (t) => {
+  const { phone, svc, events } = await setup(t, { serviceOpts: CLAIM });
+  await svc.start();
+  const first = (await pairWith(phone, (await askOffer(phone)).json.code)).json;
+  assert.equal((await phone.request({ method: "DELETE", path: "/phone/v1/device", headers: authOf(first) })).status, 204);
+  await until(() => svc.listDevices().length === 0, 2000, "the phone to be gone");
+  assert.ok(events.some((e) => e.type === "unpaired" && e.device.name === "Pixel"));
+  // Its old sockets close meanwhile; one of those can still be picked.
+  const offer = await until(() => askOffer(phone).catch(() => null), 2000, "an offer");
+  assert.equal(offer.status, 200);
+});
+
+test("claim: the desktop app never offers itself", async (t) => {
+  const { phone, svc, pair } = await setup(t);
+  await svc.start();
+  await sleep(300);
+  assert.equal(phone.accepted?.() ?? 0, 0);
+  const { res } = await pair();
+  assert.equal(res.json.server, undefined);
+  assert.equal((await askOffer(phone)).status, 404);
+  assert.equal((await phone.request({ method: "POST", path: "/phone/v1/open", headers: authOf(res.json) })).status, 404);
 });

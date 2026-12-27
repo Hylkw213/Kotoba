@@ -16,6 +16,7 @@ class PairResult {
     required this.desktopId,
     required this.desktopName,
     this.appVersion = '',
+    this.isServer = false,
   });
   final String deviceId;
   final String deviceSecret;
@@ -25,12 +26,17 @@ class PairResult {
   /// The desktop's version of Kotoba; '' when it doesn't say (0.2.0 or older).
   final String appVersion;
 
+  /// An always-on server without a screen, not the desktop app: this phone
+  /// can let another one pair with it.
+  final bool isServer;
+
   factory PairResult.fromJson(Map<String, dynamic> j) => PairResult(
     deviceId: j['device_id'] as String,
     deviceSecret: j['device_secret'] as String,
     desktopId: j['desktop_id'] as String,
     desktopName: j['desktop_name'] as String,
     appVersion: j['app_version'] as String? ?? '',
+    isServer: j['server'] == true,
   );
 }
 
@@ -40,6 +46,7 @@ class Hello {
     this.desktopName,
     this.apiVersion, [
     this.appVersion = '',
+    this.isServer = false,
   ]);
   final String desktopId;
   final String desktopName;
@@ -48,11 +55,15 @@ class Hello {
   /// As [PairResult.appVersion].
   final String appVersion;
 
+  /// As [PairResult.isServer].
+  final bool isServer;
+
   factory Hello.fromJson(Map<String, dynamic> j) => Hello(
     j['desktop_id'] as String,
     j['desktop_name'] as String? ?? '',
     (j['api_version'] as num?)?.toInt() ?? 1,
     j['app_version'] as String? ?? '',
+    j['server'] == true,
   );
 }
 

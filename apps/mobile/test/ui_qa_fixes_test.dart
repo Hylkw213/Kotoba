@@ -90,9 +90,11 @@ void main() {
 
   testWidgets('a damaged pasted link gets a plain message (#273)', (t) async {
     await t.pumpWidget(const MaterialApp(home: PairScreen()));
+    await t.ensureVisible(find.byKey(const Key('toggle-paste')));
     await t.tap(find.byKey(const Key('toggle-paste')));
     await t.pump();
     await t.enterText(find.byType(TextField), 'kotoba-pair:?v=2&name=%E0%A4');
+    await t.ensureVisible(find.text('Pair'));
     await t.tap(find.text('Pair'));
     await t.pump();
     final error = t.widget<Text>(find.byKey(const Key('pair-error')));
