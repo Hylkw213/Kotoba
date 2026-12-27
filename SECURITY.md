@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Kotoba is pre-1.0. Only the latest release receives security fixes.
+Only the latest release receives security fixes.
 
 ## Reporting a vulnerability
 
