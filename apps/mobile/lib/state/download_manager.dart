@@ -105,8 +105,6 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   final KeepAlive _keepAlive;
   final BackgroundAllowance _background;
 
-  static const _askedKey = 'background_allowance_asked';
-
   /// Whether Android lets downloads continue with the screen off (true when
   /// unknown). Refreshed on construction, on app resume and after a request.
   bool backgroundAllowed = true;
@@ -119,19 +117,10 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Shows Android's request (Settings row / Downloads hint).
+  /// Opens Android's settings for it (Settings row / Downloads hint).
   Future<void> requestBackgroundAllowance() async {
     await _background.request();
     await refreshBackgroundAllowed();
-  }
-
-  /// Asks once per install, when a download starts and it matters. Never
-  /// blocks the download.
-  Future<void> _askBackgroundOnce() async {
-    await refreshBackgroundAllowed();
-    if (backgroundAllowed || _prefs.getBool(_askedKey) == true) return;
-    await _prefs.setBool(_askedKey, true);
-    await _background.request();
   }
 
   /// Re-checks the allowance when the app comes back (the user may have
@@ -509,7 +498,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     }
     await _saveBooks();
     notifyListeners();
-    unawaited(_askBackgroundOnce());
+    unawaited(refreshBackgroundAllowed());
   }
 
   /// "Send to phone": [doc] goes in the Library with its text and whatever
@@ -563,7 +552,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (any) {
       notifyListeners();
-      unawaited(_askBackgroundOnce());
+      unawaited(refreshBackgroundAllowed());
     }
     await library.refresh(docs);
     await _refreshTexts(docs);
@@ -586,7 +575,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     b.connectionChanged(); // look now, not at the next poll
     if (await b.voiceOnComputer(doc.engineId, doc.voiceId)) {
       notifyListeners();
-      unawaited(_askBackgroundOnce());
+      unawaited(refreshBackgroundAllowed());
     }
   }
 

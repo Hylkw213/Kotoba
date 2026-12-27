@@ -62,6 +62,19 @@ class PhoneVoices extends ChangeNotifier with WidgetsBindingObserver {
     final f = _found;
     // A phone without voices is asked again: one may have been installed.
     if (f != null && f.voices.isNotEmpty) return Future.value(f);
+    return _ask();
+  }
+
+  /// [load] for a book in [language]. Without a voice for it Android is asked
+  /// again: it downloads a voice in the background, long after the user came
+  /// back from its settings.
+  Future<void> loadFor(String? language) async {
+    final before = _found;
+    await load();
+    if (identical(_found, before) && voiceFor(language) == null) await _ask();
+  }
+
+  Future<AndroidVoices> _ask() {
     return _loading ??= () async {
       try {
         final v = await speaker.voices();

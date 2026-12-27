@@ -45,9 +45,10 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   // Independent lookups run together; what the first frame doesn't need
   // (device name, media session) waits until after it.
-  final (prefs, base) = await (
+  final (prefs, base, fromPlay) = await (
     SharedPreferences.getInstance(),
     _baseDir(),
+    installedFromPlay(),
   ).wait;
 
   final app = AppState(
@@ -139,7 +140,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     onPositionChanged: app.bumpLibrary,
   )..start();
   player.onStartedPlaying = connect.phoneStartedPlaying;
-  final updates = UpdateChecker(prefs: prefs);
+  final updates = updateCheckerFor(prefs, fromPlay);
   final deps = Deps(
     app: app,
     downloads: downloads,
@@ -173,7 +174,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
   ShareReceiver(uploads, local: downloads.local)
     ..onMessage = showAppMessage
     ..start();
-  updates.start();
+  updates?.start();
   unawaited(_devAutoPair(app));
 }
 

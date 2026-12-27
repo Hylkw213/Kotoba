@@ -347,6 +347,10 @@ jobs:
           flutter build apk --release --build-name "$VERSION" --build-number "$CODE"
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk "dist/Kotoba-$VERSION.apk"
+          # The same app as the Play Store wants it (apps/mobile/play/README.md).
+          flutter build appbundle --release --build-name "$VERSION" --build-number "$CODE"
+          mkdir -p play-dist
+          cp build/app/outputs/bundle/release/app-release.aab "play-dist/Kotoba-$VERSION.aab"
 
       # Print the signing certificate, so a run's log shows which key
       # signed it (compare with the README's fingerprint).
@@ -368,6 +372,17 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+
+      # Not named Kotoba-*: the release job collects those, and this file is
+      # only for uploading to the Play Console by hand.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.key.outputs.ok == 'true'
+        with:
+          name: play-bundle-${{ steps.version.outputs.suffix }}
+          path: apps/mobile/play-dist/*.aab
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
 
   # On a version tag only: one release with every package, once the
   # builds have succeeded (so a release never goes out half-filled). No
