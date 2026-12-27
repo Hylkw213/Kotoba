@@ -280,6 +280,9 @@ def _join_numbers(raw: RawDocument, seeds: list[ChapterSeed]) -> list[ChapterSee
         if box.role != "drop" and box.raw_text.strip()
     ]
     order = {ref: i for i, ref in enumerate(boxes)}
+    # An e-book's "page" is one of its files: what the next one starts with
+    # is something else. In a PDF the title can be on the next page.
+    epub = raw.metadata.get("format") == "epub"
 
     def goes_with_title(seed: ChapterSeed, title: ChapterSeed) -> bool:
         return (
@@ -287,6 +290,7 @@ def _join_numbers(raw: RawDocument, seeds: list[ChapterSeed]) -> list[ChapterSee
             and seed.box_ref in order
             and title.box_ref in order
             and order[title.box_ref] == order[seed.box_ref] + 1
+            and not (epub and title.box_ref[0] != seed.box_ref[0])
             and title.level >= seed.level
             and not _names_a_chapter(title.title)
         )
