@@ -162,7 +162,7 @@ def test_all_of_a_books_files_move_or_none(tmp_path):
     touch(tmp_path, "x.epub", "x.mobi", "Postwar.mobi")
     before = files_in(tmp_path)
     with pytest.raises(FileExistsError):
-        library_tidy._move_files(
+        library_tidy.move_files(
             tmp_path, [("x.epub", "Postwar.epub"), ("x.mobi", "Postwar.mobi")]
         )
     assert files_in(tmp_path) == before

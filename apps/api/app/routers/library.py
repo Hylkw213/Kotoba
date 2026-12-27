@@ -17,7 +17,8 @@ the `library.status` event says when that changes.
 
 `/api/library/tidy` (ADR 50): GET says what naming the books
 after their titles would rename, POST does it and keeps doing it, POST `/undo` puts
-the old names back. The `library.tidy` event says the answer may have changed.
+the old names back. `/api/library/collection-folders` (ADR 52) is the same for
+putting the books of each collection in a folder of their own. The `library.tidy` event says the answer may have changed.
 """
 
 from __future__ import annotations
@@ -56,6 +57,21 @@ async def tidy_library(request: Request) -> library_tidy.LibraryTidyResult:
 async def undo_tidy(request: Request) -> library_tidy.LibraryTidyResult:
     """Counts files here, not books: a book can have several."""
     return await _on_folder(library_sync.undo_tidy(request.app))
+
+
+@router.get("/collection-folders", response_model=library_tidy.LibraryTidy)
+async def collection_folders_preview(request: Request) -> library_tidy.LibraryTidy:
+    return await _on_folder(library_sync.folders_preview(request.app))
+
+
+@router.post("/collection-folders", response_model=library_tidy.LibraryTidyResult)
+async def use_collection_folders(request: Request) -> library_tidy.LibraryTidyResult:
+    return await _on_folder(library_sync.folders_now(request.app))
+
+
+@router.post("/collection-folders/undo", response_model=library_tidy.LibraryTidyResult)
+async def undo_collection_folders(request: Request) -> library_tidy.LibraryTidyResult:
+    return await _on_folder(library_sync.undo_folders(request.app))
 
 
 async def _on_folder[T](work: Awaitable[T]) -> T:

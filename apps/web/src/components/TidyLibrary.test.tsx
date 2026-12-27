@@ -9,15 +9,21 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   tidy: vi.fn(),
   undo: vi.fn(),
+  getFolders: vi.fn(),
+  applyFolders: vi.fn(),
+  undoFolders: vi.fn(),
   saveSettings: vi.fn(async () => {}),
   loadSettings: vi.fn(async () => {}),
   handlers: {} as Record<string, () => void>,
-  settings: { library_folder_path: "/home/u/Books", organize_library: true },
+  settings: { library_folder_path: "/home/u/Books", organize_library: true, collection_folders: false },
 }));
 vi.mock("../api/client", () => ({
   getLibraryTidy: mocks.get,
   tidyLibrary: mocks.tidy,
   undoLibraryTidy: mocks.undo,
+  getCollectionFolders: mocks.getFolders,
+  applyCollectionFolders: mocks.applyFolders,
+  undoCollectionFolders: mocks.undoFolders,
 }));
 vi.mock("../api/sse", () => ({
   globalEventsUrl: () => "/api/events",
@@ -31,7 +37,7 @@ vi.mock("../store/reader", () => ({
     pick({ settings: mocks.settings, saveSettings: mocks.saveSettings, loadSettings: mocks.loadSettings }),
 }));
 
-import { TidyNotice, TidySetting } from "./TidyLibrary";
+import { CollectionFoldersSetting, TidyNotice, TidySetting } from "./TidyLibrary";
 
 const waiting: LibraryTidy = {
   enabled: true,
@@ -43,6 +49,7 @@ const waiting: LibraryTidy = {
   pending: 0,
   pdf: 3,
   calibre: 1,
+  uploads: 0,
   undoable: 0,
 };
 const done: LibraryTidy = { ...waiting, confirmed: true, moves: [], undoable: 2 };
@@ -55,6 +62,7 @@ const click = (selector: string) => act(async () => $(selector)!.click());
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.settings.organize_library = true;
+  mocks.settings.collection_folders = false;
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
 });
@@ -164,4 +172,51 @@ it("Settings keeps saying what couldn't be renamed (#359)", async () => {
   mocks.get.mockResolvedValue({ ...waiting, confirmed: true });
   await click(".tidy-agree");
   expect($(".tidy-dialog")!.textContent).toContain("2 books couldn't be renamed");
+});
+
+describe("CollectionFoldersSetting", () => {
+  const folders: LibraryTidy = {
+    ...waiting,
+    moves: [{ title: "Postwar", from_path: "Postwar.epub", to_path: "History/Postwar.epub" }],
+    pdf: 0,
+    calibre: 0,
+    uploads: 2,
+  };
+
+  it("is off, shows what would move when turned on, and moves only on the button", async () => {
+    mocks.getFolders.mockResolvedValue({ ...folders, enabled: false });
+    mocks.saveSettings.mockImplementationOnce(async () => {
+      mocks.settings.collection_folders = true;
+    });
+    await act(async () => root.render(<CollectionFoldersSetting />));
+    expect($("#settings-collection-folders")!.getAttribute("aria-checked") ?? String(($("#settings-collection-folders") as HTMLInputElement).checked)).toBe("false");
+    mocks.getFolders.mockResolvedValue(folders);
+    await click("#settings-collection-folders");
+    expect(mocks.saveSettings).toHaveBeenCalledWith({ collection_folders: true });
+    expect($(".tidy-list")!.textContent).toContain("History/Postwar.epub");
+    expect($(".tidy-dialog")!.textContent).toContain("2 uploads");
+    expect(mocks.applyFolders).not.toHaveBeenCalled();
+    mocks.applyFolders.mockResolvedValue({ moved: 1, failed: 0 });
+    mocks.getFolders.mockResolvedValue({ ...folders, confirmed: true, moves: [], undoable: 1 });
+    await click(".tidy-agree");
+    expect(mocks.applyFolders).toHaveBeenCalledTimes(1);
+    expect(mocks.tidy).not.toHaveBeenCalled();
+    expect($(".tidy-dialog")).toBeNull();
+
+    mocks.undoFolders.mockResolvedValue({ moved: 1, failed: 0 });
+    await click(".settings-tidy-undo");
+    expect(container.textContent).toContain("The books are back where they were.");
+  });
+
+  it("the library page reminds only when it is on", async () => {
+    mocks.settings.organize_library = false;
+    await act(async () => root.render(<TidyNotice />));
+    expect(mocks.getFolders).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    mocks.settings.collection_folders = true;
+    mocks.getFolders.mockResolvedValue(folders);
+    await act(async () => root.render(<TidyNotice />));
+    expect($(".tidy-notice")!.textContent).toContain("Kotoba can put 1 book in a folder");
+  });
 });

@@ -1,7 +1,7 @@
 import type { SettingsSaver } from "../lib/useSettingsSaver";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { StorageAudioList } from "./StorageAudioList";
-import { TidySetting } from "./TidyLibrary";
+import { CollectionFoldersSetting, TidySetting } from "./TidyLibrary";
 import { Select } from "../ui";
 
 // `settings.opus_bitrate_kbps` choices (api: models.OpusBitrate).
@@ -41,6 +41,7 @@ export function StorageSetting({ saver: { settings, save, errorFor } }: { saver:
 
       <SettingsGroup title="Library folder">
         <TidySetting />
+        <CollectionFoldersSetting />
       </SettingsGroup>
 
       <SettingsGroup title="Audio on this computer">

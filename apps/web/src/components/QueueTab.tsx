@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 import type { ReactNode } from "react";
 import * as api from "../api/client";
 import type { GenerationItem } from "../api/types";
+import { useDragReorder } from "../lib/dragReorder";
 import { loadQueueSpeedStat, subscribeQueueSpeedStat } from "../lib/queueSpeedStat";
 import { useEnginePool } from "../lib/useEnginePool";
 import { useReaderStore } from "../store/reader";
@@ -150,6 +151,13 @@ function writeCleared(ms: number): void {
   }
 }
 
+/** `items` in the order of `ids`; ones it doesn't name go last. */
+function inOrder(items: GenerationItem[], ids: string[] | null): GenerationItem[] {
+  if (!ids) return items;
+  const at = (i: GenerationItem) => (ids.includes(i.doc_id) ? ids.indexOf(i.doc_id) : ids.length);
+  return [...items].sort((a, b) => at(a) - at(b));
+}
+
 function partsText(n: number): string {
   return `${n} ${n === 1 ? "part" : "parts"} couldn't be prepared`;
 }
@@ -238,6 +246,7 @@ export function Row({
   onDetails,
   trailing,
   menu,
+  drag,
 }: {
   docId: string;
   title: string;
@@ -252,9 +261,11 @@ export function Row({
   onDetails?: () => void;
   trailing?: React.ReactNode;
   menu?: React.ReactNode;
+  /** Makes the row draggable (Up next): `useDragReorder`'s `rowProps`. */
+  drag?: ReturnType<ReturnType<typeof useDragReorder>["rowProps"]>;
 }) {
   return (
-    <li className={`dl-row${current ? " active" : ""}`} data-doc-id={docId}>
+    <li className={`dl-row${current ? " active" : ""}${drag ? " dl-row-draggable" : ""}`} data-doc-id={docId} {...drag}>
       <div className="dl-cover">
         <CoverThumb docId={docId} src={api.docCoverUrl(docId)} hasCover={hasCover} />
       </div>
@@ -328,7 +339,10 @@ export function QueueTab({
   const [clearedBefore, setClearedBefore] = useState(readCleared);
   const mounted = useRef(true);
 
-  const allItems = generation?.items ?? [];
+  // The order a drag just asked for, shown until the api has answered, so
+  // the row doesn't jump back for a moment.
+  const [askedOrder, setAskedOrder] = useState<string[] | null>(null);
+  const allItems = inOrder(generation?.items ?? [], askedOrder);
   // A book whose remaining parts all failed ("failed") sits in its own
   // section: it never holds the banner, the lists or the sidebar count.
   const items = allItems.filter((i) => i.state !== "failed");
@@ -399,6 +413,20 @@ export function QueueTab({
     return reorder(ids);
   }
 
+  /** Up next in its new order; the books being prepared keep their places. */
+  async function dropUpNext(ids: string[], movedId: string): Promise<void> {
+    const rest = [...ids];
+    const order = items.map((i) => (ids.includes(i.doc_id) ? rest.shift()! : i.doc_id));
+    setAskedOrder(order);
+    try {
+      await reorder(order);
+      const title = items.find((i) => i.doc_id === movedId)?.title;
+      setAnnouncement(`${title} is now number ${order.indexOf(movedId) + 1} in the queue`);
+    } finally {
+      setAskedOrder((now) => (now === order ? null : now));
+    }
+  }
+
   function chooseBooks(): void {
     onChooseBooks?.();
     // The library mounts after navigation; give it a beat to listen.
@@ -428,6 +456,11 @@ export function QueueTab({
   const group = atOnce > 1;
   const hero = preparing[0] ?? items[0] ?? null;
   const upNext = items.filter((i) => i !== hero && !preparing.includes(i));
+  const upNextDrag = useDragReorder(
+    upNext.map((i) => i.doc_id),
+    (ids, movedId) => void run(movedId, () => dropUpNext(ids, movedId)),
+    { ignore: ".dl-menu-wrap, .dl-link" },
+  );
   const heroActive = hero ? preparing.includes(hero) : false;
   const made = useMade(hero);
 
@@ -503,6 +536,7 @@ export function QueueTab({
         error={rowError?.id === item.doc_id ? rowError.message : null}
         trailing={<span className="dl-position">#{index + 1}</span>}
         menu={menuFor(item, index)}
+        drag={upNext.length > 1 ? upNextDrag.rowProps(item.doc_id) : undefined}
       />
     );
   }
@@ -826,7 +860,7 @@ export function QueueTab({
         <section className="dl-section" aria-label="Up next">
           <SectionHeader title="Up next" count={upNext.length} />
           {upNext.length > 0 ? (
-            <ul className="dl-list">{upNext.map(upNextRow)}</ul>
+            <ul className={`dl-list${upNextDrag.dragging ? " is-reordering" : ""}`}>{upNext.map(upNextRow)}</ul>
           ) : (
             <p className="dl-none">Nothing up next</p>
           )}

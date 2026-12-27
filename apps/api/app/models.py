@@ -298,6 +298,10 @@ class Settings(BaseModel):
     # (services/library_tidy.py). Off unless the user turns it on; then a folder
     # with books in it is still only touched after `POST /api/library/tidy`.
     organize_library: bool = False
+    # GLOBAL: books in a collection are in a folder with its name, in the
+    # library folder (services/library_folders.py). Off, and agreed to, the same
+    # way (`POST /api/library/collection-folders`).
+    collection_folders: bool = False
 
 
 class SettingsUpdate(BaseModel):
@@ -337,6 +341,7 @@ class SettingsUpdate(BaseModel):
     # Replaces the whole list.
     languages_read: list[str] | None = Field(default=None, max_length=30)
     organize_library: bool | None = None
+    collection_folders: bool | None = None
     opus_bitrate_kbps: OpusBitrate | None = None
     # Replaces the whole map (absent/None = unchanged, {} = all automatic).
     preferred_voices: dict[str, dict[str, str]] | None = None

@@ -25,6 +25,7 @@ import { EditDetailsDialog } from "./EditDetailsDialog";
 import { AddToCollectionDialog } from "./AddToCollectionDialog";
 import { AddBooksToCollectionDialog } from "./AddBooksToCollectionDialog";
 import { SelectionBar } from "./SelectionBar";
+import { TRASH_RETENTION_DAYS } from "../lib/trash";
 import { Toast, type ToastMessage } from "./Toast";
 import { PrepareDialog } from "./PrepareDialog";
 import { knownText, useBookWords } from "../lib/useBookWords";
@@ -374,6 +375,7 @@ export function Library({
   );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmingLarge, setConfirmingLarge] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [bulkCollecting, setBulkCollecting] = useState(false);
   // The selection bar's Prepare opens the Prepare dialog for these books
   // when there is a model or voice to choose (as the card menu's does).
@@ -402,14 +404,15 @@ export function Library({
     setSelecting(false);
     setSelectedIds(new Set());
     setConfirmingLarge(false);
+    setConfirmingDelete(false);
     setBulkCollecting(false);
     setPreparingSelection(null);
     anchorIdRef.current = null;
   }
   const exitSelectionRef = useRef(exitSelection);
   exitSelectionRef.current = exitSelection;
-  const stateRef = useRef({ confirmingLarge, bulkCollecting, preparingSelection });
-  stateRef.current = { confirmingLarge, bulkCollecting, preparingSelection };
+  const stateRef = useRef({ confirmingLarge, confirmingDelete, bulkCollecting, preparingSelection });
+  stateRef.current = { confirmingLarge, confirmingDelete, bulkCollecting, preparingSelection };
 
   // Leaving the grid (unmount) isn't "exit": only the toolbar/Done/Escape are.
   useEffect(() => {
@@ -425,6 +428,7 @@ export function Library({
     if (!selecting) {
       setSelectedIds((s) => (s.size ? new Set() : s));
       setConfirmingLarge(false);
+      setConfirmingDelete(false);
       anchorIdRef.current = null;
     }
   }, [selecting]);
@@ -436,6 +440,7 @@ export function Library({
         const st = stateRef.current;
         if (st.bulkCollecting || st.preparingSelection) return; // the dialog handles its own Escape
         if (st.confirmingLarge) setConfirmingLarge(false);
+        else if (st.confirmingDelete) setConfirmingDelete(false);
         else exitSelectionRef.current();
         return;
       }
@@ -584,6 +589,34 @@ export function Library({
     }
     exitSelection();
     setToast({ text: `${ids.length === 1 ? "1 book" : `${ids.length} books`} marked as finished` });
+  }
+
+  /** What the bar asks before Delete: which books, and that Trash keeps them a while. */
+  function deleteQuestion(): string {
+    const one = selectedList.length === 1;
+    const what = one ? `"${selectedList[0].title}"` : `${selectedList.length} books`;
+    const files = selectedList.some((d) => d.library_book_id)
+      ? `, including ${one ? "the file" : "files"} in your library folder`
+      : "";
+    return `Move ${what} to Trash? You can restore ${one ? "it" : "them"} for ${TRASH_RETENTION_DAYS} days. After that ${one ? "it is" : "they are"} deleted for good${files}.`;
+  }
+
+  async function deleteSelected(): Promise<void> {
+    const ids = selectedList.map((d) => d.id);
+    setConfirmingDelete(false);
+    let done = 0;
+    try {
+      for (const id of ids) {
+        await removeDocument(id);
+        done++;
+      }
+    } catch {
+      // The ones not deleted stay selected, to try again.
+      setToast({ text: done === 0 ? "Couldn't delete. Try again." : `Deleted ${done} of ${ids.length} books. Try again for the rest.` });
+      return;
+    }
+    exitSelection();
+    setToast({ text: `${ids.length === 1 ? "1 book" : `${ids.length} books`} moved to Trash` });
   }
 
   // Warm the decoded-cover cache for the whole list so covers show at once.
@@ -1074,6 +1107,10 @@ export function Library({
           onCancelConfirm={() => setConfirmingLarge(false)}
           onAddToCollection={() => setBulkCollecting(true)}
           onMarkFinished={() => void markSelectedFinished()}
+          onDelete={() => setConfirmingDelete(true)}
+          deleteQuestion={confirmingDelete && selectedList.length > 0 ? deleteQuestion() : null}
+          onConfirmDelete={() => void deleteSelected()}
+          onCancelDelete={() => setConfirmingDelete(false)}
           onMoveToAllBooks={
             uploads
               ? () => void moveToAllBooks(selectedList.map((d) => d.id)).then((ok) => ok && exitSelection())

@@ -67,7 +67,8 @@ vi.mock("../api/client", async (importOriginal) => {
     getGpuStatus: () => getGpuStatus(),
     getEnginePool: () => getEnginePool(),
     syncLibrary: () => syncLibrary(),
-    getLibraryTidy: async () => ({ enabled: true, confirmed: true, moves: [], pending: 0, pdf: 0, calibre: 0, undoable: 0 }),
+    getLibraryTidy: async () => ({ enabled: true, confirmed: true, moves: [], pending: 0, pdf: 0, calibre: 0, uploads: 0, undoable: 0 }),
+    getCollectionFolders: async () => ({ enabled: true, confirmed: true, moves: [], pending: 0, pdf: 0, calibre: 0, uploads: 0, undoable: 0 }),
     getStorageAudio: async () => ({
       total_bytes: 0,
       docs: [],
@@ -110,6 +111,7 @@ function baseSettings(): Settings {
     downloads_paused: false,
     keep_earlier_voices: true,
     organize_library: false,
+    collection_folders: false,
   };
 }
 

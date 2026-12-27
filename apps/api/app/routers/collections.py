@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.db import Database, Reads
 from app.models import Collection, CollectionCreate, CollectionUpdate, IdList
+from app.services import library_sync
 from app.services.documents import fetch_doc_row
 from app.services.events import GLOBAL_TOPIC
 from app.json_body import StrictJSONRoute
@@ -69,6 +70,7 @@ async def _get(db: Reads, cid: str) -> Collection:
 
 async def _changed(request: Request) -> None:
     await request.app.state.bus.publish(GLOBAL_TOPIC, "collections.changed", {})
+    library_sync.tidy_soon(request.app)  # its books may belong in another folder now
 
 
 async def _require(db: Reads, cid: str) -> None:

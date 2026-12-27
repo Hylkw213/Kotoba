@@ -15,6 +15,10 @@ export function SelectionBar({
   onAddToCollection,
   onMarkFinished,
   onMoveToAllBooks,
+  onDelete,
+  deleteQuestion,
+  onConfirmDelete,
+  onCancelDelete,
 }: {
   /** Books selected. */
   selected: number;
@@ -33,8 +37,29 @@ export function SelectionBar({
   onMarkFinished: () => void;
   /** Only on the Uploads page. */
   onMoveToAllBooks?: () => void;
+  onDelete: () => void;
+  /** Delete awaits confirmation: what to ask. */
+  deleteQuestion: string | null;
+  onConfirmDelete: () => void;
+  onCancelDelete: () => void;
 }) {
   const none = selected === 0;
+
+  if (deleteQuestion != null) {
+    return (
+      <div className="selection-bar selection-bar-confirm" role="group" aria-label="Confirm deleting">
+        <p className="selection-bar-confirm-text">{deleteQuestion}</p>
+        <div className="selection-bar-actions">
+          <Button variant="destructive" size="lg" pill onClick={onConfirmDelete}>
+            Delete
+          </Button>
+          <Button size="lg" pill className="selection-secondary" onClick={onCancelDelete}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   if (confirming) {
     return (
@@ -88,6 +113,9 @@ export function SelectionBar({
         </Button>
         <Button size="lg" pill className="selection-secondary" disabled={none} onClick={onMarkFinished}>
           Mark as finished
+        </Button>
+        <Button variant="danger" size="lg" pill disabled={none} onClick={onDelete}>
+          Delete
         </Button>
       </div>
     </div>

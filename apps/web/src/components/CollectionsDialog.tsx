@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { useCollectionsStore } from "../store/collections";
-import { Button, EmptyState, ErrorText, IconButton, Modal, TextInput } from "../ui";
+import { useReaderStore } from "../store/reader";
+import { Button, EmptyState, ErrorText, Hint, IconButton, Modal, TextInput } from "../ui";
 
 /** "Collections" manage dialog: create, rename, reorder, delete. Deleting a
  * collection never deletes the books in it. */
 export function CollectionsDialog({ onClose }: { onClose: () => void }) {
   const collections = useCollectionsStore((s) => s.collections);
   const st = useCollectionsStore.getState;
+  const folders = useReaderStore((s) => s.settings?.collection_folders ?? false);
   const [newName, setNewName] = useState("");
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +57,9 @@ export function CollectionsDialog({ onClose }: { onClose: () => void }) {
           </Button>
         </form>
         {collections.length === 0 && <EmptyState>No collections yet.</EmptyState>}
+        {folders && collections.length > 1 && (
+          <Hint>A book in several collections has its file in the folder of the highest one here. Changing the order moves files.</Hint>
+        )}
         <ul className="collections-list">
           {collections.map((c, i) => (
             <li key={c.id} className="collections-row">

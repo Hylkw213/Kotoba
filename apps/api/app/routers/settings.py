@@ -64,6 +64,7 @@ def _row_to_settings(row: aiosqlite.Row, learning: list[str]) -> Settings:
         languages_read=json.loads(row["languages_read_json"]),
         languages_learning=learning,
         organize_library=bool(row["organize_library"]),
+        collection_folders=bool(row["collection_folders"]),
     )
 
 
@@ -199,6 +200,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "opus_bitrate_kbps",
         "keep_earlier_voices",
         "organize_library",
+        "collection_folders",
     ):
         value = getattr(update, name)
         if value is not None:
@@ -212,6 +214,8 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
     if update.organize_library is False:
         # Turned on again later, the user sees the changes first again.
         fields["tidied_folder"] = None
+    if update.collection_folders is False:
+        fields["collection_folders_in"] = None
 
     if update.preferred_voices is not None:
         fields["preferred_voices_json"] = json.dumps(
@@ -297,7 +301,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
     if update.opus_bitrate_kbps is not None:
         audio_store.set_opus_bitrate_kbps(update.opus_bitrate_kbps)
 
-    if update.organize_library:
+    if update.organize_library or update.collection_folders:
         library_sync.tidy_soon(request.app)
 
     # Every write is announced, so another window (or tab) shows it without
