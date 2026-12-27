@@ -219,7 +219,7 @@
     "chapter_id": "ch-0",
     "block_id": "b12",
     "text": "Fig. 1. An overview of openCHA framework.",
-    "normalized_text": "Fig. one. An overview of openCHA framework.",
+    "normalized_text": "Figure one. An overview of openCHA framework.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -363,7 +363,7 @@
     "chapter_id": "ch-1",
     "block_id": "b20",
     "text": "Fig. 2. LLM-based CHA for diabetes management enabled by the openCHA",
-    "normalized_text": "Fig. two. LLM-based CHA for diabetes management enabled by the openCHA",
+    "normalized_text": "Figure two. LLM-based CHA for diabetes management enabled by the openCHA",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -443,7 +443,7 @@
     "chapter_id": "ch-1",
     "block_id": "b27",
     "text": "Fig. 3. A sample question and responses from the proposed CHA and GPT4. The green text indicates matching the identified risk with the ground truth, the red text indicates mismatching.",
-    "normalized_text": "Fig. three. A sample question and responses from the proposed CHA and GPT four. The green text indicates matching the identified risk with the ground truth, the red text indicates mismatching.",
+    "normalized_text": "Figure three. A sample question and responses from the proposed CHA and GPT four. The green text indicates matching the identified risk with the ground truth, the red text indicates mismatching.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -499,7 +499,7 @@
     "chapter_id": "ch-1",
     "block_id": "b29",
     "text": "Based on the American Heart Association (AHA) guidelines, we set stringent restrictions on sugar intake due to its negative impact on diabetes with a maximum of 6 teaspoons or 25g of sugar.",
-    "normalized_text": "Based on the American Heart Association (AHA) guidelines, we set stringent restrictions on sugar intake due to its negative impact on diabetes with a maximum of six teaspoons or twenty-five g of sugar.",
+    "normalized_text": "Based on the American Heart Association (AHA) guidelines, we set stringent restrictions on sugar intake due to its negative impact on diabetes with a maximum of six teaspoons or twenty-five grams of sugar.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -755,7 +755,7 @@
     "chapter_id": "ch-5",
     "block_id": "b44",
     "text": "from monitor to advisor,” in 2010 Annual International Conference of the IEEE Engineering in Medicine and Biology, pp. 5270–5271, IEEE, 2010.",
-    "normalized_text": "from monitor to advisor,” in twenty ten Annual International Conference of the IEEE Engineering in Medicine and Biology, pp. five thousand, two hundred and seventy to five thousand, two hundred and seventy-one, IEEE, twenty ten.",
+    "normalized_text": "from monitor to advisor,” in twenty ten Annual International Conference of the IEEE Engineering in Medicine and Biology, pages five thousand, two hundred and seventy to five thousand, two hundred and seventy-one, IEEE, twenty ten.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -763,7 +763,7 @@
     "chapter_id": "ch-5",
     "block_id": "b45",
     "text": "L. Mertz, “Automated insulin delivery: taking the guesswork out of diabetes management,” IEEE pulse, vol. 9, no. 1, pp. 8–9, 2018.",
-    "normalized_text": "L. Mertz, “Automated insulin delivery: taking the guesswork out of diabetes management,” IEEE pulse, vol. nine, no. one, pp. eight to nine, twenty eighteen.",
+    "normalized_text": "L. Mertz, “Automated insulin delivery: taking the guesswork out of diabetes management,” IEEE pulse, volume nine, no. one, pages eight to nine, twenty eighteen.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -771,7 +771,7 @@
     "chapter_id": "ch-5",
     "block_id": "b46",
     "text": "H. A. Klein et al., “Self management of medication and diabetes: Cognitive control,” IEEE Transactions on Systems, Man, and Cybernetics-Part A: Systems and Humans, vol. 34, no. 6, pp. 718–725, 2004.",
-    "normalized_text": "H. A. Klein et al., “Self management of medication and diabetes: Cognitive control,” IEEE Transactions on Systems, Man, and Cybernetics-Part A: Systems and Humans, vol. thirty-four, no. six, pp. seven hundred and eighteen to seven hundred and twenty-five, two thousand and four.",
+    "normalized_text": "H. A. Klein et al., “Self management of medication and diabetes: Cognitive control,” IEEE Transactions on Systems, Man, and Cybernetics-Part A: Systems and Humans, volume thirty-four, no. six, pages seven hundred and eighteen to seven hundred and twenty-five, two thousand and four.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -779,7 +779,7 @@
     "chapter_id": "ch-5",
     "block_id": "b47",
     "text": "G. Fico et al., “Integration of personalized healthcare pathways in an ict platform for diabetes managements: a small-scale exploratory study,” IEEE Journal of Biomedical and Health Informatics, vol. 20, no. 1, pp. 29–38, 2014.",
-    "normalized_text": "G. Fico et al., “Integration of personalized healthcare pathways in an ict platform for diabetes managements: a small-scale exploratory study,” IEEE Journal of Biomedical and Health Informatics, vol. twenty, no. one, pp. twenty-nine to thirty-eight, twenty fourteen.",
+    "normalized_text": "G. Fico et al., “Integration of personalized healthcare pathways in an ict platform for diabetes managements: a small-scale exploratory study,” IEEE Journal of Biomedical and Health Informatics, volume twenty, no. one, pages twenty-nine to thirty-eight, twenty fourteen.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -795,7 +795,7 @@
     "chapter_id": "ch-5",
     "block_id": "b49",
     "text": "W. Russell et al., “Nutritional management of blood glucose levels,” Annals of Nutrition and Metabolism, vol. 63, pp. 1339–1340, 2013.",
-    "normalized_text": "W. Russell et al., “Nutritional management of blood glucose levels,” Annals of Nutrition and Metabolism, vol. sixty-three, pp. one thousand, three hundred and thirty-nine to one thousand, three hundred and forty, twenty thirteen.",
+    "normalized_text": "W. Russell et al., “Nutritional management of blood glucose levels,” Annals of Nutrition and Metabolism, volume sixty-three, pages one thousand, three hundred and thirty-nine to one thousand, three hundred and forty, twenty thirteen.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -803,7 +803,7 @@
     "chapter_id": "ch-5",
     "block_id": "b50",
     "text": "G. G. R. Sng et al., “Potential and pitfalls of chatgpt and naturallanguage artificial intelligence models for diabetes education,” Diabetes Care, vol. 46, no. 5, pp. e103–e105, 2023.",
-    "normalized_text": "G. G. R. Sng et al., “Potential and pitfalls of chatgpt and naturallanguage artificial intelligence models for diabetes education,” Diabetes Care, vol. forty-six, no. five, pp. e one hundred and three, e one hundred and five, twenty twenty-three.",
+    "normalized_text": "G. G. R. Sng et al., “Potential and pitfalls of chatgpt and naturallanguage artificial intelligence models for diabetes education,” Diabetes Care, volume forty-six, no. five, pp. e one hundred and three, e one hundred and five, twenty twenty-three.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -811,7 +811,7 @@
     "chapter_id": "ch-5",
     "block_id": "b51",
     "text": "H. Yang et al., “Exploring the potential of large language models in personalized diabetes treatment strategies,” medRxiv, pp. 2023–06, 2023.",
-    "normalized_text": "H. Yang et al., “Exploring the potential of large language models in personalized diabetes treatment strategies,” medRxiv, pp. twenty twenty-three to six, twenty twenty-three.",
+    "normalized_text": "H. Yang et al., “Exploring the potential of large language models in personalized diabetes treatment strategies,” medRxiv, pages twenty twenty-three to six, twenty twenty-three.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -819,7 +819,7 @@
     "chapter_id": "ch-5",
     "block_id": "b52",
     "text": "H. Sun et al., “An ai dietitian for type 2 diabetes mellitus management based on large language and image recognition models: Preclinical concept validation study,” Journal of Medical Internet Research, vol. 25, p. e51300, 2023.",
-    "normalized_text": "H. Sun et al., “An ai dietitian for type two diabetes mellitus management based on large language and image recognition models: Preclinical concept validation study,” Journal of Medical Internet Research, vol. twenty-five, p. e five one three zero zero, twenty twenty-three.",
+    "normalized_text": "H. Sun et al., “An ai dietitian for type two diabetes mellitus management based on large language and image recognition models: Preclinical concept validation study,” Journal of Medical Internet Research, volume twenty-five, p. e five one three zero zero, twenty twenty-three.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -827,7 +827,7 @@
     "chapter_id": "ch-5",
     "block_id": "b53",
     "text": "X. Liu et al., “P-tuning: Prompt tuning can be comparable to fine-tuning across scales and tasks,” in Proceedings of the 60th Annual Meeting of the Association for Computational Linguistics (Volume 2: Short Papers), pp. 61–68, 2022.",
-    "normalized_text": "X. Liu et al., “P-tuning: Prompt tuning can be comparable to fine-tuning across scales and tasks,” in Proceedings of the sixtieth Annual Meeting of the Association for Computational Linguistics (Volume two: Short Papers), pp. sixty-one to sixty-eight, twenty twenty-two.",
+    "normalized_text": "X. Liu et al., “P-tuning: Prompt tuning can be comparable to fine-tuning across scales and tasks,” in Proceedings of the sixtieth Annual Meeting of the Association for Computational Linguistics (Volume two: Short Papers), pages sixty-one to sixty-eight, twenty twenty-two.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -891,7 +891,7 @@
     "chapter_id": "ch-5",
     "block_id": "b61",
     "text": "“5. Lifestyle Management: Standards of Medical Care in Diabetes- 2019,” Diabetes care, vol. 42, pp. S46–S60, 1 2019.",
-    "normalized_text": "“five. Lifestyle Management: Standards of Medical Care in Diabetes- twenty nineteen,” Diabetes care, vol. forty-two, pp. S forty-six, S sixty, one twenty nineteen.",
+    "normalized_text": "“five. Lifestyle Management: Standards of Medical Care in Diabetes- twenty nineteen,” Diabetes care, volume forty-two, pp. S forty-six, S sixty, one twenty nineteen.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -899,7 +899,7 @@
     "chapter_id": "ch-5",
     "block_id": "b62",
     "text": "A. Gray and R. J. Threlkeld, “Nutritional Recommendations for Individuals with Diabetes,” Diabetologia, vol. 54, 10 2019.",
-    "normalized_text": "A. Gray and R. J. Threlkeld, “Nutritional Recommendations for Individuals with Diabetes,” Diabetologia, vol. fifty-four, ten twenty nineteen.",
+    "normalized_text": "A. Gray and R. J. Threlkeld, “Nutritional Recommendations for Individuals with Diabetes,” Diabetologia, volume fifty-four, ten twenty nineteen.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -915,7 +915,7 @@
     "chapter_id": "ch-5",
     "block_id": "b63",
     "text": "practice opportunities for registered dietitian nutritionists,” Journal of the Academy of Nutrition and Dietetics, vol. 114, pp. 1723– 1729, 11 2014.",
-    "normalized_text": "practice opportunities for registered dietitian nutritionists,” Journal of the Academy of Nutrition and Dietetics, vol. one hundred and fourteen, pp. seventeen twenty-three,  seventeen twenty-nine, eleven twenty fourteen.",
+    "normalized_text": "practice opportunities for registered dietitian nutritionists,” Journal of the Academy of Nutrition and Dietetics, volume one hundred and fourteen, pages seventeen twenty-three,  seventeen twenty-nine, eleven twenty fourteen.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -923,7 +923,7 @@
     "chapter_id": "ch-5",
     "block_id": "b64",
     "text": "J. K. Snell-Bergeon et al., “Adults with type 1 diabetes eat a high fat, atherogenic diet which is associated with coronary artery calcium,” Diabetologia, vol. 52, p. 801, 5 2009.",
-    "normalized_text": "J. K. Snell-Bergeon et al., “Adults with type one diabetes eat a high fat, atherogenic diet which is associated with coronary artery calcium,” Diabetologia, vol. fifty-two, p. eight hundred and one, five two thousand and nine.",
+    "normalized_text": "J. K. Snell-Bergeon et al., “Adults with type one diabetes eat a high fat, atherogenic diet which is associated with coronary artery calcium,” Diabetologia, volume fifty-two, page eight hundred and one, five two thousand and nine.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -931,7 +931,7 @@
     "chapter_id": "ch-5",
     "block_id": "b65",
     "text": "L. Van Horn et al., “The evidence for dietary prevention and treatment of cardiovascular disease,” Journal of the American Dietetic Association, vol. 108, pp. 287–331, 2 2008.",
-    "normalized_text": "L. Van Horn et al., “The evidence for dietary prevention and treatment of cardiovascular disease,” Journal of the American Dietetic Association, vol. one hundred and eight, pp. two hundred and eighty-seven to three hundred and thirty-one, two two thousand and eight.",
+    "normalized_text": "L. Van Horn et al., “The evidence for dietary prevention and treatment of cardiovascular disease,” Journal of the American Dietetic Association, volume one hundred and eight, pages two hundred and eighty-seven to three hundred and thirty-one, two two thousand and eight.",
     "gap_before_ms": 400,
     "is_heading": false
   },

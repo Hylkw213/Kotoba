@@ -1384,6 +1384,7 @@ async def backfill_normalization_fixes(db: Database, docs_dir: Path) -> int:
         fix_regnal_numerals,
         is_english,
         normalize,
+        reads_otherwise,
     )
 
     fixes = (fix_apostrophes, fix_regnal_numerals)
@@ -1398,6 +1399,7 @@ async def backfill_normalization_fixes(db: Database, docs_dir: Path) -> int:
     )
     # The same goes for a number glued to the letter before it: "H2O" used to
     # become "Htwo O", which no longer shows where the number was.
+    # And for the rules that came later (money, fractions, minus, "St."): `reads_otherwise`.
     glued_number_re = re.compile(r"[^\W\d_][$]?\d")
     cur = await db.execute("SELECT id, COALESCE(language_override, language) AS language FROM documents")
     rows = await cur.fetchall()
@@ -1424,7 +1426,7 @@ async def backfill_normalization_fixes(db: Database, docs_dir: Path) -> int:
                 if is_english(c["language"]):
                     for fix in fixes:
                         fixed = fix(fixed)
-                if isinstance(src, str) and (renormalize or dash_re.search(src) or glued_number_re.search(src)):
+                if isinstance(src, str) and (renormalize or dash_re.search(src) or glued_number_re.search(src) or reads_otherwise(src, c["language"])):
                     fixed = normalize(src, c["language"]).text
                 want = pronunciation.chunk_hash(fixed)
                 tagged = tagged or added_language  # saved, but its audio still fits

@@ -16,7 +16,8 @@ Numbers, money, times, years, the abbreviations and Roman numerals are
 spelled out in English, so they are rewritten only for English text (or
 text of unknown language): ``normalize(text, language)`` leaves them as
 written for any other language, and the voice model reads them in that
-language. URLs, dashes and markdown residue are handled for every language.
+language, but for what it gets wrong in Spanish, French, Italian and
+Portuguese (`normalize_romance.py`). URLs, dashes and markdown residue are handled for every language.
 
 ``normalize(text) -> NormalizedText`` returns the normalized text plus a
 list of ``(norm_start, norm_end, src_start, src_end)`` spans that fully
@@ -30,12 +31,14 @@ span (in order) reconstructs ``text`` exactly, and concatenating
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from functools import lru_cache
 from typing import Any, cast
 
 import inflect
 from num2words import num2words
 
+from . import normalize_romance
 from .types import NormalizedText
 
 _INFLECT = inflect.engine()
@@ -58,6 +61,64 @@ _ABBREVIATIONS: dict[str, str] = {
 _ABBREV_ALT = "|".join(re.escape(k) for k in sorted(_ABBREVIATIONS, key=len, reverse=True))
 
 _SCALE_ALT = "thousand|million|billion|trillion"
+# Glued to an amount: "$5M", "£2.5bn", "€10k".
+_SCALE_LETTERS = {"k": "thousand", "m": "million", "mn": "million", "b": "billion", "bn": "billion", "tn": "trillion"}
+_SCALE_LETTER_ALT = r"(?:[kKmMbB]|[mbt]n|BN|MN|TN)(?!\w)"
+
+# Symbol -> (one, more, one of its hundredth part, more).
+_CURRENCIES = {
+    "$": ("dollar", "dollars", "cent", "cents"),
+    "£": ("pound", "pounds", "penny", "pence"),
+    "€": ("euro", "euros", "cent", "cents"),
+    "¥": ("yen", "yen", "sen", "sen"),
+}
+
+# The one-character fractions, which `clean.nfkc` leaves alone.
+_VULGAR = {
+    "½": "1/2", "⅓": "1/3", "⅔": "2/3", "¼": "1/4", "¾": "3/4", "⅕": "1/5", "⅖": "2/5", "⅗": "3/5", "⅘": "4/5",
+    "⅙": "1/6", "⅚": "5/6", "⅐": "1/7", "⅛": "1/8", "⅜": "3/8", "⅝": "5/8", "⅞": "7/8", "⅑": "1/9", "⅒": "1/10",
+}
+_VULGAR_CLASS = "[" + "".join(_VULGAR) + "]"
+_SUPER_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+_FROM_SUPER = str.maketrans(_SUPER_DIGITS + "⁻", "0123456789-")
+# What is squared and cubed: a letter, a unit, letters that are no word
+# ("mc²"). After any other word a raised number is that of a note.
+_POWER_UNIT = r"(?:[A-Za-z]|[b-df-hj-np-tv-xzµμ]{2,3}|in|mi|yd)"
+
+_MONTHS = (
+    "January February March April May June July August September October November December"
+).split()
+
+# Read out only where what follows shows what they are: a name after a title,
+# a number after "p." or "Jan.". Kokoro says "L T", "kapt" and "pee pee".
+_TITLES = {
+    "Gen": "General", "Capt": "Captain", "Lt": "Lieutenant", "Col": "Colonel", "Sgt": "Sergeant", "Maj": "Major",
+    "Cpl": "Corporal", "Pvt": "Private", "Cmdr": "Commander", "Adm": "Admiral", "Rev": "Reverend", "Hon": "Honorable",
+    "Gov": "Governor", "Sen": "Senator", "Rep": "Representative", "Mme": "Madame", "Mlle": "Mademoiselle",
+    "Mt": "Mount", "Ft": "Fort",
+}
+_REFERENCES = {
+    "p": "page", "pp": "pages", "fig": "figure", "figs": "figures", "vol": "volume", "vols": "volumes",
+    "ch": "chapter", "eq": "equation", "c": "circa", "ca": "circa",
+}
+_MONTH_ALT = "Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec"
+_ROMAN_AHEAD = r"(?=\s?(?:\d|[IVX]+\b))"
+
+# Unit -> (one, more). "m" and "in" are told apart from words in `_UNIT_ALT`.
+_UNITS = {
+    "km/h": ("kilometer per hour", "kilometers per hour"), "m/s": ("meter per second", "meters per second"),
+    "kg": ("kilogram", "kilograms"), "mg": ("milligram", "milligrams"), "g": ("gram", "grams"),
+    "km": ("kilometer", "kilometers"), "cm": ("centimeter", "centimeters"), "mm": ("millimeter", "millimeters"),
+    "m": ("meter", "meters"), "ml": ("milliliter", "milliliters"), "ft": ("foot", "feet"), "in": ("inch", "inches"),
+    "lb": ("pound", "pounds"), "lbs": ("pound", "pounds"), "oz": ("ounce", "ounces"),
+}
+# The full stop of "6 ft. tall" goes; that of a sentence stays.
+_UNIT_DOT = r"(?:\.(?=\s[a-z\d]))"
+_UNIT_ALT = (
+    r"(?:[ \u00a0-]?(?:km/h|m/s|kg|mg|g|km|cm|mm|ml|ft|lbs?|oz)" + _UNIT_DOT + r"?"
+    r"|[ \u00a0-]m|[ \u00a0-]?(?:km|cm|mm|m|ft|in)[²³]"
+    r"|[ \u00a0-]?in" + _UNIT_DOT + r")(?![\w/²³])"
+)
 
 # A URL body that stops before trailing sentence punctuation (and a closing
 # paren), so "see www.x.org." keeps its period (and the sentence boundary).
@@ -71,19 +132,41 @@ _COMBINED_RE = re.compile(
     # Bare domain/path: the final label must be letters-only (>= 2), so
     # "4.5/5" and "U.S./Canada" aren't mistaken for URLs.
     + r"|\b[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}/(?:[^\s)]*[^\s).,;:!?\"'])?)"
-    r"|(?P<currency>\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)"
-    r"(?:\.\d+(?=\s(?:" + _SCALE_ALT + r")\b)|\.\d{1,2})?"
-    r"(?:\s(?:" + _SCALE_ALT + r")\b)?)"
+    r"|(?P<currency>[$£€¥]\s?(?:\d{1,3}(?:,\d{3})+|\d+)"
+    r"(?:\.\d+(?=\s(?:" + _SCALE_ALT + r")\b|" + _SCALE_LETTER_ALT + r")|\.\d{1,2})?"
+    r"(?:\s(?:" + _SCALE_ALT + r")\b|" + _SCALE_LETTER_ALT + r")?)"
+    # "-5", not "10 -5", "A-5" or a list's "- 5"; U+2212 is always a minus.
+    r"|(?P<minus>(?<![^\s(\[\"'“‘])(?<!\d\s)-(?=[$£€¥]?\.?\d)|\u2212\s?(?=[$£€¥]?\.?\d))"
+    r"|(?P<isodate>(?<![\w-])\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?![\w-]))"
+    # "2½", "2 1/2", "2-1/2", and "21⁄2" (U+2044), which NFKC made of "2½" in
+    # books extracted before `clean.nfkc` left the fraction alone.
+    r"|(?P<mixed>(?<![\w.,/])\d{1,3}(?:\s?" + _VULGAR_CLASS + r"|[ -]\d{1,2}/\d{1,2}(?![\d/]))|(?<![\w.,/])\d{1,5}\u2044\d{1,2}(?!\d))"
+    r"|(?P<vulgar>" + _VULGAR_CLASS + r")"
+    r"|(?P<raised>⁻?[" + _SUPER_DIGITS + r"]+)"
+    r"|(?P<title>\b(?:" + "|".join(_TITLES) + r")\.(?=\s[A-Z]))"
+    r"|(?P<ref>(?<![\w.])(?:[Ff]igs?|[Vv]ols?|[Cc]h|pp?|[Ee]q)\." + _ROMAN_AHEAD + r"|(?<![\w.])ca?\.(?=\s?\d{3,4}\b))"
+    r"|(?P<month>\b(?:" + _MONTH_ALT + r")\.(?=\s\d))"
+    r"|(?P<unit>(?<=[\d" + _VULGAR_CLASS[1:-1] + r"])" + _UNIT_ALT + r")"
+    r"|(?P<worldwar>\bWW(?:II?|[12])\b)"
+    r"|(?P<numbersign>(?<![\w#&])#(?=\d))"
+    # 5'10", also with primes (NFKC makes two of the double one).
+    r"|(?P<height>(?<![\w'’′.])\d['’′]\s?\d{1,2}(?:[\"”″]|''|’’|′′)(?!\w))"
+    # (212) 555-1234, 1-800-555-0199, 555-1234; ISBN 978-0-7432-9459-1
+    r"|(?P<phone>(?<![\w-])(?:\+?\d{1,3}[- ])?(?:\(\d{3}\)\s?|\d{3}[-.])\d{3}[-.]\d{4}(?![\w-])|(?<![\w.,-])\d{3}-\d{4}(?![\w-]|[.,]\d))"
+    r"|(?P<isbn>(?<![\w-])97[89]-(?:\d+-){3}\d(?![\w-])|(?<=ISBN )[\d-]{9,16}[\dX](?![\w-])|(?<=ISBN: )[\d-]{9,16}[\dX](?![\w-]))"
+    # Versions, sections, addresses: "2.0.1".
+    r"|(?P<dotted>(?<![\d.,])\d+(?:\.\d+){2,}(?![\d]))"
+    r"|(?P<point>(?<![\w.,$£€¥)\]])\.\d+)"
     r"|(?P<percent>\d+(?:\.\d+)?\s?%)"
-    r"|(?P<ordinal>\d+(?:st|nd|rd|th)\b)"
+    r"|(?P<ordinal>(?:\d{1,3}(?:,\d{3})+|\d+)(?:st|nd|rd|th)\b)"
     # Decades: "1990s", "1990's", "'60s", "the 60s" (two-digit form needs a
     # non-word, non-digit char before it so "1990s" isn't matched twice).
     r"|(?P<decade>(?<![\w$.,])(?:(?:1[1-9]|20)\d0['’]?s|['’]?[1-9]0s)\b)"
-    r"|(?P<year>\b(?:1[5-9]\d{2}|20\d{2})\b)"
+    r"|(?P<year>\b(?:1[5-9]\d{2}|20\d{2})(?:\b|(?=[" + _SUPER_DIGITS + r"])))"
     # 1000-1499 are only years given context (see _year_context); else counts.
     r"|(?P<oldyear>(?<![\d.,$])1[0-4]\d{2}(?![\d]|[.,]\d))"
     r"|(?P<fraction>(?<![\d/])\d{1,2}/\d{1,2}(?![\d/]))"
-    r"|(?P<time>\b\d{1,2}:\d{2}(?:\s?[AaPp]\.?[Mm]\.?)?)"
+    r"|(?P<time>\b\d{1,2}:\d{2}(?:\s?(?:[AaPp]\.[Mm]\b\.?|[AaPp][Mm]\b))?)"
     r"|(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"|(?P<abbr>" + _ABBREV_ALT + r")"
     r"|(?P<regnal>" + _REGNAL_PATTERN + r")"
@@ -142,22 +225,24 @@ def _number_after_letter_to_words(numstr: str) -> str:
     return _number_to_words(numstr)
 
 
+_AMOUNT_RE = re.compile(r"([$£€¥])\s?([\d,]+)(\.\d+)?\s?([A-Za-z]+)?")
+
+
 def _currency_to_words(text: str) -> str:
-    body = _strip_commas(text.lstrip("$").strip())
-    parts = body.split()
-    amount_str = parts[0]
-    if len(parts) > 1:
-        # "$1.5 billion" -> "one point five billion dollars"
-        return f"{_number_to_words(amount_str)} {parts[1]} dollars"
-    whole, _, frac = amount_str.partition(".")
-    dollars = int(whole)
-    cents = int(frac.ljust(2, "0")) if frac else 0
+    m = _AMOUNT_RE.fullmatch(text)
+    assert m
+    one, more, small_one, small_more = _CURRENCIES[m[1]]
+    whole, frac, scale = _strip_commas(m[2]), m[3] or "", m[4]
+    if scale:
+        # "$1.5 billion", "$1.5bn" -> "one point five billion dollars"
+        return f"{_number_to_words(whole + frac)} {_SCALE_LETTERS.get(scale.lower(), scale)} {more}"
+    units = int(whole)
+    hundredths = int(frac[1:].ljust(2, "0")) if frac else 0
     out = []
-    if dollars or not cents:
-        out.append(f"{_number_to_words(whole)} {'dollar' if dollars == 1 else 'dollars'}")
-    if cents:
-        cent_words = f"{_number_to_words(str(cents))} {'cent' if cents == 1 else 'cents'}"
-        out.append(cent_words)
+    if units or not hundredths:
+        out.append(f"{_number_to_words(whole)} {one if units == 1 else more}")
+    if hundredths:
+        out.append(f"{_number_to_words(str(hundredths))} {small_one if hundredths == 1 else small_more}")
     return " and ".join(out)
 
 
@@ -167,7 +252,7 @@ def _percent_to_words(text: str) -> str:
 
 
 def _ordinal_to_words(text: str) -> str:
-    m = re.match(r"(\d+)(st|nd|rd|th)", text)
+    m = re.match(r"(\d+)(st|nd|rd|th)", _strip_commas(text))
     assert m
     return num2words(int(m.group(1)), to="ordinal")
 
@@ -230,6 +315,112 @@ def _fraction_to_words(text: str) -> str:
     return f"{_number_to_words(numstr)} {den_word}"
 
 
+def _iso_date_to_words(text: str) -> str:
+    """"2020-01-15" -> "January fifteenth, twenty twenty"."""
+    year, month, day = text.split("-")
+    spoken = _year_to_words(year) if int(year) >= 1000 else _number_to_words(year)
+    return f"{_MONTHS[int(month) - 1]} {num2words(int(day), to='ordinal')}, {spoken}"
+
+
+_MIXED_RE = re.compile(r"(\d+)[ -]?(?:(" + _VULGAR_CLASS + r")|(\d{1,2})/(\d{1,2}))")
+
+
+def _mixed_to_words(text: str) -> str:
+    """"2½", "2 1/2" and "21⁄2" -> "two and a half"."""
+    if "\u2044" in text:
+        left, den = text.split("\u2044")
+        if len(left) == 1 or int(left) < int(den):
+            return _fraction_to_words(f"{left}/{den}")
+        text = f"{left[:-1]} {left[-1]}/{den}"
+    m = _MIXED_RE.fullmatch(text.replace("\u00a0", " "))
+    if not m:
+        return text
+    fraction = _VULGAR[m[2]] if m[2] else f"{m[3]}/{m[4]}"
+    spoken = _fraction_to_words(fraction)
+    if spoken == fraction:  # "5 9/11" is no fraction
+        return f"{_number_to_words(m[1])} {fraction}"
+    return f"{_number_to_words(m[1])} and {re.sub('^one ', 'a ', spoken)}"
+
+
+_POWER_UNIT_RE = re.compile(r"(?<![^\W_])" + _POWER_UNIT + r"$")
+_POWER_BASE_RE = re.compile(r"(?<![\d.,])(?!(?:1[5-9]|20)\d\d$)[\d.,]*\d$")
+
+
+def _raised_to_words(m: re.Match) -> str:
+    """"m²" -> "m squared", "10⁶" -> "ten to the power of six". Anything
+    else that is raised ("the war.¹", "in 1914²") is the number of a note,
+    which isn't read."""
+    before, exponent = m.string[max(0, m.start() - 40) : m.start()], m[0].translate(_FROM_SUPER)
+    if exponent == "1" or not (_POWER_UNIT_RE.search(before) or _POWER_BASE_RE.search(before)):
+        return ""
+    if exponent in ("2", "3"):
+        return " squared" if exponent == "2" else " cubed"
+    sign = "minus " if exponent[0] == "-" else ""
+    return f" to the power of {sign}{_number_to_words(exponent.lstrip('-') or '0')}"
+
+
+def _dotted_to_words(text: str) -> str:
+    """"2.0.1" -> "two point zero point one"; the year of "5.1.2020" as one."""
+    groups = text.split(".")
+    words = [_digits_one_by_one(g) if g[0] == "0" else _number_to_words(g) for g in groups]
+    if _SPOKEN_YEAR_RE.fullmatch(groups[-1]):
+        words[-1] = _year_to_words(groups[-1])
+    return " point ".join(words)
+
+
+_STREET_BEFORE_RE = re.compile(r"(?:\b[A-Z][a-z]+|\d(?:st|nd|rd|th)) $")
+_NAME_AFTER_RE = re.compile(r"[\s-]*[A-Z]")
+_SENTENCE_END_RE = re.compile(r"[\"”’')\]]*(?:\s+[\"“‘'(\[]*[A-Z]|\s*$)")
+
+
+def _abbreviation_to_words(m: re.Match) -> str:
+    abbr = m[0]
+    # "Main St. is long", not "St. Paul" or "Mount St. Helens".
+    if abbr == "St." and _STREET_BEFORE_RE.search(m.string[: m.start()]) and not _NAME_AFTER_RE.match(m.string, m.end()):
+        return "Street"
+    # Its full stop also ended the sentence: "apples, etc. Then".
+    if abbr == "etc." and _SENTENCE_END_RE.match(m.string, m.end()):
+        return _ABBREVIATIONS[abbr] + "."
+    return _ABBREVIATIONS[abbr]
+
+
+def _abbreviated(m: re.Match, words: dict[str, str]) -> str:
+    short = m[0].rstrip(".")
+    word = words[short.lower()]
+    return word.capitalize() if short[0].isupper() else word
+
+
+_ONE_BEFORE_RE = re.compile(
+    r"(?:(?<![\d.,/])1|(?<![\d/ ])\s?\d/\d{1,2}|(?<!\d)" + _VULGAR_CLASS + r"|\b[Aa]n? [\d.,]+)$"
+)
+_MONEY_BEFORE_RE = re.compile(r"[$£€¥]\s?[\d.,]+$")
+
+
+def _unit_to_words(m: re.Match) -> str:
+    """"5 kg" -> "five kilograms", "a 5-kg bag" -> "a five-kilogram bag"."""
+    before = m.string[max(0, m.start() - 30) : m.start()]
+    if _MONEY_BEFORE_RE.search(before):
+        return m[0]
+    join, unit = re.fullmatch(r"([ \u00a0-]?)(.+?)\.?", m[0]).groups()  # pyright: ignore[reportOptionalMemberAccess] -- the rule matched
+    power = {"²": "square ", "³": "cubic "}.get(unit[-1], "")
+    one, more = _UNITS[unit.rstrip("²³")]
+    return join + power + (one if join == "-" or _ONE_BEFORE_RE.search(before) else more)
+
+
+def _height_to_words(text: str) -> str:
+    feet, inches = re.findall(r"\d+", text)
+    return f"{_number_to_words(feet)} foot {_number_to_words(inches)}"
+
+
+_PHONE_BEFORE_RE = re.compile(r"(?i)\b(?:call(?:ed)?|phone|telephone|tel|dial(?:led|ed)?|fax|rang|ring)\b[^!?]*$")
+
+
+def _digit_groups_to_words(text: str) -> str:
+    """A phone number or ISBN: digit by digit, with a pause between groups."""
+    groups = re.findall(r"[\dX]+", text)
+    return ", ".join(" ".join("X" if c == "X" else _DIGIT_WORDS[int(c)] for c in g) for g in groups)
+
+
 _TIME_RE = re.compile(r"(\d{1,2}):(\d{2})(\s?([AaPp])\.?([Mm])\.?)?")
 
 
@@ -247,6 +438,8 @@ def _time_to_words(text: str) -> str:
         minute_word = num2words(minute)
     result = f"{hour_word} {minute_word}"
     if m.group(3):
+        if minute == 0:
+            result = hour_word  # "seven p m"
         result += f" {m.group(4).lower()} {m.group(5).lower()}"
     return result
 
@@ -301,6 +494,38 @@ def _transform(m: re.Match) -> str:
         return _shorten_url(gd["url"])
     if gd.get("currency"):
         return _currency_to_words(gd["currency"])
+    if gd.get("minus"):
+        return "minus " if m.start() == 0 or not m.string[m.start() - 1].isalnum() else " minus "
+    if gd.get("isodate"):
+        return _iso_date_to_words(gd["isodate"])
+    if gd.get("mixed"):
+        return _mixed_to_words(gd["mixed"])
+    if gd.get("vulgar"):
+        return _fraction_to_words(_VULGAR[gd["vulgar"]])
+    if gd.get("raised"):
+        return _raised_to_words(m)
+    if gd.get("title"):
+        return _TITLES[gd["title"][:-1]]
+    if gd.get("ref"):
+        return _abbreviated(m, _REFERENCES)
+    if gd.get("month"):
+        return next(name for name in _MONTHS if name.startswith(gd["month"][:3]))
+    if gd.get("unit"):
+        return _unit_to_words(m)
+    if gd.get("worldwar"):
+        return "World War " + ("Two" if gd["worldwar"][2:] in ("II", "2") else "One")
+    if gd.get("numbersign"):
+        return "number "
+    if gd.get("height"):
+        return _height_to_words(gd["height"])
+    if gd.get("phone") or gd.get("isbn"):
+        if len(m[0]) == 8 and not _PHONE_BEFORE_RE.search(m.string[max(0, m.start() - 40) : m.start()]):
+            return "-".join(map(_number_to_words, m[0].split("-")))  # "pages 998-1002"
+        return _digit_groups_to_words(m[0])
+    if gd.get("dotted"):
+        return _dotted_to_words(gd["dotted"])
+    if gd.get("point"):
+        return "point " + _digits_one_by_one(gd["point"])
     if gd.get("percent"):
         return _percent_to_words(gd["percent"])
     if gd.get("ordinal"):
@@ -322,7 +547,7 @@ def _transform(m: re.Match) -> str:
             return _number_after_letter_to_words(gd["number"])
         return _number_to_words(gd["number"])
     if gd.get("abbr"):
-        return _ABBREVIATIONS[gd["abbr"]]
+        return _abbreviation_to_words(m)
     if gd.get("regnal"):
         return _regnal_replacement(m)
     if gd.get("rdash") is not None:
@@ -386,6 +611,7 @@ _NOT_NAMES = frozenset(
     "mr mrs ms dr sir lady lord miss mister missus doctor".split()
 )
 _PREV_WORD_RE = re.compile(r"([A-Za-z][A-Za-z'’\-]*) $")
+_SECTION_ABBR_RE = re.compile(r"\b(?:[Vv]ol|[Cc]h|[Ff]ig)\. $")
 _NAME_RE = re.compile(r"[A-Z][a-z]+")
 _REGNAL_I_AFTER_RE = re.compile(r"\s*[,.)\]]|\s+[A-Z][a-z]+")
 
@@ -404,6 +630,8 @@ def _regnal_replacement(m: re.Match) -> str:
     if not 1 <= n <= 30:
         return tok
     pm = _PREV_WORD_RE.search(m.string[: m.start()])
+    if _SECTION_ABBR_RE.search(m.string, max(0, m.start() - 6), m.start()):
+        return num2words(n).capitalize()
     if not pm:
         return tok
     prev = pm.group(1)
@@ -443,7 +671,11 @@ def fix_dashes(text: str) -> str:
 
 # Rules that write English words; skipped for other languages.
 _ENGLISH_ONLY = frozenset(
-    {"currency", "percent", "ordinal", "decade", "year", "oldyear", "fraction", "time", "number", "abbr", "regnal", "rdash"}
+    {
+        "currency", "minus", "isodate", "mixed", "vulgar", "raised", "dotted", "point", "percent", "ordinal", "decade",
+        "year", "oldyear", "fraction", "time", "number", "abbr", "regnal", "rdash", "title", "ref", "month", "unit",
+        "worldwar", "numbersign", "height", "phone", "isbn",
+    }
 )
 
 
@@ -456,7 +688,10 @@ def is_english(language: str | None) -> bool:
 # Rules that spell out a number. Next to a letter the result needs a space:
 # "H2O" -> "H two O", "15%off" -> "fifteen percent off".
 _NUMBER_RULES = frozenset(
-    {"currency", "percent", "ordinal", "decade", "year", "oldyear", "number", "fraction", "time"}
+    {
+        "currency", "isodate", "mixed", "vulgar", "dotted", "percent", "ordinal", "decade", "year", "oldyear", "number",
+        "fraction", "time",
+    }
 )
 
 
@@ -511,19 +746,32 @@ def _merge_glued(
 _WIDE_TO_ASCII = str.maketrans("，？！：；（）", ",?!:;()")
 
 
+@lru_cache(maxsize=16)
+def _rules(language: str | None) -> tuple[re.Pattern[str], Callable[[re.Match[str]], str]]:
+    romance = normalize_romance.rules(language) if language else None
+    if romance is None:
+        return _COMBINED_RE, _transform
+    pattern, say = romance
+    return (
+        re.compile(pattern + "|" + _COMBINED_RE.pattern),
+        lambda m: say(m) if (m.lastgroup or "").startswith("x_") else _transform(m),
+    )
+
+
 def normalize(text: str, language: str | None = None) -> NormalizedText:
     text = text.translate(_WIDE_TO_ASCII)
     # Same-length rewrite: the regex below runs on the original `text` (so
     # match offsets are untouched) while passthrough gaps are copied from
     # the fixed copy.
     fixed = fix_apostrophes(text)
+    pattern, say = _rules(language)
     spans: list[tuple[int, int, int, int]] = []
     norm_parts: list[str] = []
     norm_pos = 0
     src_pos = 0
     english = is_english(language)
     glued: list[tuple[int, int]] = []
-    for m in _COMBINED_RE.finditer(text):
+    for m in pattern.finditer(text):
         if not english and m.lastgroup in _ENGLISH_ONLY:
             continue  # left as written: copied with the next gap
         if m.start() > src_pos:
@@ -531,7 +779,7 @@ def normalize(text: str, language: str | None = None) -> NormalizedText:
             spans.append((norm_pos, norm_pos + len(gap), src_pos, m.start()))
             norm_parts.append(gap)
             norm_pos += len(gap)
-        replacement = _transform(m)
+        replacement = say(m)
         if m.lastgroup in _NUMBER_RULES:
             before = _letter_before(m) and replacement != m.group(0)
             after = m.end() < len(text) and text[m.end()].isalpha()
@@ -553,6 +801,31 @@ def normalize(text: str, language: str | None = None) -> NormalizedText:
     if glued:
         spans = _merge_glued(spans, text, glued)
     return NormalizedText(text="".join(norm_parts), spans=spans)
+
+
+# Text with something in it that a rule has come to read otherwise since books
+# were first extracted: worth normalizing again (`extraction.py` in the api).
+REREAD_RE = re.compile(
+    r"[£€¥\u2044\u2212" + _VULGAR_CLASS[1:-1] + _SUPER_DIGITS + r"]"
+    r"|\$\s?[\d.,]+[A-Za-z]|(?<![\w.])[-.]\.?\d|\d\.\d+\.\d|\d{3}(?:st|nd|rd|th)\b|\d[ -]\d{1,2}/\d"
+    r"|\bSt\.|\betc\.|\d:\d\d\s?[AaPp]|#\d|\d-\d{3,}|\bWW[I12]"
+    r"|\b(?:" + "|".join([*_TITLES, _MONTH_ALT]) + r")\.\s|\b(?:[Ff]igs?|[Vv]ols?|[Cc]h|pp?|[Ee]q|ca?)\.\s?[\dIVX]"
+    r"|\d['’′]\s?\d|\d" + _UNIT_ALT + r"|ISBN"
+)
+
+
+@lru_cache(maxsize=16)
+def _reread_re(language: str | None) -> re.Pattern[str] | None:
+    if is_english(language):
+        return REREAD_RE
+    romance = normalize_romance.rules(language or "")
+    return re.compile(romance[0]) if romance else None
+
+
+def reads_otherwise(text: str, language: str | None) -> bool:
+    """Whether stored `text` may be read otherwise by the rules of now."""
+    pattern = _reread_re(language)
+    return pattern is not None and pattern.search(text) is not None
 
 
 def map_norm_to_src(nt: NormalizedText, start: int, end: int) -> tuple[int, int]:

@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from textpipe.normalize import map_norm_to_src, normalize
+from textpipe.normalize import REREAD_RE, map_norm_to_src, normalize
 
 
 def test_year_to_words():
@@ -335,7 +335,7 @@ def test_url_trailing_punctuation_kept():
     assert normalize("visit https://x.org/a/b, then").text == "visit x.org, then"
 
 
-@pytest.mark.parametrize("src", ["C# and F#", "snake_case", "#1"])
+@pytest.mark.parametrize("src", ["C# and F#", "snake_case", "#tag"])
 def test_meaningful_symbols_survive(src):
     assert "#" in normalize(src).text or "_" in normalize(src).text
 
@@ -365,7 +365,7 @@ def test_span_tiling_holds_for_new_patterns():
         ("in the 1990s.", "in the nineteen nineties."),
         ("in 1066", "in ten sixty-six"),
         ("the year 1205", "the year twelve oh five"),
-        ("c. 1250", "c. twelve fifty"),
+        ("c. 1250", "circa twelve fifty"),
         ("1200 AD", "twelve hundred AD"),
         ("since 1100.", "since eleven hundred."),
         ("1984", "nineteen eighty-four"),
@@ -514,12 +514,12 @@ from textpipe.normalize import fix_dashes, map_norm_to_src, normalize as _norm
         ("from 1914–1918 the war", "from nineteen fourteen to nineteen eighteen the war"),
         ("1914-18", "nineteen fourteen to eighteen"),
         ("pages 12–15", "pages twelve to fifteen"),
-        ("pp. 3–7", "pp. three to seven"),
+        ("pp. 3–7", "pages three to seven"),
         ("9:00–17:00", "nine o'clock to seventeen o'clock"),
         ("peacemakers – from King", "peacemakers ,  from King"),
         ("word— and", "word,  and"),
-        ("a -5 degree", "a -five degree"),
-        ("2020-01-15", "twenty twenty-one-fifteen"),  # ISO date: no "to"
+        ("a -5 degree", "a minus five degree"),
+        ("2020-01-15", "January fifteenth, twenty twenty"),
     ],
 )
 def test_dashes(src, want):
@@ -578,7 +578,7 @@ def test_numbers_are_spelled_out_in_english_only():
         # Not glued to a letter in front: as before.
         ("1st", "first"),
         ("the 1800s", "the eighteen hundreds"),
-        ("5km", "five km"),
+        ("5km", "five kilometers"),
         ("24/7", "24/7"),
     ],
 )
@@ -593,7 +593,7 @@ def test_number_next_to_a_letter_is_left_alone_in_other_languages():
 def test_word_with_a_number_in_it_is_one_span():
     src = "Pure H2O, then A4b12 or 5km."
     nt = normalize(src)
-    for word, spoken in [("H2O", "H two O"), ("A4b12", "A four b twelve"), ("5km", "five km")]:
+    for word, spoken in [("H2O", "H two O"), ("A4b12", "A four b twelve"), ("5km", "five kilometers")]:
         at = nt.text.index(spoken)
         for part in spoken.split():
             i = nt.text.index(part, at)
@@ -627,3 +627,99 @@ def test_the_voice_gets_ascii_marks_for_full_width_ones():
     nt = normalize(src, "zh")
     assert nt.text == "夏天,一只狐狸?(是)!"
     assert "".join(src[ss:se] for _, _, ss, se in nt.spans) == src
+
+
+@pytest.mark.parametrize(
+    "src,want",
+    [
+        # Money: every symbol, and a scale glued to the amount.
+        ("It cost $5M.", "It cost five million dollars."),
+        ("a $1.25bn deal", "a one point two five billion dollars deal"),
+        ("€10k, £1 and ¥500", "ten thousand euros, one pound and five hundred yen"),
+        ("£2.50 or £0.01", "two pounds and fifty pence or one penny"),
+        ("$5 more, $5 Monday", "five dollars more, five dollars Monday"),
+        # Minus, which the voice leaves out when it is a hyphen.
+        ("It was -5°C.", "It was minus five°C."),
+        ("3\u22122", "three minus two"),
+        ("1914 -18, A-5", "nineteen fourteen -eighteen, A-five"),
+        # Fractions, also as books extracted earlier have them.
+        ("2½ cups", "two and a half cups"),
+        ("2 1/2 cups", "two and a half cups"),
+        ("1-3/4 cups", "one and three fourths cups"),
+        ("21\u20442 cups, 3\u20444 cup", "two and a half cups, three fourths cup"),
+        ("½ cup", "one half cup"),
+        ("on 5 9/11", "on five 9/11"),
+        # Raised numbers: powers, or the number of a note.
+        ("10⁶ and 10⁻³", "ten to the power of six and ten to the power of minus three"),
+        ("5 m², E = mc², x³", "five square meters, E = mc squared, x cubed"),
+        ("the war.¹² In 1914³ it", "the war. In nineteen fourteen it"),
+        ("a theory²", "a theory"),
+        # More than one point, and none before it.
+        ("version 2.0.1.", "version two point zero point one."),
+        ("on 5.1.2020", "on five point one point twenty twenty"),
+        ("at .05 of", "at point zero five of"),
+        ("the 1,234th", "the one thousand, two hundred and thirty-fourth"),
+        # Streets and saints.
+        ("Main St. is long", "Main Street is long"),
+        ("on 42nd St.", "on forty-second Street"),
+        ("St. Paul, Mount St. Helens", "Saint Paul, Mount Saint Helens"),
+        # Clock times end at the word, and keep the sentence's full stop.
+        ("At 5:30 Amy left.", "At five thirty Amy left."),
+        ("at 7:15 am. Then", "at seven fifteen a m. Then"),
+        ("at 7:00 PM", "at seven p m"),
+        ("figs, etc. Then", "figs, et cetera. Then"),
+        ("figs, etc. and", "figs, et cetera and"),
+    ],
+)
+def test_numbers_as_people_say_them(src, want):
+    n = normalize(src)
+    assert n.text == want
+    assert "".join(src[a:b] for *_, a, b in n.spans) == src
+    assert "".join(n.text[a:b] for a, b, *_ in n.spans) == n.text
+
+
+@pytest.mark.parametrize(
+    "src,want",
+    [
+        ("Lt. Col. Smith met Gen. Grant.", "Lieutenant Colonel Smith met General Grant."),
+        ("Capt. Ahab and Mme. Bovary", "Captain Ahab and Madame Bovary"),
+        ("Mt. Everest, Ft. Worth", "Mount Everest, Fort Worth"),
+        ("the gen. was", "the gen. was"),
+        ("Fig. 3, pp. 4 and p. 5", "Figure three, pages four and page five"),
+        ("vol. II, ch. IV", "volume Two, chapter Four"),
+        ("in c. 1850 or 44 B.C. 500", "in circa eighteen fifty or forty-four B.C. five hundred"),
+        ("Jan. 5 and Sept. 11", "January five and September eleven"),
+        ("5kg, 1 lb, ½ oz, 90 km/h", "five kilograms, one pound, one half ounce, ninety kilometers per hour"),
+        ("a 5-kg bag, a 5 kg bag", "a five-kilogram bag, a five kilogram bag"),
+        ("6 ft. 2 in. tall. He is 6 ft. Then", "six feet two inches tall. He is six feet. Then"),
+        ("42 in total, 5 in 7", "forty-two in total, five in seven"),
+        ("5 m wide, 5m people, $5 m", "five meters wide, five m people, five dollars m"),
+        ("20 km² and 3 ft³", "twenty square kilometers and three cubic feet"),
+        ("5'10\" tall", "five foot ten tall"),
+        ("#5, C#", "number five, C#"),
+        ("WWII and WW1", "World War Two and World War One"),
+        ("Call 555-0142.", "Call five five five, zero one four two."),
+        ("(212) 555-0142", "two one two, five five five, zero one four two"),
+        ("pages 998-1002", "pages nine hundred and ninety-eight-one thousand and two"),
+        ("ISBN 978-0-7432-9459-1.", "ISBN nine seven eight, zero, seven four three two, nine four five nine, one."),
+    ],
+)
+def test_abbreviations_units_and_codes(src, want):
+    n = normalize(src)
+    assert n.text == want
+    assert "".join(src[a:b] for *_, a, b in n.spans) == src
+    assert "".join(n.text[a:b] for a, b, *_ in n.spans) == n.text
+    assert REREAD_RE.search(src) or n.text == src or "998" in src or "42" in src
+    assert normalize(src, "de").text == src
+
+
+def test_stored_text_the_rules_read_otherwise_now_is_found():
+    for src in ("£5", "$5M", "at -5", "2½", "2 1/2", "21\u20442", "v 2.0.1", "at .5", "1,234th", "Main St. is", "figs, etc. Then", "5:30 Amy", "7:15 am. Then", "5 m²"):
+        assert REREAD_RE.search(src), src
+    assert not REREAD_RE.search("In 1914 he paid $5 for 3.5 of the 12 books - all first-rate.")
+
+
+def test_the_new_number_rules_are_english_only():
+    src = "2½ tazas, -5 °C, 2.0.1, 10⁶, £5"
+    assert normalize(src, "de").text == src
+    assert normalize(src, "ja").text == src

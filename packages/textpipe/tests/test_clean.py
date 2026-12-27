@@ -56,6 +56,17 @@ def test_strip_author_year_citations():
     assert "2020" not in result
 
 
+def test_nfkc_keeps_fractions_and_raised_numbers():
+    assert clean.nfkc("2½ cups, 10⁶ and 5 m²; ﬁve H₂O") == "2½ cups, 10⁶ and 5 m²; five H2O"
+    assert clean.nfkc("２½，です") == "2½，です"
+
+
+def test_invisible_characters_are_taken_out():
+    line = "zero\u200bwidth, joi\u2060ner\ufeff, soft\u00adly"
+    assert clean.clean_box_text([line]) == "zerowidth, joiner, softly"
+    assert clean.move_ranges(line, "zerowidth, joiner, softly", [(12, 19, "i")]) == [(11, 17, "i")]
+
+
 def test_strip_superscript_markers():
     from textpipe.extract import SUPERSCRIPT_END, SUPERSCRIPT_START
 

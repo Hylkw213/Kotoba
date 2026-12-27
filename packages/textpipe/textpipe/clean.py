@@ -25,7 +25,9 @@ from pathlib import Path
 from .extract import SUPERSCRIPT_END, SUPERSCRIPT_START
 from .language import join_lines as _join_cjk
 
-_SOFT_HYPHEN = "­"
+# Soft hyphen, zero-width space, word joiner, byte order mark: where a line may
+# or may not break. The voice stops at them in the middle of a word.
+_SOFT_HYPHEN = "[\u00ad\u200b\u2060\ufeff]"
 
 _SUPERSCRIPT_RE = re.compile(f"{SUPERSCRIPT_START}.*?{SUPERSCRIPT_END}")
 
@@ -91,21 +93,32 @@ def keeps_wide(text: str) -> bool:
     return bool(_CJK_RE.search(text)) or not any(c.isalpha() for c in text)
 
 
+# NFKC would lose what these mean: "2½" becomes "21⁄2" "10⁶" "106" and "1º" "1o".
+_KEPT = "½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒" + "⁰¹²³⁴⁵⁶⁷⁸⁹⁻" + "ºª"
+_KEPT_RE = re.compile(f"([{_KEPT}])")
+
+
+def _to_nfkc(text: str) -> str:
+    if not _KEPT_RE.search(text):
+        return unicodedata.normalize("NFKC", text)
+    return "".join(p if p in _KEPT else unicodedata.normalize("NFKC", p) for p in _KEPT_RE.split(text) if p)
+
+
 def nfkc(text: str, wide: bool | None = None) -> str:
     """NFKC, but Chinese and Japanese text keeps its `，？！：；（）`. `wide`
     says so for a piece of a line (`keeps_wide` of the whole line)."""
     if _WIDE_RE.search(text) and (keeps_wide(text) if wide is None else wide):
         parts = _WIDE_RE.split(text)
-        parts[::2] = [unicodedata.normalize("NFKC", part) for part in parts[::2]]
+        parts[::2] = [_to_nfkc(part) for part in parts[::2]]
         text = "".join(parts)
     else:
-        text = unicodedata.normalize("NFKC", text)
+        text = _to_nfkc(text)
     # Of the radical some PDFs have instead (U+2F3E), NFKC makes the Chinese one.
     return text.replace("戶", "戸") if "戶" in text and _KANA_RE.search(text) else text
 
 
 def strip_soft_hyphens(text: str) -> str:
-    return text.replace(_SOFT_HYPHEN, "")
+    return _SOFT_HYPHEN_RE.sub("", text)
 
 
 def collapse_whitespace(text: str) -> str:
