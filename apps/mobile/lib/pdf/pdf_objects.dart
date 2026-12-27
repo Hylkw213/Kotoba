@@ -154,18 +154,14 @@ class PdfLexer {
           if (pos >= b.length) return out;
           if (b[pos] == 0x5D) {
             pos++;
-            return refs ? _refs(out) : out;
+            return out;
           }
-          final v = next(refs: false, depth: depth + 1);
-          if (v is PdfKeyword && v.word != 'R' && v.word != 'null') {
-            if (v.word == 'true' || v.word == 'false') {
-              out.add(v.word == 'true');
-              continue;
-            }
+          final v = next(refs: refs, depth: depth + 1);
+          if (v is PdfKeyword) {
             // Something that has no place in an array: give up on it.
-            return refs ? _refs(out) : out;
+            return out;
           }
-          out.add(v is PdfKeyword && v.word == 'null' ? null : v);
+          out.add(v);
         }
       case 0x5D || 0x3E || 0x29 || 0x7B || 0x7D:
         pos++;
@@ -221,26 +217,6 @@ class PdfLexer {
       return null;
     }
     return int.parse(latin1.decode(Uint8List.sublistView(b, start, pos)));
-  }
-
-  /// Arrays in content streams have no references; elsewhere `1 0 R`
-  /// inside one is read here.
-  static List<Object?> _refs(List<Object?> items) {
-    final out = <Object?>[];
-    for (var i = 0; i < items.length; i++) {
-      final a = items[i];
-      if (a is int &&
-          i + 2 < items.length &&
-          items[i + 1] is int &&
-          items[i + 2] is PdfKeyword &&
-          (items[i + 2] as PdfKeyword).word == 'R') {
-        out.add(PdfRef(a, items[i + 1] as int));
-        i += 2;
-      } else {
-        out.add(a);
-      }
-    }
-    return out;
   }
 
   PdfDict _dict(bool refs, int depth) {

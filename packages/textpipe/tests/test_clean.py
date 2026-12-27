@@ -205,3 +205,19 @@ def test_full_width_punctuation_stays_in_chinese_and_japanese():
     text, origins = clean._clean_with_origins(line)
     assert text == clean.clean_box_text([line]) == "fiA夏，天？"
     assert origins == [0, 0, 1, 2, 3, 4, 5]
+
+
+def test_japanese_lines_and_pages_are_joined_without_a_space():
+    assert clean.join_lines(["言葉は難", "しい、と", "母は言った。"]) == "言葉は難しい、と母は言った。"
+    assert clean.join_lines(["この本の", "title は"]) == "この本の title は"
+    assert clean.join_lines(["한국어", "문장"]) == "한국어 문장"
+    # Over a page break too, unless the sentence is over.
+    assert clean.should_stitch("その本はとても", "面白かった。")
+    assert clean.stitch("その本はとても", "面白かった。") == "その本はとても面白かった。"
+    assert not clean.should_stitch("その本は面白かった。", "次の日、")
+    assert not clean.should_stitch("Chapter", "面白かった。")
+
+
+def test_a_door_in_japanese_is_not_the_chinese_one():
+    assert clean.nfkc("井\u2f3eの音") == "井戸の音"
+    assert clean.nfkc("門\u2f3e") == "門戶"

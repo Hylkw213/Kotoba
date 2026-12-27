@@ -38,3 +38,10 @@
   it said half of what it really takes. On the phone too.
 - Phone: a change made while the Library is being read shows at once, not only after
   the next one.
+- **PDFs in Japanese and Chinese**: no more spaces in the middle of a word where a line
+  ends, and a paragraph that goes on over the page is one paragraph. Extract the text of
+  a book again to get this for one you have already.
+- Phone, PDFs read on the phone: paragraphs are kept apart when a page has several (a
+  novel often became a few enormous ones), Japanese PDFs made by Chrome have the right
+  characters, and words are no longer split or glued in PDFs that use standard fonts.
+  Remove a book and add it again to get this.
