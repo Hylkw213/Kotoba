@@ -31,13 +31,15 @@ services:
     security_opt:
       - seccomp=unconfined
     ipc: host
-    shm_size: "8g"
     environment:
       MIOPEN_FIND_MODE: FAST
       ROCBLAS_USE_HIPBLASLT: "0"
       ENGINE_DEVICE: ${ENGINE_DEVICE:-cuda}
     volumes:
       - miopen_cache:/root/.cache/miopen
+      # Kernels compiled for this card (200 MB): lost with the container,
+      # every update would start with minutes of compiling again.
+      - comgr_cache:/root/.cache/comgr
 
   # The optional voice models (profile voice-models, ADR 0038).
   engine-kitten: *gpu-engine
@@ -46,3 +48,4 @@ services:
 
 volumes:
   miopen_cache:
+  comgr_cache:

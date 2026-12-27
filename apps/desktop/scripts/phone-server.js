@@ -26,6 +26,38 @@ const dataDir = process.env.KOTOBA_SERVER_DATA || "/data";
 const controlSocket = path.join(dataDir, "phone", "control.sock");
 const eventsFile = path.join(dataDir, "phone", "events.log");
 
+// How often the library folder is looked through for new books. The api does
+// that only when it starts, which is often enough for a desktop app.
+const SYNC_EVERY_MS = Number(process.env.KOTOBA_SYNC_EVERY_S || 300) * 1000;
+
+// One look; the api answers 4xx while there is no library folder. Never
+// rejects: the next one is minutes away.
+function syncLibrary({ port, token, request = http.request }) {
+  return new Promise((resolve) => {
+    const headers = { host: "kotoba", ...(token ? { authorization: `Bearer ${token}` } : {}) };
+    const req = request({ host: "127.0.0.1", port, method: "POST", path: "/api/library/sync", headers }, (res) => {
+      res.on("error", () => resolve(null));
+      res.on("end", () => resolve(res.statusCode));
+      res.resume();
+    });
+    req.setTimeout(10 * 60 * 1000, () => req.destroy());
+    req.on("error", () => resolve(null));
+    req.on("close", () => resolve(null));
+    req.end();
+  });
+}
+
+// Whether something under `dir` changed in the last `quietMs`: a book that is
+// still being copied there would be added half, and stay failed.
+async function stillChanging(dir, quietMs = 60000, now = Date.now()) {
+  for (const entry of await fs.promises.readdir(dir, { withFileTypes: true, recursive: true }).catch(() => [])) {
+    if (!entry.isFile()) continue;
+    const stat = await fs.promises.stat(path.join(entry.parentPath, entry.name)).catch(() => null);
+    if (stat && now - stat.ctimeMs < quietMs) return true;
+  }
+  return false;
+}
+
 // --- the service ------------------------------------------------------------
 
 function createControl(phone) {
@@ -94,10 +126,19 @@ async function serve() {
   // service's own timers are unref'd.
   await new Promise((resolve, reject) => control.once("error", reject).listen(controlSocket, resolve));
 
+  let syncing = false;
+  const syncTimer = setInterval(async () => {
+    if (syncing) return;
+    syncing = true;
+    if (!(await stillChanging("/home/kotoba"))) await syncLibrary({ port, token: process.env.KOTOBA_API_TOKEN });
+    syncing = false;
+  }, SYNC_EVERY_MS);
+
   let stopping = false;
   const stop = async () => {
     if (stopping) return;
     stopping = true;
+    clearInterval(syncTimer);
     control.close();
     await phone.stop().catch(() => {});
     log({ type: "stopped" });
@@ -174,4 +215,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createControl };
+module.exports = { createControl, stillChanging, syncLibrary };

@@ -27,4 +27,11 @@ RUN pip install --no-cache-dir \
         torch==2.14.1 \
         --index-url "${TORCH_INDEX_URL}"
 
+# MIOpen compiles GPU kernels while it runs, against the system's C++ headers.
+# Without them every load fails with only "miopenStatusUnknownError".
+RUN case "${TORCH_INDEX_URL}" in *rocm*) \
+        apt-get update && apt-get install -y --no-install-recommends g++ \
+        && rm -rf /var/lib/apt/lists/* ;; \
+    esac
+
 WORKDIR /app

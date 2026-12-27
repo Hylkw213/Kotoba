@@ -19,7 +19,8 @@ desktop app's phone service, without the desktop app.
   desktop app's library.
 - The machine needs Docker with the compose plugin, Linux, and a place on the
   same home network as the phone.
-- Don't run it next to the normal `just up` stack: both use port 8000.
+- Don't run it next to the normal `just up` stack: both use port 8000 (or set
+  another one, below).
 
 ## Set it up
 
@@ -34,9 +35,15 @@ sudo systemctl enable --now docker   # so it starts at boot
 That's all. After this it starts with the machine, and the phone finds it by
 itself. The first book needs the internet once, to download the voice.
 
-`KOTOBA_SERVER_NAME=Shelf` in `.env` sets the name the phone shows (default:
-the machine's host name). `KOTOBA_SERVER_CPU=1 ./scripts/server.sh up` runs it
-without the GPU, to compare.
+Settings go in `.env`; run `up` again after a change:
+
+| Setting | |
+| --- | --- |
+| `KOTOBA_SERVER_NAME=Shelf` | The name the phone shows (default: the machine's host name) |
+| `KOTOBA_SERVER_PORT=8000` | The web interface's port, when something else uses 8000 |
+| `KOTOBA_SERVER_DATA=/path` | Where everything is kept (default: `./server-data`) |
+| `KOTOBA_SERVER_ENGINES=4` | With a GPU: prepare a book with this many engines at once (default: 1). Each takes about 1.5 GB of RAM and 1 to 2 GB of the card's memory |
+| `KOTOBA_SERVER_CPU=1` | Leave the GPU alone |
 
 ## Use it
 
@@ -47,6 +54,8 @@ without the GPU, to compare.
 | `./scripts/server.sh unpair ID` | Remove a phone |
 | `./scripts/server.sh stats` | Connections per day, memory, disk |
 | `./scripts/server.sh logs` | The logs |
+| `./scripts/server.sh backup` | Back up the library to `server-data/backups/` (`--audio`: with the prepared audio) |
+| `./scripts/server.sh restore FILE.zip` | Replace the library with a backup's |
 | `git pull && ./scripts/server.sh up` | Update |
 | `./scripts/server.sh down` | Stop; `up` starts it again with everything kept |
 
@@ -60,10 +69,28 @@ use an SSH tunnel and open <http://localhost:8000>:
 ssh -L 8000:127.0.0.1:8000 your-server
 ```
 
-You need it for voice models, the Trash, backups and other settings the phone
-doesn't have. The library folder in Settings doesn't work here: the server
-can't see the machine's own folders. Add books from the phone, or upload them
-in the web interface.
+You need it for voice models, the Trash and other settings the phone doesn't
+have.
+
+### Adding books
+
+From the phone, by uploading them in the web interface, or by putting them in
+`server-data/home/Books` on the server (over SSH or a network share). That
+folder is looked through every 5 minutes, but not while something in it changed
+in the last minute, so a book that is still being copied isn't added half.
+
+### Moving your library from the desktop app
+
+In the desktop app: Settings > Backup, then on the server:
+
+```bash
+./scripts/server.sh restore kotoba-backup.zip
+```
+
+It says what is in the backup and asks before it replaces anything. Books,
+positions, bookmarks and your own voices come along, and the library folder's
+books when the backup has them. The two libraries are separate after that:
+nothing is kept in sync between them.
 
 ## How it works
 
@@ -75,3 +102,23 @@ in the web interface.
   the phone. It opens no port; `pair` and `phones` reach it over a unix socket
   in its private data folder.
 - The api and the engine still listen on `127.0.0.1` only.
+
+## Measured so far
+
+On 2026-12-27, one machine (Ryzen 7 7700, RX 7900 XT), 37 minutes of audio,
+rootless Podman instead of Docker, with another program using about 7 cores for
+at least part of the time. So these are on the low side:
+
+| | Speed | Engine memory |
+| --- | --- | --- |
+| GPU, 1 engine | 5x real time | 1.6 GB RAM |
+| GPU, 4 engines | 11x real time | 1.5 GB RAM each |
+| CPU | roughly 3.7x real time (stopped at 96%) | 1 GB RAM |
+
+The images take about 19 GB of disk with a GPU. Prepared audio is about 0.5 MB
+a minute.
+
+`apps/mobile/tool/e2e_server.dart` plays the phone. With it, these work: pairing,
+adding a book, preparing, exporting and downloading it, reconnecting after the
+server restarts, and syncing a position and a bookmark. Not tried yet: a real
+phone over Wi-Fi, real Docker, starting at boot, and days of use.

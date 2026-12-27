@@ -10,7 +10,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 
-const { createControl } = require("../scripts/phone-server");
+const { createControl, stillChanging, syncLibrary } = require("../scripts/phone-server");
 
 test("control socket: pairs only when asked, reports the phone, unpairs", async (t) => {
   const phone = new EventEmitter();
@@ -56,4 +56,30 @@ test("control socket: pairs only when asked, reports the phone, unpairs", async 
     throw new Error("nope");
   };
   assert.deepEqual(await call("POST", "/pair"), { status: 500, body: { error: "nope" } });
+});
+
+test("library sync: asks the api, and survives one that is down", async (t) => {
+  const seen = [];
+  const api = http.createServer((req, res) => {
+    seen.push([req.method, req.url, req.headers.host, req.headers.authorization]);
+    res.end("{}");
+  });
+  await new Promise((r) => api.listen(0, "127.0.0.1", r));
+  t.after(() => api.close());
+  const port = api.address().port;
+  assert.equal(await syncLibrary({ port, token: "t0k" }), 200);
+  assert.deepEqual(seen, [["POST", "/api/library/sync", "kotoba", "Bearer t0k"]]);
+  api.closeAllConnections();
+  await new Promise((r) => api.close(r));
+  assert.equal(await syncLibrary({ port }), null);
+});
+
+test("a book that is still being copied holds the library sync back", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-books-"));
+  assert.equal(await stillChanging(path.join(dir, "missing")), false);
+  assert.equal(await stillChanging(dir), false);
+  fs.mkdirSync(path.join(dir, "Author"));
+  fs.writeFileSync(path.join(dir, "Author", "book.epub"), "half");
+  assert.equal(await stillChanging(dir), true);
+  assert.equal(await stillChanging(dir, 60000, Date.now() + 61000), false);
 });

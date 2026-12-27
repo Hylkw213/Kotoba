@@ -1479,6 +1479,12 @@ class EngineManager:
                 return
             if status.get("availability") == "error":
                 raise EngineUnreachableError(f"engine {cfg.id!r} failed to load: {status.get('error')}")
+            if status.get("availability") == "idle":
+                # `/load` says "loading" before it answers, so this engine
+                # restarted (or was unloaded) meanwhile and nobody is loading
+                # it: without this, it was waited for until the timeout, with
+                # `_lock` held, so no engine made audio.
+                raise EngineUnreachableError(f"engine {cfg.id!r} restarted while it was loading")
             await asyncio.sleep(LOAD_POLL_INTERVAL_S)
         raise EngineUnreachableError(f"engine {cfg.id!r} did not warm up within {timeout}s")
 

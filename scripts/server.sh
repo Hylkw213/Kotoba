@@ -18,21 +18,39 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
+# A setting: from the environment, else from .env (where compose reads it too).
+setting() {
+    local value="${!1:-}"
+    [ -n "$value" ] || value=$(sed -n "s/^$1=//p" .env 2>/dev/null | tail -1)
+    echo "${value:-$2}"
+}
+
 # Same choice as scripts/detect-gpu.sh; set here so .env's COMPOSE_FILE
 # (for the normal `just up` stack) doesn't matter. KOTOBA_SERVER_CPU=1 leaves
 # out the GPU, to compare the two.
 FILES=docker-compose.yml
-if [ -e /dev/kfd ] && [ -z "${KOTOBA_SERVER_CPU:-}" ]; then FILES+=:compose.gpu.yml; fi
+if [ -e /dev/kfd ] && [ -z "$(setting KOTOBA_SERVER_CPU "")" ]; then FILES+=:compose.gpu.yml; fi
 export COMPOSE_FILE="$FILES:compose.server.yml"
 export COMPOSE_PATH_SEPARATOR=:
 
-DATA="${KOTOBA_SERVER_DATA:-./server-data}"
+DATA=$(setting KOTOBA_SERVER_DATA ./server-data)
 KOTOBA_APP_VERSION=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' apps/desktop/package.json)
 export KOTOBA_APP_VERSION
 
+# More engines prepare one book faster on a graphics card; each takes about
+# 1 GB of its memory and 1.5 GB of RAM. The api needs an address for each.
+KOTOBA_SERVER_ENGINES=$(setting KOTOBA_SERVER_ENGINES 1)
+export KOTOBA_SERVER_ENGINES
+if [ "$KOTOBA_SERVER_ENGINES" -gt 1 ]; then
+    hosts=$(seq -s, -f 'kotoba-server-engine-kokoro-%g' "$KOTOBA_SERVER_ENGINES")
+    export KOTOBA_ENGINE_HOSTS="$hosts"
+    KOTOBA_ENGINE_URLS="http://${hosts//,/:8101,http://}:8101"
+    export KOTOBA_ENGINE_URLS
+fi
+
 in_container() { docker compose exec "$@"; }
 
-library() { in_container -T api python - "$@" <scripts/server-backup.py; }
+library() { in_container -T api python - "$@" <scripts/server-library.py; }
 
 wait_until_up() {
     echo "==> Waiting for Kotoba to answer"
@@ -56,6 +74,7 @@ case "${1:-}" in
         docker compose build engine-base
         docker compose up -d --build api engine-kokoro phone
         wait_until_up
+        library folder /home/kotoba/Books
         echo "Kotoba is running, and starts again by itself. Pair a phone with: ./scripts/server.sh pair"
         ;;
     pair | phones)

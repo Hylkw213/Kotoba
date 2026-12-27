@@ -17,6 +17,8 @@ services:
       # The library folder has to be inside "home", which is this folder here,
       # not the machine's own.
       HOST_HOME: /home/kotoba
+      # One address per engine; server.sh fills it in (KOTOBA_SERVER_ENGINES).
+      ENGINE_URLS_KOKORO: ${KOTOBA_ENGINE_URLS:-}
     ports: !override
       - "127.0.0.1:${KOTOBA_SERVER_PORT:-8000}:8000"
     # Replaces the base file's list, which mounts all of $HOME.
@@ -37,6 +39,10 @@ services:
   engine-kokoro:
     restart: unless-stopped
     ports: !reset [] # only the api talks to it, over the compose network
+    environment:
+      ENGINE_ALLOWED_HOSTS: ${KOTOBA_ENGINE_HOSTS:-engine-kokoro}
+    deploy:
+      replicas: ${KOTOBA_SERVER_ENGINES:-1}
     logging: *logging
 
   phone:
@@ -53,9 +59,12 @@ services:
       KOTOBA_API_PORT: ${KOTOBA_SERVER_PORT:-8000}
       KOTOBA_SERVER_DATA: /data
       KOTOBA_SERVER_NAME: ${KOTOBA_SERVER_NAME:-}
+      KOTOBA_SYNC_EVERY_S: ${KOTOBA_SYNC_EVERY_S:-300}
       KOTOBA_PHONE_EXTRA_HOSTS: ${KOTOBA_PHONE_EXTRA_HOSTS:-}
     volumes:
       - ${KOTOBA_SERVER_DATA:-./server-data}/phone-service:/data
+      # Only to see whether a book is still being copied there.
+      - ${KOTOBA_SERVER_DATA:-./server-data}/home:/home/kotoba:ro
     healthcheck:
       test: ["CMD", "node", "scripts/phone-server.js", "health"]
       interval: 60s

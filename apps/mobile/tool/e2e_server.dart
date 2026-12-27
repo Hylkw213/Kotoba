@@ -81,6 +81,9 @@ Future<String> book(KotobaApi api, File file) async {
   while (true) {
     final p = await api.synthesisProgress(doc.id);
     if (p.failed > 0) fail('${p.failed} parts failed');
+    if (p.ready == 0 && t.elapsed.inMinutes >= 4) {
+      fail('nothing prepared in 4 minutes');
+    }
     if (p.ready > 0) first ??= t.elapsedMilliseconds / 1000;
     if (p.total > 0 && p.ready == p.total) break;
     if (t.elapsed.inMinutes > 60) fail('prepared ${p.ready} of ${p.total}');
@@ -102,10 +105,10 @@ Future<String> book(KotobaApi api, File file) async {
   final dir = Directory.systemTemp.createTempSync('kotoba-phone');
   final out = await api.download(job, File('${dir.path}/book.m4b'));
   ok('exported and downloaded, ${out.lengthSync() ~/ 1024} KB', t);
-  await api.markDelivered(job);
 
   final timeline = await api.timeline(job);
   if (timeline == null) fail('no timeline');
+  await api.markDelivered(job); // the server may delete its copy now
   final audio = timeline.durationMs / 1000;
   print(
     'INFO  ${audio.round()} s of audio in ${wall.round()} s: '

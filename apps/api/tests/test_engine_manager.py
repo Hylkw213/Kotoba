@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from app.config import EngineConfig
+from app.services import engines
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from tests.fake_engine import FakeEngine, make_transport
@@ -49,6 +52,28 @@ async def test_acquire_is_a_noop_when_target_already_warm():
     try:
         await mgr.acquire("kokoro")
         assert kokoro.load_calls == 0  # already warm: no /load round-trip needed
+    finally:
+        await mgr.stop()
+
+
+async def test_acquire_gives_up_at_once_when_the_engine_restarts_while_loading(monkeypatch):
+    monkeypatch.setattr(engines, "LOAD_POLL_INTERVAL_S", 0.01)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    finish_load = kokoro.do_load
+    monkeypatch.setattr(kokoro, "do_load", lambda: setattr(kokoro, "status", "loading"))
+    mgr = EngineManager(EventBus(), _configs(kokoro), transport=make_transport([kokoro]))
+    try:
+        acquiring = asyncio.create_task(mgr.acquire("kokoro"))
+        await asyncio.sleep(0.05)
+        assert not acquiring.done()  # still loading: keeps waiting
+
+        kokoro.status = "idle"  # a new process, that was never asked to load
+        with pytest.raises(engines.EngineUnreachableError, match="restarted"):
+            await asyncio.wait_for(acquiring, 2)
+
+        monkeypatch.setattr(kokoro, "do_load", finish_load)
+        await asyncio.wait_for(mgr.acquire("kokoro"), 2)  # the retry loads it
+        assert kokoro.warm is True
     finally:
         await mgr.stop()
 
