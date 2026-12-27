@@ -260,7 +260,7 @@ jobs:
             pkg:pub/android_file_picker, pkg:pub/clock, pkg:pub/file_picker,
             pkg:pub/file_picker_darwin, pkg:pub/file_picker_linux,
             pkg:pub/file_picker_platform_interface, pkg:pub/file_picker_web,
-            pkg:pub/html, pkg:pub/listen, pkg:pub/mobile_scanner,
+            pkg:pub/html, pkg:pub/listen,
             pkg:pub/petitparser, pkg:pub/stack_trace, pkg:pub/test_api,
             pkg:pub/vector_math, pkg:pub/windows_file_picker, pkg:pub/xml
 

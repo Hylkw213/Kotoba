@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../app.dart';
 import '../protocol/friendly_error.dart';
@@ -11,6 +10,7 @@ import '../protocol/models.dart';
 import '../protocol/pair_uri.dart';
 import '../state/app_state.dart';
 import '../widgets/error_state.dart';
+import '../widgets/qr_scanner.dart';
 
 /// Onboarding / re-pair: scan the QR in Kotoba's Phone panel, or paste the
 /// `kotoba-pair:` link.
@@ -22,9 +22,6 @@ class PairScreen extends StatefulWidget {
 
 class _PairScreenState extends State<PairScreen> {
   final _link = TextEditingController();
-  final _scanner = MobileScannerController(
-    formats: const [BarcodeFormat.qrCode],
-  );
   bool _busy = false;
   bool _showPaste = false;
   bool _scanning = false;
@@ -32,11 +29,28 @@ class _PairScreenState extends State<PairScreen> {
   String? _error;
   String? _waitingFor;
 
+  /// The code in front of the camera that was already tried, until it has been
+  /// out of view for a moment. The camera reads it many times a second: tried
+  /// each time, an error would vanish at once.
+  String? _tried;
+  Timer? _outOfView;
+
   @override
   void dispose() {
-    _scanner.dispose();
+    _outOfView?.cancel();
     _link.dispose();
     super.dispose();
+  }
+
+  void _scanned(String code) {
+    if (!code.startsWith('kotoba-pair:')) return;
+    if (code != _tried) {
+      if (_busy) return; // its turn comes when this one is done
+      _tried = code;
+      _submit(code);
+    }
+    _outOfView?.cancel();
+    _outOfView = Timer(const Duration(seconds: 2), () => _tried = null);
   }
 
   Future<void> _submit(String raw) async {
@@ -67,7 +81,10 @@ class _PairScreenState extends State<PairScreen> {
         );
       }
     } on PairCancelled {
-      // The user backed out.
+      // The user backed out. The camera stops too, or the code in front of
+      // it would start this again.
+      if (mounted) setState(() => _scanning = false);
+      _tried = null;
     } on TimeoutException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } on StateError catch (e) {
@@ -79,31 +96,16 @@ class _PairScreenState extends State<PairScreen> {
     }
   }
 
-  Widget _scannerView() => MobileScanner(
-    controller: _scanner,
-    onDetect: (cap) {
-      for (final b in cap.barcodes) {
-        final v = b.rawValue;
-        if (v != null && v.startsWith('kotoba-pair:')) {
-          _submit(v);
-          break;
-        }
-      }
-    },
-    errorBuilder: (context, e) {
-      // Hide the bottom toggle: the error state has the paste-link action
-      // itself.
-      if (!_cameraFailed) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) setState(() => _cameraFailed = true);
-        });
-      }
-      return cameraErrorState(
-        e.errorCode,
-        () => setState(() => _showPaste = true),
-        onOpenSettings: openAppSettings,
-      );
-    },
+  Widget _scannerView() => QrScanner(
+    onCode: _scanned,
+    // Hide the bottom toggle: the error state has the paste-link action
+    // itself.
+    onFailing: (failing) => setState(() => _cameraFailed = failing),
+    failure: (f) => cameraErrorState(
+      f,
+      () => setState(() => _showPaste = true),
+      onOpenSettings: openAppSettings,
+    ),
   );
 
   @override
@@ -218,8 +220,12 @@ class _PairScreenState extends State<PairScreen> {
                       if (!_cameraFailed || _showPaste)
                         TextButton.icon(
                           key: const Key('toggle-paste'),
-                          onPressed: () =>
-                              setState(() => _showPaste = !_showPaste),
+                          onPressed: () => setState(() {
+                            _showPaste = !_showPaste;
+                            // A new scanner, which reports for itself.
+                            _cameraFailed = false;
+                            _tried = null;
+                          }),
                           icon: Icon(
                             _showPaste
                                 ? Icons.qr_code_scanner_rounded
@@ -262,11 +268,11 @@ class _PairScreenState extends State<PairScreen> {
 /// Plain-language camera failure, with the paste-link action.
 @visibleForTesting
 Widget cameraErrorState(
-  MobileScannerErrorCode code,
+  CameraFailure failure,
   VoidCallback onPasteLink, {
   VoidCallback? onOpenSettings,
 }) {
-  final denied = code == MobileScannerErrorCode.permissionDenied;
+  final denied = failure == CameraFailure.denied;
   return ErrorState(
     icon: Icons.no_photography_outlined,
     actionLabel: denied && onOpenSettings != null ? 'Open settings' : null,

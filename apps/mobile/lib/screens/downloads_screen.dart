@@ -302,7 +302,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                   ),
                   trailing: TextButton(
                     onPressed: dm.requestBackgroundAllowance,
-                    child: const Text('Allow'),
+                    child: const Text('Settings'),
                   ),
                 ),
               for (final a in transfers) _TransferRow(a),

@@ -70,26 +70,13 @@ const doc = DocSummary(
 );
 
 void main() {
-  test(
-    'asks once per install when a download starts and not allowed',
-    () async {
-      final fake = FakeAllowance();
-      final (dm, _) = await make(fake);
-      await dm.startBook(doc);
-      await pumpEventQueue();
-      expect(fake.requests, 1);
-      await dm.startBook(doc);
-      await pumpEventQueue();
-      expect(fake.requests, 1);
-    },
-  );
-
-  test('does not ask when already allowed', () async {
-    final fake = FakeAllowance()..allowed = true;
+  test('a download never opens the settings by itself', () async {
+    final fake = FakeAllowance();
     final (dm, _) = await make(fake);
     await dm.startBook(doc);
     await pumpEventQueue();
     expect(fake.requests, 0);
+    expect(dm.backgroundAllowed, isFalse);
   });
 
   testWidgets('settings row shows state and opens the request', (tester) async {
@@ -111,10 +98,7 @@ void main() {
       find.byKey(const Key('background-allowance')),
       200,
     );
-    expect(
-      find.textContaining("Tap so Android doesn't pause them"),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Battery > Unrestricted'), findsOneWidget);
     await tester.ensureVisible(find.byKey(const Key('background-allowance')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('background-allowance')));

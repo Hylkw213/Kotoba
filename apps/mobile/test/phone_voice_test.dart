@@ -525,6 +525,28 @@ void main() {
       );
     });
 
+    test('a voice that comes in later is found without a restart', () async {
+      final speaker = FakeSpeaker();
+      final r = await Rig.open(Prepared({}), speaker, language: 'nl-NL');
+      await r.c.play();
+      await until(
+        () => r.c.phoneVoice.problem == PhoneVoiceProblem.noVoice,
+        'no voice yet',
+      );
+      // Android was still downloading it when the user came back.
+      speaker.found = const AndroidVoices(
+        hasEngine: true,
+        voices: [
+          englishVoice,
+          AndroidVoice(id: 'nl-a', language: 'nl-NL', label: 'Dutch'),
+        ],
+      );
+      if (!r.c.playing) await r.c.play();
+      await until(() => r.tags.isNotEmpty, 'reads');
+      expect(speaker.voiceIds, {'nl-a'});
+      expect(r.c.phoneVoice.problem, isNull);
+    });
+
     test('no engine', () async {
       final r = await Rig.open(
         Prepared({}),

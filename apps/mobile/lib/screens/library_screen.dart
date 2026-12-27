@@ -253,8 +253,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// Whether the phone has a voice for [d]; says so when it hasn't.
   Future<bool> _hasPhoneVoice(Deps deps, DocSummary d) async {
     final voices = deps.player!.phoneVoices!;
-    await voices.load();
     final language = d.language ?? deps.downloads.texts.doc(d.id)?.language;
+    await voices.loadFor(language);
     final problem = voices.problemFor(language);
     if (problem == null || !mounted) return problem == null;
     ScaffoldMessenger.of(context)

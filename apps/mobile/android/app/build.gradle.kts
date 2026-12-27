@@ -100,4 +100,11 @@ dependencies {
     // MediaSessionCompat for KotobaMediaKeys.java: the same version
     // audio_service uses (its own dependency isn't visible here).
     compileOnly("androidx.media:media:1.7.0")
+    // The pairing code's scanner (QrScanner.kt).
+    val camerax = "1.6.1"
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
+    implementation("com.google.zxing:core:3.6.0")
+    testImplementation("junit:junit:4.13.2")
 }

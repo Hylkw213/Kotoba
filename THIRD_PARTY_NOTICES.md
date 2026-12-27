@@ -127,7 +127,9 @@ Hugging Face, at a pinned revision, only when you turn it on.
 The Flutter and Dart packages in the Android app are listed
 in `apps/mobile/pubspec.lock`, each under its own `LICENSE`. For reading
 EPUBs it uses `html` (MIT) and its `csslib` (BSD-3-Clause), and `xml` with
-`petitparser` (MIT).
+`petitparser` (MIT). The pairing code is read with
+[ZXing](https://github.com/zxing/zxing) `core` and AndroidX CameraX (both
+Apache-2.0).
 
 ## Programs from your distribution
 

@@ -212,7 +212,7 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
   PhoneVoiceProblem? problem;
 
   Future<bool> _canRead(String chunkId) async {
-    await voices.load();
+    await voices.loadFor(language);
     problem = voices.problemFor(language);
     if (problem != null) return false;
     try {
@@ -355,7 +355,7 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
     }
 
     check();
-    await voices.load();
+    await voices.loadFor(language);
     final voice = voices.voiceFor(language);
     if (voice == null) {
       throw PhoneVoiceFailed(

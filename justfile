@@ -258,6 +258,13 @@ mobile-offline-e2e *ARGS:
     export PUB_CACHE="$HOME/aldea/.scratch/pub-cache"; \
     ./scripts/mobile-offline-e2e.sh {{ARGS}}
 
+# The Play Store's bundle (apps/mobile/play/README.md), signed with the
+# release key; refuses to build without one.
+mobile-bundle:
+    export PUB_CACHE="$HOME/aldea/.scratch/pub-cache" GRADLE_USER_HOME="$HOME/aldea/.scratch/gradle" KOTOBA_REQUIRE_RELEASE_KEY=1; \
+    cd apps/mobile && flutter build appbundle --release && \
+    echo "AAB: $(pwd)/build/app/outputs/bundle/release/app-release.aab"
+
 # Release APK for sideloading, signed with the release key from
 # apps/mobile/android/key.properties (scripts/mobile-keystore.sh makes it);
 # without one it is debug-signed and must not be given to anyone.
