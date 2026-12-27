@@ -1,4 +1,6 @@
-# Proof of concept (issue #166): an always-on Kotoba server for the phone.
+# Proof of concept (issue #166): an always-on Kotoba server, built from this
+# checkout. deploy/compose.yml is the same with ready-made images: keep the two
+# in step.
 # Use it through scripts/server.sh, which adds it on top of
 # docker-compose.yml (and compose.gpu.yml when there is an AMD GPU).
 #
@@ -14,6 +16,8 @@ services:
       # The phone service calls the api as `Host: kotoba` (src/scheme.js).
       KOTOBA_ALLOWED_HOSTS: kotoba
       KOTOBA_APP_VERSION: ${KOTOBA_APP_VERSION:-}
+      KOTOBA_LOG_FILE: /logs/api.log
+      KOTOBA_CAN_RESTART: "1" # to put a restored backup in place
       # The library folder has to be inside "home", which is this folder here,
       # not the machine's own.
       HOST_HOME: /home/kotoba
@@ -26,6 +30,7 @@ services:
       - ${KOTOBA_SERVER_DATA:-./server-data}/library:/data
       - ${KOTOBA_SERVER_DATA:-./server-data}/home:/home/kotoba
       - ${KOTOBA_SERVER_DATA:-./server-data}/backups:/backups
+      - ${KOTOBA_SERVER_DATA:-./server-data}/logs:/logs
       - ./models:/models
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://127.0.0.1:8000/api/health"]
@@ -41,15 +46,19 @@ services:
     ports: !reset [] # only the api talks to it, over the compose network
     environment:
       ENGINE_ALLOWED_HOSTS: ${KOTOBA_ENGINE_HOSTS:-engine-kokoro}
+      KOTOBA_LOG_FILE: /logs/engine.log
+    volumes:
+      - ${KOTOBA_SERVER_DATA:-./server-data}/logs:/logs
     deploy:
       replicas: ${KOTOBA_SERVER_ENGINES:-1}
     logging: *logging
 
-  phone:
+  # What phones and browsers connect to.
+  server:
     build:
       context: .
-      dockerfile: apps/desktop/Dockerfile.phone
-    image: kotoba-phone-server
+      dockerfile: apps/desktop/Dockerfile.server
+    image: kotoba-server
     restart: unless-stopped
     init: true
     # Phones connect to it (TCP), and ask the network where it is (UDP
@@ -61,10 +70,16 @@ services:
       KOTOBA_SERVER_NAME: ${KOTOBA_SERVER_NAME:-}
       KOTOBA_SYNC_EVERY_S: ${KOTOBA_SYNC_EVERY_S:-300}
       KOTOBA_PHONE_PORT: ${KOTOBA_PHONE_PORT:-47800}
+      KOTOBA_WEB_PORT: ${KOTOBA_WEB_PORT:-4780}
+      KOTOBA_PUBLIC_URL: ${KOTOBA_PUBLIC_URL:-}
+      KOTOBA_TRUSTED_PROXY: ${KOTOBA_TRUSTED_PROXY:-}
     volumes:
       - ${KOTOBA_SERVER_DATA:-./server-data}/phone-service:/data
-      # Only to see whether a book is still being copied there.
-      - ${KOTOBA_SERVER_DATA:-./server-data}/home:/home/kotoba:ro
+      # To make the library folder, and see whether a book is still being
+      # copied there.
+      - ${KOTOBA_SERVER_DATA:-./server-data}/home:/home/kotoba
+      - ${KOTOBA_SERVER_DATA:-./server-data}/backups:/backups
+      - ${KOTOBA_SERVER_DATA:-./server-data}/logs:/logs:ro
     healthcheck:
       test: ["CMD", "node", "scripts/phone-server.js", "health"]
       interval: 60s

@@ -5,15 +5,40 @@ import type { BackupBridge, BridgeResult, ChosenBackup, KotobaDesktopBridge } fr
 import { applyWindowSettings, collectWindowSettings } from "../lib/windowSettings";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { formatBytes } from "../lib/format";
+import { serverState } from "../lib/server";
 import { Button, ErrorText, Hint, Switch, TaskProgress } from "../ui";
 
 const POLL_MS = 500;
 
 const books = (n: number) => `${n} ${n === 1 ? "book" : "books"}`;
 /** "7 books", and the voices the user made if there are any. */
-const contents = (c: { books: number; voices: number }) =>
+export const contents = (c: { books: number; voices: number }) =>
   c.voices ? `${books(c.books)} and ${c.voices} ${c.voices === 1 ? "voice" : "voices"} you made` : books(c.books);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** A backup or restore under way, for the desktop's pane and the server's. */
+export function BackupRunning({ status, onCancel }: { status: BackupStatus; onCancel: () => void }) {
+  const { done_bytes: done, total_bytes: total, kind } = status;
+  const what = kind === "restore" ? "Unpacking the backup" : "Backing up";
+  return (
+    <SettingsGroup>
+      <div className="settings-backup">
+        <TaskProgress
+          fraction={total ? done / total : 0}
+          indeterminate={!total || done >= total}
+          stage={what}
+          label={total ? `${what}: ${formatBytes(done)} of ${formatBytes(total)}` : `${what}…`}
+          onCancel={onCancel}
+        />
+        <Hint className="settings-desc">
+          {kind === "restore"
+            ? "Your current library stays as it is until this is done."
+            : `You can keep listening.${serverState() ? "" : " Closing Kotoba stops the backup."}`}
+        </Hint>
+      </div>
+    </SettingsGroup>
+  );
+}
 
 /** Desktop only: the Backup pane (ADR 0042). The main process owns the file
  * dialogs and paths; this follows the job by polling. */
@@ -129,28 +154,7 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
 
   if (!status) return error ? <ErrorText as="div" className="settings-error">{error}</ErrorText> : <p className="settings-loading">Loading…</p>;
 
-  if (running) {
-    const { done_bytes: done, total_bytes: total, kind } = status;
-    const what = kind === "restore" ? "Unpacking the backup" : "Backing up";
-    return (
-      <SettingsGroup>
-        <div className="settings-backup">
-          <TaskProgress
-            fraction={total ? done / total : 0}
-            indeterminate={!total || done >= total}
-            stage={what}
-            label={total ? `${what}: ${formatBytes(done)} of ${formatBytes(total)}` : `${what}…`}
-            onCancel={() => void cancel()}
-          />
-          <Hint className="settings-desc">
-            {kind === "restore"
-              ? "Your current library stays as it is until this is done."
-              : "You can keep listening. Closing Kotoba stops the backup."}
-          </Hint>
-        </div>
-      </SettingsGroup>
-    );
-  }
+  if (running) return <BackupRunning status={status} onCancel={() => void cancel()} />;
 
   if (status.state === "ready") {
     return (

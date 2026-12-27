@@ -121,6 +121,41 @@ void main() {
     expect(find.byType(SignInScreen), findsNothing);
   });
 
+  testWidgets("the code on a server's page leads to its password", (t) async {
+    final asked = <String>[];
+    await _open(
+      t,
+      PairScreen(
+        finder: _FakeFinder(),
+        ask: (a) async {
+          asked.add('$a');
+          if (asked.length == 1) throw const SocketException('');
+          return _shelf;
+        },
+      ),
+    );
+    await t.ensureVisible(find.text('Paste link instead'));
+    await t.tap(find.text('Paste link instead'));
+    await t.pumpAndSettle();
+    Future<void> enter() async {
+      await t.enterText(
+        find.byType(TextField),
+        'kotoba-server://192.168.1.20:47800',
+      );
+      final pair = find.widgetWithText(FilledButton, 'Pair');
+      await t.ensureVisible(pair);
+      await t.tap(pair);
+      await t.pumpAndSettle();
+    }
+
+    await enter();
+    expect(find.textContaining("Can't reach the server at"), findsOneWidget);
+    await enter();
+    expect(asked, ['192.168.1.20', '192.168.1.20']);
+    expect(_password, findsOneWidget);
+    expect(_address, findsNothing);
+  });
+
   testWidgets('going back while signing in cancels it', (t) async {
     final app = await _open(t, PairScreen(finder: _FakeFinder()));
     Future<void> open() async {

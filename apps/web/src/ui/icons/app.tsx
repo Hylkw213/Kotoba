@@ -157,6 +157,17 @@ export function IconNavDisk({ className }: IconProps): React.ReactElement {
   );
 }
 
+/** Two stacked machines (Settings "Server" category). */
+export function IconNavServer({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <rect x="2" y="2.5" width="12" height="4.75" rx="1.5" />
+      <rect x="2" y="8.75" width="12" height="4.75" rx="1.5" />
+      <path d="M4.75 4.9h.01M4.75 11.1h.01" />
+    </Svg16>
+  );
+}
+
 /** Play mark in a circle (Settings "Playback" category). */
 export function IconNavPlayback({ className }: IconProps): React.ReactElement {
   return (

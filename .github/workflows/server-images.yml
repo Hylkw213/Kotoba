@@ -1,0 +1,64 @@
+name: Server images
+
+# Builds the always-on server's images (issue #166) and puts them on GitHub's
+# registry, for deploy/compose.yml. Only by hand: images there are for
+# everyone, once their package is set to public. They carry the version in
+# apps/desktop/package.json; `latest` too when asked.
+
+on:
+  workflow_dispatch:
+    inputs:
+      latest:
+        description: Also as "latest"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [server, api, engine, engine-amd]
+    env:
+      IMAGE: ${{ matrix.image }}
+      LATEST: ${{ inputs.latest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Make room for ROCm
+        if: matrix.image == 'engine-amd'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+
+      - name: Build
+        run: |
+          version="$(node -p 'require("./apps/desktop/package.json").version')"
+          repo=ghcr.io/hylkw213
+          case "$IMAGE" in
+            server) name=kotoba-server suffix= ; docker build -f apps/desktop/Dockerfile.server -t built . ;;
+            api) name=kotoba-api suffix= ; docker build -f apps/api/Dockerfile --build-arg "KOTOBA_APP_VERSION=$version" -t built . ;;
+            engine | engine-amd)
+              name=kotoba-engine suffix= torch=cpu
+              if [ "$IMAGE" = engine-amd ]; then suffix=-amd torch=rocm7.2; fi
+              docker build -f engines/base/Dockerfile --build-arg "TORCH_INDEX_URL=https://download.pytorch.org/whl/$torch" -t audiobook-engine-base .
+              docker build -f engines/kokoro/Dockerfile -t built . ;;
+          esac
+          docker tag built "$repo/$name:$version$suffix"
+          if [ "$LATEST" = true ]; then docker tag built "$repo/$name:latest$suffix"; fi
+          echo "NAME=$repo/$name" >> "$GITHUB_ENV"
+
+      - name: Push
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push --all-tags "$NAME"

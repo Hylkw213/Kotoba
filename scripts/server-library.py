@@ -1,7 +1,6 @@
-"""Back up or restore an always-on server's library, and set up its library
-folder (scripts/server.sh).
+"""Back up or restore an always-on server's library (scripts/server.sh).
 
-Runs inside the api container (`python - backup|inspect|restore|result|folder
+Runs inside the api container (`python - backup|inspect|restore|result
 ... < this file`), and talks to the api there like the desktop app's Settings >
 Backup does (apps/desktop/src/backup.js). Paths are the container's.
 """
@@ -55,9 +54,6 @@ def main(command, path=None, *flags):
         folder = call("backup/inspect", {"path": path})["library_folder"]
         call("backup/restore", {"path": path, "library_folder": folder})
         follow("ready")
-    elif command == "folder":  # a new server's: books put there show up by themselves
-        if not call("settings")["library_folder_path"]:
-            call("settings", {"library_folder_path": path}, "PUT")
     elif command == "result":  # after the restart
         if call("backup/status")["last_restore"] != "ok":
             sys.exit("FAIL: the restored library couldn't be opened, so the old one is back. See the logs.")

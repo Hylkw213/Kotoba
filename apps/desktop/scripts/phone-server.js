@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Proof of concept (issue #166): the phone companion service without the
-// desktop app, for an always-on Kotoba server (compose.server.yml,
-// scripts/server.sh). Unlike the desktop app it opens a port: phones connect to
-// it and sign in with the server's password.
+// Proof of concept (issue #166): what an always-on Kotoba server has instead
+// of the desktop app (compose.server.yml, scripts/server.sh): the phone
+// companion service, the web interface with its login (src/server/web.js) and
+// the nightly backups (src/server/backups.js). Unlike the desktop app it opens
+// ports: one for phones, one for browsers, with the same password.
 //
 //   node scripts/phone-server.js serve     the service (needs KOTOBA_API_PORT, KOTOBA_SERVER_DATA)
 //   node scripts/phone-server.js password  set the password (read from stdin)
@@ -21,14 +22,26 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 
+const { version } = require("../package.json");
 const { PhoneService } = require("../src/phone");
-const { privateAddrs } = require("../src/phone/hosts");
+const { createDevices } = require("../src/phone/devices");
+const { ensureDir, writePrivate } = require("../src/phone/identity");
 const { DEFAULT_PORT } = require("../src/phone/listener");
+const { requestOverSocket } = require("../src/scheme");
+const { addresses, createAdmin } = require("../src/server/admin");
+const { createBackups, isTimeZone } = require("../src/server/backups");
+const { DEFAULT_WEB_PORT, createWeb } = require("../src/server/web");
+const { createUpdates } = require("../src/updates");
 
 const dataDir = process.env.KOTOBA_SERVER_DATA || "/data";
 const controlSocket = path.join(dataDir, "phone", "control.sock");
 const phonePort = Number(process.env.KOTOBA_PHONE_PORT || DEFAULT_PORT);
+const webPort = Number(process.env.KOTOBA_WEB_PORT || DEFAULT_WEB_PORT);
 const eventsFile = path.join(dataDir, "phone", "events.log");
+const EVENTS_MAX = 2 * 1024 * 1024;
+
+// The server's home folder, as the api sees it too.
+const homeDir = "/home/kotoba";
 
 // How often the library folder is looked through for new books. The api does
 // that only when it starts, which is often enough for a desktop app.
@@ -64,10 +77,44 @@ async function stillChanging(dir, quietMs = 60000, now = Date.now()) {
 
 // --- the service ------------------------------------------------------------
 
-function createControl(phone) {
+// <dir>/settings.json: { backups, updates, timeZone, folderSet }.
+function createSettings(dir) {
+  const file = path.join(dir, "settings.json");
+  const read = () => {
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch {
+      return {};
+    }
+  };
+  return {
+    read,
+    write(patch) {
+      ensureDir(fs, dir);
+      writePrivate(fs, file, JSON.stringify({ ...read(), ...patch }, null, 2));
+    },
+  };
+}
+
+// A new server's library folder: books put in it show up by themselves. Once,
+// so that another choice in Settings stays. Resolves to whether it's done.
+async function setLibraryFolder({ settings, call, folder }) {
+  if (settings.read().folderSet) return true;
+  const now = await call("GET", "/api/settings").catch(() => null);
+  if (now?.status !== 200) return false; // still starting
+  if (!now.body.library_folder_path) {
+    await fs.promises.mkdir(folder, { recursive: true });
+    const { status } = await call("PUT", "/api/settings", { library_folder_path: folder });
+    if (status >= 300) return false;
+  }
+  settings.write({ folderSet: true });
+  return true;
+}
+
+function createControl(phone, web = { setupCode: () => null }) {
   const routes = {
     "GET /phones": () => phone.listDevices(),
-    "GET /password": () => ({ set: phone.password.isSet() }),
+    "GET /password": () => ({ set: phone.password.isSet(), code: web.setupCode() }),
     "POST /password": async (req) => {
       let data = "";
       for await (const part of req) data += part;
@@ -94,20 +141,29 @@ function createControl(phone) {
 
 async function serve() {
   const port = Number(process.env.KOTOBA_API_PORT || 8000);
+  const apiSocket = { host: "127.0.0.1", port };
+  const token = process.env.KOTOBA_API_TOKEN;
+  const name = process.env.KOTOBA_SERVER_NAME || os.hostname();
   const phone = new PhoneService({
     userDataDir: dataDir,
-    apiSocket: { host: "127.0.0.1", port },
-    apiToken: process.env.KOTOBA_API_TOKEN,
-    desktopName: process.env.KOTOBA_SERVER_NAME || os.hostname(),
-    appVersion: require("../package.json").version,
+    apiSocket,
+    apiToken: token,
+    desktopName: name,
+    appVersion: version,
     listen: { port: phonePort },
     samplesDirs: [path.join(__dirname, "..", "..", "web", "public", "voice-samples")],
   });
   const log = (evt) => {
+    if (evt.type === "setup_code") {
+      // Only here: who can read this log is the server's owner.
+      console.log(`\n  To set Kotoba up, open ${webAddress()} and enter this code: ${evt.code}\n`);
+      return;
+    }
     const line = JSON.stringify({ at: new Date().toISOString(), ...evt });
     console.log(line);
     if (evt.type === "inbox") return;
     try {
+      if (fs.statSync(eventsFile, { throwIfNoEntry: false })?.size > EVENTS_MAX) fs.renameSync(eventsFile, `${eventsFile}.1`);
       fs.appendFileSync(eventsFile, `${line}\n`, { mode: 0o600 });
     } catch (err) {
       console.error(`can't write ${eventsFile}: ${err.message}`);
@@ -118,16 +174,55 @@ async function serve() {
   log({ type: "started" });
 
   fs.rmSync(controlSocket, { force: true }); // left behind by a crash
-  const control = createControl(phone);
+
+  const webDir = path.join(dataDir, "web");
+  const settings = createSettings(webDir);
+  const call = (method, route, json) => requestOverSocket(apiSocket, { method, path: route, token, json, timeoutMs: 120000 });
+  const updates = createUpdates({
+    fetch,
+    readSettings: settings.read,
+    writeSettings: settings.write,
+    currentVersion: version,
+    onFound: (found) => log({ type: "update_found", version: found.version }),
+  });
+  const backups = createBackups({ dir: "/backups", call, readSettings: settings.read, writeSettings: settings.write, emit: log });
+  const publicUrl = process.env.KOTOBA_PUBLIC_URL || "";
+  const admin = createAdmin({ phone, updates, name, version, dataDir, logsDir: "/logs", eventsFile, phonePort, webPort, publicUrl });
+  const web = createWeb({
+    password: phone.password,
+    sessions: createDevices({ phoneDir: webDir }),
+    distDir: path.join(__dirname, "..", "..", "web", "dist"),
+    apiSocket,
+    apiToken: token,
+    name,
+    publicUrl,
+    trustedProxies: (process.env.KOTOBA_TRUSTED_PROXY || "").split(",").map((ip) => ip.trim()).filter(Boolean),
+    routes: { ...admin.routes, ...backups.routes },
+    emit: log,
+    // The nightly backups' hour is in the time zone of the first browser.
+    onSignIn: (body) => {
+      if (!settings.read().timeZone && isTimeZone(body.timeZone)) settings.write({ timeZone: body.timeZone });
+    },
+  });
+  // Phones go on working when the port is taken.
+  await web.start({ port: webPort }).catch((err) => log({ type: "error", code: "web_port", message: `The web interface can't start: ${err.message}` }));
+  backups.start();
+  updates.start();
+
+  const control = createControl(phone, web);
   // The listening control socket also keeps node running: the phone
   // service's own timers are unref'd.
   await new Promise((resolve, reject) => control.once("error", reject).listen(controlSocket, resolve));
+
+  const folderTimer = setInterval(async () => {
+    if (await setLibraryFolder({ settings, call, folder: path.join(homeDir, "Books") }).catch(() => false)) clearInterval(folderTimer);
+  }, 3000);
 
   let syncing = false;
   const syncTimer = setInterval(async () => {
     if (syncing) return;
     syncing = true;
-    if (!(await stillChanging("/home/kotoba"))) await syncLibrary({ port, token: process.env.KOTOBA_API_TOKEN });
+    if (!(await stillChanging(homeDir))) await syncLibrary({ port, token });
     syncing = false;
   }, SYNC_EVERY_MS);
 
@@ -136,6 +231,10 @@ async function serve() {
     if (stopping) return;
     stopping = true;
     clearInterval(syncTimer);
+    clearInterval(folderTimer);
+    backups.stop();
+    updates.stop();
+    web.stop();
     control.close();
     await phone.stop().catch(() => {});
     log({ type: "stopped" });
@@ -169,10 +268,15 @@ async function password() {
   console.log("The password is set. Phones that are signed in stay signed in.");
 }
 
+const webAddress = () => process.env.KOTOBA_PUBLIC_URL || `http://${addresses()[0] || "localhost"}:${webPort}`;
+
 async function address() {
-  const { set } = await call("GET", "/password");
-  for (const a of privateAddrs()) console.log(`${a.address}:${phonePort}`);
-  if (!set) process.exitCode = 3; // server.sh asks for one
+  const { set, code } = await call("GET", "/password");
+  console.log("In a browser:");
+  for (const a of addresses()) console.log(`    http://${a}:${webPort}`);
+  if (!set) console.log(`    To set it up, enter this code: ${code}`);
+  console.log("In the phone app ('Connect to a computer or server'), if it doesn't find the server itself:");
+  for (const a of addresses()) console.log(`    ${a}${phonePort === DEFAULT_PORT ? "" : `:${phonePort}`}`);
 }
 
 async function phones() {
@@ -205,4 +309,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createControl, stillChanging, syncLibrary };
+module.exports = { createControl, createSettings, setLibraryFolder, stillChanging, syncLibrary };

@@ -2,6 +2,7 @@
  * audio/engine/synthesis endpoints (see the pinned M3 API contract). */
 
 import { textInUnits } from "../lib/codePoints";
+import { serverState } from "../lib/server";
 import type {
   AudioMode,
   Bookmark,
@@ -86,6 +87,8 @@ export async function request<T>(path: string, init?: RequestInit, timeoutMs?: n
 
 async function requestInner<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
+  // Signed out of an always-on server (lib/server.ts) meanwhile: its sign-in page.
+  if (res.status === 401 && serverState() === "app") window.location.reload();
   if (!res.ok) {
     let detail = res.statusText;
     try {

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as api from "../api/client";
 import { useReaderStore } from "../store/reader";
 import { getDesktopBridge } from "../lib/desktop";
+import { serverState, serverUpdates } from "../lib/server";
 import { saveLibraryFolder } from "../lib/libraryFolder";
 import { type SettingsSaver, useSettingsSaver } from "../lib/useSettingsSaver";
 import { EngineVoicePicker } from "./EngineVoicePicker";
@@ -11,6 +12,7 @@ import {
   IconNavBooks,
   IconNavDisk,
   IconNavPlayback,
+  IconNavServer,
   IconNavSettings,
   IconNavStats,
   IconNavWords,
@@ -22,6 +24,8 @@ import { AppearanceSetting } from "./AppearanceSetting";
 import { UpdatesSetting } from "./UpdatesSetting";
 import { useAvailableUpdate } from "./useAvailableUpdate";
 import { BackupSetting } from "./BackupSetting";
+import { ServerBackupSetting } from "./ServerBackupSetting";
+import { ServerSetting } from "./ServerSetting";
 import { PerformanceSetting } from "./PerformanceSetting";
 import { PlaybackSetting } from "./PlaybackSetting";
 import { StorageSetting } from "./StorageSetting";
@@ -41,6 +45,7 @@ export type CategoryId =
   | "storage"
   | "backup"
   | "general"
+  | "server"
   | "performance"
   | "stats";
 
@@ -73,6 +78,7 @@ const SECTIONS: { title: string; categories: Category[] }[] = [
     title: "App",
     categories: [
       { id: "general", label: "General", Icon: IconNavSettings },
+      { id: "server", label: "Server", Icon: IconNavServer },
       { id: "performance", label: "Performance", Icon: IconChip },
       { id: "stats", label: "Listening stats", Icon: IconNavStats },
     ],
@@ -235,9 +241,18 @@ function LibrarySetting({ saver }: { saver: SettingsSaver }) {
               }}
             />
             <p className="settings-library-caption">
-              Books in this folder ({formats}) on the machine running Kotoba are added to your library by themselves. It
-              has to be inside that machine&apos;s home directory (mounted automatically; <code>~/</code> works), see the
-              README.
+              {serverState() ? (
+                <>
+                  Books in this folder ({formats}) are added to your library by themselves, within a few minutes. On the
+                  server, <code>/home/kotoba</code> is the folder <code>home</code> in Kotoba&apos;s data folder.
+                </>
+              ) : (
+                <>
+                  Books in this folder ({formats}) on the machine running Kotoba are added to your library by
+                  themselves. It has to be inside that machine&apos;s home directory (mounted automatically;{" "}
+                  <code>~/</code> works), see the README.
+                </>
+              )}
             </p>
             {rescanRow}
           </div>
@@ -314,8 +329,10 @@ export function SettingsDialog({
 
   // What only the desktop app can do has no category in a browser.
   const hidden = new Set<CategoryId>();
+  const onServer = serverState() !== null;
   if (!desktop?.theme && !desktop?.updates) hidden.add("general");
-  if (!desktop?.backup) hidden.add("backup");
+  if (!desktop?.backup && !onServer) hidden.add("backup");
+  if (!onServer) hidden.add("server");
   const sections = SECTIONS.map((s) => ({ ...s, categories: s.categories.filter((c) => !hidden.has(c.id)) }));
   const visible = sections.flatMap((s) => s.categories);
   const active = visible.find((c) => c.id === category) ?? visible[0];
@@ -343,7 +360,15 @@ export function SettingsDialog({
       case "stats":
         return <StatsTab onSelect={(docId) => onOpenBook?.(docId)} />;
       case "backup":
+        if (onServer) return <ServerBackupSetting />;
         return desktop?.backup && <BackupSetting desktop={desktop} bridge={desktop.backup} />;
+      case "server":
+        return (
+          <>
+            <ServerSetting />
+            <UpdatesSetting bridge={serverUpdates} />
+          </>
+        );
       case "general":
         return (
           <>
@@ -408,8 +433,8 @@ export function SettingsDialog({
                     aria-controls="settings-panel"
                     className="settings-nav-item"
                     icon={<Icon />}
-                    badge={id === "general" && availableUpdate ? 1 : 0}
-                    aria-label={id === "general" && availableUpdate ? `${label}, Kotoba ${availableUpdate} is available` : undefined}
+                    badge={id === (onServer ? "server" : "general") && availableUpdate ? 1 : 0}
+                    aria-label={id === (onServer ? "server" : "general") && availableUpdate ? `${label}, Kotoba ${availableUpdate} is available` : undefined}
                     onClick={() => setCategory(id)}
                   >
                     <span>{label}</span>

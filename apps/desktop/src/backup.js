@@ -149,4 +149,4 @@ async function pruneAutoBackups({ dir, keep = [], fs = require("node:fs").promis
   }
 }
 
-module.exports = { createBackup, cleanSettings, autoBackup, autoBackupName, pruneAutoBackups };
+module.exports = { createBackup, cleanSettings, localDate, autoBackup, autoBackupName, pruneAutoBackups };

@@ -1,0 +1,29 @@
+# Proof of concept (issue #166): the part of an always-on server that phones
+# and browsers connect to: the phone service, and the web interface with its
+# login. Only apps/desktop/src and the web build; no Electron. Build context
+# is the repo root (compose.server.yml).
+
+# ---- stage 1: the web interface -----------------------------------------
+FROM node:26-slim AS web-build
+WORKDIR /web
+COPY apps/web/package.json apps/web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY apps/web/ ./
+RUN npm run build
+
+# ---- stage 2 ------------------------------------------------------------
+# Pinned like CI's desktop job: Node 26.15 resets the phone's sockets
+# (test/phone-server.test.js fails on it).
+FROM node:26.14.0-slim
+
+WORKDIR /app/apps/desktop
+COPY apps/desktop/package.json apps/desktop/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+COPY LICENSE THIRD_PARTY_NOTICES.md /licenses/
+COPY apps/desktop/src ./src
+COPY apps/desktop/scripts/phone-server.js ./scripts/
+COPY apps/web/public/voice-samples /app/apps/web/public/voice-samples
+COPY --from=web-build /web/dist /app/apps/web/dist
+
+ENTRYPOINT ["node", "scripts/phone-server.js"]
+CMD ["serve"]

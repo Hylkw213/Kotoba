@@ -72,8 +72,8 @@ class _SignInScreenState extends State<SignInScreen> {
       passwordError = switch (e.status) {
         401 => 'Wrong password.',
         409 =>
-          'This server has no password yet. On the server, run '
-              './scripts/server.sh password',
+          'This server has no password yet. Open its web address in a '
+              'browser to choose one.',
         429 => 'Too many wrong passwords. Try again in 15 minutes.',
         _ => "The server couldn't sign you in. Try again.",
       };

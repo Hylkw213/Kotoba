@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AvailableUpdate, InstallState, UpdatesBridge, UpdatesState } from "../lib/desktop";
+import { serverState } from "../lib/server";
 import { UPDATE_MARK_EVENT } from "./useAvailableUpdate";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { VersionList } from "./VersionList";
@@ -284,14 +285,16 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
                   </ErrorText>
                 )}
                 <Hint className="settings-desc">
-                  {install?.kind === "deb" || install?.kind === "pacman"
+                  {serverState()
+                    ? "To update, run this in the folder with the server's compose.yml: docker compose pull && docker compose up -d"
+                    : install?.kind === "deb" || install?.kind === "pacman"
                     ? "Your package manager owns this copy of Kotoba: download the new package and install it over this one."
                     : "Kotoba doesn't update itself here: download the new version and install it over this one."}
                 </Hint>
               </>
             )}
             <a href={available.url} target="_blank" rel="noreferrer">
-              {packageManager || selfInstall ? "Read more on GitHub" : `Download Kotoba ${available.version} from GitHub`}
+              {packageManager || selfInstall || serverState() ? "Read more on GitHub" : `Download Kotoba ${available.version} from GitHub`}
             </a>
             {bridge.skip && !(install?.version === available.version && install.phase !== "idle" && install.phase !== "error") && (
               <div className="settings-update-actions">

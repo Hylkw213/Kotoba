@@ -495,3 +495,22 @@ body:has(.voice-panel) :is(.main, .library-view) { margin-right: var(--voice-pan
 .settings-language-add { position: relative; display: inline-flex; }
 .settings-language-add-menu { width: 15rem; max-height: 20rem; }
 .language-voice-automatic { margin-right: auto; }
+
+/* An always-on server: its sign-in page and Settings > Server. */
+.server-signin { min-height: 100vh; display: grid; place-items: center; padding: var(--space-7); }
+.server-signin-card { width: min(24rem, 100%); }
+.server-signin form { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-5); }
+.server-password { max-width: 22rem; }
+.server-connect { align-items: flex-start; }
+.server-connect .settings-label { margin: 0; }
+.server-connect .settings-desc + .settings-label { margin-top: var(--space-6); }
+.server-fact .settings-status { margin: 0; text-align: right; }
+.server-log {
+  margin: 0;
+  height: 18rem;
+  overflow: auto;
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

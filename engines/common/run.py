@@ -34,6 +34,14 @@ import uvicorn  # noqa: E402
 from common.server import create_app  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
+# An always-on server (issue #166) shows this file in Settings > Server.
+_log_file = os.environ.get("KOTOBA_LOG_FILE")
+if _log_file:
+    from logging.handlers import RotatingFileHandler
+
+    _handler = RotatingFileHandler(_log_file, maxBytes=5_000_000, backupCount=1, encoding="utf-8")
+    _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    logging.getLogger().addHandler(_handler)
 logger = logging.getLogger("common.run")
 
 
@@ -57,7 +65,8 @@ def main() -> None:
         # Desktop app on Windows (ADR 0037): the port bound above.
         uvicorn.Server(uvicorn.Config(app)).run(sockets=[_early_sock])
     else:
-        uvicorn.run(app, host=host, port=port)
+        # With a log file, uvicorn's messages go the way of all others.
+        uvicorn.run(app, host=host, port=port, **({"log_config": None, "access_log": False} if _log_file else {}))
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 # `audiobook-engine-base`. Avoid `rocm/pytorch` upstream images (10-20 GB).
 FROM python:3.12-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         espeak-ng \
         ffmpeg \
         libsndfile1 \
@@ -30,7 +30,7 @@ RUN pip install --no-cache-dir \
 # MIOpen compiles GPU kernels while it runs, against the system's C++ headers.
 # Without them every load fails with only "miopenStatusUnknownError".
 RUN case "${TORCH_INDEX_URL}" in *rocm*) \
-        apt-get update && apt-get install -y --no-install-recommends g++ \
+        apt-get update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends g++ \
         && rm -rf /var/lib/apt/lists/* ;; \
     esac
 

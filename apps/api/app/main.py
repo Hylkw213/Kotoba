@@ -29,7 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
 from app.config import allow_newer_schema, get_api_token, get_data_dir, get_db_path, get_docs_dir, load_engine_configs
-from app import json_body, openapi_errors
+from app import json_body, log_file, openapi_errors
 from app.db import open_db
 from app.routers import audio, bookmarks, collections, documents, engines, events, exports, learning, library, phone, settings, stats, storage
 from app.routers import backup as backup_router
@@ -140,6 +140,7 @@ async def _compact_sidecars() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    log_file.start()
     # The flag is process-wide and set at the end of every lifespan; a new
     # app in the same process (tests start many) must not inherit it, or
     # every real failure is recorded as a shutdown interruption.

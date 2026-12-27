@@ -9,6 +9,7 @@ import '../app.dart';
 import '../protocol/friendly_error.dart';
 import '../protocol/models.dart';
 import '../protocol/pair_uri.dart';
+import '../protocol/server_address.dart';
 import '../protocol/server_finder.dart';
 import '../state/app_state.dart';
 import '../widgets/error_state.dart';
@@ -18,10 +19,13 @@ import 'sign_in_screen.dart';
 /// pair with the desktop app: scan the QR in its Phone panel, or paste the
 /// `kotoba-pair:` link.
 class PairScreen extends StatefulWidget {
-  const PairScreen({super.key, this.finder});
+  const PairScreen({super.key, this.finder, this.ask = ServerFinder.ask});
 
   /// Test seam; the screen makes and closes its own otherwise.
   final ServerFinder? finder;
+
+  /// Test seam.
+  final Future<ServerInfo> Function(ServerAddress address) ask;
   @override
   State<PairScreen> createState() => _PairScreenState();
 }
@@ -36,7 +40,8 @@ class _PairScreenState extends State<PairScreen> {
   bool _scanning = false;
   bool _cameraFailed = false;
   String? _error;
-  String? _waitingFor;
+  String? _waitingFor; // the computer's name
+  ServerAddress? _asking;
   late final _finder = widget.finder ?? ServerFinder();
 
   @override
@@ -53,6 +58,34 @@ class _PairScreenState extends State<PairScreen> {
     if ((done ?? false) && mounted && nav.canPop()) nav.pop();
   }
 
+  /// The code on a server's own page only says where it is.
+  Future<void> _askThenSignIn(ServerAddress address) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _asking = address;
+    });
+    ServerInfo? server;
+    try {
+      server = await widget.ask(address);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error =
+              "Can't reach the server at $address. Check that this phone is "
+              'on the same network.',
+        );
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _scanning = false;
+      _asking = null;
+    });
+    if (server != null) await _signIn(server);
+  }
+
   @override
   void dispose() {
     if (widget.finder == null) unawaited(_finder.close());
@@ -63,6 +96,8 @@ class _PairScreenState extends State<PairScreen> {
 
   Future<void> _submit(String raw) async {
     if (_busy) return;
+    final server = ServerAddress.fromCode(raw);
+    if (server != null) return _askThenSignIn(server);
     final PairUri uri;
     try {
       uri = PairUri.parse(raw);
@@ -225,7 +260,9 @@ class _PairScreenState extends State<PairScreen> {
                         Semantics(
                           liveRegion: true,
                           child: Text(
-                            'Looking for ${_waitingFor ?? 'your computer'}… keep Kotoba open on your computer',
+                            _asking != null
+                                ? 'Looking for the server at $_asking…'
+                                : 'Looking for ${_waitingFor ?? 'your computer'}… keep Kotoba open on your computer',
                           ),
                         ),
                         TextButton(

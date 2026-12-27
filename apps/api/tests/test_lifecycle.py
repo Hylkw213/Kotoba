@@ -56,3 +56,10 @@ async def test_shutdown_is_post_only(client, monkeypatch, exits):
     assert r.status_code in (404, 405)
     await _settle()
     assert exits == []
+
+
+async def test_an_always_on_server_can_restart_it(client, monkeypatch, exits):
+    monkeypatch.setenv("KOTOBA_CAN_RESTART", "1")
+    assert (await client.post("/api/shutdown")).status_code == 202
+    await _settle()
+    assert exits == [1]

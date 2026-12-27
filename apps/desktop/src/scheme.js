@@ -433,4 +433,4 @@ function requestOverSocket(socketPath, { method = "GET", path: urlPath, token, j
   });
 }
 
-module.exports = { requestOverSocket, createCoverCache, SCHEME, APP_ORIGIN, UPSTREAM_HOST, buildUpstreamRequest, responseHeadersToForward, chooseStaticFile, contentTypeFor, proxyToDevServer, handleRequest, getOverSocket };
+module.exports = { requestOverSocket, createCoverCache, SCHEME, APP_ORIGIN, UPSTREAM_HOST, APP_CSP, buildUpstreamRequest, cacheControlFor, isMainOnly, responseHeadersToForward, chooseStaticFile, contentTypeFor, proxyToDevServer, handleRequest, getOverSocket };

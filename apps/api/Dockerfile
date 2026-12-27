@@ -13,7 +13,7 @@ RUN npm run build
 # ---- stage 2: the API + prebuilt SPA -----------------------------------
 FROM python:3.12-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         ffmpeg \
         tesseract-ocr \
         tesseract-ocr-eng \
@@ -50,7 +50,7 @@ WORKDIR /app
 #    libiconv symbol ever creeps back into lxml.
 COPY packages/textpipe/pyproject.toml /tmp/deps/textpipe.toml
 COPY apps/api/pyproject.toml /tmp/deps/api.toml
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         gcc libc6-dev pkg-config libxml2-dev libxslt1-dev zlib1g-dev binutils \
     && apt-mark manual $(dpkg-query -W -f '${Package}\n' 'libxml2*' 'libxslt1*' | grep -v -- '-dev$') \
     && python -c "import tomllib; print('\n'.join(d for f in ('textpipe', 'api') for d in tomllib.load(open(f'/tmp/deps/{f}.toml', 'rb'))['project']['dependencies'] if d != 'textpipe'))" \
@@ -83,6 +83,7 @@ COPY packages/textpipe /tmp/textpipe
 RUN pip install --no-cache-dir --no-deps /tmp/textpipe && rm -rf /tmp/textpipe \
     && python -c "import nltk, textpipe.sentences; nltk.data.find('tokenizers/punkt_tab')"
 
+COPY LICENSE THIRD_PARTY_NOTICES.md /licenses/
 COPY apps/api/app ./app
 COPY --from=web-build /web/dist ./static
 
@@ -92,4 +93,10 @@ ENV PYTHONUNBUFFERED=1 \
     STATIC_DIR=/app/static
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# The published images carry their version (.github/workflows/server-images.yml).
+ARG KOTOBA_APP_VERSION=
+ENV KOTOBA_APP_VERSION=${KOTOBA_APP_VERSION}
+
+# An open page's event stream never ends by itself: without the limit, a
+# restart would wait for it.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "5"]

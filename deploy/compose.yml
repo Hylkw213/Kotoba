@@ -1,0 +1,115 @@
+# Kotoba on an always-on server, with ready-made images. Put this file and
+# .env (from env.example, next to it) in a folder of their own, then:
+#
+#   docker compose up -d
+#   docker compose logs server     # the address, and the code to set it up
+#
+# Update: docker compose pull && docker compose up -d
+#
+# Everything Kotoba keeps is in ./data (or $KOTOBA_DATA).
+#
+# In the source this is docker-compose.yml + compose.server.yml with images
+# instead of builds: keep them in step.
+name: kotoba
+
+x-restart: &always
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+x-engine: &engine
+  <<: *always
+  environment: &engine-env
+    HF_HOME: /models/hf
+    ENGINE_ALLOWED_HOSTS: engine-kokoro
+    ENGINE_DEVICE: cpu
+    KOTOBA_LOG_FILE: /logs/engine.log
+  volumes: &engine-volumes
+    - ${KOTOBA_DATA:-./data}/models:/models
+    - ${KOTOBA_DATA:-./data}/logs:/logs
+
+services:
+  # What phones and browsers connect to: the web interface (port 4780) and
+  # the phones' port (47800).
+  server:
+    <<: *always
+    image: ghcr.io/hylkw213/kotoba-server:${KOTOBA_VERSION:-latest}
+    init: true
+    # Phones ask the network where the server is (UDP broadcast, which doesn't
+    # reach a container's own network).
+    network_mode: host
+    environment:
+      KOTOBA_SERVER_NAME: ${KOTOBA_SERVER_NAME:-}
+      KOTOBA_WEB_PORT: ${KOTOBA_WEB_PORT:-4780}
+      KOTOBA_PHONE_PORT: ${KOTOBA_PHONE_PORT:-47800}
+      KOTOBA_API_PORT: ${KOTOBA_API_PORT:-47801}
+      KOTOBA_PUBLIC_URL: ${KOTOBA_PUBLIC_URL:-}
+      KOTOBA_TRUSTED_PROXY: ${KOTOBA_TRUSTED_PROXY:-}
+    volumes:
+      - ${KOTOBA_DATA:-./data}/server:/data
+      - ${KOTOBA_DATA:-./data}/home:/home/kotoba
+      - ${KOTOBA_DATA:-./data}/backups:/backups
+      - ${KOTOBA_DATA:-./data}/logs:/logs:ro
+    healthcheck:
+      test: ["CMD", "node", "scripts/phone-server.js", "health"]
+      interval: 60s
+      timeout: 15s
+      start_period: 20s
+
+  api:
+    <<: *always
+    image: ghcr.io/hylkw213/kotoba-api:${KOTOBA_VERSION:-latest}
+    # This machine only: it has no login of its own.
+    ports:
+      - "127.0.0.1:${KOTOBA_API_PORT:-47801}:8000"
+    environment:
+      DATA_DIR: /data
+      MODELS_DIR: /models
+      HOST_HOME: /home/kotoba
+      KOTOBA_ENGINES: kokoro
+      KOTOBA_ALLOWED_HOSTS: kotoba
+      KOTOBA_LOG_FILE: /logs/api.log
+      KOTOBA_CAN_RESTART: "1" # to put a restored backup in place
+    volumes:
+      - ${KOTOBA_DATA:-./data}/library:/data
+      - ${KOTOBA_DATA:-./data}/home:/home/kotoba
+      - ${KOTOBA_DATA:-./data}/backups:/backups
+      - ${KOTOBA_DATA:-./data}/logs:/logs
+      - ${KOTOBA_DATA:-./data}/models:/models
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8000/api/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+
+  # The speech engine: one of these two, chosen by COMPOSE_PROFILES in .env.
+  engine-cpu:
+    <<: *engine
+    profiles: [cpu]
+    image: ghcr.io/hylkw213/kotoba-engine:${KOTOBA_VERSION:-latest}
+    networks: { default: { aliases: [engine-kokoro] } }
+
+  engine-amd:
+    <<: *engine
+    profiles: [amd]
+    image: ghcr.io/hylkw213/kotoba-engine:${KOTOBA_VERSION:-latest}-amd
+    networks: { default: { aliases: [engine-kokoro] } }
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    security_opt:
+      - seccomp=unconfined
+    ipc: host
+    environment:
+      <<: *engine-env
+      ENGINE_DEVICE: cuda # what ROCm calls itself
+      MIOPEN_FIND_MODE: FAST
+      ROCBLAS_USE_HIPBLASLT: "0"
+    volumes:
+      - ${KOTOBA_DATA:-./data}/models:/models
+      - ${KOTOBA_DATA:-./data}/logs:/logs
+      # Kernels compiled for this card: without them, minutes of compiling
+      # after every update.
+      - ${KOTOBA_DATA:-./data}/cache/miopen:/root/.cache/miopen
+      - ${KOTOBA_DATA:-./data}/cache/comgr:/root/.cache/comgr

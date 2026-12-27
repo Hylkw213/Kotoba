@@ -9,7 +9,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 
-const { createControl, stillChanging, syncLibrary } = require("../scripts/phone-server");
+const { createControl, createSettings, setLibraryFolder, stillChanging, syncLibrary } = require("../scripts/phone-server");
 
 test("control socket: sets the password, lists phones, signs out", async (t) => {
   const revoked = [];
@@ -40,17 +40,38 @@ test("control socket: sets the password, lists phones, signs out", async (t) => 
       req.end(body);
     });
 
-  assert.deepEqual((await call("GET", "/password")).body, { set: false });
+  assert.deepEqual((await call("GET", "/password")).body, { set: false, code: null });
   assert.deepEqual(await call("POST", "/password", "short"), { status: 500, body: { error: "too short" } });
   assert.equal((await call("POST", "/password", "pässwörd 1")).status, 200);
   assert.equal(password, "pässwörd 1");
-  assert.deepEqual((await call("GET", "/password")).body, { set: true });
+  assert.deepEqual((await call("GET", "/password")).body, { set: true, code: null });
 
   assert.deepEqual((await call("GET", "/phones")).body, [{ id: "ab12" }]);
   assert.deepEqual((await call("DELETE", "/phones/ab12")).body, { removed: true });
   assert.deepEqual((await call("DELETE", "/phones/ff")).body, { removed: false });
   assert.equal((await call("DELETE", "/phones/../x")).status, 404);
   assert.deepEqual(revoked, ["ab12", "ff"]);
+});
+
+test("a new server gets a library folder, once", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-folder-"));
+  const settings = createSettings(path.join(dir, "web"));
+  const folder = path.join(dir, "home", "Books");
+  let saved = null;
+  let up = false;
+  const call = async (method, _route, json) => {
+    if (!up) throw new Error("ECONNREFUSED");
+    if (method === "PUT") saved = json.library_folder_path;
+    return { status: 200, body: { library_folder_path: saved } };
+  };
+  assert.equal(await setLibraryFolder({ settings, call, folder }), false);
+  up = true;
+  assert.equal(await setLibraryFolder({ settings, call, folder }), true);
+  assert.equal(saved, folder);
+  assert.ok(fs.existsSync(folder));
+  saved = null; // cleared in Settings: stays that way
+  assert.equal(await setLibraryFolder({ settings, call, folder }), true);
+  assert.equal(saved, null);
 });
 
 test("library sync: asks the api, and survives one that is down", async (t) => {

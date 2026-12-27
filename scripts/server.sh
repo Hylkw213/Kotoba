@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Proof of concept (issue #166): an always-on Kotoba server for the phone.
+# Proof of concept (issue #166): an always-on Kotoba server.
 #
 #   ./scripts/server.sh up           build and start (again after a git pull)
-#   ./scripts/server.sh password     set the password phones sign in with
-#   ./scripts/server.sh address      where phones reach it
+#   ./scripts/server.sh password     set the password browsers and phones sign in with
+#   ./scripts/server.sh address      where browsers and phones reach it
 #   ./scripts/server.sh phones       list the phones that are signed in
 #   ./scripts/server.sh signout ID   sign a phone out
 #   ./scripts/server.sh stats        connections, memory and disk use
@@ -53,41 +53,35 @@ in_container() { docker compose exec "$@"; }
 
 library() { in_container -T api python - "$@" <scripts/server-library.py; }
 
-phone_service() { in_container -T phone node scripts/phone-server.js "$@"; }
-
-# `address` exits with 3 when there is no password yet.
-has_password() { phone_service address >/dev/null </dev/null; }
+in_server() { in_container -T server node scripts/phone-server.js "$@"; }
 
 set_password() {
-    if [ ! -t 0 ]; then
-        echo "No password yet, so no phone can sign in. Set one: ./scripts/server.sh password" >&2
-        return
-    fi
     local first second
-    echo "Choose a password for this server (at least 8 characters). Each phone asks for it once."
+    echo "Choose a password for this server (at least 8 characters). Browsers and phones ask for it once."
     while true; do
         read -rsp "Password: " first || exit 1; echo
         read -rsp "Again: " second || exit 1; echo
         if [ "$first" != "$second" ]; then
             echo "Those aren't the same. Try again."
-        elif printf '%s' "$first" | phone_service password; then
+        elif printf '%s' "$first" | in_server password; then
             return
         fi
     done
 }
 
 how_to_connect() {
-    echo "On your phone, open Kotoba, choose 'Connect to a computer or server' and tap this server."
-    echo "If it isn't in the list, enter its address:"
-    phone_service address </dev/null | sed 's/^/    /' || true
-    echo "A firewall on this machine has to allow port $(setting KOTOBA_PHONE_PORT 47800), TCP and UDP (ufw: sudo ufw allow $(setting KOTOBA_PHONE_PORT 47800))."
+    in_server address </dev/null
+    local web phone
+    web=$(setting KOTOBA_WEB_PORT 4780) phone=$(setting KOTOBA_PHONE_PORT 47800)
+    echo "A firewall on this machine has to allow port $web (TCP) and $phone (TCP and UDP). With ufw:"
+    echo "    sudo ufw allow $web/tcp && sudo ufw allow $phone"
 }
 
 wait_until_up() {
     echo "==> Waiting for Kotoba to answer"
     for _ in $(seq 1 90); do
         if in_container -T api curl -sf http://127.0.0.1:8000/api/health >/dev/null 2>&1 &&
-            in_container -T phone node scripts/phone-server.js health >/dev/null 2>&1; then
+            in_container -T server node scripts/phone-server.js health >/dev/null 2>&1; then
             return
         fi
         sleep 2
@@ -99,26 +93,24 @@ wait_until_up() {
 case "${1:-}" in
     up)
         # Made here so they are yours: Docker would make them root's.
-        mkdir -p "$DATA/home/Books" "$DATA/backups"
+        mkdir -p "$DATA/home/Books" "$DATA/backups" "$DATA/logs"
         ./scripts/detect-gpu.sh >/dev/null # the GPU's group ids, in .env
         echo "==> Building (the first time downloads several GB)"
         docker compose build engine-base
-        docker compose up -d --build api engine-kokoro phone
+        docker compose up -d --build --remove-orphans api engine-kokoro server
         wait_until_up
-        library folder /home/kotoba/Books
-        has_password || set_password
         echo "Kotoba is running, and starts again by itself."
         how_to_connect
         ;;
     password) set_password ;;
     address) how_to_connect ;;
-    phones) phone_service phones ;;
-    signout) phone_service signout "${2:-}" ;;
+    phones) in_server phones ;;
+    signout) in_server signout "${2:-}" ;;
     stats)
         echo "==> Phones"
-        phone_service phones
+        in_server phones
         echo "==> Connections per day (from the phone service's log)"
-        in_container -T phone node -e '
+        in_container -T server node -e '
             const days = {};
             for (const l of require("fs").readFileSync("/data/phone/events.log", "utf8").split("\n")) {
                 let e;

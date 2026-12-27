@@ -10,6 +10,19 @@ class ServerAddress {
 
   static final _re = RegExp(r'^([A-Za-z0-9._-]+)(?::(\d{1,5}))?$');
 
+  /// The address in the QR code of a server's Settings > Server, or null when
+  /// [raw] is something else.
+  static ServerAddress? fromCode(String raw) {
+    const scheme = 'kotoba-server://';
+    final text = raw.trim();
+    if (!text.startsWith(scheme)) return null;
+    try {
+      return parse(text.substring(scheme.length));
+    } on FormatException {
+      return null;
+    }
+  }
+
   /// Reads `192.168.1.20`, `shelf.local:47800`, also with `https://` in front
   /// or a path behind it. Throws a [FormatException] meant for people.
   static ServerAddress parse(String raw) {
