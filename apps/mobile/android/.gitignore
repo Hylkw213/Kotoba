@@ -13,3 +13,6 @@ key.properties
 **/*.keystore
 **/*.jks
 /build/
+
+# Built by scripts/translation-engines.sh
+/app/src/main/jniLibs/

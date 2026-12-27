@@ -25,7 +25,9 @@ import 'state/download_manager.dart';
 import 'state/export_tracker.dart';
 import 'state/inbox_manager.dart';
 import 'state/phone_voices.dart';
+import 'state/phone_translation.dart';
 import 'state/reading_settings.dart';
+import 'translate/model_store.dart';
 import 'phone_speaker.dart';
 import 'connect/connect_service.dart';
 import 'state/share_receiver.dart';
@@ -89,6 +91,14 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     onSent: (doc) => unawaited(downloads.noteVoice(doc)),
   );
   final reading = ReadingPrefs(prefs);
+  final translation = PhoneTranslation(
+    prefs: prefs,
+    books: downloads.local,
+    store: ModelStore(baseDir: base),
+    host: () => translationHost(base.path),
+    temp: getTemporaryDirectory,
+    catalog: () => rootBundle.loadString('assets/firefox_models.json'),
+  );
   final player = PlayerHost(
     reading: reading,
     app: app,
@@ -98,6 +108,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     chunkStore: downloads.chunkStore,
     texts: downloads.texts,
     local: downloads.local,
+    translation: translation,
     phoneVoices: PhoneVoices(prefs: prefs, speaker: PlatformPhoneSpeaker())
       ..attachLifecycle(),
     findDownload: downloads.forExport,
@@ -149,11 +160,13 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     connect: connect,
     updates: updates,
     reading: reading,
+    translation: translation,
     child: const SizedBox(),
   );
 
   app.attachLifecycle();
   await app.loadStored();
+  unawaited(translation.load());
   runApp(KotobaApp(deps: deps));
   final (name, handler) = await (
     deviceName(),

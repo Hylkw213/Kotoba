@@ -156,6 +156,7 @@ enum PhoneBookAction {
   stopFile('Stop making the file', Icons.stop_circle_outlined),
   retryFile('Try again', Icons.refresh_rounded),
   dismissFile('Forget the failed file', Icons.close_rounded),
+  translateHere('Translate on this phone…', Icons.translate_rounded),
   send('Send to computer', Icons.upload_file_rounded),
   remove('Remove from this phone', Icons.delete_outline_rounded);
 

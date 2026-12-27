@@ -17,6 +17,7 @@ import '../state/upload_manager.dart';
 import '../storage/stores.dart';
 import '../logic/history.dart';
 import '../logic/library_view.dart';
+import '../logic/prepare_estimate.dart' show languageName;
 import '../player/left_off_text.dart' show phoneProgress;
 import '../player/logic/sync_decision.dart' show parseDesktopTime;
 import '../player/player_entry.dart';
@@ -32,6 +33,7 @@ import '../widgets/prepare_sheet.dart';
 import '../widgets/skeleton.dart';
 import 'book_menu.dart';
 import 'learning_pair_screen.dart';
+import 'translation_screen.dart';
 import '../ui/ui.dart';
 import '../widgets/confirm_stop.dart';
 import 'home_shell.dart' show homeTab, kDownloadsTab, kLibraryTab;
@@ -395,7 +397,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// Where a book in the Library stands, for the top of its menu.
   String _phoneState(Deps deps, DocSummary d) {
     if (LocalBooks.owns(d.id)) {
-      return "Added on this phone, read by the phone's own voice";
+      final t = deps.translation;
+      return [
+        "Added on this phone, read by the phone's own voice",
+        if (t?.of(d.id) case final how?)
+          t!.active == d.id
+              ? '${t.done} of ${t.total} sentences in ${languageName(how.to)}'
+              : 'With a translation into ${languageName(how.to)}',
+      ].join(' · ');
     }
     final dm = deps.downloads;
     final b = dm.books[d.id];
@@ -451,6 +460,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           PhoneBookAction.unlearn,
         ] else if (d.isReady)
           PhoneBookAction.learn,
+      if (local && deps.translation != null) PhoneBookAction.translateHere,
       if (local && deps.app.isPaired) PhoneBookAction.send,
       PhoneBookAction.remove,
     ];
@@ -506,6 +516,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         }
       case PhoneBookAction.dismissFile:
         deps.tracker.dismiss(export!.jobId);
+      case PhoneBookAction.translateHere:
+        return openTranslation(context, book: d);
       case PhoneBookAction.send:
         final f = _localFile(dm.local, d);
         final problem = await deps.uploads.enqueue(

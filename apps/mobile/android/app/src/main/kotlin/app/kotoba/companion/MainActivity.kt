@@ -3,6 +3,7 @@ package app.kotoba.companion
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -19,6 +20,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.StatFs
 import android.provider.Settings
 import android.provider.OpenableColumns
 import android.view.WindowManager
@@ -134,6 +136,20 @@ class MainActivity : AudioServiceActivity() {
                     "separateMediaKeys" -> result.success(
                         com.ryanheise.audioservice.KotobaMediaKeys.install()
                     )
+                    // Where Android put the translation engines, and what the
+                    // phone has for their models.
+                    "translationHost" -> {
+                        val memory = ActivityManager.MemoryInfo()
+                        (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
+                        val folder = call.argument<String>("folder")
+                        result.success(
+                            mapOf(
+                                "programs" to applicationInfo.nativeLibraryDir,
+                                "memory" to memory.totalMem,
+                                "free" to try { StatFs(folder).availableBytes } catch (_: Exception) { null }
+                            )
+                        )
+                    }
                     "openAppSettings" -> {
                         startActivity(
                             Intent(

@@ -31,8 +31,13 @@ class LearningModel extends ChangeNotifier {
     required this.api,
     required this.language,
     this.textPath,
+    this.made,
   });
   final String docId;
+
+  /// The translation this phone makes of the book itself; null: the
+  /// computer's counts.
+  final ReferenceText? Function()? made;
 
   /// Null when the computer is out of reach.
   final KotobaApi? Function() api;
@@ -44,7 +49,11 @@ class LearningModel extends ChangeNotifier {
   final String? textPath;
 
   /// The translation; null while learning is off for the book.
-  ReferenceText? get reference => language() == null ? null : _reference;
+  ReferenceText? get reference => made != null
+      ? made!()
+      : language() == null
+      ? null
+      : _reference;
   ReferenceText? _reference;
 
   /// The computer has no voice for the translation's language.
@@ -88,6 +97,12 @@ class LearningModel extends ChangeNotifier {
     } catch (_) {
       // Offline or an older desktop: the saved one stays.
     }
+  }
+
+  /// More of [made] is there.
+  void madeMore() {
+    _byEntry = null;
+    _changed();
   }
 
   Map<String, List<String>>? _byEntry;

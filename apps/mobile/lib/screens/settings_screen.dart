@@ -19,6 +19,7 @@ import '../state/download_manager.dart';
 import 'pair_screen.dart';
 import 'phone_voice_screen.dart';
 import 'start_screen.dart';
+import 'translation_screen.dart';
 import 'words_screen.dart';
 import '../ui/ui.dart';
 
@@ -174,6 +175,10 @@ class SettingsScreen extends StatelessWidget {
                     ),
                 ],
               ),
+              if (deps.translation case final t?) ...[
+                const _Section('Translation'),
+                _Group(children: [TranslationSettingTile(translation: t)]),
+              ],
               if (deps.reading case final reading?) ...[
                 const _Section('Appearance'),
                 _Group(children: [ThemeTile(prefs: reading)]),

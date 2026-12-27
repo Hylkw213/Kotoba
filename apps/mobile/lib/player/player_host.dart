@@ -9,6 +9,7 @@ import '../connect/connect_player.dart';
 import '../protocol/book_text_loader.dart';
 import '../protocol/download_api.dart';
 import '../protocol/kotoba_api.dart';
+import '../protocol/learning.dart' show ReferenceText;
 import '../protocol/models.dart';
 import '../state/app_state.dart';
 import '../state/bookmark_repository.dart';
@@ -25,6 +26,7 @@ import 'player_controller.dart';
 import 'logic/shake_detector.dart';
 import 'player_store.dart';
 import 'phone_voice_source.dart';
+import '../state/phone_translation.dart';
 import '../state/phone_voices.dart';
 import '../state/text_library.dart';
 import '../state/voice_choices.dart';
@@ -78,6 +80,7 @@ class PlayerHost extends ChangeNotifier
     this.phoneVoices,
     this.texts,
     this.local,
+    this.translation,
     this.voiceChoices,
     this.beforeReopen,
     this.findDownload,
@@ -100,6 +103,9 @@ class PlayerHost extends ChangeNotifier
          deviceName: () => app.deviceName,
        ) {
     app.addListener(_onAppChanged);
+    translation
+      ?..placeOf = ((docId) => store.position(streamId(docId))?.sentenceId)
+      ..addListener(_onTranslation);
     app.onPairingReset = () async {
       await store.clearAllPending();
       await bookmarks?.clear();
@@ -137,6 +143,21 @@ class PlayerHost extends ChangeNotifier
 
   /// The books this phone read by itself.
   final LocalBooks? local;
+
+  /// Translates those books on the phone.
+  final PhoneTranslation? translation;
+
+  ReferenceText? _shownTranslation;
+
+  /// More was translated of the open book.
+  void _onTranslation() {
+    final c = current;
+    if (c == null) return;
+    final r = translation!.referenceOf(c.download.docId);
+    if (identical(r, _shownTranslation)) return;
+    _shownTranslation = r;
+    c.learning?.madeMore();
+  }
 
   /// The computer's voices and what was asked of it (null in tests that do
   /// not need them).
@@ -592,7 +613,14 @@ class PlayerHost extends ChangeNotifier
       },
     );
     final learning = own != null
-        ? null
+        ? translation == null
+              ? null
+              : LearningModel(
+                  docId: doc.id,
+                  api: () => null,
+                  language: () => null,
+                  made: () => translation!.referenceOf(doc.id),
+                )
         : LearningModel(
             docId: doc.id,
             api: api,
@@ -660,7 +688,7 @@ class PlayerHost extends ChangeNotifier
       accelerometer: _accelerometer,
       textSource: text,
       learning: learning,
-      listening: learning == null
+      listening: learning == null || own != null
           ? null
           : LearnerListening(
               learning: learning,
@@ -680,6 +708,7 @@ class PlayerHost extends ChangeNotifier
       preparedVoice: () => parts?.voice ?? remote.voice,
     );
     _install(c, asPreview: isPreview);
+    if (own != null) unawaited(translation?.open(doc.id));
     if (waitForLoad) {
       await c.init();
     } else {
@@ -735,6 +764,7 @@ class PlayerHost extends ChangeNotifier
     preview = null;
     unawaited(pv?.close());
     app.removeListener(_onAppChanged);
+    translation?.removeListener(_onTranslation);
     _bookmarkPoll?.cancel();
     _releaseListen?.call();
     _releaseListen = null;

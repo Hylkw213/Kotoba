@@ -10,6 +10,7 @@ import 'state/inbox_manager.dart';
 import 'connect/connect_service.dart';
 import 'player/player_host.dart';
 import 'player/small_window.dart';
+import 'state/phone_translation.dart';
 import 'state/reading_settings.dart';
 import 'theme/kotoba_theme.dart';
 import 'state/update_checker.dart';
@@ -29,6 +30,7 @@ class Deps extends InheritedWidget {
     this.connect,
     this.updates,
     this.reading,
+    this.translation,
     required super.child,
   });
   final AppState app;
@@ -53,6 +55,9 @@ class Deps extends InheritedWidget {
   /// Reading settings and the theme (null in tests that do not need them:
   /// the defaults).
   final ReadingPrefs? reading;
+
+  /// Translating on the phone itself (null in tests that do not need it).
+  final PhoneTranslation? translation;
 
   static Deps? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<Deps>();
@@ -115,6 +120,7 @@ extension on Deps {
     connect: connect,
     updates: updates,
     reading: reading,
+    translation: translation,
     child: child,
   );
 }

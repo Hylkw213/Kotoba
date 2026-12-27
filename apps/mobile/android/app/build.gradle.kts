@@ -58,6 +58,12 @@ android {
         manifestPlaceholders["appLabel"] = System.getenv("KOTOBA_APP_LABEL")?.takeIf { it.isNotEmpty() } ?: "Kotoba"
     }
 
+    // The translation engines (scripts/translation-engines.sh) are programs,
+    // not libraries: they have to be real files on the phone to be run.
+    packaging {
+        jniLibs.useLegacyPackaging = true
+    }
+
     signingConfigs {
         if (hasReleaseKey) {
             create("release") {

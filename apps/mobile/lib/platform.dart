@@ -26,6 +26,29 @@ Future<bool> separateMediaKeys() async {
   }
 }
 
+/// What the phone has for translating by itself: where its engines are, all
+/// its memory, and the free space where [folder] is. Null where there are no
+/// engines (not Android).
+Future<({String programs, int? memory, int? free})?> translationHost(
+  String folder,
+) async {
+  try {
+    final m = await _channel.invokeMapMethod<String, Object?>(
+      'translationHost',
+      {'folder': folder},
+    );
+    final programs = m?['programs'];
+    if (programs is! String) return null;
+    return (
+      programs: programs,
+      memory: m!['memory'] as int?,
+      free: m['free'] as int?,
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Keeps the screen from turning off while [on] (Android; nothing elsewhere).
 /// Only for this app's window: leaving the app lets it sleep as usual.
 Future<void> keepScreenOn(bool on) async {
