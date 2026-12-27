@@ -174,7 +174,16 @@ async def test_orphan_sweep_removes_only_old_unreferenced_export_files(data_dir,
             "INSERT INTO jobs (id, doc_id, kind, status, progress, result_path, created_at) VALUES ('j', 'doc-1', 'export', 'done', 1, ?, 'now')",
             (str(kept),),
         )
-        assert await export_mod.sweep_orphan_exports(db) == 2
+        await write(
+            db,
+            "INSERT INTO jobs (id, doc_id, kind, status, progress, created_at) VALUES ('w', 'doc-1', 'export', 'pending', 0, 'now')",
+        )
+        for job in ("w", "gone"):  # the working folder of one that goes on, and of a cancelled one
+            (out / f".parts-{job}" / "tmp").mkdir(parents=True)
+            os.utime(out / f".parts-{job}", (old, old))
+        assert await export_mod.sweep_orphan_exports(db) == 3
     finally:
         await db.close()
-    assert sorted(f.name for f in out.iterdir()) == ["exp-fresh.m4b", "exp-kept.m4b", "exp-kept.m4b.timeline.json"]
+    assert sorted(f.name for f in out.iterdir()) == [
+        ".parts-w", "exp-fresh.m4b", "exp-kept.m4b", "exp-kept.m4b.timeline.json",
+    ]

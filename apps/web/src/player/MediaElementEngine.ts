@@ -260,7 +260,7 @@ const MAX_APPEND_ATTEMPTS = 3;
 
 type Task =
   | { kind: "append"; chunkId: string; data: BufferSource; attempts?: number }
-  | { kind: "remove"; endS: number; dropCount: number };
+  | { kind: "remove"; endS: number };
 
 export interface MediaElementEngineOptions {
   /** Factory for the (single, lazily-created) `<audio>` element -- tests
@@ -525,7 +525,7 @@ export class MediaElementEngine {
           // playhead), then retry this SAME append once the remove lands.
           const plan = planEviction(this.entries, this.element.currentTime, 0);
           if (plan) {
-            this.queue.unshift({ kind: "remove", endS: plan.removeEndS, dropCount: plan.dropCount });
+            this.queue.unshift({ kind: "remove", endS: plan.removeEndS });
             this._pump();
             return;
           }
@@ -566,20 +566,7 @@ export class MediaElementEngine {
       };
       this.entries.push(entry);
       this._noteHoleAfterAppend(sb, task.chunkId);
-      if (!(this.opts.hasMoreAfter?.(entry.chunkId) ?? false)) {
-        // Last chunk of the document just landed -- tell the MediaSource
-        // so the element can actually reach a native 'ended' state once
-        // playback catches up to it. Without this, `endOfStream()` is
-        // never called and the tail behaves like an underrun forever
-        // (native `waiting`, never `ended`).
-        try {
-          this.mediaSource?.endOfStream();
-        } catch {
-          // Already ended/closed, or a SourceBuffer update raced this
-          // call -- harmless; the state just won't flip to "true end of
-          // stream" a moment sooner or later than it otherwise would.
-        }
-      }
+      this._endStreamAfterLast();
       if (this.pendingStart?.chunkId === entry.chunkId) this._resolvePendingOffset();
       if (this.isPlaying && (this.holdTimer !== null || this.pendingStart?.chunkId === entry.chunkId)) {
         this._tryStartPending();
@@ -598,10 +585,29 @@ export class MediaElementEngine {
       // (see the module docstring's "What's genuinely NEW" section for
       // the contrast with `AudioEngine`).
     } else if (task?.kind === "remove") {
-      this.entries.splice(0, task.dropCount);
+      // What is gone now, not what was counted when it was planned: another
+      // removal can have come in between.
+      this.entries = this.entries.filter((e) => segmentEnd(e) > task.endS + 1e-6);
+      // Removing audio opens an ended MediaSource again.
+      this._endStreamAfterLast();
     }
     this._pump();
   };
+
+  /** Tells the MediaSource that nothing follows, once the last chunk of the
+   * document is in. Without it the element never reaches a native 'ended':
+   * it waits for more at the end of the book, forever. */
+  private _endStreamAfterLast(): void {
+    const last = this.entries[this.entries.length - 1];
+    if (!last || this.queue.some((t) => t.kind === "append")) return;
+    if (this.opts.hasMoreAfter?.(last.chunkId) ?? false) return;
+    if (this.mediaSource?.readyState !== "open") return;
+    try {
+      this.mediaSource.endOfStream();
+    } catch {
+      // Closed, or a SourceBuffer update raced this call.
+    }
+  }
 
   private _tryStartPending(): void {
     if (!this.pendingStart || !this.element) return;
@@ -784,13 +790,12 @@ export class MediaElementEngine {
     // every other mutation goes through, rather than calling it directly
     // and hoping nothing races it -- `_pump()` only starts the NEXT task
     // (e.g. the re-append `onNeedChunk`'s caller triggers below) once
-    // THIS one's `updateend` fires. `dropCount: 0` because `entries` is
-    // already cleared above; this task exists purely to serialize with
-    // whatever gets queued next, not to drop any more bookkeeping.
+    // THIS one's `updateend` fires. `entries` is already cleared above;
+    // this task exists purely to serialize with whatever gets queued next.
     // Getting this ordering wrong -- appending the re-requested chunk
     // before the old content actually finished clearing -- is exactly
     // "the classic MSE bug" this whole method exists to avoid.
-    this.queue = endS > 0 ? [{ kind: "remove", endS, dropCount: 0 }] : [];
+    this.queue = endS > 0 ? [{ kind: "remove", endS }] : [];
     this.busy = false;
     this._pump();
   }
@@ -1041,7 +1046,7 @@ export class MediaElementEngine {
     if (this.queue.some((t) => t.kind === "remove")) return; // one pending eviction at a time is enough
     const plan = planEviction(this.entries, this.element.currentTime, this.opts.behindWindowS ?? DEFAULT_BEHIND_WINDOW_S);
     if (!plan) return;
-    this.queue.push({ kind: "remove", endS: plan.removeEndS, dropCount: plan.dropCount });
+    this.queue.push({ kind: "remove", endS: plan.removeEndS });
     this._pump();
   }
 

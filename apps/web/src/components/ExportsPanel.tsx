@@ -19,7 +19,7 @@ import { CoverThumb } from "./CoverThumb";
 import { phoneBridge, type PhoneDeviceStatus } from "../lib/desktop";
 import type { Engine } from "../api/types";
 import type { ExportListItem, ProgressSnapshot } from "../api/exports";
-import type { ExportDoneEvent, ExportFailedEvent, ExportProgressEvent } from "../api/types";
+import type { ExportCancelledEvent, ExportDoneEvent, ExportFailedEvent, ExportProgressEvent } from "../api/types";
 import { formatBytes } from "../lib/format";
 import { Icon } from "../ui/icons";
 
@@ -356,6 +356,7 @@ export function ExportsPanel({
       // error) a bare event payload doesn't carry, so just refetch.
       "export.done": (_evt: ExportDoneEvent) => void refresh(),
       "export.failed": (_evt: ExportFailedEvent) => void refresh(),
+      "export.cancelled": (_evt: ExportCancelledEvent) => void refresh(),
     });
     return () => sub.close();
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -54,3 +54,16 @@
 - Phone: notifications have Kotoba's book as their icon instead of a white shape, and the
   lock screen shows the cover of books added on the phone itself.
 - Phone: no more empty floating window after the app was started anew.
+- **The end of a book**: on the computer, playback reaches it. It hung on "Buffering" a
+  tenth of a second before the end of nearly every book, which then never counted as
+  finished. Play starts a finished book again.
+- Player: clicking a sentence in a part that is skipped (a footnote, say) plays it and
+  goes on after it, where it could hang. The next and previous sentence buttons pass
+  skipped parts, and the chapter buttons pass chapters with only a picture.
+- Player: a part that couldn't be made is tried again when you pause and press Play.
+- Very short lines ("Yes.", a page number) are no longer made three times and marked as
+  poor audio.
+- Chinese text with a small or circled digit (m², ①) can be read out loud by Kokoro.
+- Audiobook files: a long book no longer fills the memory of Linux computers while it is
+  made, chapters without any audio are left out, deleting one that is being made stops
+  it, and you can make it again after your phone has taken the file.

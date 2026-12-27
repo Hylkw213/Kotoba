@@ -396,6 +396,8 @@ async def delete_export(job_id: str, request: Request) -> None:
     if row is None:
         raise HTTPException(404, f"export {job_id!r} not found")
 
+    # Still being made: nobody would get to see it.
+    export.cancel_export(job_id)
     # The row first: a file left behind by a crash is swept at startup
     # (`export.sweep_orphan_exports`), a row without its file would stay.
     async with db.transaction() as tx:

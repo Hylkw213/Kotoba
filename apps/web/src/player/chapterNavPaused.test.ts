@@ -3,7 +3,7 @@ import { decodedChunks, useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
 import type { Chunk, Document, DocumentText } from "../api/types";
 import { createPlayerRuntime } from "./playerRuntime";
-import { chapterNav } from "./playerActions";
+import { chapterNav, play, seekRelativeSentence } from "./playerActions";
 
 const sent = (id: string, block: string) => ({ id, block_id: block, char_start: 0, char_end: 4 });
 const text = {
@@ -51,5 +51,51 @@ describe("chapterNav while paused", () => {
     chapterNav(rt, 1);
     expect(engine.seekToChunk).toHaveBeenCalledWith("c1", 0);
     expect(engine.play).not.toHaveBeenCalled();
+  });
+});
+
+describe("over what can't or shouldn't be played", () => {
+  const more = {
+    ...text,
+    chapters: [text.chapters[0], { ...text.chapters[1], id: "pic", index: 1, block_ids: ["p"] }, { ...text.chapters[1], index: 2 }],
+    blocks: [
+      text.blocks[0],
+      { ...text.blocks[1], id: "p", chapter_id: "pic", kind: "image", sentences: [] },
+      { ...text.blocks[1], id: "f", kind: "footnote", skippable: true, sentences: [sent("sf", "f")] },
+      text.blocks[1],
+    ],
+  } as unknown as DocumentText;
+  const parts = [chunks[0], mk("cf", 1, "ch2", "f", "sf", 4), { ...chunks[1], index: 2 }];
+  const open = (skip_footnotes: boolean) => {
+    const it = setup("playing");
+    useReaderStore.setState({ text: more, chunks: parts, currentDoc: { ...doc, skip_footnotes } } as never);
+    useAudioStore.setState({ currentSentenceId: "s1" } as never);
+    return it;
+  };
+
+  it("the next chapter passes one without text, and starts after skipped notes", () => {
+    const { rt, engine } = open(true);
+    chapterNav(rt, 1);
+    expect(engine.seekToChunk.mock.calls[0][0]).toBe("c1");
+  });
+
+  it("the next chapter starts at the notes when they are read", () => {
+    const { rt, engine } = open(false);
+    chapterNav(rt, 1);
+    expect(engine.seekToChunk.mock.calls[0][0]).toBe("cf");
+  });
+
+  it("the next sentence isn't a skipped one", () => {
+    const { rt, engine } = open(true);
+    seekRelativeSentence(rt, 1);
+    expect(engine.seekToChunk.mock.calls[0][0]).toBe("c1");
+  });
+
+  it("Play at the end of the book starts it again", async () => {
+    const { rt, engine } = setup("ended");
+    useReaderStore.setState({ currentDoc: { ...doc, engine_id: "kokoro", voice_id: "af_heart" } } as never);
+    await play(rt);
+    expect(engine.seekToChunk.mock.calls[0].slice(0, 2)).toEqual(["c0", 0]);
+    expect(engine.play).toHaveBeenCalled();
   });
 });

@@ -764,6 +764,48 @@ describe("MediaElementEngine", () => {
       const sb = mediaSource.sourceBuffers[0];
       expect(sb.removeCalls.length).toBe(1);
     });
+
+    it("still ends when played audio is removed after the last chunk is in", () => {
+      const { engine, mediaSource, element } = setup({ behindWindowS: 0, hasMoreAfter: (id) => id !== CHUNK_B.id });
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2);
+      appendAndComplete(mediaSource, engine, CHUNK_B, 3);
+      expect(mediaSource.readyState).toBe("ended");
+      engine.play();
+      element.currentTime = 3;
+      element.fireEvent("timeupdate");
+      expect(mediaSource.readyState).toBe("open"); // what `remove()` does in a browser
+      mediaSource.sourceBuffers[0].completeRemove();
+      expect(mediaSource.readyState).toBe("ended");
+    });
+
+    it("doesn't end while the rest is still to come", () => {
+      const { engine, mediaSource, element } = setup({ behindWindowS: 0, hasMoreAfter: () => true });
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2);
+      appendAndComplete(mediaSource, engine, CHUNK_B, 3);
+      engine.play();
+      element.currentTime = 3;
+      element.fireEvent("timeupdate");
+      mediaSource.sourceBuffers[0].completeRemove();
+      expect(mediaSource.endOfStreamCalls).toBe(0);
+    });
+
+    it("two evictions after each other don't forget audio that is still there", () => {
+      const { engine, mediaSource, element } = setup({ behindWindowS: 0, hasMoreAfter: () => true });
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2); // [0,2)
+      appendAndComplete(mediaSource, engine, CHUNK_B, 2); // [2,4)
+      engine.play();
+      element.currentTime = 3;
+      const sb = mediaSource.sourceBuffers[0];
+      engine.appendChunk(CHUNK_C, new ArrayBuffer(8), 0); // under way
+      engine.appendChunk({ id: "c4" }, new ArrayBuffer(8), 0); // waits
+      element.fireEvent("timeupdate"); // plans to remove c1, after c4
+      sb.throwOnAppend.push(Object.assign(new Error("full"), { name: "QuotaExceededError" }));
+      sb.completeAppend(1); // c4 doesn't fit: c1 is removed for it first
+      sb.completeRemove();
+      sb.completeAppend(1);
+      sb.completeRemove(); // the one planned before
+      expect(engine.getBufferedChunkIds()).toEqual([CHUNK_B.id, CHUNK_C.id, "c4"]);
+    });
   });
 
   describe("duplicate/stale delivery guards", () => {
