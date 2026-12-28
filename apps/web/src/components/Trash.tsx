@@ -45,9 +45,7 @@ export function Trash() {
     <div className="library library-trash">
       {trash.map((doc: Document) => (
         <div key={doc.id} className="library-item trash-item" data-doc-id={doc.id}>
-          <div className="library-item-cover-wrap">
-            <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} title={doc.title} />
-          </div>
+          <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} title={doc.title} />
           <div className="library-item-info">
             <span className="library-item-title" title={doc.title}>
               {doc.title}

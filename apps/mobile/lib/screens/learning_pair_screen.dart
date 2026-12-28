@@ -17,6 +17,7 @@ import '../ui/ui.dart';
 import '../widgets/cover.dart';
 import '../widgets/error_state.dart';
 import '../widgets/learning_added.dart';
+import '../theme/tokens.dart';
 
 /// Opens it. [book] is the one to learn from when that is known; one that is
 /// in Learning already shows its translation first. Returns the book to
@@ -164,7 +165,7 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
         onRetry: () => unawaited(m.app.reconnect()),
       );
     }
-    if (!m.loaded) return const Center(child: CircularProgressIndicator());
+    if (!m.loaded) return const Loading();
     final tt = Theme.of(context).textTheme;
     final muted = tt.bodyMedium?.copyWith(
       color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -172,10 +173,6 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
     final problem = m.problem ?? m.mismatch;
     final download = m.download;
     final connected = m.app.isConnected;
-    Widget heading(String text) => Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-      child: Semantics(header: true, child: Text(text, style: tt.titleMedium)),
-    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -190,11 +187,16 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
           ),
         Expanded(
           child: ListView(
-            padding: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.only(bottom: Space.s7),
             children: [
               if (m.isEmpty)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                  padding: const EdgeInsets.fromLTRB(
+                    Space.s7,
+                    Space.s4,
+                    Space.s7,
+                    Space.s2,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -204,7 +206,7 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
                         'Kotoba sees which is which.',
                         style: muted,
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: Space.s6),
                       FilledButton.tonalIcon(
                         key: const Key('pair-both-files'),
                         onPressed: () => _files(m),
@@ -214,7 +216,7 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
                     ],
                   ),
                 ),
-              heading('In the language you are learning'),
+              const SectionHeader('In the language you are learning'),
               _place(context, m, PairSide.ours),
               if (!m.fixed && !m.isEmpty && m.theirs is! MachinePlace)
                 Center(
@@ -225,11 +227,16 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
                     onPressed: m.swap,
                   ),
                 ),
-              heading('In a language you read'),
+              const SectionHeader('In a language you read'),
               _place(context, m, PairSide.theirs),
               if (m.noVoice)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  padding: const EdgeInsets.fromLTRB(
+                    Space.s7,
+                    Space.s6,
+                    Space.s7,
+                    0,
+                  ),
                   child: Text(
                     'No voice model on your computer speaks '
                     '${languageName(m.language!)}, so you can read this book '
@@ -248,13 +255,18 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
             isError: true,
           ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          padding: const EdgeInsets.fromLTRB(
+            Space.s7,
+            Space.s4,
+            Space.s7,
+            Space.s7,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (download != null)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.only(bottom: Space.s4),
                   child: Text(
                     'The first time, your computer downloads what it needs '
                     'for this: ${sizeText(download.sizeMb)}'
@@ -320,7 +332,7 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
     return Card(
       key: Key('pair-${side.name}'),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(Space.s7),
         child: switch (place) {
           null => _empty(context, m, side),
           MachinePlace() => _machine(context, m),
@@ -346,11 +358,11 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
               key: Key('pair-guess-${d.id}'),
               onTap: () => m.put(side, BookPlace(d.id)),
             ),
-          const SizedBox(height: 8),
+          const SizedBox(height: Space.s4),
         ],
         Wrap(
-          spacing: 8,
-          runSpacing: 4,
+          spacing: Space.s4,
+          runSpacing: Space.s2,
           children: [
             OutlinedButton.icon(
               key: Key('pair-library-${side.name}'),
@@ -367,7 +379,7 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
           ],
         ),
         if (side == PairSide.theirs) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: Space.s6),
           Text("Don't have it?", style: muted),
           TextButton.icon(
             key: const Key('pair-machine'),
@@ -431,7 +443,7 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
       children: [
         if (ready) ...[
           CoverImage(doc, width: 56, height: 84),
-          const SizedBox(width: 16),
+          const SizedBox(width: Space.s7),
         ],
         Expanded(
           child: Column(
@@ -461,7 +473,7 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
                 )
               else
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  padding: const EdgeInsets.symmetric(vertical: Space.s4),
                   child: item != null && item.docId == null
                       ? TaskProgress(
                           label: item.progress > 0
@@ -524,22 +536,22 @@ class _BookRow extends StatelessWidget {
   final double inset;
 
   @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.symmetric(horizontal: inset),
-    leading: CoverImage(doc, width: 32, height: 48),
-    title: Text(doc.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-    subtitle: Text(
-      [
-        if ((doc.author ?? '').isNotEmpty) doc.author!,
-        if (primaryLanguage(doc.language) case final l?)
-          languageName(l)
-        else
-          'Unknown language',
-      ].join(' · '),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
+  Widget build(BuildContext context) => ItemRow(
+    cover: CoverImage(
+      doc,
+      width: ItemRow.coverWidth,
+      height: ItemRow.coverHeight,
     ),
+    title: doc.title,
+    meta: [
+      if ((doc.author ?? '').isNotEmpty) doc.author!,
+      if (primaryLanguage(doc.language) case final l?)
+        languageName(l)
+      else
+        'Unknown language',
+    ].join(' · '),
     onTap: onTap,
+    inset: inset,
   );
 }
 
@@ -570,7 +582,12 @@ class _BookPickerState extends State<_BookPicker> {
           children: [
             if (widget.books.length > 6)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                padding: const EdgeInsets.fromLTRB(
+                  Space.s7,
+                  0,
+                  Space.s7,
+                  Space.s4,
+                ),
                 child: TextField(
                   key: const Key('pair-search'),
                   decoration: const InputDecoration(
@@ -584,7 +601,7 @@ class _BookPickerState extends State<_BookPicker> {
               child: shown.isEmpty
                   ? Center(
                       child: Padding(
-                        padding: const EdgeInsets.all(32),
+                        padding: const EdgeInsets.all(Space.s10),
                         child: Text(
                           widget.books.isEmpty
                               ? widget.empty

@@ -19,6 +19,7 @@ import {
   Hint,
   IconButton,
   Modal,
+  ModalFooter,
   SearchField,
   SegmentedControl,
   Switch,
@@ -100,33 +101,33 @@ function ExportDialog({ language, count, onClose }: { language: string; count: n
         )}
         {make.pending && kind === "apkg" && audio && <Hint role="status">Reading the sentences out loud. With many words this takes a while.</Hint>}
         {make.error && <ErrorText>{make.error}</ErrorText>}
-        <div className="edition-actions">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button
-            variant="primary"
-            disabled={make.pending}
-            onClick={() =>
-              void make
-                .run(async () => {
-                  const { signal } = (stop.current = new AbortController());
-                  const res = await fetch(api.exportUrl(kind, language, name, audio), { signal });
-                  if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { detail?: string } | null)?.detail ?? res.statusText);
-                  const file = await res.blob();
-                  if (signal.aborted) return;
-                  const url = URL.createObjectURL(file);
-                  const a = document.createElement("a");
-                  a.href = url;
-                  a.download = `kotoba-words-${language}.${kind}`;
-                  a.click();
-                  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-                })
-                .then((ok) => ok && onClose())
-            }
-          >
-            {make.pending ? "Making the file…" : `Export ${count} ${count === 1 ? "word" : "words"}`}
-          </Button>
-        </div>
       </div>
+      <ModalFooter>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button
+          variant="primary"
+          disabled={make.pending}
+          onClick={() =>
+            void make
+              .run(async () => {
+                const { signal } = (stop.current = new AbortController());
+                const res = await fetch(api.exportUrl(kind, language, name, audio), { signal });
+                if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { detail?: string } | null)?.detail ?? res.statusText);
+                const file = await res.blob();
+                if (signal.aborted) return;
+                const url = URL.createObjectURL(file);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `kotoba-words-${language}.${kind}`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 60_000);
+              })
+              .then((ok) => ok && onClose())
+          }
+        >
+          {make.pending ? "Making the file…" : `Export ${count} ${count === 1 ? "word" : "words"}`}
+        </Button>
+      </ModalFooter>
     </Modal>
   );
 }
@@ -156,13 +157,13 @@ function NoteEditor({ word, onDone }: { word: SavedWord; onDone: () => void }) {
         </label>
         <TextArea id="word-note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
         {save.error && <ErrorText>{save.error}</ErrorText>}
-        <div className="edition-actions">
-          <Button onClick={onDone}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={save.pending}>
-            Save
-          </Button>
-        </div>
       </div>
+      <ModalFooter>
+        <Button onClick={onDone}>Cancel</Button>
+        <Button type="submit" variant="primary" disabled={save.pending}>
+          Save
+        </Button>
+      </ModalFooter>
     </Modal>
   );
 }

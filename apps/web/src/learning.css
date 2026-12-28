@@ -182,7 +182,7 @@
 .word-entry-head strong { color: var(--text); }
 
 .word-edges { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-4); }
-.word-edges-open { align-self: flex-start; font-size: var(--font-size-md); }
+.word-edges-open { align-self: flex-start; }
 .word-edges-row { display: flex; gap: var(--space-4); }
 
 /* ---- dialogs ---- */
@@ -192,12 +192,8 @@
 .edition-title { margin: 0; font-size: var(--font-size-xl); font-weight: var(--weight-medium); }
 .edition-status { margin: 0; font-size: var(--font-size-lg); }
 .edition-books { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; }
-.edition-book { display: flex; flex: none; align-items: center; gap: var(--space-6); padding: var(--space-3) var(--space-5); }
-.edition-book .pair-cover { width: 32px; }
-.edition-book-text { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .edition-book-title { font-size: var(--font-size-lg); }
 .edition-book-meta { color: var(--text-muted); font-size: var(--font-size-sm); }
-.edition-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-4); }
 
 /* The two books of a pair, next to each other. */
 .pair-dialog { width: 44rem; }
@@ -207,10 +203,9 @@
 .pair-heading { margin: 0; font-size: var(--font-size-lg); font-weight: var(--weight-bold); }
 .pair-language { margin-top: calc(-1 * var(--space-3)); }
 .pair-swap { flex: none; align-self: center; }
-.pair-place { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-5); min-height: 280px; box-sizing: border-box; padding: var(--space-7); font-size: var(--font-size-md); text-align: center; }
-.pair-place:not(.ui-drop-area) { border: 1px solid var(--border); border-radius: var(--radius-xl); }
+.pair-place { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-5); min-height: 280px; box-sizing: border-box; padding: var(--space-7); text-align: center; }
+.pair-placed { font-size: var(--font-size-md); border: 1px solid var(--border); border-radius: var(--radius-xl); }
 .pair-place .edition-book-title { max-width: 100%; overflow-wrap: anywhere; font-size: var(--font-size-lg); font-weight: var(--weight-medium); }
-.pair-cover { display: block; flex: none; width: 88px; aspect-ratio: 2 / 3; overflow: hidden; border-radius: var(--radius-sm); box-shadow: var(--cover-shadow); }
 .pair-reading { width: 100%; }
 .pair-guesses, .pair-or { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); max-width: 100%; }
 .pair-or { margin-top: var(--space-5); }
@@ -278,7 +273,5 @@
   transform: translateX(-50%);
   width: max-content;
   max-width: calc(100% - 2 * var(--space-6));
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
 }
 .line-start { position: fixed; z-index: 1; width: 24px; height: 24px; }

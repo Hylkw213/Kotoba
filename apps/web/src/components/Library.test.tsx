@@ -290,11 +290,11 @@ describe("Library cover art", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
 
-    const img = container.querySelector<HTMLImageElement>("img.library-item-cover");
+    const img = container.querySelector<HTMLImageElement>("img.ui-cover-image");
     expect(img).toBeTruthy();
     expect(img?.getAttribute("src")).toBe("/api/docs/doc-a/cover");
     expect(img?.getAttribute("loading")).toBe("lazy");
-    expect(container.querySelector(".library-item-cover-placeholder")).toBeNull();
+    expect(container.querySelector(".ui-cover-blank")).toBeNull();
   });
 
   it("with a cover_version: placeholder first, then the cached object URL, with no network on remount", async () => {
@@ -309,19 +309,19 @@ describe("Library cover art", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector("img.library-item-cover")).toBeNull();
+    expect(container.querySelector("img.ui-cover-image")).toBeNull();
     await act(async () => {
       await new Promise((r) => setTimeout(r, 10));
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith("/api/docs/doc-a/cover?v=42");
-    expect(container.querySelector("img.library-item-cover")?.getAttribute("src")).toBe("blob:cover-a");
+    expect(container.querySelector("img.ui-cover-image")?.getAttribute("src")).toBe("blob:cover-a");
     act(() => root.unmount());
     root = createRoot(container);
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector("img.library-item-cover")?.getAttribute("src")).toBe("blob:cover-a");
+    expect(container.querySelector("img.ui-cover-image")?.getAttribute("src")).toBe("blob:cover-a");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
   });
@@ -332,8 +332,8 @@ describe("Library cover art", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
 
-    expect(container.querySelector("img.library-item-cover")).toBeNull();
-    expect(container.querySelector(".library-item-cover-placeholder")).toBeTruthy();
+    expect(container.querySelector("img.ui-cover-image")).toBeNull();
+    expect(container.querySelector(".ui-cover-blank")).toBeTruthy();
   });
 
   it("draws a typographic cover (the title on a neutral tile) when there is no cover art", () => {
@@ -341,7 +341,7 @@ describe("Library cover art", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-cover-placeholder .library-item-cover-title")?.textContent).toBe(
+    expect(container.querySelector(".ui-cover-title")?.textContent).toBe(
       "The Culture Map",
     );
   });
@@ -352,14 +352,14 @@ describe("Library cover art", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
 
-    const img = container.querySelector<HTMLImageElement>("img.library-item-cover");
+    const img = container.querySelector<HTMLImageElement>("img.ui-cover-image");
     expect(img).toBeTruthy();
     act(() => {
       img!.dispatchEvent(new Event("error", { bubbles: true }));
     });
 
-    expect(container.querySelector("img.library-item-cover")).toBeNull();
-    expect(container.querySelector(".library-item-cover-placeholder")).toBeTruthy();
+    expect(container.querySelector("img.ui-cover-image")).toBeNull();
+    expect(container.querySelector(".ui-cover-blank")).toBeTruthy();
   });
 
   it("swaps the placeholder for an <img> once has_cover flips true (e.g. via onCoverReady)", () => {
@@ -367,8 +367,8 @@ describe("Library cover art", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector("img.library-item-cover")).toBeNull();
-    expect(container.querySelector(".library-item-cover-placeholder")).toBeTruthy();
+    expect(container.querySelector("img.ui-cover-image")).toBeNull();
+    expect(container.querySelector(".ui-cover-blank")).toBeTruthy();
 
     // Simulates what `onCoverReady` does to the store: patch just this
     // document's `has_cover`, no refetch.
@@ -377,10 +377,10 @@ describe("Library cover art", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
 
-    const img = container.querySelector<HTMLImageElement>("img.library-item-cover");
+    const img = container.querySelector<HTMLImageElement>("img.ui-cover-image");
     expect(img).toBeTruthy();
     expect(img?.getAttribute("src")).toBe("/api/docs/doc-a/cover");
-    expect(container.querySelector(".library-item-cover-placeholder")).toBeNull();
+    expect(container.querySelector(".ui-cover-blank")).toBeNull();
   });
 });
 
@@ -1364,9 +1364,9 @@ describe("Library selection mode", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, ...init }));
     });
   const enter = () => act(() => void window.dispatchEvent(new Event("kotoba:select-books")));
-  const bar = () => container.querySelector(".selection-bar");
+  const bar = () => container.querySelector(".ui-action-bar");
   const btn = (label: string) =>
-    Array.from(container.querySelectorAll<HTMLButtonElement>(".selection-bar button")).find((b) =>
+    Array.from(container.querySelectorAll<HTMLButtonElement>(".ui-action-bar button")).find((b) =>
       b.textContent?.trim().startsWith(label),
     )!;
 
@@ -1460,7 +1460,7 @@ describe("Library selection mode", () => {
     render({ selecting: true, onSelectingChange: onChange });
     expect(btn("Done")).toBeUndefined();
     expect(btn("Prepare next")).toBeUndefined();
-    expect(container.querySelector(".selection-bar [aria-label='More actions']")).toBeNull();
+    expect(container.querySelector(".ui-action-bar [aria-label='More actions']")).toBeNull();
     key("Escape");
     expect(onChange).toHaveBeenCalledWith(false);
   });
@@ -1473,11 +1473,11 @@ describe("Library selection mode", () => {
     expect(onSelect).not.toHaveBeenCalled();
     expect(check("b01").checked).toBe(true);
     expect(card("b01").classList.contains("selected")).toBe(true);
-    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("1 selected");
+    expect(container.querySelector(".ui-action-bar-text")!.textContent).toContain("1 selected");
     click(card("b00"));
     click(check("b01"));
     expect(check("b01").checked).toBe(false);
-    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("1 selected");
+    expect(container.querySelector(".ui-action-bar-text")!.textContent).toContain("1 selected");
     // Unticking the last book ends selecting (#337).
     click(card("b00"));
     expect(bar()).toBeNull();
@@ -1500,7 +1500,7 @@ describe("Library selection mode", () => {
     click(container.querySelector('[data-doc-id="b00"] .library-item-menu-button')!);
     click(container.querySelector('[data-action="select"]')!);
     expect(check("b00").checked).toBe(true);
-    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("1 selected");
+    expect(container.querySelector(".ui-action-bar-text")!.textContent).toContain("1 selected");
   });
 
   it("a function header shares the selection (the Continue row)", () => {
@@ -1542,7 +1542,7 @@ describe("Library selection mode", () => {
     render();
     enter();
     key("a", { ctrlKey: true });
-    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("4 selected");
+    expect(container.querySelector(".ui-action-bar-text")!.textContent).toContain("4 selected");
     key("Escape");
     enter();
     const input = document.createElement("input");
@@ -1550,7 +1550,7 @@ describe("Library selection mode", () => {
     document.body.appendChild(input);
     act(() => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true })));
     input.remove();
-    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("0 selected");
+    expect(container.querySelector(".ui-action-bar-text")!.textContent).toContain("0 selected");
   });
 
   it("Select all in the heading respects the filter", () => {
@@ -1558,7 +1558,7 @@ describe("Library selection mode", () => {
     render({ filter: (d) => !d.finished });
     enter();
     click(container.querySelector<HTMLButtonElement>(".library-select-group")!);
-    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("3 selected");
+    expect(container.querySelector(".ui-action-bar-text")!.textContent).toContain("3 selected");
     expect(check("b00")).toBeNull();
   });
 
@@ -1568,7 +1568,7 @@ describe("Library selection mode", () => {
     render();
     enter();
     key("a", { ctrlKey: true });
-    expect(container.querySelector(".selection-bar-note")!.textContent).toContain("1 already prepared or queued");
+    expect(container.querySelector(".ui-action-bar-note")!.textContent).toContain("1 already prepared or queued");
     expect(btn("Prepare 3")).toBeTruthy();
     await act(async () => {
       btn("Prepare 3").click();
@@ -1629,7 +1629,7 @@ describe("Library selection mode", () => {
     key("a", { ctrlKey: true });
     click(btn("Prepare"));
     expect(enqueueGenerationBatch).not.toHaveBeenCalled();
-    expect(container.querySelector(".selection-bar-confirm-text")!.textContent).toContain("Preparing 25 books can take hours on this computer. Prepare them?");
+    expect(container.querySelector(".ui-action-bar-text")!.textContent).toContain("Preparing 25 books can take hours on this computer. Prepare them?");
     click(btn("Cancel"));
     expect(enqueueGenerationBatch).not.toHaveBeenCalled();
     click(btn("Prepare"));
@@ -1662,13 +1662,13 @@ describe("Library selection mode", () => {
     expect(btn("Delete").disabled).toBe(true);
     click(card("b00"));
     click(card("b02"));
-    const labels = [...container.querySelectorAll(".selection-bar button")].map((b) => b.textContent);
+    const labels = [...container.querySelectorAll(".ui-action-bar button")].map((b) => b.textContent);
     expect(labels.slice(-2)).toEqual(["Mark as finished", "Delete"]);
     click(btn("Delete"));
-    expect(container.querySelector(".selection-bar-confirm-text")!.textContent).toContain("Move 2 books to Trash?");
+    expect(container.querySelector(".ui-action-bar-text")!.textContent).toContain("Move 2 books to Trash?");
     // Escape and Cancel only take the question away.
     key("Escape");
-    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("2 selected");
+    expect(container.querySelector(".ui-action-bar-text")!.textContent).toContain("2 selected");
     click(btn("Delete"));
     click(btn("Cancel"));
     expect(removeDocument).not.toHaveBeenCalled();

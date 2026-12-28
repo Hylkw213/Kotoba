@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { attachKeyboardShortcuts, attachLibrarySpace, type KeyboardShortcutActions } from "./keyboardShortcuts";
 import { SPEED_MAX, SPEED_MIN } from "./constants";
-import { closeModal, openModal } from "../lib/modalState";
+import { closeModal, openModal } from "../ui/hooks/modalState";
 
 function makeActions(overrides: Partial<KeyboardShortcutActions> = {}): KeyboardShortcutActions {
   return {

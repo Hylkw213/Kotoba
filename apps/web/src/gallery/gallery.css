@@ -26,3 +26,7 @@
 .gallery-inverse { padding: var(--space-3); border-radius: var(--radius-lg); background: var(--text); color: var(--bg); }
 .gallery-status { display: inline-flex; align-items: center; gap: var(--space-3); }
 .gallery-search-menu { width: 15rem; max-height: 18rem; }
+.gallery-card { width: 140px; }
+.gallery-hero { height: 180px; }
+.gallery-dark { display: flex; align-items: center; gap: var(--space-6); padding: var(--space-7); border-radius: var(--radius-xl); background: var(--dark-banner); }
+.gallery-rows { margin: 0; padding: 0; list-style: none; }

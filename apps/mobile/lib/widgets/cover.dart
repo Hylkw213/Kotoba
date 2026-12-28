@@ -149,7 +149,9 @@ class CoverImage extends StatelessWidget {
                 size: (width * 0.45).clamp(16.0, 72.0),
               )
             : Padding(
-                padding: EdgeInsets.all((width * 0.1).clamp(8.0, 16.0)),
+                padding: EdgeInsets.all(
+                  (width * 0.1).clamp(Space.s4, Space.s7),
+                ),
                 // RichText + no semantics: purely decorative, the title is
                 // already shown next to the cover.
                 child: ExcludeSemantics(

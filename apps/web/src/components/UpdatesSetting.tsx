@@ -3,7 +3,7 @@ import type { AvailableUpdate, InstallState, UpdatesBridge, UpdatesState } from 
 import { UPDATE_MARK_EVENT } from "./useAvailableUpdate";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { VersionList } from "./VersionList";
-import { Button, ErrorText, Hint, ProgressBar, Switch } from "../ui";
+import { Button, ButtonRow, ErrorText, Hint, InlineConfirm, ProgressBar, Switch } from "../ui";
 
 function statusText(state: UpdatesState): string {
   const yours = state.isTestBuild ? `${state.currentVersion}, a test build` : state.currentVersion;
@@ -77,14 +77,14 @@ export function InstallUpdate({
           {!later && install.kind === "nsis" && " Its window stays away for up to a minute, then it opens by itself."}
         </Hint>
         {!later && (
-          <div className="settings-update-actions">
+          <ButtonRow>
             <Button className="settings-voice-button" onClick={() => void bridge.restart?.()}>
               Restart to update
             </Button>
             <Button className="settings-voice-button" onClick={() => setLater(true)}>
               Later
             </Button>
-          </div>
+          </ButtonRow>
         )}
       </div>
     );
@@ -244,21 +244,21 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
               />
             </SettingItem>
             {confirmTest && (
-              <div className="settings-confirm" role="alertdialog" aria-label="Show test builds?">
+              <InlineConfirm
+                layout="block"
+                tone="normal"
+                className="settings-confirm"
+                label="Show test builds?"
+                confirmLabel="Show test builds"
+                onConfirm={() => void setTestBuilds(true)}
+                onCancel={() => setConfirmTest(false)}
+              >
                 <Hint className="settings-desc">
                   Test builds are less tested than releases, and can change your library&apos;s format before a release
                   does. Going back to a release may then need a forced downgrade or restoring a backup. Kotoba asks GitHub
                   for the newest one right away.
                 </Hint>
-                <div className="settings-update-actions">
-                  <Button className="settings-voice-button" onClick={() => void setTestBuilds(true)}>
-                    Show test builds
-                  </Button>
-                  <Button className="settings-voice-button" onClick={() => setConfirmTest(false)}>
-                    Cancel
-                  </Button>
-                </div>
-              </div>
+              </InlineConfirm>
             )}
           </details>
         )}
@@ -294,7 +294,7 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
               {packageManager || selfInstall ? "Read more on GitHub" : `Download Kotoba ${available.version} from GitHub`}
             </a>
             {bridge.skip && !(install?.version === available.version && install.phase !== "idle" && install.phase !== "error") && (
-              <div className="settings-update-actions">
+              <ButtonRow>
                 {available.skipped && (
                   <Hint className="settings-desc">
                     You skipped this version. Kotoba tells you again when there is a newer one.
@@ -307,7 +307,7 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
                 >
                   {available.skipped ? "Don't skip it" : "Skip this version"}
                 </Button>
-              </div>
+              </ButtonRow>
             )}
             {available.notes && (
               <div className="settings-update-notes" tabIndex={0} role="region" aria-label="Release notes">

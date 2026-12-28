@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../state/reading_settings.dart';
 import '../ui/ui.dart';
 import 'logic/pacing.dart';
+import '../theme/tokens.dart';
 
 const themeNames = {
   ThemeMode.system: 'System',
@@ -78,7 +79,7 @@ class ReadingSheet extends StatelessWidget {
           top: false,
           child: SingleChildScrollView(
             key: const Key('reading-sheet'),
-            padding: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.only(bottom: Space.s7),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -141,7 +142,9 @@ class ReadingSheet extends StatelessWidget {
                 const Divider(height: 17, indent: 24, endIndent: 24),
                 SwitchListTile(
                   key: const Key('highlight-sentence'),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: Space.s9,
+                  ),
                   title: const Text('Highlight sentence'),
                   value: r.highlightSentence,
                   onChanged: (v) =>
@@ -149,7 +152,9 @@ class ReadingSheet extends StatelessWidget {
                 ),
                 SwitchListTile(
                   key: const Key('highlight-word'),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: Space.s9,
+                  ),
                   title: const Text('Highlight word'),
                   value: r.highlightWord,
                   onChanged: (v) =>
@@ -173,7 +178,9 @@ class ReadingSheet extends StatelessWidget {
                 if (hasTranslation)
                   SwitchListTile(
                     key: const Key('show-translation'),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: Space.s9,
+                    ),
                     title: const Text('Show the translation'),
                     subtitle: machine
                         ? const Text('Machine translation')
@@ -185,7 +192,9 @@ class ReadingSheet extends StatelessWidget {
                 if (isLearning)
                   SwitchListTile(
                     key: const Key('tap-words'),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: Space.s9,
+                    ),
                     title: const Text('Tap a word to look it up'),
                     subtitle: Text(
                       r.tapWords
@@ -205,7 +214,7 @@ class ReadingSheet extends StatelessWidget {
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    padding: const EdgeInsets.symmetric(horizontal: Space.s9),
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
@@ -238,7 +247,7 @@ class ReadingSheet extends StatelessWidget {
                     SwitchListTile(
                       key: const Key('bilingual'),
                       contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 24,
+                        horizontal: Space.s9,
                       ),
                       title: const Text('Read the translation out loud'),
                       subtitle: Text(
@@ -251,7 +260,7 @@ class ReadingSheet extends StatelessWidget {
                           prefs.reading = r.copyWith(bilingual: v),
                     ),
                 ],
-                const SizedBox(height: 8),
+                const SizedBox(height: Space.s4),
                 TextButton(
                   key: const Key('reading-reset'),
                   onPressed: prefs.isDefault ? null : prefs.reset,
@@ -275,13 +284,16 @@ class _Row extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
+    padding: const EdgeInsets.symmetric(
+      horizontal: Space.s9,
+      vertical: Space.s2,
+    ),
     child: SizedBox(
       width: double.infinity,
       child: Wrap(
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 12,
+        spacing: Space.s6,
         children: [
           Text(label, style: Theme.of(context).textTheme.bodyLarge),
           control,
@@ -308,7 +320,7 @@ class _Choice<T extends Object> extends StatelessWidget {
     child: _Row(
       label,
       Wrap(
-        spacing: 8,
+        spacing: Space.s4,
         children: [
           for (final e in options.entries)
             ChoiceChip(

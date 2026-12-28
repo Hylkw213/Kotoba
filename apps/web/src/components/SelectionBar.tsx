@@ -1,4 +1,4 @@
-import { Button } from "../ui";
+import { ActionBar, Button } from "../ui";
 /** The Library's selection-mode action bar: sticks to the bottom of the
  * library pane (so it sits above the docked player), says what is selected
  * and offers the one verb, Prepare, plus a few neighbours. No Done button:
@@ -47,77 +47,70 @@ export function SelectionBar({
 
   if (deleteQuestion != null) {
     return (
-      <div className="selection-bar selection-bar-confirm" role="group" aria-label="Confirm deleting">
-        <p className="selection-bar-confirm-text">{deleteQuestion}</p>
-        <div className="selection-bar-actions">
-          <Button variant="destructive" size="lg" pill onClick={onConfirmDelete}>
-            Delete
-          </Button>
-          <Button size="lg" pill className="selection-secondary" onClick={onCancelDelete}>
-            Cancel
-          </Button>
-        </div>
-      </div>
+      <ActionBar asking label="Confirm deleting" text={deleteQuestion}>
+        <Button variant="destructive" size="lg" pill onClick={onConfirmDelete}>
+          Delete
+        </Button>
+        <Button size="lg" pill onClick={onCancelDelete}>
+          Cancel
+        </Button>
+      </ActionBar>
     );
   }
 
   if (confirming) {
     return (
-      <div className="selection-bar selection-bar-confirm" role="group" aria-label="Confirm preparing">
-        <p className="selection-bar-confirm-text">
-          Preparing {confirmCount} books can take hours on this computer. Prepare them?
-        </p>
-        <div className="selection-bar-actions">
-          <Button variant="primary" size="lg" pill className="selection-primary" onClick={onConfirm}>
-            Prepare
-          </Button>
-          <Button size="lg" pill className="selection-secondary" onClick={onCancelConfirm}>
-            Cancel
-          </Button>
-        </div>
-      </div>
+      <ActionBar
+        asking
+        label="Confirm preparing"
+        text={`Preparing ${confirmCount} books can take hours on this computer. Prepare them?`}
+      >
+        <Button variant="primary" size="lg" pill onClick={onConfirm}>
+          Prepare
+        </Button>
+        <Button size="lg" pill onClick={onCancelConfirm}>
+          Cancel
+        </Button>
+      </ActionBar>
     );
   }
 
   return (
-    <div className="selection-bar" role="toolbar" aria-label="Selection actions">
-      <span className="selection-bar-count">
-        {selected} selected
-        {skipped > 0 && <span className="selection-bar-note"> · {skipped} already prepared or queued</span>}
-      </span>
-      <div className="selection-bar-actions">
-        <Button
-          variant="primary"
-          size="lg"
-          pill
-          className="selection-primary"
-          disabled={preparable === 0}
-          onClick={onPrepare}
-          title={
-            !none && preparable === 0
-              ? "Everything selected is already prepared or queued"
-              : skipped > 0
-                ? "Books that are already prepared or queued are skipped"
-                : undefined
-          }
-        >
-          {skipped > 0 && preparable > 0 ? `Prepare ${preparable}` : "Prepare"}
+    <ActionBar
+      label="Selection actions"
+      text={`${selected} selected`}
+      note={skipped > 0 && `${skipped} already prepared or queued`}
+    >
+      <Button
+        variant="primary"
+        size="lg"
+        pill
+        disabled={preparable === 0}
+        onClick={onPrepare}
+        title={
+          !none && preparable === 0
+            ? "Everything selected is already prepared or queued"
+            : skipped > 0
+              ? "Books that are already prepared or queued are skipped"
+              : undefined
+        }
+      >
+        {skipped > 0 && preparable > 0 ? `Prepare ${preparable}` : "Prepare"}
+      </Button>
+      {onMoveToAllBooks && (
+        <Button size="lg" pill disabled={none} onClick={onMoveToAllBooks}>
+          Move to All books
         </Button>
-        {onMoveToAllBooks && (
-          <Button size="lg" pill className="selection-secondary" disabled={none} onClick={onMoveToAllBooks}>
-            Move to All books
-          </Button>
-        )}
-        <Button size="lg" pill className="selection-secondary" disabled={none} onClick={onAddToCollection}>
-          Add to collection…
-        </Button>
-        <Button size="lg" pill className="selection-secondary" disabled={none} onClick={onMarkFinished}>
-          Mark as finished
-        </Button>
-        <Button variant="danger" size="lg" pill disabled={none} onClick={onDelete}>
-          Delete
-        </Button>
-      </div>
-    </div>
+      )}
+      <Button size="lg" pill disabled={none} onClick={onAddToCollection}>
+        Add to collection…
+      </Button>
+      <Button size="lg" pill disabled={none} onClick={onMarkFinished}>
+        Mark as finished
+      </Button>
+      <Button variant="danger" size="lg" pill disabled={none} onClick={onDelete}>
+        Delete
+      </Button>
+    </ActionBar>
   );
 }

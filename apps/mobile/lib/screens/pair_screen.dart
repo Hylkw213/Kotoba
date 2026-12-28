@@ -11,6 +11,8 @@ import '../protocol/pair_uri.dart';
 import '../state/app_state.dart';
 import '../widgets/error_state.dart';
 import '../widgets/qr_scanner.dart';
+import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 /// Onboarding / re-pair: scan the QR in Kotoba's Phone panel, or paste the
 /// `kotoba-pair:` link.
@@ -118,7 +120,7 @@ class _PairScreenState extends State<PairScreen> {
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, box) => SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(Space.s7),
             child: ConstrainedBox(
               constraints: BoxConstraints(
                 minHeight: math.max(0, box.maxHeight - 32),
@@ -137,20 +139,22 @@ class _PairScreenState extends State<PairScreen> {
                           color: t.colorScheme.onSurfaceVariant,
                         ),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: Space.s7),
                       Text(
                         'Pair with Kotoba on your computer',
                         style: t.textTheme.headlineSmall,
                         textAlign: TextAlign.center,
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: Space.s7),
                       for (final (i, step) in const [
                         'Open Kotoba on your computer.',
                         'Go to the Phone panel and choose "Pair a new phone".',
                         'Scan the QR code with this phone.',
                       ].indexed)
                         Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: Space.s2,
+                          ),
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -169,7 +173,7 @@ class _PairScreenState extends State<PairScreen> {
                             ],
                           ),
                         ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: Space.s7),
                       if (!_showPaste && !_scanning)
                         FilledButton.icon(
                           key: const Key('scan-code'),
@@ -184,16 +188,19 @@ class _PairScreenState extends State<PairScreen> {
                             child: AspectRatio(
                               aspectRatio: 1,
                               child: ClipRRect(
-                                borderRadius: BorderRadius.circular(28),
+                                borderRadius: BorderRadius.circular(Radii.xl),
                                 child: _scannerView(),
                               ),
                             ),
                           ),
                         ),
                       if (_busy) ...[
-                        const SizedBox(height: 16),
-                        const LinearProgressIndicator(minHeight: 4),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: Space.s7),
+                        const ProgressLine(
+                          value: null,
+                          size: ProgressSize.task,
+                        ),
+                        const SizedBox(height: Space.s2),
                         Semantics(
                           liveRegion: true,
                           child: Text(
@@ -206,7 +213,7 @@ class _PairScreenState extends State<PairScreen> {
                         ),
                       ],
                       if (_error != null) ...[
-                        const SizedBox(height: 12),
+                        const SizedBox(height: Space.s6),
                         Semantics(
                           liveRegion: true,
                           child: Text(
@@ -216,7 +223,7 @@ class _PairScreenState extends State<PairScreen> {
                           ),
                         ),
                       ],
-                      const SizedBox(height: 12),
+                      const SizedBox(height: Space.s6),
                       if (!_cameraFailed || _showPaste)
                         TextButton.icon(
                           key: const Key('toggle-paste'),
@@ -247,7 +254,7 @@ class _PairScreenState extends State<PairScreen> {
                             hintText: 'kotoba-pair:?v=2&id=…',
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: Space.s4),
                         FilledButton(
                           onPressed: _busy ? null : () => _submit(_link.text),
                           child: const Text('Pair'),

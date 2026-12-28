@@ -52,7 +52,7 @@ export function ReadingSettingsMenu({ pages = false }: { pages?: boolean }) {
         aria-expanded={open}
         onClick={menu.toggle}
       >
-        <span aria-hidden="true">Aa</span>
+        <span className="reading-settings-aa" aria-hidden="true">Aa</span>
       </IconButton>
       {open && (
         <Popover className="chapters-menu-popover reading-settings" label="Reading settings" onClose={menu.close}>

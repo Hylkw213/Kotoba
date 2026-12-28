@@ -8,6 +8,7 @@ import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
 import '../widgets/cover.dart';
 import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 enum BookMenuAction {
   finish,
@@ -175,10 +176,6 @@ Future<PhoneBookAction?> showPhoneBookMenu(
   context,
   safeArea: false,
   builder: (ctx) {
-    final theme = Theme.of(ctx);
-    final muted = theme.textTheme.bodyMedium?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
     return SafeArea(
       child: SingleChildScrollView(
         key: const Key('phone-book-menu'),
@@ -186,46 +183,26 @@ Future<PhoneBookAction?> showPhoneBookMenu(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-              child: Row(
-                children: [
-                  CoverImage(doc, width: 44, height: 66),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          doc.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium,
-                        ),
-                        if (doc.author case final a?)
-                          Text(
-                            a,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: muted,
-                          ),
-                        const SizedBox(height: 4),
-                        Text(
-                          state,
-                          key: const Key('phone-book-state'),
-                          style: muted,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+            ItemHeader(
+              cover: CoverImage(
+                doc,
+                width: ItemHeader.coverWidth,
+                height: ItemHeader.coverHeight,
               ),
+              title: doc.title,
+              lines: [
+                if (doc.author case final a?)
+                  Text(a, maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text(state, key: const Key('phone-book-state')),
+              ],
             ),
             const Divider(height: 1),
             for (final a in actions)
               ListTile(
                 key: Key('phone-book-${a.name}'),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: Space.s9,
+                ),
                 leading: Icon(a.icon),
                 title: Text(a.label),
                 onTap: () => Navigator.pop(ctx, a),
@@ -254,7 +231,7 @@ Future<AddBookAction?> showAddBookMenu(
     children: [
       ListTile(
         key: const Key('add-send'),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+        contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
         leading: Icon(
           toComputer ? Icons.upload_file_rounded : Icons.menu_book_outlined,
         ),
@@ -265,7 +242,7 @@ Future<AddBookAction?> showAddBookMenu(
       ListTile(
         key: const Key('add-learn'),
         enabled: connected,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+        contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
         leading: const Icon(Icons.school_outlined),
         title: const Text('Add a language book'),
         subtitle: Text(
@@ -275,7 +252,7 @@ Future<AddBookAction?> showAddBookMenu(
         ),
         onTap: () => Navigator.pop(ctx, AddBookAction.learn),
       ),
-      const SizedBox(height: 8),
+      const SizedBox(height: Space.s4),
     ],
   ),
 );
@@ -305,7 +282,12 @@ Future<UploadAction?> showUploadMenu(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+              padding: const EdgeInsets.fromLTRB(
+                Space.s9,
+                0,
+                Space.s9,
+                Space.s6,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -315,7 +297,7 @@ Future<UploadAction?> showUploadMenu(
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleMedium,
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: Space.s2),
                   Text(detail, key: const Key('upload-detail'), style: muted),
                 ],
               ),
@@ -324,7 +306,9 @@ Future<UploadAction?> showUploadMenu(
             for (final a in actions)
               ListTile(
                 key: Key('upload-${a.name}'),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: Space.s9,
+                ),
                 leading: Icon(switch (a) {
                   UploadAction.retry => Icons.refresh_rounded,
                   UploadAction.readHere => Icons.menu_book_rounded,
@@ -414,64 +398,44 @@ Future<BookMenuAction?> showBookMenu(
           child: ListView(
             key: const Key('book-menu'),
             shrinkWrap: true,
-            padding: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.only(bottom: Space.s4),
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-                child: Row(
-                  children: [
-                    CoverImage(doc, width: 44, height: 66),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            doc.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleMedium,
-                          ),
-                          if (sub.isNotEmpty) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              sub,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 4),
-                          Text(
-                            state,
-                            key: const Key('book-menu-state'),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: cs.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+              ItemHeader(
+                cover: CoverImage(
+                  doc,
+                  width: ItemHeader.coverWidth,
+                  height: ItemHeader.coverHeight,
                 ),
+                title: doc.title,
+                lines: [
+                  if (sub.isNotEmpty)
+                    Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  Text(
+                    state,
+                    key: const Key('book-menu-state'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ),
               const Divider(height: 1),
-              const SizedBox(height: 8),
+              const SizedBox(height: Space.s4),
               // Every entry changes the book on the computer: offline, one
               // line saying so instead of a column of greyed-out rows.
               if (!connected)
                 Padding(
                   key: const Key('book-menu-offline'),
-                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
+                  padding: const EdgeInsets.fromLTRB(
+                    Space.s9,
+                    Space.s6,
+                    Space.s9,
+                    Space.s7,
+                  ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Icon(Icons.wifi_off_rounded, color: cs.onSurfaceVariant),
-                      const SizedBox(width: 16),
+                      const SizedBox(width: Space.s7),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -480,7 +444,7 @@ Future<BookMenuAction?> showBookMenu(
                               'Connect to your computer to change this book',
                               style: theme.textTheme.bodyLarge,
                             ),
-                            const SizedBox(height: 2),
+                            const SizedBox(height: Space.s1),
                             Text(
                               'Make sure Kotoba is open on your computer and '
                               'on the same Wi-Fi.',
@@ -528,7 +492,7 @@ class _MenuEntry extends StatelessWidget {
     return ListTile(
       key: Key('book-menu-${action.name}'),
       enabled: enabled,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+      contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
       leading: Icon(_icon(action), color: color),
       title: Text(
         bookMenuLabel(action),
@@ -599,7 +563,7 @@ Future<SelectionMoreAction?> showSelectionMore(
       Color? color,
     }) => ListTile(
       key: Key('selection-more-${a.name}'),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+      contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
       leading: Icon(icon, color: color),
       title: Text(label, style: color == null ? null : TextStyle(color: color)),
       subtitle: hint == null ? null : Text(hint),
@@ -612,7 +576,7 @@ Future<SelectionMoreAction?> showSelectionMore(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            padding: const EdgeInsets.fromLTRB(Space.s9, 0, Space.s9, Space.s4),
             child: Text(
               count == 1 ? '1 book selected' : '$count books selected',
               style: theme.textTheme.titleMedium,
@@ -647,7 +611,7 @@ Future<SelectionMoreAction?> showSelectionMore(
             'Delete',
             color: error,
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: Space.s4),
         ],
       ),
     );
@@ -768,19 +732,19 @@ class _EditDetailsState extends State<_EditDetails> {
     );
     return Padding(
       key: const Key('edit-details'),
-      padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+      padding: const EdgeInsets.fromLTRB(Space.s9, 0, Space.s9, Space.s7),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('Edit details', style: theme.textTheme.titleLarge),
-          const SizedBox(height: 4),
+          const SizedBox(height: Space.s2),
           Text(
             'Kept when the text is extracted again.',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: Space.s8),
           TextField(
             key: const Key('edit-title'),
             controller: _title,
@@ -792,7 +756,7 @@ class _EditDetailsState extends State<_EditDetails> {
             textCapitalization: TextCapitalization.sentences,
             onChanged: (_) => setState(() {}),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: Space.s6),
           TextField(
             key: const Key('edit-author'),
             controller: _author,
@@ -800,7 +764,7 @@ class _EditDetailsState extends State<_EditDetails> {
             textInputAction: TextInputAction.next,
             textCapitalization: TextCapitalization.words,
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: Space.s6),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -813,7 +777,7 @@ class _EditDetailsState extends State<_EditDetails> {
                   textCapitalization: TextCapitalization.words,
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: Space.s6),
               SizedBox(
                 width: 96,
                 child: TextField(
@@ -834,10 +798,10 @@ class _EditDetailsState extends State<_EditDetails> {
             ],
           ),
           if (_error != null) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: Space.s6),
             Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
           ],
-          const SizedBox(height: 20),
+          const SizedBox(height: Space.s8),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
@@ -845,7 +809,7 @@ class _EditDetailsState extends State<_EditDetails> {
                 onPressed: _busy ? null : () => Navigator.pop(context),
                 child: const Text('Cancel'),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: Space.s4),
               FilledButton(
                 key: const Key('edit-save'),
                 onPressed: canSave ? _save : null,
@@ -1002,7 +966,7 @@ class _AddToCollectionState extends State<_AddToCollection> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            padding: const EdgeInsets.fromLTRB(Space.s9, 0, Space.s9, Space.s4),
             child: Text(
               _single ? 'Add to collection' : 'Add $n books to a collection',
               style: theme.textTheme.titleLarge,
@@ -1010,7 +974,12 @@ class _AddToCollectionState extends State<_AddToCollection> {
           ),
           if (_collections.isEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+              padding: const EdgeInsets.fromLTRB(
+                Space.s9,
+                Space.s4,
+                Space.s9,
+                Space.s4,
+              ),
               child: Text(
                 'No collections yet. Start one below.',
                 style: theme.textTheme.bodyMedium?.copyWith(
@@ -1022,7 +991,9 @@ class _AddToCollectionState extends State<_AddToCollection> {
             _single
                 ? SwitchListTile(
                     key: Key('collection-${c.id}'),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: Space.s9,
+                    ),
                     title: Text(c.name),
                     value: _member.contains(c.id),
                     onChanged: _pending.contains(c.id)
@@ -1031,14 +1002,16 @@ class _AddToCollectionState extends State<_AddToCollection> {
                   )
                 : ListTile(
                     key: Key('collection-${c.id}'),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: Space.s9,
+                    ),
                     leading: const Icon(Icons.collections_bookmark_outlined),
                     title: Text(c.name),
                     enabled: !_busy,
                     onTap: () => _addAll(c),
                   ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+            padding: const EdgeInsets.fromLTRB(Space.s9, Space.s6, Space.s9, 0),
             child: Row(
               children: [
                 Expanded(
@@ -1055,7 +1028,7 @@ class _AddToCollectionState extends State<_AddToCollection> {
                     onSubmitted: (_) => _create(),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: Space.s6),
                 FilledButton.tonal(
                   key: const Key('create-collection'),
                   onPressed: _busy || _name.text.trim().isEmpty
@@ -1068,14 +1041,24 @@ class _AddToCollectionState extends State<_AddToCollection> {
           ),
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+              padding: const EdgeInsets.fromLTRB(
+                Space.s9,
+                Space.s6,
+                Space.s9,
+                0,
+              ),
               child: Text(
                 _error!,
                 style: TextStyle(color: theme.colorScheme.error),
               ),
             ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            padding: const EdgeInsets.fromLTRB(
+              Space.s7,
+              Space.s4,
+              Space.s7,
+              Space.s4,
+            ),
             child: Align(
               alignment: Alignment.centerRight,
               child: TextButton(
@@ -1201,12 +1184,17 @@ class _ManageCollectionsState extends State<_ManageCollections> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            padding: const EdgeInsets.fromLTRB(Space.s9, 0, Space.s9, Space.s4),
             child: Text('Collections', style: theme.textTheme.titleLarge),
           ),
           if (_collections.isEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+              padding: const EdgeInsets.fromLTRB(
+                Space.s9,
+                Space.s4,
+                Space.s9,
+                Space.s4,
+              ),
               child: Text(
                 'Group books into collections of your own; they show up as '
                 'shelves above the library.',
@@ -1218,7 +1206,10 @@ class _ManageCollectionsState extends State<_ManageCollections> {
           for (final c in _collections)
             ListTile(
               key: Key('manage-${c.id}'),
-              contentPadding: const EdgeInsets.only(left: 24, right: 8),
+              contentPadding: const EdgeInsets.only(
+                left: Space.s9,
+                right: Space.s4,
+              ),
               title: Text(c.name),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1237,7 +1228,7 @@ class _ManageCollectionsState extends State<_ManageCollections> {
               ),
             ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+            padding: const EdgeInsets.fromLTRB(Space.s9, Space.s6, Space.s9, 0),
             child: Row(
               children: [
                 Expanded(
@@ -1254,7 +1245,7 @@ class _ManageCollectionsState extends State<_ManageCollections> {
                     onSubmitted: (_) => _create(),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: Space.s6),
                 FilledButton.tonal(
                   key: const Key('create-collection'),
                   onPressed: _busy || _name.text.trim().isEmpty
@@ -1267,14 +1258,24 @@ class _ManageCollectionsState extends State<_ManageCollections> {
           ),
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+              padding: const EdgeInsets.fromLTRB(
+                Space.s9,
+                Space.s6,
+                Space.s9,
+                0,
+              ),
               child: Text(
                 _error!,
                 style: TextStyle(color: theme.colorScheme.error),
               ),
             ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            padding: const EdgeInsets.fromLTRB(
+              Space.s7,
+              Space.s4,
+              Space.s7,
+              Space.s4,
+            ),
             child: Align(
               alignment: Alignment.centerRight,
               child: TextButton(

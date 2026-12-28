@@ -65,11 +65,10 @@ import { useLearningBook } from "./lib/useLearningBook";
 import { useHasLearning } from "./lib/useHasLearning";
 import { navigateToDoc, parseDocIdFromHash } from "./lib/navigate";
 import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
-import { useWindowDrop } from "./lib/useWindowDrop";
+import { useWindowDrop } from "./ui/hooks/useWindowDrop";
 import { addAndOpen, addBooks } from "./store/uploads";
 import "./settings.css";
 import "./bookmarks.css";
-import "./generation.css";
 import { IconButton, NavItem, PageHeader, RowButton, SearchField } from "./ui";
 
 const PARTIAL_TEXT_POLL_MS = 10_000;
@@ -295,8 +294,7 @@ export default function App() {
     void loadEngines();
     void useModelsStore.getState().load();
     // Seeds the library cards' "Preparing" rings before the user ever
-    // opens the Generation view -- the panel's own poll (see
-    // `GenerationPanel.tsx`) only starts once it's mounted.
+    // opens the Queue.
     void refreshGeneration();
   }, [loadLibrary, loadEngines, refreshGeneration]);
 
@@ -365,7 +363,7 @@ export default function App() {
       // The payload IS the full `GenerationState` (see `routers/
       // generation.py`), so this is a plain replace, same as
       // `applyEngineStatus` above -- no follow-up GET. Keeps the library cards'
-      // rings (and, while it's open, `GenerationPanel`) live the
+      // rings (and, while it's open, the Queue) live the
       // instant a queue mutation happens anywhere (another tab, the
       // library card's menu, the panel itself).
       "generation.queue": (evt: GenerationQueueEvent) => applyGenerationState(evt),

@@ -12,7 +12,7 @@ import { useReaderStore } from "../store/reader";
 import { isEngineSelectable } from "./engineAvailability";
 import { formatChapterLength } from "./chapterLengths";
 import { formatClock } from "../lib/format";
-import { Button, Select } from "../ui";
+import { Button, InlineConfirm, Select } from "../ui";
 
 const POLL_MS = 1500;
 const COLOURS = 5; // .mixed-voice-0 … -4 in settings.css
@@ -233,19 +233,19 @@ export function MixedVoices({
       )}
       {segments.length > 1 &&
         (asking ? (
-          <div className="mixed-voices-ask" role="group" aria-label={`Use ${bookVoice} for the whole book`}>
-            <p>
-              {mix.remake_parts === 1 ? "1 part has" : `${mix.remake_parts} parts have`} to be made again in {bookVoice} (
-              {formatChapterLength(mix.remake_seconds)} of audio), once you go back to{" "}
-              {mix.remake_parts === 1 ? "it" : "them"}.
-            </p>
-            <Button variant="primary" className="settings-save" disabled={busy} onClick={oneVoice}>
-              Use {bookVoice}
-            </Button>
-            <Button className="voice-picker-manage" onClick={() => setAsking(false)}>
-              Cancel
-            </Button>
-          </div>
+          <InlineConfirm
+            layout="block"
+            tone="normal"
+            className="mixed-voices-ask"
+            label={`Use ${bookVoice} for the whole book`}
+            confirmLabel={`Use ${bookVoice}`}
+            disabled={busy}
+            onConfirm={oneVoice}
+            onCancel={() => setAsking(false)}
+          >
+            {mix.remake_parts === 1 ? "1 part has" : `${mix.remake_parts} parts have`} to be made again in {bookVoice} (
+            {formatChapterLength(mix.remake_seconds)} of audio), once you go back to {mix.remake_parts === 1 ? "it" : "them"}.
+          </InlineConfirm>
         ) : (
           <Button
             className="voice-picker-manage"

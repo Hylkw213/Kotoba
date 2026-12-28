@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Pace } from "../api/types";
 import { ListenButton, type Listen } from "./ListenButton";
 import type { Voice } from "../lib/voiceSamples";
-import { Button, Select, TextInput } from "../ui";
+import { Button, ButtonRow, Select, TextInput } from "../ui";
 
 const PACES: [Pace, string][] = [
   ["very-slow", "Very slow"],
@@ -83,20 +83,24 @@ export function PaceForm({
         value={name}
         onChange={(e) => setName(e.target.value)}
       />
-      <div className="voice-picker-confirm-actions">
-        <ListenButton
+      <ButtonRow
+        align="end"
+        start={
+          <ListenButton
           listen={listen}
           recipe={JSON.stringify([voice, pace])}
           make={() => onTry(voice, pace)}
           disabled={busy}
         />
+        }
+      >
         <Button className="voice-picker-manage" onClick={onCancel}>
           Cancel
         </Button>
         <Button variant="primary" type="submit" className="settings-save" disabled={!ready}>
           {busy ? "Saving\u2026" : "Save and use"}
         </Button>
-      </div>
+      </ButtonRow>
     </form>
   );
 }

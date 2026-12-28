@@ -42,8 +42,7 @@ export function SpeedControl({ speed, onChange, above }: { speed: number; onChan
           </div>
           <div className="player-bar-speed-row">
             <IconButton
-              variant="quiet"
-              className="player-bar-icon player-bar-speed-nudge"
+              size="sm"
               label="Slower"
               disabled={atMin}
               onClick={() => set(speed - SPEED_STEP)}
@@ -61,8 +60,7 @@ export function SpeedControl({ speed, onChange, above }: { speed: number; onChan
               onChange={set}
             />
             <IconButton
-              variant="quiet"
-              className="player-bar-icon player-bar-speed-nudge"
+              size="sm"
               label="Faster"
               disabled={atMax}
               onClick={() => set(speed + SPEED_STEP)}

@@ -7,6 +7,8 @@ import '../widgets/cover.dart';
 import 'player_controller.dart';
 import 'read_along_model.dart';
 import 'read_along_view.dart';
+import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 /// The app's one small floating window (Android picture-in-picture).
 final smallWindow = SmallWindow();
@@ -148,13 +150,11 @@ class SmallPlayer extends StatelessWidget {
                   Expanded(child: _content(context, c)),
                   ListenableBuilder(
                     listenable: c,
-                    builder: (context, _) => LinearProgressIndicator(
+                    builder: (context, _) => ProgressLine(
                       value: c.durationMs > 0
                           ? (c.positionMs / c.durationMs).clamp(0.0, 1.0)
                           : 0,
-                      minHeight: 2,
-                      color: cs.primary,
-                      backgroundColor: cs.onSurface.withValues(alpha: 0.12),
+                      size: ProgressSize.edge,
                     ),
                   ),
                 ],
@@ -181,11 +181,11 @@ class _Title extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(12),
+    padding: const EdgeInsets.all(Space.s6),
     child: Row(
       children: [
         CoverImage.id(c.download.docId, width: 48, height: 72, natural: true),
-        const SizedBox(width: 12),
+        const SizedBox(width: Space.s6),
         Expanded(
           child: Text(
             c.download.docTitle,

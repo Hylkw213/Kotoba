@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getDesktopBridge, type SetupStatus } from "../lib/desktop";
 import { firstFolder, setFirstFolder } from "../lib/firstFolder";
-import { Button, ErrorText, Modal, ProgressBar, SectionTitle } from "../ui";
+import { Button, ButtonRow, ErrorText, Modal, ProgressBar, SectionTitle } from "../ui";
 import { IconFolder } from "../ui/icons";
 import "../setup.css";
 
@@ -135,12 +135,12 @@ function BooksFolder() {
       )}
       {error && <ErrorText>{error}</ErrorText>}
       {!folder && (
-        <div className="setup-actions">
+        <ButtonRow align="end">
           <Button variant="primary" size="lg" disabled={busy} onClick={() => void pick()}>
             <IconFolder />
             Choose folder
           </Button>
-        </div>
+        </ButtonRow>
       )}
     </section>
   );
@@ -180,7 +180,7 @@ function SetupError({ status, onAction }: { status: SetupStatus; onAction: (id: 
           <pre>{rest}</pre>
         </details>
       )}
-      <div className="setup-actions">
+      <ButtonRow align="end">
         {buttons.map((b, i) => (
           <Button
             key={b.id}
@@ -191,7 +191,7 @@ function SetupError({ status, onAction }: { status: SetupStatus; onAction: (id: 
             {b.label}
           </Button>
         ))}
-      </div>
+      </ButtonRow>
     </>
   );
 }

@@ -15,5 +15,6 @@
     line-height: var(--leading-snug);
     color: var(--text);
   }
+  .ui-notice--floating { border: 1px solid var(--border); background: var(--bg-raised); }
   .ui-notice-text { flex: 1; min-width: 0; padding: var(--space-2) 0; overflow-wrap: anywhere; }
 }

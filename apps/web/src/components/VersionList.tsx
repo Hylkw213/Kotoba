@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { InstallState, UpdatesBridge, VersionEntry, VersionList as Versions } from "../lib/desktop";
 import { InstallUpdate } from "./UpdatesSetting";
 import { SettingsGroup } from "./settingsUi";
-import { Button, ErrorText, Hint, TextInput } from "../ui";
+import { Button, ButtonRow, ErrorText, Hint, InlineConfirm, SectionTitle, TextInput } from "../ui";
 
 /** Going back past a library format change (#320): only after reading what
  * it may break and typing the version number. */
@@ -32,10 +32,16 @@ function ForceInstall({
   }
 
   return (
-    <div className="settings-confirm settings-force" role="alertdialog" aria-labelledby={`${id}-title`}>
-      <p className="settings-force-title" id={`${id}-title`}>
-        Install Kotoba {entry.version} anyway?
-      </p>
+    <InlineConfirm
+      layout="block"
+      className="settings-force"
+      label={`Install Kotoba ${entry.version} anyway?`}
+      confirmLabel={`Force install ${entry.version}`}
+      disabled={typed !== entry.version}
+      onConfirm={() => void force()}
+      onCancel={onCancel}
+    >
+      <SectionTitle as="h4">Install Kotoba {entry.version} anyway?</SectionTitle>
       <Hint as="ul" className="settings-desc">
         <li>
           It uses an older library format. Listening progress, bookmarks and other changes made since may be lost.
@@ -68,20 +74,7 @@ function ForceInstall({
           {error}
         </ErrorText>
       )}
-      <div className="settings-update-actions">
-        <Button
-          variant="danger"
-          className="settings-voice-button phone-danger"
-          disabled={typed !== entry.version}
-          onClick={() => void force()}
-        >
-          Force install {entry.version}
-        </Button>
-        <Button className="settings-voice-button" onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </div>
+    </InlineConfirm>
   );
 }
 
@@ -124,14 +117,14 @@ function VersionRow({
       ) : forcing ? (
         <ForceInstall bridge={bridge} entry={entry} currentVersion={currentVersion} onCancel={() => setForcing(false)} />
       ) : (
-        <div className="settings-update-actions">
+        <ButtonRow>
           <Button className="settings-voice-button" disabled>
             Install
           </Button>
           <Button variant="link" className="dl-link" onClick={() => setForcing(true)}>
             Force install…
           </Button>
-        </div>
+        </ButtonRow>
       )}
     </li>
   );

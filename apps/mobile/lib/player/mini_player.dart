@@ -10,6 +10,7 @@ import 'player_controller.dart';
 import 'player_entry.dart';
 import 'player_host.dart';
 import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 /// Bar above the navigation bar while a book is loaded.
 class MiniPlayer extends StatelessWidget {
@@ -79,19 +80,22 @@ class _Bar extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                LinearProgressIndicator(
+                ProgressLine(
                   key: const Key('mini-progress'),
                   value: frac,
-                  minHeight: 2,
-                  color: cs.primary,
-                  backgroundColor: cs.onSurface.withValues(alpha: 0.12),
+                  size: ProgressSize.edge,
                 ),
                 InkWell(
                   onTap: () => showPlayer(context, c),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 62),
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 7, 4, 7),
+                      padding: const EdgeInsets.fromLTRB(
+                        Space.s4,
+                        Space.s3,
+                        Space.s2,
+                        Space.s3,
+                      ),
                       child: Row(
                         children: [
                           SizedBox(
@@ -104,7 +108,7 @@ class _Bar extends StatelessWidget {
                               height: 48,
                             ),
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: Space.s6),
                           Expanded(
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,

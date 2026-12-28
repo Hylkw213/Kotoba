@@ -3,7 +3,7 @@ import * as api from "../api/client";
 import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import type { LibraryTidy, LibraryTidyResult } from "../api/types";
 import { useReaderStore } from "../store/reader";
-import { Button, ErrorText, Hint, Modal, Notice, Switch } from "../ui";
+import { Button, ErrorText, Hint, Modal, ModalFooter, Notice, Switch } from "../ui";
 import { SettingItem } from "./settingsUi";
 
 const books = (n: number) => `${n} ${n === 1 ? "book" : "books"}`;
@@ -183,14 +183,14 @@ function TidyDialog({ kind, tidy, onClose, onDone }: { kind: Kind; tidy: Library
         ))}
         {error && <ErrorText>{error}</ErrorText>}
       </div>
-      <div className="tidy-actions">
+      <ModalFooter>
         <Button className="tidy-keep" disabled={busy} onClick={() => void keep()}>
           {kind.keep}
         </Button>
         <Button variant="primary" className="tidy-agree" disabled={busy || tidy.moves.length === 0} onClick={() => void agree()}>
           {busy ? kind.working : kind.agree(tidy.moves.length)}
         </Button>
-      </div>
+      </ModalFooter>
     </Modal>
   );
 }

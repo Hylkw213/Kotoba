@@ -217,9 +217,6 @@ vi.mock("./components/StatsTab", () => ({
 vi.mock("./components/Trash", () => ({
   Trash: () => <div data-testid="trash" />,
 }));
-vi.mock("./components/GenerationPanel", () => ({
-  GenerationPanel: () => <div data-testid="generation-panel" />,
-}));
 vi.mock("./components/SettingsDialog", () => ({
   SettingsDialog: () => <div data-testid="settings-dialog" />,
 }));
@@ -707,7 +704,7 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
     expect(container.querySelector(".ui-empty-state-title")?.textContent).toBe(
       "No books yet",
     );
-    expect(container.querySelector('.library-first-actions input[type="file"]')).toBeTruthy();
+    expect(container.querySelector('.ui-empty-state input[type="file"]')).toBeTruthy();
     const openSettingsButton = container.querySelector<HTMLButtonElement>(".library-tab-open-settings");
     expect(openSettingsButton).toBeTruthy();
 

@@ -28,7 +28,19 @@ import { CoverThumb } from "./CoverThumb";
 import { IconNavTrash } from "../ui/icons";
 import { PrepareDialog } from "./PrepareDialog";
 import { formatBytes } from "../lib/format";
-import { Button, Checkbox, Chip, ErrorText, IconButton, ProgressRing, SectionTitle, TextButton } from "../ui";
+import {
+  ActionBar,
+  Button,
+  Checkbox,
+  Chip,
+  ErrorText,
+  IconButton,
+  InlineConfirm,
+  ItemText,
+  ProgressRing,
+  SectionTitle,
+  TextButton,
+} from "../ui";
 
 const REFRESH_MS = 30_000;
 const THROTTLE_MS = 1_500;
@@ -366,22 +378,16 @@ export function OnDiskTab({
             onChange={() => toggle(b.doc.doc_id)}
           />
         </span>
-        <span className="disk-cover" aria-hidden="true">
-          <CoverThumb docId={b.doc.doc_id} src={api.docCoverUrl(b.doc.doc_id)} hasCover={doc?.has_cover ?? false} />
-        </span>
-        <span className="disk-book">
-          <TextButton truncate className="disk-title" title={b.doc.title} onClick={() => onSelect(b.doc.doc_id)}>
-            {b.doc.title}
-          </TextButton>
-          {error ? (
-            <ErrorText as="span">
-              {error}
-            </ErrorText>
-          ) : (
-            doc?.author && <span className="disk-author">{doc.author}</span>
-          )}
+        <CoverThumb size="md" docId={b.doc.doc_id} src={api.docCoverUrl(b.doc.doc_id)} hasCover={doc?.has_cover ?? false} />
+        <ItemText
+          title={b.doc.title}
+          tip={b.doc.title}
+          onOpen={() => onSelect(b.doc.doc_id)}
+          meta={error ? undefined : doc?.author}
+        >
+          {error && <ErrorText as="span">{error}</ErrorText>}
           {unused > 0 && (
-            <TextButton muted
+            <TextButton muted size="sm"
               className="disk-unused"
               aria-label={`Delete unused audio for ${b.doc.title}`}
               title="Audio in other voices, which this book doesn't play now"
@@ -393,7 +399,7 @@ export function OnDiskTab({
               Delete unused · {formatBytes(unused)}
             </TextButton>
           )}
-        </span>
+        </ItemText>
         <span className={`disk-voice${(b.doc.plays?.length ?? 0) > 1 ? " mixed" : ""}`} title={voice}>
           {voice}
         </span>
@@ -414,34 +420,20 @@ export function OnDiskTab({
           </IconButton>
         </span>
         {confirming && (
-          <span
-            className="disk-confirm"
-            role="group"
-            aria-label={`Delete ${confirmingUnused ? "unused " : ""}audio for ${b.doc.title}`}
+          <span className="disk-confirm">
+            <InlineConfirm
+            label={`Delete ${confirmingUnused ? "unused " : ""}audio for ${b.doc.title}`}
+            confirmLabel="Delete"
+            onConfirm={() => void (confirmingUnused ? deleteUnused : deleteAudio)(b.doc.doc_id)}
+            onCancel={() => {
+              setConfirmId(null);
+              setUnusedId(null);
+            }}
           >
             {confirmingUnused
               ? `Delete ${formatBytes(unused)} in voices this book doesn't play now?`
               : `Delete ${formatBytes(b.doc.audio_bytes)} of audio?`}
-            <Button
-              variant="danger"
-              size="sm"
-              pill
-              className="disk-confirm-delete"
-              onClick={() => void (confirmingUnused ? deleteUnused : deleteAudio)(b.doc.doc_id)}
-            >
-              Delete
-            </Button>
-            <Button
-              size="sm"
-              pill
-              className="disk-confirm-cancel"
-              onClick={() => {
-                setConfirmId(null);
-                setUnusedId(null);
-              }}
-            >
-              Cancel
-            </Button>
+          </InlineConfirm>
           </span>
         )}
       </li>
@@ -541,60 +533,62 @@ export function OnDiskTab({
                 </div>
                 {picked.length > 0 &&
                   (bulk === "confirm-delete" ? (
-                    <div className="disk-selbar" role="group" aria-label="Confirm deleting">
-                      <span className="disk-selbar-text">
-                        Delete {formatBytes(pickedBytes)} of audio from{" "}
-                        {picked.length === 1 ? "1 book" : `${picked.length} books`}? The books stay in the library.
-                      </span>
-                      <span className="disk-selbar-actions">
-                        <Button
-                          variant="destructive"
-                          size="lg"
-                          pill
-                          className="selection-primary disk-selbar-danger"
-                          onClick={() => void deleteSelected(picked.map((b) => b.doc.doc_id))}
-                        >
-                          Delete
-                        </Button>
-                        <Button size="lg" pill className="selection-secondary" onClick={() => setBulk(null)}>
-                          Cancel
-                        </Button>
-                      </span>
-                    </div>
+                    <ActionBar
+                      asking
+                      label="Confirm deleting"
+                      text={
+                        <>
+                          Delete {formatBytes(pickedBytes)} of audio from{" "}
+                          {picked.length === 1 ? "1 book" : `${picked.length} books`}? The books stay in the library.
+                        </>
+                      }
+                    >
+                      <Button
+                        variant="destructive"
+                        size="lg"
+                        pill
+                        onClick={() => void deleteSelected(picked.map((b) => b.doc.doc_id))}
+                      >
+                        Delete
+                      </Button>
+                      <Button size="lg" pill onClick={() => setBulk(null)}>
+                        Cancel
+                      </Button>
+                    </ActionBar>
                   ) : (
-                    <div className="disk-selbar" role="toolbar" aria-label="Selection actions">
-                      <span className="disk-selbar-text">
-                        <strong>{picked.length} selected</strong>
-                        <span className="disk-selbar-note"> · {formatBytes(pickedBytes)}</span>
-                        {bulkError && <ErrorText as="span" className="disk-selbar-error">{bulkError}</ErrorText>}
-                      </span>
-                      <span className="disk-selbar-actions">
-                        <Button
+                    <ActionBar
+                      label="Selection actions"
+                      text={`${picked.length} selected`}
+                      note={
+                        <>
+                          {formatBytes(pickedBytes)}
+                          {bulkError && <ErrorText as="span" className="disk-selbar-error">{bulkError}</ErrorText>}
+                        </>
+                      }
+                    >
+                      <Button
                           variant="primary"
                           size="lg"
                           pill
-                          className="selection-primary"
                           disabled={pickedDocs.length === 0}
                           onClick={() => setBulk("prepare")}
                         >
                           Prepare…
                         </Button>
-                        <Button size="lg" pill className="selection-secondary" onClick={() => setBulk("confirm-delete")}>
+                        <Button size="lg" pill onClick={() => setBulk("confirm-delete")}>
                           Delete audio
                         </Button>
                         <Button
                           size="lg"
                           pill
-                          className="selection-secondary"
                           onClick={() => {
                             setSelected(new Set());
                             setBulkError(null);
                           }}
                         >
                           Clear
-                        </Button>
-                      </span>
-                    </div>
+                      </Button>
+                    </ActionBar>
                   ))}
                 {bulk === "prepare" && pickedDocs.length > 0 && (
                   <PrepareDialog
@@ -617,26 +611,18 @@ export function OnDiskTab({
                     const error = exportError?.id === exp.job_id ? exportError.message : null;
                     return (
                       <li key={exp.job_id} className="disk-export" data-job-id={exp.job_id}>
-                        <TextButton truncate className="disk-title" title={doc.title} onClick={() => onSelect(doc.doc_id)}>
-                          {doc.title}
-                        </TextButton>
+                        <ItemText title={doc.title} tip={doc.title} onOpen={() => onSelect(doc.doc_id)} />
                         <span className="disk-export-format">{exp.format.toUpperCase()}</span>
                         <span className="disk-size">{formatBytes(exp.bytes)}</span>
                         {confirmExport === exp.job_id ? (
-                          <span className="disk-export-confirm" role="group" aria-label={`Delete the export of ${doc.title}`}>
-                            <Button
-                              variant="danger"
-                              size="sm"
-                              pill
-                              className="disk-confirm-delete"
-                              onClick={() => void deleteExportFile(exp.job_id)}
-                            >
-                              Delete
-                            </Button>
-                            <Button size="sm" pill className="disk-confirm-cancel" onClick={() => setConfirmExport(null)}>
-                              Cancel
-                            </Button>
-                          </span>
+                          <InlineConfirm
+                            label={`Delete the export of ${doc.title}`}
+                            confirmLabel="Delete"
+                            onConfirm={() => void deleteExportFile(exp.job_id)}
+                            onCancel={() => setConfirmExport(null)}
+                          >
+                            Delete it?
+                          </InlineConfirm>
                         ) : (
                           <IconButton
                             size="sm"

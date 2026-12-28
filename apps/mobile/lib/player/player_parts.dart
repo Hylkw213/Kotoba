@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../widgets/skeleton.dart';
+import '../theme/tokens.dart';
 
 /// Skeleton lines standing in for the book text while it loads.
 class TextSkeleton extends StatelessWidget {
@@ -11,7 +12,7 @@ class TextSkeleton extends StatelessWidget {
     const widths = [1.0, 0.96, 0.9, 1.0, 0.6, 0, 1.0, 0.94, 0.98, 0.7];
     return Padding(
       key: const Key('text-loading'),
-      padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
+      padding: const EdgeInsets.fromLTRB(Space.s9, Space.s9, Space.s9, 0),
       child: LayoutBuilder(
         builder: (context, box) => SingleChildScrollView(
           physics: const NeverScrollableScrollPhysics(),
@@ -20,9 +21,9 @@ class TextSkeleton extends StatelessWidget {
             children: [
               for (final w in widths)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
+                  padding: const EdgeInsets.only(bottom: Space.s6),
                   child: w == 0
-                      ? const SizedBox(height: 14)
+                      ? const SizedBox(height: Space.s6)
                       : SkeletonLine(width: box.maxWidth * w, height: 14),
                 ),
             ],

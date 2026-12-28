@@ -82,7 +82,7 @@ export function InSentence({ here, translation, machine, explained }: {
         {machine && <Hint as="span"> Machine translation</Hint>}
       </p>
       {translation.length > LONG && (
-        <TextButton muted className="word-edges-open" aria-expanded={whole} onClick={() => setWhole(!whole)}>
+        <TextButton muted size="md" className="word-edges-open" aria-expanded={whole} onClick={() => setWhole(!whole)}>
           {whole ? "Less of it" : "Whole passage"}
         </TextButton>
       )}
@@ -180,7 +180,7 @@ export function Entries({ entries, lemma, surface, here = false }: { entries: Di
         </ul>
       )}
       {more && (
-        <TextButton muted className="word-edges-open" aria-expanded={all} onClick={() => setAll(!all)}>
+        <TextButton muted size="md" className="word-edges-open" aria-expanded={all} onClick={() => setAll(!all)}>
           {all ? "Fewer meanings" : "All meanings"}
         </TextButton>
       )}

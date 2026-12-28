@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../theme/tokens.dart';
 
 /// Says something briefly (a snackbar), in place of the one before. With
 /// [top] it floats at the top of the screen, where it can't cover the
@@ -44,7 +45,7 @@ SnackBar messageSnackBar(
       0.0,
       double.infinity,
     );
-    margin = EdgeInsets.fromLTRB(16, 0, 16, bottom);
+    margin = EdgeInsets.fromLTRB(Space.s7, 0, Space.s7, bottom);
   }
   return SnackBar(
     key: key,

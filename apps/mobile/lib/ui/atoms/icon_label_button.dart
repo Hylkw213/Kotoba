@@ -34,7 +34,10 @@ class IconLabelButton extends StatelessWidget {
       style: TextButton.styleFrom(
         foregroundColor: color,
         minimumSize: const Size(64, 48),
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        padding: const EdgeInsets.symmetric(
+          horizontal: Space.s2,
+          vertical: Space.s2,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Radii.lg),
         ),
@@ -46,7 +49,7 @@ class IconLabelButton extends StatelessWidget {
             data: IconThemeData(size: 20, color: color),
             child: icon,
           ),
-          const SizedBox(height: 2),
+          const SizedBox(height: Space.s1),
           Text(
             label,
             semanticsLabel: semanticsLabel,

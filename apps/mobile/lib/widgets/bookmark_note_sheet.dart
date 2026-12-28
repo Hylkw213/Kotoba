@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../protocol/bookmark.dart';
 import '../state/bookmark_repository.dart';
 import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 /// A bottom sheet to write, change or delete a bookmark's note. Saves on
 /// "Save"; "Delete" removes the bookmark. Reads and writes the local copy, so
@@ -44,10 +45,10 @@ class _NoteSheetState extends State<_NoteSheet> {
     final b = widget.bookmark;
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        16,
+        Space.s7,
         0,
-        16,
-        16 + MediaQuery.viewInsetsOf(context).bottom,
+        Space.s7,
+        Space.s7 + MediaQuery.viewInsetsOf(context).bottom,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -55,7 +56,7 @@ class _NoteSheetState extends State<_NoteSheet> {
         children: [
           if (b.quote.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.only(bottom: Space.s6),
               child: Text(
                 b.quote,
                 key: const Key('note-quote'),
@@ -79,7 +80,7 @@ class _NoteSheetState extends State<_NoteSheet> {
               border: OutlineInputBorder(),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: Space.s6),
           Row(
             children: [
               DangerTextButton(

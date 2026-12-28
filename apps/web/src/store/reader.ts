@@ -184,7 +184,7 @@ export interface ReaderState {
    * `refreshGeneration()` resolves, same "not fetched yet" convention as
    * `settings`/`text`. Kept fresh app-wide by `App.tsx`'s global SSE
    * subscription (`applyGenerationState`, below) regardless of whether
-   * `GenerationPanel` is even mounted -- see that action's docstring for
+   * the Queue is even open -- see that action's docstring for
    * why the panel itself doesn't need its own subscription. */
   generation: GenerationState | null;
 
@@ -334,7 +334,7 @@ export interface ReaderState {
    * `apps/api/app/routers/generation.py`), so, like `applyEngineStatus`
    * above, this is a plain replace rather than a fetch-and-merge. Subscribed
    * globally in `App.tsx` (always live, independent of whether
-   * `GenerationPanel` is mounted) -- the panel's own 3s poll exists only to
+   * the Queue is open) -- the panel's own 3s poll exists only to
    * catch the numbers moving *within* the active item, which the backend
    * deliberately does not publish a per-chunk event for. */
   applyGenerationState: (state: GenerationState) => void;

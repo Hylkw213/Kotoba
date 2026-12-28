@@ -4,12 +4,15 @@
  * missing here, so add new parts and variants as you make them. */
 import { useState, type ReactNode } from "react";
 import {
+  ActionBar,
   Button,
   ButtonLink,
+  ButtonRow,
   Card,
   Checkbox,
   Chip,
   CloseButton,
+  Cover,
   CoverCheck,
   DropArea,
   EmptyState,
@@ -19,11 +22,15 @@ import {
   Hint,
   IconButton,
   IconLink,
+  InlineConfirm,
+  ItemRow,
+  ItemText,
   Menu,
   MenuItem,
   MenuLabel,
   MenuSeparator,
   Modal,
+  ModalFooter,
   ModalHeader,
   NavItem,
   Notice,
@@ -43,6 +50,7 @@ import {
   Slider,
   LevelTag,
   StatusDot,
+  Surface,
   Switch,
   TaskProgress,
   TextArea,
@@ -57,6 +65,9 @@ import "./gallery.css";
 const { IconSearch, PlayGlyph } = icons;
 const VARIANTS = ["primary", "secondary", "danger", "destructive", "ghost", "link", "quiet", "play"] as const;
 const noop = () => {};
+/** A stand-in for a book's cover. */
+const PICTURE =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='300'%3E%3Cpath fill='silver' d='M0 0h200v300H0z'/%3E%3Cpath fill='dimgray' d='M30 40h140v12H30zM30 64h90v12H30z'/%3E%3C/svg%3E";
 
 function Part({ name, children }: { name: string; children: ReactNode }) {
   return (
@@ -184,6 +195,8 @@ function Parts() {
       <Part name="TextButton, RowButton, NavItem">
         <TextButton>A clickable title</TextButton>
         <TextButton muted>Muted</TextButton>
+        <TextButton size="sm">sm, on its own</TextButton>
+        <TextButton size="md">md, on its own</TextButton>
         <div className="gallery-column">
           <RowButton highlight className="gallery-row">Row with a hover</RowButton>
           <RowButton active className="gallery-row">Active row</RowButton>
@@ -239,6 +252,24 @@ function Parts() {
         <ProgressRing fraction={level / 100} />
         <ProgressRing fraction={1} doneCheck />
       </Part>
+      <Part name="Cover: sizes, square, hero, blank">
+        {(["xs", "sm", "md", "lg", "xl", "2xl"] as const).map((s) => <Cover key={s} size={s} src={PICTURE} />)}
+        <Cover size="lg" square src={PICTURE} />
+        <Cover size="md" mark="PDF" />
+        <Cover size="2xl" selected src={PICTURE} />
+        <span className="gallery-card"><Cover lift title="A book without a cover" /></span>
+        <Cover size="hero" className="gallery-hero" src={PICTURE} />
+      </Part>
+      <Part name="Surface: dark in both themes">
+        <Surface dark className="gallery-dark">
+          <TextButton>A title</TextButton>
+          <Hint as="span">quiet text</Hint>
+          <Button variant="link">Retry</Button>
+          <IconButton label="more"><IconSearch /></IconButton>
+          <IconButton label="play on dark" variant="play"><PlayGlyph /></IconButton>
+          <MenuDemo />
+        </Surface>
+      </Part>
       <Part name="SectionTitle">
         <div className="gallery-column">
           <SectionTitle size="lg">lg: a shelf</SectionTitle>
@@ -282,13 +313,43 @@ function Parts() {
           <Modal title="A dialog" onClose={() => setDialog(false)}>
             <div className="gallery-dialog">
               <Hint size="md">Escape, the ✕ and a click beside it all close it.</Hint>
-              <Button variant="primary" size="lg" onClick={() => setDialog(false)}>Done</Button>
             </div>
+            <ModalFooter start={<Button variant="danger">Delete</Button>}>
+              <Button onClick={() => setDialog(false)}>Cancel</Button>
+              <Button variant="primary" onClick={() => setDialog(false)}>Done</Button>
+            </ModalFooter>
           </Modal>
         )}
       </Part>
       <Part name="ModalHeader">
         <div className="gallery-column"><ModalHeader title="A docked panel" onClose={noop} /></div>
+      </Part>
+      <Part name="ItemRow: plain, roomy, active, pick; ItemText">
+        <ul className="gallery-wide gallery-rows">
+          <ItemRow cover={<Cover size="sm" src={PICTURE} />} title="A row" meta="its quiet line" trailing={<Button size="sm">Do it</Button>} />
+          <ItemRow roomy cover={<Cover size="md" src={PICTURE} />} title="Roomy, opens the book" onOpen={noop} meta="Author · 12 min left" trailing="#2" />
+          <ItemRow roomy active cover={<Cover size="md" />} title="Active, with an error under it" meta="Author">
+            <ErrorText as="span" role="note">Couldn’t save.</ErrorText>
+          </ItemRow>
+        </ul>
+        <div className="gallery-wide">
+          <ItemRow cover={<Cover size="sm" src={PICTURE} />} title="The whole row is a button" meta="onPick" onPick={noop} />
+          <ItemText title="ItemText, on its own" meta="in a table’s cell" />
+        </div>
+      </Part>
+      <Part name="ButtonRow (start, end), InlineConfirm (row, block), ActionBar">
+        <div className="gallery-wide">
+          <ButtonRow><Button>One</Button><Button>Two</Button></ButtonRow>
+          <ButtonRow align="end" start={<Button variant="danger">Delete</Button>}><Button>Cancel</Button><Button variant="primary">Save</Button></ButtonRow>
+          <InlineConfirm label="Delete it" confirmLabel="Delete" onConfirm={noop} onCancel={noop}>Delete 40 MB of audio?</InlineConfirm>
+          <InlineConfirm layout="block" tone="normal" label="Switch" confirmLabel="Switch" onConfirm={noop} onCancel={noop}>
+            Switching prepares the book again in the new voice.
+          </InlineConfirm>
+          <ActionBar label="Selection" text="3 selected" note="40 MB">
+            <Button variant="primary" size="lg" pill>Prepare…</Button>
+            <Button size="lg" pill>Clear</Button>
+          </ActionBar>
+        </div>
       </Part>
       <Part name="PageHeader, SectionHeader">
         <div className="gallery-wide">
@@ -308,6 +369,7 @@ function Parts() {
         <div className="gallery-wide">
           <Notice status="error" onDismiss={noop}>Kokoro — not answering</Notice>
           <Notice status="busy" onDismiss={noop}>Preparing is paused: the graphics card is full.</Notice>
+          <Notice floating status="busy">floating: over a text</Notice>
           <Notice action={<Button size="sm">Keep this book</Button>}>This book is deleted when you close it.</Notice>
         </div>
       </Part>

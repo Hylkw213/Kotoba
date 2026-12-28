@@ -7,6 +7,8 @@ import '../app.dart';
 import '../state/add_books.dart';
 import '../state/local_books.dart';
 import 'pair_screen.dart';
+import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 /// The first screen of a phone with nothing on it: pair with a computer, or
 /// start with a book and no computer at all. Gone as soon as there is either.
@@ -18,7 +20,7 @@ class StartScreen extends StatelessWidget {
     final t = Theme.of(context);
     final deps = Deps.of(context);
     Widget about(String text) => Padding(
-      padding: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.only(top: Space.s4),
       child: Text(
         text,
         textAlign: TextAlign.center,
@@ -31,7 +33,7 @@ class StartScreen extends StatelessWidget {
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, box) => SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(Space.s9),
             child: ConstrainedBox(
               constraints: BoxConstraints(
                 minHeight: math.max(0, box.maxHeight - 48),
@@ -48,7 +50,7 @@ class StartScreen extends StatelessWidget {
                         size: 64,
                         color: t.colorScheme.onSurfaceVariant,
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: Space.s7),
                       Semantics(
                         header: true,
                         child: Text(
@@ -57,7 +59,7 @@ class StartScreen extends StatelessWidget {
                           textAlign: TextAlign.center,
                         ),
                       ),
-                      const SizedBox(height: 32),
+                      const SizedBox(height: Space.s10),
                       FilledButton.icon(
                         key: const Key('start-pair'),
                         icon: const Icon(Icons.computer_rounded),
@@ -68,7 +70,7 @@ class StartScreen extends StatelessWidget {
                         "Your library in Kotoba's own voices. Reads PDF, "
                         'Word and other files too.',
                       ),
-                      const SizedBox(height: 32),
+                      const SizedBox(height: Space.s10),
                       ValueListenableBuilder(
                         valueListenable: deps.downloads.local.importing,
                         builder: (context, now, _) => now != null
@@ -125,10 +127,11 @@ class ImportingBook extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: Theme.of(context).textTheme.bodyMedium,
       ),
-      const SizedBox(height: 8),
-      LinearProgressIndicator(
+      const SizedBox(height: Space.s4),
+      ProgressLine(
         value: now.progress == 0 ? null : now.progress,
-        semanticsLabel: 'Adding the book',
+        size: ProgressSize.task,
+        label: 'Adding the book',
       ),
     ],
   );

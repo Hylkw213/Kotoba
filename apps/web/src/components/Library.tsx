@@ -538,7 +538,7 @@ export function Library({
     if (ready.length === 0) return null;
     const all = ready.every((d) => selectedIds.has(d.id));
     return (
-      <TextButton muted
+      <TextButton muted size="md"
         className="library-select-group"
         aria-label={`${all ? "Clear selection in" : "Select all in"} ${label}`}
         onClick={() => toggleGroup(docs)}
@@ -778,7 +778,7 @@ export function Library({
         return (
         <div
           key={card}
-          className={`library-item${doc.id === currentDocId ? " active" : ""}${selecting ? " selecting" : ""}${selecting && selectedIds.has(doc.id) ? " selected" : ""}`}
+          className={`library-item library-card${doc.id === currentDocId ? " active" : ""}${selecting ? " selecting" : ""}${selecting && selectedIds.has(doc.id) ? " selected" : ""}`}
           data-doc-id={doc.id}
           tabIndex={selecting ? -1 : 0}
           {...longPress.bind(() => {
@@ -815,8 +815,13 @@ export function Library({
           }}
           title={doc.error ?? `${doc.title}${doc.author ? ` — ${doc.author}` : ""}\n${libraryItemMeta(doc, engines)}`}
         >
-          <div className="library-item-cover-wrap">
-            <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} title={doc.title} />
+          <CoverThumb
+            src={api.docCoverUrl(doc.id, doc.cover_version)}
+            hasCover={doc.has_cover}
+            title={doc.title}
+            lift={!selecting}
+            selected={selecting && selectedIds.has(doc.id)}
+          >
             {doc.status === "failed" && <span className="cover-status failed">failed</span>}
             {/* Queue-aware: `generation` is the source of truth for where a
                 book actually stands (see `api/types.ts`'s `GenerationItem`);
@@ -853,7 +858,7 @@ export function Library({
                 onChange={() => {}}
               />
             )}
-          </div>
+          </CoverThumb>
           {!selecting && (
           <div
             className="library-item-menu"

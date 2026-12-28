@@ -42,7 +42,19 @@ import { DevicesButton } from "./DevicesButton";
 import { activeDevice, isStale, phoneName, useConnectStore } from "../connect/connectStore";
 import { phoneBridge } from "../lib/desktop";
 import { useShellActions } from "../shellActions";
-import { Button, Checkbox, IconButton, Menu, MenuItem, Popover, RowButton, Slider, TextButton, useDropdown } from "../ui";
+import {
+  Button,
+  Checkbox,
+  Cover,
+  IconButton,
+  Menu,
+  MenuItem,
+  Popover,
+  RowButton,
+  Slider,
+  TextButton,
+  useDropdown,
+} from "../ui";
 import "../player.css";
 import { CoverThumb } from "./CoverThumb";
 import { docCoverUrl, postPhoneCommand } from "../api/client";
@@ -75,7 +87,7 @@ const SKIP_TOGGLES: Array<{ field: SkipField; label: string }> = [
   { field: "skip_references", label: "References" },
 ];
 
-/** Same cadence as GenerationPanel's own poll. */
+/** Same cadence as the Queue's own poll. */
 const GENERATION_POLL_MS = 3000;
 
 /** "Preparing · 3 of 12 chapters" from per-chapter coverage when the
@@ -395,7 +407,7 @@ export function PlayerBar({
   const chunkDurationsS = useAudioStore((s) => s.chunkDurationsS);
   const textPartial = useReaderStore((s) => s.textPartial);
 
-  // "Preparing" line: same data GenerationPanel shows -- the doc's entry
+  // "Preparing" line: same data the Queue shows -- the doc's entry
   // in the generation queue (or the playing-but-unqueued `playing_item`),
   // plus per-chapter synthesis coverage for the chapter count.
   const docId = doc?.id ?? null;
@@ -494,13 +506,11 @@ export function PlayerBar({
       <div className="player-bar player-bar-placeholder" aria-busy={shown && !failed && !hasNoReadableText && !openError ? true : undefined}>
         <div className="player-bar-left">
           <div className="player-bar-now">
-            <div className="player-bar-cover">
-              {shown ? (
-                <CoverThumb src={docCoverUrl(shown.id, shown.cover_version)} hasCover={shown.has_cover} />
-              ) : (
-                <div className="library-item-cover library-item-cover-placeholder" aria-hidden="true" />
-              )}
-            </div>
+            {shown ? (
+              <CoverThumb square size="lg" src={docCoverUrl(shown.id, shown.cover_version)} hasCover={shown.has_cover} />
+            ) : (
+              <Cover square size="lg" />
+            )}
             <div className="player-bar-meta">
               <span className="player-bar-title" title={shown?.title}>
                 {shown?.title ?? "Nothing playing"}
@@ -676,9 +686,7 @@ export function PlayerBar({
       {(() => {
         const nowContent = (
           <>
-            <div className="player-bar-cover">
-              <CoverThumb src={docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} />
-            </div>
+            <CoverThumb square size="lg" src={docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} />
             <div className="player-bar-meta">
               <span className="player-bar-title" title={doc.title}>
                 {doc.title}

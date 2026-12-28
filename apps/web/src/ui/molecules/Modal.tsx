@@ -1,6 +1,6 @@
 import type { FormEvent, ReactNode, Ref } from "react";
-import { useEscapeToClose } from "../../lib/useEscapeToClose";
-import { useModalFocus } from "../../lib/useModalFocus";
+import { useEscapeToClose } from "../hooks/useEscapeToClose";
+import { useModalFocus } from "../hooks/useModalFocus";
 import { CloseButton } from "../atoms/IconButton";
 import { cx } from "../cx";
 import "./Modal.css";

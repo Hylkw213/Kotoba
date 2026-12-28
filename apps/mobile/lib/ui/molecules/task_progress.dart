@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../theme/tokens.dart';
+import '../atoms/progress.dart';
 
 /// What is being done, and how far it is: [label] over a bar. The bar only
 /// moves when it isn't known how far ([fraction] null).
@@ -19,13 +20,8 @@ class TaskProgress extends StatelessWidget {
           f == null ? label : '$label ${(f * 100).floor()}%',
           style: Theme.of(context).textTheme.bodyMedium,
         ),
-        const SizedBox(height: 8),
-        LinearProgressIndicator(
-          value: f,
-          minHeight: 4,
-          borderRadius: BorderRadius.circular(Radii.xs),
-          semanticsLabel: label,
-        ),
+        const SizedBox(height: Space.s4),
+        ProgressLine(value: f, size: ProgressSize.task, label: label),
       ],
     );
   }

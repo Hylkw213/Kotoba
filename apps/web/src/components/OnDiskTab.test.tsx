@@ -193,7 +193,7 @@ describe("OnDiskTab", () => {
     act(() => container.querySelector<HTMLButtonElement>(".disk-unused")!.click());
     expect(api.deleteUnusedAudio).not.toHaveBeenCalled();
     api.deleteUnusedAudio.mockRejectedValueOnce(Object.assign(new Error("busy"), { status: 409 }));
-    const confirm = () => container.querySelector<HTMLButtonElement>(".disk-confirm-delete")!;
+    const confirm = () => container.querySelector<HTMLButtonElement>('[data-confirm="yes"]')!;
     await act(async () => confirm().click());
     expect(container.textContent).toContain("try again when that's done");
     act(() => container.querySelector<HTMLButtonElement>(".disk-unused")!.click());
@@ -220,20 +220,20 @@ describe("OnDiskTab", () => {
       docs: [sdoc("a", 10, 10), sdoc("b", 4, 10), sdoc("c", 2, 10)],
     } satisfies StorageAudio);
     await act(async () => root.render(<OnDiskTab header={() => null} currentDocId={null} onSelect={() => {}} />));
-    expect(container.querySelector(".disk-selbar")).toBeNull();
+    expect(container.querySelector(".ui-action-bar")).toBeNull();
     const all = container.querySelector<HTMLInputElement>('[aria-label="Select all"]')!;
     act(() => all.click());
-    expect(container.querySelector(".disk-selbar")!.textContent).toContain("3 selected");
+    expect(container.querySelector(".ui-action-bar")!.textContent).toContain("3 selected");
     act(() => container.querySelector<HTMLInputElement>('[aria-label="Select Book b"]')!.click());
-    expect(container.querySelector(".disk-selbar")!.textContent).toContain("2 selected");
+    expect(container.querySelector(".ui-action-bar")!.textContent).toContain("2 selected");
     expect(container.querySelector<HTMLInputElement>('[aria-label="Select all"]')!.indeterminate).toBe(true);
 
-    const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>(".disk-selbar button")].find((b) => b.textContent === label)!;
+    const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>(".ui-action-bar button")].find((b) => b.textContent === label)!;
     act(() => button("Prepare…").click());
     expect(container.querySelector('[data-testid="prepare"]')!.textContent).toBe("a,c");
 
     act(() => button("Delete audio").click());
-    expect(container.querySelector(".disk-selbar")!.textContent).toContain("from 2 books?");
+    expect(container.querySelector(".ui-action-bar")!.textContent).toContain("from 2 books?");
     api.getStorageAudio.mockResolvedValue({
       total_bytes: 1_000_000, docs: [sdoc("b", 4, 10)],
     } satisfies StorageAudio);
@@ -241,6 +241,6 @@ describe("OnDiskTab", () => {
     expect(api.deleteDocAudio).toHaveBeenCalledWith("a");
     expect(api.deleteDocAudio).toHaveBeenCalledWith("c");
     expect([...container.querySelectorAll(".disk-row")].map((r) => r.getAttribute("data-doc-id"))).toEqual(["b"]);
-    expect(container.querySelector(".disk-selbar")).toBeNull();
+    expect(container.querySelector(".ui-action-bar")).toBeNull();
   });
 });

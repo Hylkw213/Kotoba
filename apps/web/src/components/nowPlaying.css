@@ -31,31 +31,6 @@
 
 .np-cover {
   flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--pb-raised);
-  box-shadow: var(--shadow-raised);
-}
-
-.np-cover .library-item-cover,
-.np-cover img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  aspect-ratio: auto;
-  margin: 0;
-}
-
-.np-cover-blank {
-  display: block;
-  width: 100%;
-  height: 100%;
 }
 
 .now-playing-text {
@@ -89,6 +64,10 @@
 }
 
 .np-title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--font-size-lg);
   font-weight: var(--weight-bold);
   line-height: 18px;
@@ -154,17 +133,6 @@
   padding: var(--space-3) var(--space-8);
   min-height: 40px;
   box-sizing: border-box;
-}
-
-.now-playing-compact .np-cover {
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-xs);
-}
-
-.now-playing-compact .np-toggle {
-  width: 28px;
-  height: 28px;
 }
 
 .now-playing-compact .now-playing-device {

@@ -5,6 +5,8 @@ import {
   ErrorText,
   IconButton,
   IconLink,
+  InlineConfirm,
+  ItemRow,
   Menu,
   MenuItem,
   SectionTitle,
@@ -528,39 +530,30 @@ function ExportItemRow({
 
   return (
     <li className={`exports-item exports-item-${item.status}`}>
-      <div className="exports-item-main">
-        <div className="exports-item-cover">
-          <CoverThumb docId={docId} src={api.docCoverUrl(docId)} hasCover />
-        </div>
-        <div className="exports-item-body">
-          <span className="exports-item-settings">{title}</span>
-          {meta && <span className="exports-item-meta">{meta}</span>}
-        </div>
-        <div className="exports-item-actions">
+      <ItemRow
+        as="div"
+        cover={<CoverThumb size="md" docId={docId} src={api.docCoverUrl(docId)} hasCover />}
+        title={title}
+        meta={meta || undefined}
+        trailing={
+          <span className="exports-item-actions">
           {canDownload && (
             <IconLink className="exports-icon-btn" href={item.download_url ?? undefined} download title="Download" label="Download">
               <IconDownload />
-              <span className="exports-sr">Download</span>
             </IconLink>
           )}
           {canDownload && phones.length > 0 && <SendToPhone exportId={item.job_id} phones={phones} />}
           {confirmingId === item.job_id ? (
-            <span className="exports-item-confirm">
-              Delete?
-              <Button
-                variant="danger"
-                size="sm"
-                className="exports-item-confirm-yes"
+            <InlineConfirm
+                label="Delete this export"
+                confirmLabel="Delete"
                 disabled={deletingId === item.job_id}
-                onClick={onDeleteConfirm}
+                onConfirm={onDeleteConfirm}
+                onCancel={onDeleteCancel}
               >
-                Yes
-              </Button>
-              <Button size="sm" className="exports-item-confirm-no" onClick={onDeleteCancel}>
-                No
-              </Button>
-            </span>
-          ) : (
+                Delete?
+              </InlineConfirm>
+            ) : (
             <IconButton
               className="exports-icon-btn exports-item-delete"
               label="Delete export"
@@ -570,8 +563,9 @@ function ExportItemRow({
               <IconTrash />
             </IconButton>
           )}
-        </div>
-      </div>
+          </span>
+        }
+      />
 
       {(item.status === "running" || item.status === "pending") && displayProgress && (
         <div className="exports-item-progress">
@@ -585,33 +579,23 @@ function ExportItemRow({
             onCancel={() => setConfirmingCancel(true)}
           />
           {confirmingCancel && (
-            <div className="exports-item-cancel-confirm" role="alertdialog" aria-label="Stop the export?">
-              <span>
-                Stop the export?{" "}
-                {displayProgress.done != null && displayProgress.total != null
-                  ? `${Math.round(displayProgress.done).toLocaleString("en-US")} of ${Math.round(displayProgress.total).toLocaleString("en-US")} parts done; `
-                  : ""}
-                finished parts are kept.
-              </span>{" "}
-              <Button
-                variant="danger"
-                size="sm"
-                className="exports-item-confirm-yes"
-                onClick={() => {
-                  setConfirmingCancel(false);
-                  onCancel();
-                }}
-              >
-                Stop export
-              </Button>
-              <Button
-                size="sm"
-                className="exports-item-confirm-no"
-                onClick={() => setConfirmingCancel(false)}
-              >
-                Keep going
-              </Button>
-            </div>
+            <InlineConfirm
+              className="exports-item-cancel-confirm"
+              label="Stop the export?"
+              confirmLabel="Stop export"
+              cancelLabel="Keep going"
+              onConfirm={() => {
+                setConfirmingCancel(false);
+                onCancel();
+              }}
+              onCancel={() => setConfirmingCancel(false)}
+            >
+              Stop the export?{" "}
+              {displayProgress.done != null && displayProgress.total != null
+                ? `${Math.round(displayProgress.done).toLocaleString("en-US")} of ${Math.round(displayProgress.total).toLocaleString("en-US")} parts done; `
+                : ""}
+              finished parts are kept.
+            </InlineConfirm>
           )}
         </div>
       )}

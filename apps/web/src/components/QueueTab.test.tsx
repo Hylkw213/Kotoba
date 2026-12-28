@@ -174,7 +174,7 @@ describe("QueueTab", () => {
     expect(hero.classList.contains("has-cover")).toBe(true);
     expect(hero.querySelector(".dl-hero-bg")?.getAttribute("src")).toContain("g1");
     expect(sections()).toEqual(["Up next 2"]);
-    const rows = [...container.querySelectorAll(".dl-row")].map((r) => r.querySelector(".dl-title")!.textContent);
+    const rows = [...container.querySelectorAll(".dl-row")].map((r) => r.querySelector(".ui-item-title button")!.textContent);
     expect(rows).toEqual(["Waiting A", "Waiting B"]);
     expect([...container.querySelectorAll(".dl-position")].map((e) => e.textContent)).toEqual(["#1", "#3"]);
     expect(container.textContent).toContain("4% prepared");
@@ -203,7 +203,7 @@ describe("QueueTab", () => {
     expect(hero.querySelectorAll('[role="progressbar"]')).toHaveLength(3);
     expect(sections()).toEqual(["Up next 1"]);
     const rows = [...hero.querySelectorAll(".dl-hero-list .dl-row")];
-    expect(rows.map((r) => r.querySelector(".dl-title")!.textContent)).toEqual(["First", "Second", "Third"]);
+    expect(rows.map((r) => r.querySelector(".ui-item-title button")!.textContent)).toEqual(["First", "Second", "Third"]);
     expect(rows[1].querySelector('[role="progressbar"]')!.getAttribute("aria-valuenow")).toBe("25");
     expect(rows[1].textContent).toContain("25%");
     expect(rows[1].textContent).toContain("30 min left");
@@ -211,7 +211,7 @@ describe("QueueTab", () => {
     expect(rows[2].textContent).not.toContain("left");
     expect(rows.every((r) => r.querySelector('[aria-label^="More actions"]'))).toBe(true);
     const upNext = container.querySelector('section[aria-label="Up next"]')!;
-    expect([...upNext.querySelectorAll(".dl-title")].map((e) => e.textContent)).toEqual(["Waiting"]);
+    expect([...upNext.querySelectorAll(".ui-item-title button")].map((e) => e.textContent)).toEqual(["Waiting"]);
   });
 
   it("says when a group of books is held, without a combined bar", async () => {
@@ -259,7 +259,7 @@ describe("QueueTab", () => {
     expect(container.querySelector(".dl-group-head")).toBeNull();
     expect(container.querySelector(".dl-hero")!.getAttribute("data-doc-id")).toBe("big");
     const upNext = container.querySelector('section[aria-label="Up next"]')!;
-    expect([...upNext.querySelectorAll(".dl-title")].map((e) => e.textContent)).toEqual(["Shattered Lands", "W"]);
+    expect([...upNext.querySelectorAll(".ui-item-title button")].map((e) => e.textContent)).toEqual(["Shattered Lands", "W"]);
     // Alone, the open book is what's being prepared.
     setGen(gen([item({ doc_id: "open", title: "Shattered Lands", state: "generating" })], { playing_doc_id: "open" }));
     await rerender();
@@ -405,7 +405,7 @@ describe("QueueTab", () => {
       await setup();
       let answer!: () => void;
       h.reorder.mockReturnValue(new Promise<void>((r) => (answer = r)));
-      const title = row("c").querySelector(".dl-title")!;
+      const title = row("c").querySelector(".ui-item-title button")!;
       await fire(title, "pointerdown", 200);
       await fire(window, "pointermove", 30);
       expect(row("c").hasAttribute("data-dragging")).toBe(true);
@@ -608,7 +608,7 @@ describe("QueueTab", () => {
     setGen(gen([]));
     await mount();
     expect(sections()).toEqual(["Completed 2"]);
-    expect([...container.querySelectorAll(".dl-row .dl-title")].map((e) => e.textContent)).toEqual(["New", "Old"]);
+    expect([...container.querySelectorAll(".dl-row .ui-item-title button")].map((e) => e.textContent)).toEqual(["New", "Old"]);
     expect(container.querySelector(".dl-prepared")!.textContent).toMatch(/^Prepared today \d\d:\d\d$/);
     expect(btn("Listen")).toBeUndefined(); // the book itself opens it
     await act(async () => btn("New").click());

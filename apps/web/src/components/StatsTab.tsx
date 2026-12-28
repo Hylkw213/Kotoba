@@ -15,7 +15,7 @@ import {
 import { formatDuration } from "../lib/format";
 import { CoverThumb } from "./CoverThumb";
 import "../stats.css";
-import { Button, Card, EmptyState, ErrorText, SectionTitle, SegmentedControl, TextButton } from "../ui";
+import { Button, Card, EmptyState, ErrorText, InlineConfirm, ItemRow, SectionTitle, SegmentedControl } from "../ui";
 
 const REFRESH_MS = 60_000;
 const PERIODS: { value: StatsPeriod; label: string }[] = [
@@ -198,21 +198,20 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
             {data.books.map((b) => {
               const hasCover = documents.find((d) => d.id === b.document_id)?.has_cover ?? false;
               return (
-                <li key={b.document_id} className="stats-book">
-                  <div className="stats-book-cover">
-                    <CoverThumb docId={b.document_id} src={api.docCoverUrl(b.document_id)} hasCover={hasCover} />
-                  </div>
-                  <div className="stats-book-text">
-                    <TextButton truncate className="stats-book-title" title={b.title} onClick={() => onSelect(b.document_id)}>
-                      {b.title}
-                    </TextButton>
-                    <div className="stats-book-meta">
+                <ItemRow
+                  key={b.document_id}
+                  cover={<CoverThumb size="sm" docId={b.document_id} src={api.docCoverUrl(b.document_id)} hasCover={hasCover} />}
+                  title={b.title}
+                  tip={b.title}
+                  onOpen={() => onSelect(b.document_id)}
+                  meta={
+                    <>
                       {formatDuration(b.listened_s)}
                       {b.content_s > b.listened_s * 1.05 && ` · ${formatDuration(b.content_s)} of book`}
                       {` · ${b.sessions} ${b.sessions === 1 ? "session" : "sessions"}`}
-                    </div>
-                  </div>
-                </li>
+                    </>
+                  }
+                />
               );
             })}
           </Card>
@@ -222,15 +221,15 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
       <div className="stats-privacy">
         <p>Listening history stays on this computer. Phones you've paired send theirs here too.</p>
         {confirmClear ? (
-          <div className="downloads-confirm">
-            Clear all listening history?{" "}
-            <Button variant="danger" size="sm" className="downloads-confirm-yes" disabled={clearing} onClick={() => void clearHistory()}>
-              Yes
-            </Button>
-            <Button size="sm" className="downloads-confirm-no" onClick={() => setConfirmClear(false)}>
-              No
-            </Button>
-          </div>
+          <InlineConfirm
+            label="Clear all listening history"
+            confirmLabel="Clear"
+            disabled={clearing}
+            onConfirm={() => void clearHistory()}
+            onCancel={() => setConfirmClear(false)}
+          >
+            Clear all listening history?
+          </InlineConfirm>
         ) : (
           <Button size="sm" className="downloads-delete" onClick={() => setConfirmClear(true)}>
             Clear listening history

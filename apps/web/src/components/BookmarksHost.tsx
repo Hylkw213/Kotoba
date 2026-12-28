@@ -7,7 +7,7 @@ import type { BookmarksChangedEvent } from "../api/types";
 import { useBookmarksStore } from "../store/bookmarks";
 import { useReaderStore } from "../store/reader";
 import { sentenceText } from "../lib/bookmarks";
-import { Button, ErrorText, Modal, TextArea } from "../ui";
+import { Button, ButtonRow, ErrorText, Modal, TextArea } from "../ui";
 
 export function BookmarksHost() {
   const docId = useReaderStore((s) => s.currentDoc?.id ?? null);
@@ -83,8 +83,10 @@ function NoteDialog() {
           }}
         />
         {error && <ErrorText>{error}</ErrorText>}
-        <div className="bookmark-dialog-actions">
-          {editor.mode === "edit" && existing && (
+        <ButtonRow
+          align="end"
+          start={
+            editor.mode === "edit" && existing && (
             <Button
               variant="danger"
               className="bookmark-delete"
@@ -93,15 +95,16 @@ function NoteDialog() {
             >
               Delete
             </Button>
-          )}
-          <span className="bookmark-dialog-spacer" />
+          )
+          }
+        >
           <Button className="bookmark-cancel" onClick={close}>
             Cancel
           </Button>
           <Button variant="primary" className="settings-save" disabled={busy} onClick={() => void save()}>
             Save
           </Button>
-        </div>
+        </ButtonRow>
       </div>
     </Modal>
   );

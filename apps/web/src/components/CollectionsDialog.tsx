@@ -3,7 +3,7 @@ import type { Collection } from "../api/types";
 import { moveTo, useDragReorder } from "../lib/dragReorder";
 import { useCollectionsStore } from "../store/collections";
 import { useReaderStore } from "../store/reader";
-import { Button, Hint, IconButton, Menu, MenuItem, MenuSeparator, cx, useDropdown } from "../ui";
+import { Hint, IconButton, InlineConfirm, Menu, MenuItem, MenuSeparator, cx, useDropdown } from "../ui";
 import { IconEllipsis } from "../ui/icons";
 import { CollectionsFrame, NameRow, useRun } from "./CollectionsFrame";
 
@@ -83,15 +83,16 @@ export function CollectionsDialog({ onClose }: { onClose: () => void }) {
                 }}
               />
             ) : editing === "delete" ? (
-              <>
-                <span className="collections-name">Delete “{c.name}”? Its books stay.</span>
-                <Button size="sm" autoFocus onClick={() => closeRow()}>
-                  Cancel
-                </Button>
-                <Button size="sm" variant="destructive" onClick={() => void run(() => st().remove(c.id)).then((ok) => ok && setOpen(null))}>
-                  Delete
-                </Button>
-              </>
+              <InlineConfirm
+                className="collections-ask"
+                label={`Delete ${c.name}`}
+                confirmLabel="Delete"
+                onConfirm={() => void run(() => st().remove(c.id)).then((ok) => ok && setOpen(null))}
+                onCancel={() => closeRow()}
+                focusCancel
+              >
+                Delete “{c.name}”? Its books stay.
+              </InlineConfirm>
             ) : (
               <CollectionRow collection={c}>
                 <MenuItem onSelect={() => setOpen({ id: c.id, what: "rename" })}>Rename</MenuItem>

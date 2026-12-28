@@ -150,7 +150,7 @@ def _run_test(page, base_url: str, console_errors: list[str], doc_id: str) -> No
         page.wait_for_timeout(scaled_ms(1000))
     assert done_row is not None, "resumed export did not complete in time"
 
-    download_link = done_row.query_selector(".exports-item-download")
+    download_link = done_row.query_selector("a[download]")
     assert download_link is not None, "download link not found after export finished"
     href = download_link.get_attribute("href")
     assert href, "download link has no href"
@@ -166,7 +166,7 @@ def _run_test(page, base_url: str, console_errors: list[str], doc_id: str) -> No
     assert delete_btn is not None, "delete button not found"
     delete_btn.click()
 
-    confirm_btn = done_row.query_selector(".exports-item-confirm-yes")
+    confirm_btn = done_row.query_selector('[data-confirm="yes"]')
     assert confirm_btn is not None, "confirm-yes button not found"
     confirm_btn.click()
 

@@ -4,7 +4,7 @@ import { getDesktopBridge } from "../lib/desktop";
 import { firstFolder, setFirstFolder } from "../lib/firstFolder";
 import { saveLibraryFolder } from "../lib/libraryFolder";
 import { useReaderStore } from "../store/reader";
-import { Button, ErrorText, Modal } from "../ui";
+import { Button, ButtonRow, ErrorText, Modal } from "../ui";
 import { IconFolder } from "../ui/icons";
 import "../setup.css";
 
@@ -96,12 +96,12 @@ function ChooseFolder({ refused }: { refused: string | null }) {
           Pick the folder with your books and they show up in Kotoba. No books yet? An empty folder is fine.
         </p>
         {error && <ErrorText>{error}</ErrorText>}
-        <div className="setup-actions">
+        <ButtonRow align="end">
           <Button variant="primary" size="lg" disabled={busy} onClick={() => void pick()}>
             <IconFolder />
             Choose folder
           </Button>
-        </div>
+        </ButtonRow>
       </div>
     </Modal>
   );

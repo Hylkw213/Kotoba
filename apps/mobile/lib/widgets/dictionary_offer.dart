@@ -8,6 +8,7 @@ import '../protocol/kotoba_api.dart';
 import '../protocol/learning.dart' show DictionaryChoice;
 import '../protocol/models.dart' show ApiException;
 import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 /// Gets the dictionary that explains [language]'s words, on the computer:
 /// its size, a button, then how far it is. Nothing once it is there.
@@ -155,7 +156,7 @@ class _DictionaryOfferState extends State<DictionaryOffer> {
         ),
         if (_error case final e?)
           Text(e, style: small?.copyWith(color: cs.error)),
-        const SizedBox(height: 8),
+        const SizedBox(height: Space.s4),
         OutlinedButton.icon(
           key: const Key('get-dictionary'),
           onPressed: _starting ? null : () => unawaited(_get(d)),

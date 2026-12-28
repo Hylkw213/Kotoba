@@ -11,7 +11,7 @@ import { STAGES, translatedText } from "../lib/referenceStatus";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { useReference } from "../lib/useReference";
 import { useReaderStore } from "../store/reader";
-import { Button, ErrorText, Hint, Modal, TaskProgress } from "../ui";
+import { Button, ButtonRow, ErrorText, Hint, Modal, TaskProgress } from "../ui";
 import { IconCheck } from "../ui/icons";
 import { BookCover } from "./BookPicker";
 import { DictionaryOffer } from "./DictionaryOffer";
@@ -100,7 +100,7 @@ function Added({ docId, onAnother, onClose }: { docId: string; onAnother: () => 
       {!wrong && language && dictionary && !dictionary.installed && (
         <DictionaryOffer language={language} dictionary={dictionary} onInstalled={() => setDictionary(null)} />
       )}
-      <div className="edition-actions">
+      <ButtonRow align="end">
         {!wrong && <Button onClick={onClose}>Close</Button>}
         <Button
           variant={wrong ? "secondary" : "primary"}
@@ -116,7 +116,7 @@ function Added({ docId, onAnother, onClose }: { docId: string; onAnother: () => 
             Choose another translation
           </Button>
         )}
-      </div>
+      </ButtonRow>
     </div>
   );
 }

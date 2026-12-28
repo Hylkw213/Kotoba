@@ -6,7 +6,7 @@ import {
   type PhonePairing,
 } from "../lib/desktop";
 import "../settings.css";
-import { Button, ErrorText, Hint, Modal, SectionTitle } from "../ui";
+import { Button, ErrorText, Hint, InlineConfirm, Modal, SectionTitle } from "../ui";
 
 /** "just now", "5 min ago", ... for a past epoch-ms timestamp. */
 export function relativeTime(ts: number | null, now: number): string {
@@ -195,22 +195,15 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
                       {d.lastIp && <Hint as="span" className="settings-desc phone-ip">{d.lastIp}</Hint>}
                     </span>
                     {confirmId === d.id ? (
-                      <span className="phone-confirm">
-                        <span>Revoke {d.name}?</span>
-                        <Button
-                          variant="danger"
-                          className="settings-voice-button phone-danger"
-                          onClick={() => void revoke(d.id)}
-                        >
-                          Confirm revoke
-                        </Button>
-                        <Button
-                          className="settings-voice-button"
-                          onClick={() => setConfirmId(null)}
-                        >
-                          Keep
-                        </Button>
-                      </span>
+                      <InlineConfirm
+                        label={`Revoke ${d.name}`}
+                        confirmLabel="Confirm revoke"
+                        cancelLabel="Keep"
+                        onConfirm={() => void revoke(d.id)}
+                        onCancel={() => setConfirmId(null)}
+                      >
+                        Revoke {d.name}?
+                      </InlineConfirm>
                     ) : (
                       <Button
                         className="settings-voice-button"

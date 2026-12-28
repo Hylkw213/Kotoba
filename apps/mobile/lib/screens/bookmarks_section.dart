@@ -9,6 +9,7 @@ import '../protocol/models.dart';
 import '../state/bookmark_repository.dart';
 import '../widgets/bookmark_note_sheet.dart';
 import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 /// A book's bookmarks and notes (the player's Bookmarks sheet): tap one to
 /// play from there. Reads the phone's own copy, so it shows (and edits)
@@ -45,7 +46,7 @@ class BookmarksSection extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text('Bookmarks', style: theme.textTheme.titleMedium),
-              const SizedBox(height: 12),
+              const SizedBox(height: Space.s6),
               Text(
                 e,
                 style: theme.textTheme.bodyMedium?.copyWith(

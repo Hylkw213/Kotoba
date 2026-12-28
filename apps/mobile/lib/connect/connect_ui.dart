@@ -10,6 +10,7 @@ import '../player/logic/speed.dart';
 import '../player/skip_icon.dart';
 import 'connect_service.dart';
 import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 /// The desktop player supports the same 0.5-3.5 range; the remote buttons
 /// move 0.1 per tap like the desktop's arrow keys.
@@ -90,21 +91,23 @@ class DesktopBar extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          LinearProgressIndicator(
+          ProgressLine(
             key: const Key('desktop-progress'),
             value: frac,
-            minHeight: 2,
-            semanticsLabel: 'Desktop playback progress',
-            semanticsValue: '${(frac * 100).round()}%',
-            color: cs.primary,
-            backgroundColor: cs.onSurface.withValues(alpha: 0.12),
+            size: ProgressSize.edge,
+            label: 'Desktop playback progress',
           ),
           InkWell(
             onTap: () => showRemoteSheet(context),
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 62),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(8, 7, 4, 7),
+                padding: const EdgeInsets.fromLTRB(
+                  Space.s4,
+                  Space.s3,
+                  Space.s2,
+                  Space.s3,
+                ),
                 child: Row(
                   children: [
                     SizedBox(
@@ -112,7 +115,7 @@ class DesktopBar extends StatelessWidget {
                       height: 48,
                       child: CoverImage.id(d.docId, width: 48, height: 48),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: Space.s6),
                     Expanded(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -126,7 +129,7 @@ class DesktopBar extends StatelessWidget {
                                   size: 16,
                                   color: cs.onSurface,
                                 ),
-                                const SizedBox(width: 4),
+                                const SizedBox(width: Space.s2),
                               ],
                               Expanded(
                                 child: Text(
@@ -236,7 +239,12 @@ class _RemoteSheetState extends State<_RemoteSheet> {
             final ch = d.chapterTitle;
             return SafeArea(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                padding: const EdgeInsets.fromLTRB(
+                  Space.s8,
+                  0,
+                  Space.s8,
+                  Space.s7,
+                ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -248,7 +256,7 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                       height: 96,
                       title: d.title,
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: Space.s6),
                     Text(
                       d.title ?? 'Book',
                       key: const Key('remote-title'),
@@ -267,7 +275,7 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: Space.s4),
                     Slider(
                       key: const Key('remote-seek'),
                       label: formatHms(shown.round()),
@@ -345,7 +353,7 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: Space.s4),
                     // The phone player's speed control: −, slider, +, presets.
                     Text(
                       _speedText(_speedDrag ?? d.speed),
@@ -391,8 +399,8 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                       ],
                     ),
                     Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
+                      spacing: Space.s4,
+                      runSpacing: Space.s4,
                       children: [
                         for (final v in speedPresets)
                           ChoiceChip(
@@ -403,7 +411,7 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                           ),
                       ],
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: Space.s7),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -427,7 +435,7 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                     ),
                     if (_c.message != null)
                       Padding(
-                        padding: const EdgeInsets.only(top: 8),
+                        padding: const EdgeInsets.only(top: Space.s4),
                         child: Text(
                           _c.message!,
                           key: const Key('remote-message'),

@@ -307,7 +307,10 @@ void main() {
       await open(t, d);
       double bar() => t
           .widget<LinearProgressIndicator>(
-            find.byKey(const Key('continue-progress-a')),
+            find.descendant(
+              of: find.byKey(const Key('continue-progress-a')),
+              matching: find.byType(LinearProgressIndicator),
+            ),
           )
           .value!;
       expect(bar(), closeTo(.2, 1e-9));

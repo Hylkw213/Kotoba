@@ -272,4 +272,187 @@ void main() {
     expect(find.text('Some  3'), findsOneWidget);
     expect(find.text('All of it'), findsNothing);
   });
+
+  testWidgets('ProgressLine: its thickness, its label with the percentage', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        (_) => const ProgressLine(
+          value: 1.4,
+          size: ProgressSize.edge,
+          label: 'Playing',
+        ),
+      ),
+    );
+    final bar = tester.widget<LinearProgressIndicator>(
+      find.byType(LinearProgressIndicator),
+    );
+    expect((bar.value, bar.minHeight, bar.semanticsValue), (1.0, 2.0, '100%'));
+    await tester.pumpWidget(_host((_) => const ProgressLine(value: null)));
+    expect(
+      tester
+          .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+          .value,
+      isNull,
+    );
+  });
+
+  testWidgets('Loading is a spinner', (tester) async {
+    await tester.pumpWidget(_host((_) => const Loading(inset: true)));
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+  });
+
+  testWidgets('ProgressButton: a circle, then a ring that says how far', (
+    tester,
+  ) async {
+    var taps = 0;
+    Widget button(double? value) => _host(
+      (_) => ProgressButton(
+        tooltip: 'Pause',
+        icon: Icons.pause_rounded,
+        value: value,
+        what: 'on this phone',
+        onPressed: () => taps++,
+      ),
+    );
+    await tester.pumpWidget(button(null));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.tap(find.byTooltip('Pause'));
+    expect(taps, 1);
+    await tester.pumpWidget(button(0.426));
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.value == '42% on this phone',
+      ),
+      findsOneWidget,
+    );
+    CircularProgressIndicator ring() =>
+        tester.widget(find.byType(CircularProgressIndicator));
+    expect(ring().value, 0.426);
+    await tester.pumpWidget(button(progressUnknown));
+    expect(ring().value, isNull);
+  });
+
+  testWidgets('SampleButton: play, loading, stop', (tester) async {
+    var taps = 0;
+    Widget button({required bool playing, bool loading = false}) => _host(
+      (_) => SampleButton(
+        name: 'Heart',
+        playing: playing,
+        loading: loading,
+        onPressed: () => taps++,
+      ),
+    );
+    await tester.pumpWidget(button(playing: false));
+    await tester.tap(find.byTooltip('Play Heart'));
+    expect(taps, 1);
+    await tester.pumpWidget(button(playing: true, loading: true));
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await tester.pumpWidget(button(playing: true));
+    expect(find.byTooltip('Stop Heart'), findsOneWidget);
+    expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+  });
+
+  testWidgets('SectionHeader: a heading with its count, and a total at the '
+      'end of a rule', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      _host(
+        (_) => const Column(
+          children: [
+            SectionHeader('All books', count: 12),
+            SectionHeader('Listening', small: true),
+            SectionHeader('On this phone', rule: true, trailing: Text('3 MB')),
+          ],
+        ),
+      ),
+    );
+    expect(find.text('12'), findsOneWidget);
+    expect(find.byType(Divider), findsOneWidget);
+    expect(find.text('3 MB'), findsOneWidget);
+    expect(find.byType(SectionTitle), findsNWidgets(3));
+    expect(
+      tester.getSemantics(find.text('Listening')),
+      isSemantics(isHeader: true),
+    );
+    // Starts at the page's edge, not in the middle.
+    expect(tester.getTopLeft(find.text('All books')).dx, 16);
+    semantics.dispose();
+  });
+
+  testWidgets('SectionHeader with a rule: large text puts the total under '
+      'the title', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        (_) => const MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: SectionHeader('Saved', rule: true, trailing: Text('3 MB')),
+        ),
+      ),
+    );
+    expect(find.byType(Divider), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('3 MB')).dy,
+      greaterThan(tester.getTopLeft(find.text('Saved')).dy),
+    );
+  });
+
+  testWidgets('GroupCard holds rows', (tester) async {
+    await tester.pumpWidget(
+      _host((_) => const GroupCard(children: [ListTile(title: Text('Theme'))])),
+    );
+    expect(find.text('Theme'), findsOneWidget);
+  });
+
+  testWidgets('ItemRow: title, quiet line, lines, side and its own button', (
+    tester,
+  ) async {
+    final hits = <String>[];
+    await tester.pumpWidget(
+      _host(
+        (_) => ItemRow(
+          cover: const SizedBox(
+            width: ItemRow.coverWidth,
+            height: ItemRow.coverHeight,
+          ),
+          title: 'Emma',
+          meta: 'Jane Austen',
+          lines: const [Text('It stopped')],
+          side: const [Text('#2')],
+          trailing: IconButton(
+            tooltip: 'Options',
+            icon: const Icon(Icons.more_vert_rounded),
+            onPressed: () => hits.add('options'),
+          ),
+          onTap: () => hits.add('row'),
+        ),
+      ),
+    );
+    for (final s in ['Emma', 'Jane Austen', 'It stopped', '#2']) {
+      expect(find.text(s), findsOneWidget);
+    }
+    await tester.tap(find.text('Emma'));
+    await tester.tap(find.byTooltip('Options'));
+    expect(hits, ['row', 'options']);
+    // Nothing to say: no empty line.
+    await tester.pumpWidget(
+      _host((_) => const ItemRow(cover: SizedBox(), title: 'Emma', meta: '')),
+    );
+    expect(find.text(''), findsNothing);
+  });
+
+  testWidgets('ItemHeader: what a sheet is about', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        (_) => const ItemHeader(
+          cover: SizedBox(),
+          title: 'Emma',
+          lines: [Text('Jane Austen'), Text('62% prepared')],
+        ),
+      ),
+    );
+    expect(find.text('Emma'), findsOneWidget);
+    expect(find.text('62% prepared'), findsOneWidget);
+  });
 }

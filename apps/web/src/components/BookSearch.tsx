@@ -3,7 +3,7 @@ import { EmptyState, IconButton, Popover, RowButton, TextInput, useOutsidePress 
 import { IconClose, IconSearch } from "../ui/icons";
 import { usePlayer } from "../player/PlayerContext";
 import { useReaderStore } from "../store/reader";
-import { isModalOpen } from "../lib/modalState";
+import { isModalOpen } from "../ui/hooks/modalState";
 import { buildQuote, searchBook, type BookSearchHit, type BookSearchResult } from "../lib/bookSearch";
 
 /** Debounce for re-searching while typing. The search itself is fast once

@@ -21,54 +21,7 @@ import 'phone_voice_screen.dart';
 import 'start_screen.dart';
 import 'words_screen.dart';
 import '../ui/ui.dart';
-
-class _Section extends StatelessWidget {
-  const _Section(this.text);
-  final String text;
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-      child: Semantics(
-        header: true,
-        child: Text(
-          text,
-          style: t.textTheme.labelLarge?.copyWith(
-            color: t.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Rounded M3 group on surfaceContainerLow; ListTiles inside, subtitles in
-/// onSurfaceVariant.
-class _Group extends StatelessWidget {
-  const _Group({required this.children});
-  final List<Widget> children;
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Material(
-        color: t.colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: ListTileTheme(
-          data: ListTileThemeData(
-            subtitleTextStyle: t.textTheme.bodyMedium?.copyWith(
-              color: t.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          child: Column(children: children),
-        ),
-      ),
-    );
-  }
-}
+import '../theme/tokens.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -99,196 +52,223 @@ class SettingsScreen extends StatelessWidget {
           return ListView(
             padding: EdgeInsets.symmetric(horizontal: side),
             children: [
-              const _Section('Connection'),
-              _Group(
-                children: [
-                  if (!app.isPaired)
-                    ListTile(
-                      key: const Key('pair-computer'),
-                      leading: const Icon(Icons.computer_rounded),
-                      title: const Text('Pair with your computer'),
-                      subtitle: const Text(
-                        "For Kotoba's voices, and PDF, Word and other files",
-                      ),
-                      onTap: () => openPairScreen(context),
-                    )
-                  else ...[
-                    ListTile(
-                      title: const Text('Paired computer'),
-                      subtitle: Text(d?.name ?? 'None'),
-                    ),
-                    if (versionNote(
-                          phone: appVersion,
-                          desktop: app.desktopVersion,
-                        )
-                        case final note?)
+              const SectionHeader('Connection', small: true),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Space.s7),
+                child: GroupCard(
+                  children: [
+                    if (!app.isPaired)
                       ListTile(
-                        key: const Key('version-note'),
-                        title: Text(note.title),
-                        subtitle: Text(note.text),
+                        key: const Key('pair-computer'),
+                        leading: const Icon(Icons.computer_rounded),
+                        title: const Text('Pair with your computer'),
+                        subtitle: const Text(
+                          "For Kotoba's voices, and PDF, Word and other files",
+                        ),
+                        onTap: () => openPairScreen(context),
+                      )
+                    else ...[
+                      ListTile(
+                        title: const Text('Paired computer'),
+                        subtitle: Text(d?.name ?? 'None'),
                       ),
-                    ListTile(
-                      title: const Text('Status'),
-                      subtitle: Text(switch (app.status) {
-                        ConnStatus.connected => 'Connected',
-                        ConnStatus.connecting => 'Connecting…',
-                        ConnStatus.searching => 'Looking for your computer…',
-                        ConnStatus.revoked => 'Removed on your computer',
-                        ConnStatus.unpaired => 'Not paired',
-                      }),
-                      trailing: app.status == ConnStatus.connected
-                          ? null
-                          : TextButton(
-                              key: const Key('reconnect'),
-                              onPressed: app.reconnect,
-                              child: const Text('Reconnect'),
-                            ),
-                    ),
+                      if (versionNote(
+                            phone: appVersion,
+                            desktop: app.desktopVersion,
+                          )
+                          case final note?)
+                        ListTile(
+                          key: const Key('version-note'),
+                          title: Text(note.title),
+                          subtitle: Text(note.text),
+                        ),
+                      ListTile(
+                        title: const Text('Status'),
+                        subtitle: Text(switch (app.status) {
+                          ConnStatus.connected => 'Connected',
+                          ConnStatus.connecting => 'Connecting…',
+                          ConnStatus.searching => 'Looking for your computer…',
+                          ConnStatus.revoked => 'Removed on your computer',
+                          ConnStatus.unpaired => 'Not paired',
+                        }),
+                        trailing: app.status == ConnStatus.connected
+                            ? null
+                            : TextButton(
+                                key: const Key('reconnect'),
+                                onPressed: app.reconnect,
+                                child: const Text('Reconnect'),
+                              ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-              const _Section('Listening'),
-              _Group(
-                children: [
-                  StartAtBodyTile(app: app),
-                  AutoRewindTile(app: app),
-                  SkipIntervalTile(app: app, forward: false),
-                  SkipIntervalTile(app: app, forward: true),
-                  ShakeToExtendTile(app: app),
-                  if (deps.player?.phoneVoices != null)
-                    PhoneVoiceSettingTile(voices: deps.player!.phoneVoices!),
-                  if (deps.player?.listening != null)
-                    ListeningStatsTile(repository: deps.player!.listening!),
-                  if (app.languagesLearning.isNotEmpty)
-                    ListTile(
-                      key: const Key('saved-words'),
-                      title: const Text('Saved words'),
-                      subtitle: const Text(
-                        'From the books you are learning a language with',
-                      ),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const WordsScreen(),
+              const SectionHeader('Listening', small: true),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Space.s7),
+                child: GroupCard(
+                  children: [
+                    StartAtBodyTile(app: app),
+                    AutoRewindTile(app: app),
+                    SkipIntervalTile(app: app, forward: false),
+                    SkipIntervalTile(app: app, forward: true),
+                    ShakeToExtendTile(app: app),
+                    if (deps.player?.phoneVoices != null)
+                      PhoneVoiceSettingTile(voices: deps.player!.phoneVoices!),
+                    if (deps.player?.listening != null)
+                      ListeningStatsTile(repository: deps.player!.listening!),
+                    if (app.languagesLearning.isNotEmpty)
+                      ListTile(
+                        key: const Key('saved-words'),
+                        title: const Text('Saved words'),
+                        subtitle: const Text(
+                          'From the books you are learning a language with',
+                        ),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const WordsScreen(),
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
               if (deps.reading case final reading?) ...[
-                const _Section('Appearance'),
-                _Group(children: [ThemeTile(prefs: reading)]),
+                const SectionHeader('Appearance', small: true),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Space.s7),
+                  child: GroupCard(children: [ThemeTile(prefs: reading)]),
+                ),
               ],
-              const _Section('Storage'),
-              _Group(
-                children: [
-                  ListTile(
-                    key: const Key('storage-used'),
-                    title: const Text('Saved on this phone'),
-                    subtitle: Text(
-                      deps.downloads.downloads.isEmpty &&
-                              deps.downloads.books.isEmpty &&
-                              deps.downloads.local.docs.isEmpty
-                          ? 'Nothing yet'
-                          : storageSummary(deps.downloads),
-                    ),
-                  ),
-                  if (app.isPaired)
-                    ListTile(
-                      key: const Key('background-allowance'),
-                      title: const Text('Keep downloading with the screen off'),
-                      subtitle: Text(
-                        deps.downloads.backgroundAllowed
-                            ? 'Allowed'
-                            : 'Android may pause them. Tap, then choose '
-                                  'Battery > Unrestricted',
-                      ),
-                      onTap: deps.downloads.backgroundAllowed
-                          ? null
-                          : deps.downloads.requestBackgroundAllowance,
-                    ),
-                ],
-              ),
-              if (app.isPaired) ...[
-                const _Section('Pairing'),
-                _Group(
+              const SectionHeader('Storage', small: true),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Space.s7),
+                child: GroupCard(
                   children: [
                     ListTile(
-                      leading: const Icon(Icons.qr_code_scanner_rounded),
-                      title: const Text('Re-pair'),
-                      subtitle: const Text(
-                        'Scan a new code from your computer',
-                      ),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const PairScreen(),
-                        ),
+                      key: const Key('storage-used'),
+                      title: const Text('Saved on this phone'),
+                      subtitle: Text(
+                        deps.downloads.downloads.isEmpty &&
+                                deps.downloads.books.isEmpty &&
+                                deps.downloads.local.docs.isEmpty
+                            ? 'Nothing yet'
+                            : storageSummary(deps.downloads),
                       ),
                     ),
-                    ListTile(
-                      leading: Icon(
-                        Icons.link_off_rounded,
-                        color: Theme.of(context).colorScheme.error,
+                    if (app.isPaired)
+                      ListTile(
+                        key: const Key('background-allowance'),
+                        title: const Text(
+                          'Keep downloading with the screen off',
+                        ),
+                        subtitle: Text(
+                          deps.downloads.backgroundAllowed
+                              ? 'Allowed'
+                              : 'Android may pause them. Tap, then choose '
+                                    'Battery > Unrestricted',
+                        ),
+                        onTap: deps.downloads.backgroundAllowed
+                            ? null
+                            : deps.downloads.requestBackgroundAllowance,
                       ),
-                      title: Text(
-                        'Forget this computer',
-                        style: TextStyle(
+                  ],
+                ),
+              ),
+              if (app.isPaired) ...[
+                const SectionHeader('Pairing', small: true),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Space.s7),
+                  child: GroupCard(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.qr_code_scanner_rounded),
+                        title: const Text('Re-pair'),
+                        subtitle: const Text(
+                          'Scan a new code from your computer',
+                        ),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const PairScreen(),
+                          ),
+                        ),
+                      ),
+                      ListTile(
+                        leading: Icon(
+                          Icons.link_off_rounded,
                           color: Theme.of(context).colorScheme.error,
                         ),
+                        title: Text(
+                          'Forget this computer',
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                        onTap: () => _forget(context, app),
                       ),
-                      onTap: () => _forget(context, app),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ],
               if (deps.updates != null) ...[
-                const _Section('Updates'),
-                _Group(children: [UpdatesTiles(updates: deps.updates!)]),
+                const SectionHeader('Updates', small: true),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Space.s7),
+                  child: GroupCard(
+                    children: [UpdatesTiles(updates: deps.updates!)],
+                  ),
+                ),
               ],
-              const _Section('About'),
-              _Group(
-                children: [
-                  if (app.isPaired)
-                    ExpansionTile(
-                      key: const Key('advanced'),
-                      title: const Text('Advanced'),
-                      shape: const Border(),
-                      collapsedShape: const Border(),
-                      children: [
-                        ListTile(
-                          title: const Text('Computer certificate fingerprint'),
-                          subtitle: SelectableText(
-                            fp.isEmpty
-                                ? 'Not paired'
-                                : fp
-                                      .replaceAllMapped(
-                                        RegExp(r'.{2}'),
-                                        (m) => '${m[0]}:',
-                                      )
-                                      .replaceFirst(RegExp(r':$'), ''),
-                            key: const Key('fingerprint'),
+              const SectionHeader('About', small: true),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Space.s7),
+                child: GroupCard(
+                  children: [
+                    if (app.isPaired)
+                      ExpansionTile(
+                        key: const Key('advanced'),
+                        title: const Text('Advanced'),
+                        shape: const Border(),
+                        collapsedShape: const Border(),
+                        children: [
+                          ListTile(
+                            title: const Text(
+                              'Computer certificate fingerprint',
+                            ),
+                            subtitle: SelectableText(
+                              fp.isEmpty
+                                  ? 'Not paired'
+                                  : fp
+                                        .replaceAllMapped(
+                                          RegExp(r'.{2}'),
+                                          (m) => '${m[0]}:',
+                                        )
+                                        .replaceFirst(RegExp(r':$'), ''),
+                              key: const Key('fingerprint'),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
+                    ListTile(
+                      key: const Key('app-version'),
+                      title: const Text('Kotoba for Android'),
+                      subtitle: const Text('Version $appVersion'),
                     ),
-                  ListTile(
-                    key: const Key('app-version'),
-                    title: const Text('Kotoba for Android'),
-                    subtitle: const Text('Version $appVersion'),
-                  ),
-                  // From "Check for updates", where it took four lines.
-                  ListTile(
-                    key: const Key('privacy-note'),
-                    title: const Text('Privacy policy'),
-                    subtitle: deps.updates == null
-                        ? null
-                        : const Text(
-                            'Update checks ask GitHub for the newest version '
-                            'only; like any website, it sees your IP address',
-                          ),
-                    trailing: const Icon(Icons.open_in_new_rounded),
-                    onTap: () => _openPrivacyPolicy(context),
-                  ),
-                ],
+                    // From "Check for updates", where it took four lines.
+                    ListTile(
+                      key: const Key('privacy-note'),
+                      title: const Text('Privacy policy'),
+                      subtitle: deps.updates == null
+                          ? null
+                          : const Text(
+                              'Update checks ask GitHub for the newest version '
+                              'only; like any website, it sees your IP address',
+                            ),
+                      trailing: const Icon(Icons.open_in_new_rounded),
+                      onTap: () => _openPrivacyPolicy(context),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 96),
             ],

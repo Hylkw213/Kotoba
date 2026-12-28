@@ -21,10 +21,6 @@
   margin-top: 0.15em;
   user-select: none;
 }
-.bookmark-marker:focus-visible {
-  color: var(--text);
-  background: var(--bg-selected);
-}
 
 .sentence-menu {
   position: fixed;
@@ -47,8 +43,6 @@
   overflow-y: auto;
 }
 .bookmark-note-input { width: 100%; }
-.bookmark-dialog-actions { display: flex; align-items: center; gap: var(--space-4); }
-.bookmark-dialog-spacer { flex: 1; }
 
 /* ---- panel (top bar) ---- */
 .reader-bookmarks-button { position: relative; }

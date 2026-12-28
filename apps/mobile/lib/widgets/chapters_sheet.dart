@@ -4,6 +4,7 @@ import '../logic/export_chapters.dart';
 import '../logic/labels.dart';
 import '../protocol/kotoba_api.dart';
 import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 /// What the sheet was confirmed with. [chapters] null: every chapter is
 /// selected, which is simply the whole book.
@@ -118,11 +119,11 @@ class _ChaptersSheetState extends State<_ChaptersSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+          padding: const EdgeInsets.fromLTRB(Space.s7, 0, Space.s7, Space.s2),
           child: Text('Save some chapters', style: tt.titleMedium),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.fromLTRB(Space.s7, 0, Space.s7, Space.s4),
           child: Text(
             'Your computer makes one audio file of them for this phone.',
             style: tt.bodySmall,
@@ -130,7 +131,7 @@ class _ChaptersSheetState extends State<_ChaptersSheet> {
         ),
         if (_failed)
           Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(Space.s7),
             child: Column(
               children: [
                 const Text("Couldn't get the chapters from your computer"),
@@ -139,13 +140,15 @@ class _ChaptersSheetState extends State<_ChaptersSheet> {
             ),
           )
         else if (list == null)
-          const Padding(
-            padding: EdgeInsets.all(32),
-            child: Center(child: CircularProgressIndicator()),
-          )
+          const Loading(inset: true)
         else if (list.length < 2)
           const Padding(
-            padding: EdgeInsets.fromLTRB(16, 8, 16, 24),
+            padding: EdgeInsets.fromLTRB(
+              Space.s7,
+              Space.s4,
+              Space.s7,
+              Space.s9,
+            ),
             child: Text(
               'This book has no separate chapters. Save the whole book instead.',
               key: Key('no-chapters'),
@@ -166,7 +169,7 @@ class _ChaptersSheetState extends State<_ChaptersSheet> {
     final ms = chosen.fold(0, (a, c) => a + c.ms);
     return [
       Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: const EdgeInsets.symmetric(horizontal: Space.s4),
         child: Row(
           children: [
             TextButton(
@@ -197,7 +200,12 @@ class _ChaptersSheetState extends State<_ChaptersSheet> {
         ),
       ),
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        padding: const EdgeInsets.fromLTRB(
+          Space.s7,
+          Space.s6,
+          Space.s7,
+          Space.s7,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -209,7 +217,7 @@ class _ChaptersSheetState extends State<_ChaptersSheet> {
               selected: {_format},
               onSelectionChanged: (s) => setState(() => _format = s.first),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: Space.s6),
             FilledButton(
               key: const Key('chapters-save'),
               onPressed: chosen.isEmpty

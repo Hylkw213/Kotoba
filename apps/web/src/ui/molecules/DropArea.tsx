@@ -1,5 +1,5 @@
 import { useState, type HTMLAttributes, type ReactNode } from "react";
-import { isDragFromPage } from "../../lib/useWindowDrop";
+import { isDragFromPage } from "../hooks/useWindowDrop";
 import { cx } from "../cx";
 import "./DropArea.css";
 

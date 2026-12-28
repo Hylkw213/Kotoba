@@ -14,6 +14,7 @@ import '../state/local_books.dart';
 import '../widgets/chapters_sheet.dart';
 import 'player_controller.dart';
 import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 /// What the player's overflow menu can do for the book it is playing (there
 /// is no separate book page: tapping a book plays it).
@@ -126,7 +127,7 @@ Future<void> showSaveSheet(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+          padding: const EdgeInsets.fromLTRB(Space.s9, 0, Space.s9, Space.s4),
           child: Text(
             'Save as audio file',
             style: Theme.of(ctx).textTheme.titleLarge,
@@ -135,7 +136,7 @@ Future<void> showSaveSheet(
         for (final a in saves)
           ListTile(
             key: Key('save-${a.name}'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
             leading: Icon(switch (a) {
               BookAction.saveChapters => Icons.playlist_play_rounded,
               _ => Icons.audio_file_outlined,
@@ -152,7 +153,7 @@ Future<void> showSaveSheet(
             enabled: bookActionBlocked(context, a) == null,
             onTap: () => Navigator.pop(ctx, a),
           ),
-        const SizedBox(height: 8),
+        const SizedBox(height: Space.s4),
       ],
     ),
   );
@@ -364,7 +365,7 @@ Future<void> showBookmarksSheet(BuildContext context, PlayerController c) {
     maxHeightFactor: 0.7,
     builder: (ctx) => ListView(
       shrinkWrap: true,
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.fromLTRB(Space.s7, 0, Space.s7, Space.s7),
       children: [
         BookmarksSection(
           doc: _docOf(c),

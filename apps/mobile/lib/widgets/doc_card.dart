@@ -109,7 +109,7 @@ class DocCard extends StatelessWidget {
                           shape: BoxShape.circle,
                           color: cs.surface.withValues(alpha: 0.92),
                         ),
-                        padding: const EdgeInsets.all(3),
+                        padding: const EdgeInsets.all(Space.s1),
                         child: Icon(
                           Icons.download_done_rounded,
                           size: 16,
@@ -140,7 +140,7 @@ class DocCard extends StatelessWidget {
                           color: sel ? cs.primary : Colors.black26,
                           border: Border.all(color: Colors.white, width: 2),
                         ),
-                        padding: const EdgeInsets.all(2),
+                        padding: const EdgeInsets.all(Space.s1),
                         child: Icon(
                           Icons.check_rounded,
                           size: 18,
@@ -151,17 +151,17 @@ class DocCard extends StatelessWidget {
                   ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: Space.s4),
             Text(
               doc.title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.titleSmall,
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: Space.s1),
             Padding(
               // Room for the "⋯" at the end of the line.
-              padding: EdgeInsets.only(right: onMore == null ? 0 : 22),
+              padding: EdgeInsets.only(right: onMore == null ? 0 : Space.s9),
               child: Text(
                 notReady ??
                     status ??

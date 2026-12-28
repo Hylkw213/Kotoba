@@ -15,7 +15,7 @@ import type {
   Job,
 } from "../api/types";
 import "../exports.css";
-import { Button, ButtonLink, Checkbox, ErrorText, Modal, SegmentedControl } from "../ui";
+import { Button, ButtonLink, Checkbox, ErrorText, Modal, ModalFooter, SegmentedControl } from "../ui";
 
 /** Finds a past/running export among `items` (the doc's `ExportsPanel`
  * list) that matches the top form's current settings -- so "Start a new
@@ -374,7 +374,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         />
       </div>
 
-      <div className="export-footer">
+      <ModalFooter>
         <Button size="lg" className="export-cancel" onClick={onClose}>
           Cancel
         </Button>
@@ -393,7 +393,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             {starting ? "Starting…" : "Export"}
           </Button>
         )}
-      </div>
+      </ModalFooter>
     </Modal>
   );
 }

@@ -7,7 +7,7 @@ import { useModelsStore, visibleEngines } from "../store/models";
 import { useReaderStore } from "../store/reader";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { VoiceChooser } from "./PrepareDialog";
-import { Button, EmptyState, ErrorText, Menu, MenuItem, Modal, Switch, useDropdown } from "../ui";
+import { Button, EmptyState, ErrorText, Menu, MenuItem, Modal, ModalFooter, Switch, useDropdown } from "../ui";
 
 /** Settings > Voices: what new books are read with. Voice models are
  * downloaded and removed where a voice is chosen (`VoiceChooser`), not
@@ -232,10 +232,11 @@ function LanguageVoiceDialog({
         <p className="prepare-summary">New books in {label} get this voice.</p>
         <VoiceChooser language={language} modelId={modelId} voiceId={voiceId} onChoose={choose} own={own} onError={setError} />
         {error && <ErrorText>{error}</ErrorText>}
-        <div className="modal-actions">
-          {current && (
+      </div>
+      <ModalFooter
+        start={
+          current && (
             <Button
-              className="language-voice-automatic"
               onClick={() => {
                 void onSave(null);
                 onClose();
@@ -243,15 +244,16 @@ function LanguageVoiceDialog({
             >
               Use automatic
             </Button>
-          )}
-          <Button className="settings-voice-button" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" className="settings-save" disabled={!voiceId} onClick={() => void use()}>
-            Use this voice
-          </Button>
-        </div>
-      </div>
+          )
+        }
+      >
+        <Button className="settings-voice-button" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button variant="primary" className="settings-save" disabled={!voiceId} onClick={() => void use()}>
+          Use this voice
+        </Button>
+      </ModalFooter>
     </Modal>
   );
 }

@@ -11,10 +11,21 @@ import { languagesRead, sizeText } from "../lib/learning";
 import { languageChoices, languageName, primaryLanguage } from "../lib/language";
 import { errorMessage, useAsyncAction } from "../lib/useAsyncAction";
 import { useSpeakable } from "../lib/useSpeakable";
-import { useWindowDrop } from "../lib/useWindowDrop";
+import { useWindowDrop } from "../ui/hooks/useWindowDrop";
 import { useReaderStore } from "../store/reader";
 import { EXTENSIONS, fileProblem, MIME_TYPES } from "../store/uploads";
-import { Button, DropArea, ErrorText, FilePicker, Hint, IconButton, Select, TaskProgress, TextButton } from "../ui";
+import {
+  Button,
+  ButtonRow,
+  DropArea,
+  ErrorText,
+  FilePicker,
+  Hint,
+  IconButton,
+  Select,
+  TaskProgress,
+  TextButton,
+} from "../ui";
 import { IconSwap } from "../ui/icons";
 import { BookCover, BookPicker } from "./BookPicker";
 import "../learning.css";
@@ -70,7 +81,7 @@ function PlacedBook({ place, doc, onClear }: { place: Place; doc: Document | und
   const name = doc?.title ?? (place.kind === "file" ? place.name : "");
   if (failed) {
     return (
-      <div className="pair-place">
+      <div className="pair-place pair-placed">
         <span className="edition-book-title">{name}</span>
         <ErrorText>{doc ? `It couldn't be read: ${failed}` : failed}</ErrorText>
         <Button size="sm" onClick={onClear}>
@@ -81,7 +92,7 @@ function PlacedBook({ place, doc, onClear }: { place: Place; doc: Document | und
   }
   if (!doc || doc.status !== "ready") {
     return (
-      <div className="pair-place">
+      <div className="pair-place pair-placed">
         <span className="edition-book-title">{name}</span>
         <div className="pair-reading">
           <TaskProgress fraction={(doc?.extract_pct ?? 0) / 100} indeterminate={doc?.extract_pct == null} label="Reading the book…" />
@@ -93,7 +104,7 @@ function PlacedBook({ place, doc, onClear }: { place: Place; doc: Document | und
     );
   }
   return (
-    <div className="pair-place">
+    <div className="pair-place pair-placed">
       <BookCover doc={doc} />
       <span className="edition-book-title">{doc.title}</span>
       {doc.author && <span className="edition-book-meta">{doc.author}</span>}
@@ -345,7 +356,7 @@ export function PairForm({ docId, fixed = false, files, onStarted, onBack }: {
           <h3 className="pair-heading">Its translation</h3>
           <Hint className="pair-language">In a language you already know</Hint>
           {machine ? (
-            <div className="pair-place">
+            <div className="pair-place pair-placed">
               <span className="edition-book-title">Machine translation</span>
               <LanguageSelect
                 label="Translate into"
@@ -396,7 +407,7 @@ export function PairForm({ docId, fixed = false, files, onStarted, onBack }: {
           The first time, Kotoba downloads what it needs for this: {sizeText(model.size_mb)} ({model.license}).
         </Hint>
       )}
-      <div className="edition-actions">
+      <ButtonRow align="end">
         {onBack && <Button onClick={onBack}>Back</Button>}
         {!fixed && isReady(ours) && language && !pair.theirs && (
           <Button disabled={start.pending} onClick={() => finish(false)}>
@@ -406,7 +417,7 @@ export function PairForm({ docId, fixed = false, files, onStarted, onBack }: {
         <Button variant="primary" disabled={!complete || start.pending} onClick={() => finish(true)}>
           {fixed ? "Use this translation" : "Add to Languages"}
         </Button>
-      </div>
+      </ButtonRow>
     </div>
   );
 }

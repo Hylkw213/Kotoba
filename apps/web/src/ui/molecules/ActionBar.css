@@ -1,0 +1,26 @@
+/* <ActionBar>. Tokens: ../tokens.css. */
+@layer ui {
+  .ui-action-bar {
+    position: sticky;
+    bottom: 16px;
+    z-index: var(--z-sticky);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-4) var(--space-7);
+    box-sizing: border-box;
+    min-height: 56px;
+    margin-top: var(--space-7);
+    padding: var(--space-5) var(--space-5) var(--space-5) var(--space-7);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: var(--bg-player);
+    box-shadow: var(--shadow-popover);
+    color: var(--text);
+    font-size: var(--font-size-lg);
+  }
+  .ui-action-bar-text { min-width: 0; font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; }
+  .ui-action-bar-text--asking { flex: 1; min-width: 14rem; font-weight: var(--weight-regular); text-wrap: pretty; }
+  .ui-action-bar-note { font-weight: var(--weight-regular); color: var(--text-muted); }
+}

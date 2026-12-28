@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../theme/tokens.dart';
 
 /// A calm, centred failure block: what happened and a way to retry.
 class ErrorState extends StatelessWidget {
@@ -33,17 +34,17 @@ class ErrorState extends StatelessWidget {
     // Scrolls when the window is too short for it (a phone on its side).
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(Space.s9),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 360),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(icon, size: 32, color: cs.onSurfaceVariant),
-              const SizedBox(height: 16),
+              const SizedBox(height: Space.s7),
               Text(title, style: tt.titleMedium, textAlign: TextAlign.center),
               if (message != null) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: Space.s4),
                 Text(
                   message!,
                   style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
@@ -64,14 +65,14 @@ class ErrorState extends StatelessWidget {
                   ),
                 ),
               if (onRetry != null) ...[
-                const SizedBox(height: 24),
+                const SizedBox(height: Space.s9),
                 FilledButton(
                   onPressed: onRetry,
                   child: const Text('Try again'),
                 ),
               ],
               if (actionLabel != null && onAction != null) ...[
-                const SizedBox(height: 24),
+                const SizedBox(height: Space.s9),
                 FilledButton(onPressed: onAction, child: Text(actionLabel!)),
               ],
               if (secondaryLabel != null && onSecondary != null)

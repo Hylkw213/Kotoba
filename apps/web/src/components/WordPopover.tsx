@@ -50,7 +50,7 @@ function WordEdges({ open, language, onDone }: { open: OpenWord; language: strin
 
   if (!editing) {
     return (
-      <TextButton muted className="word-edges-open" onClick={() => setEditing(true)}>
+      <TextButton muted size="md" className="word-edges-open" onClick={() => setEditing(true)}>
         Not the right word?
       </TextButton>
     );

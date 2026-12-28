@@ -15,14 +15,17 @@ import { IconEllipsis, IconNavSettings, PauseGlyph, PlayGlyph } from "../ui/icon
 import { formatTimeLeft } from "../lib/format";
 import {
   Button,
+  ButtonRow,
   EmptyState,
   ErrorText,
   IconButton,
+  ItemRow,
   Menu,
   MenuItem,
   MenuLabel,
   ProgressBar,
   SectionHeader,
+  Surface,
   TextButton,
   useDropdown,
 } from "../ui";
@@ -265,41 +268,43 @@ export function Row({
   drag?: ReturnType<ReturnType<typeof useDragReorder>["rowProps"]>;
 }) {
   return (
-    <li className={`dl-row${current ? " active" : ""}${drag ? " dl-row-draggable" : ""}`} data-doc-id={docId} {...drag}>
-      <div className="dl-cover">
-        <CoverThumb docId={docId} src={api.docCoverUrl(docId)} hasCover={hasCover} />
-      </div>
-      <div className="dl-body">
-        <TextButton truncate className="dl-title" title={title} onClick={onOpen}>
-          {title}
-        </TextButton>
-        {meta && <div className="dl-meta">{meta}</div>}
-        {failedText && (
-          <div className="dl-failed">
-            {failedText}
-            {onRetry && (
-              <Button variant="link" className="dl-link" onClick={onRetry}>
-                Retry
-              </Button>
-            )}
-            {onDetails && (
-              <Button variant="link" className="dl-link" onClick={onDetails}>
-                Details
-              </Button>
-            )}
-          </div>
-        )}
-        {error && (
-          <ErrorText as="div">
-            {error}
-          </ErrorText>
-        )}
-      </div>
-      {trailing}
-      {/* Rows without a menu keep its column, so every row's trailing
-       * content ends on the same right edge. */}
-      {menu ?? <span className="dl-menu-spacer" aria-hidden="true" />}
-    </li>
+    <ItemRow
+      roomy
+      active={current}
+      className={`dl-row${drag ? " dl-row-draggable" : ""}`}
+      data-doc-id={docId}
+      cover={<CoverThumb size="md" docId={docId} src={api.docCoverUrl(docId)} hasCover={hasCover} />}
+      title={title}
+      tip={title}
+      onOpen={onOpen}
+      meta={meta}
+      trailing={
+        <>
+          {trailing}
+          {/* Rows without a menu keep its column, so every row's trailing
+           * content ends on the same right edge. */}
+          {menu ?? <span className="dl-menu-spacer" aria-hidden="true" />}
+        </>
+      }
+      {...drag}
+    >
+      {failedText && (
+        <span className="dl-failed">
+          {failedText}
+          {onRetry && (
+            <Button variant="link" onClick={onRetry}>
+              Retry
+            </Button>
+          )}
+          {onDetails && (
+            <Button variant="link" onClick={onDetails}>
+              Details
+            </Button>
+          )}
+        </span>
+      )}
+      {error && <ErrorText as="span">{error}</ErrorText>}
+    </ItemRow>
   );
 }
 
@@ -557,14 +562,14 @@ export function QueueTab({
         onDetails={() => setDetailsFor(item.doc_id)}
         error={rowError?.id === item.doc_id ? rowError.message : null}
         trailing={
-          <div className="dl-row-actions">
-            <Button size="sm" className="dl-ghost" onClick={() => onSelect(item.doc_id)}>
+          <ButtonRow>
+            <Button size="sm" onClick={() => onSelect(item.doc_id)}>
               Listen anyway
             </Button>
-            <Button size="sm" className="dl-ghost" onClick={() => void run(item.doc_id, () => retry(item.doc_id))}>
+            <Button size="sm" onClick={() => void run(item.doc_id, () => retry(item.doc_id))}>
               Retry
             </Button>
-          </div>
+          </ButtonRow>
         }
         menu={
           <RowMenu
@@ -748,7 +753,7 @@ export function QueueTab({
     const coverUrl = info?.has_cover ? api.docCoverUrl(item.doc_id) : null;
 
     return (
-      <section className={`dl-hero${coverUrl ? " has-cover" : ""}`} aria-label="Preparing now" data-doc-id={item.doc_id}>
+      <Surface as="section" dark={coverUrl != null} className={`dl-hero${coverUrl ? " has-cover" : ""}`} aria-label="Preparing now" data-doc-id={item.doc_id}>
         {coverUrl && (
           <span className="dl-hero-bgwrap" aria-hidden="true">
             <img
@@ -762,18 +767,18 @@ export function QueueTab({
           </span>
         )}
         <div className="dl-hero-main">
-          <div className="dl-hero-cover">
-            <CoverThumb docId={item.doc_id} src={api.docCoverUrl(item.doc_id)} hasCover={info?.has_cover ?? false} />
-          </div>
+          <CoverThumb size="xl" docId={item.doc_id} src={api.docCoverUrl(item.doc_id)} hasCover={info?.has_cover ?? false} />
           <div className="dl-hero-text">
-            <TextButton className="dl-hero-title" title={item.title} onClick={() => onSelect(item.doc_id)}>
-              {item.title}
-            </TextButton>
+            <span className="dl-hero-title">
+              <TextButton title={item.title} onClick={() => onSelect(item.doc_id)}>
+                {item.title}
+              </TextButton>
+            </span>
             {info?.author && <div className="dl-hero-author">{info.author}</div>}
             {item.failed > 0 && (
               <div className="dl-failed">
                 {partsText(item.failed)}
-                <Button variant="link" className="dl-link" onClick={() => void run(item.doc_id, () => retry(item.doc_id))}>
+                <Button variant="link" onClick={() => void run(item.doc_id, () => retry(item.doc_id))}>
                   Retry
                 </Button>
               </div>
@@ -797,7 +802,7 @@ export function QueueTab({
           {menuFor(item, items.indexOf(item))}
           {pauseButton()}
         </div>
-      </section>
+      </Surface>
     );
   }
 
@@ -809,7 +814,7 @@ export function QueueTab({
   const tools = (
     <div className="dl-toolbar-actions">
       {saver && <EnginesButton saver={saver} pool={pool} />}
-      <Button size="sm" className="dl-ghost" onClick={chooseBooks}>
+      <Button size="sm" onClick={chooseBooks}>
         Choose books
       </Button>
       {onOpenQueueSettings && (
@@ -880,7 +885,7 @@ export function QueueTab({
         <EmptyState
           title="Nothing in the queue"
           action={
-            <Button size="sm" className="dl-ghost" onClick={chooseBooks}>
+            <Button size="sm" onClick={chooseBooks}>
             Choose books
           </Button>
           }
@@ -895,7 +900,7 @@ export function QueueTab({
             title="Completed"
             count={completed.length}
             action={
-              <Button variant="link" className="dl-link" onClick={clearCompleted}>
+              <Button variant="link" onClick={clearCompleted}>
                 Clear all
               </Button>
             }

@@ -3,7 +3,7 @@ import * as api from "../api/client";
 import type { DesignTake } from "../api/types";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { IconPlay, IconStop } from "../ui/icons";
-import { Button, ErrorText, IconButton, Radio, Select, TextArea, TextInput } from "../ui";
+import { Button, ButtonRow, ErrorText, IconButton, Radio, Select, TextArea, TextInput } from "../ui";
 
 /** Enough to choose from; the engine keeps the last 12. */
 const MAX_TAKES = 8;
@@ -150,14 +150,14 @@ export function DesignForm({
           onChange={(e) => setName(e.target.value)}
         />
       )}
-      <div className="voice-picker-confirm-actions">
+      <ButtonRow align="end">
         <Button className="voice-picker-manage" onClick={onCancel}>
           Cancel
         </Button>
         <Button variant="primary" type="submit" className="settings-save" disabled={!chosen || !name.trim() || busy !== null}>
           {busy === "save" ? "Saving\u2026" : "Save and use"}
         </Button>
-      </div>
+      </ButtonRow>
     </form>
   );
 }

@@ -23,6 +23,7 @@ import 'player_controller.dart';
 import 'player_parts.dart';
 import 'read_along_model.dart';
 import 'word_sheet.dart';
+import '../theme/tokens.dart';
 
 /// The book text under the player: the sentence being read is highlighted
 /// (and the word, when timings are known), the list follows playback until
@@ -432,7 +433,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
       children: [
         for (final img in images)
           Padding(
-            padding: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.only(bottom: Space.s6),
             child: BookImageTile(
               key: ValueKey('img-${img.name}-${img.charStart}'),
               docId: c.download.docId,
@@ -559,10 +560,10 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                     // Lines no wider than 680 (centred) on a tablet or in
                     // landscape; the whole width still scrolls.
                     padding: EdgeInsets.fromLTRB(
-                      math.max(side, (box.maxWidth - 680) / 2),
-                      20,
-                      math.max(side, (box.maxWidth - 680) / 2),
-                      40,
+                      math.max(side, (box.maxWidth - 680) / Space.s1),
+                      Space.s8,
+                      math.max(side, (box.maxWidth - 680) / Space.s1),
+                      Space.s11,
                     ),
                     itemCount:
                         idx.entries.length -
@@ -588,7 +589,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                             key: isCur ? _currentKey : null,
                             child: Padding(
                               padding: EdgeInsets.only(
-                                bottom: e.chunk.isHeading ? 10 : 14,
+                                bottom: e.chunk.isHeading ? Space.s5 : Space.s6,
                               ),
                               child: _ChunkText(
                                 text: e.chunk.text,
@@ -628,7 +629,9 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                             if (c.learning?.translationsFor(idx, e.id)
                                 case final parts? when parts.isNotEmpty)
                               Padding(
-                                padding: const EdgeInsets.only(bottom: 14),
+                                padding: const EdgeInsets.only(
+                                  bottom: Space.s6,
+                                ),
                                 child: Text(
                                   parts.join(' '),
                                   style: base.copyWith(
@@ -649,7 +652,12 @@ class _ReadAlongViewState extends State<ReadAlongView> {
         if (_looksUp(look) && !c.learning!.began)
           Padding(
             key: const Key('start-hint'),
-            padding: const EdgeInsets.fromLTRB(24, 4, 12, 4),
+            padding: const EdgeInsets.fromLTRB(
+              Space.s9,
+              Space.s2,
+              Space.s6,
+              Space.s2,
+            ),
             child: Row(
               children: [
                 Expanded(
@@ -679,7 +687,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
           child: _follow
               ? const SizedBox(width: double.infinity)
               : Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  padding: const EdgeInsets.symmetric(vertical: Space.s3),
                   child: FilledButton.tonalIcon(
                     key: const Key('back-to-current'),
                     onPressed: _backToCurrent,
@@ -709,12 +717,12 @@ class _Unavailable extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(Space.s9),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(Icons.subject_rounded, color: cs.onSurfaceVariant, size: 36),
-            const SizedBox(height: 8),
+            const SizedBox(height: Space.s4),
             Text(
               connectedHint
                   ? "The text can't be loaded right now. Check that your computer is on and connected."
@@ -727,7 +735,7 @@ class _Unavailable extends StatelessWidget {
                 context,
               ).textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: Space.s4),
             FilledButton.tonal(
               key: const Key('text-retry'),
               onPressed: onRetry,
@@ -996,7 +1004,7 @@ class HighlightPainter extends CustomPainter {
       final all = Path();
       for (final r in sentence) {
         all.addRRect(
-          RRect.fromRectAndRadius(r.inflate(3), const Radius.circular(3)),
+          RRect.fromRectAndRadius(r.inflate(3), const Radius.circular(Radii.sm)),
         );
       }
       canvas.drawPath(all, Paint()..color = color);

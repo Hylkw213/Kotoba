@@ -115,10 +115,10 @@ describe("StatsTab", () => {
     await mount();
     await act(async () => btn("Clear listening history").click());
     expect(h.clear).not.toHaveBeenCalled();
-    await act(async () => btn("No").click());
+    await act(async () => btn("Cancel").click());
     expect(btn("Clear listening history")).toBeTruthy();
     await act(async () => btn("Clear listening history").click());
-    await act(async () => btn("Yes").click());
+    await act(async () => btn("Clear").click());
     expect(h.clear).toHaveBeenCalledTimes(1);
     expect(h.getStats).toHaveBeenCalledTimes(2); // refetched
   });

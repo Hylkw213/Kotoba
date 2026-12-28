@@ -247,8 +247,6 @@ body.is-resizing * {
   padding: 0 var(--space-9) var(--space-6);
 }
 
-/* Segmented control (Apple style). */
-
 .reader-topbar-centre {
   display: flex;
   align-items: center;
@@ -756,36 +754,8 @@ body.is-resizing * {
 }
 
 .listen-view-cover {
-  position: relative;
   height: min(420px, 44vh);
-  width: fit-content;
-  max-width: 100%;
   margin-bottom: var(--space-9);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  background: var(--bg-raised);
-  box-shadow: var(--shadow-popover);
-}
-
-/* Uncropped, like the library: the image sets the width. */
-.listen-view-cover .library-item-cover {
-  width: auto;
-  max-width: 100%;
-  object-fit: contain;
-}
-
-.listen-view-cover .library-item-cover-placeholder {
-  width: auto;
-  aspect-ratio: 2 / 3;
-}
-
-.listen-view-cover::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow: inset 0 0 0 1px var(--hairline);
-  pointer-events: none;
 }
 
 .listen-view-title {
@@ -834,7 +804,6 @@ body.is-resizing * {
  * ===================================================================== */
 
 @media (prefers-reduced-motion: reduce) {
-  .library-item-cover-wrap,
   .library-item-menu-button {
     transition: none !important;
   }
@@ -938,25 +907,16 @@ body.is-resizing * {
   flex: 1;
   min-width: 120px;
 }
-
-.library-first-actions { display: flex; flex-wrap: wrap; gap: var(--space-5); }
 .library-tab-sync-error, .add-books-status { margin-bottom: var(--space-7); }
 /* The books just chosen, and the collection they go into. */
 .add-books-dialog { width: 27rem; }
 .add-books { display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-2) var(--space-9) var(--space-9); }
 .add-books-files { display: flex; flex-direction: column; gap: var(--space-6); max-height: 42vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
-.add-books-files li { display: flex; align-items: center; gap: var(--space-6); }
-.add-books-cover { display: flex; flex: none; align-items: center; justify-content: center; width: 36px; aspect-ratio: 2 / 3; border-radius: var(--radius-sm); background: var(--fill-subtle); box-shadow: inset 0 0 0 1px var(--border); color: var(--text-muted); font-size: var(--font-size-xs); overflow: hidden; }
-.add-books-cover img { width: 100%; height: 100%; border-radius: inherit; outline: 1px solid var(--border); outline-offset: -1px; object-fit: cover; }
-.add-books-file { display: flex; flex: 1; flex-direction: column; gap: var(--space-1); min-width: 0; }
-.add-books-name { overflow: hidden; font-size: var(--font-size-lg); font-weight: var(--weight-medium); text-overflow: ellipsis; white-space: nowrap; }
-.add-books-about { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .add-books-into { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding-top: var(--space-7); border-top: 1px solid var(--border); }
 .add-books-label { flex-basis: 100%; margin-bottom: var(--space-2); }
 .add-books-chip { max-width: 100%; }
 .add-books-chip > span { overflow: hidden; text-overflow: ellipsis; }
 .add-books-new { width: 11rem; }
-.add-books-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-4); }
 
 /* ---- tidying the library folder (TidyLibrary.tsx) ---- */
 
@@ -969,7 +929,6 @@ body.is-resizing * {
 .tidy-list li + li { border-top: 1px solid var(--border); }
 .tidy-to { font-size: var(--font-size-md); }
 .tidy-staying { margin: 0; }
-.tidy-actions { display: flex; justify-content: flex-end; gap: var(--space-4); padding: var(--space-5) var(--space-9) var(--space-8); }
 
 /* ---- upload ---- */
 
@@ -1033,65 +992,11 @@ body.is-resizing * {
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
-  border-radius: var(--radius-md);
-  color: var(--text);
   cursor: pointer;
 }
 
-.library-item-cover-wrap {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 2 / 3;
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--bg-raised);
-  box-shadow: var(--cover-shadow);
-  transition: box-shadow 150ms ease-out;
-}
-
-/* A hairline keeps pale covers from dissolving into the page. */
-.library-item-cover-wrap::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow: inset 0 0 0 1px var(--hairline);
-  pointer-events: none;
-}
-
-.library-item:hover .library-item-cover-wrap {
-  box-shadow: var(--shadow-floating);
-}
-
-.library-item-cover {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-/* No cover: a typographic tile (title only; the library has no authors). */
-.library-item-cover-placeholder {
-  background: var(--bg-raised);
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-
-.library-item-cover-wrap .library-item-cover-placeholder {
-  display: flex;
-  padding: var(--space-10) var(--space-6) var(--space-6); /* top room for the status badge */
-}
-
-.library-item-cover-title {
-  display: -webkit-box;
-  -webkit-line-clamp: 6;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  font-size: var(--font-size-xl);
-  font-weight: var(--weight-bold);
-  line-height: var(--leading-tight);
-  letter-spacing: -0.01em;
-  color: var(--text);
-  overflow-wrap: anywhere;
+.library-card {
+  border-radius: var(--radius-md);
 }
 
 .cover-status {
@@ -1235,14 +1140,6 @@ body.is-resizing * {
   color: var(--text-muted);
 }
 
-.edit-details-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-4);
-  padding: var(--space-6) var(--space-9);
-  border-top: 1px solid var(--border);
-}
-
 .library-item-meta,
 .library-item-progress {
   min-width: 0;
@@ -1291,7 +1188,6 @@ body.is-resizing * {
 }
 
 .library-item-menu-button {
-  box-shadow: var(--shadow-raised);
   /* Hidden until the card is hovered or focused (visibility, not look). */
   opacity: 0;
   transition: opacity 120ms ease-out;
@@ -1365,7 +1261,6 @@ body.is-resizing * {
   justify-content: center;
   width: var(--continue-strip-w);
   height: calc(var(--continue-cover-w) * 1.5);
-  border-radius: 0; /* a strip down the row's edge, not a round button */
   opacity: 0;
   transition: opacity 150ms ease-out;
 }
@@ -1379,6 +1274,8 @@ body.is-resizing * {
   right: calc(-1 * var(--continue-strip-w));
   background: linear-gradient(to left, color-mix(in srgb, var(--bg) 85%, transparent), transparent);
 }
+
+.continue-row-arrow > button { width: 100%; height: 100%; }
 
 .continue-row-arrow svg {
   width: 26px;
@@ -1395,16 +1292,6 @@ body.is-resizing * {
   .continue-row-arrow {
     display: none;
   }
-}
-
-/* Shared inline confirm (Stats "Clear history"). */
-.downloads-confirm {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin-top: var(--space-4);
-  font-size: var(--font-size-md);
-  color: var(--text-muted);
 }
 
 /* ---- Downloads page ---- */
@@ -1429,25 +1316,6 @@ body.is-resizing * {
 .dl-toolbar-actions {
   display: flex;
   gap: var(--space-4);
-}
-
-.dl-note {
-  margin: 0 0 var(--space-4);
-  font-size: var(--font-size-md);
-  color: var(--text-muted);
-}
-
-.dl-note-action {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-4) var(--space-6);
-}
-
-.dl-note-action > span {
-  flex: 1 1 18rem;
-  min-width: 0;
-  text-wrap: pretty;
 }
 
 .dl-section {
@@ -1479,17 +1347,7 @@ body.is-resizing * {
  * position, date, actions) and the 32px menu column, so covers, titles and
  * right edges line up from the banner down to Completed. */
 .dl-row {
-  --row-inset: 16px;
-  display: flex;
-  align-items: center;
-  gap: var(--space-7);
-  min-height: 80px;
-  padding: var(--space-5) var(--row-inset);
-  border-radius: var(--radius-lg);
-}
-
-.dl-row:hover {
-  background: var(--bg-selected);
+  flex: none;
 }
 
 /* Up next, the collections: drag a row anywhere on it to reorder
@@ -1508,15 +1366,15 @@ body.is-resizing * {
   cursor: grabbing;
 }
 
-.is-reordering > :not([data-dragging]):hover {
-  background: none;
-}
+/* What an <ItemRow> does by itself. */
+.is-reordering > .collections-item:not([data-dragging]):hover { background: none; }
+.is-reordering > .collections-item[data-dragging] { background: var(--bg-selected); box-shadow: var(--shadow-popover); }
+.collections-ask { flex: 1; padding: var(--space-1) 0; }
+.collections-ask > :first-child { flex: 1; min-width: 0; }
 
 .is-reordering > [data-dragging] {
   position: relative;
   z-index: 1;
-  background: var(--bg-selected);
-  box-shadow: var(--shadow-popover);
   transition: none;
 }
 
@@ -1526,46 +1384,8 @@ body.is-resizing * {
   }
 }
 
-.dl-cover {
-  flex: 0 0 40px;
-  width: 40px;
-}
-
 .dl-menu-spacer {
   flex: 0 0 32px;
-}
-
-.dl-cover .library-item-cover,
-.dl-cover .library-item-cover-placeholder {
-  height: auto;
-  aspect-ratio: 2 / 3;
-  border-radius: var(--radius-sm);
-  /* Hairline so a white or blank cover doesn't vanish on a light page. */
-  box-shadow: 0 0 0 1px var(--border);
-}
-
-.dl-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.dl-title {
-  align-self: flex-start;
-  color: var(--text);
-  font-size: var(--font-size-lg);
-  font-weight: var(--weight-bold);
-}
-
-.dl-meta {
-  font-size: var(--font-size-sm);
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .dl-preparing-progress {
@@ -1608,8 +1428,6 @@ body.is-resizing * {
 /* ---- Banner: the book being prepared ---- */
 
 .dl-hero {
-  --hero-fg: var(--text);
-  --hero-fg-muted: var(--text-muted);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -1621,7 +1439,7 @@ body.is-resizing * {
   /* Elevation is the fill step alone: no border, no shadow. The covers
    * inside are the only colour. */
   background: var(--bg-banner);
-  color: var(--hero-fg);
+  color: var(--text);
   isolation: isolate;
 }
 
@@ -1629,8 +1447,6 @@ body.is-resizing * {
  * and fades into a dark panel on the right where the stats sit. The band is
  * dark in both themes, like Steam's, so the text on it is light. */
 .dl-hero.has-cover {
-  --hero-fg: var(--on-dark);
-  --hero-fg-muted: var(--on-dark-muted);
   --hero-dark: var(--dark-banner);
   background: var(--hero-dark);
   /* keeps light text legible on a light cover */
@@ -1671,11 +1487,6 @@ body.is-resizing * {
   );
 }
 
-.dl-hero.has-cover .dl-hero-pause {
-  background: var(--on-dark);
-  color: var(--dark-banner-text);
-}
-
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .dl-hero-bgwrap,
   .dl-hero.has-cover::after {
@@ -1683,14 +1494,7 @@ body.is-resizing * {
   }
 
   .dl-hero.has-cover {
-    --hero-fg: var(--text);
-    --hero-fg-muted: var(--text-muted);
-    background: var(--bg-banner);
-  }
-
-  .dl-hero.has-cover .dl-hero-pause {
-    background: var(--play-bg);
-    color: var(--play-fg);
+        background: var(--bg-banner);
   }
 }
 
@@ -1698,19 +1502,6 @@ body.is-resizing * {
   display: flex;
   align-items: flex-start;
   gap: var(--space-8);
-}
-
-.dl-hero-cover {
-  flex: none;
-  width: 64px;
-}
-
-.dl-hero-cover .library-item-cover,
-.dl-hero-cover .library-item-cover-placeholder {
-  height: auto;
-  aspect-ratio: 2 / 3;
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-raised);
 }
 
 /* Several books at once: a one-line header, then each book on the shared
@@ -1782,29 +1573,8 @@ body.is-resizing * {
 }
 
 .dl-hero-list .dl-row {
-  --row-inset: 8px;
-}
-
-.dl-hero-list .dl-row:hover,
-.dl-hero-list .dl-row.active {
-  background: color-mix(in srgb, var(--hero-fg) 7%, transparent);
-}
-
-.dl-hero-list .dl-cover .library-item-cover,
-.dl-hero-list .dl-cover .library-item-cover-placeholder {
-  box-shadow: var(--shadow-raised);
-}
-
-.dl-hero-list .dl-title {
-  color: var(--hero-fg);
-}
-
-.dl-hero-list .dl-meta,
-.dl-hero-list .dl-preparing-pct {
-  color: var(--hero-fg-muted);
-}
-
-/* Row menus open downward inside the banner (the single-book banner's open
+  padding-inline: var(--space-4);
+}/* Row menus open downward inside the banner (the single-book banner's open
  * upward from its bottom corner). */
 .dl-hero.dl-hero-group .dl-menu {
   top: 100%;
@@ -1833,7 +1603,7 @@ body.is-resizing * {
 
 .dl-hero-title {
   align-self: flex-start;
-  color: var(--hero-fg);
+  color: var(--text);
   font-size: var(--font-size-3xl);
   font-weight: var(--weight-bold);
   letter-spacing: -0.01em;
@@ -1842,20 +1612,7 @@ body.is-resizing * {
 
 .dl-hero-author {
   font-size: var(--font-size-lg);
-  color: var(--hero-fg-muted);
-}
-
-.dl-hero .dl-failed,
-.dl-hero .dl-link {
-  color: var(--hero-fg-muted);
-}
-
-.dl-hero .dl-link:hover {
-  color: var(--hero-fg);
-}
-
-.dl-hero .dl-error {
-  color: var(--hero-fg);
+  color: var(--text-muted);
 }
 
 .dl-stats {
@@ -1870,7 +1627,7 @@ body.is-resizing * {
   font-weight: var(--weight-bold);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--hero-fg-muted);
+  color: var(--text-muted);
 }
 
 .dl-stat-value {
@@ -1891,7 +1648,7 @@ body.is-resizing * {
   justify-content: space-between;
   margin-bottom: var(--space-3);
   font-size: var(--font-size-sm);
-  color: var(--hero-fg-muted);
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1902,7 +1659,7 @@ body.is-resizing * {
   gap: var(--space-2) var(--space-6);
   margin-top: var(--space-4);
   font-size: var(--font-size-sm);
-  color: var(--hero-fg-muted);
+  color: var(--text-muted);
   text-wrap: pretty;
 }
 
@@ -1927,20 +1684,9 @@ body.is-resizing * {
   gap: var(--space-4);
 }
 
-.dl-hero .dl-menu-button {
-  color: var(--hero-fg-muted);
-}
-
-.dl-hero .dl-menu-button:hover,
-.dl-hero .dl-menu-button[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--hero-fg) 16%, transparent);
-  color: var(--hero-fg);
-}
-
 .dl-hero .dl-menu {
   top: auto;
   bottom: 100%;
-  color: var(--text);
 }
 
 .dl-hero-pause svg {
@@ -2078,7 +1824,7 @@ body.is-resizing * {
 }
 
 /* The "Aa" popover (ReadingSettings.tsx). */
-.reading-settings-button {
+.reading-settings-aa {
   font-family: var(--font-serif);
   font-size: var(--font-size-2xl);
 }
@@ -2201,7 +1947,6 @@ body.is-resizing * {
   padding: var(--space-4) var(--space-4);
 }
 
-
 .book-search-hit-meta {
   display: flex;
   align-items: baseline;
@@ -2310,20 +2055,8 @@ body.is-resizing * {
 }
 
 .reader-loading-cover {
-  position: relative;
   height: min(260px, 32vh);
-  aspect-ratio: 2 / 3;
   margin-bottom: var(--space-9);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  background: var(--bg-raised);
-  box-shadow: var(--shadow-popover);
-}
-
-.reader-loading-cover .library-item-cover {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 
 .reader-loading-title {
@@ -2405,7 +2138,7 @@ body.is-resizing * {
   margin: 0 var(--space-2);
 }
 
-.filter-clear { margin-left: var(--space-1); padding: var(--space-3); font-size: var(--font-size-md); }
+.filter-clear { margin-left: var(--space-1); padding: var(--space-3); }
 
 .collection-menu {
   width: 280px;
@@ -2521,24 +2254,12 @@ body.is-resizing * {
 
 .library-select-group {
   flex: none;
-  padding: var(--space-3) var(--space-2);
-  font-size: var(--font-size-md);
-  font-weight: var(--weight-bold);
-}
-
-.library-item.selected .library-item-cover-wrap {
-  outline: 2px solid var(--text);
-  outline-offset: 3px;
 }
 
 /* The checkbox owns the top-left corner; the status badge sits to its right. */
 .library-item.selecting .cover-status {
   left: 34px;
   max-width: calc(100% - 40px);
-}
-
-.library-item.selecting:hover .library-item-cover-wrap {
-  box-shadow: var(--cover-shadow);
 }
 
 .library-item-check {
@@ -2586,66 +2307,6 @@ body.is-resizing * {
   outline-offset: 2px;
 }
 
-/* The pane's own bottom padding would leave a gap under the sticky bar (covers
- * showing through); drop it while the bar is up so the bar sits flush. */
-.library-view:has(.selection-bar) {
-  padding-bottom: 0;
-}
-
-.selection-bar {
-  position: sticky;
-  bottom: 0;
-  z-index: var(--z-sticky);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-4) var(--space-7);
-  min-height: 56px;
-  margin: var(--space-9) calc(-1 * var(--space-10)) 0;
-  padding: var(--space-4) var(--space-10);
-  box-sizing: border-box;
-  background: var(--bg-player);
-  border-top: 1px solid var(--border);
-  color: var(--text);
-}
-
-.selection-bar-count {
-  font-size: var(--font-size-lg);
-  font-weight: var(--weight-bold);
-  font-variant-numeric: tabular-nums;
-}
-
-.selection-bar-note {
-  font-weight: var(--weight-regular);
-  color: var(--text-muted);
-}
-
-.selection-bar-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-}
-
-.selection-bar-confirm-text {
-  flex: 1;
-  min-width: 14rem;
-  margin: 0;
-  font-size: var(--font-size-lg);
-  text-wrap: pretty;
-}
-
-/* Narrow: the bar runs edge to edge; its buttons wrap. */
-@media (max-width: 720px) {
-  .selection-bar {
-    margin-left: calc(-1 * var(--space-7));
-    margin-right: calc(-1 * var(--space-7));
-    padding-left: var(--space-7);
-    padding-right: var(--space-7);
-  }
-}
-
 .toast-region {
   position: fixed;
   left: 50%;
@@ -2687,19 +2348,11 @@ body.is-resizing * {
   width: 100%;
   min-height: 36px;
   padding: var(--space-4) var(--space-5);
-  font-size: var(--font-size-lg);
 }
 
 /* end Library selection */
 
 /* ---- Queue: "Couldn't finish" section and its details dialog ---- */
-
-.dl-row-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  flex: none;
-}
 
 .modal.failed-parts-dialog {
   width: 40rem;
@@ -2768,19 +2421,6 @@ body.is-resizing * {
   color: var(--text-muted);
 }
 
-.failed-parts-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-4);
-  padding: var(--space-6) var(--space-9) var(--space-7);
-}
-
-.failed-parts-actions .dl-ghost:focus-visible,
-.dl-row-actions .dl-ghost:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
 /* ---- Storage (sidebar tab, OnDiskTab.tsx) ----
    A system storage page: total, a bar split by kind, then one dense table
    sorted by size. The bar's tones are greys (the covers stay the only
@@ -2807,10 +2447,7 @@ body.is-resizing * {
 .disk-exports { margin-top: var(--space-9); }
 .disk-exports-list { margin: 0; padding: 0; list-style: none; }
 .disk-export { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--space-2) var(--space-7); min-height: 40px; border-top: 1px solid var(--border); }
-.disk-export .disk-title { justify-self: start; }
 .disk-export-format { font-size: var(--font-size-sm); color: var(--text-muted); letter-spacing: 0.04em; }
-.disk-export-confirm { display: inline-flex; gap: var(--space-4); }
-.disk-export .disk-error { grid-column: 1 / -1; }
 
 /* One grid for the header and every row (subgrid), so columns line up. */
 .disk-table {
@@ -2831,31 +2468,7 @@ body.is-resizing * {
 .disk-row.active::before, .disk-row.active + .disk-row::before,
 .disk-row.selected::before, .disk-row.selected + .disk-row::before { border-color: transparent; }
 .disk-check-cell { display: flex; align-items: center; }
-/* The selection bar floats at the bottom of the page, above the player. */
-.disk-selbar {
-  position: sticky; bottom: 16px; z-index: var(--z-sticky); display: flex; align-items: center; justify-content: space-between;
-  flex-wrap: wrap; gap: var(--space-4) var(--space-7); margin-top: var(--space-7); padding: var(--space-5) var(--space-5) var(--space-5) var(--space-7); border-radius: var(--radius-xl);
-  background: var(--bg-player); border: 1px solid var(--border); box-shadow: var(--shadow-popover);
-  color: var(--text); font-size: var(--font-size-lg);
-}
-.disk-selbar-text { min-width: 0; }
-.disk-selbar-note { color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.disk-selbar-error { margin-left: var(--space-5); }
-
-.disk-selbar-actions { display: flex; flex-wrap: wrap; gap: var(--space-4); }
-.disk-cover .library-item-cover, .disk-cover .library-item-cover-placeholder {
-  width: 40px; height: auto; aspect-ratio: 2 / 3; border-radius: var(--radius-sm); display: block;
-  box-shadow: 0 0 0 1px var(--border), var(--shadow-raised);
-}
-.disk-book { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
-.disk-title {
-  align-self: flex-start;
-  color: var(--text);
-  font-size: var(--font-size-lg);
-  font-weight: var(--weight-bold);
-}
-
-.disk-author, .disk-voice { font-size: var(--font-size-md); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.disk-selbar-error { margin-left: var(--space-5); }.disk-voice { font-size: var(--font-size-md); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .disk-status { display: inline-flex; align-items: center; gap: var(--space-4); font-size: var(--font-size-md); color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 0; }
 .disk-size { text-align: right; font-size: var(--font-size-md); color: var(--text); font-variant-numeric: tabular-nums; }
 .disk-action { display: flex; justify-content: flex-end; }
@@ -2864,15 +2477,12 @@ body.is-resizing * {
 @media (hover: none) { .disk-delete { opacity: 1; } }
 /* The inline "Delete …?" covers the status/size end of its row. */
 .disk-confirm {
-  position: absolute; top: 0; bottom: 0; right: 8px; display: flex; align-items: center; gap: var(--space-6);
-  padding-left: var(--space-9); font-size: var(--font-size-md); color: var(--text);
+  position: absolute; top: 0; bottom: 0; right: 8px; display: flex;
+  padding-left: var(--space-11);
   background: linear-gradient(to right, transparent, var(--bg-selected) 24px);
 }
 .disk-voice.mixed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
-.disk-unused {
-  align-self: flex-start;
-  font-size: var(--font-size-sm);
-}
+.disk-unused { align-self: flex-start; }
 
 @media (max-width: 760px) {
   .disk-table { grid-template-columns: 20px 40px minmax(0, 1fr) auto 4.5rem 32px; }

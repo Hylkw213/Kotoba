@@ -46,5 +46,5 @@ out of date. Never edit it by hand. `kotoba_theme.dart` maps those colours onto
 Material's colour roles, so changing `--text` or `--border` changes both apps.
 Material roles the web has no match for, and the few greys the phone needs
 darker for contrast, are still written in `kotoba_theme.dart`. Corners come
-from `Radii` (the guard checks); text sizes are Material's own, and spacing in
-the phone's screens is not on the tokens yet.
+from `Radii` and gaps up to 40 from `Space` (the guard checks both); text sizes
+are Material's own.

@@ -1199,7 +1199,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     Widget Function(int i, double w) cell,
   ) {
     return SliverPadding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      padding: const EdgeInsets.fromLTRB(
+        Space.s7,
+        Space.s2,
+        Space.s7,
+        Space.s7,
+      ),
       sliver: SliverLayoutBuilder(
         builder: (context, c) {
           final cols = _columns(c.crossAxisExtent + 32);
@@ -1208,7 +1213,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           return SliverGrid(
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: cols,
-              mainAxisSpacing: 16,
+              mainAxisSpacing: Space.s7,
               crossAxisSpacing: gap,
               mainAxisExtent: DocCard.extentFor(context, w),
             ),
@@ -1411,7 +1416,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (shelf == shelfLearning && !offline)
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            padding: const EdgeInsets.fromLTRB(
+              Space.s7,
+              Space.s6,
+              Space.s7,
+              Space.s4,
+            ),
             child: Align(
               alignment: Alignment.centerLeft,
               child: OutlinedButton.icon(
@@ -1443,7 +1453,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         ),
       if (cont.isNotEmpty) ...[
-        const SliverToBoxAdapter(child: _SectionHeader('Continue')),
+        const SliverToBoxAdapter(child: SectionHeader('Continue')),
         SliverToBoxAdapter(
           child: _ContinueRail(
             docs: cont,
@@ -1453,9 +1463,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
         // What the grid below holds: the books in the audio filter.
         SliverToBoxAdapter(
-          child: _SectionHeader(
+          child: SectionHeader(
             _phone && audio != AudioFilter.all ? audio.label : 'All books',
-            trailing: '${sending.length + shown.length}',
+            count: sending.length + shown.length,
           ),
         ),
       ],
@@ -1468,7 +1478,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (_grouped)
         for (final g in groupDocs(shown, _sort)) ...[
           SliverToBoxAdapter(
-            child: _SectionHeader(g.heading, trailing: '${g.docs.length}'),
+            child: SectionHeader(g.heading, count: g.docs.length),
           ),
           _grid(
             context,
@@ -1490,7 +1500,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// Placeholder grid shaped like the library while it loads.
   Widget _skeleton() => SliverMainAxisGroup(
     slivers: [
-      const SliverToBoxAdapter(child: _SectionHeader('All books')),
+      const SliverToBoxAdapter(child: SectionHeader('All books')),
       _grid(
         context,
         9,
@@ -1498,9 +1508,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SkeletonCover(width: w),
-            const SizedBox(height: 8),
+            const SizedBox(height: Space.s4),
             SkeletonLine(width: w * 0.85, height: 14),
-            const SizedBox(height: 6),
+            const SizedBox(height: Space.s3),
             SkeletonLine(width: w * 0.5),
           ],
         ),
@@ -1813,10 +1823,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             ? const SizedBox.shrink()
                             : Padding(
                                 padding: const EdgeInsets.fromLTRB(
-                                  16,
+                                  Space.s7,
                                   0,
-                                  16,
-                                  16,
+                                  Space.s7,
+                                  Space.s7,
                                 ),
                                 child: ImportingBook(now),
                               ),
@@ -1916,7 +1926,7 @@ class _ShelfChips extends StatelessWidget {
     Widget chip(String? key, String label) {
       final n = counts[key] ?? 0;
       return Padding(
-        padding: const EdgeInsets.only(right: 8),
+        padding: const EdgeInsets.only(right: Space.s4),
         child: ChoiceChip(
           key: Key('shelf-${key ?? 'all'}'),
           label: Text('$label  $n'),
@@ -1933,10 +1943,13 @@ class _ShelfChips extends StatelessWidget {
       child: ListView(
         key: const Key('shelf-chips'),
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+        padding: const EdgeInsets.fromLTRB(Space.s7, 0, Space.s4, 0),
         children: [
           if (audio case final a?)
-            Padding(padding: const EdgeInsets.only(right: 8), child: a)
+            Padding(
+              padding: const EdgeInsets.only(right: Space.s4),
+              child: a,
+            )
           else
             chip(null, 'All'),
           if (onPhone.isNotEmpty) chip(shelfOnPhone, 'On this phone'),
@@ -1947,7 +1960,7 @@ class _ShelfChips extends StatelessWidget {
           for (final c in collections) chip(collectionShelf(c.id), c.name),
           if (onManage != null)
             Padding(
-              padding: const EdgeInsets.only(right: 8),
+              padding: const EdgeInsets.only(right: Space.s4),
               child: ActionChip(
                 key: const Key('manage-collections-chip'),
                 avatar: Icon(
@@ -1958,36 +1971,6 @@ class _ShelfChips extends StatelessWidget {
                 onPressed: onManage,
               ),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.text, {this.trailing});
-  final String text;
-  final String? trailing;
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      child: Row(
-        children: [
-          Semantics(
-            header: true,
-            child: Text(text, style: theme.textTheme.titleMedium),
-          ),
-          if (trailing != null) ...[
-            const SizedBox(width: 8),
-            Text(
-              trailing!,
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
         ],
       ),
     );
@@ -2024,9 +2007,9 @@ class _ContinueRail extends StatelessWidget {
       height: height,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.symmetric(horizontal: Space.s7),
         itemCount: docs.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        separatorBuilder: (_, _) => const SizedBox(width: Space.s6),
         itemBuilder: (context, i) {
           final d = docs[i];
           final fraction = isFinished(d)
@@ -2045,21 +2028,19 @@ class _ContinueRail extends StatelessWidget {
                   CoverImage(d, width: 140, height: 210, shadow: true),
                   // Under the cover, in theme colours: on the cover a light
                   // placeholder (or a pale cover) swallowed it.
-                  const SizedBox(height: 6),
-                  LinearProgressIndicator(
+                  const SizedBox(height: Space.s3),
+                  ProgressLine(
                     key: Key('continue-progress-${d.id}'),
                     value: fraction,
-                    minHeight: 3,
-                    borderRadius: BorderRadius.circular(Radii.xs),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: Space.s4),
                   Text(
                     d.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall,
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: Space.s1),
                   // How far, in words: the bar alone is a sliver early on.
                   Text(
                     progressText(d),
@@ -2117,12 +2098,12 @@ class _SelectionActions extends StatelessWidget {
             label: tooltip,
             excludeSemantics: true,
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
+              padding: const EdgeInsets.symmetric(vertical: Space.s5),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(icon, size: 24),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: Space.s2),
                   Text(
                     label,
                     maxLines: 1,
@@ -2156,7 +2137,10 @@ class _SelectionActions extends StatelessWidget {
                   : cs.onSurface.withValues(alpha: 0.38),
             ),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              padding: const EdgeInsets.symmetric(
+                horizontal: Space.s2,
+                vertical: Space.s1,
+              ),
               child: Row(
                 children: [
                   action(

@@ -785,7 +785,7 @@ describe("EngineVoicePicker blends, search and downloaded books", () => {
     expect(playerState.player!.setEngineVoice).not.toHaveBeenCalled();
 
     await click(Array.from(container.querySelectorAll(".voice-row-select")).find((b) => b.textContent?.includes("Sky")));
-    await click(container.querySelector(".voice-picker-confirm .settings-save"));
+    await click(container.querySelector('.voice-picker-confirm [data-confirm="yes"]'));
     expect(playerState.player!.setEngineVoice).toHaveBeenCalledWith("kokoro", "af_sky");
     expect(onClose).toHaveBeenCalled();
   });

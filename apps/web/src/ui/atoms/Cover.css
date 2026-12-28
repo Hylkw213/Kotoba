@@ -1,0 +1,71 @@
+/* <Cover>. Tokens: ../tokens.css. */
+@layer ui {
+  .ui-cover {
+    position: relative;
+    display: block;
+    flex: none;
+    width: 100%;
+    aspect-ratio: 2 / 3;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    background: var(--bg-raised);
+    box-shadow: var(--cover-shadow);
+    transition: box-shadow 150ms ease-out;
+  }
+  /* The hairline: over the picture, under what sits on the cover. */
+  .ui-cover::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px var(--hairline);
+    pointer-events: none;
+  }
+  .ui-cover--xs { width: 24px; border-radius: var(--radius-xs); }
+  .ui-cover--sm { width: 32px; }
+  .ui-cover--md { width: 40px; }
+  .ui-cover--lg { width: 56px; }
+  .ui-cover--xl { width: 64px; }
+  .ui-cover--2xl { width: 88px; }
+  .ui-cover--square { aspect-ratio: 1; }
+
+  /* Uncropped: the picture sets the width. */
+  .ui-cover--hero {
+    width: fit-content;
+    max-width: 100%;
+    aspect-ratio: auto;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-popover);
+  }
+  .ui-cover--hero .ui-cover-image { width: auto; max-width: 100%; object-fit: contain; }
+  .ui-cover--hero .ui-cover-blank { width: auto; aspect-ratio: 2 / 3; }
+
+  :hover > .ui-cover--lift { box-shadow: var(--shadow-floating); }
+  .ui-cover--selected { outline: 2px solid var(--text); outline-offset: 3px; }
+
+  .ui-cover-image { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .ui-cover-image--fade { animation: ui-cover-fade 120ms ease-out; }
+  @keyframes ui-cover-fade { from { opacity: 0; } }
+
+  .ui-cover-blank { display: flex; width: 100%; height: 100%; box-sizing: border-box; }
+  .ui-cover-title {
+    display: -webkit-box;
+    -webkit-line-clamp: 6;
+    -webkit-box-orient: vertical;
+    align-self: flex-start;
+    margin: var(--space-10) var(--space-6) var(--space-6); /* top room for a badge */
+    overflow: hidden;
+    font-size: var(--font-size-xl);
+    font-weight: var(--weight-bold);
+    line-height: var(--leading-tight);
+    letter-spacing: -0.01em;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .ui-cover-mark { margin: auto; font-size: var(--font-size-xs); color: var(--text-muted); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ui-cover { transition: none; }
+    .ui-cover-image--fade { animation: none; }
+  }
+}

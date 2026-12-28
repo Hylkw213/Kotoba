@@ -10,6 +10,7 @@ import '../protocol/models.dart';
 import '../ui/ui.dart';
 import 'cover.dart';
 import 'dictionary_offer.dart';
+import '../theme/tokens.dart';
 
 /// A book in Learning: how matching or translating it is coming along, its
 /// dictionary, and into the book. Asks the computer again while it works.
@@ -128,12 +129,12 @@ class _LearningAddedState extends State<LearningAdded> {
       children: [
         Expanded(
           child: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(Space.s7),
             children: [
               Row(
                 children: [
                   CoverImage(widget.book, width: 72, height: 108),
-                  const SizedBox(width: 16),
+                  const SizedBox(width: Space.s7),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -149,7 +150,7 @@ class _LearningAddedState extends State<LearningAdded> {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: Space.s7),
               if (!_known)
                 const TaskProgress(label: 'Asking your computer…')
               else if (r == null)
@@ -157,13 +158,13 @@ class _LearningAddedState extends State<LearningAdded> {
               else
                 ..._progress(context, r, muted),
               if (_known && !wrong) ...[
-                const SizedBox(height: 24),
+                const SizedBox(height: Space.s9),
                 Text(
                   'Tap a word in the book to see what it means.',
                   style: muted,
                 ),
                 if (l != null) ...[
-                  const SizedBox(height: 8),
+                  const SizedBox(height: Space.s4),
                   DictionaryOffer(
                     language: l,
                     api: () {
@@ -174,7 +175,7 @@ class _LearningAddedState extends State<LearningAdded> {
                 ],
               ],
               if (_known) ...[
-                const SizedBox(height: 16),
+                const SizedBox(height: Space.s7),
                 if (!wrong)
                   Align(
                     alignment: Alignment.centerLeft,
@@ -204,7 +205,12 @@ class _LearningAddedState extends State<LearningAdded> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          padding: const EdgeInsets.fromLTRB(
+            Space.s7,
+            Space.s4,
+            Space.s7,
+            Space.s7,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -249,7 +255,7 @@ class _LearningAddedState extends State<LearningAdded> {
           "The $into text couldn't be made: ${r.error ?? 'unknown error'}",
           style: error,
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: Space.s4),
         Align(
           alignment: Alignment.centerLeft,
           child: OutlinedButton(
@@ -278,7 +284,7 @@ class _LearningAddedState extends State<LearningAdded> {
           },
           fraction: r.percent == null ? null : r.percent! / 100,
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: Space.s4),
         Text(
           r.machine
               ? 'You can start reading: the translation comes in as it is '
@@ -306,7 +312,7 @@ class _LearningAddedState extends State<LearningAdded> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(Icons.check_circle_rounded, color: theme.colorScheme.primary),
-          const SizedBox(width: 12),
+          const SizedBox(width: Space.s6),
           Expanded(
             child: Text(
               r.machine

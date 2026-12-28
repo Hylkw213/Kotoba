@@ -18,7 +18,6 @@ import '../state/export_tracker.dart';
 import '../storage/download.dart';
 import '../widgets/confirm_stop.dart';
 import '../widgets/connection_banner.dart';
-import '../theme/kotoba_theme.dart' show inactiveTrack;
 import '../widgets/export_error.dart';
 import '../ui/ui.dart';
 import 'home_shell.dart' show homeTab, kDownloadsTab, kLibraryTab;
@@ -206,7 +205,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
             final cs = Theme.of(context).colorScheme;
             return Center(
               child: Padding(
-                padding: const EdgeInsets.all(32),
+                padding: const EdgeInsets.all(Space.s10),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -215,7 +214,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                       size: 32,
                       color: cs.onSurfaceVariant,
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: Space.s7),
                     Text(
                       deps.app.isPaired
                           ? 'Nothing on this phone yet'
@@ -223,7 +222,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: Space.s4),
                     Text(
                       deps.app.isPaired
                           ? "To get books from your computer, tap its name "
@@ -237,7 +236,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                         color: cs.onSurfaceVariant,
                       ),
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: Space.s9),
                     if (deps.app.isConnected)
                       FilledButton(
                         key: const Key('get-from-computer'),
@@ -284,14 +283,13 @@ class _DownloadsScreenState extends State<DownloadsScreen>
           final n = entries.map((g) => g.docId).toSet().length;
           final rows = <Widget>[
             if (preparing.isNotEmpty)
-              _Card(
+              _Preparing(
                 title: held && queue.paused ? 'On hold' : 'Preparing',
-                count: preparing.length,
                 note: held ? _QueueHeldNote(queue) : null,
                 children: preparing,
               ),
             if (downloadingCount > 0) ...[
-              _Header('Downloading', count: downloadingCount),
+              SectionHeader('Downloading', rule: true, count: downloadingCount),
               if (!dm.backgroundAllowed)
                 ListTile(
                   key: const Key('background-hint'),
@@ -310,22 +308,23 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                 _PartsRow(b, author: author(b.docId), queue: queue),
             ],
             if (queued.isNotEmpty) ...[
-              _Header('Queued', count: queued.length),
+              SectionHeader('Queued', rule: true, count: queued.length),
               for (final b in queued)
                 _PartsRow(b, author: author(b.docId), queue: queue),
             ],
             if (upNext.isNotEmpty) ...[
-              _Header('Up next', count: upNext.length),
+              SectionHeader('Up next', rule: true, count: upNext.length),
               if (held && preparing.isEmpty) _QueueHeldNote(queue),
               for (final (_, w) in upNext) w,
             ],
             if (paused.isNotEmpty) ...[
-              _Header('Paused', count: paused.length),
+              SectionHeader('Paused', rule: true, count: paused.length),
               for (final b in paused) _PartsRow(b, author: author(b.docId)),
             ],
             if (entries.isNotEmpty) ...[
-              _Header(
+              SectionHeader(
                 'On this phone',
+                rule: true,
                 trailing: ListenableBuilder(
                   listenable: dm,
                   builder: (context, _) => Text(
@@ -349,7 +348,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
           ];
           // Rows are built as they scroll into view.
           return ListView.builder(
-            padding: const EdgeInsets.only(bottom: 24),
+            padding: const EdgeInsets.only(bottom: Space.s9),
             itemCount: rows.length,
             itemBuilder: (context, i) => rows[i],
           );
@@ -359,154 +358,40 @@ class _DownloadsScreenState extends State<DownloadsScreen>
   }
 }
 
-/// A section title like the desktop's Queue: "Up next  3 ────────".
-class _Header extends StatelessWidget {
-  const _Header(this.text, {this.count, this.trailing});
-  final String text;
-  final int? count;
-  final Widget? trailing;
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
-    // Large text: the title on its own line, the total under it (side by
-    // side both would be cut to a few letters).
-    if (MediaQuery.textScalerOf(context).scale(1) > 1.3) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 24, 16, 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _Title(text, count: count, maxLines: 2),
-            if (trailing != null)
-              DefaultTextStyle.merge(style: muted, child: trailing!),
-          ],
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 4),
-      child: LayoutBuilder(
-        builder: (context, box) => Row(
-          children: [
-            // The title and the total take what they need (capped, so they
-            // always fit); the rule fills the rest between them.
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: box.maxWidth * 0.55),
-              child: _Title(text, count: count),
-            ),
-            const SizedBox(width: 12),
-            const Expanded(child: Divider(height: 1)),
-            if (trailing != null) ...[
-              const SizedBox(width: 12),
-              ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: box.maxWidth * 0.35),
-                child: DefaultTextStyle.merge(
-                  style: muted,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  child: trailing!,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// "Preparing  2": the title in semibold, its count quiet beside it.
-class _Title extends StatelessWidget {
-  const _Title(this.text, {this.count, this.maxLines = 1});
-  final String text;
-  final int? count;
-  final int maxLines;
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final style = theme.textTheme.titleMedium?.copyWith(
-      fontWeight: FontWeight.w600,
-    );
-    return Semantics(
-      header: true,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
-        children: [
-          Flexible(
-            child: Text(
-              text,
-              maxLines: maxLines,
-              overflow: TextOverflow.ellipsis,
-              style: style,
-            ),
-          ),
-          if (count != null) ...[
-            const SizedBox(width: 6),
-            Text(
-              '$count',
-              style: style?.copyWith(
-                fontWeight: FontWeight.w400,
-                color: theme.colorScheme.onSurfaceVariant,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-/// What the computer is making right now, one step off the page (the
-/// desktop Queue's banner): a title and its rows, no rule.
-class _Card extends StatelessWidget {
-  const _Card({
-    required this.title,
-    required this.count,
-    required this.children,
-    this.note,
-  });
+/// The books the computer is busy with, together in a card.
+class _Preparing extends StatelessWidget {
+  const _Preparing({required this.title, required this.children, this.note});
   final String title;
-  final int count;
   final Widget? note;
   final List<Widget> children;
+
   @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Padding(
-      key: const Key('preparing-card'),
-      padding: const EdgeInsets.fromLTRB(8, 16, 8, 0),
-      child: Material(
-        color: cs.surfaceContainer,
-        borderRadius: BorderRadius.circular(Radii.xl),
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-                child: _Title(title, count: count),
-              ),
-              ?note,
-              // The card's 8 plus the rows' 8 puts covers and titles where
-              // the rows outside it have them.
-              for (final c in children) _InCard(child: c),
-            ],
+  Widget build(BuildContext context) => Padding(
+    key: const Key('preparing-card'),
+    // The card's 8 plus the rows' 8 puts covers and titles where the rows
+    // outside it have them.
+    padding: const EdgeInsets.fromLTRB(Space.s4, Space.s7, Space.s4, 0),
+    child: GroupCard(
+      strong: true,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Space.s4,
+            Space.s6,
+            Space.s4,
+            Space.s2,
           ),
+          child: SectionTitle(title, count: children.length),
         ),
-      ),
-    );
-  }
+        ?note,
+        for (final c in children) _InCard(child: c),
+        const SizedBox(height: Space.s3),
+      ],
+    ),
+  );
 }
 
-/// Marks rows inside a [_Card] (they use a smaller side inset).
+/// Marks rows inside [_Preparing] (they use a smaller side inset).
 class _InCard extends InheritedWidget {
   const _InCard({required super.child});
   static bool of(BuildContext context) =>
@@ -541,7 +426,7 @@ class _Row extends StatelessWidget {
   final String? meta;
   final Key? metaKey;
 
-  /// The bar on the right: a value, or [_indeterminate]; null for none.
+  /// The bar on the right: a value, or [progressUnknown]; null for none.
   final double? bar;
 
   /// "#2": the place in the computer's line, on the right.
@@ -555,72 +440,24 @@ class _Row extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
     final a = author;
-    final quiet = [if (a != null && a.isNotEmpty) a, ?meta].join(' · ');
     final b = bar;
-    final inset = _InCard.of(context) ? 8.0 : 16.0;
-    return InkWell(
+    return ItemRow(
+      cover: CoverImage.id(
+        docId,
+        width: ItemRow.coverWidth,
+        height: ItemRow.coverHeight,
+        title: title,
+      ),
+      title: title,
+      meta: [if (a != null && a.isNotEmpty) a, ?meta].join(' · '),
+      metaKey: metaKey,
+      lines: lines,
+      side: [if (b != null) _BarPct(b), if (place != null) Text(place!)],
+      trailing: trailing,
       onTap: onTap,
       onLongPress: onLongPress,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 76),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            inset,
-            8,
-            trailing == null ? inset : 4,
-            8,
-          ),
-          child: Row(
-            children: [
-              CoverImage.id(docId, width: 40, height: 60, title: title),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (quiet.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      // Wraps: the status ("Waiting for your computer to
-                      // be in reach") must stay readable at any size.
-                      Text(
-                        quiet,
-                        key: metaKey,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: muted,
-                      ),
-                    ],
-                    if (lines.isNotEmpty) const SizedBox(height: 2),
-                    for (final l in lines)
-                      DefaultTextStyle.merge(style: muted, child: l),
-                  ],
-                ),
-              ),
-              if (b != null) ...[const SizedBox(width: 12), _BarPct(b)],
-              if (place != null) ...[
-                const SizedBox(width: 12),
-                Text(place!, style: muted),
-              ],
-              if (trailing != null) ...[const SizedBox(width: 4), trailing!],
-            ],
-          ),
-        ),
-      ),
+      inset: _InCard.of(context) ? Space.s4 : Space.s7,
     );
   }
 }
@@ -632,20 +469,13 @@ class _BarPct extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final known = value != _indeterminate;
+    final known = value != progressUnknown;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SizedBox(
-          width: 56,
-          child: LinearProgressIndicator(
-            value: known ? value : null,
-            minHeight: 3,
-            borderRadius: BorderRadius.circular(Radii.xs),
-          ),
-        ),
+        SizedBox(width: 56, child: ProgressLine(value: known ? value : null)),
         if (known) ...[
-          const SizedBox(width: 8),
+          const SizedBox(width: Space.s4),
           SizedBox(
             width: 34,
             child: Text(
@@ -662,9 +492,6 @@ class _BarPct extends StatelessWidget {
     );
   }
 }
-
-/// [_Row.bar] value for a bar that is moving without a known amount.
-const _indeterminate = -1.0;
 
 /// The computer's side in a few words, for a row's quiet line: "about
 /// 8 min left", "62% prepared", "Waiting".
@@ -691,11 +518,16 @@ class _QueueHeldNote extends StatelessWidget {
     final muted = theme.colorScheme.onSurfaceVariant;
     return Padding(
       key: const Key('queue-held'),
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      padding: const EdgeInsets.fromLTRB(
+        Space.s7,
+        Space.s2,
+        Space.s7,
+        Space.s2,
+      ),
       child: Row(
         children: [
           Icon(Icons.pause_circle_outline_rounded, size: 16, color: muted),
-          const SizedBox(width: 8),
+          const SizedBox(width: Space.s4),
           Expanded(
             child: Text(
               q.paused
@@ -728,8 +560,9 @@ class _QueueRow extends StatelessWidget {
     place: i.isGenerating ? null : '#${i.position + 1}',
     // Not on this phone: a tap starts saving it here (the row then turns
     // into the book's download, its circle filling as parts arrive).
-    trailing: _DownloadCircle(
+    trailing: ProgressButton(
       key: Key('download-${i.docId}'),
+      what: 'on this phone',
       tooltip: 'Download "${i.title}" to this phone',
       icon: Icons.arrow_downward_rounded,
       onPressed: () => Deps.of(context).downloads.startBook(
@@ -744,66 +577,6 @@ class _QueueRow extends StatelessWidget {
       ),
     ),
   );
-}
-
-/// Netflix-style download button: a ↓ in a circle before the download, then
-/// a ring filling with how much is on the phone (pause in the middle; a ↓
-/// again while paused). [value] null draws the plain circle; [_indeterminate]
-/// a spinning ring (the size isn't known yet).
-class _DownloadCircle extends StatelessWidget {
-  const _DownloadCircle({
-    super.key,
-    required this.tooltip,
-    required this.icon,
-    required this.onPressed,
-    this.value,
-  });
-  final String tooltip;
-  final IconData icon;
-  final VoidCallback onPressed;
-  final double? value;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final v = value;
-    final known = v != null && v != _indeterminate;
-    return Semantics(
-      value: known
-          ? '${(v.clamp(0.0, 1.0) * 100).floor()}% on this phone'
-          : null,
-      child: IconButton(
-        tooltip: tooltip,
-        onPressed: onPressed,
-        icon: SizedBox.square(
-          dimension: 30,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              if (v == null)
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: cs.onSurfaceVariant, width: 1.5),
-                  ),
-                  child: const SizedBox.expand(),
-                )
-              else
-                SizedBox.expand(
-                  child: CircularProgressIndicator(
-                    value: known ? v.clamp(0.0, 1.0) : null,
-                    strokeWidth: 2.5,
-                    color: cs.primary,
-                    backgroundColor: inactiveTrack(cs),
-                  ),
-                ),
-              Icon(icon, size: 16),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// An audiobook file (M4B / MP3) the computer is making for this phone.
@@ -838,7 +611,7 @@ class _ExportRow extends StatelessWidget {
         );
     } else if (e.isDone) {
       final failed = active?.status == ActiveStatus.failed;
-      if (!failed) bar = _indeterminate;
+      if (!failed) bar = progressUnknown;
       if (failed) {
         lines
           ..add(
@@ -868,7 +641,7 @@ class _ExportRow extends StatelessWidget {
       }
     } else {
       final f = e.fraction;
-      bar = f > 0 ? f : _indeterminate;
+      bar = f > 0 ? f : progressUnknown;
       lines.add(
         Text(
           exportProgressText(stage: e.stage, message: e.message, fraction: f),
@@ -930,7 +703,7 @@ class _TransferRow extends StatelessWidget {
       meta: failed
           ? a.chapters
           : [?a.chapters, 'Downloading to this phone'].join(' · '),
-      bar: failed ? null : (f ?? _indeterminate),
+      bar: failed ? null : (f ?? progressUnknown),
       lines: [
         if (failed) ...[
           FailedExport(
@@ -969,10 +742,10 @@ class _RowActions extends StatelessWidget {
   final List<Widget> children;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 4),
+    padding: const EdgeInsets.only(top: Space.s2),
     child: OverflowBar(
       alignment: MainAxisAlignment.end,
-      spacing: 8,
+      spacing: Space.s4,
       overflowAlignment: OverflowBarAlignment.end,
       children: children,
     ),
@@ -1114,8 +887,9 @@ class _PartsRow extends StatelessWidget {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _DownloadCircle(
+              ProgressButton(
                 key: Key('ring-${b.docId}'),
+                what: 'on this phone',
                 tooltip: paused
                     ? 'Resume download'
                     : b.status == BookDownloadStatus.offline
@@ -1124,7 +898,7 @@ class _PartsRow extends StatelessWidget {
                 icon: paused
                     ? Icons.arrow_downward_rounded
                     : Icons.pause_rounded,
-                value: p.total == 0 ? _indeterminate : p.fraction,
+                value: p.total == 0 ? progressUnknown : p.fraction,
                 onPressed: () =>
                     paused ? dm.resumeBook(b.docId) : dm.pauseBook(b.docId),
               ),
@@ -1292,7 +1066,7 @@ class _BookTile extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.fromLTRB(Space.s7, 0, Space.s7, Space.s4),
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(

@@ -19,6 +19,12 @@ function files(dir: string, ext: RegExp): string[] {
   });
 }
 
+function testFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? testFiles(join(dir, e.name)) : /\.test\.tsx$/.test(e.name) ? [join(dir, e.name)] : [],
+  );
+}
+
 const rel = (p: string) => relative(SRC, p).split("\\").join("/");
 const outsideUi = (p: string) => !rel(p).startsWith("ui/");
 const sources = files(SRC, /\.tsx?$/).filter(outsideUi);
@@ -34,6 +40,7 @@ const COUNTED: Record<string, RegExp> = {
   svg: /<svg\b/g,
   menu: /role="menu"/g,
   dialog: /role="dialog"/g,
+  alertdialog: /role="alertdialog"/g,
 };
 
 /** Old feature button classes whose look is now <Button>'s or
@@ -156,6 +163,32 @@ function offScale(prop: string, value: string): string | null {
   return null;
 }
 
+/** How a part looks: never set from a feature. Where it sits and how much
+ * room it takes (margin, padding, width, height, opacity to hide it) may be. */
+const LOOK =
+  /^(color|background(-(color|image))?|border(-(top|right|bottom|left))?(-(color|width|style|radius))?|border-.*-radius|box-shadow|font(-(family|size|weight|style))?|letter-spacing|line-height|text-(transform|shadow|decoration.*))$/;
+/** Classes that say what state something is in, on parts and on plain
+ * elements alike. */
+const STATES = new Set(["active", "selected", "current", "danger", "disabled", "is-visible"]);
+
+/** Every class a feature puts on a part: `<Button className="...">`. */
+function classesOnParts(parts: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const tag = new RegExp(`<(${parts.join("|")})\\b((?:[^<>{}]|=>|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*?)\\sclassName=(?:"([^"]+)"|\\{((?:[^{}]|\\{[^{}]*\\})*)\\})`, "g");
+  for (const p of tsx) {
+    for (const m of read(p).matchAll(tag)) {
+      const names = m[3] ?? [...m[4].matchAll(/["`]([^"`$]+)/g)].map((q) => q[1]).join(" ");
+      for (const c of names.split(/\s+/)) if (/^[a-z][\w-]*[a-z0-9]$/.test(c) && !STATES.has(c)) out.set(c, m[1]);
+    }
+  }
+  return out;
+}
+
+const partNames = [...read(join(SRC, "ui/index.ts")).matchAll(/export \{([^}]*)\}/g)]
+  .flatMap((m) => m[1].split(","))
+  .map((n) => n.trim())
+  .filter((n) => /^[A-Z]/.test(n));
+
 function count(text: string): Record<string, number> {
   const out: Record<string, number> = {};
   for (const [k, re] of Object.entries(COUNTED)) {
@@ -174,7 +207,7 @@ describe("atomic design guard", () => {
   it("features don't wire dialog hooks by hand (<Modal> does)", () => {
     const bad = sources
       .filter((p) => !MAY_USE_DIALOG_HOOKS.some((ok) => rel(p).startsWith(ok)))
-      .filter((p) => /from "[./]*lib\/(useEscapeToClose|useModalFocus)"/.test(read(p)))
+      .filter((p) => /import[^;]*\b(useEscapeToClose|useModalFocus)\b/.test(read(p)))
       .map(rel);
     expect(bad, "a dialog is a <Modal>; it handles Escape and focus").toEqual([]);
   });
@@ -271,10 +304,42 @@ describe("atomic design guard", () => {
 
   it("the gallery shows every part", () => {
     const gallery = read(join(SRC, "gallery/Gallery.tsx"));
-    const parts = [...read(join(SRC, "ui/index.ts")).matchAll(/export \{([^}]*)\}/g)]
-      .flatMap((m) => m[1].split(","))
-      .map((n) => n.trim())
-      .filter((n) => /^[A-Z]/.test(n));
-    expect(parts.filter((n) => !new RegExp(`<${n}\\b`).test(gallery)), "add it to src/gallery/Gallery.tsx").toEqual([]);
+    expect(partNames.filter((n) => !new RegExp(`<${n}\\b`).test(gallery)), "add it to src/gallery/Gallery.tsx").toEqual([]);
+  });
+
+  it("a feature's CSS on a part is layout, not its look", () => {
+    // <Surface> has no look but its tokens: the background is the feature's.
+    const on = classesOnParts(partNames.filter((n) => n !== "Surface"));
+    expect(on.size).toBeGreaterThan(100); // the search itself still works
+    const bad: string[] = [];
+    for (const p of css.filter((f) => !rel(f).startsWith("gallery/"))) {
+      const text = read(p).replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "));
+      for (const m of text.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+        const look = m[2].split(";").map((d) => d.split(":")[0].trim()).filter((d) => LOOK.test(d));
+        if (look.length === 0) continue;
+        for (const sel of m[1].split(/,(?![^(]*\))/)) {
+          // Only what the rule is about: the last element, and not ::before.
+          const last = sel.replace(/:(not|has)\([^)]*\)/g, "").trim().split(/[\s>+~]+/).pop() ?? "";
+          if (last.includes("::")) continue;
+          const hit = [...last.matchAll(/\.([\w-]+)/g)].map((c) => c[1]).find((c) => on.has(c));
+          if (hit) bad.push(`${rel(p)}: ${sel.trim()} sets ${look.join(", ")} on a <${on.get(hit)}>`);
+        }
+      }
+    }
+    expect(bad, "add a variant to the part, or style the element around it").toEqual([]);
+  });
+
+  it("parts are built from parts: ui/ imports nothing from outside it", () => {
+    const bad = files(join(SRC, "ui"), /\.tsx?$/).flatMap((p) =>
+      [...read(p).matchAll(/from "((?:\.\.\/)+[^"]*)"/g)]
+        .filter((m) => rel(join(p, "..", m[1])).split("/")[0] !== "ui")
+        .map((m) => `${rel(p)}: ${m[1]}`),
+    );
+    expect(bad, "take it as a prop, or move it into ui/").toEqual([]);
+  });
+
+  it("every part has a test in ui/", () => {
+    const tests = testFiles(join(SRC, "ui")).map(read).join("\n");
+    expect(partNames.filter((n) => !new RegExp(`<${n}\\b`).test(tests))).toEqual([]);
   });
 });

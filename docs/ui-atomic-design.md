@@ -112,6 +112,11 @@ and delete the rule. The guard allows `.ui-` classes only inside such a
 
 - dialog markup (`modal-overlay`, `className="modal…"`) appears outside
   `ui/`,
+- a feature writes its own `role="alertdialog"` (use `<InlineConfirm>`);
+- a feature's CSS changes a part's look: a colour, border, shadow or font on a
+  class that sits on a part. Margins, width, padding and placement are fine;
+- a file in `ui/` imports something from outside `ui/`;
+- a part has no test in `ui/`;
 - a feature imports `useEscapeToClose` or `useModalFocus` (except the
   files listed in the test, which aren't dialogs),
 - a CSS file outside `ui/` styles a `.ui-` class,
@@ -132,8 +137,10 @@ instead. A new file needs no entry because it should have no raw controls.
 
 The phone has the same guard in `apps/mobile/test/atomic_guard_test.dart`:
 a screen that writes `AlertDialog`/`showDialog`, `showModalBottomSheet`,
-`SnackBar(`, `SnackBarAction` or a `Color(0x…)` fails it. There is no
-baseline there: every screen already uses the parts.
+`SnackBar(`, `SnackBarAction`, a progress bar or spinner, a `Color(0x…)`, or a
+corner or gap that isn't from `Radii` or `Space` fails it, and so does a part
+without a test in `test/ui_parts_test.dart`. There is no baseline there: every
+screen already uses the parts.
 
 ## Checklist for a UI change
 

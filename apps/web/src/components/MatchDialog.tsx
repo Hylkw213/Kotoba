@@ -8,7 +8,7 @@ import { sentencePlace } from "../lib/learning";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { useLearningStore } from "../store/learning";
 import { useReaderStore } from "../store/reader";
-import { Button, Checkbox, ErrorText, Hint, Modal } from "../ui";
+import { Button, Checkbox, ErrorText, Hint, Modal, ModalFooter } from "../ui";
 
 const AROUND = 6;
 const MORE = 15;
@@ -91,17 +91,17 @@ export function MatchDialog({ sentenceIds }: { sentenceIds: string[] }) {
           </div>
         )}
         {save.error && <ErrorText>{save.error}</ErrorText>}
-        <div className="edition-actions">
-          <Button onClick={close}>Cancel</Button>
-          <Button
-            variant="primary"
-            disabled={!theirs || save.pending}
-            onClick={() => void save.run(() => fixMatch(docId, sentenceIds, [...chosen])).then((ok) => ok && close())}
-          >
-            Save
-          </Button>
-        </div>
       </div>
+      <ModalFooter>
+        <Button onClick={close}>Cancel</Button>
+        <Button
+          variant="primary"
+          disabled={!theirs || save.pending}
+          onClick={() => void save.run(() => fixMatch(docId, sentenceIds, [...chosen])).then((ok) => ok && close())}
+        >
+          Save
+        </Button>
+      </ModalFooter>
     </Modal>
   );
 }

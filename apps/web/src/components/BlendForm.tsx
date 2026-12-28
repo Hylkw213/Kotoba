@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { BlendComponent } from "../api/types";
 import { ListenButton, type Listen } from "./ListenButton";
 import { IconClose } from "../ui/icons";
-import { Button, IconButton, Slider, TextInput } from "../ui";
+import { Button, ButtonRow, IconButton, Slider, TextInput } from "../ui";
 
 export const MIN_BLEND = 2;
 export const MAX_BLEND = 4;
@@ -110,20 +110,24 @@ export function BlendForm({
           onChange={(e) => setName(e.target.value)}
         />
       )}
-      <div className="voice-picker-confirm-actions">
-        <ListenButton
+      <ButtonRow
+        align="end"
+        start={
+          <ListenButton
           listen={listen}
           recipe={JSON.stringify(components)}
           make={() => onTry(components)}
           disabled={!enough || busy}
         />
+        }
+      >
         <Button className="voice-picker-manage" onClick={onCancel}>
           Cancel
         </Button>
         <Button variant="primary" type="submit" className="settings-save" disabled={!ready}>
           {busy ? "Creating…" : "Create and use"}
         </Button>
-      </div>
+      </ButtonRow>
     </form>
   );
 }

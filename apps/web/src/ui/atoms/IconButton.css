@@ -56,6 +56,7 @@
   .ui-icon-button--overlay {
     border-radius: 50%;
     background: color-mix(in srgb, var(--bg-raised) 85%, transparent);
+    box-shadow: var(--shadow-raised);
     color: var(--text);
   }
   .ui-icon-button--overlay:hover:not(:disabled),

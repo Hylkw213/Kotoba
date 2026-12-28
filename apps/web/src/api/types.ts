@@ -247,7 +247,7 @@ export type GenerationItem = components["schemas"]["GenerationItem"];
  *   queued, or the playing doc isn't actually being synthesized right
  *   now. Render this as its own row ("generating because you're
  *   listening"), not folded into the queue list -- see
- *   `GenerationPanel.tsx`.
+ *   `QueueTab.tsx`.
  * - `rate_chunks_per_s`: chunks/second over a recent rolling window, or
  *   null when there isn't enough recent throughput to say anything
  *   honest (see `Scheduler.recent_chunk_rate`) -- never a fabricated
@@ -780,7 +780,7 @@ export interface GpuStatus {
  * `globalEventsUrl`) publishes the FULL `GenerationState` on every queue
  * mutation and on auto-dequeue at completion -- deliberately NOT on every
  * finished chunk (the panel's own poll covers the moving numbers, see
- * `GenerationPanel.tsx`). Aliased like `EngineStatusEvent` since the
+ * `QueueTab.tsx`). Aliased like `EngineStatusEvent` since the
  * payload IS the resting shape, not a bespoke event body. */
 export type GenerationQueueEvent = GenerationState;
 

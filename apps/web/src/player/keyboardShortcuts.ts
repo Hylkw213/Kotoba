@@ -32,7 +32,7 @@
  * modal itself — not by this module.
  */
 
-import { isModalOpen } from "../lib/modalState";
+import { isModalOpen } from "../ui/hooks/modalState";
 import { SPEED_KEY_STEP, SPEED_STEP, clampSpeed } from "./constants";
 
 export interface KeyboardShortcutActions {

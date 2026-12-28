@@ -8,6 +8,7 @@ import '../player/audio_backend.dart';
 import '../player/voice_sample_player.dart';
 import '../state/phone_voices.dart';
 import 'voice_tile.dart';
+import '../theme/tokens.dart';
 
 /// Plays the samples of the phone's voices; tests put a fake here.
 AudioBackend Function() phoneVoiceSampleBackend = JustAudioBackend.new;
@@ -76,7 +77,7 @@ class PhoneVoiceSettingsTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListTile(
     key: const Key('phone-voice-android-settings'),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+    contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
     title: const Text('Get more voices'),
     subtitle: const Text("In Android's text-to-speech settings"),
     trailing: const Icon(Icons.open_in_new_rounded),

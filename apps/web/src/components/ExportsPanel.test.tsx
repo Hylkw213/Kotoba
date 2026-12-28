@@ -195,7 +195,7 @@ describe("ExportsPanel Send to phone", () => {
   it("is hidden without a bridge or without paired phones", async () => {
     install(null);
     await mount();
-    expect(container.textContent).toContain("Download");
+    expect(container.querySelector('a[aria-label="Download"]')).not.toBeNull();
     expect(sendBtn()).toBeNull();
     act(() => root.unmount());
     root = createRoot(container);
@@ -277,7 +277,7 @@ describe("ExportsPanel delivered export", () => {
   it("keeps Download for a delivered export whose file is still present", async () => {
     await mountWith({ ...base, delivered_at: "2026-11-12T10:00:00Z", file_present: true });
     expect(container.textContent).not.toContain("On your phone");
-    expect(container.textContent).toContain("Download");
+    expect(container.querySelector('a[aria-label="Download"]')).not.toBeNull();
   });
 
   it("asks before cancelling a running export (inline confirm, shows progress)", async () => {

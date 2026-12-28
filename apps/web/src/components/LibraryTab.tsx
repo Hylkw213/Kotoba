@@ -39,7 +39,7 @@ import { learningNote, referenceStatusText } from "../lib/referenceStatus";
 import { firstFolder } from "../lib/firstFolder";
 import { useReferences } from "../lib/useReferences";
 import { normalizeForSearch } from "../lib/bookSearch";
-import { Button, EmptyState, ErrorText, PageHeader, SearchField, SelectMenu, TextInput } from "../ui";
+import { Button, ButtonRow, EmptyState, ErrorText, PageHeader, SearchField, SelectMenu, TextInput } from "../ui";
 
 const SORT_OPTIONS = [(["recent", "title"] as const).map((k) => [k, `Sort: ${LIBRARY_SORT_LABELS[k]}`] as const)];
 const groupOption = (k: LibraryGroup) => [k, `Group: ${LIBRARY_GROUP_LABELS[k]}`] as const;
@@ -236,7 +236,7 @@ export function LibraryTab({
       <EmptyState
         title="No books yet"
         action={
-          <div className="library-first-actions">
+          <ButtonRow>
             {onAdd && <AddBooksButton primary onFiles={setChosen} onLearn={learn} />}
             {settings.library_folder_path ? (
               <Button disabled={looking} onClick={() => void lookAgain()}>
@@ -247,7 +247,7 @@ export function LibraryTab({
                 Choose a library folder
               </Button>
             )}
-          </div>
+          </ButtonRow>
         }
       >
         {settings.library_folder_path

@@ -2,11 +2,27 @@ import { useEffect, useRef, useState } from "react";
 import { readBookPreview, type BookPreview } from "../lib/bookPreview";
 import { formatBytes } from "../lib/format";
 import { useAsyncAction } from "../lib/useAsyncAction";
-import { useWindowDrop } from "../lib/useWindowDrop";
+import { useWindowDrop } from "../ui/hooks/useWindowDrop";
 import { useCollectionsStore } from "../store/collections";
 import { useReaderStore } from "../store/reader";
 import { EXTENSIONS, fileProblem, MIME_TYPES, runSummary, useUploadsStore } from "../store/uploads";
-import { Button, Chip, ErrorText, FilePicker, HiddenFileInput, Hint, IconButton, Menu, MenuItem, Modal, TextInput, useDropdown } from "../ui";
+import {
+  Button,
+  ButtonRow,
+  Chip,
+  Cover,
+  ErrorText,
+  FilePicker,
+  HiddenFileInput,
+  Hint,
+  IconButton,
+  ItemRow,
+  Menu,
+  MenuItem,
+  Modal,
+  TextInput,
+  useDropdown,
+} from "../ui";
 import { IconClose, IconNavBooks, IconTranslation } from "../ui/icons";
 
 const ACCEPT = [...MIME_TYPES, ...EXTENSIONS].join(",");
@@ -78,22 +94,19 @@ function ChosenFile({ file, onLeaveOut }: { file: File; onLeaveOut: () => void }
   const [stem, type] = nameParts(file.name);
   const title = book?.title || stem;
   return (
-    <li>
-      <span className="add-books-cover" aria-hidden="true">
-        {cover ? <img src={cover} alt="" onError={() => setCover(null)} /> : type === "MARKDOWN" ? "MD" : type.slice(0, 5)}
-      </span>
-      <span className="add-books-file">
-        <span className="add-books-name" title={file.name}>{title}</span>
-        {problem ? (
-          <ErrorText as="span">{problem}</ErrorText>
-        ) : (
-          <Hint as="span" className="add-books-about">{[book?.author, type, formatBytes(file.size)].filter(Boolean).join(" · ")}</Hint>
-        )}
-      </span>
-      <IconButton label={`Leave out ${title}`} size="sm" onClick={onLeaveOut}>
-        <IconClose />
-      </IconButton>
-    </li>
+    <ItemRow
+      cover={<Cover size="sm" src={cover} mark={type === "MARKDOWN" ? "MD" : type.slice(0, 5)} onError={() => setCover(null)} />}
+      title={title}
+      tip={file.name}
+      meta={problem ? undefined : [book?.author, type, formatBytes(file.size)].filter(Boolean).join(" · ")}
+      trailing={
+        <IconButton label={`Leave out ${title}`} size="sm" onClick={onLeaveOut}>
+          <IconClose />
+        </IconButton>
+      }
+    >
+      {problem && <ErrorText as="span">{problem}</ErrorText>}
+    </ItemRow>
   );
 }
 
@@ -193,7 +206,7 @@ export function AddBooksDialog({ chosen, shown, onAdd, onOpen, onClose }: {
           )}
         </div>
         {action.error && <ErrorText>{action.error}</ErrorText>}
-        <div className="add-books-actions">
+        <ButtonRow align="end">
           {readable.length === 1 && (
             <Button disabled={action.pending} onClick={() => void openOnly()}>
               Open without adding
@@ -202,7 +215,7 @@ export function AddBooksDialog({ chosen, shown, onAdd, onOpen, onClose }: {
           <Button className="add-books-submit" type="submit" variant="primary" disabled={readable.length === 0 || action.pending}>
             {readable.length > 1 ? `Add ${readable.length} books` : "Add book"}
           </Button>
-        </div>
+        </ButtonRow>
       </form>
     </Modal>
   );

@@ -3,7 +3,7 @@ import * as api from "../api/client";
 import type { FailedPart, GenerationItem, LogsLocation } from "../api/types";
 import { writeClipboard } from "../lib/clipboard";
 import { getDesktopBridge } from "../lib/desktop";
-import { Button, ErrorText, Modal } from "../ui";
+import { Button, ErrorText, Modal, ModalFooter } from "../ui";
 
 /** The plain-text report "Copy report" puts on the clipboard: enough to
  * file an issue without opening the log folder first. */
@@ -128,19 +128,19 @@ export function FailedPartsDialog({ item, onClose }: { item: GenerationItem; onC
           </p>
         )}
       </div>
-      <div className="failed-parts-actions">
-        <Button size="sm" ref={copyRef} className="dl-ghost" onClick={() => void copy()} disabled={!parts && !loadError}>
+      <ModalFooter>
+        <Button size="sm" ref={copyRef} onClick={() => void copy()} disabled={!parts && !loadError}>
           Copy report
         </Button>
         {canOpen && (
-          <Button size="sm" className="dl-ghost" onClick={() => void openLogs()}>
+          <Button size="sm" onClick={() => void openLogs()}>
             Open log folder
           </Button>
         )}
-        <Button size="sm" className="dl-ghost" onClick={onClose}>
+        <Button size="sm" onClick={onClose}>
           Close
         </Button>
-      </div>
+      </ModalFooter>
     </Modal>
   );
 }

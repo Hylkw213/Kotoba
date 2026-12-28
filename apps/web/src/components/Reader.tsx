@@ -185,9 +185,7 @@ function ListenView({ docId, title, hasCover, chapterTitle }: {
 }) {
   return (
     <div className="listen-view">
-      <div className="listen-view-cover">
-        <CoverThumb docId={docId} src={docCoverUrl(docId)} hasCover={hasCover} />
-      </div>
+      <CoverThumb size="hero" className="listen-view-cover" docId={docId} src={docCoverUrl(docId)} hasCover={hasCover} />
       <div className="listen-view-title">{title}</div>
       {chapterTitle && <div className="listen-view-chapter">{chapterTitle}</div>}
     </div>
@@ -329,9 +327,7 @@ function ReaderSkeleton({
       <div className="reader-main">
         <div className="reader-loading" aria-hidden="true">
           {docId && (
-            <div className="reader-loading-cover">
-              <CoverThumb docId={docId} src={docCoverUrl(docId)} hasCover={hasCover} />
-            </div>
+            <CoverThumb size="hero" className="reader-loading-cover" docId={docId} src={docCoverUrl(docId)} hasCover={hasCover} />
           )}
           {title && <div className="reader-loading-title">{title}</div>}
           <div className="reader-loading-bar" />

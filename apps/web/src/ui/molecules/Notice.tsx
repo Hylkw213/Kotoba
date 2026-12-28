@@ -8,10 +8,12 @@ import "./Notice.css";
  * engine isn't answering"). It informs; what failed because of the user's
  * own click is an <ErrorText> next to that click.
  * - `status` puts a coloured dot before it.
+ * - `floating` for one that lies over a text: solid, with an outline.
  * - `action` is a small Button; `onDismiss` adds the ✕ (say what it hides
  *   in `dismissLabel`). Both sit at the right end. */
 export function Notice({
   status,
+  floating,
   action,
   onDismiss,
   dismissLabel = "Dismiss",
@@ -20,13 +22,14 @@ export function Notice({
   ...rest
 }: HTMLAttributes<HTMLDivElement> & {
   status?: StatusTone;
+  floating?: boolean;
   action?: ReactNode;
   onDismiss?: () => void;
   dismissLabel?: string;
   children: ReactNode;
 }) {
   return (
-    <div className={cx("ui-notice", className)} {...rest}>
+    <div className={cx("ui-notice", floating && "ui-notice--floating", className)} {...rest}>
       {status && <StatusDot tone={status} />}
       <span className="ui-notice-text">{children}</span>
       {action}

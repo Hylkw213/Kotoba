@@ -8,8 +8,8 @@ screen builds one of these by hand.
 | Level | Folder | Parts |
 |---|---|---|
 | tokens | `lib/theme/tokens.dart` (generated: `docs/design-system.md`), `kotoba_theme.dart` | colours, text styles, button and sheet themes |
-| atoms | `atoms/` | `PlayButton`, `TouchIconButton`, `OptionButton`, `DangerTextButton`, `IconLabelButton`, `TurtleIcon` |
-| molecules | `molecules/` | `NoticeBanner`, `showConfirmDialog`, `showTextInputDialog`, `showSheet`, `showTopSheet`, `DropdownChip`, `showMessage` / `messageSnackBar`, `TaskProgress` |
+| atoms | `atoms/` | `PlayButton`, `TouchIconButton`, `OptionButton`, `DangerTextButton`, `IconLabelButton`, `TurtleIcon`, `ProgressLine`, `Loading`, `ProgressButton`, `SampleButton` |
+| molecules | `molecules/` | `NoticeBanner`, `showConfirmDialog`, `showTextInputDialog`, `showSheet`, `showTopSheet`, `DropdownChip`, `showMessage` / `messageSnackBar`, `TaskProgress`, `SectionHeader`, `SectionTitle`, `GroupCard`, `ItemRow`, `ItemHeader` |
 
 - **`PlayButton(playing, onPressed, busy, large)`**: the round filled
   play/pause button (mini player, player, the computer's remote). `busy`
@@ -22,6 +22,22 @@ screen builds one of these by hand.
 - **`IconLabelButton(icon, label, active)`**: an icon over a short label
   (the player's speed, chapters, sleep, bookmark row).
 - **`TurtleIcon(active)`**: the desktop's turtle, which Material lacks.
+- **`ProgressLine(value, size, label)`**: every thin bar. `size` `edge` (2,
+  along a player bar), `row` (3), `task` (4). A null `value` just moves.
+- **`Loading(inset)`**: the spinner while a page loads; `inset` in a list or a
+  sheet.
+- **`ProgressButton(value, icon, what)`**: a button in a ring that fills
+  (saving a book to the phone).
+- **`SampleButton(name, playing, loading)`**: hear a voice.
+- **`SectionHeader(text, count, small, rule, trailing, inset)`**: every
+  heading over a part of a page, with the room around it. `small` is a muted
+  label over a group (settings); `rule` runs a line to `trailing` (Downloads).
+  **`SectionTitle`** is the heading alone, inside a card.
+- **`GroupCard(children, strong)`**: the quiet rounded box: a group of settings;
+  `strong`, a shade darker, for the books being prepared.
+- **`ItemRow(cover, title, meta, lines, side, trailing)`**: a book in a list:
+  its cover, the title over a quiet line, what is going on, its button.
+  **`ItemHeader`** is the same at the top of a sheet of actions.
 - **`NoticeBanner(message, icon, isError, edgeToEdge, actionLabel)`**: a
   notice with one action; `edgeToEdge` under an app bar, otherwise an
   inset card (the player).

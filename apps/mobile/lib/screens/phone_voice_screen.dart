@@ -10,6 +10,8 @@ import '../protocol/models.dart';
 import '../state/local_books.dart';
 import '../state/text_library.dart';
 import '../widgets/phone_voice_tile.dart';
+import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 /// Settings > Listening > Phone voice: when Android's own voice reads, and
 /// which one for each language in the library.
@@ -68,21 +70,16 @@ class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
     final t = Theme.of(context);
     Widget note(String text, {Key? key}) => Padding(
       key: key,
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+      padding: const EdgeInsets.fromLTRB(
+        Space.s9,
+        Space.s4,
+        Space.s9,
+        Space.s4,
+      ),
       child: Text(
         text,
         style: t.textTheme.bodyMedium?.copyWith(
           color: t.colorScheme.onSurfaceVariant,
-        ),
-      ),
-    );
-    Widget head(String text) => Padding(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 4),
-      child: Semantics(
-        header: true,
-        child: Text(
-          text,
-          style: t.textTheme.labelLarge?.copyWith(color: t.colorScheme.primary),
         ),
       ),
     );
@@ -93,7 +90,7 @@ class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
         builder: (context, _) {
           final found = v.found;
           return ListView(
-            padding: const EdgeInsets.only(bottom: 32),
+            padding: const EdgeInsets.only(bottom: Space.s10),
             children: [
               note(
                 "Android's own voice reads a book on the phone itself: "
@@ -112,7 +109,7 @@ class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
                         RadioListTile<PhoneVoiceMode>(
                           key: Key('phone-voice-mode-${m.name}'),
                           contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
+                            horizontal: Space.s6,
                           ),
                           value: m,
                           title: Text(m.label),
@@ -124,10 +121,7 @@ class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
                   v.mode != PhoneVoiceMode.off ||
                   (widget.local?.docs.isNotEmpty ?? false)) ...[
                 if (found == null)
-                  const Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Center(child: CircularProgressIndicator()),
-                  )
+                  const Loading(inset: true)
                 else if (!found.hasEngine)
                   note(
                     PhoneVoiceProblem.noEngine.message(null),
@@ -135,7 +129,11 @@ class _PhoneVoiceScreenState extends State<PhoneVoiceScreen> {
                   )
                 else
                   for (final l in _languages(context)) ...[
-                    head('${languageName(l)} books'),
+                    SectionHeader(
+                      '${languageName(l)} books',
+                      small: true,
+                      inset: Space.s9,
+                    ),
                     if (v.voicesFor(l).isEmpty)
                       note(PhoneVoiceProblem.noVoice.message(l)),
                     for (final a in v.voicesFor(l))

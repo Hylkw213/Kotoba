@@ -92,7 +92,10 @@ void main() {
     expect(bar.width, t.view.physicalSize.width / t.view.devicePixelRatio);
     expect(bar.height, 64);
     final prog = t.widget<LinearProgressIndicator>(
-      find.byKey(const Key('mini-progress')),
+      find.descendant(
+        of: find.byKey(const Key('mini-progress')),
+        matching: find.byType(LinearProgressIndicator),
+      ),
     );
     expect(prog.minHeight, 2);
 

@@ -120,22 +120,24 @@ export function ContinueRow({
       </SectionTitle>
       <div className="continue-row-viewport">
         {arrows.left && (
-          <IconButton variant="quiet"
-            className="continue-row-arrow continue-row-arrow-left"
+          <span className="continue-row-arrow continue-row-arrow-left">
+            <IconButton variant="quiet"
             label="Scroll back"
             onClick={() => page(-1)}
           >
             <IconChevronLeft />
           </IconButton>
+          </span>
         )}
         {arrows.right && (
-          <IconButton variant="quiet"
-            className="continue-row-arrow continue-row-arrow-right"
+          <span className="continue-row-arrow continue-row-arrow-right">
+            <IconButton variant="quiet"
             label="Scroll forward"
             onClick={() => page(1)}
           >
             <IconChevronRight />
           </IconButton>
+          </span>
         )}
       <div
         className="continue-row-scroll"
@@ -172,8 +174,13 @@ export function ContinueRow({
               else onSelect(doc.id);
             }}
           >
-            <div className="library-item-cover-wrap">
-              <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} title={doc.title} />
+            <CoverThumb
+              src={api.docCoverUrl(doc.id, doc.cover_version)}
+              hasCover={doc.has_cover}
+              title={doc.title}
+              lift={!selecting}
+              selected={selecting && selected}
+            >
               <NowPlayingBadge docId={doc.id} />
               {/* Not a checkbox: the whole card is the button. */}
               {!selecting && selection && (
@@ -188,7 +195,7 @@ export function ContinueRow({
                 />
               )}
               {selecting && <CoverCheck as="mark" checked={selected} className="library-item-check" />}
-            </div>
+            </CoverThumb>
             <ProgressBar className="continue-bar" value={(doc.reading_progress ?? 0) * 100} label="Reading progress" />
             <div className="library-item-info">
               <div className="library-item-title">{doc.title}</div>

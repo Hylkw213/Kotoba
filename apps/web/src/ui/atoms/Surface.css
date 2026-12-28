@@ -1,0 +1,42 @@
+/* <Surface>. Tokens: ../tokens.css. */
+@layer ui {
+  /* What the page itself uses, for a popover inside a dark surface. */
+  :root {
+    --page-text: var(--text);
+    --page-text-muted: var(--text-muted);
+    --page-bg-selected: var(--bg-selected);
+    --page-play-bg: var(--play-bg);
+    --page-play-fg: var(--play-fg);
+    --page-focus: var(--focus);
+  }
+  .ui-surface-dark {
+    --text: var(--on-dark);
+    --text-muted: var(--on-dark-muted);
+    --bg-selected: color-mix(in srgb, var(--on-dark) 16%, transparent);
+    --play-bg: var(--on-dark);
+    --play-fg: var(--dark-banner-text);
+    --focus: var(--on-dark-muted);
+    color: var(--text);
+  }
+  .ui-surface-dark .ui-popover {
+    --text: var(--page-text);
+    --text-muted: var(--page-text-muted);
+    --bg-selected: var(--page-bg-selected);
+    --play-bg: var(--page-play-bg);
+    --play-fg: var(--page-play-fg);
+    --focus: var(--page-focus);
+    color: var(--text);
+    text-shadow: none;
+  }
+  /* No dark picture then: the page's own colours. */
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    .ui-surface-dark {
+      --text: var(--page-text);
+      --text-muted: var(--page-text-muted);
+      --bg-selected: var(--page-bg-selected);
+      --play-bg: var(--page-play-bg);
+      --play-fg: var(--page-play-fg);
+      --focus: var(--page-focus);
+    }
+  }
+}

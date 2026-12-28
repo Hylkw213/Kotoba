@@ -24,7 +24,7 @@ import { skipBackS, skipForwardS } from "../player/skipIntervals";
 import "../player.css";
 import "./nowPlaying.css";
 import { formatClock } from "../lib/format";
-import { Button, ErrorText, IconButton, RowButton, Select, Slider, TextButton } from "../ui";
+import { Button, Cover, ErrorText, IconButton, RowButton, Select, Slider, TextButton } from "../ui";
 
 export { STALE_PLAYING_MS, isStale };
 export type { NowPlayingReceived };
@@ -142,13 +142,19 @@ export function NowPlayingBar({
 
   const cover = (
     <RowButton className="np-cover" aria-label={`Open ${state.title ?? "book"}`} tabIndex={docId ? 0 : -1} disabled={!docId} onClick={() => docId && onOpen(docId)}>
-      {docId ? <CoverThumb docId={docId} src={docCoverUrl(docId)} hasCover /> : <span className="np-cover-blank" />}
+      {docId ? (
+        <CoverThumb square size={compact ? "xs" : "md"} docId={docId} src={docCoverUrl(docId)} hasCover />
+      ) : (
+        <Cover square size={compact ? "xs" : "md"} />
+      )}
     </RowButton>
   );
   const deviceLine = message ? (
-    <ErrorText as="span" className="now-playing-device now-playing-message" role="status">
-      {message}
-    </ErrorText>
+    <span className="now-playing-device">
+      <ErrorText as="span" role="status">
+        {message}
+      </ErrorText>
+    </span>
   ) : (
     <span className="now-playing-device">
       <PhoneGlyph size={12} className="now-playing-phone" />
@@ -172,6 +178,7 @@ export function NowPlayingBar({
   const toggle = (
     <IconButton
       variant="play"
+      size={compact ? "sm" : "md"}
       className="np-toggle"
       label={state.playing ? "Pause" : "Play"}
       onClick={() => void send({ action: state.playing ? "pause" : "play" })}
@@ -200,9 +207,9 @@ export function NowPlayingBar({
                 ·
               </span>
               {docId ? (
-                <TextButton truncate className="np-title" onClick={() => onOpen(docId)}>
+                <span className="np-title"><TextButton truncate onClick={() => onOpen(docId)}>
                   {titleEl}
-                </TextButton>
+                </TextButton></span>
               ) : (
                 <span className="np-title">{titleEl}</span>
               )}
@@ -223,9 +230,9 @@ export function NowPlayingBar({
       <div className="now-playing-text">
         {deviceLine}
         {docId ? (
-          <TextButton truncate className="np-title" onClick={() => onOpen(docId)}>
+          <span className="np-title"><TextButton truncate onClick={() => onOpen(docId)}>
             {titleEl}
-          </TextButton>
+          </TextButton></span>
         ) : (
           <span className="np-title">{titleEl}</span>
         )}

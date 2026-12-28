@@ -34,7 +34,7 @@ class NoticeBanner extends StatelessWidget {
       children: [
         if (icon != null) ...[
           Icon(icon, color: fg, size: 20),
-          const SizedBox(width: 12),
+          const SizedBox(width: Space.s6),
         ],
         Expanded(
           child: Text(
@@ -61,15 +61,25 @@ class NoticeBanner extends StatelessWidget {
               color: bg,
               child: Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
+                  horizontal: Space.s7,
+                  vertical: Space.s4,
                 ),
                 child: row,
               ),
             )
           : Container(
-              margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+              margin: const EdgeInsets.fromLTRB(
+                Space.s7,
+                Space.s2,
+                Space.s7,
+                Space.s2,
+              ),
+              padding: const EdgeInsets.fromLTRB(
+                Space.s7,
+                Space.s4,
+                Space.s4,
+                Space.s4,
+              ),
               decoration: BoxDecoration(
                 color: bg,
                 borderRadius: BorderRadius.circular(Radii.xl),

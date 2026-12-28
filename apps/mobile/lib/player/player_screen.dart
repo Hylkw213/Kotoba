@@ -428,7 +428,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         ];
                       },
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: Space.s2),
                   ],
                 ),
                 body: SafeArea(
@@ -440,7 +440,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       // Short screens (landscape): one scrolling page.
                       if (box.maxHeight < 520) {
                         return ListView(
-                          padding: const EdgeInsets.only(bottom: 16),
+                          padding: const EdgeInsets.only(bottom: Space.s7),
                           children: [
                             ...banners,
                             _titleBlock(context, center: false, compact: false),
@@ -490,7 +490,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                     builder: (context, area) =>
                                         SingleChildScrollView(
                                           padding: const EdgeInsets.only(
-                                            top: 8,
+                                            top: Space.s4,
                                           ),
                                           child: ConstrainedBox(
                                             constraints: BoxConstraints(
@@ -507,7 +507,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                     bigCover,
                                                     box.maxHeight * 0.42,
                                                   ),
-                                                  const SizedBox(height: 20),
+                                                  const SizedBox(
+                                                    height: Space.s8,
+                                                  ),
                                                   _titleBlock(
                                                     context,
                                                     center: true,
@@ -521,7 +523,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                   ),
                           ),
                           Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.only(bottom: Space.s4),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: controls,
@@ -582,7 +584,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return [
       if (c.choice != null)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+          padding: const EdgeInsets.fromLTRB(Space.s7, 0, Space.s7, Space.s2),
           child: _ChoiceCard(c),
         ),
       if (c.isStream && deps != null) _NewVoiceBanner(c),
@@ -652,7 +654,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             textAlign: center ? TextAlign.center : TextAlign.start,
             style: tt.labelMedium?.copyWith(color: cs.primary),
           ),
-        const SizedBox(height: 4),
+        const SizedBox(height: Space.s2),
         if (chapter.isNotEmpty)
           Text(
             chapter,
@@ -666,7 +668,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           const Skeleton(key: Key('chapter-skeleton'), width: 140, height: 16),
         if (!compact && c.leftOffLabel != null)
           Padding(
-            padding: const EdgeInsets.only(top: 4),
+            padding: const EdgeInsets.only(top: Space.s2),
             child: Text(
               'You left off at ${c.leftOffLabel}',
               key: const Key('left-off-line'),
@@ -678,7 +680,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
     if (center) {
       return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
+        padding: const EdgeInsets.symmetric(horizontal: Space.s9),
         child: SizedBox(width: double.infinity, child: texts),
       );
     }
@@ -689,7 +691,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       curve: Curves.easeOutCubic,
       alignment: Alignment.topLeft,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
+        padding: const EdgeInsets.fromLTRB(
+          Space.s9,
+          Space.s2,
+          Space.s9,
+          Space.s4,
+        ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -699,7 +706,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               height: compact ? 44 : 64,
               natural: true,
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: Space.s6),
             Expanded(child: texts),
           ],
         ),
@@ -740,7 +747,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (waiting) {
       seek = const Padding(
         key: Key('seek-skeleton'),
-        padding: EdgeInsets.symmetric(horizontal: 24, vertical: 22),
+        padding: EdgeInsets.symmetric(horizontal: Space.s9, vertical: Space.s9),
         child: Skeleton(height: 3, radius: 2),
       );
     } else {
@@ -792,7 +799,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 color: covered
                                     ? Colors.transparent
                                     : cs.onSurfaceVariant,
-                                borderRadius: BorderRadius.circular(1),
+                                borderRadius: BorderRadius.circular(Radii.xs),
                               ),
                             ),
                           ),
@@ -810,13 +817,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.symmetric(horizontal: Space.s4),
           child: seek,
         ),
         Padding(
           // Under the ends of the track: 8 outer padding + the slider's
           // 24px overlay inset.
-          padding: const EdgeInsets.symmetric(horizontal: 32),
+          padding: const EdgeInsets.symmetric(horizontal: Space.s10),
           child: waiting
               ? const Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -882,9 +889,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         listenable: c,
         builder: (context, _) => _progressLine(context, cs),
       ),
-      const SizedBox(height: 4),
+      const SizedBox(height: Space.s2),
       Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.symmetric(horizontal: Space.s7),
         child: Row(
           children: [
             Expanded(child: _speedAction(context)),
@@ -892,7 +899,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               Expanded(child: Center(child: turtle)),
             Expanded(child: Center(child: _skipBackButton())),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
+              padding: const EdgeInsets.symmetric(horizontal: Space.s2),
               child: _playButton(cs),
             ),
             Expanded(child: Center(child: _skipForwardButton())),
@@ -913,24 +920,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
     final waiting = c.loading && c.error == null && dur == 0;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
+      padding: const EdgeInsets.fromLTRB(
+        Space.s9,
+        Space.s4,
+        Space.s9,
+        Space.s2,
+      ),
       child: waiting
           ? const Skeleton(key: Key('seek-skeleton'), height: 3, radius: 2)
           : Row(
               children: [
                 Text(formatHms(pos), key: const Key('elapsed'), style: style),
-                const SizedBox(width: 12),
+                const SizedBox(width: Space.s6),
                 Expanded(
-                  child: LinearProgressIndicator(
+                  child: ProgressLine(
                     key: const Key('reading-progress'),
                     value: dur > 0 ? pos / dur : 0,
-                    minHeight: 3,
-                    borderRadius: BorderRadius.circular(Radii.xs),
-                    color: cs.primary,
-                    backgroundColor: inactiveTrack(cs),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: Space.s6),
                 Text(
                   '${approxTime(c)}-${formatHms(dur - pos)}',
                   key: const Key('remaining'),
@@ -938,7 +946,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ),
                 // Sleep is folded away: a running timer still shows.
                 if (c.sleep.active) ...[
-                  const SizedBox(width: 12),
+                  const SizedBox(width: Space.s6),
                   Icon(
                     Icons.bedtime_rounded,
                     key: const Key('sleep-running'),
@@ -950,7 +958,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                   ),
                   if (c.sleepRemaining != null) ...[
-                    const SizedBox(width: 4),
+                    const SizedBox(width: Space.s2),
                     ExcludeSemantics(
                       child: Text(
                         formatHms(c.sleepRemaining!.inMilliseconds),
@@ -1049,14 +1057,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     ColorScheme cs, {
     required bool foldable,
   }) {
-    const gap = SizedBox(width: 4);
+    const gap = SizedBox(width: Space.s2);
     final turtle = _turtle();
     return [
       ListenableBuilder(
         listenable: c,
         builder: (context, _) => _seekAndTimes(context, cs),
       ),
-      const SizedBox(height: 2),
+      const SizedBox(height: Space.s1),
       // The turtle makes it wider than a small phone.
       FittedBox(
         fit: BoxFit.scaleDown,
@@ -1089,11 +1097,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ],
         ),
       ),
-      const SizedBox(height: 4),
+      const SizedBox(height: Space.s2),
       // Always on screen, one line: what is set (speed, a running timer)
       // stays readable without opening anything.
       Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.symmetric(horizontal: Space.s7),
         child: Row(
           children: [
             Expanded(child: _speedAction(context)),
@@ -1121,7 +1129,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       context,
       isScrollControlled: false,
       builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(Space.s7),
         child: ListenableBuilder(
           listenable: c,
           builder: (ctx, _) => Column(
@@ -1165,10 +1173,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: Space.s4),
               Wrap(
-                spacing: 8,
-                runSpacing: 8,
+                spacing: Space.s4,
+                runSpacing: Space.s4,
                 children: [
                   for (final s in speedPresets)
                     ChoiceChip(
@@ -1209,7 +1217,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   controller: scroll,
                   // The last chapter clear of the system navigation bar.
                   padding: EdgeInsets.only(
-                    bottom: MediaQuery.paddingOf(ctx).bottom + 8,
+                    bottom: MediaQuery.paddingOf(ctx).bottom + Space.s4,
                   ),
                   itemExtent: chapterRowExtent(ctx),
                   itemCount: c.chapters.length,
@@ -1248,7 +1256,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// A sheet's title, as the voice and save sheets have one.
   static Widget _sheetTitle(BuildContext context, String text) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+    padding: const EdgeInsets.fromLTRB(Space.s9, Space.s7, Space.s9, Space.s4),
     child: Align(
       alignment: Alignment.centerLeft,
       child: Text(text, style: Theme.of(context).textTheme.titleLarge),
@@ -1272,7 +1280,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
               if (c.sleep.active)
                 Padding(
                   key: const Key('sleep-running'),
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                  padding: const EdgeInsets.fromLTRB(
+                    Space.s9,
+                    0,
+                    Space.s9,
+                    Space.s4,
+                  ),
                   child: Text(
                     left == null
                         ? 'Stops at the end of this chapter'
@@ -1351,8 +1364,8 @@ class _ChoiceCard extends StatelessWidget {
                   key: Key(
                     desktop ? 'choice-newer-desktop' : 'choice-newer-phone',
                   ),
-                  margin: const EdgeInsets.only(left: 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  margin: const EdgeInsets.only(left: Space.s4),
+                  padding: const EdgeInsets.symmetric(horizontal: Space.s3),
                   decoration: BoxDecoration(
                     color: cs.tertiary,
                     borderRadius: BorderRadius.circular(Radii.lg),
@@ -1382,7 +1395,12 @@ class _ChoiceCard extends StatelessWidget {
       margin: EdgeInsets.zero,
       color: cs.tertiaryContainer,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+        padding: const EdgeInsets.fromLTRB(
+          Space.s6,
+          Space.s6,
+          Space.s6,
+          Space.s6,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1391,14 +1409,14 @@ class _ChoiceCard extends StatelessWidget {
               'Continue from:',
               style: tt.bodyMedium?.copyWith(color: cs.onTertiaryContainer),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: Space.s4),
             option(
               desktop: false,
               device: 'This phone',
               place: where(o.phoneChapter, o.phoneMs),
               newer: !o.desktopNewer,
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: Space.s3),
             option(
               desktop: true,
               device: 'Computer',

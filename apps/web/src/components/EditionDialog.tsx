@@ -14,7 +14,7 @@ import { referenceStatusText, STAGES, translatedText } from "../lib/referenceSta
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { useReference } from "../lib/useReference";
 import { useReaderStore } from "../store/reader";
-import { Button, ErrorText, Hint, Modal, SectionTitle, Select, TaskProgress } from "../ui";
+import { Button, ButtonRow, ErrorText, Hint, Modal, SectionTitle, Select, TaskProgress } from "../ui";
 import { PairForm } from "./PairForm";
 import "../learning.css";
 
@@ -210,8 +210,10 @@ export function EditionDialog({ docId, onClose }: { docId: string; onClose: () =
             <ChapterMatches docId={docId} reference={reference} />
           )}
           {action.error && <ErrorText>{action.error}</ErrorText>}
-          <div className="edition-actions">
-            <Button
+          <ButtonRow
+            align="end"
+            start={
+              <Button
               variant="danger"
               disabled={action.pending}
               onClick={() =>
@@ -223,14 +225,15 @@ export function EditionDialog({ docId, onClose }: { docId: string; onClose: () =
             >
               {busy ? "Stop and remove" : "Remove"}
             </Button>
-            <span className="word-popover-spacer" />
+            }
+          >
             {reference.status === "failed" && (
               <Button disabled={action.pending} onClick={() => void action.run(async () => void (await learningApi.retryReference(docId)))}>
                 Try again
               </Button>
             )}
             <Button onClick={() => setChanging(true)}>Choose another</Button>
-          </div>
+          </ButtonRow>
         </div>
       )}
     </Modal>

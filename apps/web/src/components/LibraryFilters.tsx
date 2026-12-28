@@ -121,7 +121,7 @@ export function LibraryFilters({ docs, context, value, onChange }: Props) {
       </span>
       {chip(PREPARED)}
       {value.length > 0 && (
-        <TextButton muted className="filter-clear" onClick={() => onChange([])}>
+        <TextButton muted size="md" className="filter-clear" onClick={() => onChange([])}>
           Clear
         </TextButton>
       )}

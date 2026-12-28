@@ -4,7 +4,7 @@ import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import type { StorageAudio } from "../api/types";
 import { useReaderStore } from "../store/reader";
 import { formatBytes } from "../lib/format";
-import { Button, EmptyState, ErrorText } from "../ui";
+import { Button, EmptyState, ErrorText, InlineConfirm, ItemRow } from "../ui";
 
 /** While a book is being prepared storage changes with no event, so it is
  * re-read on a slow safety net (`storage.changed` covers deletions at once). */
@@ -118,39 +118,36 @@ export function StorageAudioList() {
               ? "Prepared"
               : "Audio made while listening";
             return (
-              <li key={d.doc_id} className="storage-audio-row" data-doc-id={d.doc_id}>
-                <div className="storage-audio-info">
-                  <span className="storage-audio-title" title={d.title}>
-                    {d.title}
-                  </span>
-                  <span className="storage-audio-detail">{detail}</span>
-                  {rowError?.id === d.doc_id && (
-                    <ErrorText as="span" className="settings-error">
-                      {rowError.message}
-                    </ErrorText>
-                  )}
-                </div>
-                <span className="storage-audio-size">{formatBytes(d.audio_bytes)}</span>
-                {confirmId === d.doc_id ? (
-                  <span className="storage-audio-confirm" role="group" aria-label={`Delete audio for ${d.title}`}>
-                    <span className="storage-audio-question">Delete audio? You can prepare it again later.</span>
-                    <Button variant="danger" className="storage-audio-btn storage-audio-danger" onClick={() => void deleteAudio(d.doc_id)}>
-                      Delete
-                    </Button>
-                    <Button className="storage-audio-btn" onClick={() => setConfirmId(null)}>
-                      Cancel
-                    </Button>
-                  </span>
-                ) : (
-                  <Button
-                    className="storage-audio-btn"
-                    aria-label={`Delete audio for ${d.title}`}
-                    onClick={() => setConfirmId(d.doc_id)}
-                  >
-                    Delete audio
-                  </Button>
-                )}
-              </li>
+              <ItemRow
+                key={d.doc_id}
+                className="storage-audio-row"
+                data-doc-id={d.doc_id}
+                title={d.title}
+                tip={d.title}
+                meta={detail}
+                trailing={
+                  <>
+                    <span className="storage-audio-size">{formatBytes(d.audio_bytes)}</span>
+                    {confirmId === d.doc_id ? (
+                      <InlineConfirm
+                        className="storage-audio-confirm"
+                        label={`Delete audio for ${d.title}`}
+                        confirmLabel="Delete"
+                        onConfirm={() => void deleteAudio(d.doc_id)}
+                        onCancel={() => setConfirmId(null)}
+                      >
+                        Delete audio? You can prepare it again later.
+                      </InlineConfirm>
+                    ) : (
+                      <Button aria-label={`Delete audio for ${d.title}`} onClick={() => setConfirmId(d.doc_id)}>
+                        Delete audio
+                      </Button>
+                    )}
+                  </>
+                }
+              >
+                {rowError?.id === d.doc_id && <ErrorText as="span">{rowError.message}</ErrorText>}
+              </ItemRow>
             );
           })}
         </ul>

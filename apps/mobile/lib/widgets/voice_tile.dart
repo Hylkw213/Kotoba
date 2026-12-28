@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../player/voice_sample_player.dart';
+import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 /// One voice in a pick-one list: a play button for its sample, its name, and
 /// optionally a star.
@@ -50,21 +52,18 @@ class VoiceTile extends StatelessWidget {
             ? "Couldn't play this voice"
             : subtitle;
         return ListTile(
-          contentPadding: const EdgeInsets.only(left: 12, right: 24),
+          contentPadding: const EdgeInsets.only(
+            left: Space.s6,
+            right: Space.s9,
+          ),
           selected: selected,
           leading: sample == null
               ? const SizedBox(width: 48)
-              : IconButton(
+              : SampleButton(
                   key: Key('$id-play'),
-                  tooltip: '${on ? 'Stop' : 'Play'} $name',
-                  icon: on && samples.loading
-                      ? const SizedBox.square(
-                          dimension: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Icon(
-                          on ? Icons.stop_rounded : Icons.play_arrow_rounded,
-                        ),
+                  name: name,
+                  playing: on,
+                  loading: samples.loading,
                   onPressed: () {
                     // The book that is playing stops while a sample speaks.
                     final book = Deps.maybeOf(context)?.player?.current;

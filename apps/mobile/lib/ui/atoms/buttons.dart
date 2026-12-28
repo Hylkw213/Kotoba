@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../theme/tokens.dart';
 
 /// An icon button with a set touch size: [size] 48 (the default, an app
 /// bar or a row) or 44 (the player's transport row, where five sit side by
@@ -68,7 +69,7 @@ class OptionButton extends StatelessWidget {
   static const _style = ButtonStyle(
     alignment: Alignment.centerLeft,
     padding: WidgetStatePropertyAll(
-      EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      EdgeInsets.symmetric(horizontal: Space.s6, vertical: Space.s4),
     ),
   );
 

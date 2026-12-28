@@ -14,6 +14,7 @@ import '../protocol/learning.dart';
 import '../state/app_state.dart';
 import '../storage/words_cache.dart';
 import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 /// The words saved on the computer or the phone, with their sentences. The
 /// list as last seen is kept, so it can be read offline; changing it needs
@@ -167,7 +168,7 @@ class _WordsScreenState extends State<WordsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Saved words')),
       body: words == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const Loading()
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
@@ -177,7 +178,7 @@ class _WordsScreenState extends State<WordsScreen> {
                     NoticeBanner(message: e, isError: true),
                   if (words.isEmpty)
                     Padding(
-                      padding: const EdgeInsets.all(24),
+                      padding: const EdgeInsets.all(Space.s9),
                       child: Text(
                         _online
                             ? 'No saved words yet. Tap a word in a book you '

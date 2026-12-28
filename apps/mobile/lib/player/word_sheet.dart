@@ -223,7 +223,7 @@ class _WordSheetState extends State<WordSheet> {
     ].toSet().take(2);
     return Padding(
       key: const Key('word-sheet'),
-      padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+      padding: const EdgeInsets.fromLTRB(Space.s9, 0, Space.s9, Space.s7),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -289,7 +289,7 @@ class _WordSheetState extends State<WordSheet> {
             Text(['In the text: ${w.surface}', ?form].join(', '), style: muted),
           if (also.isNotEmpty)
             Text('Also written ${also.join('、')}', style: muted),
-          const SizedBox(height: 8),
+          const SizedBox(height: Space.s4),
           if (_error case final e?)
             Text(
               e,
@@ -298,7 +298,7 @@ class _WordSheetState extends State<WordSheet> {
               ),
             )
           else if (f == null)
-            const LinearProgressIndicator(),
+            const ProgressLine(value: null),
           Flexible(
             child: SingleChildScrollView(
               child: Column(
@@ -386,7 +386,7 @@ class _WordSheetState extends State<WordSheet> {
               ),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: Space.s4),
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -444,11 +444,8 @@ class _Heading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 12, bottom: 2),
-    child: Semantics(
-      header: true,
-      child: Text(text, style: Theme.of(context).textTheme.labelLarge),
-    ),
+    padding: const EdgeInsets.only(top: Space.s6, bottom: Space.s1),
+    child: SectionTitle(text, small: true, maxLines: 2),
   );
 }
 
@@ -525,7 +522,7 @@ class _InSentenceState extends State<_InSentence> {
               child: Text(_whole ? 'Less of it' : 'Whole passage'),
             ),
           ),
-        if (finding) const LinearProgressIndicator(),
+        if (finding) const ProgressLine(value: null),
       ],
     );
   }
@@ -575,7 +572,7 @@ class _MeaningsState extends State<_Meanings> {
             )
           else
             Padding(
-              padding: const EdgeInsets.only(bottom: 4),
+              padding: const EdgeInsets.only(bottom: Space.s2),
               child: Text.rich(
                 TextSpan(
                   children: [
@@ -634,7 +631,7 @@ class _Entry extends StatelessWidget {
       if (e.kindText.isNotEmpty) e.kindText,
     ].join(' · ');
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: Space.s4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -665,7 +662,7 @@ class _Example extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 6),
+    padding: const EdgeInsets.only(bottom: Space.s3),
     child: Text.rich(
       TextSpan(
         text: text,

@@ -5,15 +5,11 @@ import * as api from "../api/client";
 import type { Document } from "../api/types";
 import { normalizeForSearch } from "../lib/bookSearch";
 import { languageName } from "../lib/language";
-import { Button, EmptyState, Hint, RowButton, SearchField } from "../ui";
+import { Button, ButtonRow, EmptyState, Hint, ItemRow, SearchField, type CoverSize } from "../ui";
 import { CoverThumb } from "./CoverThumb";
 
-export function BookCover({ doc }: { doc: Document }) {
-  return (
-    <span className="pair-cover">
-      <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} />
-    </span>
-  );
+export function BookCover({ doc, size = "2xl" }: { doc: Document; size?: CoverSize }) {
+  return <CoverThumb size={size} src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} />;
 }
 
 export function BookPicker({ books, title, empty, onPick, onBack }: {
@@ -36,22 +32,21 @@ export function BookPicker({ books, title, empty, onPick, onBack }: {
       ) : (
         <div className="edition-books">
           {shown.map((d) => (
-            <RowButton key={d.id} highlight className="edition-book" onClick={() => onPick(d)}>
-              <BookCover doc={d} />
-              <span className="edition-book-text">
-                <span className="edition-book-title">{d.title}</span>
-                <span className="edition-book-meta">
-                  {[d.author, d.language ? languageName(d.language) : "Language not known"].filter(Boolean).join(" · ")}
-                </span>
-              </span>
-            </RowButton>
+            <ItemRow
+              key={d.id}
+              className="edition-book"
+              onPick={() => onPick(d)}
+              cover={<BookCover doc={d} size="sm" />}
+              title={d.title}
+              meta={[d.author, d.language ? languageName(d.language) : "Language not known"].filter(Boolean).join(" · ")}
+            />
           ))}
           {shown.length === 0 && <EmptyState>No book found.</EmptyState>}
         </div>
       )}
-      <div className="edition-actions">
+      <ButtonRow align="end">
         <Button onClick={onBack}>Back</Button>
-      </div>
+      </ButtonRow>
     </>
   );
 }

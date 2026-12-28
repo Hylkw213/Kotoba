@@ -1,13 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { getCachedCover, isVersionedCoverUrl, loadCover } from "../lib/coverCache";
 import { useReaderStore } from "../store/reader";
-import "../cover.css";
+import { Cover, type CoverSize } from "../ui";
 
-/** A book-cover thumbnail, or a plain bordered placeholder box (same
- * aspect ratio) when there's no cover -- shared visual language between
- * the library grid and the lists (sizing/border styling live on the shared
- * `.library-item-cover`/`.library-item-cover-placeholder` classes in
- * `styles.css`).
+/** A book's <Cover>, with its picture loaded: the plain tile when there is
+ * no cover. How it looks (`size`, `square`, ...) is the part's.
  *
  * `hasCover` from the API isn't trusted blindly: a failed load falls back to
  * the same placeholder rather than a broken-image icon.
@@ -22,6 +19,8 @@ export function CoverThumb({
   title,
   version,
   docId,
+  children,
+  ...look
 }: {
   src: string;
   hasCover: boolean;
@@ -29,6 +28,13 @@ export function CoverThumb({
   version?: number | null;
   /** Lets the thumb find the cover version itself when the caller only has an id. */
   docId?: string;
+  size?: CoverSize;
+  square?: boolean;
+  lift?: boolean;
+  selected?: boolean;
+  className?: string;
+  /** What sits on the cover (badges, a tick). */
+  children?: ReactNode;
 }) {
   const storeVersion = useReaderStore((s) => (docId && version === undefined ? s.documents.find((d) => d.id === docId)?.cover_version : undefined));
   const v = version ?? storeVersion ?? null;
@@ -59,26 +65,20 @@ export function CoverThumb({
     };
   }, [url, hasCover, cached]);
 
-  const placeholder = (
-    // With a `title` (the library grid) the tile is a small typographic
-    // cover; without one (thumbnails in lists) it is a plain neutral tile.
-    <div className="library-item-cover library-item-cover-placeholder" aria-hidden="true">
-      {title && <span className="library-item-cover-title">{title}</span>}
-    </div>
-  );
-  if (!hasCover || broken) return placeholder;
-  if (!cached) {
-    return <img className="library-item-cover" src={url} alt="" loading="lazy" onError={() => setBroken(true)} />;
-  }
+  // With a `title` (the library grid) the tile is a small typographic cover;
+  // without one (thumbnails in lists) it is a plain neutral tile.
   const ready = loaded && loaded.url === url ? loaded : null;
-  if (!ready) return placeholder;
+  const shown = !hasCover || broken ? null : cached ? (ready?.obj ?? null) : url;
   return (
-    <img
-      className={`library-item-cover${ready.fade ? " library-item-cover-fade" : ""}`}
-      src={ready.obj}
-      alt=""
-      decoding="async"
+    <Cover
+      {...look}
+      src={shown}
+      title={title}
+      fade={cached && ready?.fade}
+      lazy={!cached}
       onError={() => setBroken(true)}
-    />
+    >
+      {children}
+    </Cover>
   );
 }

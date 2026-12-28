@@ -6,7 +6,7 @@ import { usePlayerOptional } from "../player/PlayerContext";
 import * as api from "../api/client";
 import type { Engine, VoiceRef } from "../api/types";
 import { AVAILABILITY_LABEL, availabilityReason, availabilityTone, gpuHint, isEngineSelectable, shortReason } from "./engineAvailability";
-import { useEscapeToClose } from "../lib/useEscapeToClose";
+import { useEscapeToClose } from "../ui/hooks/useEscapeToClose";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { BlendForm, MAX_BLEND, type BlendPart } from "./BlendForm";
 import { CloneForm } from "./CloneForm";
@@ -19,6 +19,7 @@ import {
   EmptyState,
   ErrorText,
   IconButton,
+  InlineConfirm,
   Modal,
   ModalHeader,
   RowButton,
@@ -527,28 +528,36 @@ export function EngineVoicePicker({
         </div>
 
         {deleting ? (
-          <div className="voice-picker-confirm" role="alertdialog" aria-label={`Delete ${deleting.voice.name}`}>
+          <div className="voice-picker-footer">
+          <InlineConfirm
+            layout="block"
+            className="voice-picker-confirm"
+            label={`Delete ${deleting.voice.name}`}
+            confirmLabel="Delete"
+            cancelLabel="Keep"
+            focusCancel
+            onConfirm={() => void deleteOwnVoice(deleting.engineId, deleting.voice.id)}
+            onCancel={() => setDeleting(null)}
+          >
             <p>
               Delete <strong>{deleting.voice.name}</strong>?{" "}
               {deleting.voice.made === "clone" || deleting.voice.made === "design"
                 ? "This voice can't be made again exactly."
                 : "This can't be undone."}
             </p>
-            <div className="voice-picker-confirm-actions">
-              <Button className="voice-picker-manage" autoFocus onClick={() => setDeleting(null)}>
-                Keep
-              </Button>
-              <Button
-                variant="primary"
-                className="settings-save"
-                onClick={() => void deleteOwnVoice(deleting.engineId, deleting.voice.id)}
-              >
-                Delete
-              </Button>
-            </div>
+          </InlineConfirm>
           </div>
         ) : confirm ? (
-          <div className="voice-picker-confirm" role="alertdialog" aria-label="Download again in the new voice">
+          <div className="voice-picker-footer">
+          <InlineConfirm
+            layout="block"
+            tone="normal"
+            className="voice-picker-confirm"
+            label="Download again in the new voice"
+            confirmLabel={<>Download in {voiceName(confirm.engineId, confirm.voiceId)}</>}
+            onConfirm={() => void apply(confirm.engineId, confirm.voiceId)}
+            onCancel={() => setConfirm(null)}
+          >
             <p>
               {doc?.prepared_at ? "This book is downloaded" : "This book is being downloaded"} in{" "}
               <strong>{voiceName(currentEngineId, currentVoiceId)}</strong>.{" "}
@@ -565,18 +574,7 @@ export function EngineVoicePicker({
                 </>
               )}
             </p>
-            <div className="voice-picker-confirm-actions">
-              <Button className="voice-picker-manage" onClick={() => setConfirm(null)}>
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                className="settings-save"
-                onClick={() => void apply(confirm.engineId, confirm.voiceId)}
-              >
-                Download in {voiceName(confirm.engineId, confirm.voiceId)}
-              </Button>
-            </div>
+          </InlineConfirm>
           </div>
         ) : (
           engine &&
@@ -797,7 +795,7 @@ export function VoiceRow({
         )}
       </RowButton>
       {modelAction && (
-        <Button className="voice-manager-action voice-row-download" onClick={onModelAction}>
+        <Button size="sm" className="voice-manager-action voice-row-download" onClick={onModelAction}>
           {modelAction}
         </Button>
       )}

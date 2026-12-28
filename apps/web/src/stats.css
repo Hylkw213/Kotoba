@@ -76,26 +76,6 @@
 
 .stats-error { margin-bottom: var(--space-6); }
 
-.stats-book { display: flex; align-items: center; gap: var(--space-6); padding: var(--space-5) 0; }
-.stats-book-cover { flex: none; width: 32px; }
-.stats-book-cover .library-item-cover {
-  display: block;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 2 / 3;
-  border-radius: var(--radius-sm);
-  box-shadow: var(--cover-shadow);
-}
-.stats-book-cover .library-item-cover.library-item-cover-placeholder { box-shadow: inset 0 0 0 1px var(--border); }
-.stats-book-text { flex: 1; min-width: 0; }
-.stats-book-title {
-  color: var(--text);
-  font-size: var(--font-size-lg);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-snug);
-}
-.stats-book-meta { margin-top: var(--space-1); font-size: var(--font-size-md); color: var(--text-muted); font-variant-numeric: tabular-nums; }
-
 .stats-privacy {
   margin-top: var(--space-9);
   padding-top: var(--space-7);

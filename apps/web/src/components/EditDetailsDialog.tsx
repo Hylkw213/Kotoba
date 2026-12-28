@@ -3,7 +3,7 @@ import { getLanguageImpact } from "../api/client";
 import { languageChoices, languageName } from "../lib/language";
 import { useReaderStore } from "../store/reader";
 import type { Document } from "../api/types";
-import { Button, ErrorText, Modal, Select, TextInput } from "../ui";
+import { Button, ErrorText, Modal, ModalFooter, Select, TextInput } from "../ui";
 
 /** "Edit details" modal (library card menu): title, author, series and
  * the book's number in the series, and its language. Saved as overrides, so re-extracting the
@@ -116,14 +116,14 @@ export function EditDetailsDialog({ doc, onClose }: { doc: Document; onClose: ()
         )}
         {error && <ErrorText>{error}</ErrorText>}
       </div>
-      <div className="edit-details-actions">
+      <ModalFooter>
         <Button className="edit-details-cancel" onClick={onClose}>
           Cancel
         </Button>
         <Button variant="primary" type="submit" className="edit-details-save" disabled={!canSave}>
           Save
         </Button>
-      </div>
+      </ModalFooter>
     </Modal>
   );
 }

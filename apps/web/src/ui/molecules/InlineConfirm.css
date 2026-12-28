@@ -1,0 +1,15 @@
+/* <InlineConfirm>. Tokens: ../tokens.css. */
+@layer ui {
+  .ui-confirm {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3) var(--space-4);
+    font-size: var(--font-size-md);
+    line-height: var(--leading-normal);
+    color: var(--text);
+  }
+  .ui-confirm-text { overflow-wrap: anywhere; }
+  .ui-confirm--block { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: var(--space-5); }
+  .ui-confirm-text > p { margin: 0; }
+}

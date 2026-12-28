@@ -5,7 +5,7 @@ import type { BackupBridge, BridgeResult, ChosenBackup, KotobaDesktopBridge } fr
 import { applyWindowSettings, collectWindowSettings } from "../lib/windowSettings";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { formatBytes } from "../lib/format";
-import { Button, ErrorText, Hint, Switch, TaskProgress } from "../ui";
+import { Button, ButtonRow, ErrorText, Hint, Switch, TaskProgress } from "../ui";
 
 const POLL_MS = 500;
 
@@ -160,14 +160,14 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
           <Hint className="settings-desc">
             It replaces your library when Kotoba restarts. What you do before that is not kept.
           </Hint>
-          <div className="settings-backup-actions">
+          <ButtonRow>
             <Button className="settings-voice-button" onClick={() => void restart(status)}>
               Restart now
             </Button>
             <Button className="settings-voice-button" onClick={() => void cancel()}>
               Keep my current library
             </Button>
-          </div>
+          </ButtonRow>
           {error && <ErrorText as="div" className="settings-error">{error}</ErrorText>}
         </div>
       </SettingsGroup>
@@ -272,14 +272,14 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
                 again, which keeps the computer busy for a while, roughly half a minute per book.
               </Hint>
             )}
-            <div className="settings-backup-actions">
+            <ButtonRow>
               <Button className="settings-voice-button" disabled={busy} onClick={() => void restore()}>
                 Replace my library
               </Button>
               <Button className="settings-voice-button" disabled={busy} onClick={() => setChosen(null)}>
                 Cancel
               </Button>
-            </div>
+            </ButtonRow>
           </div>
         )}
       </SettingsGroup>

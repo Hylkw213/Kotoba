@@ -14,6 +14,8 @@
   .ui-text-button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 0.2em; }
   .ui-text-button:disabled { cursor: default; }
   .ui-text-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .ui-text-button--sm { font-size: var(--font-size-sm); }
+  .ui-text-button--md { font-size: var(--font-size-md); }
   .ui-text-button--muted { color: var(--text-muted); }
   .ui-text-button--muted:hover:not(:disabled) { color: var(--text); }
   .ui-text-button--truncate {

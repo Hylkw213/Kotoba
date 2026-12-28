@@ -11,7 +11,8 @@ export function StartHint() {
   if (failed) {
     return (
       <Notice
-        className="start-hint"
+      floating
+      className="start-hint"
         role="status"
         action={<Button size="sm" disabled={asking} onClick={() => useLearningStore.getState().retryWords()}>{asking ? "Trying…" : "Try again"}</Button>}
       >
@@ -22,6 +23,7 @@ export function StartHint() {
   if (!shown) return null;
   return (
     <Notice
+      floating
       className="start-hint"
       role="status"
       action={<Button size="sm" onClick={() => useLearningStore.getState().begin()}>Look up words instead</Button>}

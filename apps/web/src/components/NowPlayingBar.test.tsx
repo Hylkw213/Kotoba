@@ -65,7 +65,7 @@ describe("NowPlayingBar", () => {
     expect(text).toContain("Playing on Pixel 8");
     expect(text).toContain("Moby Dick");
     expect(text).toContain("Loomings");
-    act(() => container.querySelector<HTMLButtonElement>(".np-title")!.click());
+    act(() => container.querySelector<HTMLButtonElement>(".np-title button")!.click());
     expect(onOpen).toHaveBeenCalledWith("d1");
     act(() => container.querySelector<HTMLButtonElement>(".np-cover")!.click());
     expect(onOpen).toHaveBeenCalledTimes(2);

@@ -8,9 +8,9 @@ The app is built from parts, smallest first (atomic design):
 
 | Level | Where | What | Examples |
 | --- | --- | --- | --- |
-| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `TextButton`, `RowButton`, `NavItem`, `CoverCheck`, `FilePicker`, `Chip`, `MenuItem`, `ProgressRing`, `ProgressBar`, `SectionTitle`, `StatusDot`, `LevelTag`, `Hint`, `ErrorText`, `TextInput`, `Select`, `TextArea`, `Switch`, `Checkbox`, `Radio`, `Slider` |
-| molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl`, `SelectMenu`, `NumberField`, `SearchField`, `PageHeader`, `SectionHeader`, `Card`, `Notice`, `DropArea`, `EmptyState`, `TaskProgress` |
-| hooks | `ui/hooks/` | shared behaviour without a look | `useDropdown`, `useOutsidePress` |
+| atoms | `ui/atoms/` | one element, one look | `Button`, `IconButton`, `CloseButton`, `TextButton`, `RowButton`, `NavItem`, `CoverCheck`, `FilePicker`, `Chip`, `MenuItem`, `ProgressRing`, `ProgressBar`, `SectionTitle`, `StatusDot`, `LevelTag`, `Hint`, `ErrorText`, `TextInput`, `Select`, `TextArea`, `Switch`, `Checkbox`, `Radio`, `Slider`, `Cover`, `Surface` |
+| molecules | `ui/molecules/` | a few atoms that always go together | `Modal`, `ModalHeader`, `Popover`, `Menu`, `SegmentedControl`, `SelectMenu`, `NumberField`, `SearchField`, `PageHeader`, `SectionHeader`, `Card`, `Notice`, `DropArea`, `EmptyState`, `TaskProgress`, `ItemRow`, `ItemText`, `ButtonRow`, `ModalFooter`, `InlineConfirm`, `ActionBar` |
+| hooks | `ui/hooks/` | shared behaviour without a look | `useDropdown`, `useOutsidePress`, `useWindowDrop`; for parts only: `useEscapeToClose`, `useModalFocus` |
 | organisms | `components/` | a feature: a dialog, a panel, a list | `ExportDialog`, `QueueTab`, `PlayerBar` |
 | pages | `App.tsx` | where the organisms sit | |
 
@@ -58,9 +58,9 @@ the tokens in `tokens.css` ([docs/design-system.md](../../../../docs/design-syst
 - **`<Hint as size>`**: the small muted help line under a setting or a
   field (`size="md"` when it stands alone). **`<ErrorText as>`**: why something
   failed: plain text behind a red dot, `role="alert"`.
-- **`<TextButton truncate muted>`**: clickable text that reads as text (a
+- **`<TextButton truncate muted size>`**: clickable text that reads as text (a
   book title that opens the book). Underlined on hover; its size and weight
-  come from where it sits.
+  come from where it sits, unless it stands alone: `size` `sm` or `md`.
 - **`<NavItem icon selected badge>`**: a row in a side list of places (the
   sidebar, the settings categories). `aria-current="page"`, or
   `aria-selected` with `role="tab"`.
@@ -126,6 +126,30 @@ the tokens in `tokens.css` ([docs/design-system.md](../../../../docs/design-syst
   `close(refocus)`; a press outside closes it.
 - **`useOutsidePress(ref, active, fn)`**: the press-outside rule alone, when
   the open state lives elsewhere (one card menu open across the library).
+- **`<Cover src size title mark>`**: every book cover: its shadow, its corners
+  and the plain tile without a picture. `size` `xs` 24px to `2xl` 88px in rows,
+  `hero` as high as its box, none for the full width (the library). `square`
+  crops it, `lift` raises it on hover, `selected` rings it. Children lie on it
+  (badges, a tick). In a feature use `components/CoverThumb`, which knows where
+  a book's picture is.
+- **`<ItemRow cover title meta trailing onOpen onPick>`**: a line about one
+  thing in a list: cover, title over a quiet line, then its button or number.
+  `onOpen` makes the title open it, `onPick` makes the whole row one button.
+  `roomy` for a list that is the page (the queue), `active` for the chosen one.
+  Children go under the quiet line. **`<ItemText>`** is the title and quiet
+  line alone, for a table's cell.
+- **`<ButtonRow align start>`**: buttons next to each other, wrapping when
+  narrow. **`<ModalFooter start>`**: a dialog's last row: Cancel, then the main
+  action at the right; `start` holds what belongs apart (Delete).
+- **`<InlineConfirm label confirmLabel onConfirm onCancel>`**: "Are you sure?"
+  in the place where it was asked. `layout="block"` puts the buttons under a
+  longer text; `tone="normal"` when nothing is lost. Tests find its buttons by
+  `data-confirm="yes"` and `"no"`.
+- **`<ActionBar label text note>`**: the bar at the bottom of a page that says
+  what is selected and what can be done with it. `asking` while it is a question.
+- **`<Surface dark>`**: a box that is dark in both themes (the queue's banner):
+  the colour tokens change inside it, so every part on it fits by itself. The
+  background is the feature's.
 - **`<PageHeader title>`**: a full page's title, tools (search, sort) as
   children at the right.
 - **`<SectionTitle as size count folded onToggle>`**: the heading above a group. `lg` 20px a
@@ -135,8 +159,8 @@ the tokens in `tokens.css` ([docs/design-system.md](../../../../docs/design-syst
   running to its action (the queue's "Completed ... Clear").
 - **`<Card as rows>`**: the quiet filled box; `rows` puts a hairline between
   its children (a settings group).
-- **`<Notice status action onDismiss>`**: one line across a page
-  about something going on. Failure of the user's own click is `<ErrorText>`.
+- **`<Notice status action onDismiss floating>`**: one line across a page
+  about something going on. `floating` lies over a text. Failure of the user's own click is `<ErrorText>`.
 - **`<DropArea onFiles center>`**: where files can be dropped: a dashed frame
   that lights up under a drag. Put a `<FilePicker>` in it too.
 - **`<EmptyState title action center>`**: what stands where a list or book

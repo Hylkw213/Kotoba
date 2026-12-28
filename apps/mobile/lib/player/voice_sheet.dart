@@ -17,6 +17,7 @@ import 'player_entry.dart';
 import 'player_host.dart';
 import 'voice_sample_player.dart';
 import '../ui/ui.dart';
+import '../theme/tokens.dart';
 
 /// The region of an Android voice's label ("English (United Kingdom)" ->
 /// "United Kingdom"), else the whole label.
@@ -215,23 +216,23 @@ class _VoiceSheetState extends State<VoiceSheet> {
     ]),
     builder: (context, _) => ListView(
       shrinkWrap: true,
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(bottom: Space.s7),
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+          padding: const EdgeInsets.fromLTRB(Space.s9, 0, Space.s9, Space.s4),
           child: Text('Voice', style: Theme.of(context).textTheme.titleLarge),
         ),
         ..._news(),
         ..._streaming(),
         _head('Ready on this phone'),
         if (_savedRead) ..._ready(),
-        if (!_own) ...[const SizedBox(height: 8), _computer()],
+        if (!_own) ...[const SizedBox(height: Space.s4), _computer()],
       ],
     ),
   );
 
   Widget _head(String text) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
+    padding: const EdgeInsets.fromLTRB(Space.s9, Space.s4, Space.s9, Space.s2),
     child: Text(
       text,
       style: Theme.of(context).textTheme.labelLarge?.copyWith(
@@ -242,7 +243,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
 
   Widget _note(String text, {Key? key}) => Padding(
     key: key,
-    padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+    padding: const EdgeInsets.fromLTRB(Space.s9, Space.s4, Space.s9, Space.s4),
     child: Text(
       text,
       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -258,7 +259,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
       return [
         ListTile(
           key: const Key('voice-request'),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+          contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
           leading: const Icon(Icons.schedule_rounded),
           title: Text(r.name),
           subtitle: const Text(
@@ -288,7 +289,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
     return [
       ListTile(
         key: const Key('voice-coming'),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+        contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
         leading: const Icon(Icons.downloading_rounded),
         title: Text(_choices.nameOf(next)),
         subtitle: Text(
@@ -322,7 +323,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
         selected: true,
         onSelect: () async => Navigator.of(context).pop(),
       ),
-      const SizedBox(height: 8),
+      const SizedBox(height: Space.s4),
     ];
   }
 
@@ -377,7 +378,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
       return [
         ListTile(
           key: const Key('voice-android-off'),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+          contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
           title: const Text('Phone voice'),
           subtitle: const Text('Turned off in Settings'),
           trailing: const Icon(Icons.chevron_right_rounded),
@@ -439,7 +440,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
       if (shown.length < all.length)
         ListTile(
           key: const Key('voice-android-all'),
-          contentPadding: const EdgeInsets.only(left: 76, right: 24),
+          contentPadding: const EdgeInsets.only(left: 76, right: Space.s9),
           title: Text('Show all ${all.length} phone voices'),
           onTap: () => setState(() => _showAll = true),
         ),
@@ -481,7 +482,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
     final languages = {for (final v in all) primaryLanguage(v.voice.language)};
     return ExpansionTile(
       key: const Key('voice-computer'),
-      tilePadding: const EdgeInsets.symmetric(horizontal: 24),
+      tilePadding: const EdgeInsets.symmetric(horizontal: Space.s9),
       shape: const Border(),
       title: const Text('Needs your computer'),
       subtitle: Text(
@@ -569,7 +570,7 @@ class VoiceButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Icon(Icons.record_voice_over_outlined, size: 18),
-            const SizedBox(width: 8),
+            const SizedBox(width: Space.s4),
             Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
           ],
         ),

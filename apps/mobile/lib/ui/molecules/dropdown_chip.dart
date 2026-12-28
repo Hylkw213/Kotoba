@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../theme/tokens.dart';
 
 /// One choice of a [DropdownChip]: its [label] on the chip and in the menu,
 /// a [description] under it in the menu, and a [count] after it.
@@ -79,7 +80,7 @@ class DropdownChip<T> extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(_text(current)),
-              const SizedBox(width: 2),
+              const SizedBox(width: Space.s1),
               Icon(
                 menu.isOpen
                     ? Icons.arrow_drop_up_rounded

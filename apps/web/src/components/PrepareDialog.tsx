@@ -32,7 +32,18 @@ import { useReaderStore } from "../store/reader";
 import { IconClose, IconDownload, IconPlay, IconStop, IconTrash } from "../ui/icons";
 import { isAvailable } from "../lib/voiceModels";
 import { sectionLabelOf, sectionsOf, VoiceBrowser, VoiceRow } from "./EngineVoicePicker";
-import { Button, ErrorText, Hint, IconButton, Modal, ProgressRing, Radio, SegmentedControl } from "../ui";
+import {
+  Button,
+  ErrorText,
+  Hint,
+  IconButton,
+  InlineConfirm,
+  Modal,
+  ModalFooter,
+  ProgressRing,
+  Radio,
+  SegmentedControl,
+} from "../ui";
 
 type Voice = Engine["voices"][number];
 
@@ -194,15 +205,15 @@ export function VoiceChooser({
     if (!m.optional || !isAvailable(m)) return null;
     if (confirmRemove === m.id)
       return (
-        <span className="prepare-model-confirm">
-          <Hint as="span">Delete the download?</Hint>
-          <Button size="sm" variant="danger" onClick={() => void act(() => removeDownload(m.id)).then(() => setConfirmRemove(null))}>
-            Delete
-          </Button>
-          <Button size="sm" onClick={() => setConfirmRemove(null)}>
-            Keep
-          </Button>
-        </span>
+        <InlineConfirm
+          label={`Delete the download of ${m.display_name}`}
+          confirmLabel="Delete"
+          cancelLabel="Keep"
+          onConfirm={() => void act(() => removeDownload(m.id)).then(() => setConfirmRemove(null))}
+          onCancel={() => setConfirmRemove(null)}
+        >
+          Delete the download?
+        </InlineConfirm>
       );
     if (m.enabled && !m.downloaded)
       return (
@@ -546,8 +557,9 @@ export function PrepareDialog({
       )}
       {error && <ErrorText>{error}</ErrorText>}
 
-      <div className="modal-actions">
-        <Button className="settings-voice-button" onClick={onClose}>
+      </div>
+      <ModalFooter>
+        <Button onClick={onClose}>
           Cancel
         </Button>
         {needsDownload ? (
@@ -559,8 +571,7 @@ export function PrepareDialog({
             {busy ? "Preparing…" : "Prepare"}
           </Button>
         )}
-      </div>
-      </div>
+      </ModalFooter>
     </Modal>
   );
 }

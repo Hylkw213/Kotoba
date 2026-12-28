@@ -324,12 +324,12 @@ class _PrepareSheetState extends State<PrepareSheet> {
     ].join(' · ');
 
     final header = Padding(
-      padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+      padding: const EdgeInsets.fromLTRB(Space.s9, 0, Space.s9, Space.s4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('Prepare on computer', style: theme.textTheme.titleLarge),
-          const SizedBox(height: 4),
+          const SizedBox(height: Space.s2),
           Text(
             _docs.length == 1 ? _first.title : '${_docs.length} books',
             style: theme.textTheme.titleSmall,
@@ -352,21 +352,18 @@ class _PrepareSheetState extends State<PrepareSheet> {
     final Widget body;
     if (_loadError != null) {
       body = Padding(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(Space.s9),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(_loadError!, textAlign: TextAlign.center),
-            const SizedBox(height: 12),
+            const SizedBox(height: Space.s6),
             OutlinedButton(onPressed: _load, child: const Text('Try again')),
           ],
         ),
       );
     } else if (models == null) {
-      body = const Padding(
-        padding: EdgeInsets.all(32),
-        child: Center(child: CircularProgressIndicator()),
-      );
+      body = const Loading(inset: true);
     } else {
       body = Flexible(
         child: ListView(
@@ -391,7 +388,12 @@ class _PrepareSheetState extends State<PrepareSheet> {
           body,
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+              padding: const EdgeInsets.fromLTRB(
+                Space.s9,
+                Space.s4,
+                Space.s9,
+                0,
+              ),
               child: Text(
                 _error!,
                 key: const Key('prepare-error'),
@@ -404,7 +406,12 @@ class _PrepareSheetState extends State<PrepareSheet> {
           if (_switching && done > 0 && _voiceId != null)
             Padding(
               key: const Key('prepare-redo-warning'),
-              padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
+              padding: const EdgeInsets.fromLTRB(
+                Space.s9,
+                Space.s2,
+                Space.s9,
+                Space.s4,
+              ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -413,7 +420,7 @@ class _PrepareSheetState extends State<PrepareSheet> {
                     size: 20,
                     color: scheme.onSurfaceVariant,
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: Space.s6),
                   Expanded(
                     child: Text(
                       _sameModel && _first.engineId != null
@@ -432,20 +439,25 @@ class _PrepareSheetState extends State<PrepareSheet> {
             ),
           SwitchListTile(
             key: const Key('prepare-download'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
             title: const Text('Send to this phone when it is ready'),
             value: _download,
             onChanged: _busy ? null : (v) => setState(() => _download = v),
           ),
           SwitchListTile(
             key: const Key('prepare-first'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
             title: const Text('Prepare before other books'),
             value: _jumpQueue,
             onChanged: _busy ? null : (v) => setState(() => _jumpQueue = v),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
+            padding: const EdgeInsets.fromLTRB(
+              Space.s9,
+              Space.s2,
+              Space.s9,
+              Space.s4,
+            ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
@@ -453,7 +465,7 @@ class _PrepareSheetState extends State<PrepareSheet> {
                   onPressed: () => Navigator.of(context).pop(),
                   child: const Text('Cancel'),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: Space.s4),
                 FilledButton(
                   key: const Key('prepare-confirm'),
                   onPressed: _busy || _modelId == null || _voiceId == null
@@ -477,7 +489,12 @@ class _PrepareSheetState extends State<PrepareSheet> {
   Widget _sectionHead(BuildContext context, String title, String meta) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 4),
+      padding: const EdgeInsets.fromLTRB(
+        Space.s9,
+        Space.s7,
+        Space.s9,
+        Space.s2,
+      ),
       child: Row(
         children: [
           Expanded(
@@ -528,14 +545,14 @@ class _PrepareSheetState extends State<PrepareSheet> {
     }
     return ListTile(
       key: Key('prepare-model-${m.id}'),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+      contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
       enabled: usable && !_busy,
       selected: selected,
       title: Row(
         children: [
           Flexible(child: Text(m.displayName)),
           if (_sameModel && m.id == _first.engineId) ...[
-            const SizedBox(width: 8),
+            const SizedBox(width: Space.s4),
             const _Tag('current'),
           ],
         ],
@@ -599,18 +616,14 @@ class _PrepareSheetState extends State<PrepareSheet> {
     final name = voiceName(v, all);
     return ListTile(
       key: Key('prepare-voice-${v.id}'),
-      contentPadding: const EdgeInsets.only(left: 12, right: 24),
+      contentPadding: const EdgeInsets.only(left: Space.s6, right: Space.s9),
       enabled: !_busy,
       selected: selected,
-      leading: IconButton(
+      leading: SampleButton(
         key: Key('prepare-play-${v.id}'),
-        tooltip: '${playing ? 'Stop' : 'Play'} $name',
-        icon: playing && _sampleLoading
-            ? const SizedBox.square(
-                dimension: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Icon(playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
+        name: name,
+        playing: playing,
+        loading: _sampleLoading,
         onPressed: _busy
             ? null
             : () {
@@ -622,7 +635,7 @@ class _PrepareSheetState extends State<PrepareSheet> {
         children: [
           Flexible(child: Text(name)),
           if (_isCurrent(modelId, v)) ...[
-            const SizedBox(width: 8),
+            const SizedBox(width: Space.s4),
             const _Tag('current'),
           ],
         ],
@@ -647,7 +660,7 @@ class _Tag extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      padding: const EdgeInsets.symmetric(horizontal: Space.s3, vertical: 1),
       decoration: BoxDecoration(
         color: scheme.secondaryContainer,
         borderRadius: BorderRadius.circular(Radii.sm),

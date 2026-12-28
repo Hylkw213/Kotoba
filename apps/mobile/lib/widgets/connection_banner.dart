@@ -55,11 +55,16 @@ class OfflineStrip extends StatelessWidget {
       liveRegion: true,
       child: Padding(
         key: const Key('offline-strip'),
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+        padding: const EdgeInsets.fromLTRB(
+          Space.s7,
+          Space.s2,
+          Space.s7,
+          Space.s2,
+        ),
         child: Row(
           children: [
             Icon(Icons.cloud_off_rounded, size: 16, color: muted),
-            const SizedBox(width: 8),
+            const SizedBox(width: Space.s4),
             Expanded(
               child: Text(
                 text,
@@ -102,8 +107,13 @@ class ConnectionDot extends StatelessWidget {
         final dot = Padding(
           key: const Key('connection-dot'),
           padding: tap == null
-              ? const EdgeInsets.only(left: 8, right: 16)
-              : const EdgeInsets.fromLTRB(8, 12, 4, 12),
+              ? const EdgeInsets.only(left: Space.s4, right: Space.s7)
+              : const EdgeInsets.fromLTRB(
+                  Space.s4,
+                  Space.s6,
+                  Space.s2,
+                  Space.s6,
+                ),
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: tap == null ? 120 : 144),
             child: Row(
@@ -124,7 +134,7 @@ class ConnectionDot extends StatelessWidget {
                   ),
                 ),
                 if (showName) ...[
-                  const SizedBox(width: 6),
+                  const SizedBox(width: Space.s3),
                   Flexible(
                     child: Text(
                       name,
@@ -150,7 +160,7 @@ class ConnectionDot extends StatelessWidget {
           return Semantics(label: 'Connected to $name', child: dot);
         }
         return Padding(
-          padding: const EdgeInsets.only(right: 8),
+          padding: const EdgeInsets.only(right: Space.s4),
           child: Semantics(
             button: true,
             label:
