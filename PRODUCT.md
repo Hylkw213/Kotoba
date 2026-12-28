@@ -65,8 +65,8 @@ Usage, from most to least common:
   (`apps/web/src/*.css`); no component library.
 - Runs inside Electron; CPU or AMD-ROCm GPU, so synthesis can be slow and
   progress/buffering states are common and long-lived.
-- The phone companion keeps its own look for now; it will adopt the
-  desktop design system later.
+- The phone companion (`apps/mobile`) follows the desktop's look in native
+  Material 3; it has its own `PRODUCT.md` and `DESIGN.md`.
 - License: AGPL-3.0-or-later.
 
 ## Brand Commitments
