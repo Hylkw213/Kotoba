@@ -14,12 +14,36 @@ books that are in the public domain.
 4. Play App Signing: choose to **use your own key** and upload the release
    key, before the first release. Then the Play Store's Kotoba and the APK on
    GitHub have the same signature and can update each other.
-5. Fill in the forms below, then start a **closed test**. A new personal
-   account needs 12 testers who stay in it for 14 days in a row before it can
-   ask for production access.
+5. Start an **internal test** (next section). This is as far as we go for now:
+   no closed test, no open test, nothing public.
+
+## Internal test
+
+A small private test: only the people on the list can install the app, and it
+can't be found in the store.
+
+1. In the Play Console, go to Testing > Internal testing. On the Testers tab,
+   make an email list with the Google accounts of the testers (at most 100;
+   your own is enough to begin with) and save it.
+2. Create a release, upload the signed `.aab`, add a line of release notes and
+   roll it out to internal testing.
+3. Copy the opt-in link from the Testers tab and send it to the testers. Each
+   opens it with the Google account on the list, accepts, and installs Kotoba
+   from the Play Store. The first time it can take a while to show up.
+4. On a real phone, try at least: add a book and listen with the screen off,
+   scan the pairing code of the desktop app, and download a book's audio.
+
+The store texts, screenshots and forms below don't have to be finished for
+this. If the Console does ask for one of them at upload, the answers are below.
 
 Every upload needs a higher version code. It comes from the version
 (`x*10000 + y*100 + z`), so two uploads of one version are refused.
+
+## Later, not now
+
+Going public needs the finished store page and forms, and on a new personal
+account a **closed test** first: 12 testers who stay in it for 14 days in a
+row. The internal test doesn't count towards that.
 
 ## App content
 
