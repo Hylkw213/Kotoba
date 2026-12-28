@@ -45,6 +45,7 @@
     "series_index": 366.25,
     "audio_mode": "full",
     "prepared_at": "2026-01-02T13:23:00+00:00",
+    "prepare_from_sentence_id": "prepare_from_sentence_id-471",
     "readable": true,
     "extract_stage": "extract_stage-306",
     "extract_pct": 231.25

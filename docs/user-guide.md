@@ -315,6 +315,12 @@ with several engines on the same book while there is spare video memory
 needs the GPU. See [GPU sharing](configuration.md#gpu-sharing). To stop
 background work, use **Pause all downloads** on the Queue page.
 
+**Preparing only the rest**: for a book you are in the middle of, **Prepare**
+asks how much: **From where you are**, which is chosen first and leaves out
+the part you have already read, or the **Whole book**. If you go back to the
+earlier part later, it is made while you listen, or prepare the whole book
+then.
+
 **Auto-rewind**: when you resume after a pause, playback jumps back a
 little so you pick up the thread: nothing after under 10 seconds, 3 s after
 10 seconds to 5 minutes, 10 s after 5 minutes to an hour, 20 s after more

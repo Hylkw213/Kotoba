@@ -1284,6 +1284,8 @@ async def synthesis_summary(
     doc_id: str,
     engine_id: str | None,
     voice_id: str | None,
+    *,
+    from_sentence_id: str | None = None,
 ) -> dict[str, Any]:
     """Synthesis coverage for `GET /docs/{id}/synthesis`: overall
     ready/degraded/failed/pending/synthesizing counts plus a per-chapter
@@ -1306,7 +1308,10 @@ async def synthesis_summary(
     `chunk_audio` DB query stays awaited on the loop, and its result is
     passed into the thread); returns `total` (the caller previously
     derived this itself from a `chunks` list it read up front) since the
-    read now happens in here instead."""
+    read now happens in here instead.
+
+    `from_sentence_id` counts only the chunks from that sentence's on
+    (`chunk_store.chunks_from`)."""
     counts: dict[str, int] = {
         "ready": 0, "degraded": 0, "failed": 0, "pending": 0, "synthesizing": 0,
     }
@@ -1334,7 +1339,7 @@ async def synthesis_summary(
         db_counts = tuple(sorted((r["status"], r["n"]) for r in rows))
         files = await asyncio.to_thread(_summary_files_state, doc_id, engine_id, voice_id)
         if files is not None:
-            cache_key, cache_state = (doc_id, engine_id, voice_id), (files, db_counts)
+            cache_key, cache_state = (doc_id, engine_id, voice_id), (files, db_counts, from_sentence_id)
             with _SUMMARY_LOCK:
                 hit = _SUMMARY_CACHE.get(cache_key)
                 if hit is not None and hit[0] == cache_state:
@@ -1353,6 +1358,7 @@ async def synthesis_summary(
             chunks = sorted(chunk_store.load_chunks_sync(doc_id), key=lambda c: c.get("index", 0))
         except FileNotFoundError:
             pass
+        chunks = chunk_store.chunks_from(chunks, from_sentence_id)
 
         if not engine_id or not voice_id:
             for c in chunks:

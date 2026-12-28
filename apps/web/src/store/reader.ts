@@ -343,8 +343,9 @@ export interface ReaderState {
    * `GenerationState` straight into the store (no follow-up GET) and
    * patches the affected document's `background_synthesis` so its library
    * card / Reader button reflect "queued" immediately, without waiting on
-   * a `loadLibrary()` round trip. */
-  enqueueGeneration: (docId: string, position?: number | null) => Promise<void>;
+   * a `loadLibrary()` round trip. `fromPosition`: prepare only from the
+   * reading position on (true) or the whole book (false). */
+  enqueueGeneration: (docId: string, position?: number | null, fromPosition?: boolean) => Promise<void>;
   /** POST /api/generation/queue/batch -- download several books at once
    * (`position` null/omitted appends, `0` puts them first). */
   enqueueGenerationBatch: (docIds: string[], position?: number | null) => Promise<void>;
@@ -389,7 +390,7 @@ function openErrorMessage(err: unknown): string {
 
 /** A user dequeue drops 'full' back to 'save' (mirrors the api, ADR 0033). */
 function dequeued(d: Document): Document {
-  return { ...d, background_synthesis: false, audio_mode: d.audio_mode === "full" ? "save" : d.audio_mode, prepared_at: d.audio_mode === "full" ? null : d.prepared_at };
+  return { ...d, background_synthesis: false, audio_mode: d.audio_mode === "full" ? "save" : d.audio_mode, prepared_at: d.audio_mode === "full" ? null : d.prepared_at, prepare_from_sentence_id: null };
 }
 
 export const useReaderStore = create<ReaderState>((set, get) => ({
@@ -940,15 +941,18 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   applyGenerationState: (state: GenerationState) => set({ generation: state }),
 
-  enqueueGeneration: async (docId: string, position?: number | null) => {
-    const generation = await api.enqueueGeneration(docId, position);
+  enqueueGeneration: async (docId: string, position?: number | null, fromPosition?: boolean) => {
+    const generation = await api.enqueueGeneration(docId, position, fromPosition);
+    const mark = (d: Document): Document => ({
+      ...d,
+      background_synthesis: true,
+      audio_mode: "full",
+      ...(fromPosition === undefined ? {} : { prepare_from_sentence_id: fromPosition ? d.position_sentence_id : null }),
+    });
     set((s) => ({
       generation,
-      documents: s.documents.map((d) =>
-        d.id === docId ? { ...d, background_synthesis: true, audio_mode: "full" } : d,
-      ),
-      currentDoc:
-        s.currentDoc?.id === docId ? { ...s.currentDoc, background_synthesis: true, audio_mode: "full" } : s.currentDoc,
+      documents: s.documents.map((d) => (d.id === docId ? mark(d) : d)),
+      currentDoc: s.currentDoc?.id === docId ? mark(s.currentDoc) : s.currentDoc,
     }));
   },
 

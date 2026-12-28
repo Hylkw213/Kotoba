@@ -46,7 +46,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 54
+SCHEMA_VERSION = 55
 
 # Zonos voices renamed in schema 46: languages without a Zonos preset of their
 # own were read with the English presets, which read them with an English
@@ -1122,6 +1122,12 @@ async def _migrate(conn: aiosqlite.Connection, *, allow_newer: bool = False) -> 
         # "Open with > Kotoba" only opens a file, unless this is on.
         await _add_column(conn, "settings", "add_opened_files", "INTEGER NOT NULL DEFAULT 0")
         await conn.execute("PRAGMA user_version = 54")
+        await conn.commit()
+
+    if version < 55:
+        # "From where you are" in the Prepare dialog (services/generation.py).
+        await _add_column(conn, "documents", "prepare_from_sentence_id", "TEXT")
+        await conn.execute("PRAGMA user_version = 55")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

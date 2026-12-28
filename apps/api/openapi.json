@@ -1261,6 +1261,17 @@
             ],
             "title": "Position Sentence Id"
           },
+          "prepare_from_sentence_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepare From Sentence Id"
+          },
           "prepared_at": {
             "anyOf": [
               {
@@ -1653,6 +1664,17 @@
             "title": "Doc Ids",
             "type": "array"
           },
+          "from_position": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Position"
+          },
           "position": {
             "anyOf": [
               {
@@ -1676,6 +1698,17 @@
           "doc_id": {
             "title": "Doc Id",
             "type": "string"
+          },
+          "from_position": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Position"
           },
           "position": {
             "anyOf": [

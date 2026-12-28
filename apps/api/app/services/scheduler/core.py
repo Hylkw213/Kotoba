@@ -13,7 +13,7 @@ from typing import Any, Awaitable, Callable
 import aiosqlite
 
 from app.db import Database
-from app.services import audio_store, early_text
+from app.services import audio_store, chunk_store, early_text
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.background import start_task
 from app.services.engines import EngineManager
@@ -472,7 +472,7 @@ class Scheduler:
 
     async def _notify_doc_stuck_if_settled(self, doc_id: str, engine_id: str, voice_id: str) -> None:
         try:
-            chunks, _block_kind = self._queue.load_doc_data(doc_id)
+            chunks = await self._wanted_chunks(doc_id)
             if await doc_settled_with_failures(self.db, chunks, doc_id, engine_id, voice_id):
                 await self._stuck.notify(doc_id)
         except Exception:
@@ -481,8 +481,16 @@ class Scheduler:
     async def _doc_fully_synthesized(self, doc_id: str, engine_id: str, voice_id: str) -> bool:
         if early_text.is_open(doc_id):
             return False  # more chunks are coming
-        chunks, _block_kind = self._queue.load_doc_data(doc_id)
+        chunks = await self._wanted_chunks(doc_id)
         return await doc_fully_synthesized(self.db, chunks, doc_id, engine_id, voice_id)
+
+    async def _wanted_chunks(self, doc_id: str) -> list[dict[str, Any]]:
+        """The chunks preparing `doc_id` covers: all, or those from the
+        point it was queued at on (`documents.prepare_from_sentence_id`)."""
+        chunks, _block_kind = self._queue.load_doc_data(doc_id)
+        cur = await self.db.execute("SELECT prepare_from_sentence_id FROM documents WHERE id = ?", (doc_id,))
+        row = await cur.fetchone()
+        return chunk_store.chunks_from(chunks, row["prepare_from_sentence_id"] if row else None)
 
     async def _notify_doc_complete(self, doc_id: str) -> None:
         await self._completion.notify(doc_id)

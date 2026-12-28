@@ -1047,6 +1047,18 @@ describe("generation queue (M11)", () => {
     expect(useReaderStore.getState().documents[0].background_synthesis).toBe(true);
   });
 
+  it("enqueueGeneration from the reading position on says so and marks where it starts", async () => {
+    useReaderStore.setState({ documents: [{ ...baseDoc, id: "doc-a", position_sentence_id: "b4:s2" }] });
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toEqual({ doc_id: "doc-a", from_position: true });
+      return new Response(JSON.stringify(testGenerationState()), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    await useReaderStore.getState().enqueueGeneration("doc-a", undefined, true);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(useReaderStore.getState().documents[0].prepare_from_sentence_id).toBe("b4:s2");
+  });
+
   it("enqueueGeneration with position: 0 ('Generate next') sends it in the body", async () => {
     useReaderStore.setState({ documents: [{ ...baseDoc, id: "doc-a" }] });
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {

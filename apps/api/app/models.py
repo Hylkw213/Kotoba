@@ -148,6 +148,9 @@ class Document(BaseModel):
     # lives on Document (already in the web store) rather than the storage
     # listing, which scans the audio tree on every call.
     prepared_at: str | None = None
+    # Set when only the rest of the book was asked for ("From where you
+    # are"): the sentence preparing starts at. None = the whole book.
+    prepare_from_sentence_id: str | None = None
     # The text can be opened and played: `ready`, or a long book whose first
     # chapters are done while the rest is still `extracting` (early_text.py).
     readable: bool = False
@@ -413,7 +416,9 @@ class GenerationItem(BaseModel):
     state: Literal["generating", "queued", "failed"]
     engine_id: str | None
     voice_id: str | None
-    total: int  # chunks, at base speed 1.0 (see synthesis_summary's docstring)
+    # Chunks, at base speed 1.0 (see synthesis_summary's docstring). A book
+    # prepared from the reading position on counts only those from there on.
+    total: int
     ready: int  # ready + degraded, i.e. "generated"
     failed: int
     fraction: float  # 0..1 -- a doc with no chunks reads 1.0, see get_synthesis_progress

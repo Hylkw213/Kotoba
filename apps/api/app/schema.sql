@@ -146,6 +146,11 @@ CREATE TABLE IF NOT EXISTS documents (
     -- handle_doc_complete, cleared when its audio is removed / it leaves the
     -- queue by hand). Feeds the Queue page's Completed list (schema v30).
     prepared_at TEXT,
+    -- Prepare only from this sentence on ("From where you are"): the reading
+    -- position when the book was queued. NULL = the whole book. Written by
+    -- services/generation.py; follows its sentence through a re-extraction.
+    -- SCHEMA_VERSION 55.
+    prepare_from_sentence_id TEXT,
     -- NULL = active. Set to "now" (UTC isoformat, like every other
     -- timestamp column here) by `DELETE /api/docs/{id}` instead of
     -- actually removing the row -- the document disappears from every

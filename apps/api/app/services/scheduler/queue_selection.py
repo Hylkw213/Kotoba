@@ -192,6 +192,12 @@ class QueueSelector:
                 return c["index"]
         return 0
 
+    @classmethod
+    def scope_start(cls, doc_row: aiosqlite.Row, chunks: list[dict[str, Any]]) -> int:
+        """The first chunk index preparing covers: 0, or the reading position
+        the book was queued at ("From where you are")."""
+        return cls.position_index(doc_row["prepare_from_sentence_id"], chunks)
+
     def effective_position_sentence(self, doc_row: aiosqlite.Row) -> str | None:
         """The saved position, else (setting on) the detected body start, so a
         never-opened book is synthesized from its first chapter."""
@@ -304,6 +310,7 @@ class QueueSelector:
         if not doc["voice_id"]:
             return False
         chunks, _kinds = self.load_doc_data(doc["id"])
+        chunks = chunk_store.chunks_from(chunks, doc["prepare_from_sentence_id"])
         return await doc_settled_with_failures(self.db, chunks, doc["id"], doc["engine_id"], doc["voice_id"])
 
     async def failed_chunk_ids(self, doc_id: str, engine_id: str, voice_id: str, speed: float) -> set[str]:
@@ -359,10 +366,18 @@ class QueueSelector:
                 if chunk is not None:
                     yield doc, chunk
 
-    def position_candidates(self, docs: list[aiosqlite.Row], limit: int | None, pos_index0: int | None):
+    def position_candidates(
+        self,
+        docs: list[aiosqlite.Row],
+        limit: int | None,
+        pos_index0: int | None,
+        before_scope_limit: int | None = None,
+    ):
         """`docs[0]` only: forward-fill from the reading position, ascending
         index, stopping before chunk index `limit` if given (the stream/save
-        lookahead)."""
+        lookahead). In a book prepared from a later point on (`scope_start`),
+        what lies before that point is filled only up to
+        `before_scope_limit` (None: not at all)."""
         if not docs or pos_index0 is None:
             return
         doc = docs[0]
@@ -371,9 +386,12 @@ class QueueSelector:
             return
         pri_list = self._pri_ids(doc["id"])
         start = bisect_left(chunks, pos_index0, key=lambda c: c["index"])
+        scope = self.scope_start(doc, chunks)
         for chunk in chunks[start:]:
             if limit is not None and chunk["index"] >= limit:
                 break  # ascending by index: nothing past here can qualify
+            if chunk["index"] < scope and (before_scope_limit is None or chunk["index"] >= before_scope_limit):
+                continue
             if chunk["id"] in pri_list:
                 continue  # explicit priority takes it
             if self.is_skipped(chunk, block_kind, doc):
@@ -388,7 +406,7 @@ class QueueSelector:
         if not chunks:
             return
         pri_list = self._pri_ids(doc_id)
-        for chunk in chunks:
+        for chunk in chunk_store.chunks_from(chunks, doc["prepare_from_sentence_id"]):
             if chunk["id"] in pri_list:
                 continue
             if self.is_skipped(chunk, block_kind, doc):
@@ -404,7 +422,7 @@ class QueueSelector:
         if not chunks:
             return
         pri_list = self._pri_ids(doc_id)
-        for chunk in chunks:
+        for chunk in chunk_store.chunks_from(chunks, doc["prepare_from_sentence_id"]):
             if chunk["id"] in pri_list:
                 continue
             if self.is_skipped(chunk, block_kind, doc):
@@ -481,6 +499,17 @@ class QueueSelector:
                 fill_limit = await self.lookahead_fill_limit(engine_id, docs[0], pos_index0)
                 position_allowed = fill_limit is not None
 
+        # Listening before the point the book is prepared from: that part
+        # gets the same buffer ahead as a book that isn't prepared at all.
+        before_scope_limit: int | None = None
+        if (
+            not self.is_capped(docs[0])
+            and pos_index0 is not None
+            and self._is_playing(docs[0]["id"])
+            and pos_index0 < self.scope_start(docs[0], chunks0)
+        ):
+            before_scope_limit = await self.lookahead_fill_limit(engine_id, docs[0], pos_index0)
+
         def candidates():
             yield from self.priority_candidates(docs)
             # The position pass targets `docs[0]` unconditionally (playing,
@@ -490,7 +519,7 @@ class QueueSelector:
             # on that doc actually playing (a playing doc is never
             # claimable). A merely-queued docs[0] goes through claiming.
             if position_allowed and (not priority_position_only or self._is_playing(docs[0]["id"])):
-                yield from self.position_candidates(docs, fill_limit, pos_index0)
+                yield from self.position_candidates(docs, fill_limit, pos_index0, before_scope_limit)
             if priority_position_only:
                 return
             # Per-document drain: doc 0's backlog and skipped chunks fully,

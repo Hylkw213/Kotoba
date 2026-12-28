@@ -558,6 +558,30 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
     expect(enqueueGeneration).toHaveBeenCalledWith("doc-a");
   });
 
+  it("a book in progress always gets the dialog, to choose how much", () => {
+    documents = [testDoc({ id: "doc-a", status: "ready", reading_progress: 0.87, position_sentence_id: "b1:s0" })];
+    synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
+    generation = generationWith(null);
+    act(() => root.render(<Library currentDocId={null} onSelect={() => {}} />));
+    const menu = openMenu(container, "doc-a");
+    act(() => menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!.click());
+    expect(enqueueGeneration).not.toHaveBeenCalled();
+    expect(container.querySelector<HTMLElement>(".prepare-dialog")!.dataset.ids).toBe("doc-a");
+  });
+
+  it("a book prepared from the reading position on isn't stuck at the whole book's percentage", () => {
+    documents = [
+      testDoc({ id: "doc-a", status: "ready", background_synthesis: true, audio_mode: "full", prepare_from_sentence_id: "b1:s0" }),
+    ];
+    synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
+    generation = generationWith(null);
+    act(() => root.render(<Library currentDocId={null} onSelect={() => {}} />));
+    expect(container.querySelector(".library-item-info")!.textContent).toContain("Prepared");
+    const menu = openMenu(container, "doc-a");
+    expect(menu.querySelector('[data-action="dequeue"]')!.textContent).toContain("Remove from Prepared");
+    expect(menu.querySelector('[data-action="generate"]')).not.toBeNull(); // the whole book, still
+  });
+
   it("Prepare opens the dialog with one model that has more than one voice", () => {
     documents = [testDoc({ id: "doc-a", status: "ready" })];
     synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };

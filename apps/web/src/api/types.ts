@@ -76,6 +76,8 @@ export type AudioMode = "stream" | "save" | "full";
  *   generation queue.
  * - `prepared_at`: when the book finished preparing from the queue (ISO,
  *   UTC); null = never or audio removed.
+ * - `prepare_from_sentence_id`: only the rest of the book was asked for,
+ *   from this sentence on ("From where you are"); null = the whole book.
  * - `finished`: explicit "mark as finished" toggle (library card's
  *   hamburger menu) -- independent of `reading_progress`/
  *   `position_sentence_id`, so resuming playback doesn't silently clear

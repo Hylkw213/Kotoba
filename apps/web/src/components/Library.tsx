@@ -27,6 +27,7 @@ import { AddBooksToCollectionDialog } from "./AddBooksToCollectionDialog";
 import { SelectionBar } from "./SelectionBar";
 import { TRASH_RETENTION_DAYS } from "../lib/trash";
 import { Toast, type ToastMessage } from "./Toast";
+import { canPrepareRest } from "../lib/collections";
 import { PrepareDialog } from "./PrepareDialog";
 import { knownText, useBookWords } from "../lib/useBookWords";
 import { AddToLearningDialog } from "./AddToLearningDialog";
@@ -200,11 +201,17 @@ function prepareState(
   progress: SynthesisProgress | undefined,
   queueItem: GenerationItem | undefined,
   paused: boolean,
+  /** Only the rest was asked for ("From where you are"): the queue counts
+   * that part, `progress` the whole book. */
+  restOnly: boolean,
 ): { pct: number; done: boolean; label: string; title: string } | null {
   if (!progress || progress.total === 0) return null;
-  const pct = Math.min(100, Math.round(progress.fraction * 100));
-  const generated = progress.ready + progress.degraded;
-  const title = `${generated.toLocaleString("en-US")} / ${progress.total.toLocaleString("en-US")} chunks prepared`;
+  // Out of the queue by itself: the rest is done.
+  if (restOnly && !queueItem) return { pct: 100, done: true, label: "Prepared", title: "Prepared from where you were" };
+  const { fraction, total, ready: generated } =
+    restOnly && queueItem ? queueItem : { ...progress, ready: progress.ready + progress.degraded };
+  const pct = Math.min(100, Math.round(fraction * 100));
+  const title = `${generated.toLocaleString("en-US")} / ${total.toLocaleString("en-US")} chunks prepared`;
   if (pct >= 100) return { pct: 100, done: true, label: "Prepared", title };
   const label =
     queueItem?.state === "failed"
@@ -552,7 +559,7 @@ export function Library({
   }
   function requestPrepare(): void {
     // The dialog shows how many books it prepares: no separate confirm.
-    if (hasPrepareChoice) {
+    if (hasPrepareChoice || toPrepare.some(canPrepareRest)) {
       if (toPrepare.length > 0) setPreparingSelection(toPrepare);
       return;
     }
@@ -632,7 +639,8 @@ export function Library({
   const [openMenuDocId, setOpenMenuDocId] = useState<string | null>(null);
   // "Prepare" (⋯ menu and selection bar) opens the Prepare dialog whenever
   // there is something to choose there: another voice model (ADR 0038) or
-  // another voice. Only with one model of one voice does it queue at once.
+  // another voice, or how much of a book in progress. Only with one model of
+  // one voice does a book not started yet queue at once.
   const [preparingDocId, setPreparingDocId] = useState<string | null>(null);
   const hasOtherModel = useModelsStore((s) => s.models.some((m) => m.optional));
   const hasPrepareChoice = hasOtherModel || engines.some((e) => e.voices.length > 1);
@@ -744,7 +752,7 @@ export function Library({
         const queueItem = generationQueueItem(generation, doc.id);
         const prepared =
           doc.status === "ready" && isPrepareOptIn(doc, queueItem)
-            ? prepareState(synthesisProgress[doc.id], queueItem, generation?.paused ?? false)
+            ? prepareState(synthesisProgress[doc.id], queueItem, generation?.paused ?? false, !!doc.prepare_from_sentence_id)
             : null;
         return (
         <div
@@ -863,7 +871,9 @@ export function Library({
                     "queued"`, two actions: jump the queue, or leave it), and
                     actually generating right now (`state === "generating"`,
                     one action: stop). */}
-                {doc.status === "ready" && (synthesisProgress[doc.id]?.fraction ?? 0) >= 1 && queueItem == null && doc.background_synthesis && (
+                {doc.status === "ready" && queueItem == null && (doc.prepare_from_sentence_id
+                  ? doc.background_synthesis || doc.prepared_at
+                  : (synthesisProgress[doc.id]?.fraction ?? 0) >= 1 && doc.background_synthesis) && (
                   <MenuItem
                     data-action="dequeue"
                     title="Clear the Prepared mark (the audio is kept)"
@@ -883,7 +893,7 @@ export function Library({
                       title="Prepare this book's full audio"
                       onClick={() => {
                         setOpenMenuDocId(null);
-                        if (hasPrepareChoice) setPreparingDocId(doc.id);
+                        if (hasPrepareChoice || canPrepareRest(doc)) setPreparingDocId(doc.id);
                         else void enqueueGeneration(doc.id);
                       }}
                       icon={<IconPlayMini />}

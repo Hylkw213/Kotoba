@@ -1166,18 +1166,22 @@ async def _run_extraction_admitted(
         # Char offsets shift even when the position's id doesn't.
         reading_progress.invalidate(doc_dir)
 
-        find_position = "SELECT position_sentence_id FROM documents WHERE id = ?"
+        find_position = "SELECT position_sentence_id, prepare_from_sentence_id FROM documents WHERE id = ?"
         while True:
             pos_row = await (await db.execute(find_position, (doc_id,))).fetchone()
-            old_position = pos_row["position_sentence_id"] if pos_row else None
+            old_position, old_start = tuple(pos_row) if pos_row else (None, None)
             position_sql, position_params = "", []
             if old_position:
                 position_sql, position_params = await asyncio.to_thread(
                     _moved_position, old_sentences, old_position, doc_dir
                 )
+            if old_start:  # "From where you are": the same sentence in the new text
+                moved = await asyncio.to_thread(_relocate_position, old_sentences, old_start, doc_dir)
+                position_sql += ", prepare_from_sentence_id = ?"
+                position_params = [*position_params, moved[0] if moved else None]
             async with db.transaction() as tx:
                 pos_row = await (await tx.execute(find_position, (doc_id,))).fetchone()
-                if (pos_row["position_sentence_id"] if pos_row else None) != old_position:
+                if (tuple(pos_row) if pos_row else (None, None)) != (old_position, old_start):
                     continue  # saved during any of the above: move that one
                 new_title = await _store_extracted(
                     tx, doc_id, job_id, result,

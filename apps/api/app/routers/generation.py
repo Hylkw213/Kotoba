@@ -29,6 +29,9 @@ class EnqueueRequest(BaseModel):
     # None (the default) appends to the end ("Download audiobook");
     # 0 is "Generate next". See `services/generation.py::enqueue`.
     position: int | None = None
+    # True prepares only from the reading position on, False the whole book.
+    # None: the whole book, or as it was for one already in the queue.
+    from_position: bool | None = None
 
 
 class EnqueueBatchRequest(BaseModel):
@@ -36,6 +39,8 @@ class EnqueueBatchRequest(BaseModel):
     # None appends the not-yet-queued ids in order; 0 puts them first.
     # See `services/generation.py::enqueue_many`.
     position: int | None = None
+    # As in `EnqueueRequest`, each book from its own position.
+    from_position: bool | None = None
 
 
 class PausedRequest(BaseModel):
@@ -56,7 +61,7 @@ async def enqueue_generation(body: EnqueueRequest, request: Request) -> Generati
     # 404 on an unknown/soft-deleted doc, same as `routers/audio.py`'s
     # endpoints -- reused rather than duplicated (see that router).
     await fetch_doc_row(request.app.state.db, body.doc_id)
-    await generation.enqueue(request.app, body.doc_id, body.position)
+    await generation.enqueue(request.app, body.doc_id, body.position, from_position=body.from_position)
     return await generation.refresh_and_publish(request.app)
 
 
@@ -64,7 +69,7 @@ async def enqueue_generation(body: EnqueueRequest, request: Request) -> Generati
 async def enqueue_generation_batch(body: EnqueueBatchRequest, request: Request) -> GenerationState:
     # No 404 for unknown/trashed/not-ready ids, deliberately: a batch from a
     # stale multi-select skips them (see `enqueue_many`).
-    await generation.enqueue_many(request.app, body.doc_ids, body.position)
+    await generation.enqueue_many(request.app, body.doc_ids, body.position, from_position=body.from_position)
     return await generation.refresh_and_publish(request.app)
 
 

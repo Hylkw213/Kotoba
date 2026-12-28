@@ -3058,6 +3058,8 @@ export interface components {
             position_offset_s: number;
             /** Position Sentence Id */
             position_sentence_id?: string | null;
+            /** Prepare From Sentence Id */
+            prepare_from_sentence_id?: string | null;
             /** Prepared At */
             prepared_at?: string | null;
             /**
@@ -3175,6 +3177,8 @@ export interface components {
         EnqueueBatchRequest: {
             /** Doc Ids */
             doc_ids: string[];
+            /** From Position */
+            from_position?: boolean | null;
             /** Position */
             position?: number | null;
         };
@@ -3182,6 +3186,8 @@ export interface components {
         EnqueueRequest: {
             /** Doc Id */
             doc_id: string;
+            /** From Position */
+            from_position?: boolean | null;
             /** Position */
             position?: number | null;
         };

@@ -131,6 +131,16 @@ def chunk_index_sync(doc_id: str) -> dict[str, dict[str, Any]]:
     return _entry_sync(_path_for(doc_id)).by_id
 
 
+def chunks_from(chunks: list[dict[str, Any]], sentence_id: str | None) -> list[dict[str, Any]]:
+    """`chunks` (in reading order) from the one holding `sentence_id` on;
+    all of them for None or a sentence that isn't in the text."""
+    if sentence_id:
+        for i, chunk in enumerate(chunks):
+            if sentence_id in chunk.get("sentence_ids", ()):
+                return chunks[i:]
+    return chunks
+
+
 async def load_chunks(doc_id: str) -> list[dict[str, Any]]:
     path = _path_for(doc_id)
     if _is_fresh(path):

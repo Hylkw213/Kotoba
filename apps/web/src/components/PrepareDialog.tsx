@@ -4,6 +4,9 @@
  * from here; it becomes selectable once it is ready. Confirming switches
  * the book to the chosen model/voice if it changed, then queues it.
  *
+ * A book you are in the middle of can be prepared from there on, which is
+ * what is chosen first: the part already read needs no audio.
+ *
  * Every voice can be heard before its model is downloaded: each row of the
  * voice list plays the sample shipped for it (`lib/voiceSamples.ts`).
  *
@@ -14,6 +17,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { enginePreviewUrl } from "../api/client";
 import { loadSampleIndex, modelVoices, sampleUrlFor, type SampleIndex } from "../lib/voiceSamples";
 import type { Document, Engine, VoiceModel } from "../api/types";
+import { canPrepareRest } from "../lib/collections";
 import { languageName, sameLanguage } from "../lib/language";
 import {
   formatEstimate,
@@ -28,7 +32,7 @@ import { useReaderStore } from "../store/reader";
 import { IconClose, IconDownload, IconPlay, IconStop, IconTrash } from "../ui/icons";
 import { isAvailable } from "../lib/voiceModels";
 import { sectionLabelOf, sectionsOf, VoiceBrowser, VoiceRow } from "./EngineVoicePicker";
-import { Button, ErrorText, Hint, IconButton, Modal, ProgressRing, Radio } from "../ui";
+import { Button, ErrorText, Hint, IconButton, Modal, ProgressRing, Radio, SegmentedControl } from "../ui";
 
 type Voice = Engine["voices"][number];
 
@@ -399,14 +403,24 @@ export function PrepareDialog({
   // The books' shared language; null (every voice) when they differ.
   const language = all.every((d) => sameLanguage(d.language ?? "", doc.language ?? "")) ? (doc.language ?? null) : null;
   const fractionOf = (d: Document) => fractions?.[d.id] ?? progress[d.id]?.fraction ?? 0;
-  const fullS = all.reduce((n, d) => n + (remainingAudioSeconds(d.total_words, d.speed || 1, 0) ?? 0), 0);
-  const leftS = all.reduce((n, d) => n + (remainingAudioSeconds(d.total_words, d.speed || 1, fractionOf(d)) ?? 0), 0);
+  // Books in progress: only the rest, unless the whole book is asked for.
+  const anyStarted = all.some(canPrepareRest);
+  const [scope, setScope] = useState<"rest" | "whole">("rest");
+  const restOnly = (d: Document) => scope === "rest" && canPrepareRest(d);
+  /** The part of the book (0-1) that isn't asked for. */
+  const leftOut = (d: Document) => (restOnly(d) ? (d.reading_progress ?? 0) : 0);
+  const fullS = all.reduce((n, d) => n + (remainingAudioSeconds(d.total_words, d.speed || 1, leftOut(d)) ?? 0), 0);
+  /** How much of the book needs no making with its own voice. Which parts
+   * are made isn't known here: in a book in progress they are taken to be
+   * the ones already heard. */
+  const doneOf = (d: Document) => Math.max(leftOut(d), fractionOf(d));
+  const leftS = all.reduce((n, d) => n + (remainingAudioSeconds(d.total_words, d.speed || 1, doneOf(d)) ?? 0), 0);
   /** Audio a model would still have to make: what's left for books already
-   * on it, the whole book for the others (switching starts over). Always
+   * on it, all that was asked for for the others (switching starts over). Always
    * made at normal speed, however fast the book is played. */
   const audioFor = (id: string): number | null => {
     const n = all.reduce(
-      (sum, d) => sum + (remainingAudioSeconds(d.total_words, 1, d.engine_id === id ? fractionOf(d) : 0) ?? 0),
+      (sum, d) => sum + (remainingAudioSeconds(d.total_words, 1, d.engine_id === id ? doneOf(d) : leftOut(d)) ?? 0),
       0,
     );
     return n > 0 ? n : null;
@@ -439,7 +453,7 @@ export function PrepareDialog({
     try {
       for (const d of all) {
         if (modelId !== d.engine_id || voiceId !== d.voice_id) await updateDoc(d.id, { engine_id: modelId, voice_id: voiceId });
-        await enqueue(d.id);
+        await enqueue(d.id, undefined, restOnly(d));
       }
       onPrepared?.();
       onClose();
@@ -484,6 +498,32 @@ export function PrepareDialog({
           .join(" · ")}
       </p>
       </div>
+
+      {anyStarted && (
+        <div className="prepare-section prepare-scope">
+          <div className="prepare-section-head">
+            <span>How much</span>
+          </div>
+          <SegmentedControl
+            label="How much to prepare"
+            value={scope}
+            onChange={setScope}
+            fill
+            options={[
+              [
+                "rest",
+                all.length === 1 && doc.reading_progress
+                  ? `From where you are (${Math.round(doc.reading_progress * 100)}%)`
+                  : "From where you are",
+              ],
+              ["whole", all.length === 1 ? "Whole book" : "Whole books"],
+            ]}
+          />
+          {scope === "rest" && !all.every(canPrepareRest) && (
+            <Hint>Books you haven’t started, or have finished, are prepared whole.</Hint>
+          )}
+        </div>
+      )}
 
       <VoiceChooser
         language={language}

@@ -675,9 +675,16 @@ export function getGeneration(): Promise<GenerationState> {
  * this next" (the API shifts everything else down). Re-enqueuing an
  * already-queued doc with no `position` leaves its place alone -- see
  * `services/generation.py::enqueue`'s idempotency note. */
-export function enqueueGeneration(docId: string, position?: number | null): Promise<GenerationState> {
-  const body: { doc_id: string; position?: number | null } = { doc_id: docId };
+export function enqueueGeneration(
+  docId: string,
+  position?: number | null,
+  /** true: only from the reading position on; false: the whole book; left
+   * out: the whole book, or as it was for one already in the queue. */
+  fromPosition?: boolean,
+): Promise<GenerationState> {
+  const body: { doc_id: string; position?: number | null; from_position?: boolean } = { doc_id: docId };
   if (position !== undefined) body.position = position;
+  if (fromPosition !== undefined) body.from_position = fromPosition;
   return request<GenerationState>("/api/generation/queue", {
     method: "POST",
     headers: { "content-type": "application/json" },

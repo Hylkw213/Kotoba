@@ -40,6 +40,10 @@ export interface ShelfContext {
  * so the Library chips (which already hold coverage) don't use it. */
 export function isPrepared(d: Document, ctx: ShelfContext): boolean {
   if (d.status !== "ready" || d.audio_mode !== "full" || ctx.queuedIds.has(d.id)) return false;
+  // Only the rest was asked for: coverage of the whole book says nothing. It
+  // is done when the api says so, or (until the list is loaded again) when it
+  // left the queue by itself, which leaves `background_synthesis` on.
+  if (d.prepare_from_sentence_id) return !!d.prepared_at || d.background_synthesis;
   const p = ctx.progress[d.id];
   return !!p && p.total > 0 && p.fraction >= 1;
 }
@@ -54,6 +58,12 @@ function started(d: Document): boolean {
 
 export function isFinished(d: Document): boolean {
   return !!d.finished || (d.reading_progress != null && d.reading_progress >= 0.99);
+}
+
+/** Started and not finished, with a place to go on from: such a book can be
+ * prepared from there on instead of whole. */
+export function canPrepareRest(d: Document): boolean {
+  return started(d) && !isFinished(d) && d.position_sentence_id != null;
 }
 
 export function matchesShelf(d: Document, sel: ShelfSelection, ctx?: ShelfContext): boolean {

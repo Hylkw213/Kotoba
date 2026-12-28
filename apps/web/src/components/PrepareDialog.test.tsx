@@ -102,6 +102,39 @@ describe("PrepareDialog", () => {
     container.remove();
   });
 
+  const scope = (value: string) => container.querySelector<HTMLInputElement>(`.prepare-scope input[value="${value}"]`);
+  const prepare = () => act(async () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Prepare")!.click());
+  const halfway = { engine_id: "kitten", voice_id: "nl_sanne", reading_progress: 0.5, position_sentence_id: "b9:s1" };
+
+  it("prepares a book in progress from where you are, unless the whole book is chosen", async () => {
+    await act(async () => root.render(<PrepareDialog doc={doc(halfway)} onClose={() => {}} />));
+    expect(scope("rest")!.checked).toBe(true);
+    expect(container.querySelector(".prepare-scope")!.textContent).toContain("From where you are (50%)");
+    // 1 h of the 2 h is left: 15 min at 4x.
+    expect(container.querySelector('[data-model="kitten"]')!.textContent).toContain("Ready in about 15 min");
+    await prepare();
+    expect(reader.enqueueGeneration).toHaveBeenLastCalledWith("d1", undefined, true);
+    act(() => scope("whole")!.click());
+    expect(container.querySelector('[data-model="kitten"]')!.textContent).toContain("Ready in about 30 min");
+    await prepare();
+    expect(reader.enqueueGeneration).toHaveBeenLastCalledWith("d1", undefined, false);
+  });
+
+  it("doesn't ask how much of a book that isn't started or is finished", async () => {
+    await act(async () => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
+    expect(scope("rest")).toBeNull();
+    await act(async () => root.render(<PrepareDialog doc={doc({ ...halfway, finished: true })} onClose={() => {}} />));
+    expect(scope("rest")).toBeNull();
+  });
+
+  it("prepares several books each from its own place, the ones not started whole", async () => {
+    const other = doc({ id: "d2", engine_id: "kitten", voice_id: "nl_sanne" });
+    await act(async () => root.render(<PrepareDialog docs={[doc(halfway), other]} onClose={() => {}} />));
+    expect(container.textContent).toContain("are prepared whole");
+    await prepare();
+    expect(reader.enqueueGeneration.mock.calls).toEqual([["d1", undefined, true], ["d2", undefined, false]]);
+  });
+
   it("knows which models can read the book and which voice to start on", () => {
     expect(modelSpeaks(models.models[0], kokoro, shipped.index, "nl")).toBe(false);
     expect(modelSpeaks(models.models[2], undefined, shipped.index, "nl")).toBe(true); // off: from the shipped index
@@ -136,7 +169,7 @@ describe("PrepareDialog", () => {
     expect(button.disabled).toBe(false);
     await act(async () => button.click());
     expect(reader.updateDocumentSettingsById).toHaveBeenCalledWith("d1", { engine_id: "kitten", voice_id: "nl_sanne" });
-    expect(reader.enqueueGeneration).toHaveBeenCalledWith("d1");
+    expect(reader.enqueueGeneration).toHaveBeenCalledWith("d1", undefined, false);
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -197,7 +230,7 @@ describe("PrepareDialog", () => {
     const button = [...container.querySelectorAll("button")].find((b) => b.textContent === "Prepare")!;
     await act(async () => button.click());
     expect(reader.updateDocumentSettingsById).not.toHaveBeenCalled();
-    expect(reader.enqueueGeneration).toHaveBeenCalledWith("d1");
+    expect(reader.enqueueGeneration).toHaveBeenCalledWith("d1", undefined, false);
   });
 
   it("lists favourites of every model that can read the book; choosing one picks its model too", async () => {

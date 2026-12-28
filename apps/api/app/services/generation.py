@@ -81,10 +81,29 @@ async def _renormalize(tx: Transaction, doc_ids_in_order: list[str]) -> None:
         await tx.execute("UPDATE documents SET queue_position = ? WHERE id = ?", (position, doc_id))
 
 
-async def enqueue_tx(tx: Transaction, doc_id: str, position: int | None = None) -> bool:
-    """`enqueue`'s writes. The caller wakes the scheduler after the commit."""
+async def _set_scope(tx: Transaction, doc_id: str, from_position: bool) -> None:
+    """How much of the book preparing covers: from the reading position it
+    has now on, or all of it (also when it has no position yet)."""
+    await tx.execute(
+        "UPDATE documents SET prepare_from_sentence_id = CASE WHEN ? THEN position_sentence_id END WHERE id = ?",
+        (int(from_position), doc_id),
+    )
+
+
+async def enqueue_tx(
+    tx: Transaction,
+    doc_id: str,
+    position: int | None = None,
+    *,
+    from_position: bool | None = None,
+    keep_scope: bool = False,
+) -> bool:
+    """`enqueue`'s writes. The caller wakes the scheduler after the commit.
+    `keep_scope`: the book is queued again for the same part of it as before."""
     queued = await _queued_doc_ids(tx)
     added = doc_id not in queued
+    if from_position is not None or (added and not keep_scope):
+        await _set_scope(tx, doc_id, bool(from_position))
     if not added:
         if position is None:
             return False  # already queued, no explicit reorder requested -- no-op
@@ -114,14 +133,15 @@ async def dequeue_tx(tx: Transaction, doc_id: str, *, keep_mode: bool = False) -
     )
     if not keep_mode:
         await tx.execute(
-            "UPDATE documents SET audio_mode = 'save', prepared_at = NULL WHERE id = ? AND audio_mode = 'full'",
+            "UPDATE documents SET audio_mode = 'save', prepared_at = NULL, prepare_from_sentence_id = NULL "
+            "WHERE id = ? AND audio_mode = 'full'",
             (doc_id,),
         )
     await _renormalize(tx, queued)
 
 
 async def _enqueue_many(
-    tx: Transaction, doc_ids: list[str], position: int | None = None
+    tx: Transaction, doc_ids: list[str], position: int | None = None, from_position: bool | None = None
 ) -> list[str]:
     """`enqueue_many`'s writes. Returns the ids taken, in the order given."""
     unique = list(dict.fromkeys(doc_ids))
@@ -148,6 +168,8 @@ async def _enqueue_many(
         new_order = rest[:at] + valid + rest[at:]
 
     for doc_id in valid:
+        if from_position is not None or doc_id not in queued_set:
+            await _set_scope(tx, doc_id, bool(from_position))
         await tx.execute(
             "UPDATE documents SET background_synthesis = 1, audio_mode = 'full' WHERE id = ?", (doc_id,)
         )
@@ -155,7 +177,9 @@ async def _enqueue_many(
     return valid
 
 
-async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> bool:
+async def enqueue(
+    app: FastAPI, doc_id: str, position: int | None = None, *, from_position: bool | None = None
+) -> bool:
     """Turns on background synthesis for `doc_id` and gives it a
     `queue_position`. `position=None` (the default -- "Generate this
     book") appends to the end; `position=0` ("Generate next") puts it
@@ -164,17 +188,28 @@ async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> boo
     re-clicking "Download audiobook" on a book already in the queue can't
     silently reorder it. An explicit `position` always moves it there,
     queued or not. Returns True when the doc was not queued before (this
-    call added it), False when it only kept or moved its place."""
+    call added it), False when it only kept or moved its place.
+
+    `from_position=True` prepares only from the current reading position on
+    ("From where you are"), False the whole book. None (a client that
+    doesn't say) is the whole book too, but leaves a book already in the
+    queue as it was asked for."""
     db: Database = app.state.db
     async with db.transaction() as tx:
-        added = await enqueue_tx(tx, doc_id, position)
+        added = await enqueue_tx(tx, doc_id, position, from_position=from_position)
 
-    if added or position is not None:
+    if added or position is not None or from_position is not None:
         app.state.scheduler.retarget(doc_id)
+    if from_position:
+        # Listening made audio ahead: the rest may be there already, and
+        # then no part will land to take the book out of the queue.
+        await app.state.scheduler.complete_if_finished(doc_id)
     return added
 
 
-async def enqueue_many(app: FastAPI, doc_ids: list[str], position: int | None = None) -> list[str]:
+async def enqueue_many(
+    app: FastAPI, doc_ids: list[str], position: int | None = None, *, from_position: bool | None = None
+) -> list[str]:
     """Batch `enqueue` ("Download audiobook" on several books at once), in
     ONE transaction and ONE renormalize, then a single scheduler wake.
 
@@ -186,16 +221,19 @@ async def enqueue_many(app: FastAPI, doc_ids: list[str], position: int | None = 
     `enqueue`'s idempotency. `position=0` puts the given ids first, in the
     given order, ahead of the rest of the queue (already-queued ones move).
     Any other `position` inserts the block at that index (clamped), and
-    moves already-queued ones like `enqueue` does. Returns the ids taken,
-    in the order given."""
+    moves already-queued ones like `enqueue` does. `from_position` as in
+    `enqueue`, each book from its own position. Returns the ids taken, in
+    the order given."""
     db: Database = app.state.db
     async with db.transaction() as tx:
-        valid = await _enqueue_many(tx, doc_ids, position)
+        valid = await _enqueue_many(tx, doc_ids, position, from_position)
     if not valid:
         return []
 
     for doc_id in valid:
         app.state.scheduler.retarget(doc_id)
+        if from_position:
+            await app.state.scheduler.complete_if_finished(doc_id)  # see `enqueue`
     app.state.scheduler.wake_all_engines()
     return valid
 
@@ -276,8 +314,11 @@ async def _generation_item(
     `playing_item` below -- counts always come from `audio_store.
     synthesis_summary` (exactly what `GET /docs/{id}/synthesis` uses, so
     the panel's numbers and a library card's bar can never disagree, see
-    `routers/audio.py::get_synthesis_progress`)."""
-    summary = await audio_store.synthesis_summary(db, row["id"], row["engine_id"], row["voice_id"])
+    `routers/audio.py::get_synthesis_progress`), but only over the part of
+    the book that was asked for (`prepare_from_sentence_id`)."""
+    summary = await audio_store.synthesis_summary(
+        db, row["id"], row["engine_id"], row["voice_id"], from_sentence_id=row["prepare_from_sentence_id"]
+    )
     counts = summary["counts"]
     total = summary["total"]
     ready = counts["ready"] + counts["degraded"]
@@ -330,7 +371,7 @@ async def queue_state(app: FastAPI) -> GenerationState:
     scheduler = app.state.scheduler
 
     cur = await db.execute(
-        "SELECT id, title, engine_id, voice_id FROM documents "
+        "SELECT id, title, engine_id, voice_id, prepare_from_sentence_id FROM documents "
         "WHERE queue_position IS NOT NULL AND deleted_at IS NULL ORDER BY queue_position, rowid"
     )
     rows = await cur.fetchall()
@@ -370,7 +411,8 @@ async def queue_state(app: FastAPI) -> GenerationState:
     playing_item: GenerationItem | None = None
     if playing_doc_id is not None and playing_doc_id not in queued_ids and playing_doc_id in active_ids:
         cur = await db.execute(
-            "SELECT id, title, engine_id, voice_id FROM documents WHERE id = ? AND deleted_at IS NULL",
+            "SELECT id, title, engine_id, voice_id, prepare_from_sentence_id FROM documents "
+            "WHERE id = ? AND deleted_at IS NULL",
             (playing_doc_id,),
         )
         prow = await cur.fetchone()
@@ -462,7 +504,7 @@ async def revoice(app: FastAPI, doc_id: str) -> None:
 async def revoice_tx(tx: Transaction, doc_id: str) -> bool:
     """`revoice`'s writes; call `after_revoice` once they are committed."""
     await tx.execute("UPDATE documents SET prepared_at = NULL WHERE id = ?", (doc_id,))
-    return await enqueue_tx(tx, doc_id)
+    return await enqueue_tx(tx, doc_id, keep_scope=True)
 
 
 async def after_revoice(app: FastAPI, doc_id: str, added: bool) -> None:
