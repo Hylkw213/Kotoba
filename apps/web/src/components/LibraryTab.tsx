@@ -2,21 +2,37 @@ import { useEffect, useState } from "react";
 import * as api from "../api/client";
 import { AddBooksButton, AddBooksDialog, AddBooksStatus } from "./AddBooks";
 import { AddToLearningDialog } from "./AddToLearningDialog";
-import type { LibraryStatus } from "../api/types";
+import type { Document, LibraryStatus } from "../api/types";
 import { useReaderStore } from "../store/reader";
 import { ContinueRow } from "./ContinueRow";
 import { Library } from "./Library";
 import { BannerSlot } from "./bannerSlot";
-import { CollectionChips } from "./CollectionChips";
+import { LibraryFilters } from "./LibraryFilters";
 import { TidyNotice } from "./TidyLibrary";
 import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import { useCollectionsStore } from "../store/collections";
-import { activeShelf as shelfShown, loadStoredShelf, matchesShelf, storeShelf, type ShelfContext, type ShelfSelection } from "../lib/collections";
 import {
+  activeShelves,
+  collectionSelection,
+  isCollectionShelf,
+  loadStoredShelves,
+  matchesShelves,
+  storeShelves,
+  type Shelf,
+  type ShelfContext,
+} from "../lib/collections";
+import {
+  LIBRARY_GROUP_LABELS,
   LIBRARY_SORT_LABELS,
+  foldKey,
+  loadFolded,
+  loadStoredGroup,
   loadStoredSort,
   matchesLibraryQuery,
-  storeSort,
+  sectionsFor,
+  storeArrangement,
+  storeFolded,
+  type LibraryGroup,
   type LibrarySort,
 } from "../lib/libraryGrouping";
 import { learningNote, referenceStatusText } from "../lib/referenceStatus";
@@ -25,11 +41,9 @@ import { useReferences } from "../lib/useReferences";
 import { normalizeForSearch } from "../lib/bookSearch";
 import { Button, EmptyState, ErrorText, PageHeader, SearchField, SelectMenu, TextInput } from "../ui";
 
-/** Sorting first, then the ways to group. */
-const SORT_OPTIONS = [
-  [["recent", `Sort: ${LIBRARY_SORT_LABELS.recent}`]],
-  (["title", "author", "series"] as const).map((k) => [k, `Group: ${LIBRARY_SORT_LABELS[k]}`] as const),
-] satisfies (readonly (readonly [LibrarySort, string])[])[];
+const SORT_OPTIONS = [(["recent", "title"] as const).map((k) => [k, `Sort: ${LIBRARY_SORT_LABELS[k]}`] as const)];
+const groupOption = (k: LibraryGroup) => [k, `Group: ${LIBRARY_GROUP_LABELS[k]}`] as const;
+const GROUP_OPTIONS = [[groupOption("none")], (["status", "collection", "author", "series"] as const).map(groupOption)];
 
 /** "All books" sidebar tab: every book, both the auto-imported contents of
  * the folder configured in Settings (`settings.library_folder_path`) and the
@@ -48,6 +62,7 @@ export function LibraryTab({
   onSelect,
   onOpenSettings,
   fullPage = false,
+  learning = false,
   dropped,
   onDropped,
   onAdd,
@@ -59,7 +74,10 @@ export function LibraryTab({
    * with the search field beside it and the sections get their headings.
    * Otherwise (beside the reader) a compact toolbar. */
   fullPage?: boolean;
-  /** Books dropped on the page: added once, on Learning with its dialog. */
+  /** The "Books" page under Languages: only those, with how far their
+   * translation is, and new ones are added to learn with. */
+  learning?: boolean;
+  /** Books dropped on the page: added once, on the language books with their dialog. */
   dropped?: File[] | null;
   onDropped?: () => void;
   /** Reads new books in; `collectionId`: and puts them in there. */
@@ -70,7 +88,7 @@ export function LibraryTab({
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
   const documents = useReaderStore((s) => s.documents);
   /** Without a book that was only opened: that one is under Continue. */
-  const added = documents.filter((d) => !d.ephemeral);
+  const added = documents.filter((d) => !d.ephemeral && (!learning || d.learning));
   const libraryLoaded = useReaderStore((s) => s.libraryLoaded);
   const findingBooks = useReaderStore((s) => s.findingBooks);
   const generation = useReaderStore((s) => s.generation);
@@ -78,19 +96,24 @@ export function LibraryTab({
 
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<LibrarySort>(loadStoredSort);
-  const [shelf, setShelf] = useState<ShelfSelection>(loadStoredShelf);
+  const [group, setGroup] = useState<LibraryGroup>(loadStoredGroup);
+  const [folded, setFolded] = useState(loadFolded);
+  const page = learning ? "learning" : "library";
+  const [shelves, setShelves] = useState(() => loadStoredShelves(page));
+  const show = (on: Shelf[]) => {
+    setShelves(on);
+    storeShelves(on, page);
+  };
   const collections = useCollectionsStore((s) => s.collections);
   const references = useReferences();
-  /** New books, into the collection that is shown or the one that was chosen
-   * for them, which is then shown. Without one they are on none of the
-   * other shelves ("Finished"), so all books are shown then. */
-  const shownCollection = shelf?.startsWith("c:") ? shelf.slice(2) : null;
+  const shownShelves = activeShelves(shelves, collections.map((c) => c.id));
+  const shownCollections = shownShelves.filter(isCollectionShelf);
+  /** New books, into the collection that is shown (if it is one) or the one
+   * that was chosen for them, which is then shown. Any other shelf that is on
+   * could hide them ("Finished"), so those go off. */
+  const shownCollection = shownCollections.length === 1 ? shownCollections[0].slice(2) : null;
   const addHere = (files: File[], into = shownCollection) => {
-    if (into !== shownCollection || !into) {
-      const next: ShelfSelection = into ? `c:${into}` : null;
-      setShelf(next);
-      storeShelf(next);
-    }
+    show(into ? [collectionSelection(into)] : []);
     setQuery("");
     onAdd?.(files, into);
   };
@@ -99,7 +122,7 @@ export function LibraryTab({
   useEffect(() => {
     if (!dropped) return;
     onDropped?.();
-    if (shelfShown(shelf, documents, collections.map((c) => c.id)) === "learning") setAdding((a) => ({ id: (a?.id ?? 0) + 1, files: dropped }));
+    if (learning) setAdding((a) => ({ id: (a?.id ?? 0) + 1, files: dropped }));
     else addHere(dropped);
   }, [dropped]); // eslint-disable-line react-hooks/exhaustive-deps
   // Set while the library folder doesn't answer (a network share that hangs
@@ -137,14 +160,6 @@ export function LibraryTab({
     return () => sub.close();
   }, [loadLibrary]);
 
-  // Gone with its last book: back to all books, also when another is added.
-  const learningGone = shelf === "learning" && documents.length > 0 && !documents.some((d) => d.learning);
-  useEffect(() => {
-    if (!learningGone) return;
-    setShelf(null);
-    storeShelf(null);
-  }, [learningGone]);
-
   /** An empty library folder, looked at again on request. */
   const [looking, setLooking] = useState(false);
   const [lookError, setLookError] = useState<string | null>(null);
@@ -170,10 +185,13 @@ export function LibraryTab({
       {chosen && <AddBooksDialog chosen={chosen} shown={shownCollection} onAdd={addHere} onOpen={onSelect} onClose={() => setChosen(null)} />}
     </>
   );
+  const pageTitle = learning ? "Language books" : "Library";
   const title = fullPage ? (
-    <PageHeader title="Library" />
+    <PageHeader title={pageTitle} />
   ) : null;
-  const banner = fullPage ? <BannerSlot /> : null;
+  const banner = fullPage ? (
+    <BannerSlot />
+  ) : null;
 
 
   if (!settings || (documents.length === 0 && !libraryLoaded)) {
@@ -182,6 +200,19 @@ export function LibraryTab({
         {title}
         {banner}
         <EmptyState role="status">Loading…</EmptyState>
+      </>
+    );
+  }
+
+  if (learning && added.length === 0) {
+    return (
+      <>
+        {title}
+        {banner}
+        <EmptyState title="No books to learn with yet" action={<Button variant="primary" onClick={learn}>Add book…</Button>}>
+          Read a book in a language you are learning with its translation beside it, and click a word to see what it means.
+        </EmptyState>
+        {dialog}
       </>
     );
   }
@@ -235,37 +266,64 @@ export function LibraryTab({
     progress: synthesisProgress,
   };
 
-  const activeShelf = shelfShown(shelf, documents, collections.map((c) => c.id));
-  const learning = activeShelf === "learning";
-  const add = onAdd && <AddBooksButton onFiles={setChosen} onLearn={learn} />;
+  const add = learning ? <Button onClick={learn}>Add book…</Button> : onAdd && <AddBooksButton onFiles={setChosen} onLearn={learn} />;
   const libraryFolderPath = settings.library_folder_path;
   const ql = normalizeForSearch(query.trim());
   const emptyMessage = ql
     ? "No books match your search."
-    : activeShelf
-      ? "No books on this shelf."
+    : shownShelves.length > 0
+      ? "No books match these filters."
       : `No books found in ${libraryFolderPath}.`; // only while it doesn't answer: see "No books yet" above
 
-  const sortSelect = (
-    <SelectMenu
-      className="library-tab-sort"
-      label="Sort library"
-      options={SORT_OPTIONS}
-      value={sort}
-      onChange={(next) => {
-        setSort(next);
-        storeSort(next);
-      }}
-    />
+  const matches = (d: Document) => matchesShelves(d, shownShelves, shelfContext) && (!ql || matchesLibraryQuery(d, ql));
+  const narrowed = ql !== "" || shownShelves.length > 0;
+  const count = added.filter(matches).length;
+
+  const arrangement = (
+    <>
+      <SelectMenu
+        className="library-tab-group"
+        label="Group library"
+        options={GROUP_OPTIONS}
+        value={group}
+        onChange={(next) => {
+          setGroup(next);
+          storeArrangement(sort, next);
+        }}
+      />
+      <SelectMenu
+        className="library-tab-sort"
+        label="Sort library"
+        options={SORT_OPTIONS}
+        value={sort}
+        onChange={(next) => {
+          setSort(next);
+          storeArrangement(next, group);
+        }}
+      />
+    </>
   );
+  const groupHeaders = collections.map((c) => ({ shelf: collectionSelection(c.id), name: c.name })).filter((c) => shownCollections.length === 0 || shownCollections.includes(c.shelf));
+  const arrange = (docs: Document[]) => sectionsFor(docs, { sort, group, collections: groupHeaders });
+  const fold = (sections: string[], on: boolean) => {
+    const next = new Set(folded);
+    for (const s of sections) {
+      if (on) next.add(foldKey(group, s));
+      else next.delete(foldKey(group, s));
+    }
+    setFolded(next);
+    storeFolded(next);
+  };
+  const prefix = foldKey(group, "");
+  const foldedHere = new Set([...folded].filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length)));
 
   return (
     <div className="library-panel">
       {fullPage ? (
         <>
-        <PageHeader title="Library">
+        <PageHeader title={pageTitle}>
             {add}
-            {sortSelect}
+            {arrangement}
             <SearchField className="library-tab-search" value={query} onChange={setQuery} label="Search library" />
           </PageHeader>
         <BannerSlot />
@@ -279,7 +337,7 @@ export function LibraryTab({
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Search library"
           />
-          {sortSelect}
+          {arrangement}
           {add}
         </div>
       )}
@@ -289,37 +347,49 @@ export function LibraryTab({
           {unreachable}. Kotoba syncs it again as soon as it answers.
         </ErrorText>
       ) : null}
-      <TidyNotice />
-      <CollectionChips
+      {!learning && <TidyNotice />}
+      <LibraryFilters
         context={shelfContext}
         docs={added}
-        value={activeShelf}
-        onChange={(sel) => {
-          setShelf(sel);
-          storeShelf(sel);
-        }}
+        value={shownShelves}
+        onChange={show}
       />
       <Library
         currentDocId={currentDocId}
         onSelect={onSelect}
-        filter={(d) => !d.ephemeral && matchesShelf(d, activeShelf, shelfContext) && (!ql || matchesLibraryQuery(d, ql))}
+        filter={(d) => !d.ephemeral && (!learning || d.learning) && matches(d)}
         emptyMessage={emptyMessage}
+        emptyAction={
+          narrowed && (
+            <Button
+              onClick={() => {
+                show([]);
+                setQuery("");
+              }}
+            >
+              {learning ? "Show all" : "Show all books"}
+            </Button>
+          )
+        }
         header={(selection) => (
           <ContinueRow
-            docs={documents}
+            docs={added}
             currentDocId={currentDocId}
             onSelect={onSelect}
-            hidden={ql !== "" || activeShelf != null}
+            hidden={narrowed}
             selection={selection}
           />
         )}
-        heading={fullPage ? (learning ? "Language learning" : "All books") : undefined}
+        heading={!fullPage ? undefined : narrowed ? `${count} ${count === 1 ? "book" : "books"}` : learning ? undefined : "All books"}
         intro={
-          learning
+          learning && !narrowed
             ? "Books in a language you are learning, with a translation beside the text. Click a word in a book to see what it means."
             : undefined
         }
-        sort={sort}
+        arrange={arrange}
+        // A search shows what it finds, also in a folded section.
+        folded={ql ? undefined : foldedHere}
+        onFold={ql ? undefined : fold}
         note={
           learning
             ? (d) => {

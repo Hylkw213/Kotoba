@@ -195,6 +195,9 @@ function Parts() {
         <Chip selected count={5}>All</Chip>
         <Chip selected={false} count={2}>In progress</Chip>
         <Chip dashed>New collection</Chip>
+        <Chip multiple selected count={3}>Not started</Chip>
+        <Chip multiple empty selected={false} count={0}>Finished</Chip>
+        <Chip opens>Collections</Chip>
       </Part>
       <Part name="SelectMenu">
         <SelectMenuDemo />
@@ -240,6 +243,7 @@ function Parts() {
         <div className="gallery-column">
           <SectionTitle size="lg">lg: a shelf</SectionTitle>
           <SectionTitle size="md" count={3}>md: a section</SectionTitle>
+          <SectionTitle size="md" count={3} folded={!on} onToggle={() => setOn(!on)}>md: one that folds</SectionTitle>
           <SectionTitle>sm: a card</SectionTitle>
           <SectionTitle size="label">label: a list in a dialog</SectionTitle>
         </div>

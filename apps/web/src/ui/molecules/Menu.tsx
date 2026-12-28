@@ -140,8 +140,10 @@ export const Menu = forwardRef<
      * the feature filters the items by `value`. Enter picks the first item,
      * the arrows move into the list. */
     search?: { value: string; onChange: (value: string) => void; placeholder: string };
+    /** Items that stay in view under the list, however long it is. */
+    footer?: ReactNode;
   }
->(function Menu({ onClose, onKeyDown, autoFocus = true, inline = false, search, children, ...rest }, ref) {
+>(function Menu({ onClose, onKeyDown, autoFocus = true, inline = false, search, footer, children, ...rest }, ref) {
   const inner = useRef<HTMLDivElement>(null);
   useImperativeHandle(ref, () => inner.current!);
 
@@ -170,7 +172,8 @@ export const Menu = forwardRef<
     const inSearch = (e.target as HTMLElement).classList?.contains("ui-menu-search");
     if (inSearch && e.key === "Enter") {
       e.preventDefault();
-      items[0]?.click();
+      const first = items[0];
+      if (first?.closest(".ui-menu-items")) first.click();
       return;
     }
     // In the search field Home/End move the caret; ArrowUp from the first
@@ -220,12 +223,18 @@ export const Menu = forwardRef<
         <div role="menu" aria-label={label} className="ui-menu-items">
           {children}
         </div>
+        {footer && (
+          <div role="menu" aria-label={`${label}: more`} className="ui-menu-footer">
+            {footer}
+          </div>
+        )}
       </Popover>
     );
   }
   return (
     <Popover ref={inner} role="menu" onClose={onClose} onKeyDown={keys} {...rest}>
       {children}
+      {footer}
     </Popover>
   );
 });

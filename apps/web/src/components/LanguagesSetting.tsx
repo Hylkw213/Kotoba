@@ -1,4 +1,4 @@
-/** Settings > Languages: what the user reads, and the
+/** Settings > Book languages: what the user reads, and the
  * dictionaries and models that were downloaded for it. */
 
 import { useEffect, useState } from "react";

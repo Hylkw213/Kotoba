@@ -41,7 +41,7 @@ export function AddBooksButton({ onFiles, onLearn, primary = false }: { onFiles:
             Books to listen to
           </MenuItem>
           <MenuItem icon={<IconTranslation />} description="Read it with its translation beside it" onSelect={pick(onLearn)}>
-            Language learning book
+            Language book
           </MenuItem>
         </Menu>
       )}

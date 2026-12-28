@@ -11,6 +11,8 @@ type MenuItemProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onSelect"> &
   description?: ReactNode;
   /** One of a set to choose from: shows a check when chosen. */
   checked?: boolean;
+  /** With `checked`: any number can be chosen, not one of the set. */
+  multiple?: boolean;
   /** The one that's showing now (the current chapter). */
   current?: boolean;
   /** Something after the label, at the end of the row (a length, a hint). */
@@ -24,16 +26,16 @@ type MenuItemProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onSelect"> &
 
 /** One row in a <Menu>. */
 export const MenuItem = forwardRef<HTMLButtonElement, MenuItemProps>(function MenuItem(
-  { onSelect, onClick, icon, description, checked, current, trailing, danger, muted, twoLines, className, children, ...rest },
+  { onSelect, onClick, icon, description, checked, multiple, current, trailing, danger, muted, twoLines, className, children, ...rest },
   ref,
 ) {
-  const radio = checked !== undefined;
+  const choice = checked !== undefined;
   return (
     <button
       ref={ref}
       type="button"
-      role={radio ? "menuitemradio" : "menuitem"}
-      aria-checked={radio ? checked : undefined}
+      role={choice ? (multiple ? "menuitemcheckbox" : "menuitemradio") : "menuitem"}
+      aria-checked={choice ? checked : undefined}
       aria-current={current ? "true" : undefined}
       className={cx(
         "ui-menu-item",
@@ -60,7 +62,7 @@ export const MenuItem = forwardRef<HTMLButtonElement, MenuItemProps>(function Me
         {description != null && <span className="ui-menu-item-desc">{description}</span>}
       </span>
       {trailing != null && <span className="ui-menu-item-trailing">{trailing}</span>}
-      {radio && (
+      {choice && (
         <span className="ui-menu-item-check" aria-hidden="true">
           {checked && <IconCheck />}
         </span>

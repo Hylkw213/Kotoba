@@ -122,7 +122,7 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
         appBar: AppBar(
           title: Text(
             m == null
-                ? (_isNew ? 'Added to Language learning' : 'Translation')
+                ? (_isNew ? 'Added to Languages' : 'Translation')
                 : added != null
                 ? 'Choose a translation'
                 : 'Add a language book',
@@ -269,7 +269,7 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
                     ? () => _start(translation: true)
                     : null,
                 child: Text(
-                  m.fixed ? 'Use this translation' : 'Add to Language learning',
+                  m.fixed ? 'Use this translation' : 'Add to Languages',
                 ),
               ),
               if (!m.fixed && m.language != null && m.theirs == null)

@@ -1048,7 +1048,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
     if (!await set(false) || !mounted) return;
     _say(
-      'Removed from Language learning',
+      'Removed from Languages',
       actionLabel: 'Undo',
       onAction: () => unawaited(set(true)),
     );

@@ -298,7 +298,7 @@ share), highlight colours, and sharing.
 `collections.changed`), `Document.collection_ids` in the listing
 (`routers/documents.py`) (`tests/test_collections.py`). Web
 `lib/collections.ts` (smart shelves + filter), `store/collections.ts`,
-`CollectionChips.tsx`, `CollectionsDialog.tsx`, `AddToCollectionDialog.tsx`,
+`LibraryFilters.tsx`, `CollectionsDialog.tsx`, `AddToCollectionDialog.tsx`,
 wired in `LibraryTab.tsx` and the card menu in `Library.tsx`. The library had
 no status filter (only search), so the smart shelves are new and compose with
 the item 8 sort/group. Phone `DocSummary.collectionIds`, `PhoneCollection`,

@@ -68,7 +68,7 @@ describe("adding books in the library", () => {
     expect(button.className).not.toContain("primary");
     act(() => button.click());
     const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
-    expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining("Books to listen to"), expect.stringContaining("Language learning book")]);
+    expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining("Books to listen to"), expect.stringContaining("Language book")]);
     await act(async () => items[1].click());
     expect(box.textContent).toContain("learn");
     await choose();
@@ -85,6 +85,24 @@ describe("adding books in the library", () => {
     expect(localStorage.getItem("library.shelf")).toBe("c:c1");
   });
 
+  it("puts them in the one collection that is on, next to other shelves, but not in one of two", async () => {
+    localStorage.setItem("library.shelf", "finished,c:c1");
+    const onAdd = await show();
+    await choose();
+    await add();
+    expect(onAdd).toHaveBeenCalledWith([book], "c1");
+    // "Finished" would hide the new book.
+    expect(localStorage.getItem("library.shelf")).toBe("c:c1");
+    collections = [...collections, { id: "c3", name: "Home" }];
+    localStorage.setItem("library.shelf", "c:c1,c:c3");
+    act(() => root.unmount());
+    root = createRoot(box);
+    const again = await show();
+    await choose();
+    await add();
+    expect(again).toHaveBeenCalledWith([book], null);
+  });
+
   it("shows all books again from a shelf a new book isn't on", async () => {
     localStorage.setItem("library.shelf", "finished");
     const onAdd = await show();
@@ -94,13 +112,12 @@ describe("adding books in the library", () => {
     expect(localStorage.getItem("library.shelf")).not.toBe("finished");
   });
 
-  it("takes dropped books the same way, on Learning with its dialog", async () => {
+  it("takes dropped books the same way, on Languages with its dialog", async () => {
     const onAdd = await show({ dropped: [book] });
     expect(onAdd).toHaveBeenCalledWith([book], null);
-    localStorage.setItem("library.shelf", "learning");
     act(() => root.unmount());
     root = createRoot(box);
-    const again = await show({ dropped: [book] });
+    const again = await show({ dropped: [book], learning: true });
     expect(again).not.toHaveBeenCalled();
     expect(box.querySelector(".ui-page-header-tools button")!.textContent).toBe("Add book…");
     expect(box.textContent).toContain("learn a.epub");
@@ -139,7 +156,7 @@ describe("adding books in the library", () => {
     expect(onAdd).not.toHaveBeenCalled();
     expect(document.querySelector(".add-books-dialog")).toBeNull();
     await act(async () => useReaderStore.setState((s) => ({ documents: [{ ...s.documents[0], id: "once", ephemeral: true }, ...s.documents] })));
-    expect(box.querySelector(".collection-chip")!.textContent).toBe("All1");
+    expect(box.querySelectorAll(".collection-chip")[1].textContent).toBe("Not started1");
     await act(async () => useReaderStore.setState((s) => ({ documents: s.documents.slice(0, 1) })));
     expect(box.textContent).toContain("No books yet");
   });
@@ -192,20 +209,23 @@ describe("adding books in the library", () => {
 });
 
 describe("sorting and grouping the library", () => {
-  const trigger = () => box.querySelector<HTMLButtonElement>(".library-tab-sort button")!;
-  const choices = () => [...box.querySelectorAll<HTMLButtonElement>('.library-tab-sort [role="menuitemradio"]')];
+  const trigger = (which: string) => box.querySelector<HTMLButtonElement>(`.library-tab-${which} button`)!;
+  const choices = () => [...box.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
 
-  it.each([true, false])("offers the same choices, marks the one in use and remembers it (full page: %s)", async (fullPage) => {
+  it.each([true, false])("are two choices, each marked and remembered (full page: %s)", async (fullPage) => {
     await show({ fullPage });
-    expect(trigger().getAttribute("aria-label")).toBe("Sort library, Sort: Recently added");
-    act(() => trigger().click());
-    expect(choices().map((c) => c.textContent)).toEqual(["Sort: Recently added", "Group: Title", "Group: Author", "Group: Series"]);
-    expect(choices().map((c) => c.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false"]);
-    act(() => choices()[2].click());
-    expect(trigger().getAttribute("aria-label")).toBe("Sort library, Group: Author");
+    expect(trigger("sort").getAttribute("aria-label")).toBe("Sort library, Sort: Recently added");
+    act(() => trigger("sort").click());
+    expect(choices().map((c) => c.textContent)).toEqual(["Sort: Recently added", "Sort: Title"]);
+    act(() => choices()[1].click());
+    act(() => trigger("group").click());
+    expect(choices().map((c) => c.textContent)).toEqual(["None", "Reading status", "Collection", "Author", "Series"].map((g) => `Group: ${g}`));
+    expect(choices().map((c) => c.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false", "false"]);
+    act(() => choices()[3].click());
     act(() => root.unmount());
     root = createRoot(box);
     await show({ fullPage });
-    expect(trigger().getAttribute("aria-label")).toBe("Sort library, Group: Author");
+    expect(trigger("sort").getAttribute("aria-label")).toBe("Sort library, Sort: Title");
+    expect(trigger("group").getAttribute("aria-label")).toBe("Group library, Group: Author");
   });
 });

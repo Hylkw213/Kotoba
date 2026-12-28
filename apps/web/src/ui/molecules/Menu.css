@@ -29,6 +29,7 @@
   /* A menu with a search field (a TextInput): the field stays, the items
    * scroll. */
   .ui-menu--search { overflow: hidden; }
+  .ui-menu-footer { display: flex; flex: none; flex-direction: column; gap: var(--space-1); }
   .ui-menu-search { flex: none; margin: var(--space-1) var(--space-1) var(--space-2); }
   .ui-menu-items { display: flex; flex-direction: column; gap: var(--space-1); min-height: 0; overflow-y: auto; }
 
@@ -78,6 +79,8 @@
   .ui-menu-item--described .ui-menu-item-icon { margin-top: 1px; }
   .ui-menu-item-desc { color: var(--text-muted); font-size: var(--font-size-sm); line-height: var(--leading-snug); }
   .ui-menu-item-trailing { display: inline-flex; flex: none; align-items: center; gap: var(--space-4); color: var(--text-muted); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
+  .ui-menu-item:hover:not(:disabled) .ui-menu-item-trailing,
+  .ui-menu-item:focus-visible .ui-menu-item-trailing { color: inherit; }
   .ui-menu-item-check { display: inline-flex; flex: none; width: 16px; }
   .ui-menu-item-check svg { width: 14px; height: 14px; }
 

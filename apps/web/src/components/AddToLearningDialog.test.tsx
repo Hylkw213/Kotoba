@@ -78,13 +78,13 @@ describe("adding a book to learn with", () => {
     const close = vi.fn();
     const added = vi.fn();
     await show({ onClose: close, onAdded: added });
-    expect(button("Add to Language learning").disabled).toBe(true);
+    expect(button("Add to Languages").disabled).toBe(true);
     await library(0);
     await pick("Book es");
     await library(1);
     await pick("Book en");
     api.getReference.mockResolvedValue({ document_id: "es", kind: "edition", language: "en", status: "running", stage: "matching", pct: 40, covered: null });
-    await click("Add to Language learning");
+    await click("Add to Languages");
     expect(api.setReference).toHaveBeenCalledWith("es", { reference_document_id: "en" });
     expect(update).toHaveBeenCalledWith("es", { learning: true });
     expect(added).toHaveBeenCalled();
@@ -101,11 +101,11 @@ describe("adding a book to learn with", () => {
     await drop([file("english.epub"), file("spanish.epub")]);
     expect(side(0).textContent).toContain("english");
     await read("english.epub", "en");
-    expect(button("Add to Language learning").disabled).toBe(true);
+    expect(button("Add to Languages").disabled).toBe(true);
     await read("spanish.epub", "es");
     expect(side(0).textContent).toContain("spanish");
     expect(side(1).textContent).toContain("english");
-    await click("Add to Language learning");
+    await click("Add to Languages");
     expect(api.setReference).toHaveBeenCalledWith("spanish.epub", { reference_document_id: "english.epub" });
   });
 
@@ -139,13 +139,13 @@ describe("adding a book to learn with", () => {
     await read("a.epub", "es");
     await read("b.epub", "es");
     expect(document.body.textContent).toContain("Both are in Spanish");
-    expect(button("Add to Language learning").disabled).toBe(true);
+    expect(button("Add to Languages").disabled).toBe(true);
   });
 
   it("translates by machine when there is no second book", async () => {
     await show({ docId: "es" });
     await click("Use a machine translation");
-    await click("Add to Language learning");
+    await click("Add to Languages");
     expect(api.setReference).toHaveBeenCalledWith("es", { translate_to: "en" });
   });
 
@@ -160,7 +160,7 @@ describe("adding a book to learn with", () => {
   it("keeps the translation a book had before", async () => {
     api.getReference.mockResolvedValue({ document_id: "es", kind: "translation", reference_document_id: null, language: "en", status: "ready", covered: null });
     await show({ docId: "es" });
-    await click("Add to Language learning");
+    await click("Add to Languages");
     expect(api.setReference).not.toHaveBeenCalled();
     expect(update).toHaveBeenCalledWith("es", { learning: true });
   });
@@ -183,7 +183,7 @@ describe("adding a book to learn with", () => {
     await library(1);
     await pick("Book en");
     api.getReference.mockResolvedValue({ document_id: "es", kind: "edition", reference_title: "Book en", language: "en", status: "ready", covered: 0.2 });
-    await click("Add to Language learning");
+    await click("Add to Languages");
     expect(document.body.textContent).toContain("don't look like the same book");
     await click("Choose another translation");
     expect(button("Use this translation").disabled).toBe(true);
@@ -203,7 +203,7 @@ describe("adding a book to learn with", () => {
     useReaderStore.setState({ settings: { languages_read: [] } as never, saveSettings: save });
     await show({ docId: "es" });
     await click("Use a machine translation");
-    await click("Add to Language learning");
+    await click("Add to Languages");
     expect(save).toHaveBeenCalledWith({ languages_read: ["en"] });
   });
 });

@@ -39,7 +39,7 @@ const smartShelves = <(String, String)>[
   (shelfFinished, 'Finished'),
   (shelfNotStarted, 'Not started'),
   (shelfPrepared, 'Prepared'),
-  (shelfLearning, 'Language learning'),
+  (shelfLearning, 'Languages'),
 ];
 
 /// Whether the computer has prepared all of [d]: it was asked for the whole

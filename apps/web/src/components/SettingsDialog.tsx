@@ -58,7 +58,7 @@ const SECTIONS: { title: string; categories: Category[] }[] = [
       { id: "voices", label: "Voices", Icon: IconVoices },
       { id: "playback", label: "Playback", Icon: IconNavPlayback },
       { id: "skip", label: "Text to skip", Icon: IconTextCleanup },
-      { id: "languages", label: "Languages", Icon: IconNavWords },
+      { id: "languages", label: "Book languages", Icon: IconNavWords },
     ],
   },
   {

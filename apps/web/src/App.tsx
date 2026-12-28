@@ -34,9 +34,10 @@ import {
   IconNavPhone,
   IconNavSettings,
   IconNavTrash,
+  IconNavWords,
   IconNavDisk,
   IconNavUploads,
-  IconNavWords,
+  IconTranslation,
   IconSidebar,
   KotobaMark,
 } from "./ui/icons";
@@ -59,9 +60,9 @@ import { isActivePlaybackState } from "./player/playerRuntime";
 import { attachLibrarySpace } from "./player/keyboardShortcuts";
 import { phoneBridge } from "./lib/desktop";
 import { useOpenedFiles } from "./lib/useOpenedFiles";
-import { storeShelf } from "./lib/collections";
+import { storeShelves } from "./lib/collections";
 import { useLearningBook } from "./lib/useLearningBook";
-import { useHasWords } from "./lib/useHasWords";
+import { useHasLearning } from "./lib/useHasLearning";
 import { navigateToDoc, parseDocIdFromHash } from "./lib/navigate";
 import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
 import { useWindowDrop } from "./lib/useWindowDrop";
@@ -301,14 +302,16 @@ export default function App() {
 
   // Books dropped anywhere in the window but the Uploads drop area: the
   // library page takes them (#219), as it does with "Add book…". Dropped on
-  // the page itself they go where it is: a collection, or Learning.
+  // the page itself they go where it is: a collection, or the language books.
   const [dropped, setDropped] = useState<File[] | null>(null);
   useWindowDrop((files) => {
     setSettingsOpen(false);
     setPhoneOpen(false);
     if (sidebarTab === "documents" && !hashDocId) return void addAndOpen(files, navigateToDoc);
-    if (sidebarTab !== "library" || hashDocId) {
-      storeShelf(null);
+    // On the words: a book to learn with, added where those are.
+    if (sidebarTab === "words" && !hashDocId) selectSidebarTab("learning");
+    else if ((sidebarTab !== "library" && sidebarTab !== "learning") || hashDocId) {
+      storeShelves([]);
       closeDocumentView();
       selectSidebarTab("library");
     }
@@ -448,7 +451,7 @@ export default function App() {
     (!uploadsQuery.trim() || d.title.toLowerCase().includes(uploadsQuery.trim().toLowerCase()));
 
   useLearningBook();
-  const hasWords = useHasWords();
+  const hasLearning = useHasLearning();
   // Only while there are both: books in the library folder and books that
   // aren't. (One being read in gets there by itself.)
   const hasUploads = useReaderStore(
@@ -502,6 +505,18 @@ export default function App() {
               }}
             />
         );
+      case "learning":
+        return (
+          <LibraryTab
+            key="learning"
+            learning
+            fullPage
+            currentDocId={hashDocId}
+            onSelect={navigateToDoc}
+            dropped={dropped}
+            onDropped={() => setDropped(null)}
+          />
+        );
       case "words":
         return <WordsTab header={(tools) => <TabHeader title="Words">{tools}</TabHeader>} onOpenBook={navigateToDoc} />;
       case "disk":
@@ -529,9 +544,29 @@ export default function App() {
     ...(hasUploads || sidebarTab === "documents" ? [{ tab: "documents" as const, label: "Uploads", icon: <IconNavUploads /> }] : []),
     { tab: "queue", label: "Queue", icon: <IconNavQueue /> },
     { tab: "disk", label: "Storage", icon: <IconNavDisk /> },
-    // Nothing of learning shows for someone who only listens.
-    ...(hasWords || sidebarTab === "words" ? [{ tab: "words" as const, label: "Words", icon: <IconNavWords /> }] : []),
   ];
+
+  // Nothing of learning shows for someone who only listens.
+  const showLanguages = hasLearning || sidebarTab === "learning" || sidebarTab === "words";
+  const languageTabs: typeof tabs = [
+    { tab: "learning", label: "Books", icon: <IconTranslation /> },
+    { tab: "words", label: "Words", icon: <IconNavWords /> },
+  ];
+  const navItem = ({ tab, label, icon }: (typeof tabs)[number]) => (
+    <SideNavItem
+      key={tab}
+      icon={icon}
+      label={label}
+      action={tab}
+      current={fullPage && sidebarTab === tab}
+      badge={
+        tab === "queue"
+          ? { count: queueCount, label: `${queueCount} ${queueCount === 1 ? "book" : "books"}` }
+          : undefined
+      }
+      onClick={() => goToTab(tab)}
+    />
+  );
 
   // Picking a library page from beside an open book leaves the reader.
   function goToTab(tab: SidebarTab): void {
@@ -543,7 +578,7 @@ export default function App() {
   const goToTabRef = useRef(goToTab);
   goToTabRef.current = goToTab;
   useEffect(() => {
-    const known: SidebarTab[] = ["documents", "library", "queue", "disk", "words", "trash"];
+    const known: SidebarTab[] = ["documents", "library", "queue", "disk", "learning", "words", "trash"];
     const onGoto = (e: Event) => {
       const detail = (e as CustomEvent).detail as string;
       // "downloads" is the old name of the queue tab.
@@ -584,21 +619,13 @@ export default function App() {
           )}
         </div>
         <div className="nav-section">Library</div>
-        {tabs.map(({ tab, label, icon }) => (
-          <SideNavItem
-            key={tab}
-            icon={icon}
-            label={label}
-            action={tab}
-            current={fullPage && sidebarTab === tab}
-            badge={
-              tab === "queue"
-                ? { count: queueCount, label: `${queueCount} ${queueCount === 1 ? "book" : "books"}` }
-                : undefined
-            }
-            onClick={() => goToTab(tab)}
-          />
-        ))}
+        {tabs.map(navItem)}
+        {showLanguages && (
+          <>
+            <div className="nav-section">Languages</div>
+            {languageTabs.map(navItem)}
+          </>
+        )}
         <div className="nav-section">Other</div>
         <SideNavItem
           icon={<IconNavSettings />}

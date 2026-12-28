@@ -1,20 +1,22 @@
 /** Collections filter (listening plan #7): the chip row's selection and the
- * predicate it applies. Built-in smart shelves are derived from reading
+ * predicate it applies. Several shelves can be on at once: shelves of the same
+ * kind add books (In progress + Not started), different kinds narrow them down
+ * (Not started, in Sci-fi). Built-in smart shelves are derived from reading
  * progress / `finished`, never stored. Composes with the sort/group of
  * `libraryGrouping.ts`: this decides which books, that decides the order. */
 
 import type { Document, SynthesisProgress } from "../api/types";
 
-export type SmartShelf = "in-progress" | "finished" | "not-started" | "prepared";
+export type StatusShelf = "in-progress" | "finished" | "not-started";
+export type SmartShelf = StatusShelf | "prepared";
 
-/** "learning": the collection of the books to learn a language with. It is
- * there by itself while there are any, and follows `Document.learning`. */
-export type ShelfSelection = null | SmartShelf | "learning" | `c:${string}`;
+export type CollectionShelf = `c:${string}`;
+export type Shelf = SmartShelf | CollectionShelf;
 
 export const SMART_SHELVES: { id: SmartShelf; label: string }[] = [
   { id: "in-progress", label: "In progress" },
-  { id: "finished", label: "Finished" },
   { id: "not-started", label: "Not started" },
+  { id: "finished", label: "Finished" },
   { id: "prepared", label: "Prepared" },
 ];
 
@@ -66,8 +68,7 @@ export function canPrepareRest(d: Document): boolean {
   return started(d) && !isFinished(d) && d.position_sentence_id != null;
 }
 
-export function matchesShelf(d: Document, sel: ShelfSelection, ctx?: ShelfContext): boolean {
-  if (sel == null) return true;
+export function matchesShelf(d: Document, sel: Shelf, ctx?: ShelfContext): boolean {
   switch (sel) {
     case "in-progress":
       return started(d) && !isFinished(d);
@@ -77,38 +78,60 @@ export function matchesShelf(d: Document, sel: ShelfSelection, ctx?: ShelfContex
       return !started(d) && !isFinished(d);
     case "prepared":
       return ctx != null && isPrepared(d, ctx);
-    case "learning":
-      return d.learning;
     default:
       return (d.collection_ids ?? []).includes(sel.slice(2));
   }
 }
 
-export const collectionSelection = (id: string): ShelfSelection => `c:${id}`;
+export const collectionSelection = (id: string): CollectionShelf => `c:${id}`;
 
-/** The shelf that shows: a collection that is gone shows everything. */
-export function activeShelf(sel: ShelfSelection, docs: Document[], collectionIds: string[]): ShelfSelection {
-  if (sel === "learning") return docs.some((d) => d.learning) ? sel : null;
-  return sel?.startsWith("c:") && !collectionIds.includes(sel.slice(2)) ? null : sel;
+export const isCollectionShelf = (s: Shelf): s is CollectionShelf => s.startsWith("c:");
+
+type ShelfKind = "status" | "prepared" | "collection";
+const kindOf = (s: Shelf): ShelfKind => (isCollectionShelf(s) ? "collection" : s === "prepared" ? "prepared" : "status");
+
+/** Whether the book is on the shelves that are on: on one of each kind. */
+export function matchesShelves(d: Document, shelves: readonly Shelf[], ctx?: ShelfContext): boolean {
+  const kinds = new Set(shelves.map(kindOf));
+  return [...kinds].every((k) => shelves.some((s) => kindOf(s) === k && matchesShelf(d, s, ctx)));
 }
 
-const KEY = "library.shelf";
+/** How many books `shelf` has within the other kinds that are on: what
+ * choosing it brings, so a count is never of books that wouldn't show. */
+export function shelfCount(docs: Document[], shelf: Shelf, on: readonly Shelf[], ctx?: ShelfContext): number {
+  const others = [...on.filter((s) => kindOf(s) !== kindOf(shelf)), shelf];
+  return docs.filter((d) => matchesShelves(d, others, ctx)).length;
+}
 
-export function loadStoredShelf(): ShelfSelection {
+export const toggleShelf = (on: readonly Shelf[], shelf: Shelf): Shelf[] =>
+  on.includes(shelf) ? on.filter((s) => s !== shelf) : [...on, shelf];
+
+/** The shelves that show: a collection that is gone no longer counts. */
+export function activeShelves(on: readonly Shelf[], collectionIds: string[]): Shelf[] {
+  return on.filter((s) => !isCollectionShelf(s) || collectionIds.includes(s.slice(2)));
+}
+
+/** All books and Languages each keep their own. */
+export type ShelfPage = "library" | "learning";
+const keyOf = (page: ShelfPage) => `${page}.shelf`;
+
+const isShelf = (v: string): v is Shelf =>
+  /^c:./.test(v) || SMART_SHELVES.some((s) => s.id === v);
+
+/** Stored with commas between them, so the one shelf an older version kept
+ * reads the same. */
+export function loadStoredShelves(page: ShelfPage = "library"): Shelf[] {
   try {
-    const v = window.localStorage.getItem(KEY);
-    if (v === "in-progress" || v === "finished" || v === "not-started" || v === "prepared" || v === "learning") return v;
-    if (v?.startsWith("c:")) return v as ShelfSelection;
+    return [...new Set((window.localStorage.getItem(keyOf(page)) ?? "").split(",").filter(isShelf))];
   } catch {
-    /* display preference only */
+    return []; // display preference only
   }
-  return null;
 }
 
-export function storeShelf(sel: ShelfSelection): void {
+export function storeShelves(on: readonly Shelf[], page: ShelfPage = "library"): void {
   try {
-    if (sel == null) window.localStorage.removeItem(KEY);
-    else window.localStorage.setItem(KEY, sel);
+    if (on.length === 0) window.localStorage.removeItem(keyOf(page));
+    else window.localStorage.setItem(keyOf(page), on.join(","));
   } catch {
     /* display preference only */
   }

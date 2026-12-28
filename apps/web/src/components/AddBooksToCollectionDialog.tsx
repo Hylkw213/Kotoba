@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useCollectionsStore } from "../store/collections";
-import { Button, EmptyState, ErrorText, Modal, RowButton, TextInput } from "../ui";
+import { RowButton } from "../ui";
+import { CollectionsFrame, useRun } from "./CollectionsFrame";
 
 /** "Add to collection…" for a multi-book selection: pick a collection (or
  * start a new one) and every selected book goes into it. The one-book
@@ -16,73 +17,41 @@ export function AddBooksToCollectionDialog({
   onDone: (collectionName: string) => void;
 }) {
   const collections = useCollectionsStore((s) => s.collections);
-  const [newName, setNewName] = useState("");
+  const running = useRun();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  async function addAll(collectionId: string, name: string): Promise<void> {
-    setBusy(true);
-    setError(null);
-    try {
-      for (const id of docIds) await useCollectionsStore.getState().setMember(collectionId, id, true);
-      onDone(name);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      setBusy(false);
-    }
+  async function addAll(collectionId: string): Promise<void> {
+    for (const id of docIds) await useCollectionsStore.getState().setMember(collectionId, id, true);
   }
 
-  const count = docIds.length;
-  const noun = count === 1 ? "1 book" : `${count} books`;
-
   return (
-    <Modal title="Add to collection" className="collections-dialog" onClose={onClose}>
-      <div className="collections-body">
-        <p className="collections-book">{noun}</p>
-        {collections.length === 0 && <EmptyState>No collections yet. Create one below.</EmptyState>}
-        <ul className="collections-list">
-          {collections.map((c) => (
-            <li key={c.id} className="collections-row">
-              <RowButton highlight
-                className="collections-pick"
-                disabled={busy}
-                onClick={() => void addAll(c.id, c.name)}
-              >
-                {c.name}
-              </RowButton>
-            </li>
-          ))}
-        </ul>
-        <form
-          className="collections-new"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const name = newName.trim();
-            if (!name || busy) return;
-            setBusy(true);
-            setError(null);
-            void useCollectionsStore
-              .getState()
-              .create(name)
-              .then((c) => addAll(c.id, c.name))
-              .catch((err) => {
-                setError(err instanceof Error ? err.message : String(err));
-                setBusy(false);
-              });
-          }}
-        >
-          <TextInput
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="New collection"
-            aria-label="New collection name"
-          />
-          <Button type="submit" disabled={!newName.trim() || busy}>
-            Create and add
-          </Button>
-        </form>
-        {error && <ErrorText>{error}</ErrorText>}
-      </div>
-    </Modal>
+    <CollectionsFrame
+      title="Add to collection"
+      lead={docIds.length === 1 ? "1 book" : `${docIds.length} books`}
+      collections={collections}
+      create={async (name) => {
+        const c = await useCollectionsStore.getState().create(name);
+        await addAll(c.id);
+        onDone(c.name);
+      }}
+      running={running}
+      onClose={onClose}
+    >
+      {(c) => (
+        <li key={c.id}>
+          <RowButton
+            highlight
+            className="collections-pick"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void running.run(() => addAll(c.id)).then((ok) => (ok ? onDone(c.name) : setBusy(false)));
+            }}
+          >
+            {c.name}
+          </RowButton>
+        </li>
+      )}
+    </CollectionsFrame>
   );
 }

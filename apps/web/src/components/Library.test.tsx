@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../api/client";
 import type { Document, Engine, GenerationState, SynthesisProgress } from "../api/types";
+import { sectionsFor } from "../lib/libraryGrouping";
 import { Library } from "./Library";
 import { useModelsStore } from "../store/models";
 import { LONG_PRESS_MS } from "../lib/longPress";
@@ -1260,13 +1261,48 @@ describe("Library author / series grouping and Edit details", () => {
       testDoc({ id: "a", title: "Alpha", author: "Ann Aardvark" }),
     ];
     act(() => {
-      root.render(<Library currentDocId={null} onSelect={() => {}} sort="author" />);
+      root.render(<Library currentDocId={null} onSelect={() => {}} arrange={(docs) => sectionsFor(docs, { group: "author", sort: "title" })} />);
     });
     const heads = [...container.querySelectorAll(".library-section-heading")].map((h) => h.textContent);
-    expect(heads).toEqual(["Ann Aardvark", "Isaac Asimov", "Unknown author"]);
+    expect(heads).toEqual(["Ann Aardvark 1", "Isaac Asimov 2", "Unknown author 1"]);
     const ids = [...container.querySelectorAll<HTMLElement>(".library-item")].map((c) => c.dataset.docId);
     expect(ids).toEqual(["a", "b1", "b2", "x"]);
     expect(container.querySelector('[data-doc-id="b2"]')!.textContent).toContain("Book 2 of Foundation");
+  });
+
+  it("shows a book under both of its collections, once in the selection, and hides folded ones", () => {
+    documents = [testDoc({ id: "a", collection_ids: ["1", "2"] }), testDoc({ id: "b", collection_ids: ["2"] })];
+    const collections = [{ shelf: "c:1" as const, name: "One" }, { shelf: "c:2" as const, name: "Two" }];
+    const onFold = vi.fn();
+    const show = (folded: string[]) =>
+      act(() => {
+        root.render(
+          <Library
+            currentDocId={null}
+            onSelect={() => {}}
+            heading="All books"
+            arrange={(docs) => sectionsFor(docs, { group: "collection", collections })}
+            folded={new Set(folded)}
+            onFold={onFold}
+          />,
+        );
+      });
+    const cards = () => [...container.querySelectorAll<HTMLElement>(".library-item")];
+    const button = (text: string) => [...container.querySelectorAll("button")].find((b) => b.textContent?.startsWith(text))!;
+    show([]);
+    expect(cards().map((c) => c.dataset.docId)).toEqual(["a", "a", "b"]);
+    // Only the menu of the card that was asked.
+    act(() => cards()[1].querySelector<HTMLButtonElement>(".library-item-menu-button")!.click());
+    expect(container.querySelectorAll('[role="menu"]')).toHaveLength(1);
+    act(() => button("Two").click());
+    expect(onFold).toHaveBeenLastCalledWith(["c:2"], true);
+    act(() => button("Collapse all").click());
+    expect(onFold).toHaveBeenLastCalledWith(["c:1", "c:2"], true);
+    show(["c:2"]);
+    expect(cards().map((c) => c.dataset.docId)).toEqual(["a"]);
+    show(["c:1", "c:2"]);
+    expect(cards()).toEqual([]);
+    expect(button("Expand all")).toBeDefined();
   });
 
   it("has no section headers in the default order", () => {

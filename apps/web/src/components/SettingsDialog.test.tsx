@@ -1132,7 +1132,7 @@ describe("SettingsDialog", () => {
       "Voices",
       "Playback",
       "Text to skip",
-      "Languages",
+      "Book languages",
       "Library",
       "Storage",
       "Performance",

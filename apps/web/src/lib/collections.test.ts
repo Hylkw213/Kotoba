@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { Document } from "../api/types";
-import { collectionSelection, matchesShelf } from "./collections";
+import {
+  activeShelves,
+  collectionSelection,
+  loadStoredShelves,
+  matchesShelf,
+  matchesShelves,
+  shelfCount,
+  storeShelves,
+  toggleShelf,
+  type Shelf,
+} from "./collections";
 import { sectionsFor } from "./libraryGrouping";
 
 const doc = (o: Partial<Document>): Document => ({ id: "x", title: "T", ...o }) as Document;
@@ -41,8 +51,7 @@ describe("matchesShelf", () => {
     expect(ids("not-started")).toEqual(["a"]);
   });
 
-  it("null shows everything; c:<id> checks collection_ids", () => {
-    expect(all.every((d) => matchesShelf(d, null))).toBe(true);
+  it("c:<id> checks collection_ids", () => {
     const inC = doc({ collection_ids: ["k1", "k2"] });
     expect(matchesShelf(inC, collectionSelection("k2"))).toBe(true);
     expect(matchesShelf(inC, collectionSelection("k3"))).toBe(false);
@@ -55,7 +64,53 @@ describe("matchesShelf", () => {
       doc({ id: "2", title: "B", author: "Y" }),
       doc({ id: "3", title: "C", author: "X", collection_ids: ["k"] }),
     ];
-    const sections = sectionsFor(books.filter((d) => matchesShelf(d, collectionSelection("k"))), "author");
+    const sections = sectionsFor(books.filter((d) => matchesShelf(d, collectionSelection("k"))), { group: "author", sort: "title" });
     expect(sections.map((s) => [s.heading, s.docs.map((d) => d.id)])).toEqual([["X", ["1", "3"]]]);
+  });
+});
+
+describe("several shelves at once", () => {
+  const books = [
+    doc({ id: "new", collection_ids: ["scifi"] }),
+    doc({ id: "mid", reading_progress: 0.4, collection_ids: ["scifi", "trip"] }),
+    doc({ id: "done", finished: true, collection_ids: ["trip"] }),
+    doc({ id: "loose" }),
+  ];
+  const ids = (...on: Shelf[]) => books.filter((d) => matchesShelves(d, on)).map((d) => d.id);
+
+  it("adds up shelves of one kind and narrows down with another", () => {
+    expect(ids()).toEqual(["new", "mid", "done", "loose"]);
+    expect(ids("in-progress", "not-started")).toEqual(["new", "mid", "loose"]);
+    expect(ids("c:scifi", "c:trip")).toEqual(["new", "mid", "done"]);
+    expect(ids("in-progress", "not-started", "c:trip")).toEqual(["mid"]);
+  });
+
+  it("counts what a shelf has within the other kinds", () => {
+    expect(shelfCount(books, "c:scifi", ["not-started"])).toBe(1);
+    // Not narrowed by its own kind: choosing it adds these.
+    expect(shelfCount(books, "finished", ["not-started"])).toBe(1);
+  });
+
+  it("turns one on and off, and drops collections that are gone", () => {
+    expect(toggleShelf(["finished"], "c:trip")).toEqual(["finished", "c:trip"]);
+    expect(toggleShelf(["finished", "c:trip"], "finished")).toEqual(["c:trip"]);
+    expect(activeShelves(["finished", "c:trip", "c:gone"], ["trip"])).toEqual(["finished", "c:trip"]);
+  });
+
+  it("remembers them, and the one an older version kept", () => {
+    storeShelves(["not-started", "c:trip"]);
+    expect(loadStoredShelves()).toEqual(["not-started", "c:trip"]);
+    localStorage.setItem("library.shelf", "c:k1");
+    expect(loadStoredShelves()).toEqual(["c:k1"]);
+    // Languages was one of them before it had a page.
+    localStorage.setItem("library.shelf", "learning");
+    expect(loadStoredShelves()).toEqual([]);
+    storeShelves(["finished"], "learning");
+    expect(loadStoredShelves("learning")).toEqual(["finished"]);
+    expect(loadStoredShelves()).toEqual([]);
+    localStorage.setItem("library.shelf", "nonsense,c:");
+    expect(loadStoredShelves()).toEqual([]);
+    storeShelves([]);
+    expect(localStorage.getItem("library.shelf")).toBeNull();
   });
 });

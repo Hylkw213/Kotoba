@@ -798,44 +798,53 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
     mockFindingBooks = false;
   });
 
-  const chip = () => [...document.querySelectorAll<HTMLButtonElement>(".collection-chip")].find((b) => b.textContent!.startsWith("Language learning"));
   const navLabels = () => [...document.querySelectorAll(".nav-item")].map((b) => b.textContent);
+  const navSections = () => [...document.querySelectorAll(".nav-section")].map((s) => s.textContent);
   const drop = () => {
     const e = new Event("drop", { bubbles: true, cancelable: true });
     Object.assign(e, { dataTransfer: { types: ["Files"], files: [new File(["a"], "a.epub")] } });
     document.body.dispatchEvent(e);
   };
 
-  it("has the Learning collection and Words once a book is learned with, uploads without a folder too", async () => {
+  const click = (text: string) =>
+    act(async () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!.click());
+
+  it("has Languages once a book is learned with, with its books and its words", async () => {
     mockDocuments = [testDoc({ id: "es", learning: true }), testDoc({ id: "en" })];
     await act(async () => root.render(<App />));
     await act(async () => switchToLibraryTab());
-    expect(navLabels()).toContain("Words");
-    expect(document.querySelector('[data-testid="add-learning"]')).toBeNull();
-    await act(async () => chip()!.click());
+    expect(capturedLibraryProps?.filter?.(mockDocuments[0])).toBe(true);
+    expect(navSections()).toEqual(["Library", "Languages", "Other"]);
+    await click("Books");
+    expect(document.querySelector("h1")!.textContent).toBe("Language books");
     expect(capturedLibraryProps?.filter?.(mockDocuments[0])).toBe(true);
     expect(capturedLibraryProps?.filter?.(mockDocuments[1])).toBe(false);
-    // Books dropped here are books to learn with.
+    await click("Words");
+    expect(document.querySelector('[data-testid="words"]')).not.toBeNull();
+    // A book dropped here, on the words too, is a book to learn with.
     await act(async () => drop());
     expect(document.querySelector('[data-testid="add-learning"]')?.textContent).toBe("a.epub");
+    expect(document.querySelector('[data-testid="words"]')).toBeNull();
   });
 
-  it("shows every book again when the last one to learn with is gone", async () => {
-    window.localStorage.setItem("library.shelf", "learning");
+  it("has no Languages without a book for it, and says so when the last one goes", async () => {
     mockDocuments = [testDoc({ id: "en" })];
     await act(async () => root.render(<App />));
-    await act(async () => switchToLibraryTab());
-    expect(chip()).toBeUndefined();
+    expect(navSections()).not.toContain("Languages");
     expect(navLabels()).not.toContain("Words");
-    expect(capturedLibraryProps?.filter?.(mockDocuments[0])).toBe(true);
-    // Nor does a book added later bring the collection back on screen.
-    expect(window.localStorage.getItem("library.shelf")).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(container);
+    window.localStorage.setItem("panels.sidebarTab", "learning");
+    await act(async () => root.render(<App />));
+    expect(container.textContent).toContain("No books to learn with yet");
   });
 
-  it("keeps Words while there are saved words", async () => {
+  it("keeps it while there are only saved words, and opens on them", async () => {
+    window.localStorage.setItem("panels.sidebarTab", "words");
     mockSavedWords.mockResolvedValueOnce([{}]);
     await act(async () => root.render(<App />));
-    expect(navLabels()).toContain("Words");
+    expect(navSections()).toContain("Languages");
+    expect(document.querySelector('[data-testid="words"]')).not.toBeNull();
   });
 });
 

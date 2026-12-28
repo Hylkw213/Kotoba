@@ -393,7 +393,7 @@ void main() {
       'settings {languages_read: [en]}',
       'learning es true',
     ]);
-    expect(find.text('Added to Language learning'), findsOneWidget);
+    expect(find.text('Added to Languages'), findsOneWidget);
     expect(find.text('Matching the sentences 40%'), findsOneWidget);
 
     api.references['es'] = const ReferenceState(
@@ -608,7 +608,7 @@ void main() {
     await t.tap(find.text('Book es'));
     await _settle(t);
     await _tap(t, 'pair-add-alone');
-    expect(find.text('Added to Language learning'), findsOneWidget);
+    expect(find.text('Added to Languages'), findsOneWidget);
     // Closed without reading: it is there all the same.
     await t.pageBack();
     await _settle(t);
@@ -620,7 +620,7 @@ void main() {
     await _tap(t, 'audio-filter');
     await _tap(t, 'dropdown-chip-AudioFilter.full');
     expect(find.text('Book es'), findsNothing);
-    expect(find.text('Language learning  1'), findsOneWidget);
+    expect(find.text('Languages  1'), findsOneWidget);
     await _tap(t, 'shelf-learning');
     expect(find.text('Book es'), findsOneWidget);
     expect(find.text('Book en'), findsNothing);

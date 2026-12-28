@@ -45,6 +45,14 @@ describe("titles and headers", () => {
     show(<SectionTitle as="h2" size="md" count={0}>Up next</SectionTitle>);
     expect(find("h2")!.textContent).toBe("Up next 0");
   });
+  it("SectionTitle folds what is under it", () => {
+    const onToggle = vi.fn();
+    show(<SectionTitle folded onToggle={onToggle}>Sci-fi</SectionTitle>);
+    const button = find("h3 button") as HTMLButtonElement;
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    act(() => button.click());
+    expect(onToggle).toHaveBeenCalledOnce();
+  });
   it("PageHeader and SectionHeader hold a title and tools", () => {
     show(<><PageHeader title="Library"><button>Sort</button></PageHeader><SectionHeader title="Done" count={2} action={<button>Clear</button>} /></>);
     expect(find("h1")!.textContent).toBe("Library");

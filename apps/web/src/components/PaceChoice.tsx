@@ -1,4 +1,4 @@
-/** How fast a book in Language learning is read, from very slow to fast: in the
+/** How fast a book in Languages is read, from very slow to fast: in the
  * speed popover and the learning menu. Remembered per language. */
 
 import { PACE_ORDER, PACES, type Pace } from "../player/pacing";

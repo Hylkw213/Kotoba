@@ -53,4 +53,20 @@ describe("AddToCollectionDialog", () => {
     expect(box().checked).toBe(false);
     expect(container.querySelector('[role="alert"]')?.textContent).toBe("boom");
   });
+
+  it("makes a new one from a button in view, with the book in it", async () => {
+    const setMember = vi.fn(async () => {});
+    const create = vi.fn(async () => ({ id: "n", name: "Trip" }) as never);
+    useCollectionsStore.setState({ setMember, create });
+    act(() => root.render(<AddToCollectionDialog doc={doc} onClose={() => {}} />));
+    act(() => [...container.querySelectorAll("button")].find((b) => b.textContent === "New collection")!.click());
+    const input = container.querySelector<HTMLInputElement>('[aria-label="New collection name"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Trip");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => input.closest("form")!.requestSubmit());
+    expect(create).toHaveBeenCalledWith("Trip");
+    expect(setMember).toHaveBeenCalledWith("n", "d", true);
+  });
 });

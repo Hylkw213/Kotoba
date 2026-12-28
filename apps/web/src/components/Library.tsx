@@ -33,7 +33,7 @@ import { knownText, useBookWords } from "../lib/useBookWords";
 import { AddToLearningDialog } from "./AddToLearningDialog";
 import { EditionDialog } from "./EditionDialog";
 import { useModelsStore } from "../store/models";
-import { sectionsFor, seriesLabel, type LibrarySort } from "../lib/libraryGrouping";
+import { sectionsFor, seriesLabel, type LibrarySection } from "../lib/libraryGrouping";
 import { useAudioStore } from "../store/audio";
 import { useLongPress } from "../lib/longPress";
 import {
@@ -306,15 +306,20 @@ export type HeaderSelection = {
   start: (doc: Document) => void;
 };
 
+const NONE_FOLDED: ReadonlySet<string> = new Set();
+
 export function Library({
   currentDocId,
   onSelect,
   filter,
+  emptyAction,
   emptyMessage = "No documents yet — upload a book or document to get started.",
   header,
   heading,
   intro,
-  sort = "recent",
+  arrange = sectionsFor,
+  folded = NONE_FOLDED,
+  onFold,
   note,
   uploads = false,
   selecting: selectingProp,
@@ -330,6 +335,8 @@ export function Library({
   /** Shown instead of the grid when there's nothing to display, after
    * `filter`. Defaults to the "Documents" tab's own empty-state text. */
   emptyMessage?: string;
+  /** The way out of it (a button). */
+  emptyAction?: ReactNode;
   /** Optional node rendered inside the scrolling grid container, spanning
    * every column above the cards (the Library tab's "Continue listening"
    * row), so it scrolls away with the grid. Not shown with the empty state.
@@ -338,11 +345,15 @@ export function Library({
   /** A section heading ("All books") rendered above the cards, after
    * `header`, spanning every column. */
   heading?: string;
-  /** A line under `heading`: what these books are. */
+  /** Instead of a `heading`: a line that says what these books are. */
   intro?: string;
-  /** Ordering / grouping: "recent" keeps the API's newest-first order;
-   * "author" and "series" add section headers (`lib/libraryGrouping.ts`). */
-  sort?: LibrarySort;
+  /** Puts the books in order, under headers when they are grouped
+   * (`sectionsFor`). Without it: the API's newest-first order. */
+  arrange?: (docs: Document[]) => LibrarySection[];
+  /** The keys of the sections that are folded, and what folds (or unfolds)
+   * some. */
+  folded?: ReadonlySet<string>;
+  onFold?: (sections: string[], fold: boolean) => void;
   /** More lines under a book (the Learning collection: its translation,
    * with how many of its words are known). */
   note?: (doc: Document) => { lines: string[]; title?: string };
@@ -393,12 +404,15 @@ export function Library({
 
   // Grid order (what you see, section by section). Only ready books can be
   // selected: nothing else can be prepared.
-  const sections = sectionsFor(documents, sort);
-  const orderedReady = sections.flatMap((sec) => sec.docs).filter((d) => d.status === "ready");
+  const sections = arrange(documents);
+  const isFolded = (sec: LibrarySection) => sec.heading != null && folded.has(sec.key);
+  // Once each: a book in two collections is under both.
+  const shownDocs = [...new Set(sections.filter((sec) => !isFolded(sec)).flatMap((sec) => sec.docs))];
+  const orderedReady = shownDocs.filter((d) => d.status === "ready");
   const orderedReadyRef = useRef(orderedReady);
   orderedReadyRef.current = orderedReady;
   // The selection is always intersected with what's visible, so a filter or
-  // chip change can't leave hidden books selected.
+  // chip change, or folding a section, can't leave hidden books selected.
   const visibleIds = new Set(orderedReady.map((d) => d.id));
   const selectedList = orderedReady.filter((d) => selectedIds.has(d.id));
   // Fully prepared = the audio is complete. Queued books are not prepared yet,
@@ -495,7 +509,7 @@ export function Library({
   /** Ctrl/Cmd/Shift-click, a hold, the cover circle (or ⋯ > Select) outside
    * select mode: turn it on with this book selected. */
   function startSelecting(doc: Document): void {
-    setOpenMenuDocId(null);
+    setOpenMenuCard(null);
     setSelecting(true);
     if (doc.status !== "ready") return;
     setSelectedIds(new Set([doc.id]));
@@ -636,7 +650,8 @@ export function Library({
 
   // Per-card hamburger menu (prepare/re-extract/mark finished/delete) --
   // at most one open at a time, closed on an outside click or Escape.
-  const [openMenuDocId, setOpenMenuDocId] = useState<string | null>(null);
+  /** The card whose menu is open: a book can have a card in several sections. */
+  const [openMenuCard, setOpenMenuCard] = useState<string | null>(null);
   // "Prepare" (⋯ menu and selection bar) opens the Prepare dialog whenever
   // there is something to choose there: another voice model (ADR 0038) or
   // another voice, or how much of a book in progress. Only with one model of
@@ -650,7 +665,7 @@ export function Library({
   const bookWords = useBookWords();
   const [collectingDocId, setCollectingDocId] = useState<string | null>(null);
   const openMenuRef = useRef<HTMLDivElement | null>(null);
-  useOutsidePress(openMenuRef, openMenuDocId != null, () => setOpenMenuDocId(null));
+  useOutsidePress(openMenuRef, openMenuCard != null, () => setOpenMenuCard(null));
 
   // Refresh synthesis coverage whenever the set of ready documents changes
   // (initial load, upload, delete, extraction finishing) -- the "on open"
@@ -687,7 +702,7 @@ export function Library({
   }, []);
 
   if (documents.length === 0) {
-    return <EmptyState>{emptyMessage}</EmptyState>;
+    return <EmptyState action={emptyAction}>{emptyMessage}</EmptyState>;
   }
 
   const headerNode =
@@ -699,6 +714,14 @@ export function Library({
           start: startSelecting,
         })
       : header;
+
+  // With many groups: folded, their names are the overview.
+  const allFolded = sections.every(isFolded);
+  const foldAll = onFold && sections.length > 1 && (
+    <TextButton muted className="library-select-group" onClick={() => onFold(sections.map((sec) => sec.key), !allFolded)}>
+      {allFolded ? "Expand all" : "Collapse all"}
+    </TextButton>
+  );
 
   // One line for the whole library, gone once every book is ready.
   const importable = allDocuments.filter((d) => d.status !== "failed");
@@ -713,42 +736,40 @@ export function Library({
       )}
       <div className="library">
       {headerNode && <div className="library-header">{headerNode}</div>}
-      {heading &&
-        (selecting ? (
-          <div className="library-select-head library-heading">
+      {(heading || intro) && (
+        <div className="library-select-head library-heading">
+          {heading ? (
             <SectionTitle as="h2" size="lg" className="library-select-title">
               {heading}
             </SectionTitle>
-            {groupButton(sections.flatMap((sec) => sec.docs), heading)}
-          </div>
-        ) : (
-          <SectionTitle as="h2" size="lg" className="library-heading">
-            {heading}
-          </SectionTitle>
-        ))}
-      {intro && !selecting && (
-        <Hint size="md" className="library-intro">
-          {intro}
-        </Hint>
+          ) : (
+            <Hint size="md" className="library-intro">
+              {intro}
+            </Hint>
+          )}
+          {selecting ? groupButton(shownDocs, heading ?? "all") : foldAll}
+        </div>
       )}
       {sections.flatMap((section) => [
         ...(section.heading != null
           ? [
-              selecting ? (
-                <div key={`h:${section.key}`} className="library-select-head library-section-head">
-                  <SectionTitle size="md" className="library-section-heading" data-section={section.heading}>
-                    {section.heading}
-                  </SectionTitle>
-                  {groupButton(section.docs, section.heading)}
-                </div>
-              ) : (
-                <SectionTitle key={`h:${section.key}`} size="md" className="library-section-heading" data-section={section.heading}>
+              <div key={`h:${section.key}`} className={`library-select-head library-section-head${isFolded(section) ? " folded" : ""}`}>
+                <SectionTitle
+                  size="md"
+                  className="library-section-heading"
+                  data-section={section.heading}
+                  count={section.docs.length}
+                  folded={isFolded(section)}
+                  onToggle={onFold && (() => onFold([section.key], !isFolded(section)))}
+                >
                   {section.heading}
                 </SectionTitle>
-              ),
+                {selecting && !isFolded(section) && groupButton(section.docs, section.heading)}
+              </div>,
             ]
           : []),
-        ...section.docs.map((doc) => {
+        ...(isFolded(section) ? [] : section.docs).map((doc) => {
+        const card = `${section.key}/${doc.id}`;
         const queueItem = generationQueueItem(generation, doc.id);
         const prepared =
           doc.status === "ready" && isPrepareOptIn(doc, queueItem)
@@ -756,7 +777,7 @@ export function Library({
             : null;
         return (
         <div
-          key={doc.id}
+          key={card}
           className={`library-item${doc.id === currentDocId ? " active" : ""}${selecting ? " selecting" : ""}${selecting && selectedIds.has(doc.id) ? " selected" : ""}`}
           data-doc-id={doc.id}
           tabIndex={selecting ? -1 : 0}
@@ -784,7 +805,7 @@ export function Library({
             }
             if (selecting) return;
             e.preventDefault();
-            setOpenMenuDocId(doc.id);
+            setOpenMenuCard(card);
           }}
           onKeyDown={(e) => {
             if (!selecting && e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
@@ -836,7 +857,7 @@ export function Library({
           {!selecting && (
           <div
             className="library-item-menu"
-            ref={doc.id === openMenuDocId ? openMenuRef : undefined}
+            ref={card === openMenuCard ? openMenuRef : undefined}
           >
             <IconButton
               variant="overlay"
@@ -844,22 +865,22 @@ export function Library({
               className="library-item-menu-button"
               label={`More options for ${doc.title}`}
               aria-haspopup="true"
-              aria-expanded={doc.id === openMenuDocId}
+              aria-expanded={card === openMenuCard}
               onClick={(e) => {
                 e.stopPropagation();
-                setOpenMenuDocId(doc.id === openMenuDocId ? null : doc.id);
+                setOpenMenuCard(card === openMenuCard ? null : card);
               }}
             >
               <IconEllipsis />
             </IconButton>
-            {doc.id === openMenuDocId && (
+            {card === openMenuCard && (
               <Menu
                 className="library-item-menu-dropdown"
                 label={`Options for ${doc.title}`}
                 ref={alignMenuDropdown}
                 onClick={(e) => e.stopPropagation()}
                 onClose={(refocus) => {
-                  setOpenMenuDocId(null);
+                  setOpenMenuCard(null);
                   if (refocus) openMenuRef.current?.querySelector<HTMLButtonElement>(".library-item-menu-button")?.focus();
                 }}
               >
@@ -878,7 +899,7 @@ export function Library({
                     data-action="dequeue"
                     title="Clear the Prepared mark (the audio is kept)"
                     onClick={() => {
-                      setOpenMenuDocId(null);
+                      setOpenMenuCard(null);
                       void dequeueGeneration(doc.id);
                     }}
                     icon={<IconClose />}
@@ -892,7 +913,7 @@ export function Library({
                       data-action="generate"
                       title="Prepare this book's full audio"
                       onClick={() => {
-                        setOpenMenuDocId(null);
+                        setOpenMenuCard(null);
                         if (hasPrepareChoice || canPrepareRest(doc)) setPreparingDocId(doc.id);
                         else void enqueueGeneration(doc.id);
                       }}
@@ -905,7 +926,7 @@ export function Library({
                       data-action="generate"
                       title="Remove this book from the queue (audio prepared so far is kept)"
                       onClick={() => {
-                        setOpenMenuDocId(null);
+                        setOpenMenuCard(null);
                         void dequeueGeneration(doc.id);
                       }}
                       icon={<IconStopMini />}
@@ -918,7 +939,7 @@ export function Library({
                         data-action="generate-next"
                         title="Move this book to the front of the queue"
                         onClick={() => {
-                          setOpenMenuDocId(null);
+                          setOpenMenuCard(null);
                           void enqueueGeneration(doc.id, 0);
                         }}
                         icon={<IconMoveUp />}
@@ -929,7 +950,7 @@ export function Library({
                         data-action="dequeue"
                         title="Remove this book from the queue (audio prepared so far is kept)"
                         onClick={() => {
-                          setOpenMenuDocId(null);
+                          setOpenMenuCard(null);
                           void dequeueGeneration(doc.id);
                         }}
                         icon={<IconClose />}
@@ -950,7 +971,7 @@ export function Library({
                 <MenuItem
                   data-action="edit-details"
                   onClick={() => {
-                    setOpenMenuDocId(null);
+                    setOpenMenuCard(null);
                     setEditingDocId(doc.id);
                   }}
                   icon={<IconEdit />}
@@ -962,12 +983,12 @@ export function Library({
                     data-action="learning"
                     title="Learn its language: with a translation, looking up words and listening modes"
                     onClick={() => {
-                      setOpenMenuDocId(null);
+                      setOpenMenuCard(null);
                       setLearningDocId(doc.id);
                     }}
                     icon={<IconTranslation />}
                   >
-                    Add to Language learning…
+                    Add to Languages…
                   </MenuItem>
                 )}
                 {doc.status === "ready" && doc.learning && (
@@ -976,7 +997,7 @@ export function Library({
                       data-action="learning-translation"
                       title="Another edition or a machine translation, beside the text"
                       onClick={() => {
-                        setOpenMenuDocId(null);
+                        setOpenMenuCard(null);
                         setPairingDocId(doc.id);
                       }}
                       icon={<IconTranslation />}
@@ -987,12 +1008,12 @@ export function Library({
                       data-action="learning-remove"
                       title="The book, its translation and your words are kept"
                       onClick={() => {
-                        setOpenMenuDocId(null);
+                        setOpenMenuCard(null);
                         void updateDocumentSettingsById(doc.id, { learning: false });
                       }}
                       icon={<IconUndo />}
                     >
-                      Remove from Language learning
+                      Remove from Languages
                     </MenuItem>
                   </>
                 )}
@@ -1001,7 +1022,7 @@ export function Library({
                     data-action="move-to-library"
                     title="Put this book in your library folder, with your other books"
                     onClick={() => {
-                      setOpenMenuDocId(null);
+                      setOpenMenuCard(null);
                       void moveToAllBooks([doc.id]);
                     }}
                     icon={<IconMoveUp />}
@@ -1012,7 +1033,7 @@ export function Library({
                 <MenuItem
                   data-action="add-to-collection"
                   onClick={() => {
-                    setOpenMenuDocId(null);
+                    setOpenMenuCard(null);
                     setCollectingDocId(doc.id);
                   }}
                   icon={<IconFolder />}
@@ -1023,7 +1044,7 @@ export function Library({
                   data-action="reextract"
                   disabled={doc.status === "extracting"}
                   onClick={() => {
-                    setOpenMenuDocId(null);
+                    setOpenMenuCard(null);
                     if (
                       confirm(
                         "Re-run text extraction? Chapters and text will be rebuilt; audio for unchanged text is kept.",
@@ -1043,7 +1064,7 @@ export function Library({
                   <MenuItem
                     data-action="finished"
                     onClick={() => {
-                      setOpenMenuDocId(null);
+                      setOpenMenuCard(null);
                       void updateDocumentSettingsById(doc.id, { finished: !doc.finished });
                     }}
                     icon={doc.finished ? <IconUndo /> : <IconCheck />}
@@ -1063,7 +1084,7 @@ export function Library({
                   danger
                   data-action="delete"
                   onClick={() => {
-                    setOpenMenuDocId(null);
+                    setOpenMenuCard(null);
                     const note = doc.library_book_id
                       ? " Moved to Trash. The file stays in your library folder; it's permanently deleted (and won't be reimported) after 7 days unless you restore it from the Trash tab."
                       : " Moved to Trash. Permanently deleted after 7 days unless you restore it from the Trash tab.";
@@ -1089,7 +1110,7 @@ export function Library({
               </span>
             ))}
             {!note && doc.learning && (
-              <span className="library-item-series">{doc.language ? `Learning ${languageName(primaryLanguage(doc.language)!)}` : "Language learning"}</span>
+              <span className="library-item-series">{doc.language ? `Learning ${languageName(primaryLanguage(doc.language)!)}` : "Language book"}</span>
             )}
             {note && bookWords[doc.id] && (
               <span

@@ -1,89 +1,54 @@
 import { useState } from "react";
 import type { Document } from "../api/types";
 import { useCollectionsStore } from "../store/collections";
-import { Button, Checkbox, EmptyState, ErrorText, Modal, TextInput } from "../ui";
+import { Checkbox } from "../ui";
+import { CollectionsFrame, useRun } from "./CollectionsFrame";
 
-/** "Add to collection…" (library card menu): a checkbox per collection and
- * a field to start a new one that the book goes straight into. */
+/** "Add to collection…" (library card menu): a checkbox per collection;
+ * a new one gets the book straight away. */
 export function AddToCollectionDialog({ doc, onClose }: { doc: Document; onClose: () => void }) {
   const collections = useCollectionsStore((s) => s.collections);
   const member = new Set(doc.collection_ids ?? []);
-  const [newName, setNewName] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const running = useRun();
   // Optimistic checkbox state per collection while its request is in flight.
   const [optimistic, setOptimistic] = useState<Record<string, boolean>>({});
 
   async function toggle(collectionId: string, next: boolean): Promise<void> {
     if (collectionId in optimistic) return; // this item's request is still in flight
     setOptimistic((o) => ({ ...o, [collectionId]: next }));
-    setError(null);
-    try {
-      await useCollectionsStore.getState().setMember(collectionId, doc.id, next);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      // Success: the refreshed doc now carries the new membership. Failure:
-      // dropping the override reverts the checkbox.
-      setOptimistic((o) => {
-        const { [collectionId]: _gone, ...rest } = o;
-        return rest;
-      });
-    }
-  }
-
-  async function run(fn: () => Promise<unknown>): Promise<void> {
-    setError(null);
-    try {
-      await fn();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
+    await running.run(() => useCollectionsStore.getState().setMember(collectionId, doc.id, next));
+    // Success: the refreshed doc now carries the new membership. Failure:
+    // dropping the override reverts the checkbox.
+    setOptimistic((o) => {
+      const { [collectionId]: _gone, ...rest } = o;
+      return rest;
+    });
   }
 
   return (
-    <Modal title="Add to collection" className="collections-dialog" onClose={onClose}>
-      <div className="collections-body">
-        <p className="collections-book">{doc.title}</p>
-        {collections.length === 0 && <EmptyState>No collections yet. Create one below.</EmptyState>}
-        <ul className="collections-list">
-          {collections.map((c) => (
-            <li key={c.id} className="collections-row">
-              <label className="collections-check">
-                <Checkbox
-                  checked={c.id in optimistic ? optimistic[c.id] : member.has(c.id)}
-                  disabled={c.id in optimistic}
-                  onChange={(on) => void toggle(c.id, on)}
-                />
-                {c.name}
-              </label>
-            </li>
-          ))}
-        </ul>
-        <form
-          className="collections-new"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const name = newName.trim();
-            if (!name) return;
-            void run(async () => {
-              const c = await useCollectionsStore.getState().create(name);
-              await useCollectionsStore.getState().setMember(c.id, doc.id, true);
-              setNewName("");
-            });
-          }}
-        >
-          <TextInput
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="New collection"
-            aria-label="New collection name"
-          />
-          <Button type="submit" disabled={!newName.trim()}>
-            Create and add
-          </Button>
-        </form>
-        {error && <ErrorText>{error}</ErrorText>}
-      </div>
-    </Modal>
+    <CollectionsFrame
+      title="Add to collection"
+      lead={doc.title}
+      collections={collections}
+      create={async (name) => {
+        const c = await useCollectionsStore.getState().create(name);
+        await useCollectionsStore.getState().setMember(c.id, doc.id, true);
+      }}
+      running={running}
+      onClose={onClose}
+    >
+      {(c) => (
+        <li key={c.id} className="collections-item">
+          <label className="collections-check">
+            <Checkbox
+              checked={c.id in optimistic ? optimistic[c.id] : member.has(c.id)}
+              disabled={c.id in optimistic}
+              onChange={(on) => void toggle(c.id, on)}
+            />
+            <span className="collections-name">{c.name}</span>
+          </label>
+        </li>
+      )}
+    </CollectionsFrame>
   );
 }

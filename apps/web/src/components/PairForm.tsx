@@ -404,7 +404,7 @@ export function PairForm({ docId, fixed = false, files, onStarted, onBack }: {
           </Button>
         )}
         <Button variant="primary" disabled={!complete || start.pending} onClick={() => finish(true)}>
-          {fixed ? "Use this translation" : "Add to Language learning"}
+          {fixed ? "Use this translation" : "Add to Languages"}
         </Button>
       </div>
     </div>

@@ -64,10 +64,11 @@ the tokens in `tokens.css` ([docs/design-system.md](../../../../docs/design-syst
 - **`<NavItem icon selected badge>`**: a row in a side list of places (the
   sidebar, the settings categories). `aria-current="page"`, or
   `aria-selected` with `role="tab"`.
-- **`<Chip selected count dashed>`**: a rounded filter or choice (the
+- **`<Chip selected count dashed multiple empty opens>`**: a rounded filter or choice (the
   library's shelves, a voice picker's languages and engines). `aria-pressed`,
   or `aria-selected` with `role="tab"`. `dashed` for the chip that adds or
-  manages.
+  manages. `multiple` when several can be on together (a ✓ and a firmer fill),
+  `empty` for one with nothing in it, `opens` for one that opens a menu.
 - **`<SegmentedControl options value onChange kind size fill>`**: choices in
   one track (M4B | MP3, a period, Listen | Read & Listen, speed presets).
   `kind="radio"` (default, real radios) for a setting, `kind="tabs"` for
@@ -112,12 +113,13 @@ the tokens in `tokens.css` ([docs/design-system.md](../../../../docs/design-syst
   checked or current item (else the first), arrows/Home/End, Escape, Tab.
   `inline` for a list inside a bigger `<Popover>`. `search` puts a search
   field at the top of a long list (focused on opening, Enter picks the first
-  item; the feature filters the items).
+  item; the feature filters the items); `footer` keeps items in view under it.
 - **`anchor` / `align`** on `<Popover>` and `<Menu>`: placed next to that
   element (fixed, below it or above when there is more room, never clipped
   by a scrolling parent). Without it, the feature's class places it.
 - **`<MenuItem onSelect icon description checked current trailing danger
-  muted twoLines>`**: one row. `checked` makes it a radio choice with a ✓.
+  muted twoLines>`**: one row. `checked` makes it a radio choice with a ✓
+  (`multiple`: any number of them).
   **`<MenuSeparator>`**, **`<MenuLabel>`** for a line and a small heading.
 - **`useDropdown()`**: open state for a button that opens a menu or
   popover: `wrapRef` (holds both), `triggerRef`, `triggerProps`,
@@ -126,9 +128,9 @@ the tokens in `tokens.css` ([docs/design-system.md](../../../../docs/design-syst
   the open state lives elsewhere (one card menu open across the library).
 - **`<PageHeader title>`**: a full page's title, tools (search, sort) as
   children at the right.
-- **`<SectionTitle as size count>`**: the heading above a group. `lg` 20px a
+- **`<SectionTitle as size count folded onToggle>`**: the heading above a group. `lg` 20px a
   shelf, `md` 15px a section of a page, `sm` 14px a card (default), `label`
-  13px muted a list in a dialog.
+  13px muted a list in a dialog. `onToggle` makes it fold what is under it.
 - **`<SectionHeader title count action>`**: a section's title with a line
   running to its action (the queue's "Completed ... Clear").
 - **`<Card as rows>`**: the quiet filled box; `rows` puts a hairline between

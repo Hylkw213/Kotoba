@@ -134,7 +134,7 @@ export function AddToLearningDialog({ docId, files, onClose, onAdded }: {
   /** The book whose translation turned out to be another book. */
   const [again, setAgain] = useState(false);
   return (
-    <Modal title={added && !again ? "Added to Language learning" : "Add a language learning book"} className="pair-dialog" onClose={onClose}>
+    <Modal title={added && !again ? "Added to Languages" : "Add a language book"} className="pair-dialog" onClose={onClose}>
       {added && !again ? (
         <Added docId={added} onAnother={() => setAgain(true)} onClose={onClose} />
       ) : (

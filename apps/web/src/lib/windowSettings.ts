@@ -9,6 +9,7 @@ const KEYS = [
   "reader.pagesZoom",
   "player.volume",
   "library.sort",
+  "library.group",
   "queue.speedStat",
 ];
 

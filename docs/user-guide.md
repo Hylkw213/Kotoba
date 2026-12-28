@@ -108,7 +108,7 @@ or rename, reorder or delete a collection.
   collection gets its folder with its first book; an empty one has none.
 - Take a file out of the folder yourself, and Kotoba leaves it where you put it.
 - Not moved: uploads (they have no file in the library folder) and books managed
-  by Calibre. **Language learning** gets no folder: it is not a collection of
+  by Calibre. **Languages** gets no folder: it is not a collection of
   your own.
 - **Put the books back**, below the switch, moves everything back to where it was
   and turns it off.
@@ -140,10 +140,12 @@ un-ignores it too.
 Kotoba reads each book's author and series from the file: an EPUB's author
 and Calibre series (or EPUB3 collection) with the book's number in it, a
 PDF's author field. Books added before this feature get the same details
-filled in once at startup, without re-extracting. In the Library tab, the
-select next to **Select** switches between **Sort: Recently added**,
-**Group: Title / Author / Series**. Author grouping gives each author a
-header with their series in book order and then their standalone books;
+filled in once at startup, without re-extracting. In the library,
+**Group** puts the books under headers: by reading status, collection, author
+or series. Click a header to fold its books away, or **Collapse all**; Kotoba
+remembers which. **Sort** is the order inside them: recently added, or by
+title. By author and title, an author's series come first in book order, then
+their standalone books;
 books with no author go under **Unknown author**. A book in a series shows
 "Book 2 of Saga" under its title, and search matches author and series too.
 
@@ -158,21 +160,22 @@ says so before you save. The phone's library has the same
 
 ### Collections
 
-Above the library grid is a row of chips: **All**, three built-in shelves
-(**In progress**, **Finished**, **Not started**, worked out from your reading
-progress and "Mark as finished"), and your own collections. Click a chip to
-show only those books; click it again to go back to all. The filter works
-together with search and with **Sort / Group**, so you can show one
-collection grouped by author.
+Above the library grid is a row of filters: **In progress**, **Not started**
+and **Finished** (worked out from your reading progress and "Mark as
+finished"), your **Collections** in a menu, and **Prepared**. Turn on as many as
+you like: In progress and Not started shows both, and a collection narrows that
+to the books in it. **Clear** shows every book again. The filters work together
+with search, **Sort** and **Group**.
 
-To make a collection, click **New collection** (or **Manage**) in the chip
-row. A book can be in any number of collections: open its card menu and
-choose **Add to collection...**, then tick the collections (or create one
-there). **Manage** lets you rename, reorder (arrows) and delete collections.
+To make a collection, choose **Manage collections…** in the Collections menu,
+then **New collection**. A book can be in any number of collections: open its
+card menu and choose **Add to collection...**, then tick the collections (or
+create one there). In **Manage collections…** you drag them into order, and
+rename, move or delete one from its **...** menu.
 Deleting a collection never deletes the books in it. A book you move to the
 Trash drops out of its collections and returns to them if you restore it.
 
-The phone shows the same chips on its library screen. Collections are edited
+The phone shows them as chips on its library screen. Collections are edited
 on the desktop only.
 
 ### Re-extract
@@ -240,7 +243,7 @@ isn't in a text field):
 | `J` / `L` | Skip back / forward by the skip interval (15 s / 30 s by default) |
 | `Shift+←` / `Shift+→` | Previous / next chapter |
 | `B` | Bookmark the sentence being played (`Shift+B` hides / shows the sidebar) |
-| `S` | Say the sentence again slowly, then slower still (a book in Language learning) |
+| `S` | Say the sentence again slowly, then slower still (a book in Languages) |
 | `↑` / `↓` | Speed up / down (0.1 per press, `Shift` for 0.05) |
 | `?` | Toggle this shortcut list |
 
@@ -354,19 +357,18 @@ Read and listen to a book in the language you are learning, with a language
 you already read next to it. Each book is either a normal book or one to learn
 with, and opens that way from everywhere. No other book changes.
 
-Start with **Add book… > Language learning book**, or **Add to Language
-learning…** in the menu of a book you have. With your
-first such book the **Language learning** collection appears above **All books**, next
-to your own collections. It always has exactly the books you learn with, so you
-can't rename or delete it, and it goes away with the last one. It shows how each
-translation is doing and how many of the words you know, and has **Add
-language book…** for the next one.
+Start with **Add book… > Language book**, or **Add to
+Languages…** in the menu of a book you have. With your
+first such book **Languages** appears in the sidebar, with **Books** and **Words**. **Books** has
+exactly the books you learn with (they are in **All books** too), with how each
+translation is doing and how many of the words you know, and **Add book…** for
+the next one. **Words** has the words you saved.
 
 The dialog to add a book has two places next to each other: the book in the
 language you are learning, and the same book in a language you read.
 
-- **You have both**: drop the two files (PDF, EPUB) on the Language learning
-  collection or the dialog at once. Kotoba reads them and sees which is which, by the languages you
+- **You have both**: drop the two files (PDF, EPUB) on the **Books**
+  page or the dialog at once. Kotoba reads them and sees which is which, by the languages you
   read. You can also fill the places one by one, with a file or a book from
   your library, and swap them with the arrows. If it got a language wrong,
   choose the right one under the book.
@@ -380,11 +382,11 @@ Kotoba says that these don't look like the same book, and you can choose
 another.
 
 The menu of a book you learn with has **Translation…** to change the
-translation or correct it, and **Remove from Language learning**, which makes it a normal
+translation or correct it, and **Remove from Languages**, which makes it a normal
 book again and keeps its translation and your words. In the open book, **Learn
 Spanish with this book** under the translation button does the same, and turns
 it back on. A normal book has that button when it is in a language you don't
-read and a voice speaks. Which languages you read is set in **Settings > Languages**.
+read and a voice speaks. Which languages you read is set in **Settings > Book languages**.
 
 - **The book in another language**: Kotoba matches the chapters and then the
   sentences. The first time it downloads a model for this (485 MB). Under
@@ -442,8 +444,7 @@ the switch, and the popup of a word says its level too. Names are purple. Partic
 endings and numbers have no line, and neither has a word that is not on the
 lists. There is no official list, so take the level as a good guess.
 
-**Words** in the sidebar lists what you saved. It is there once you have a book
-to learn with. Hear a word or its sentence,
+**Languages > Words** lists what you saved. Hear a word or its sentence,
 open its book at the sentence, or choose **Export** for an Anki deck with the audio of
 each sentence, or a CSV file. Kotoba has no flashcards of its own.
 
@@ -474,7 +475,7 @@ A change counts at once, also in the middle of a pause. Going on past the repeat
 repeating.
 
 **From the phone** you add a book the same way: **+ > Add a language book**
-in its Library, or **Add to Language learning…** in a book's menu. **Choose both files**
+in its Library, or **Add to Languages…** in a book's menu. **Choose both files**
 takes the book in two languages at once and Kotoba sees which is which; you can
 also take either of them from the library, or have a machine translation made.
 Your computer does the work, so it has to be in reach; it goes on when you put

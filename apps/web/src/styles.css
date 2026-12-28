@@ -928,6 +928,7 @@ body.is-resizing * {
 
 .library-tab-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
   margin: 0 var(--space-6) var(--space-5);
@@ -935,7 +936,7 @@ body.is-resizing * {
 
 .library-tab-search-input {
   flex: 1;
-  min-width: 0;
+  min-width: 120px;
 }
 
 .library-first-actions { display: flex; flex-wrap: wrap; gap: var(--space-5); }
@@ -1020,7 +1021,7 @@ body.is-resizing * {
   min-width: 0;
 }
 
-.library-intro { grid-column: 1 / -1; margin: 0; }
+.library-intro { margin: 0; }
 
 .library-heading {
   margin: var(--space-2) 0 calc(-1 * var(--space-4));
@@ -1175,15 +1176,23 @@ body.is-resizing * {
 }
 
 /* Author / series group header: spans the whole grid. */
-.library-section-heading {
-  grid-column: 1 / -1;
+.library-section-head {
   margin: var(--space-6) 0 calc(-1 * var(--space-4));
-  padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--border);
 }
 
-.library-section-heading:first-child {
+.library-section-head:first-child {
   margin-top: 0;
+}
+
+/* Folded groups under each other read as a list. */
+.library-section-head.folded + .library-section-head {
+  margin-top: calc(-1 * var(--space-3));
+}
+
+.library-section-heading {
+  margin: 0;
+  padding-bottom: var(--space-3);
 }
 
 /* "Edit details" dialog */
@@ -1483,25 +1492,27 @@ body.is-resizing * {
   background: var(--bg-selected);
 }
 
-/* Up next: drag a row anywhere on it to reorder (lib/dragReorder.ts). */
-.dl-row-draggable {
+/* Up next, the collections: drag a row anywhere on it to reorder
+ * (lib/dragReorder.ts). */
+.dl-row-draggable,
+.collections-item.draggable {
   user-select: none;
 }
 
-.is-reordering .dl-row {
+.is-reordering > * {
   cursor: grabbing;
   transition: transform 140ms ease-out;
 }
 
-.is-reordering .dl-row * {
+.is-reordering > * * {
   cursor: grabbing;
 }
 
-.is-reordering .dl-row:not([data-dragging]):hover {
+.is-reordering > :not([data-dragging]):hover {
   background: none;
 }
 
-.is-reordering .dl-row[data-dragging] {
+.is-reordering > [data-dragging] {
   position: relative;
   z-index: 1;
   background: var(--bg-selected);
@@ -1510,7 +1521,7 @@ body.is-resizing * {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .is-reordering .dl-row {
+  .is-reordering > * {
     transition: none;
   }
 }
@@ -2384,7 +2395,7 @@ body.is-resizing * {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-2) 0 var(--space-5);
+  padding: var(--space-2) 0 var(--space-8);
 }
 
 .collection-chips-sep {
@@ -2394,53 +2405,98 @@ body.is-resizing * {
   margin: 0 var(--space-2);
 }
 
+.filter-clear { margin-left: var(--space-1); padding: var(--space-3); font-size: var(--font-size-md); }
+
+.collection-menu {
+  width: 280px;
+  max-height: 420px;
+}
+
+/* The dialogs with the list of collections: only the list scrolls. No gap
+ * between the rows, so one that is dragged moves the others by exactly its
+ * height. */
 .collections-dialog {
+  display: flex;
+  flex-direction: column;
   width: 28rem;
+  overflow: hidden;
 }
 
-.collections-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
-  padding: var(--space-2) var(--space-9) var(--space-8);
-}
+.collections-dialog.many { height: min(38rem, 85vh); }
 
-.collections-list {
-  list-style: none;
+.collections-lead {
+  flex: none;
   margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+  padding: 0 var(--space-9) var(--space-5);
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-size-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.collections-row,
-.collections-new,
-.collections-rename {
+.collections-top {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-4);
+  padding: var(--space-2) var(--space-9) var(--space-5);
 }
 
-.collections-name,
-.collections-rename input,
-.collections-new input {
-  flex: 1;
-  min-width: 0;
+.collections-top > label { flex: 1; min-width: 0; }
+.collections-none { margin: 0; padding: var(--space-4) var(--space-9) var(--space-8); }
+
+.collections-foot {
+  flex: none;
+  margin-top: auto;
+  padding: var(--space-5) var(--space-9) var(--space-6);
+  border-top: 1px solid var(--border);
 }
 
-.collections-count,
-.collections-book {
-  font-size: var(--font-size-sm);
-  color: var(--text-muted);
+.collections-items {
+  min-height: 0;
   margin: 0;
+  padding: 0 calc(var(--space-9) - var(--space-5)) var(--space-5);
+  overflow-y: auto;
+  list-style: none;
 }
 
+.collections-item,
+.collections-item-row,
+.collections-rename,
 .collections-check {
   display: flex;
   align-items: center;
   gap: var(--space-4);
 }
+
+.collections-item {
+  min-height: 36px;
+  padding: 0 var(--space-2) 0 var(--space-5);
+  border-radius: var(--radius-md);
+}
+
+.collections-item:hover { background: var(--bg-selected); }
+
+.collections-item-row,
+.collections-rename,
+.collections-check,
+.collections-name,
+.collections-rename input {
+  flex: 1;
+  min-width: 0;
+}
+
+.collections-check { min-height: 36px; cursor: pointer; }
+.collections-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.collections-count {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.collections-item:hover .collections-count { color: var(--text); }
 
 /* Library selection ------------------------------------------------------
  * Selection mode: round checkbox on each cover, ink outline on selected
@@ -2465,7 +2521,7 @@ body.is-resizing * {
 
 .library-select-group {
   flex: none;
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-3) var(--space-2);
   font-size: var(--font-size-md);
   font-weight: var(--weight-bold);
 }
@@ -2629,6 +2685,7 @@ body.is-resizing * {
 
 .collections-pick {
   width: 100%;
+  min-height: 36px;
   padding: var(--space-4) var(--space-5);
   font-size: var(--font-size-lg);
 }

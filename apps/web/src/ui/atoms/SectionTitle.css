@@ -16,4 +16,26 @@
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
   }
+  .ui-section-title-toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    width: 100%;
+    min-height: 28px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .ui-section-title-toggle > span { min-width: 0; overflow-wrap: anywhere; }
+  .ui-section-title-chevron { flex: none; width: 14px; height: 14px; color: var(--text-muted); transition: transform 150ms ease-out; }
+  .ui-section-title-toggle:hover .ui-section-title-chevron { color: var(--text); }
+  .ui-section-title-toggle[aria-expanded="true"] .ui-section-title-chevron { transform: rotate(90deg); }
+  @media (prefers-reduced-motion: reduce) {
+    .ui-section-title-chevron { transition: none; }
+  }
 }

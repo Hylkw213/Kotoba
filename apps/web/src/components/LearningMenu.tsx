@@ -88,7 +88,7 @@ function LearningButton({ pages, on, bookId, bookLanguage }: { pages: boolean; o
       <IconButton
         ref={menu.triggerRef}
         className="reader-icon-button learning-button"
-        label="Language learning"
+        label="Languages"
         title="Translation, words and listening modes"
         aria-haspopup="dialog"
         aria-expanded={menu.open}
@@ -97,7 +97,7 @@ function LearningButton({ pages, on, bookId, bookLanguage }: { pages: boolean; o
         <IconTranslation />
       </IconButton>
       {menu.open && (
-        <Popover className="chapters-menu-popover reading-settings learning-menu" label="Language learning" onClose={menu.close}>
+        <Popover className="chapters-menu-popover reading-settings learning-menu" label="Languages" onClose={menu.close}>
           <LearningSwitch docId={bookId} language={bookLanguage} on={on} />
           {on && language && docId && (
           <>
