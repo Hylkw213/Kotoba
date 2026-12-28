@@ -89,6 +89,8 @@ class Document(BaseModel):
     language_override: str | None = None
     # The user learns its language with this book (off until turned on).
     learning: bool = False
+    # The file's text is a bad scan: words cut in two or missing.
+    text_damaged: bool = False
     # The imported file's path relative to the library folder root, set
     # only for documents auto-imported from the configured library folder
     # (see app/services/library_sync.py -- via `POST /api/library/sync` or

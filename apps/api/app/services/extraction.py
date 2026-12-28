@@ -654,11 +654,12 @@ async def _store_extracted(
         "UPDATE documents SET status = 'ready', title = ?, page_count = ?, total_words = ?, error = NULL, "
         "extract_stage = NULL, extract_pct = NULL, language = ?, language_version = ?, "
         "body_start_chapter_id = ?, body_start_sentence_id = ?, body_start_reason = ?, "
-        f"body_start_version = ?{position_sql} WHERE id = ?",
+        f"body_start_version = ?, text_damaged = ?{position_sql} WHERE id = ?",
         (
             title, result["page_count"], result["total_words"],
             result.get("language"), doc_language.LANGUAGE_VERSION,
             body_start.chapter_id, body_start.sentence_id, body_start.reason, BODY_START_VERSION,
+            int(bool(result.get("text_damaged"))),
             *position_params, doc_id,
         ),
     )
@@ -718,7 +719,7 @@ def _run_pipeline_in_worker(
     args only — no queue/DB/event-loop objects other than the Manager queue
     proxy, which is designed to cross process boundaries).
     """
-    from textpipe import language, pipeline
+    from textpipe import damage, language, pipeline
     from textpipe.types import PipelineOptions
 
     opts = PipelineOptions(**opts_dict)
@@ -781,6 +782,7 @@ def _run_pipeline_in_worker(
         "chapter_count": len(document_text.chapters),
         "chunk_count": len(chunks),
         "total_words": total_words,
+        "text_damaged": damage.is_damaged(b.text for b in document_text.blocks),
         "language": document_text.language,
     }
 

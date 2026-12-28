@@ -39,7 +39,7 @@ from app.routers import models as models_router
 from app.security import LocalGuardMiddleware, warn_if_no_token
 from app.services import (
     audio_retention, audio_store, body_start, book_details, doc_language, extraction, generation, library_scan,
-    library_sync, mixed_voices, trash,
+    library_sync, mixed_voices, text_damage, trash,
 )
 from app.services import backup, disk_space
 from app.services import shutdown as shutdown_state
@@ -316,11 +316,12 @@ async def lifespan(app: FastAPI):
     # ones earlier versions saved (see audio_store.remove_saved_padded_opus_sync).
     # Same for the word-timing sidecars: rewrite old ones in the compact
     # format (audio_store.compact_sidecars_sync).
-    # And the library a restore replaced.
+    # And the library a restore replaced, and which books are bad scans.
     for one_off in (
         _remove_saved_padded_opus(),
         _compact_sidecars(),
         asyncio.to_thread(backup.remove_previous, get_data_dir()),
+        text_damage.run_backfill(app),
     ):
         task = asyncio.create_task(one_off)
         app.state.background_tasks.add(task)

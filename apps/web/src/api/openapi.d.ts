@@ -3106,6 +3106,11 @@ export interface components {
              * @enum {string}
              */
             status: "uploaded" | "extracting" | "ready" | "failed";
+            /**
+             * Text Damaged
+             * @default false
+             */
+            text_damaged: boolean;
             /** Text Version */
             text_version?: number | null;
             /** Title */

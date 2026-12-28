@@ -1372,6 +1372,11 @@
             "title": "Status",
             "type": "string"
           },
+          "text_damaged": {
+            "default": false,
+            "title": "Text Damaged",
+            "type": "boolean"
+          },
           "text_version": {
             "anyOf": [
               {

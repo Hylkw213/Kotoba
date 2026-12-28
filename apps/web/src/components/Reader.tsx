@@ -12,6 +12,7 @@ import { TextView } from "./TextView";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { RecenterButton } from "./RecenterButton";
 import { StartHint } from "./StartHint";
+import { DamagedTextNotice } from "./DamagedTextNotice";
 import { BannerSlot } from "./bannerSlot";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { BookmarksHost } from "./BookmarksHost";
@@ -555,6 +556,11 @@ export function Reader({
         <div className="reader">
           <div className="reader-main">
             {currentDoc.ephemeral && <ListenOnlyBanner />}
+            {/* The list's entry is the newer one: it is fetched again once all
+                of the text is read. */}
+            {(currentDoc.text_damaged || documents.find((d) => d.id === currentDoc.id)?.text_damaged) && (
+              <DamagedTextNotice key={currentDoc.id} docId={currentDoc.id} />
+            )}
             {listenMode === "listen" && (
               <ListenView
                 docId={currentDoc.id}

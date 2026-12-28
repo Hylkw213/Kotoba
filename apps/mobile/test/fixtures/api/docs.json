@@ -26,6 +26,7 @@
     "detected_language": "detected_language-528",
     "language_override": "language_override-161",
     "learning": true,
+    "text_damaged": true,
     "library_book_id": "library_book_id-215",
     "background_synthesis": true,
     "has_cover": true,

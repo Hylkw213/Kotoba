@@ -77,7 +77,7 @@
     menu.innerHTML = GROUPS.map(([k, t]) => {
       const items = data.list.filter((w) => w.move === k || (k === "open" && ["done", "empty"].includes(w.move) && w.name === data.me)).sort((a, b) => pin(a) - pin(b));
       return items.length ? `<h2>${t}</h2>${items.map(rowHtml).join("")}` : "";
-    }).join("") + `<div class="foot"><a href="${esc(data.hub)}#${esc(data.me)}" role="menuitem">Open the hub: brief, changes, verdict</a><a href="/?crash" role="menuitem" title="Crashes this app on purpose; Reload there brings it back">Show the crash screen</a><a href="//first-start.${esc(location.host)}/__hub/first-start" role="menuitem" title="This app as a new user meets it; your library here stays as it is">Show the first start</a></div>`;
+    }).join("") + `<div class="foot"><a href="${esc(data.hub)}#${esc(data.me)}" role="menuitem">Open the hub: brief, changes, verdict</a><a href="/?crash" role="menuitem" title="Crashes this app on purpose; Reload there brings it back">Show the crash screen</a><a href="/?bad-scan" role="menuitem" title="Adds a book full of cut words, in place of the last one; open it from Uploads">Add a bad scan</a><a href="//first-start.${esc(location.host)}/__hub/first-start" role="menuitem" title="This app as a new user meets it; your library here stays as it is">Show the first start</a></div>`;
   }
   // Its phone app: one click opens it (and starts it), in one tab per
   // worktree. The dot says whether it runs.
@@ -119,6 +119,36 @@
   root.addEventListener("keydown", (e) => { if (e.key === "Escape" && menu.classList.contains("open")) { setOpen(false); pill.focus(); } });
   document.addEventListener("click", (e) => { if (!e.composedPath().includes(host)) setOpen(false); });
   load().catch(() => {});
+
+  // /?bad-scan: adds a book whose text is a bad scan, as an ordinary upload,
+  // to see what Kotoba says about it when it is added and when it is opened.
+  // A new book each time (the last one goes to the Trash), so what was
+  // dismissed is there again.
+  const BAD_SCAN = "bad-scan-test.txt";
+  function badScanText() {
+    const words = ("Mr Utterson the lawyer was a man of a rugged countenance that was never lighted by a smile, cold, scanty "
+      + "and embarrassed in discourse, backward in sentiment, lean, long, dusty, dreary and yet somehow lovable. At friendly "
+      + "meetings, and when the wine was to his taste, something eminently human beaconed from his eye.").split(" ");
+    // Each word is cut in two in some paragraphs and whole in most, as in a real one.
+    return Array.from({ length: 15 }, (_, p) =>
+      words.map((w, i) => (/^[a-z]{5,}/.test(w) && (i + p) % 5 === 0 ? `${w.slice(0, 3)} ${w.slice(3)}` : w)).join(" ")).join("\n\n");
+  }
+  async function addBadScan() {
+    const ok = (r) => { if (!r.ok) throw new Error(`${r.status} ${r.url}`); return r; };
+    for (const d of await ok(await fetch("/api/docs")).json()) {
+      if (d.filename === BAD_SCAN) ok(await fetch(`/api/docs/${d.id}`, { method: "DELETE" }));
+    }
+    const form = new FormData();
+    form.append("file", new File([badScanText()], BAD_SCAN, { type: "text/plain" }));
+    ok(await fetch("/api/docs", { method: "POST", body: form }));
+  }
+  if (new URLSearchParams(location.search).has("bad-scan")) {
+    history.replaceState(null, "", "/"); // a reload doesn't add another
+    // The page has to be listening by the time the book is read, or it misses it.
+    const begin = () => setTimeout(() => addBadScan().catch((e) => alert(`Couldn't add the bad scan: ${e.message}`)), 1500);
+    if (document.readyState === "complete") begin(); else addEventListener("load", begin);
+  }
+
   const mount = () => document.body.appendChild(host);
   if (document.body) mount(); else addEventListener("DOMContentLoaded", mount);
 })();

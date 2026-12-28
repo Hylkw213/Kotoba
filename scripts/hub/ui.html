@@ -459,6 +459,7 @@ async function act(name, what, btn) {
   try {
     if (what === "phone") { window.open(w.url + "__hub/phone", "_blank"); if (btn) btn.disabled = false; return; }
     if (what === "crash") { window.open(w.url + "?crash", "_blank"); if (btn) btn.disabled = false; return; }
+    if (what === "bad-scan") { window.open(w.url + "?bad-scan", "_blank"); if (btn) btn.disabled = false; return; }
     if (what === "first-start") { window.open(w.url.replace("//", "//first-start.") + "__hub/first-start", "_blank"); if (btn) btn.disabled = false; return; }
     if (what === "open") {
       if (w.status === "running") window.open(w.url, "_blank");
@@ -474,7 +475,7 @@ async function act(name, what, btn) {
 function controls(w) { return appControls(w) + phoneBtn(w); }
 function appControls(w) {
   const update = w.name === "main" && w.behind ? `<button data-act="update" title="Bring it to the newest main from GitHub; the open app reloads by itself">${icon.refresh} Update to latest</button>` : "";
-  if (w.status === "running") return update + `<button class="primary" data-act="open" title="Open its app in a new tab (o)">${icon.open} Open app</button><button data-act="restart" title="Restart its api and Vite">${icon.restart} Restart</button><button data-act="stop">${icon.stop} Stop</button><button data-act="crash" title="Open its app crashed on purpose, to see the crash screen; Reload there brings it back">Crash screen</button><button data-act="first-start" title="Open its app as a new user meets it: the setup, then choosing a folder. Its own library stays as it is">First start</button>`;
+  if (w.status === "running") return update + `<button class="primary" data-act="open" title="Open its app in a new tab (o)">${icon.open} Open app</button><button data-act="restart" title="Restart its api and Vite">${icon.restart} Restart</button><button data-act="stop">${icon.stop} Stop</button><button data-act="crash" title="Open its app crashed on purpose, to see the crash screen; Reload there brings it back">Crash screen</button><button data-act="bad-scan" title="Open its app and add a book full of cut words, to see what Kotoba says about a bad scan">Bad scan</button><button data-act="first-start" title="Open its app as a new user meets it: the setup, then choosing a folder. Its own library stays as it is">First start</button>`;
   const busy = w.status === "starting" || w.status === "stopping";
   // Landed work already runs in dev (or main): open that, starting this one is the exception.
   const home = w.landed && !busy && (w.landed.where === "main" ? list.find((x) => x.name === "main") : list.find((x) => x.branch === "dev"));

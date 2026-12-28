@@ -53,6 +53,7 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     voice_id: "af_heart",
     speed: 1,
     learning: false,
+    text_damaged: false,
     skip_captions: false,
     skip_footnotes: false,
     skip_tables: false,

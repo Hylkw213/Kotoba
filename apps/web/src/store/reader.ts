@@ -6,6 +6,7 @@
  */
 
 import { chunksInUnits } from "../lib/codePoints";
+import { DAMAGED_TEXT } from "../lib/damagedText";
 import { isReadable } from "../lib/readable";
 import { create } from "zustand";
 import { loadStoredFocusMode, storeFocusMode } from "../lib/focusMode";
@@ -770,6 +771,8 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     try {
       const doc = await api.getDocument(docId);
       set((s) => ({ documents: s.documents.map((d) => (d.id === docId ? doc : d)) }));
+      // The open book says so itself (<DamagedTextNotice>).
+      if (doc.text_damaged && get().currentDocId !== docId) set({ notice: `“${doc.title}”: ${DAMAGED_TEXT}` });
     } catch {
       // Refetch failed (e.g. the doc was deleted in the meantime) -- at
       // least flip status/clear progress locally, same fallback

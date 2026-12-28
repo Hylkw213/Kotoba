@@ -322,7 +322,8 @@ body.is-resizing * {
   flex-direction: column;
 }
 
-.listen-only-banner { margin: 0 var(--space-9) var(--space-6); }
+.listen-only-banner,
+.damaged-text-notice { margin: 0 var(--space-9) var(--space-6); }
 
 /* Text column: serif reading face, ~68ch measure, centred. */
 .reader-column-wrap {

@@ -20,6 +20,7 @@ const baseDoc: Document = {
   voice_id: null,
   speed: 1,
   learning: false,
+  text_damaged: false,
   skip_captions: false,
   skip_footnotes: false,
   skip_tables: false,
@@ -325,6 +326,22 @@ describe("onLibraryExtractProgress / onLibraryExtractDone / onLibraryExtractFail
     expect(doc?.status).toBe("ready");
     expect(doc?.extract_stage).toBeNull();
     expect(doc?.extract_pct).toBeNull();
+  });
+
+  it.each([
+    ["doc-other", "looks like a bad scan"],
+    ["doc-x", null], // open: the reader itself says it
+  ])("onLibraryExtractDone says that a new book is a bad scan (open: %s)", async (open, said) => {
+    useReaderStore.setState({ documents: [{ ...baseDoc, id: "doc-x" }], currentDocId: open, notice: null });
+    const read = { ...baseDoc, id: "doc-x", title: "Margin", text_damaged: true };
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify(read), { status: 200 })) as unknown as typeof fetch;
+
+    await useReaderStore.getState().onLibraryExtractDone("doc-x");
+
+    const { notice } = useReaderStore.getState();
+    if (said) expect(notice).toContain(said);
+    else expect(notice).toBeNull();
+    useReaderStore.setState({ notice: null });
   });
 
   it("onLibraryExtractDone falls back to a local status flip (and clears progress fields) when the refetch fails", async () => {

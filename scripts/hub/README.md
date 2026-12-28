@@ -32,6 +32,12 @@ look at the "Something went wrong" screen. Reload there brings the app back.
 Only the dev server has it, not the released app
 (`apps/web/src/dev/crashOnPurpose.tsx`).
 
+**Bad scan** (in the same two places) opens that app at `/?bad-scan`, which
+adds a short book full of words cut in two ("law yer"), so you can see what
+Kotoba says about a bad scan: a message when it is added, and a line above
+its text when you open it (under Uploads). Each time it is a new book and the
+last one goes to the Trash, so a line you dismissed is there again.
+
 **First start** (in the same two places) opens that app as a new user meets
 it, at **http://first-start.\<name\>.localhost:7000**: the setup popup, then
 "Where are your books?". Each time is a first time: it has an api of its own

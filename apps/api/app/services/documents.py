@@ -119,6 +119,7 @@ def row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document:
         detected_language=row["language"],
         language_override=row["language_override"],
         learning=bool(row["learning"]),
+        text_damaged=bool(row["text_damaged"]),
         library_book_id=row["library_book_id"],
         background_synthesis=bool(row["background_synthesis"]),
         has_cover=cover is not None,

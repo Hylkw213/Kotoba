@@ -134,6 +134,9 @@ CREATE TABLE IF NOT EXISTS documents (
     -- 1 = the book is in Learning (#325): the reader has
     -- the translation, looking up words and the listening modes.
     learning INTEGER NOT NULL DEFAULT 0,
+    -- 1 = the text is a bad scan, full of cut words (textpipe.damage); NULL =
+    -- not checked yet (app/services/text_damage.py).
+    text_damaged INTEGER,
     -- When the book was finished: set when `finished` flips on or playback
     -- reaches the end (a listening session with `reached_end`), cleared when
     -- `finished` flips off or the listening history is cleared. NULL = not
