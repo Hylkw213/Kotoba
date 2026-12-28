@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../logic/learning_pair.dart';
 import '../logic/prepare_estimate.dart';
 import '../protocol/learning.dart' show ReferenceState, ReferenceStatus;

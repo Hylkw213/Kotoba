@@ -1,0 +1,76 @@
+/* "Back to current": floating pill over the reading column. The reader
+ * already stops above the docked player (.has-library-player), so 20px
+ * from its bottom is 20px above the player.
+ *
+ * It sits on top of body text, so it's filled like the play button (white
+ * on the dark theme, near-black on the light one) rather than --bg-raised,
+ * which is too close to the page to read as a control. The icon points to
+ * where the reading is (RecenterButton `data-where`).
+ *
+ * Motion: rises 10px and settles from 96% with an exponential ease-out;
+ * leaves faster than it came (EXIT_MS in RecenterButton is the exit time). */
+.recenter-btn {
+  --recenter-enter: 260ms cubic-bezier(0.16, 1, 0.3, 1);
+  --recenter-exit: 160ms cubic-bezier(0.4, 0, 1, 1);
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: 34px;
+  padding: 0 var(--space-7) 0 var(--space-6);
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, 10px) scale(0.96);
+  transition:
+    opacity var(--recenter-exit),
+    transform var(--recenter-exit),
+    background-color 120ms ease-out;
+}
+
+.recenter-btn.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+  transition:
+    opacity var(--recenter-enter),
+    transform var(--recenter-enter),
+    background-color 120ms ease-out;
+}
+
+.recenter-btn.is-visible:active {
+  transform: translate(-50%, 0) scale(0.97);
+  transition-duration: 80ms;
+}
+
+.recenter-icon {
+  flex: none;
+}
+
+/* A small nudge on hover toward where the reading is. */
+.recenter-btn .recenter-icon {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.recenter-btn[data-where="above"]:hover .recenter-icon {
+  transform: translateY(-1.5px);
+}
+
+.recenter-btn[data-where="below"]:hover .recenter-icon {
+  transform: translateY(1.5px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recenter-btn,
+  .recenter-btn.is-visible,
+  .recenter-btn.is-visible:active {
+    transform: translate(-50%, 0);
+    transition: opacity 120ms linear;
+  }
+
+  .recenter-btn .recenter-icon {
+    transition: none;
+    transform: none !important;
+  }
+}

@@ -1,0 +1,110 @@
+/* Browser surfaces carry the palette too. */
+::selection {
+  background: color-mix(in srgb, var(--text) 24%, transparent);
+  color: inherit;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: var(--radius-full);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+input {
+  caret-color: var(--text);
+}
+
+time,
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-xl);
+  -webkit-font-smoothing: antialiased;
+}
+
+#root {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Resets sit in the lowest layer, under ui/ and every feature's CSS. */
+@layer base {
+  a {
+    color: var(--text);
+    text-underline-offset: 0.2em;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  button {
+    font-family: inherit;
+    font-size: inherit;
+    cursor: pointer;
+  }
+}
+
+/* In base too, so a ui part (<Select>, <TextInput>) and feature CSS win. */
+@layer base {
+  /* Tokenized backgrounds for every plain form control — without this, a
+   * bare `<select>`/text `<input>` (e.g. `PlayerBar`'s speed dropdown)
+   * renders with the browser's default WHITE
+   * control background, unreadable against the dark palette's near-black
+   * page background and light text. Rules elsewhere with a more specific
+   * selector already override this fine. */
+  select,
+  input[type="text"],
+  input[type="number"],
+  input[type="search"],
+  textarea {
+    background: var(--bg-raised);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: var(--space-2) var(--space-4);
+    font-family: inherit;
+    font-size: inherit;
+  }
+
+  /* Native option lists: the open popup takes its colors from the option
+   * itself, not the (possibly transparent / muted) select. Explicit tokens
+   * keep it readable in both themes. */
+  select option,
+  select optgroup {
+    background: var(--bg-raised);
+    color: var(--text);
+  }
+}

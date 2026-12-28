@@ -2,14 +2,18 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../app.dart';
-import '../player/player_entry.dart';
+import '../deps.dart';
+import 'player_controller.dart';
 import '../protocol/bookmark.dart';
 import '../protocol/models.dart';
 import '../state/bookmark_repository.dart';
 import '../widgets/bookmark_note_sheet.dart';
 import '../ui/ui.dart';
 import '../theme/tokens.dart';
+
+/// Shows the player's page (`showPlayer`, handed over by the page).
+typedef ShowPlayer =
+    Future<void> Function(BuildContext context, PlayerController c);
 
 /// A book's bookmarks and notes (the player's Bookmarks sheet): tap one to
 /// play from there. Reads the phone's own copy, so it shows (and edits)
@@ -18,13 +22,13 @@ class BookmarksSection extends StatelessWidget {
   const BookmarksSection({
     super.key,
     required this.doc,
-    this.onJump,
+    required this.onJump,
     this.emptyText,
   });
   final DocSummary doc;
 
-  /// What a tap on a bookmark does; default [jumpToBookmark].
-  final Future<void> Function(PhoneBookmark b)? onJump;
+  /// What a tap on a bookmark does.
+  final Future<void> Function(PhoneBookmark b) onJump;
 
   /// Shown when there are none; null shows nothing at all.
   final String? emptyText;
@@ -64,7 +68,7 @@ class BookmarksSection extends StatelessWidget {
             for (final b in items)
               _BookmarkTile(
                 bookmark: b,
-                onTap: () => (onJump ?? (b) => jumpToBookmark(context, b))(b),
+                onTap: () => onJump(b),
                 onEdit: () => showBookmarkNoteSheet(context, repo, b),
                 onDelete: () => _delete(context, repo, b),
               ),
@@ -140,8 +144,13 @@ const bookmarkNotInFileText =
     'That chapter is not on this phone. Connect to your computer to listen';
 
 /// Plays [b]'s book from the bookmark: opens it (a saved copy first, else
-/// streaming), seeks to the sentence and starts, then shows the player.
-Future<void> jumpToBookmark(BuildContext context, PhoneBookmark b) async {
+/// streaming), seeks to the sentence and starts, then shows the player
+/// ([show]).
+Future<void> jumpToBookmark(
+  BuildContext context,
+  PhoneBookmark b, {
+  required ShowPlayer show,
+}) async {
   final host = Deps.of(context).player;
   if (host == null) return;
   final messenger = ScaffoldMessenger.of(context);
@@ -161,5 +170,5 @@ Future<void> jumpToBookmark(BuildContext context, PhoneBookmark b) async {
   if (ms != null) await c.seekTo(ms);
   unawaited(c.play());
   if (!context.mounted) return;
-  await showPlayer(context, c);
+  await show(context, c);
 }

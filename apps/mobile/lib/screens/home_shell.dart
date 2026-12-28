@@ -1,24 +1,18 @@
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../state/computer_library.dart';
 import '../state/download_manager.dart';
+import '../state/home_tab.dart';
 
 import '../connect/connect_ui.dart';
 import '../player/mini_player.dart';
 import '../widgets/connection_banner.dart';
+import 'computer_books_screen.dart';
 import 'downloads_screen.dart';
 import 'library_screen.dart';
+import 'pair_screen.dart';
 import 'settings_screen.dart';
-
-/// Bottom tab indices, in display order. The app opens on the Library: the
-/// books on this phone. The computer's books open from its name in the
-/// Library's bar; what comes from it is followed in Downloads (#344).
-const int kLibraryTab = 0, kDownloadsTab = 1, kSettingsTab = 2;
-
-/// Selected bottom tab (one of the k*Tab constants); screens pushed above the
-/// shell switch it (e.g. the player's "View" action jumps to the Library).
-final ValueNotifier<int> homeTab = ValueNotifier<int>(kLibraryTab);
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -122,7 +116,11 @@ class _HomeShellState extends State<HomeShell> {
       computer: _computer!,
       child: Column(
         children: [
-          const ConnectionBanner(),
+          ConnectionBanner(
+            onPair: (nav) => nav.push(
+              MaterialPageRoute<void>(builder: (_) => const PairScreen()),
+            ),
+          ),
           Expanded(
             child: IndexedStack(index: _tab, children: pages),
           ),

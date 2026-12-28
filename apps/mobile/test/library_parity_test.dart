@@ -6,7 +6,7 @@ import 'package:kotoba_companion/app.dart';
 import 'package:kotoba_companion/logic/library_view.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/screens/book_menu.dart';
-import 'package:kotoba_companion/screens/home_shell.dart'
+import 'package:kotoba_companion/state/home_tab.dart'
     show homeTab, kDownloadsTab, kLibraryTab;
 import 'package:kotoba_companion/state/app_state.dart';
 
@@ -440,6 +440,51 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byKey(const Key('manage-collections')), findsOneWidget);
       expect(find.text('Holiday'), findsWidgets);
+    });
+
+    testWidgets("the computer's books: search, a shelf, and Back", (t) async {
+      await open(
+        t,
+        _Api([
+          book('a', title: 'Alpha', collections: ['k1']),
+          book('b', title: 'Beta', finished: true),
+        ]),
+      );
+      Finder field() => find.byKey(const Key('search-field'));
+
+      await t.tap(find.byKey(const Key('search-button')).last);
+      await t.pumpAndSettle();
+      expect(find.text("Search your computer's books"), findsOneWidget);
+      await t.enterText(field(), 'bet');
+      await t.pumpAndSettle();
+      expect(find.text('Beta'), findsWidgets);
+      expect(find.text('Alpha'), findsNothing);
+      await t.enterText(field(), 'zzz');
+      await t.pumpAndSettle();
+      expect(find.text('No books match "zzz".'), findsOneWidget);
+
+      // Back closes the search, not the page.
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(field(), findsNothing);
+      expect(find.byKey(const Key('computer-close')), findsOneWidget);
+      expect(find.text('Alpha'), findsWidgets);
+
+      // A collection's shelf; the same chip again shows all books.
+      final shelf = find.byKey(const Key('shelf-c:k1'));
+      await t.drag(find.byKey(const Key('shelf-chips')), const Offset(-600, 0));
+      await t.pumpAndSettle();
+      await t.tap(shelf);
+      await t.pumpAndSettle();
+      expect(find.text('Alpha'), findsWidgets);
+      expect(find.text('Beta'), findsNothing);
+      await t.tap(shelf);
+      await t.pumpAndSettle();
+      expect(find.text('Beta'), findsWidgets);
+
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('computer-close')), findsNothing);
     });
   });
 }

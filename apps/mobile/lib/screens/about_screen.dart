@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../app_info.dart';
 import '../platform.dart';
 import '../state/update_checker.dart';

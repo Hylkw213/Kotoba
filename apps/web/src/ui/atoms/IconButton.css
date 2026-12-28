@@ -1,5 +1,5 @@
-/* Icon-only buttons (<IconButton>, <CloseButton>). Tokens come from the top
- * of styles.css. */
+/* Icon-only buttons (<IconButton>, <CloseButton>). Tokens come from
+ * tokens.css. */
 @layer ui {
   .ui-icon-button {
     display: inline-flex;

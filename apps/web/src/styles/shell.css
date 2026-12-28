@@ -1,0 +1,59 @@
+/* ---- app shell ---- */
+
+.app {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ---- resizable panel divider ----
+
+ A 5px drag strip with a 1px visible line in the middle, owned by
+ `components/PanelDivider.tsx` (pointer drag + arrow keys; all width math
+ in lib/panelResize.ts). */
+.panel-divider {
+  flex: 0 0 5px;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  cursor: col-resize;
+  /* Without this a touch drag would scroll the page instead of resizing. */
+  touch-action: none;
+}
+
+.panel-divider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.panel-divider-line {
+  width: 1px;
+  background: var(--border);
+}
+
+/* While dragging, the whole page reports the resize cursor and suppresses
+ * text selection (otherwise the drag selects every word the cursor
+ * crosses). */
+body.is-resizing,
+body.is-resizing * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+
+.main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ---- status banner ---- */
+
+.status-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}

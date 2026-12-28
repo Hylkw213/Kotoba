@@ -1,0 +1,130 @@
+/* ---- Downloads page ---- */
+
+.dl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-7);
+  margin: 0 0 var(--space-4);
+}
+
+/* The summary sits right under the page title, above the banner. */
+.dl-summary {
+  margin: calc(-1 * var(--space-7)) 0 0;
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-toolbar-actions {
+  display: flex;
+  gap: var(--space-4);
+}
+
+.dl-section {
+  margin-top: var(--space-9);
+}
+
+.dl-page > .dl-section:first-child {
+  margin-top: 0;
+}
+
+/* The disk is full (#243), with nothing queued: the player's book waits. */
+.dl-none {
+  margin: 0;
+  padding: var(--space-6) 0;
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+}
+
+.dl-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One row grid for every Queue list, inside the banner and out: a 16px
+ * content inset, a 40px cover, the title column, a trailing column (bar,
+ * position, date, actions) and the 32px menu column, so covers, titles and
+ * right edges line up from the banner down to Completed. */
+.dl-row {
+  flex: none;
+}
+
+/* Up next, the collections: drag a row anywhere on it to reorder
+ * (lib/dragReorder.ts). */
+.dl-row-draggable,
+.collections-item.draggable {
+  user-select: none;
+}
+
+.is-reordering > * {
+  cursor: grabbing;
+  transition: transform 140ms ease-out;
+}
+
+.is-reordering > * * {
+  cursor: grabbing;
+}
+
+/* What an <ItemRow> does by itself. */
+.is-reordering > .collections-item:not([data-dragging]):hover { background: none; }
+.is-reordering > .collections-item[data-dragging] { background: var(--bg-selected); box-shadow: var(--shadow-popover); }
+.collections-ask { flex: 1; padding: var(--space-1) 0; }
+.collections-ask > :first-child { flex: 1; min-width: 0; }
+
+.is-reordering > [data-dragging] {
+  position: relative;
+  z-index: 1;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-reordering > * {
+    transition: none;
+  }
+}
+
+.dl-menu-spacer {
+  flex: 0 0 32px;
+}
+
+.dl-preparing-progress {
+  flex: 0 0 220px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.dl-preparing-pct {
+  flex: 0 0 4ch;
+  text-align: right;
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .dl-preparing-progress {
+    flex-basis: 128px;
+  }
+}
+
+.dl-position,
+.dl-prepared {
+  flex: none;
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-failed {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-5);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}

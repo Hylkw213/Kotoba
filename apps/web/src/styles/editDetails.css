@@ -1,0 +1,39 @@
+/* "Edit details" dialog */
+.edit-details-dialog {
+  width: 26rem;
+}
+
+.edit-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding: var(--space-2) var(--space-9) var(--space-4);
+}
+
+.edit-details-row {
+  display: flex;
+  gap: var(--space-6);
+}
+
+.edit-details-series {
+  flex: 1;
+}
+
+.edit-details-index {
+  width: 7rem;
+}
+
+.edit-details-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.edit-details-note {
+  margin: 0;
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+}

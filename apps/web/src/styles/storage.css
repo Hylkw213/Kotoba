@@ -1,0 +1,68 @@
+/* ---- Storage (sidebar tab, OnDiskTab.tsx) ----
+   A system storage page: total, a bar split by kind, then one dense table
+   sorted by size. The bar's tones are greys (the covers stay the only
+   colour): ready is the full ink, partly prepared mid, from listening faint. */
+.disk-tab { --disk-ready: var(--text); --disk-partial: color-mix(in srgb, var(--text) 50%, var(--bg)); --disk-listening: color-mix(in srgb, var(--text) 26%, var(--bg)); }
+.disk-usage { margin: var(--space-2) 0 var(--space-9); }
+.disk-usage-total { margin: 0 0 var(--space-6); font-size: var(--font-size-lg); color: var(--text-muted); }
+.disk-usage-bytes { font-size: var(--font-size-4xl); font-weight: var(--weight-bold); letter-spacing: -0.02em; color: var(--text); margin-right: var(--space-2); font-variant-numeric: tabular-nums; }
+.disk-usage-bar { display: flex; gap: var(--space-1); height: 10px; border-radius: var(--radius-sm); overflow: hidden; background: var(--track); }
+.disk-seg { flex-basis: 0; min-width: 3px; }
+.disk-seg.ready, .disk-swatch.ready { background: var(--disk-ready); }
+.disk-seg.partial, .disk-swatch.partial { background: var(--disk-partial); }
+.disk-seg.listening, .disk-swatch.listening { background: var(--disk-listening); }
+/* Exported files aren't audio a book plays: an outline, not a fill. */
+.disk-seg.exports, .disk-swatch.exports { box-shadow: inset 0 0 0 1.5px var(--disk-partial); }
+.disk-legend { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-8); margin: var(--space-5) 0 0; padding: 0; list-style: none; font-size: var(--font-size-md); color: var(--text); }
+.disk-legend li { display: inline-flex; align-items: center; gap: var(--space-4); }
+.disk-swatch { width: 8px; height: 8px; border-radius: 50%; }
+.disk-legend-value { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.disk-legend-none { color: var(--text-muted); }
+.disk-filter { padding-bottom: var(--space-3); }
+.disk-hint { margin: 0 0 var(--space-4); font-size: var(--font-size-md); color: var(--text-muted); }
+/* Exported audiobooks: a short list under the table, one file a row. */
+.disk-exports { margin-top: var(--space-9); }
+.disk-exports-list { margin: 0; padding: 0; list-style: none; }
+.disk-export { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--space-2) var(--space-7); min-height: 40px; border-top: 1px solid var(--border); }
+.disk-export-format { font-size: var(--font-size-sm); color: var(--text-muted); letter-spacing: 0.04em; }
+
+/* One grid for the header and every row (subgrid), so columns line up. */
+.disk-table {
+  display: grid;
+  grid-template-columns: 20px 40px minmax(12rem, 1fr) minmax(7rem, 11rem) minmax(7rem, 11rem) 4.5rem 32px;
+  column-gap: var(--space-7);
+  margin-top: var(--space-4);
+}
+.disk-head, .disk-list, .disk-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; }
+.disk-head { padding: 0 var(--space-4) var(--space-3); border-bottom: 1px solid var(--border); font-size: var(--font-size-sm); color: var(--text-muted); }
+.disk-head-book { grid-column: 2 / 4; }
+.disk-head-size { grid-column: 6; text-align: right; }
+.disk-list { margin: 0; padding: 0; list-style: none; }
+.disk-row { position: relative; min-height: 72px; padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); }
+.disk-row + .disk-row::before { content: ""; position: absolute; top: 0; left: 100px; right: 8px; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.disk-row:hover, .disk-row.active, .disk-row.confirming, .disk-row.selected { background: var(--bg-selected); }
+.disk-row:hover::before, .disk-row:hover + .disk-row::before,
+.disk-row.active::before, .disk-row.active + .disk-row::before,
+.disk-row.selected::before, .disk-row.selected + .disk-row::before { border-color: transparent; }
+.disk-check-cell { display: flex; align-items: center; }
+.disk-selbar-error { margin-left: var(--space-5); }.disk-voice { font-size: var(--font-size-md); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.disk-status { display: inline-flex; align-items: center; gap: var(--space-4); font-size: var(--font-size-md); color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 0; }
+.disk-size { text-align: right; font-size: var(--font-size-md); color: var(--text); font-variant-numeric: tabular-nums; }
+.disk-action { display: flex; justify-content: flex-end; }
+.disk-delete { opacity: 0; transition: opacity 120ms ease-out; }
+.disk-row:hover .disk-delete, .disk-export:hover .disk-delete, .disk-delete:focus-visible { opacity: 1; }
+@media (hover: none) { .disk-delete { opacity: 1; } }
+/* The inline "Delete …?" covers the status/size end of its row. */
+.disk-confirm {
+  position: absolute; top: 0; bottom: 0; right: 8px; display: flex;
+  padding-left: var(--space-11);
+  background: linear-gradient(to right, transparent, var(--bg-selected) 24px);
+}
+.disk-voice.mixed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+.disk-unused { align-self: flex-start; }
+
+@media (max-width: 760px) {
+  .disk-table { grid-template-columns: 20px 40px minmax(0, 1fr) auto 4.5rem 32px; }
+  .disk-voice, .disk-head > span:nth-child(3) { display: none; }
+  .disk-head-size { grid-column: 5; }
+}

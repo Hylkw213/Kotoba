@@ -1,0 +1,77 @@
+/* ---- narrow windows: the nav folds to icons ---- */
+
+@media (max-width: 720px) {
+  .nav {
+    flex-basis: 56px;
+    align-items: center;
+    padding: var(--space-7) var(--space-4);
+  }
+
+  .nav-brand {
+    display: none;
+  }
+
+  .nav-section {
+    width: 24px;
+    height: 1px;
+    margin: var(--space-5) 0;
+    padding: 0;
+    overflow: hidden;
+    background: var(--border);
+    color: transparent;
+    font-size: 0;
+  }
+
+  .nav {
+    overflow-x: hidden;
+  }
+
+  .nav-item {
+    position: relative;
+    justify-content: center;
+    width: 40px;
+    padding: 0;
+  }
+
+  /* Count rides the icon's top-right corner instead of overlapping it. */
+  .nav-badge {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    min-width: 15px;
+    padding: 0 var(--space-2);
+    margin: 0;
+    border-radius: var(--radius-lg);
+    box-sizing: border-box;
+    font-size: var(--font-size-xs);
+    line-height: 15px;
+    box-shadow: 0 0 0 2px var(--bg-sidebar);
+  }
+
+  .nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .library-view {
+    padding: var(--space-8) var(--space-7);
+  }
+
+  .library-view .library {
+    gap: var(--space-8);
+  }
+}
+
+@media (max-width: 520px) {
+  :root {
+    --cover-w: 120px;
+  }
+
+  .library-tab-search {
+    width: 100%;
+  }
+}

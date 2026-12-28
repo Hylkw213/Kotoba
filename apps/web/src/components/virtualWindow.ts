@@ -4,7 +4,7 @@
 import type { Block } from "../api/types";
 import { startsInCjk } from "../lib/language";
 
-/** Layout constants matching `.reader-column` in styles.css (1.08rem serif,
+/** Layout constants matching `.reader-column` in styles/readerText.css (1.08rem serif,
  * line-height 1.7, ~72ch wide). Only used for the ESTIMATE shown before a
  * block has been mounted and measured; real heights replace them. */
 const LINE_PX = 29.4;

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../widgets/bookmark_note_sheet.dart';
 import 'player_controller.dart';
 import '../ui/ui.dart';

@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/screens/downloads_screen.dart';
-import 'package:kotoba_companion/screens/home_shell.dart'
+import 'package:kotoba_companion/state/home_tab.dart'
     show homeTab, kDownloadsTab;
 import 'package:kotoba_companion/logic/download_text.dart';
 import 'package:kotoba_companion/app.dart';

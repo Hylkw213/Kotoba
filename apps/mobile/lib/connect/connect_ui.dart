@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../state/local_books.dart';
-import '../app.dart';
+import '../deps.dart';
 import '../player/logic/timeline_map.dart' show formatHms;
 import '../widgets/cover.dart';
 import '../player/logic/speed.dart';

@@ -9,7 +9,7 @@
 const CHOICES = ["system", "light", "dark"];
 
 // What a window shows before its page has painted: the page's own
-// background (--bg in apps/web/src/styles.css and in splash.html).
+// background (--bg in apps/web/src/ui/tokens.css and in splash.html).
 const BACKGROUND = {
   app: { light: "#ffffff", dark: "#1e1e1e" },
   splash: { light: "#ffffff", dark: "#1e1e1e" },

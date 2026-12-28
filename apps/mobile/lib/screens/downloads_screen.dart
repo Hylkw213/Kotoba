@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../logic/download_text.dart';
 import '../logic/history.dart';
 import '../logic/labels.dart';
@@ -20,8 +20,8 @@ import '../widgets/confirm_stop.dart';
 import '../widgets/connection_banner.dart';
 import '../widgets/export_error.dart';
 import '../ui/ui.dart';
-import 'home_shell.dart' show homeTab, kDownloadsTab, kLibraryTab;
-import 'library_screen.dart' show ComputerScope, openComputerBooks;
+import '../state/home_tab.dart';
+import 'computer_books_screen.dart' show ComputerScope, openComputerBooks;
 
 class DownloadsScreen extends StatefulWidget {
   const DownloadsScreen({super.key});

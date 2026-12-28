@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kotoba_companion/player/player_entry.dart';
+import 'package:kotoba_companion/player/player_route.dart';
 
 // Android's predictive back, sent the way the engine does it.
 Future<void> _back(WidgetTester tester, String method, [double? progress]) {

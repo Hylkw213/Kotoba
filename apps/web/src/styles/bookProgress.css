@@ -1,0 +1,37 @@
+.library-item-meta,
+.library-item-progress {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-snug);
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.library-item-meta-failed {
+  color: var(--danger);
+}
+
+/* Extraction stage / synthesis bars (also used by GenerationPanel rows). */
+.library-item-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.library-item-progress-track {
+  flex: 0 1 36px;
+  min-width: 16px;
+}
+
+.library-item-progress-label {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.library-item-progress-reading .library-item-progress-label {
+  color: var(--text);
+}

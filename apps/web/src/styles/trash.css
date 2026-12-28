@@ -1,0 +1,10 @@
+/* ---- Trash ---- */
+
+.trash-item {
+  cursor: default;
+}
+
+.trash-item-restore {
+  align-self: flex-start;
+  margin-top: var(--space-3);
+}

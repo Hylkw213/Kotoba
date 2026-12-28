@@ -6,7 +6,7 @@ import { usePlayer } from "../player/PlayerContext";
 import { IconArrowDown16, IconArrowUp16, IconNowPlaying } from "../ui/icons";
 import { Button } from "../ui";
 
-/** Matches the exit transition in `.recenter-btn` (styles.css). */
+/** Matches the exit transition in `.recenter-btn` (styles/recenterButton.css). */
 const EXIT_MS = 160;
 
 /** Where the current sentence is relative to what's on screen. */

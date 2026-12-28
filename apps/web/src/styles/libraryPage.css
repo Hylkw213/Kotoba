@@ -1,0 +1,50 @@
+/* ---- library page ---- */
+
+.library-view {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  /* The Continue row's scroller and edge strips bleed into the page gutters
+   * by 44px (> the 32px padding); without this they make the page scroll
+   * sideways whenever a classic scrollbar narrows the content box. */
+  overflow-x: hidden;
+  padding: var(--space-10);
+}
+
+/* Full-page mode: a quiet full-width notice row under the page header
+ * (rendered by BannerSlot after each header). */
+.library-view .status-banner {
+  margin: calc(-1 * var(--space-6)) 0 var(--space-8);
+}
+
+/* ---- library panel pieces ---- */
+
+.library-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.library-view .library-panel {
+  display: block;
+}
+
+.library-summary {
+  margin: 0 0 var(--space-7);
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+}
+
+.library-tab-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0 var(--space-6) var(--space-5);
+}
+
+.library-tab-search-input {
+  flex: 1;
+  min-width: 120px;
+}
+.library-tab-sync-error, .add-books-status { margin-bottom: var(--space-7); }

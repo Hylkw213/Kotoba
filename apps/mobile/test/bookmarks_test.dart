@@ -14,7 +14,7 @@ import 'package:kotoba_companion/protocol/bookmark.dart';
 import 'package:kotoba_companion/protocol/kotoba_api.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/text_models.dart';
-import 'package:kotoba_companion/screens/bookmarks_section.dart';
+import 'package:kotoba_companion/player/bookmarks_section.dart';
 import 'package:kotoba_companion/state/app_state.dart' show ConnStatus;
 import 'package:kotoba_companion/state/bookmark_repository.dart';
 import 'package:kotoba_companion/storage/bookmark_store.dart';
@@ -531,7 +531,11 @@ void main() {
         deps.wrap(
           MaterialApp(
             home: Scaffold(
-              body: ListView(children: [BookmarksSection(doc: doc('d1'))]),
+              body: ListView(
+                children: [
+                  BookmarksSection(doc: doc('d1'), onJump: (_) async {}),
+                ],
+              ),
             ),
           ),
         ),

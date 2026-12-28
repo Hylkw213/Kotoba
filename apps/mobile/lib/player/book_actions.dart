@@ -2,13 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../logic/export_chapters.dart';
 import '../logic/labels.dart';
 import '../logic/library_cache.dart';
 import '../protocol/models.dart';
-import '../screens/bookmarks_section.dart';
-import '../screens/home_shell.dart' show homeTab, kDownloadsTab;
+import 'bookmarks_section.dart';
+import '../state/home_tab.dart';
 import '../state/export_tracker.dart';
 import '../state/local_books.dart';
 import '../widgets/chapters_sheet.dart';
@@ -116,8 +116,9 @@ bool isSaveAction(BookAction a) =>
 Future<void> showSaveSheet(
   BuildContext context,
   PlayerController c,
-  List<BookAction> saves,
-) async {
+  List<BookAction> saves, {
+  required ShowPlayer show,
+}) async {
   final pick = await showSheet<BookAction>(
     context,
     isScrollControlled: false,
@@ -157,17 +158,20 @@ Future<void> showSaveSheet(
       ],
     ),
   );
-  if (pick != null && context.mounted) await runBookAction(context, c, pick);
+  if (pick != null && context.mounted) {
+    await runBookAction(context, c, pick, show: show);
+  }
 }
 
 Future<void> runBookAction(
   BuildContext context,
   PlayerController c,
-  BookAction a,
-) async {
+  BookAction a, {
+  required ShowPlayer show,
+}) async {
   switch (a) {
     case BookAction.bookmarks:
-      return showBookmarksSheet(context, c);
+      return showBookmarksSheet(context, c, show: show);
     case BookAction.finish:
     case BookAction.unfinish:
       return _setFinished(context, c, a == BookAction.finish);
@@ -359,7 +363,11 @@ Future<void> _saveChapters(BuildContext context, PlayerController c) async {
 }
 
 /// The book's bookmarks and notes; tapping one plays from there.
-Future<void> showBookmarksSheet(BuildContext context, PlayerController c) {
+Future<void> showBookmarksSheet(
+  BuildContext context,
+  PlayerController c, {
+  required ShowPlayer show,
+}) {
   return showSheet<void>(
     context,
     maxHeightFactor: 0.7,
@@ -372,7 +380,9 @@ Future<void> showBookmarksSheet(BuildContext context, PlayerController c) {
           emptyText: 'No bookmarks yet. Tap Bookmark while listening.',
           onJump: (b) async {
             Navigator.of(ctx).pop();
-            if (!c.reaches(b.sentenceId)) return jumpToBookmark(context, b);
+            if (!c.reaches(b.sentenceId)) {
+              return jumpToBookmark(context, b, show: show);
+            }
             final ms = c.map?.msForSentenceOrNext(b.sentenceId, b.offsetS);
             if (ms != null) await c.seekTo(ms);
             unawaited(c.play());

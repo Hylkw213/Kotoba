@@ -27,7 +27,7 @@ import 'text_source.dart';
 
 /// Everything about one loaded book: playback, persistence, sleep timer and
 /// desktop position sync. UI and the media session both drive this.
-class PlayerController extends ChangeNotifier {
+class PlayerController extends ChangeNotifier implements ListenedPlayer {
   PlayerController({
     required this.download,
     required this.backend,
@@ -65,6 +65,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   final Download download;
+  @override
   final AudioBackend backend;
   final PlayerStore store;
   final Timeline? timeline;
@@ -135,6 +136,7 @@ class PlayerController extends ChangeNotifier {
   /// pause / background / close pushes queue the position anyway.
   final Duration pushEvery;
   final DateTime Function() _now;
+  @override
   TimelineMap? map;
 
   /// Its translation and words, for language learning (#325).
@@ -142,8 +144,10 @@ class PlayerController extends ChangeNotifier {
   final LearnerListening? listening;
 
   /// The book text shown under the player (null: no text source).
+  @override
   ReadAlongModel? readAlong;
 
+  @override
   int positionMs = 0;
 
   /// The position worth saving: [positionMs] minus any sample the jump filter
@@ -152,6 +156,7 @@ class PlayerController extends ChangeNotifier {
   int _savableMs = 0;
   final _saveGuard = PositionJumpFilter();
   int durationMs = 0;
+  @override
   bool playing = false;
 
   /// Whether this book has played at all since it was opened. A book opened
@@ -159,6 +164,7 @@ class PlayerController extends ChangeNotifier {
   /// has actually played.
   bool hasPlayed = false;
   BackendState state = BackendState.idle;
+  @override
   double speed = 1.0;
 
   /// The speed it is read at now: a learner's pace can change it for a while
@@ -166,6 +172,7 @@ class PlayerController extends ChangeNotifier {
   double get heardSpeed => _readAt ?? speed;
   double? _readAt;
 
+  @override
   Future<void> readAt(double? v) async {
     if (_closed || (v ?? speed) == heardSpeed) return;
     _readAt = v == speed ? null : v;
@@ -177,6 +184,7 @@ class PlayerController extends ChangeNotifier {
   double get movingSpeed => (listening?.inGap ?? false) ? 0 : heardSpeed;
 
   /// A learner's pause began or ended.
+  @override
   void gapChanged() {
     if (!_closed) notifyListeners();
   }
@@ -601,6 +609,7 @@ class PlayerController extends ChangeNotifier {
 
   // ---- transport ------------------------------------------------------
 
+  @override
   Future<void> play() async {
     if (_closed) return;
     // In a learner's pause: Play cuts it short.
@@ -661,6 +670,7 @@ class PlayerController extends ChangeNotifier {
     return start == null ? ms : math.min(start, ms);
   }
 
+  @override
   Future<void> pause() async {
     if (_closed) return;
     if (listening?.inGap ?? false) {
@@ -673,6 +683,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   /// Goes to [ms] by itself, not because the user moved ([seekTo]).
+  @override
   Future<void> stepTo(int ms) async {
     if (_closed) return;
     positionMs = ms;
@@ -684,6 +695,7 @@ class PlayerController extends ChangeNotifier {
 
   /// Stops between two sentences until Play is pressed; that is no reason to
   /// go back a little.
+  @override
   Future<void> stopAtSentence() async {
     await pause();
     _resume.moved();
@@ -691,6 +703,7 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> togglePlay() => playing ? pause() : play();
 
+  @override
   Future<void> seekTo(int ms) async {
     // The player screen can still take a tap while the player shuts down.
     if (_closed) return;
@@ -1053,6 +1066,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   /// 1, or less while the sleep timer fades.
+  @override
   double get volume => _volume;
 
   // ---- lifecycle ------------------------------------------------------

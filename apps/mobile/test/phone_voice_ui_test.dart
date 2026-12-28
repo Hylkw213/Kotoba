@@ -15,7 +15,7 @@ import 'package:kotoba_companion/player/player_screen.dart';
 import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/player/stream_backend.dart';
 import 'package:kotoba_companion/protocol/models.dart';
-import 'package:kotoba_companion/screens/phone_voice_screen.dart';
+import 'package:kotoba_companion/player/phone_voice_screen.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/state/phone_voices.dart';
 import 'package:kotoba_companion/storage/download.dart';

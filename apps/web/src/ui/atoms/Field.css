@@ -1,5 +1,5 @@
 /* Text boxes and dropdowns (<TextInput>, <Select>, <TextArea>). Tokens come
- * from the top of styles.css. */
+ * from tokens.css. */
 @layer ui {
   .ui-field {
     box-sizing: border-box;

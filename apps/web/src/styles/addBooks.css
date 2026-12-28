@@ -1,0 +1,9 @@
+/* The books just chosen, and the collection they go into. */
+.add-books-dialog { width: 27rem; }
+.add-books { display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-2) var(--space-9) var(--space-9); }
+.add-books-files { display: flex; flex-direction: column; gap: var(--space-6); max-height: 42vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.add-books-into { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding-top: var(--space-7); border-top: 1px solid var(--border); }
+.add-books-label { flex-basis: 100%; margin-bottom: var(--space-2); }
+.add-books-chip { max-width: 100%; }
+.add-books-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.add-books-new { width: 11rem; }

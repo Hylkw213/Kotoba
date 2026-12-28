@@ -9,9 +9,28 @@ import '../state/reading_settings.dart';
 import 'audio_backend.dart';
 import 'learning_model.dart';
 import 'logic/pacing.dart';
+import 'logic/timeline_map.dart' show TimelineMap;
 import 'logic/read_along.dart' show ReadAlongIndex, ReadPoint;
-import 'player_controller.dart';
+import 'read_along_model.dart';
 import 'voice_sample_player.dart' show VoiceSamplePlayer;
+
+/// What [LearnerListening] needs of the player it steps in on.
+abstract interface class ListenedPlayer {
+  AudioBackend get backend;
+  TimelineMap? get map;
+  ReadAlongModel? get readAlong;
+  int get positionMs;
+  bool get playing;
+  double get speed;
+  double get volume;
+  Future<void> play();
+  Future<void> pause();
+  Future<void> seekTo(int ms);
+  Future<void> stepTo(int ms);
+  Future<void> stopAtSentence();
+  Future<void> readAt(double? v);
+  void gapChanged();
+}
 
 /// Listening modes for language learners (#325), as on the desktop
 /// (`apps/web/src/player/learnerListening.ts`): a pause after each sentence,
@@ -49,8 +68,8 @@ class LearnerListening {
   /// How long before a sentence's end to step in.
   static const stepInMs = 30;
 
-  late PlayerController _c;
-  void attach(PlayerController c) => _c = c;
+  late ListenedPlayer _c;
+  void attach(ListenedPlayer c) => _c = c;
 
   /// The sentence that is said again slowly; [pauseAfter]: the book was not
   /// playing when it was asked for.

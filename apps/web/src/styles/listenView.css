@@ -1,0 +1,33 @@
+/* Listen mode: a now-playing view; the player bar below has the controls. */
+.listen-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-7) var(--space-10) var(--space-11);
+  text-align: center;
+}
+
+.listen-view-cover {
+  height: min(420px, 44vh);
+  margin-bottom: var(--space-9);
+}
+
+.listen-view-title {
+  max-width: 560px;
+  font-size: var(--font-size-4xl);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.listen-view-chapter {
+  max-width: 560px;
+  font-size: var(--font-size-xl);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}

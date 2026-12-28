@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../logic/prepare_estimate.dart';
 import '../player/audio_backend.dart';
 import '../protocol/kotoba_api.dart';

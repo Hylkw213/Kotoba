@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../protocol/models.dart';
 import '../state/chunk_downloader.dart' show BookDownloader;
 import '../storage/chunk_store.dart' show BookManifest;

@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
+import 'app_message.dart';
 import 'platform.dart';
 import 'protocol/pair_uri.dart';
 import 'player/audio_handler.dart';

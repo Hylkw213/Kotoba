@@ -1,0 +1,75 @@
+/* Library selection ------------------------------------------------------
+ * Selection mode: round checkbox on each cover, ink outline on selected
+ * covers, a bar stuck to the bottom of the library pane (so it rides above
+ * the docked player), and a toast. Neutral greys only; covers stay the hero. */
+
+.library-select-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.library-select-title { margin-bottom: 0; }
+
+.library-select-head .library-section-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.library-select-group {
+  flex: none;
+}
+
+/* The checkbox owns the top-left corner; the status badge sits to its right. */
+.library-item.selecting .cover-status {
+  left: 34px;
+  max-width: calc(100% - 40px);
+}
+
+.library-item-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 5;
+}
+
+/* Outside select mode the circle waits on hover/focus; clicking it starts
+   selecting with that book (#337). Touch has press and hold instead. */
+.library-item-check-start {
+  opacity: 0;
+  transition: opacity 120ms ease-out, background-color 120ms ease-out;
+}
+
+.library-item:hover .library-item-check-start,
+.library-item:focus-within .library-item-check-start {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .library-item-check-start {
+    display: none;
+  }
+}
+
+/* Press and hold selects: no text selection or callout on the way. */
+.library-item {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+.library-item-check:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.library-item.selecting:has(.library-item-check:disabled) {
+  cursor: default;
+}
+
+.library-item-check:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

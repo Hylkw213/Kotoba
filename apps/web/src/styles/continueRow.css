@@ -1,0 +1,83 @@
+/* ---- Continue row ---- */
+
+.continue-row {
+  --continue-cover-w: var(--cover-w);
+  --continue-strip-w: 44px;
+  min-width: 0;
+  margin: 0 0 var(--space-11);
+}
+
+.continue-row-viewport {
+  position: relative;
+}
+
+/* The scroller bleeds into the page gutters by one strip width on each
+ * side and pads itself back in, so the edge strips sit over empty gutter
+ * (not a cover) at rest; scroll-padding keeps snapped positions the same
+ * way, leaving only a peeking cover under the strip. */
+.continue-row-scroll {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--space-9);
+  margin: calc(-1 * var(--space-2)) calc(-1 * var(--continue-strip-w));
+  padding: var(--space-2) var(--continue-strip-w) var(--space-4);
+  scroll-padding-inline: var(--continue-strip-w);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.continue-row-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.continue-row-item {
+  flex: 0 0 var(--continue-cover-w);
+  width: var(--continue-cover-w);
+  scroll-snap-align: start;
+}
+
+/* Netflix-style edge strips: exactly cover height (2:3), from the scroller
+ * top padding down. Hidden until the row is hovered or focused. */
+.continue-row-arrow {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--continue-strip-w);
+  height: calc(var(--continue-cover-w) * 1.5);
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+
+.continue-row-arrow-left {
+  left: calc(-1 * var(--continue-strip-w));
+  background: linear-gradient(to right, color-mix(in srgb, var(--bg) 85%, transparent), transparent);
+}
+
+.continue-row-arrow-right {
+  right: calc(-1 * var(--continue-strip-w));
+  background: linear-gradient(to left, color-mix(in srgb, var(--bg) 85%, transparent), transparent);
+}
+
+.continue-row-arrow > button { width: 100%; height: 100%; }
+
+.continue-row-arrow svg {
+  width: 26px;
+  height: 26px;
+  stroke-width: 2;
+}
+
+.continue-row:hover .continue-row-arrow,
+.continue-row:focus-within .continue-row-arrow {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .continue-row-arrow {
+    display: none;
+  }
+}

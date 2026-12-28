@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../protocol/friendly_error.dart';
 import '../protocol/models.dart';
 import '../protocol/pair_uri.dart';

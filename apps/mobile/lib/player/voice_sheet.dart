@@ -2,10 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../logic/prepare_estimate.dart';
 import '../phone_speaker.dart';
-import '../screens/phone_voice_screen.dart';
+import 'phone_voice_screen.dart';
 import '../state/chunk_downloader.dart';
 import '../state/local_books.dart';
 import '../state/phone_voices.dart';
@@ -13,7 +13,6 @@ import '../state/voice_choices.dart';
 import '../widgets/phone_voice_tile.dart';
 import '../widgets/voice_tile.dart';
 import 'player_controller.dart';
-import 'player_entry.dart';
 import 'player_host.dart';
 import 'voice_sample_player.dart';
 import '../ui/ui.dart';
@@ -29,16 +28,34 @@ String? bookLanguage(Deps deps, PlayerController c) =>
     c.knownDoc?.language ??
     deps.downloads.texts.doc(c.download.docId)?.language;
 
+/// Opens the book again in another voice, in place of the player's page
+/// (`reopenPlayer`, handed over by the page: this sheet doesn't know it).
+typedef ReopenPlayer =
+    Future<void> Function(
+      NavigatorState nav,
+      Route<dynamic> route,
+      PlayerHost host,
+      PlayerController c,
+    );
+
 /// "Voice" in the player. Made for a phone without its computer: what plays
 /// right now comes first, what the computer has to make is folded away and
 /// can be asked for ahead of time.
-Future<void> showVoiceSheet(BuildContext context, PlayerController c) {
+Future<void> showVoiceSheet(
+  BuildContext context,
+  PlayerController c, {
+  required ReopenPlayer reopen,
+}) {
   final route = ModalRoute.of(context)!;
   return showSheet<void>(
     context,
     maxHeightFactor: 0.85,
-    builder: (ctx) =>
-        VoiceSheet(controller: c, deps: Deps.of(context), playerRoute: route),
+    builder: (ctx) => VoiceSheet(
+      controller: c,
+      deps: Deps.of(context),
+      playerRoute: route,
+      reopen: reopen,
+    ),
   );
 }
 
@@ -48,12 +65,14 @@ class VoiceSheet extends StatefulWidget {
     required this.controller,
     required this.deps,
     required this.playerRoute,
+    required this.reopen,
   });
   final PlayerController controller;
   final Deps deps;
 
   /// The player screen under the sheet, replaced when the book is reopened.
   final Route<dynamic> playerRoute;
+  final ReopenPlayer reopen;
 
   @override
   State<VoiceSheet> createState() => _VoiceSheetState();
@@ -197,7 +216,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
       if (!mounted) return;
       final nav = Navigator.of(context);
       nav.pop();
-      await reopenPlayer(nav, widget.playerRoute, _host, c);
+      await widget.reopen(nav, widget.playerRoute, _host, c);
       return;
     }
     if (mounted) setState(() => _busy = false);
@@ -342,7 +361,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
             if (!mounted) return;
             final nav = Navigator.of(context);
             nav.pop();
-            await reopenPlayer(nav, widget.playerRoute, _host, c);
+            await widget.reopen(nav, widget.playerRoute, _host, c);
           },
         ),
       if (saved != null)
@@ -543,8 +562,13 @@ String? _computerSubtitle(
 
 /// Who reads the book, at the top of the player; opens the [VoiceSheet].
 class VoiceButton extends StatelessWidget {
-  const VoiceButton({super.key, required this.controller});
+  const VoiceButton({
+    super.key,
+    required this.controller,
+    required this.reopen,
+  });
   final PlayerController controller;
+  final ReopenPlayer reopen;
 
   @override
   Widget build(BuildContext context) {
@@ -562,7 +586,7 @@ class VoiceButton extends StatelessWidget {
       key: const Key('voice'),
       onPressed: choices == null
           ? null
-          : () => unawaited(showVoiceSheet(context, c)),
+          : () => unawaited(showVoiceSheet(context, c, reopen: reopen)),
       child: Semantics(
         label: 'Voice: $label',
         excludeSemantics: true,

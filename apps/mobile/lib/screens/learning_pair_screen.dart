@@ -5,7 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../logic/learning_pair.dart' show sizeText;
 import '../logic/library_view.dart' show filterDocs;
 import '../logic/prepare_estimate.dart';

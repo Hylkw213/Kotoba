@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../connect/connect_ui.dart';
 import '../platform.dart' show keepScreenOn;
 import '../theme/tokens.dart';
@@ -18,7 +18,7 @@ import 'logic/timeline_map.dart';
 import 'book_actions.dart';
 import 'player_controller.dart';
 import 'voice_sheet.dart';
-import 'player_entry.dart';
+import 'player_route.dart';
 import 'player_host.dart';
 import 'reading_sheet.dart';
 import 'logic/speed.dart';
@@ -284,7 +284,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   backgroundColor: Colors.transparent,
                   scrolledUnderElevation: 0,
                   centerTitle: true,
-                  title: c.isStream ? VoiceButton(controller: c) : null,
+                  title: c.isStream
+                      ? VoiceButton(controller: c, reopen: reopenPlayer)
+                      : null,
                   leading: IconButton(
                     key: const Key('player-close'),
                     icon: const Icon(
@@ -325,7 +327,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       icon: const Icon(Icons.more_vert_rounded),
                       onSelected: (v) async {
                         if (v is BookAction) {
-                          await runBookAction(context, c, v);
+                          await runBookAction(context, c, v, show: showPlayer);
                         } else if (v == 'save') {
                           await showSaveSheet(
                             context,
@@ -334,6 +336,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               context,
                               c,
                             ).where(isSaveAction).toList(),
+                            show: showPlayer,
                           );
                         } else if (v == 'text') {
                           setState(() => _showText = !_showText);
@@ -1556,5 +1559,58 @@ class _NewVoiceBanner extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+/// The full player slides up from the bottom edge (the mini player's
+/// container expanding) with a fade; with system animations off it is
+/// instant. Android's predictive back gesture drives the same animation
+/// backwards, so the swipe previews the slide-down it commits to
+/// ([PlayerBackGesture]).
+Route<void> playerRoute(PlayerController controller) =>
+    slideUpPlayerRoute(PlayerScreen(controller: controller));
+
+/// Pushes the full player screen for an already-loaded [controller].
+/// Not one already closed (another book was opened while it loaded).
+Future<void> showPlayer(BuildContext context, PlayerController controller) {
+  if (controller.isClosed) return Future<void>.value();
+  return Navigator.of(context).push(playerRoute(controller));
+}
+
+/// "Try again" after the player failed to open: closes the failed player,
+/// opens the same book again and swaps the screen for the new one.
+Future<void> retryPlayer(BuildContext context, PlayerController failed) async {
+  final host = Deps.maybeOf(context)?.player;
+  if (host == null) return;
+  final nav = Navigator.of(context);
+  final doc = failed.knownDoc;
+  final wasPreview = host.preview == failed;
+  if (wasPreview) {
+    await host.dropPreview(failed);
+  } else {
+    await host.close();
+  }
+  final c = failed.isStream && doc != null
+      ? await host.openStream(doc, preview: wasPreview)
+      : await host.open(failed.download, preview: wasPreview);
+  if (c.error == null) unawaited(c.play());
+  if (!nav.mounted) return;
+  unawaited(nav.pushReplacement(playerRoute(c)));
+}
+
+/// Opens [c]'s book again in another prepared voice (see
+/// [PlayerHost.reopen]); the new player takes the place of the old one's
+/// screen, without a transition.
+Future<void> reopenPlayer(
+  NavigatorState nav,
+  Route<dynamic> route,
+  PlayerHost host,
+  PlayerController c,
+) async {
+  final n = await host.reopen(c);
+  if (nav.mounted && route.isActive) {
+    nav.replace(oldRoute: route, newRoute: playerRoute(n));
+  } else {
+    await host.dropPreview(n);
   }
 }

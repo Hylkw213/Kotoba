@@ -56,7 +56,7 @@ function ListenModeTabs({ mode, onChange }: { mode: ListenMode; onChange: (mode:
         [
           "read",
           // One inline span, so the space before "&" survives the flex
-          // button. The tail is left out in a narrow window (styles.css), so
+          // button. The tail is left out in a narrow window (styles/reader.css), so
           // the header stays one row.
           <span>
             Read<span className="listen-mode-tab-tail"> &amp; Listen</span>
@@ -73,7 +73,7 @@ const PageView = lazy(() => import("./PageView").then((m) => ({ default: m.PageV
 
 /** For a PDF: its text, or its pages as they were printed. A narrow window
  * shows one icon button that switches to the other view instead of the two
- * tabs (styles.css), so the top bar stays one row. */
+ * tabs (styles/reader.css), so the top bar stays one row. */
 function PdfViewTabs({ view, onChange }: { view: PdfView; onChange: (view: PdfView) => void }) {
   const other: PdfView = view === "text" ? "pages" : "text";
   return (

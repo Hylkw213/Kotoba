@@ -1,0 +1,93 @@
+/* ---- Chapters popover (reader top bar) ---- */
+
+.chapters-menu {
+  position: relative;
+  flex: none;
+}
+
+.chapters-menu-popover {
+  top: calc(100% + 8px);
+  right: 0;
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+/* The "Aa" popover (ReadingSettings.tsx). */
+.reading-settings-aa {
+  font-family: var(--font-serif);
+  font-size: var(--font-size-2xl);
+}
+
+.reading-settings {
+  width: 340px;
+  max-height: calc(100vh - 160px);
+  padding: var(--space-6) var(--space-7);
+  gap: var(--space-6);
+}
+
+.reading-settings hr {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.reading-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+  min-height: 30px;
+}
+
+.reading-settings-label {
+  font-size: var(--font-size-md);
+}
+
+.reading-settings-size {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.reading-settings-size output {
+  width: 44px;
+  text-align: center;
+  font-size: var(--font-size-md);
+}
+
+.reading-settings-step {
+  width: 34px;
+  padding: 0;
+}
+
+.reading-settings-reset {
+  align-self: flex-end;
+}
+
+/* A chapter in another language than the book (bilingual books). */
+.chapters-menu-language {
+  flex: none;
+  padding: 1px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.chapters-menu-length {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-regular);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}

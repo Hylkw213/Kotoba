@@ -1,0 +1,83 @@
+/* Nav hidden (`b`, focus mode): slides to zero width. */
+.nav {
+  transition: flex-basis 220ms cubic-bezier(0.22, 1, 0.36, 1), padding 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav.nav-hidden {
+  flex-basis: 0;
+  padding-left: 0;
+  padding-right: 0;
+  overflow: hidden;
+  border-right-width: 0;
+}
+
+.nav.nav-hidden > * {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav {
+    transition: none;
+  }
+}
+
+/* =====================================================================
+ * Library shell (pass 1 redesign): nav sidebar + library page, covers,
+ * reader view. Tokens live in :root above; the player bar's own
+ * styles are in player.css.
+ * ===================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .library-item-menu-button {
+    transition: none !important;
+  }
+}
+
+/* The docked player (App.tsx LibraryPlayer) publishes its height; the
+ * whole layout stops above it so scrollbars and the nav do too. */
+.has-library-player {
+  padding-bottom: var(--library-player-h, 88px);
+  box-sizing: border-box;
+}
+
+/* ---- nav sidebar (library page) ---- */
+
+.nav {
+  flex: 0 0 216px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-9) var(--space-5);
+  overflow-y: auto;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border);
+}
+
+.nav-brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  margin-bottom: var(--space-6);
+  padding: 0 var(--space-2) 0 var(--space-5);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.01em;
+}
+
+.nav-section {
+  padding: var(--space-7) var(--space-5) var(--space-3);
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text-muted);
+}
+
+.nav-brand-home {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.nav-brand + .nav-section {
+  padding-top: 0;
+}

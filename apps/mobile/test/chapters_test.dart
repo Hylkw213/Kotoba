@@ -13,7 +13,7 @@ import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/protocol/book_text.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/text_models.dart';
-import 'package:kotoba_companion/screens/home_shell.dart'
+import 'package:kotoba_companion/state/home_tab.dart'
     show homeTab, kDownloadsTab, kLibraryTab;
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/state/export_tracker.dart';

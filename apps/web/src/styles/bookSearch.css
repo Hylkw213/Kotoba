@@ -1,0 +1,87 @@
+/* ---- Search popover (reader top bar) ---- */
+
+.book-search {
+  position: relative;
+  flex: none;
+}
+
+.book-search-popover {
+  top: calc(100% + 8px);
+  right: 0;
+  width: 420px;
+  max-width: calc(100vw - 32px);
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.book-search-input-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-4) var(--space-3) var(--space-5);
+}
+
+.book-search-input {
+  flex: 1;
+}
+
+.book-search-body {
+  max-height: 46vh;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.book-search-empty { padding: var(--space-6) var(--space-4); }
+
+.book-search-hit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-4);
+}
+
+.book-search-hit-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.book-search-hit-chapter {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.book-search-hit-page {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.book-search-hit-quote {
+  font-size: var(--font-size-lg);
+  line-height: var(--leading-normal);
+  overflow-wrap: break-word;
+}
+
+.book-search-hit-quote mark {
+  background: var(--search-match);
+  color: inherit;
+  border-radius: var(--radius-xs);
+  padding: 0 1px;
+}
+
+.book-search-count {
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--border);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}

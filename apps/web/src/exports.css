@@ -1,7 +1,7 @@
 /* "Download audiobook" dialog (ExportDialog.tsx), its exports list
 * (ExportsPanel.tsx),
 the shared ProgressBar and the keyboard-shortcuts
- * overlay. Palette: neutral tokens from styles.css only; state is always
+ * overlay. Palette: neutral tokens from ui/tokens.css only; state is always
  * carried by text,
 never by colour alone. */
 

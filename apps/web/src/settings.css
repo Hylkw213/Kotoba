@@ -1,5 +1,5 @@
 /* The Settings dialog, Phone panel, and voice picker. Tokens come
- * from the top of styles.css (--bg, --bg-raised, --bg-selected, --border,
+ * from ui/tokens.css (--bg, --bg-raised, --bg-selected, --border,
  * --text, --text-muted, --accent, --track, --play-bg/--play-fg, --focus,
  * --danger).
  */

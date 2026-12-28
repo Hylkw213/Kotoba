@@ -2,14 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../player/logic/listening_session.dart';
 import '../state/app_state.dart';
 import '../state/listening_repository.dart';
 import '../theme/tokens.dart';
 import '../ui/ui.dart';
 import '../widgets/settings_page.dart';
-import 'phone_voice_screen.dart';
+import '../player/phone_voice_screen.dart';
 
 /// Settings > Listening: how books play, and how much was listened to.
 class ListeningSettingsScreen extends StatelessWidget {

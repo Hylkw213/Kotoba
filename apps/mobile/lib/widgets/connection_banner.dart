@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../theme/tokens.dart';
-import '../screens/pair_screen.dart';
 import '../state/app_state.dart';
 import '../ui/ui.dart';
 
@@ -11,7 +10,10 @@ import '../ui/ui.dart';
 /// searching are silent (Settings shows the connection status); see also
 /// [ConnectionDot].
 class ConnectionBanner extends StatelessWidget {
-  const ConnectionBanner({super.key});
+  const ConnectionBanner({super.key, required this.onPair});
+
+  /// Pairs again, once the old computer is forgotten.
+  final Future<void> Function(NavigatorState nav) onPair;
 
   @override
   Widget build(BuildContext context) {
@@ -28,9 +30,7 @@ class ConnectionBanner extends StatelessWidget {
           onAction: () async {
             final nav = Navigator.of(context);
             await app.forget();
-            await nav.push(
-              MaterialPageRoute<void>(builder: (_) => const PairScreen()),
-            );
+            await onPair(nav);
           },
         );
       },

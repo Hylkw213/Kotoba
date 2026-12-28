@@ -4,7 +4,7 @@ import { create } from "zustand";
  * `ReadingSettings.tsx`). Kept in `localStorage` like the other display
  * preferences (`focusMode.ts`, `listenMode.ts`): it is read synchronously,
  * so a book never opens in the old look first. The defaults are the look
- * the reader has without any of this, see `.reader-column` in styles.css. */
+ * the reader has without any of this, see `.reader-column` in styles/readerText.css. */
 export interface ReadingSettings {
   font: "serif" | "sans" | "dyslexic";
   /** Percent of the normal text size. */

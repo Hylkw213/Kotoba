@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../player/audio_backend.dart';
 import '../player/voice_sample_player.dart';
 import '../player/word_sheet.dart' show spokenFile;

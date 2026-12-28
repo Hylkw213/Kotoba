@@ -1,0 +1,88 @@
+/* Reader loading view: cover, title and a thin indeterminate line,
+ * centered. Fades in after 300ms so fast opens never show it. */
+.reader-loading {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-7) var(--space-10) var(--space-11);
+  text-align: center;
+  opacity: 0;
+  animation: reader-loading-in 240ms ease-out 300ms forwards;
+}
+
+@keyframes reader-loading-in {
+  to {
+    opacity: 1;
+  }
+}
+
+.reader-loading-cover {
+  height: min(260px, 32vh);
+  margin-bottom: var(--space-9);
+}
+
+.reader-loading-title {
+  max-width: 480px;
+  font-size: var(--font-size-2xl);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-snug);
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.reader-loading-bar {
+  position: relative;
+  width: 120px;
+  height: 2px;
+  margin: var(--space-8) 0 var(--space-5);
+  border-radius: 1px;
+  overflow: hidden;
+  background: var(--bg-selected);
+}
+
+.reader-loading-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  border-radius: inherit;
+  background: var(--text-muted);
+  animation: reader-loading-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes reader-loading-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.reader-loading-stage {
+  font-family: var(--font-ui);
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader-loading {
+    animation: none;
+    opacity: 1;
+  }
+  .reader-loading-bar::after {
+    animation: none;
+    width: 100%;
+    opacity: 0.4;
+  }
+}
+
+/* Per-book audio mode (ADR 0033): transient caption under the top bar. */
+.reader-audio-caption {
+  padding: 0 var(--space-9) var(--space-5);
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+}

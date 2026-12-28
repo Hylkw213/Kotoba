@@ -11,7 +11,6 @@ import 'package:kotoba_companion/epub/epub_import.dart';
 import 'package:kotoba_companion/epub/zip_file.dart';
 import 'package:kotoba_companion/player/logic/bookmark_anchor.dart';
 import 'package:kotoba_companion/player/player_controller.dart';
-import 'package:kotoba_companion/player/player_entry.dart';
 import 'package:kotoba_companion/player/player_host.dart';
 import 'package:kotoba_companion/player/player_screen.dart';
 import 'package:kotoba_companion/player/player_store.dart';

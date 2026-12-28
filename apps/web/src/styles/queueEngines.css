@@ -1,0 +1,53 @@
+/* Queue: engines per book (EnginesButton), the audio mode menu's look. */
+.queue-engines {
+  position: relative;
+  display: inline-flex;
+}
+
+.queue-engines-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.queue-engines-button svg {
+  color: var(--text-muted);
+}
+
+.queue-engines-pop {
+  top: calc(100% + 8px);
+  right: 0;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+}
+
+.queue-engines-slider {
+  margin: var(--space-1) 0 var(--space-1);
+  padding: var(--space-4) var(--space-5) var(--space-3) var(--space-11);
+}
+
+.queue-engines-slider-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.queue-engines-count {
+  flex: none;
+  min-width: 72px;
+  text-align: right;
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.queue-engines-note {
+  margin: var(--space-3) 0 0;
+  padding: 0 var(--space-5) 0 var(--space-11);
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-snug);
+  color: var(--text-muted);
+}
+
+.queue-engines-error { margin: var(--space-3) var(--space-5) 0; }

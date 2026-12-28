@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../logic/prepare_estimate.dart';
-import '../player/voice_sample_player.dart';
+import 'voice_sample_player.dart';
 import '../state/phone_voices.dart';
 import '../protocol/models.dart';
 import '../state/local_books.dart';

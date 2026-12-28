@@ -1,0 +1,114 @@
+/* Collections (listening-features-plan #7) */
+.collection-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0 var(--space-8);
+}
+
+.collection-chips-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 var(--space-2);
+}
+
+.filter-clear { margin-left: var(--space-1); padding: var(--space-3); }
+
+.collection-menu {
+  width: 280px;
+  max-height: 420px;
+}
+
+/* The dialogs with the list of collections: only the list scrolls. No gap
+ * between the rows, so one that is dragged moves the others by exactly its
+ * height. */
+.collections-dialog {
+  display: flex;
+  flex-direction: column;
+  width: 28rem;
+  overflow: hidden;
+}
+
+.collections-dialog.many { height: min(38rem, 85vh); }
+
+.collections-lead {
+  flex: none;
+  margin: 0;
+  padding: 0 var(--space-9) var(--space-5);
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-size-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collections-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-9) var(--space-5);
+}
+
+.collections-top > label { flex: 1; min-width: 0; }
+.collections-none { margin: 0; padding: var(--space-4) var(--space-9) var(--space-8); }
+
+.collections-foot {
+  flex: none;
+  margin-top: auto;
+  padding: var(--space-5) var(--space-9) var(--space-6);
+  border-top: 1px solid var(--border);
+}
+
+.collections-items {
+  min-height: 0;
+  margin: 0;
+  padding: 0 calc(var(--space-9) - var(--space-5)) var(--space-5);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.collections-item,
+.collections-item-row,
+.collections-rename,
+.collections-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.collections-item {
+  min-height: 36px;
+  padding: 0 var(--space-2) 0 var(--space-5);
+  border-radius: var(--radius-md);
+}
+
+.collections-item:hover { background: var(--bg-selected); }
+
+.collections-item-row,
+.collections-rename,
+.collections-check,
+.collections-name,
+.collections-rename input {
+  flex: 1;
+  min-width: 0;
+}
+
+.collections-check { min-height: 36px; cursor: pointer; }
+.collections-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.collections-count {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.collections-item:hover .collections-count { color: var(--text); }
+
+.collections-pick {
+  width: 100%;
+  min-height: 36px;
+  padding: var(--space-4) var(--space-5);
+}

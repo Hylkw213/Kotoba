@@ -94,7 +94,7 @@ fighting it, and it is also why rule 3 matters: anything a feature sets
 wins, so it must only be layout.
 
 Global element defaults (`a`, `:focus-visible`, `button`, `select`,
-`input`, `textarea` in `styles.css`) sit in `@layer base` for the same
+`input`, `textarea` in `styles/base.css`) sit in `@layer base` for the same
 reason: unlayered, they would beat every part. The same goes for rules on
 bare elements inside a feature:
 `.player-bar button { color: inherit }` also hits every `<Button>` and

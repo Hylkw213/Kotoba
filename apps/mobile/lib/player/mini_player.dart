@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../connect/connect_ui.dart';
 import '../logic/history.dart';
 import '../protocol/models.dart';
 import '../widgets/cover.dart';
 import 'logic/timeline_map.dart';
 import 'player_controller.dart';
-import 'player_entry.dart';
+import 'player_screen.dart';
 import 'player_host.dart';
 import '../ui/ui.dart';
 import '../theme/tokens.dart';

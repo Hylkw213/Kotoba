@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../app_info.dart';
 import '../logic/app_version.dart';
 import '../player/reading_sheet.dart' show themeNames;

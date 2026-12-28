@@ -1,5 +1,5 @@
-/* <RowButton>: a row or card that is one button. Tokens come from the top
- * of styles.css. */
+/* <RowButton>: a row or card that is one button. Tokens come from
+ * tokens.css. */
 @layer ui {
   .ui-row-button {
     min-width: 0;

@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, RenderParagraph, RenderSliverMultiBoxAdaptor;
 
-import '../app.dart';
+import '../deps.dart';
 import '../protocol/book_text.dart' show BookImage;
 import '../protocol/code_points.dart';
 import '../protocol/friendly_error.dart';
@@ -1004,7 +1004,10 @@ class HighlightPainter extends CustomPainter {
       final all = Path();
       for (final r in sentence) {
         all.addRRect(
-          RRect.fromRectAndRadius(r.inflate(3), const Radius.circular(Radii.sm)),
+          RRect.fromRectAndRadius(
+            r.inflate(3),
+            const Radius.circular(Radii.sm),
+          ),
         );
       }
       canvas.drawPath(all, Paint()..color = color);

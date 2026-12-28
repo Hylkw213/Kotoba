@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../state/app_state.dart';
 import '../theme/tokens.dart';
 import '../ui/ui.dart';

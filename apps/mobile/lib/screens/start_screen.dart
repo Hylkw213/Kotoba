@@ -3,7 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../app_message.dart';
+import '../deps.dart';
 import '../state/add_books.dart';
 import '../state/local_books.dart';
 import 'pair_screen.dart';

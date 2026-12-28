@@ -1,0 +1,68 @@
+/* ---- Queue: "Couldn't finish" section and its details dialog ---- */
+
+.modal.failed-parts-dialog {
+  width: 40rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.failed-parts-body {
+  padding: 0 var(--space-9) var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.failed-parts-lead {
+  margin: 0 0 var(--space-6);
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+}
+
+.failed-parts-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 var(--space-6);
+  padding: 0;
+  list-style: none;
+}
+
+.failed-part {
+  padding: var(--space-6) 0;
+  border-top: 1px solid var(--border);
+}
+
+.failed-part-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-6);
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-bold);
+}
+
+.failed-part-attempts {
+  font-weight: var(--weight-regular);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.failed-part-text,
+.failed-part-error {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.failed-part-text {
+  color: var(--text-muted);
+}
+
+.failed-part-error {
+  color: var(--text);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+.failed-parts-status {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}

@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/app.dart';
 import 'package:kotoba_companion/app_info.dart';
 import 'package:kotoba_companion/logic/app_version.dart';
-import 'package:kotoba_companion/screens/home_shell.dart';
+import 'package:kotoba_companion/state/home_tab.dart';
 import 'package:kotoba_companion/screens/about_screen.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/state/update_checker.dart';

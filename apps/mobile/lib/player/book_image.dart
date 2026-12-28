@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-import '../app.dart';
+import '../deps.dart';
 import '../protocol/book_text.dart';
 import '../state/local_books.dart';
 import '../theme/tokens.dart';

@@ -1,0 +1,31 @@
+/* ---- per-book menu ---- */
+
+.library-item-menu {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 4;
+}
+
+.library-item-menu-button {
+  /* Hidden until the card is hovered or focused (visibility, not look). */
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.library-item:hover .library-item-menu-button,
+.library-item:focus-within .library-item-menu-button,
+.library-item-menu-button[aria-expanded="true"] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .library-item-menu-button {
+    opacity: 1;
+  }
+}
+
+.library-item-menu-dropdown {
+  top: calc(100% + 6px);
+  right: 0;
+}

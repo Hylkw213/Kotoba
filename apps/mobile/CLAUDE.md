@@ -22,3 +22,8 @@ screen.
 Corners come from `Radii` in `lib/theme/tokens.dart`, colours from the theme.
 `tokens.dart` is generated from the web's `tokens.css`: never edit it, see
 `docs/design-system.md`.
+
+Files never import each other in a circle, and only screens (and `app.dart`)
+import `lib/screens/`: `test/import_guard_test.dart` checks both. What screens
+share is lower down: `Deps` in `lib/deps.dart`, the open tab in
+`lib/state/home_tab.dart`; otherwise hand a part a callback.
