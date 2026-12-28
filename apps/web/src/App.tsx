@@ -65,7 +65,7 @@ import { useHasWords } from "./lib/useHasWords";
 import { navigateToDoc, parseDocIdFromHash } from "./lib/navigate";
 import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
 import { useWindowDrop } from "./lib/useWindowDrop";
-import { addAndOpen } from "./store/uploads";
+import { addAndOpen, addBooks } from "./store/uploads";
 import "./settings.css";
 import "./bookmarks.css";
 import "./generation.css";
@@ -303,11 +303,10 @@ export default function App() {
   // library page takes them (#219), as it does with "Add book…". Dropped on
   // the page itself they go where it is: a collection, or Learning.
   const [dropped, setDropped] = useState<File[] | null>(null);
-  const addBooks = (files: File[], collectionId: string | null) => void addAndOpen(files, navigateToDoc, collectionId);
   useWindowDrop((files) => {
     setSettingsOpen(false);
     setPhoneOpen(false);
-    if (sidebarTab === "documents" && !hashDocId) return addBooks(files, null);
+    if (sidebarTab === "documents" && !hashDocId) return void addAndOpen(files, navigateToDoc);
     if (sidebarTab !== "library" || hashDocId) {
       storeShelf(null);
       closeDocumentView();

@@ -5,8 +5,10 @@ import { useAsyncAction } from "../lib/useAsyncAction";
 import { useWindowDrop } from "../lib/useWindowDrop";
 import { useCollectionsStore } from "../store/collections";
 import { EXTENSIONS, fileProblem, MIME_TYPES, runSummary, useUploadsStore } from "../store/uploads";
-import { Button, Chip, ErrorText, HiddenFileInput, Hint, IconButton, Menu, MenuItem, Modal, TextInput, useDropdown } from "../ui";
+import { Button, Chip, ErrorText, FilePicker, HiddenFileInput, Hint, IconButton, Menu, MenuItem, Modal, TextInput, useDropdown } from "../ui";
 import { IconClose, IconNavBooks, IconTranslation } from "../ui/icons";
+
+const ACCEPT = [...MIME_TYPES, ...EXTENSIONS].join(",");
 
 /** "Add book…" in the library's title row: files to listen to, one or many
  * (the file dialog opens at once), or a book to learn a language with. */
@@ -25,7 +27,7 @@ export function AddBooksButton({ onFiles, onLearn, primary = false }: { onFiles:
       <HiddenFileInput
         ref={input}
         multiple
-        accept={[...MIME_TYPES, ...EXTENSIONS].join(",")}
+        accept={ACCEPT}
         onChange={(e) => {
           const files = [...(e.target.files ?? [])];
           if (input.current) input.current.value = ""; // the same file again is a change, too
@@ -110,7 +112,9 @@ export function AddBooksDialog({ chosen, shown, onAdd, onClose }: {
   const action = useAsyncAction();
   const readable = files.filter((f) => !fileProblem(f));
   // The same file again is not a second book.
-  useWindowDrop((more) => setFiles((had) => [...had, ...more.filter((f) => !had.some((h) => h.name === f.name && h.size === f.size))]));
+  const addMore = (more: File[]) =>
+    setFiles((had) => [...had, ...more.filter((f) => !had.some((h) => h.name === f.name && h.size === f.size))]);
+  useWindowDrop(addMore);
   const leaveOut = (file: File) => {
     const rest = files.filter((f) => f !== file);
     if (rest.length === 0) onClose();
@@ -136,6 +140,20 @@ export function AddBooksDialog({ chosen, shown, onAdd, onClose }: {
             <ChosenFile key={`${f.name} ${f.size}`} file={f} onLeaveOut={() => leaveOut(f)} />
           ))}
         </ul>
+        <span className="add-books-more">
+          <FilePicker
+            size="sm"
+            multiple
+            accept={ACCEPT}
+            onChange={(e) => {
+              const more = [...(e.target.files ?? [])];
+              e.target.value = ""; // the same file again is a change, too
+              addMore(more);
+            }}
+          >
+            Add another book…
+          </FilePicker>
+        </span>
         <div className="add-books-into" role="group" aria-label="Collection">
           <Hint as="span" className="add-books-label">Add to a collection</Hint>
           {collections.map((c) => (
@@ -174,13 +192,13 @@ export function AddBooksDialog({ chosen, shown, onAdd, onClose }: {
   );
 }
 
-/** How adding is coming along, and what couldn't be read. Nothing for a single
- * book that went well: it is on the page. */
+/** How adding is coming along, and what couldn't be read. Also for a
+ * single book: sorted by title it may be far down the page. */
 export function AddBooksStatus() {
   const { running, done, total, run, clear } = useUploadsStore();
   // Read once: not there any more on the next visit.
   useEffect(() => clear, [clear]);
   if (running) return <Hint className="add-books-status" role="status">{total > 1 ? `Adding ${Math.min(done + 1, total)} of ${total}…` : "Adding…"}</Hint>;
   if (run.failed.length > 0) return <ErrorText className="add-books-status" role="status">{runSummary(run)}</ErrorText>;
-  return run.added.length > 1 ? <Hint className="add-books-status" role="status">{runSummary(run)}</Hint> : null;
+  return run.added.length > 0 ? <Hint className="add-books-status" role="status">{runSummary(run)}</Hint> : null;
 }

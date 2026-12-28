@@ -126,6 +126,19 @@ describe("adding books in the library", () => {
     expect(onAdd).toHaveBeenCalledWith([book], null);
   });
 
+  it("takes more books in the dialog, each once", async () => {
+    const onAdd = await show();
+    await choose();
+    const second = new File(["y"], "b.epub");
+    const input = document.querySelector<HTMLInputElement>('.add-books-more input[type="file"]')!;
+    Object.defineProperty(input, "files", { value: [second, book], configurable: true });
+    await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(document.querySelectorAll(".add-books-files li")).toHaveLength(2);
+    expect(document.querySelector('.add-books-dialog button[type="submit"]')!.textContent).toBe("Add 2 books");
+    await add();
+    expect(onAdd).toHaveBeenCalledWith([book, second], null);
+  });
+
   it("can leave the collection that is shown out", async () => {
     localStorage.setItem("library.shelf", "c:c1");
     const onAdd = await show();
@@ -155,6 +168,8 @@ describe("adding books in the library", () => {
     expect(box.textContent).toContain("Adding 2 of 3…");
     act(() => useUploadsStore.setState({ running: false, run: { added: [], failed: [{ name: "x.epub", reason: "not a valid EPUB" }] } }));
     expect(box.textContent).toContain("not a valid EPUB");
+    act(() => useUploadsStore.setState({ run: { added: [{ id: "n" } as unknown as Document], failed: [] } }));
+    expect(box.textContent).toContain("Added 1 book.");
   });
 });
 

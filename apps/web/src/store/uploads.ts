@@ -118,13 +118,19 @@ export const useUploadsStore = create<UploadsState>((set, get) => ({
   },
 }));
 
-/** Adds the files of a drop or a file picker, and opens the book when it was
- * a single one that was read in, as a single upload always did. */
-export async function addAndOpen(files: File[], open: (docId: string) => void, collectionId: string | null = null): Promise<void> {
+/** Adds files from the library: into `collectionId` when there is one. The
+ * library stays open; the new books are in it. */
+export async function addBooks(files: File[], collectionId: string | null = null): Promise<void> {
   const run = await useUploadsStore.getState().addFiles(files);
   if (collectionId && run.added.length > 0) {
     await Promise.all(run.added.map((d) => addToCollection(collectionId, d.id).catch(() => {})));
     await Promise.all([useCollectionsStore.getState().load(), useReaderStore.getState().loadLibrary()]);
   }
+}
+
+/** Adds the files of the Uploads page, and opens the book when it was a
+ * single one that was read in, as a single upload always did. */
+export async function addAndOpen(files: File[], open: (docId: string) => void): Promise<void> {
+  const run = await useUploadsStore.getState().addFiles(files);
   if (files.length === 1 && run.added.length === 1) open(run.added[0].id);
 }

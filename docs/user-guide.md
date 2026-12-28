@@ -12,7 +12,8 @@ too, as soon as it is read in, so it holds every book. Nothing in the folder is
 overwritten, and a book you have already isn't added twice. If the folder can't
 be reached the book is in Kotoba at once and in the folder later. Right
 after choosing the files you can put them in a collection, or in a new one; the
-collection that is open is picked for you. **Uploads** is only in the sidebar
+collection that is open is picked for you. **Add another book…** there takes
+more files before you add them. You stay in the library afterwards. **Uploads** is only in the sidebar
 while some of your books aren't in the folder; to put such a book there, add its
 file again.
 
