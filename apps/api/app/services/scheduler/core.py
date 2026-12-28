@@ -10,7 +10,6 @@ import time
 from collections import deque
 from typing import Any, Awaitable, Callable
 
-import aiosqlite
 
 from app.db import Database
 from app.services import audio_store, chunk_store, early_text
@@ -143,6 +142,14 @@ class Scheduler:
             t.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        # The parts being made still record how they ended: before the caller
+        # closes the database. Bounded: one can be in a slow disk write.
+        jobs = list(self._job_tasks.values())
+        for t in jobs:
+            if not t.cancelling():  # a second one would cut that recording short
+                t.cancel()
+        if jobs:
+            await asyncio.wait(jobs, timeout=5.0)
 
     # -- external API (called from routers) -----------------------------
 
@@ -279,9 +286,6 @@ class Scheduler:
         """Drops the ready memo for one chunk so it is re-synthesized if
         requested again (cached audio deleted manually or by prune)."""
         self._queue.forget_chunk(doc_id, chunk_id)
-
-    def _cached_ready(self, key: tuple) -> bool:
-        return self._queue.cached_ready(key)
 
     async def rearm_failed_for_priority(
         self, doc_id: str, chunk_ids: list[str], engine_id: str, voice_id: str, speed: float = audio_store.BASE_SPEED
@@ -444,9 +448,6 @@ class Scheduler:
             assigned_doc_id=assigned_doc_id, priority_position_only=priority_position_only,
         )
 
-    async def _lookahead_fill_limit(self, engine_id: str, doc: aiosqlite.Row, pos_index0: int) -> int | None:
-        return await self._queue.lookahead_fill_limit(engine_id, doc, pos_index0)
-
     # -- running a job and completion (see job_runner, completion) ------------
 
     @staticmethod
@@ -459,7 +460,7 @@ class Scheduler:
     def add_completion_listener(self, cb: Callable[[str], Awaitable[object]]) -> None:
         """Registers `cb` to be awaited the moment a *queued* document's own
         (engine, voice, speed) has no non-ready chunk left. Wired in
-        `app/main.py`'s lifespan to `services/generation.py::
+        `app/startup.py`'s lifespan to `services/generation.py::
         handle_doc_complete`, which dequeues the document and publishes the
         panel's SSE event."""
         self._completion.add(cb)
@@ -500,7 +501,7 @@ class Scheduler:
         `ready`/`degraded` already. Completion is normally triggered by a
         chunk landing, so a book that became complete any other way (a
         status repaired at startup) would otherwise never leave the queue.
-        Called once from `app.main` after the completion listeners are
+        Called once from `app.startup` after the completion listeners are
         registered. Returns the doc ids completed."""
         cur = await self.db.execute(
             "SELECT id FROM documents WHERE background_synthesis = 1 AND deleted_at IS NULL"

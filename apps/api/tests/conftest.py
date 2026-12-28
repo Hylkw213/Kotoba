@@ -34,26 +34,26 @@ def _reuse_extraction_pool():
     earlier test is as good as a new one. If a test leaves work in the pool
     at shutdown, the real shutdown runs, so a later test never waits behind
     it. The pool is shut down for real at the end of the session."""
-    from app.services import extraction, import_preview
+    from app.services import import_preview, extraction_pool
 
-    real_shutdown = extraction.shutdown_pool
+    real_shutdown = extraction_pool.shutdown_pool
 
     def keep_pool() -> None:
-        pool = extraction._pool
+        pool = extraction_pool._pool
         # A broken pool (a worker died, e.g. tests/chaos/test_worker_death.py)
         # can't be reused either: every later submit would fail.
         if pool is None or pool._pending_work_items or pool._broken:
             real_shutdown()
             return
         previews, import_preview._pool = import_preview._pool, None
-        extraction._pool = None
+        extraction_pool._pool = None
         real_shutdown()  # the Manager and the admission slots, as before
-        extraction._pool = pool
+        extraction_pool._pool = pool
         import_preview._pool = previews
 
-    extraction.shutdown_pool = keep_pool
+    extraction_pool.shutdown_pool = keep_pool
     yield
-    extraction.shutdown_pool = real_shutdown
+    extraction_pool.shutdown_pool = real_shutdown
     real_shutdown()
 
 

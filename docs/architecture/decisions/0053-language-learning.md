@@ -1,10 +1,10 @@
-# 50. Language learning: a book with its translation, matched on the computer
+# 53. Language learning: a book with its translation, matched on the computer
 
 Date: 2026-12-23
 
 ## Status
 
-Accepted
+Accepted. Was numbered 50 until 2026-12-28, like the tidy library folder.
 
 ## Summary
 

@@ -32,14 +32,6 @@ def trim_silence(
     return audio[start:end], start
 
 
-def trim_trailing_silence(
-    audio: np.ndarray, sample_rate: int, threshold: int = 200, pad_ms: float = 60.0
-) -> np.ndarray:
-    """`trim_silence` without the start offset (it trims leading silence
-    too, despite the name). Prefer `trim_silence` when timings are involved."""
-    return trim_silence(audio, sample_rate, threshold, pad_ms)[0]
-
-
 def pcm16_to_wav_bytes(audio: np.ndarray, sample_rate: int) -> bytes:
     """Encode an int16 mono numpy array as a WAV file (bytes)."""
     if audio.dtype != np.int16:

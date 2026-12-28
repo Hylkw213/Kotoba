@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 from app.config import get_docs_dir
 from app.db import Database
 from app.services import library_io, library_scan, library_tidy
-from app.services.extraction import source_path
+from app.services.source_files import same_content, source_path
 
 _log = logging.getLogger(__name__)
 _CHUNK = 1 << 20
@@ -28,8 +28,6 @@ _CHUNK = 1 << 20
 def _in_folder_already(root: Path, stored: Path, owned: set[str], progress: Callable[[], None]) -> str | None:
     """The same file, put in the folder by the user (or by us, right before a
     crash) and not a book yet."""
-    from app.services.library_sync import same_content  # it imports this module
-
     for rel_id in library_scan.scan_library(root, progress=progress):
         if rel_id in owned:
             continue

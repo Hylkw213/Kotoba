@@ -219,9 +219,6 @@ class EpubBook:
 
     # -- raw member access -------------------------------------------------
 
-    def has_member(self, name: str) -> bool:
-        return name in self._members
-
     def read_member(self, name: str, *, limit: int | None = None, strict: bool = False) -> bytes | None:
         """Decompressed bytes of archive member ``name``, or ``None`` if
         there is no such member. A member over ``limit`` (measured while

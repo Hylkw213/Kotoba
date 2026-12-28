@@ -34,8 +34,6 @@ async def test_crud_and_membership(client):
     docs = {d["id"]: d for d in (await client.get("/api/docs")).json()}
     assert docs["a"]["collection_ids"] == [c["id"]]
 
-    r = await client.put(f"/api/collections/{c['id']}/items", json={"ids": ["bb"]})
-    assert r.json()["document_ids"] == ["bb", "a"]
     r = await client.put("/api/collections/order", json={"ids": [c2["id"]]})
     assert [x["id"] for x in r.json()] == [c2["id"], c["id"]]
 

@@ -13,7 +13,7 @@ import pytest
 
 from app.config import EngineConfig
 from app.db import open_db
-from app.services import audio_store
+from app.services import audio_store, part_synthesis
 from app.services import engines as engines_mod
 from app.services.engines import EngineManager
 from app.services.events import EventBus
@@ -152,7 +152,6 @@ async def test_an_export_that_stops_mid_part_does_not_leave_it_synthesizing(data
     failing because the engine is unreachable, it left the mark behind: the
     book's progress counted a part as being made that nobody was making,
     until something generated the book again."""
-    from app.services import export
 
     chunk = make_chunk(0, text="Hello there friend")
     write_doc_files("doc-1", [chunk])
@@ -160,7 +159,7 @@ async def test_an_export_that_stops_mid_part_does_not_leave_it_synthesizing(data
     try:
         await insert_doc(db, "doc-1", "kokoro", "v1")
         engine = _StuckEngine(fail=how == "engine down")
-        task = asyncio.create_task(export._synthesize_at_native_speed(
+        task = asyncio.create_task(part_synthesis.make_part(
             db=db, engines=engine, doc_id="doc-1", chunk=chunk,
             engine_id="kokoro", voice_id="v1",
         ))
@@ -186,7 +185,6 @@ async def _land(doc_id, chunk):
 
 
 async def test_an_export_does_not_remake_a_part_the_queue_made_meanwhile(data_dir, tmp_path):
-    from app.services import export
 
     class NoEngine:
         async def synthesize(self, *args, **kwargs):
@@ -199,7 +197,7 @@ async def test_an_export_does_not_remake_a_part_the_queue_made_meanwhile(data_di
         await insert_doc(db, "doc-1", "kokoro", "v1")
         await _land("doc-1", chunk)
         await audio_store.set_status(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0, "ready")
-        await export._synthesize_at_native_speed(
+        await part_synthesis.make_part(
             db=db, engines=NoEngine(), doc_id="doc-1", chunk=chunk, engine_id="kokoro", voice_id="v1",
         )
         row = await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0)
@@ -210,14 +208,13 @@ async def test_an_export_does_not_remake_a_part_the_queue_made_meanwhile(data_di
 
 async def test_a_cancelled_export_keeps_audio_that_landed(data_dir, tmp_path):
     """`pending` with its audio on disk is a part the queue never redoes."""
-    from app.services import export
 
     chunk = make_chunk(0, text="Hello there friend")
     write_doc_files("doc-1", [chunk])
     db = await open_db(tmp_path / "test.sqlite")
     try:
         await insert_doc(db, "doc-1", "kokoro", "v1")
-        task = asyncio.create_task(export._synthesize_at_native_speed(
+        task = asyncio.create_task(part_synthesis.make_part(
             db=db, engines=_StuckEngine(fail=False), doc_id="doc-1", chunk=chunk,
             engine_id="kokoro", voice_id="v1",
         ))

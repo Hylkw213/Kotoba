@@ -58,6 +58,7 @@ with the reason stated there.
 | `ApiComponents` | Everything inside the API (dense — the two below are easier) |
 | `ApiSynthesisPath` | What decides a chunk needs audio, and who runs it |
 | `ApiIngestionPath` | Upload or folder import through to a readable document |
+| `ApiLearning` | A translation beside the book, and looking up its words |
 | `ReaderComponents` | The player: four framework-free classes and one React file |
 | `EngineComponents` | Inside an engine process; all but the backend is shared |
 | `Ingestion`, `Playback`, `BackgroundGeneration` | The three flows worth tracing end to end |

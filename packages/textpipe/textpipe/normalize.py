@@ -657,18 +657,6 @@ def fix_regnal_numerals(text: str) -> str:
     return _REGNAL_RE.sub(_regnal_replacement, text)
 
 
-_LDASH_RE = re.compile(r"(?<=[^\W\d_])[\u2012\u2013\u2015\u2212](?=[^\W\d_])")
-
-
-def fix_dashes(text: str) -> str:
-    """Letter-en/figure-dash-letter ("Sykes\u2013Picot") -> plain hyphen, same length, so
-    the compound is read without a pause. Idempotent; spaced dashes and
-    em dashes (unspaced "fast\u2014too" is an ordinary
-    clause break in English prose, so it keeps its pause) are left alone. (Number ranges change length and are
-    handled in `normalize`.)"""
-    return _LDASH_RE.sub("-", text)
-
-
 # Rules that write English words; skipped for other languages.
 _ENGLISH_ONLY = frozenset(
     {

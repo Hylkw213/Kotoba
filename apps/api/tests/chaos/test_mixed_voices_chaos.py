@@ -17,7 +17,7 @@ import random
 import pytest
 
 from app.config import get_docs_dir
-from app.services import audio_rematch, audio_retention, audio_store, chunk_store, export, mixed_voices
+from app.services import audio_rematch, audio_retention, audio_store, chunk_store, export, mixed_voices, voice_making
 from app.services.engines import EngineUnreachableError
 from app.engine_schemas import SynthesizeResponse
 from tests.chaos.conftest import wait_until
@@ -38,7 +38,7 @@ async def app_with_book(chaos_client, monkeypatch):
     client = chaos_client
     engines, sched = client.app.state.engines, client.app.state.scheduler
     client.fail = 0.0
-    monkeypatch.setattr(mixed_voices, "TRY_AGAIN_AFTER_S", (0.01, 0.02))
+    monkeypatch.setattr(voice_making, "TRY_AGAIN_AFTER_S", (0.01, 0.02))
     client.rng = random.Random(0)
     client.stale_ok = False  # a row can outlive audio of old text until somebody asks for it
 
@@ -377,7 +377,7 @@ async def world_op(c, rng, op) -> None:
         for entry in list(getattr(app.state, "mixed_voices_tasks", {}).values()):
             entry[0].cancel()
             await asyncio.wait([entry[0]])
-        await mixed_voices.resume(app)
+        await voice_making.resume(app)
 
 
 WORLD = ["reread", "reread", "language", "trash", "forget audio", "prune", "restart", "restart"]

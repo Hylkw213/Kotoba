@@ -685,7 +685,7 @@ async def _migrate(conn: aiosqlite.Connection, *, allow_newer: bool = False) -> 
         await conn.commit()
 
     if version < 19:
-        # Audio retention (docs/audio-retention-plan.md): the two global
+        # Audio retention (docs/archive/audio-retention-plan.md): the two global
         # settings, `documents.audio_last_used_at` and
         # `jobs.delivered_at`. Guarded like v18 (tests rewind user_version
         # on DBs that already have the columns). All but `delivered_at` are

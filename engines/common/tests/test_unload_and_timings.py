@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
-from common.audio import trim_silence, trim_trailing_silence  # noqa: E402
+from common.audio import trim_silence  # noqa: E402
 from common.backend import SynthResult, UnknownVoiceError  # noqa: E402
 from common.schemas import SynthesizeRequest, WordTiming  # noqa: E402
 from common.server import _EngineState, create_app  # noqa: E402
@@ -46,7 +46,6 @@ def test_trim_silence_reports_start_offset():
     trimmed, start = trim_silence(audio, sr, pad_ms=60)
     assert start == 240  # 300 - 60 samples of pad
     assert len(trimmed) == 500 + 60 - 240
-    assert len(trim_trailing_silence(audio, sr, pad_ms=60)) == len(trimmed)
     assert trim_silence(np.zeros(10, dtype=np.int16), sr)[1] == 0
 
 

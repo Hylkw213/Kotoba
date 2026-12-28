@@ -10,7 +10,7 @@ import json
 import pytest
 
 from app import config
-from app.services import doc_language
+from app.services import doc_language, extraction_pool
 from app.services.events import REMOTE_TOPIC
 from tests.dbwrite import write
 
@@ -663,7 +663,7 @@ async def test_the_chosen_language_reaches_a_re_extraction_and_survives_it(clien
         seen.append(opts)
         return {"title": "T", "page_count": 1, "chapter_count": 1, "chunk_count": 2, "total_words": 8, "language": "en"}
 
-    monkeypatch.setattr(extraction, "run_in_pool", fake_pool)
+    monkeypatch.setattr(extraction_pool, "run_in_pool", fake_pool)
     monkeypatch.setattr(extraction.audio_rematch, "install", lambda d: None)
     (doc_dir / "source.epub").write_bytes(b"")
     await extraction.run_extraction(

@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS documents (
     -- other id column here -- NULL for documents that weren't imported
     -- from a library folder (every plain upload). Set once, at auto-
     -- import time, by `POST /api/library/sync` (or the startup sync, see
-    -- app/main.py's lifespan); used to skip a book already imported on a
+    -- app/startup.py's lifespan); used to skip a book already imported on a
     -- later sync, and by the frontend to split the "Documents"/"Library"
     -- sidebar tabs. See app/db.py's SCHEMA_VERSION 7 migration and
     -- app/services/library_sync.py.

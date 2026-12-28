@@ -1,7 +1,7 @@
 /** Auto-rewind on resume: when playback resumes after a pause, jump back a
  * little so the listener regains the thread. Pure logic only (no stores, no
  * DOM) -- `playerActions.ts` does the wiring. Spec:
- * docs/listening-features-plan.md section 1. */
+ * docs/archive/listening-features-plan.md section 1. */
 
 import type { Chunk, Sentence, WordTiming } from "../api/types";
 import { walkSeekOffset } from "./playbackMath";

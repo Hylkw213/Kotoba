@@ -993,7 +993,7 @@ async def test_voices_that_dont_fit_are_tried_again(voices_zip, new, tmp_path, m
 
 @pytest.mark.parametrize("opens", [True, False])
 async def test_voices_only_go_in_with_a_library_that_opens(voices_zip, new, tmp_path, monkeypatch, opens):
-    from app import main
+    from app import main, startup
 
     there = use_models(monkeypatch, tmp_path / "other" / "models")
     data, home = new
@@ -1002,13 +1002,13 @@ async def test_voices_only_go_in_with_a_library_that_opens(voices_zip, new, tmp_
     if not opens:
         (data / backup.STAGING / "app.sqlite").write_bytes(b"not a database, " * 100)
     seen = []
-    real = main.EngineManager.start
+    real = startup.EngineManager.start
 
     async def engines_start(self):
         seen.append(contents(there) if there.exists() else None)
         await real(self)
 
-    monkeypatch.setattr(main.EngineManager, "start", engines_start)
+    monkeypatch.setattr(startup.EngineManager, "start", engines_start)
     monkeypatch.setenv("DATA_DIR", str(data))
     async with main.app.router.lifespan_context(main.app):
         pass

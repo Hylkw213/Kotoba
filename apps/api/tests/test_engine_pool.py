@@ -7,7 +7,7 @@ that still reaches every replica (not just index 0), a `catalog()` merge
 that folds N replicas into the one dict `GET /api/engines` has always
 returned, and the new pool-aware discovery/acquire/synthesize surface
 Phase 2 will build its dispatch on (`list_instances`/`acquire_instance`/
-`acquire_any`/`synthesize_instance`/`unload_instance`).
+`synthesize_instance`/`unload_instance`).
 
 Same `FakeEngine`/`httpx.MockTransport` harness as every other engines.py
 test — a "replica" is just another `FakeEngine` at its own URL.
@@ -209,36 +209,6 @@ async def test_legacy_acquire_only_ever_touches_replica_zero():
         assert resp.duration_s > 0
         assert r0.synth_calls == [("hello", "v1", 1.0)]
         assert r1.synth_calls == []
-    finally:
-        await mgr.stop()
-
-
-# -- acquire_any() ------------------------------------------------------
-
-
-async def test_acquire_any_prefers_an_already_warm_replica_without_loading():
-    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
-    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True, initially_loaded=True)
-    cfg = _kokoro_pool_config(r0, r1)
-    mgr = EngineManager(EventBus(), [cfg], transport=make_transport([r0, r1]))
-    try:
-        chosen = await mgr.acquire_any("kokoro")
-        assert chosen == "kokoro#1"
-        assert r0.load_calls == 0  # never touched -- r1 was already warm
-    finally:
-        await mgr.stop()
-
-
-async def test_acquire_any_loads_the_first_replica_that_fits_when_none_are_warm():
-    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
-    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
-    cfg = _kokoro_pool_config(r0, r1)
-    mgr = EngineManager(EventBus(), [cfg], transport=make_transport([r0, r1]))
-    try:
-        chosen = await mgr.acquire_any("kokoro")
-        assert chosen == "kokoro"  # replica 0, tried first
-        assert r0.load_calls == 1
-        assert r1.load_calls == 0
     finally:
         await mgr.stop()
 

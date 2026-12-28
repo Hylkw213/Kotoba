@@ -25,7 +25,7 @@ Callers:
   invariant too, unchanged from the caller's point of view.
 - `app/services/scheduler/queue_selection.py::QueueSelector` -- `doc_rank_key` reads
   `queue_position` to rank queued documents against each other (spec
-  A3.1); `handle_doc_complete` below is wired (in `app/main.py`'s
+  A3.1); `handle_doc_complete` below is wired (in `app/startup.py`'s
   lifespan) to `Scheduler.add_completion_listener`, firing when a queued
   document's own synthesis finishes on its own (spec A3.4).
   `queue_state` below reads `Scheduler.active_doc_ids()` for the OBSERVED
@@ -48,7 +48,7 @@ from fastapi import FastAPI
 
 from app.db import Database, Transaction
 from app.models import GenerationItem, GenerationState
-from app.services import audio_store, disk_space
+from app.services import audio_retention, audio_store, disk_space
 from app.services.events import GLOBAL_TOPIC
 
 
@@ -462,7 +462,7 @@ async def refresh_and_publish(app: FastAPI) -> GenerationState:
 
 
 async def handle_doc_complete(app: FastAPI, doc_id: str) -> None:
-    """Wired to `Scheduler.add_completion_listener` in `app/main.py`'s
+    """Wired to `Scheduler.add_completion_listener` in `app/startup.py`'s
     lifespan: fires when `doc_id`'s own (engine, voice, speed) has no
     non-ready chunk left (see `scheduler/job_runner.py::JobRunner.run_job`'s completion
     check). Dequeues it and publishes the fresh state so the panel drops
@@ -471,8 +471,6 @@ async def handle_doc_complete(app: FastAPI, doc_id: str) -> None:
     panel then shows it as done via `audio_store.synthesis_summary`
     (through the normal library-card/reader progress bar), not via this
     queue at all."""
-    from app.services import audio_retention
-
     db: Database = app.state.db
     # Dequeue and the prepared_at stamp are one transaction: a failed
     # stamp leaves the book queued, so it completes again next time.
@@ -537,3 +535,13 @@ async def retry_failed(app: FastAPI, doc_id: str) -> int:
         app.state.scheduler.retarget(doc_id)
         app.state.scheduler.wake_all_engines()
     return len(chunk_ids)
+
+
+async def remove_download(app: FastAPI, doc_id: str) -> None:
+    """User-initiated removal of a download: dequeues the doc if queued and
+    drops its audio mode 'full' -> 'save' (so the scheduler doesn't just
+    re-synthesize it), and publishes the new queue state. Callers do the
+    playing/exporting checks first."""
+    await dequeue(app, doc_id)
+    app.state.scheduler.retarget(doc_id)
+    await refresh_and_publish(app)

@@ -4,7 +4,7 @@
 reports job status/progress, lists/deletes past export jobs, and serves the
 finished M4B/MP3 file.
 
-Delivery rule (docs/audio-retention-plan.md): `POST /api/exports/{id}/delivered`
+Delivery rule (docs/archive/audio-retention-plan.md): `POST /api/exports/{id}/delivered`
 (204) is called by the phone once it has the file + timeline saved. It stamps
 `jobs.delivered_at` and deletes the export file and its `.timeline.json` sidecar. 404 unknown job,
 409 if the export isn't `done`. Idempotent.

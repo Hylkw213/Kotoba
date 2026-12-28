@@ -34,7 +34,11 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
             tags "External"
         }
 
-        huggingface = softwareSystem "Hugging Face Hub" "Source of every model weight (TTS checkpoints). Contacted once per voice model, to download it. Inference makes no network call." {
+        huggingface = softwareSystem "Hugging Face Hub" "Source of every model weight: the voices, and language learning's edition matcher and translator. Contacted once per model, to download it. Inference makes no network call." {
+            tags "External"
+        }
+
+        dictionarySites = softwareSystem "Dictionary Sites" "mdbg.net (CC-CEDICT), edrdg.org (JMdict), wikdict.com and kaikki.org. Contacted once per dictionary, when the user downloads it for language learning (ADR 53). Looking up a word makes no network call." {
             tags "External"
         }
 
@@ -65,11 +69,12 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
                 group "HTTP surface" {
                     documentsRouter = component "Documents API" "Upload, re-extract, text/chunks, per-document settings and skip toggles, reading position, cover, soft delete and restore." "FastAPI router"
                     audioRouter = component "Audio API" "Serves a chunk's .opus/.webm/.json, accepts priority synthesis requests, pauses/resumes the playing mark." "FastAPI router"
-                    enginesRouter = component "Engines & GPU API" "Engine catalog with live status, load/unload, voice preview, GET /api/gpu (the governor's live numbers)." "FastAPI router"
+                    enginesRouter = component "Engines & GPU API" "Engine catalog with live status, loading, voice preview and voice management, GET /api/gpu (the governor's live numbers)." "FastAPI router"
                     exportsRouter = component "Exports API" "Starts, lists, cancels and deletes M4B/MP3 exports; job polling." "FastAPI router"
                     settingsRouter = component "Settings API" "App-level defaults for new documents, plus live switches such as the VRAM reserve and Pause all downloads." "FastAPI router"
                     libraryRouter = component "Library API" "Folder sync and the Generate-all / Stop-all batch toggle." "FastAPI router"
                     generationRouter = component "Generation Queue API" "Read, enqueue, dequeue and reorder the explicit background-generation queue." "FastAPI router"
+                    learningRouter = component "Learning API" "A book's reference text and its corrections, word look-up, the word list, Anki export, and the downloads language learning needs." "FastAPI router"
                     eventsRouter = component "Events API (SSE)" "GET /api/events and GET /api/docs/{id}/events -- text/event-stream with a keepalive comment every 15s." "FastAPI router"
                     spaHost = component "SPA Host" "Mounts /assets and falls back to index.html for any non-/api path, so a hard reload of a client-side route works." "Starlette StaticFiles"
                 }
@@ -103,6 +108,11 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
                     trash = component "Trash Purge" "Hourly loop permanently deleting documents whose deleted_at is older than the retention window -- rows, directory, and for a library import the source file itself." "Python / asyncio"
                 }
 
+                group "Language learning" {
+                    learningEditions = component "Learning Editions" "Keeps each learning book's reference text made and up to date: another edition matched sentence by sentence, or a machine translation. One heavy job at a time, in a process of its own, so its memory comes back and it can be stopped halfway (ADR 53)." "Python / multiprocessing"
+                    learningWords = component "Words & Dictionaries" "Splits a sentence into words with base forms and readings, looks them up in offline dictionaries, finds the meaning a word has in its sentence, and keeps the word list." "Python / SQLite"
+                }
+
                 group "Persistence" {
                     dbLayer = component "DB Layer" "Async SQLite access plus hand-written PRAGMA user_version migrations; schema.sql always holds the full CURRENT shape so a fresh database never replays history." "Python / aiosqlite"
                     config = component "Config & Engine Catalog" "Environment configuration and engines.yaml -- each engine's URL, replica URLs, coresident flag and default voice." "Python / YAML"
@@ -114,22 +124,22 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
 
                 contractServer = component "Contract Server" "The ONE implementation of /health /info /voices /load /unload /synthesize, shared by every engine. Owns load/unload lifecycle, the idle-unload watchdog, and concurrency: two locks, deliberately -- one for the CPU phase (G2P), one for the GPU phase -- so request B phonemizes while A holds the accelerator." "Python / FastAPI (engines/common/server.py)"
                 backend = component "Engine Backend" "The per-engine implementation: load, prepare (CPU), synth (GPU), voices. The only file that knows about torch or the model library." "Python (engines/kokoro/engine.py)"
-                guard = component "Hallucination Guard" "Rejects a synthesis attempt whose duration falls outside 1/60..1/6 s per character, or whose aligned words cover under 85% of the text, and retries with a fresh seed; returns the best attempt marked degraded rather than blocking the pipeline." "Python"
+                guard = component "Hallucination Guard" "Rejects a synthesis attempt whose duration falls outside 1/60..1/6 s per character, with under 80% of the expected words timed, or that a recognizer heard stop early, and retries with a fresh seed; returns the best attempt marked degraded rather than blocking the pipeline." "Python"
             }
 
             voiceModels = container "Optional Voice Model Engines" "Kitten TTS 2 (engines/kitten), Zonos 3 (engines/zonos) and VoxCPM2 (engines/voxcpm, GPU only): off until the user turns them on (ADR 38). Each is its own process, or a pool like Kokoro's while its book is prepared. Same contract server and guard as Kokoro; no native timings, so the shared word aligner (engines/common/align.py, faster-whisper base on the CPU) times each take and flags takes cut short." "Python 3.12 / FastAPI / PyTorch or ONNX Runtime" {
                 tags "Engine"
             }
 
-            db = container "Metadata Database" "documents, chunk_audio, jobs, settings, library_ignored. Holds every state the filesystem cannot express: job status, attempt counts, queue order, soft-delete timestamps." "SQLite (WAL)" {
+            db = container "Metadata Database" "Books and their audio state, jobs, settings, collections, bookmarks, listening sessions, and language learning's references and words. Holds every state the filesystem cannot express: job status, attempt counts, queue order, soft-delete timestamps." "SQLite (WAL)" {
                 tags "Database"
             }
 
-            docstore = container "Document & Audio Store" "Per document: the source file, text.json, chunks.json, extracted images, the cover, the audio cache keyed by (engine, voice, speed) with a word-timing sidecar per chunk, and finished exports." "Filesystem" {
+            docstore = container "Document & Audio Store" "Per document: the source file, text.json, chunks.json, extracted images, the cover, the audio cache keyed by (engine, voice, speed) with a word-timing sidecar per chunk, the reference text of a book being learned, and finished exports. Beside the documents: downloaded dictionaries and spoken word clips." "Filesystem" {
                 tags "Filesystem"
             }
 
-            models = container "Model Cache" "The Hugging Face cache every engine reads its weights from." "Filesystem" {
+            models = container "Model Cache" "The Hugging Face cache the engines and language learning read their weights from." "Filesystem" {
                 tags "Filesystem"
             }
 
@@ -171,6 +181,9 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
         kotoba.voiceModels -> kotoba.models "Reads model weights" "Filesystem"
 
         kotoba.kokoroPool -> kotoba.models "Reads model weights" "Filesystem"
+        kotoba.api -> kotoba.models "Reads the edition matcher and the translator" "Filesystem"
+        kotoba.api -> huggingface "Downloads language learning's models when first needed" "HTTPS"
+        kotoba.api -> dictionarySites "Downloads a dictionary when asked to" "HTTPS"
 
         # -- Relationships: desktop reader components --------------------
 
@@ -201,6 +214,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
         kotoba.spa.apiClient -> kotoba.api.generationRouter "Enqueues and reorders books" "JSON/HTTPS"
         kotoba.spa.apiClient -> kotoba.api.exportsRouter "Starts and polls exports" "JSON/HTTPS"
         kotoba.spa.apiClient -> kotoba.api.libraryRouter "Triggers a folder sync" "JSON/HTTPS"
+        kotoba.spa.apiClient -> kotoba.api.learningRouter "Reads translations, looks up and saves words" "JSON/HTTPS"
         kotoba.spa.prefetcher -> kotoba.api.audioRouter "Fetches audio; requests priority" "HTTPS"
         kotoba.spa.sseClient -> kotoba.api.eventsRouter "Subscribes" "SSE"
 
@@ -215,7 +229,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
         kotoba.api.audioRouter -> kotoba.api.scheduler "Files priority requests; sets and clears the playing mark"
         kotoba.api.audioRouter -> kotoba.api.timings "Returns source-text-relative word timings"
 
-        kotoba.api.enginesRouter -> kotoba.api.engineManager "Reads merged status; loads and unloads"
+        kotoba.api.enginesRouter -> kotoba.api.engineManager "Reads merged status; loads ahead of time"
         kotoba.api.settingsRouter -> kotoba.api.engineManager "Applies the VRAM reserve immediately"
         kotoba.api.settingsRouter -> kotoba.api.dbLayer "Persists app-level defaults"
         kotoba.api.generationRouter -> kotoba.api.generationQueue "Reads and mutates the queue"
@@ -263,6 +277,18 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
         kotoba.api.koreaderSidecar -> kotoba.library "Reads .sdr/metadata.<ext>.lua" "Filesystem"
         kotoba.api.koreaderSidecar -> kotoba.api.readingProgress "Stores the resolved position"
         kotoba.api.readingProgress -> kotoba.api.dbLayer "Writes the 0..1 fraction onto the row"
+        kotoba.api.learningRouter -> kotoba.api.learningEditions "Sets, corrects and removes a book's reference"
+        kotoba.api.learningRouter -> kotoba.api.learningWords "Splits, looks up and saves words"
+        kotoba.api.learningRouter -> kotoba.api.engineManager "Has one word or sentence spoken"
+        kotoba.api.learningEditions -> kotoba.docstore "Reads both books' text; writes reference.json" "Filesystem"
+        kotoba.api.learningEditions -> kotoba.models "Loads the edition matcher or the translator" "Filesystem"
+        kotoba.api.learningEditions -> huggingface "Downloads those two models" "HTTPS"
+        kotoba.api.learningEditions -> kotoba.api.dbLayer "Keeps its jobs and the corrections made by hand"
+        kotoba.api.learningEditions -> kotoba.api.eventBus "Publishes reference.changed"
+        kotoba.api.learningWords -> dictionarySites "Downloads dictionaries" "HTTPS"
+        kotoba.api.learningWords -> kotoba.docstore "Reads the dictionaries" "Filesystem"
+        kotoba.api.learningWords -> kotoba.models "Loads the matcher, to find a word's meaning in its sentence" "Filesystem"
+        kotoba.api.learningWords -> kotoba.api.dbLayer "Keeps the words known, being learned and saved"
         kotoba.api.trash -> kotoba.api.dbLayer "Deletes rows past the retention window"
         kotoba.api.trash -> kotoba.docstore "Removes the document directory" "Filesystem"
         kotoba.api.trash -> kotoba.library "Deletes a purged library book's source file" "Filesystem"
@@ -355,6 +381,11 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
 
         component kotoba.api "ApiIngestionPath" "The API narrowed to ingestion: upload or folder import, through extraction, to a readable document." {
             include kotoba.api.documentsRouter kotoba.api.libraryRouter kotoba.api.extraction kotoba.api.textpipe kotoba.api.librarySync kotoba.api.libraryScan kotoba.api.koreaderSidecar kotoba.api.readingProgress kotoba.api.trash kotoba.api.eventBus kotoba.api.dbLayer kotoba.spa kotoba.db kotoba.docstore kotoba.library
+            autolayout lr
+        }
+
+        component kotoba.api "ApiLearning" "The API narrowed to language learning: a translation beside the book, and its words." {
+            include kotoba.api.learningRouter kotoba.api.learningEditions kotoba.api.learningWords kotoba.api.engineManager kotoba.api.eventBus kotoba.api.dbLayer kotoba.spa kotoba.db kotoba.docstore kotoba.models huggingface dictionarySites
             autolayout lr
         }
 

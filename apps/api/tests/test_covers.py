@@ -4,7 +4,7 @@ in `app/services/extraction.py`.
 Cover generation runs through the SAME extraction process pool as the main
 pipeline (`_extract_cover_in_worker`, dispatched via `loop.run_in_executor
 (pool, ...)`, see extraction.py's module docstring) -- a `ProcessPoolExecutor`
-forks its workers once, at `extraction.init_pool()` (app startup), so
+forks its workers once, at `extraction_pool.init_pool()` (app startup), so
 monkeypatching `textpipe.covers` functions in THIS (test) process cannot
 intercept what runs inside an already-forked worker. Rather than fight
 that, the "no cover" scenarios here reuse this repo's existing pattern for
@@ -26,7 +26,7 @@ import time
 
 import pytest
 
-from app.services import documents as documents_service
+from app.services import documents as documents_service, extraction_pool, startup_repairs, covers
 from app.services import extraction
 from app.services.events import GLOBAL_TOPIC
 from tests.conftest import OUTLINE_PDF
@@ -196,7 +196,7 @@ async def test_backfill_covers_generates_for_legacy_doc_dir(client, data_dir):
 
     assert list(doc_dir.glob("cover.*")) == []
 
-    generated = await extraction.backfill_covers(db, data_dir / "docs")
+    generated = await startup_repairs.backfill_covers(db, data_dir / "docs")
     assert generated == 1
     assert len(list(doc_dir.glob("cover.*"))) == 1
 
@@ -218,10 +218,10 @@ async def test_backfill_covers_is_idempotent(client, data_dir):
         "VALUES ('doc-legacy-cover-2', 'legacy2', 'legacy2.pdf', 'ready', '2024-01-01T00:00:00Z')"
     )
 
-    first = await extraction.backfill_covers(db, data_dir / "docs")
+    first = await startup_repairs.backfill_covers(db, data_dir / "docs")
     assert first == 1
 
-    second = await extraction.backfill_covers(db, data_dir / "docs")
+    second = await startup_repairs.backfill_covers(db, data_dir / "docs")
     assert second == 0  # already has a cover.* file -- skipped fast, nothing regenerated
 
 
@@ -235,7 +235,7 @@ async def test_backfill_covers_skips_doc_with_no_source_file(client, data_dir):
         "VALUES ('doc-no-source', 'x', 'x.pdf', 'ready', '2024-01-01T00:00:00Z')"
     )
 
-    generated = await extraction.backfill_covers(db, data_dir / "docs")
+    generated = await startup_repairs.backfill_covers(db, data_dir / "docs")
     assert generated == 0
     assert list(doc_dir.glob("cover.*")) == []
 
@@ -275,7 +275,7 @@ async def test_cover_is_served_for_a_document_in_the_trash(client, data_dir):
 # These exercise `run_extraction`'s real cover-publishing branch (not the
 # `no_cover_extraction` bypass above, which replaces `run_extraction`
 # entirely and so never reaches it) without paying for a real PDF render:
-# `extraction.get_pool` is monkeypatched to return `None`, which makes
+# `extraction_pool.get_pool` is monkeypatched to return `None`, which makes
 # `loop.run_in_executor(pool, ...)` fall back to the default in-process
 # thread pool instead of submitting to the real (spawned, separate-
 # process) `ProcessPoolExecutor` -- the same reason `_fake_run_extraction_
@@ -327,9 +327,9 @@ async def test_cover_ready_published_after_extract_done(client, data_dir, monkey
 
     await _insert_stub_document(db, doc_id)
 
-    monkeypatch.setattr(extraction, "get_pool", lambda: None)
+    monkeypatch.setattr(extraction_pool, "get_pool", lambda: None)
     monkeypatch.setattr(extraction, "_run_pipeline_in_worker", _fake_pipeline_success)
-    monkeypatch.setattr(extraction, "_extract_cover_in_worker", lambda src, d: "png")
+    monkeypatch.setattr(covers, "generate_cover_in_worker", lambda src, d: "png")
 
     global_sub = await bus.subscribe(GLOBAL_TOPIC)
     doc_sub = await bus.subscribe(f"doc:{doc_id}")
@@ -367,9 +367,9 @@ async def test_cover_ready_not_published_when_no_cover_found(client, data_dir, m
 
     await _insert_stub_document(db, doc_id)
 
-    monkeypatch.setattr(extraction, "get_pool", lambda: None)
+    monkeypatch.setattr(extraction_pool, "get_pool", lambda: None)
     monkeypatch.setattr(extraction, "_run_pipeline_in_worker", _fake_pipeline_success)
-    monkeypatch.setattr(extraction, "_extract_cover_in_worker", lambda src, d: None)
+    monkeypatch.setattr(covers, "generate_cover_in_worker", lambda src, d: None)
 
     global_sub = await bus.subscribe(GLOBAL_TOPIC)
 
@@ -414,9 +414,9 @@ def test_generate_cover_never_recreates_a_deleted_doc_dir(tmp_path):
     from tests.conftest import OUTLINE_PDF
 
     doc_dir = tmp_path / "docs" / "doc-gone"
-    assert extraction._generate_cover(OUTLINE_PDF, doc_dir) is None
+    assert covers.generate_cover(OUTLINE_PDF, doc_dir) is None
     assert not doc_dir.exists()
 
     doc_dir.mkdir(parents=True)
-    ext = extraction._generate_cover(OUTLINE_PDF, doc_dir)
+    ext = covers.generate_cover(OUTLINE_PDF, doc_dir)
     assert ext is not None and (doc_dir / f"cover.{ext}").is_file()

@@ -328,7 +328,7 @@ async def test_a_crash_after_the_rows_are_gone_is_cleaned_up_later(client, monke
     async def folder(db):
         return book.parent
 
-    monkeypatch.setattr(trash.library_sync, "resolve_configured_library", folder)
+    monkeypatch.setattr(trash.library_io, "resolve_configured_library", folder)
     doc_id = await _upload_and_delete(client)
     db = client.app.state.db
     await write(db, "UPDATE documents SET library_book_id = 'Book.pdf' WHERE id = ?", (doc_id,))
@@ -447,7 +447,7 @@ async def test_a_purge_that_cannot_reach_the_folder_keeps_the_book_ignored(
         raise trash.library_scan.LibraryUnreachable(book.parent)
 
     with monkeypatch.context() as m:
-        m.setattr(trash.library_sync, "resolve_configured_library", unreachable)
+        m.setattr(trash.library_io, "resolve_configured_library", unreachable)
         assert (await trash.purge_expired(client.app)).purged == 1
     assert book.exists() and not (get_docs_dir() / doc_id).exists()
 

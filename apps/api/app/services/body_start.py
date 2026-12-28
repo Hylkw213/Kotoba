@@ -41,7 +41,7 @@ def compute_sync(doc_dir: Path) -> StoredBodyStart:
     from textpipe.body_start import find_body_start
     from textpipe.types import DocumentText
 
-    from app.services.extraction import source_path
+    from app.services.source_files import source_path
 
     text = DocumentText.model_validate(json.loads((doc_dir / "text.json").read_text(encoding="utf-8")))
     try:

@@ -107,7 +107,7 @@ async def test_backfill_reads_source_metadata_only(client):
 
 
 async def test_startup_cleans_leftover_pdf_titles_and_authors(client):
-    from app.services.extraction import backfill_titles
+    from app.services.startup_repairs import backfill_titles
 
     db = client.app.state.db
     junk = "Microsoft Word - 10000.doc"

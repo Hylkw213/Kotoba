@@ -59,10 +59,6 @@ def needs_ocr_retry(page: Page) -> bool:
     return page.ocr_error is not None and page_text_length(page) < _SPARSE_TEXT_CHARS
 
 
-def detect_scanned_pages(raw: RawDocument) -> list[int]:
-    return [p.page_number for p in raw.pages if is_scanned_page(p)]
-
-
 def detect_scanned_pages_pdf(pdf_path: str | Path) -> list[int]:
     """Cheap scanned-page detection directly against the PDF's native
     text/image layers (no layout pass): a page is scanned if its native

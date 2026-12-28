@@ -1407,7 +1407,7 @@ async def _drain_ids(sched: Scheduler, reserved: set | None = None, limit: int =
 
 
 def _mark_ready(sched: Scheduler, doc_id: str, indexes) -> None:
-    # The memo self-heals against the disk (`Scheduler._cached_ready`), so a
+    # The memo self-heals against the disk (`QueueSelector.cached_ready`), so a
     # "ready" entry needs an audio file to survive.
     for i in indexes:
         opus = audio_store.opus_path(doc_id, "kokoro", "v1", 1.0, f"chunk-{i:05d}")
@@ -3076,7 +3076,7 @@ async def test_save_lookahead_dispatches_after_engine_idle_unload(data_dir, tmp_
 
         # Playhead reaches the end of the buffer; the engine idle-unloads.
         await write(db, "UPDATE documents SET position_sentence_id = 'b0:s3' WHERE id = 'doc-1'")
-        await mgr.unload("kokoro")
+        await mgr.unload_instance("kokoro")
         mgr._last_activity.pop("kokoro", None)
         assert kokoro.loaded is False
         loads_before = kokoro.load_calls
@@ -3115,7 +3115,7 @@ async def test_priority_request_heals_stale_ready_cache_entry(data_dir, tmp_path
         assert key in sched._ready_cache
 
         shutil.rmtree(get_docs_dir() / "doc-1" / "audio", ignore_errors=True)
-        assert sched._cached_ready(key) is False  # self-heals on its own
+        assert sched._queue.cached_ready(key) is False  # self-heals on its own
         assert key not in sched._ready_cache
 
         sched._ready_cache.add(key)  # stale again
@@ -3142,7 +3142,7 @@ async def test_stale_ready_cache_entry_not_counted_as_lookahead_buffer(data_dir,
             sched._ready_cache.add(("doc-1", f"chunk-{i:05d}", "kokoro", "v1", 1.0))
         cur = await db.execute("SELECT * FROM documents WHERE id = 'doc-1'")
         doc = await cur.fetchone()
-        await sched._lookahead_fill_limit("kokoro", doc, 0)
+        await sched._queue.lookahead_fill_limit("kokoro", doc, 0)
         assert len(sched._ready_cache) < 20  # stale entries were dropped, not trusted
         job = await sched._next_job("kokoro", set())
         # chunk-00000 is up next: handed to us, or (the running loop raced us
@@ -3700,5 +3700,33 @@ async def test_concurrency_before_the_engine_has_loaded(data_dir, tmp_path, monk
         sched._mark_playing("doc-1")
         assert sched._dispatcher.concurrency("kokoro", "kokoro") == expected
     finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_stop_waits_until_the_parts_being_made_recorded_how_they_ended(data_dir, tmp_path):
+    """They used to do that after the caller had closed the database: an error
+    in the log, and parts marked as being made that nobody is making."""
+    write_doc_files("doc-1", [make_chunk(0)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        started = asyncio.Event()
+
+        async def never(*_args, **_kwargs):
+            started.set()
+            await asyncio.sleep(60)
+
+        mgr.synthesize_instance = never
+        sched.retarget("doc-1")
+        await asyncio.wait_for(started.wait(), 5)
+        assert sched._job_tasks
+        await sched.stop()
+        assert not sched._job_tasks
+        rows = await db.execute_fetchall("SELECT status FROM chunk_audio")
+        assert "synthesizing" not in [r["status"] for r in rows]
+    finally:
+        await sched.stop()
         await mgr.stop()
         await db.close()

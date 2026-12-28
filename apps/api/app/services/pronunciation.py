@@ -67,10 +67,6 @@ def _name_version(text: str) -> int:
     return version
 
 
-def has_affected_name(text: str) -> bool:
-    return _name_version(text) > 0
-
-
 def chunk_hash(normalized_text: str) -> str:
     """The `text_hash` a chunk with this normalized text must carry."""
     payload = normalized_text

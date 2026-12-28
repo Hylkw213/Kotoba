@@ -1,13 +1,13 @@
 """`GET /api/storage/audio` (what synthesized audio / exports sit on this
 computer) and `DELETE /api/docs/{doc_id}/audio` (delete a doc's chunk audio
-now). See docs/audio-retention-plan.md and `services/audio_retention.py`."""
+now). See docs/archive/audio-retention-plan.md and `services/audio_retention.py`."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
 
 from app.services.documents import fetch_doc_row
-from app.services import audio_retention
+from app.services import audio_retention, generation
 from app.json_body import StrictJSONRoute
 
 router = APIRouter(route_class=StrictJSONRoute, tags=["storage"])
@@ -30,7 +30,7 @@ async def delete_doc_audio(doc_id: str, request: Request) -> None:
     reason = await audio_retention._busy_reason(app, doc_id, allow_queued=True)
     if reason is not None:
         raise HTTPException(409, f"document {doc_id!r} audio is in use ({reason})")
-    await audio_retention.remove_download(app, doc_id)
+    await generation.remove_download(app, doc_id)
     await audio_retention.delete_doc_audio(app, doc_id)
     await audio_retention.notify_storage_changed(app, "delete", doc_id)
 

@@ -39,11 +39,6 @@ class Span:
     flags: int
     bbox: tuple[float, float, float, float]
 
-    @property
-    def is_superscript(self) -> bool:
-        return bool(self.flags & 1)
-
-
 @dataclass
 class LineExtent:
     """Where a line's characters stand on the page, for ``positions.py``:

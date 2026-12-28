@@ -8,7 +8,7 @@ import os
 
 import pytest
 
-from app.services import extraction, import_preview
+from app.services import import_preview, extraction_pool, source_files
 from app.services.events import GLOBAL_TOPIC
 from tests.conftest import OUTLINE_PDF
 from tests.dbwrite import write
@@ -28,8 +28,8 @@ async def _until(check, timeout=30.0):
 
 
 async def test_a_waiting_book_already_has_its_cover(client, monkeypatch):
-    no_slots = extraction._Slots(0)
-    monkeypatch.setattr(extraction, "get_slots", lambda: no_slots)
+    no_slots = extraction_pool._Slots(0)
+    monkeypatch.setattr(extraction_pool, "get_slots", lambda: no_slots)
     sub = await client.app.state.bus.subscribe(GLOBAL_TOPIC)
     doc_id = await _upload(client)
 
@@ -118,4 +118,4 @@ async def test_a_file_that_crashes_the_process_costs_only_itself(client, monkeyp
     ],
 )
 def test_title_from_filename(filename, title):
-    assert extraction.title_from_filename(filename) == title
+    assert source_files.title_from_filename(filename) == title

@@ -122,10 +122,6 @@ def chunk_by_id_from_dir_sync(doc_dir: Path, chunk_id: str) -> dict[str, Any] | 
     return _entry_sync(doc_dir / "chunks.json").by_id.get(chunk_id)
 
 
-def chunk_by_id_sync(doc_id: str, chunk_id: str) -> dict[str, Any] | None:
-    return _entry_sync(_path_for(doc_id)).by_id.get(chunk_id)
-
-
 def chunk_index_sync(doc_id: str) -> dict[str, dict[str, Any]]:
     """`chunk_id -> chunk` for the whole doc (shared, read-only)."""
     return _entry_sync(_path_for(doc_id)).by_id

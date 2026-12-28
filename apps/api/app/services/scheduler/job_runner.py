@@ -113,7 +113,7 @@ async def reclassify_stale_degraded_chunks(db: Database) -> int:
     `normalized_text`) and flips it to `ready` when the guard now passes and
     the engine's own `meta.degraded` was not the reason. Cheap: one
     query plus one cached `chunks.json` read per affected document, no
-    re-synthesis. Called once from `app.main`'s lifespan before the
+    re-synthesis. Called once from `app.startup`'s lifespan before the
     scheduler starts. Returns the number of rows flipped."""
     rows = await db.execute_fetchall(
         "SELECT doc_id, chunk_id, engine_id, voice_id, speed FROM chunk_audio WHERE status = 'degraded'"
@@ -186,7 +186,7 @@ async def reconcile_stale_synthesizing(db: Database) -> tuple[int, int]:
     job); otherwise `pending`, so the scheduler picks it up again. Without
     this a book whose audio is all on disk shows 100% yet never completes
     (completion reads the DB, progress reads the files). Called once from
-    `app.main`'s lifespan before the scheduler starts.
+    `app.startup`'s lifespan before the scheduler starts.
 
     `pending` rows whose audio is on disk are repaired the same way: a job
     cancelled by a scale-down right after its audio was written used to be

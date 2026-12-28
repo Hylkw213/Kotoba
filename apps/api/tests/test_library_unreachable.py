@@ -300,13 +300,13 @@ async def test_startup_sync_says_it_gave_up_and_shutdown_stops_the_retry(
 
     from app.main import app
 
-    with caplog.at_level("WARNING", logger="app.main"):
+    with caplog.at_level("WARNING", logger="app.startup"):
         async with app.router.lifespan_context(app):
             await asyncio.wait_for(app.state.library_sync_task, timeout=5)
             retry = app.state.library_retry_task
             assert not retry.done()
     assert retry.cancelled()
-    gave_up = [r for r in caplog.records if r.name == "app.main" and "gave up" in r.getMessage()]
+    gave_up = [r for r in caplog.records if r.name == "app.startup" and "gave up" in r.getMessage()]
     assert len(gave_up) == 1
     assert "isn't answering" in gave_up[0].getMessage()
     assert gave_up[0].exc_info is None  # a plain line, no traceback

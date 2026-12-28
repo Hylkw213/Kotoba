@@ -4,7 +4,7 @@
 
 
 Status: implemented (2026-10-27) on branch `native-desktop`; see ADR 28. Self-contained: an executor should not need
-the conversation that produced it. Read `docs/desktop-app-plan.md` and ADR
+the conversation that produced it. Read `docs/archive/desktop-app-plan.md` and ADR
 0025 first for the current Docker-based design this replaces.
 
 ## Why
@@ -214,7 +214,7 @@ action and the Docker install help.
   `--network none`; natively the processes run as the user, bound to
   127.0.0.1), the lxml decision, the APU limit. Mark ADR 0025 "Amended by
   0028" for its "Docker stays" and "Prebuilt images from GHCR" bullets.
-  Update `docs/desktop-app-plan.md`'s Decisions to point at 0028.
+  Update `docs/archive/desktop-app-plan.md`'s Decisions to point at 0028.
 - `scripts/release-app.sh`: assemble `resources/python/` and
   `resources/bin/uv`, run `scripts/lock-desktop-runtime.sh --check`
   (fail if the committed requirement files are stale), then `npm run

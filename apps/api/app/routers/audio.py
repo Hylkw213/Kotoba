@@ -31,7 +31,7 @@ from app.config import get_docs_dir
 from app.db import Database
 from app.models import VoiceId, is_valid_voice_id
 from app.services.documents import fetch_doc_row, skip_kinds, with_skipped, with_skipped_sync
-from app.services import audio_store, chunk_pause, chunk_store, generation, mixed_voices
+from app.services import audio_store, chunk_pause, chunk_store, generation, mixed_voices, voice_making
 from app.services.background import track_acquire
 from app.services.engines import EngineManager
 from app.services.scheduler import TRANSIENT_ERROR_PREFIX
@@ -73,16 +73,6 @@ class ChunkDurationsResponse(BaseModel):
     durations: list[float | None]
     # Seconds of audio this engine makes per second here; None = not known.
     synth_speed_x: float | None = None
-
-
-class PreparedVoice(BaseModel):
-    engine_id: str
-    voice_id: str
-    duration_s: float
-
-
-class PreparedVoicesResponse(BaseModel):
-    voices: list[PreparedVoice]
 
 
 class ChapterSynthesisProgress(BaseModel):
@@ -300,32 +290,6 @@ async def get_chunk_durations(
     )
 
 
-@router.get("/audio/voices")
-async def get_prepared_voices(doc_id: str, request: Request) -> PreparedVoicesResponse:
-    """The voices this book already has audio in, most audio first (the
-    voice picker's "Already prepared for this book"). Counted from the files
-    on disk, like the durations above, so audio that was cleaned up doesn't
-    count."""
-    db = request.app.state.db
-    await fetch_doc_row(db, doc_id)
-    try:
-        chunks = await chunk_store.load_chunks(doc_id)
-    except FileNotFoundError:
-        return PreparedVoicesResponse(voices=[])
-    pairs = await db.execute_fetchall(
-        "SELECT DISTINCT engine_id, voice_id FROM chunk_audio WHERE doc_id=? "
-        "AND status IN ('ready','degraded') AND duration_s IS NOT NULL",
-        (doc_id,),
-    )
-    voices = []
-    for engine_id, voice_id in pairs:
-        ready = await _ready_durations(db, chunks, doc_id, engine_id, voice_id)
-        if ready:
-            voices.append(PreparedVoice(engine_id=engine_id, voice_id=voice_id, duration_s=sum(ready.values())))
-    voices.sort(key=lambda p: -p.duration_s)
-    return PreparedVoicesResponse(voices=voices)
-
-
 class KeptVoice(BaseModel):
     engine_id: str
     voice_id: str
@@ -373,7 +337,7 @@ async def _mixed_voices(request: Request, doc_id: str) -> MixedVoicesResponse:
     db = request.app.state.db
     row = await fetch_doc_row(db, doc_id)
     current = (row["engine_id"], row["voice_id"])
-    chunks = await with_skipped(db, doc_id, row, await mixed_voices._chunks(doc_id))
+    chunks = await with_skipped(db, doc_id, row, await mixed_voices.chunks_of(doc_id))
     return MixedVoicesResponse(
         **await mixed_voices.describe(request.app, doc_id, current if all(current) else None, chunks)
     )
@@ -401,7 +365,7 @@ async def use_one_voice(doc_id: str, request: Request) -> MixedVoicesResponse:
         current = (row["engine_id"], row["voice_id"])
         if not all(current):
             raise HTTPException(409, "the book has no voice yet")
-        await mixed_voices.set_range(request.app, doc_id, current, await mixed_voices._chunks(doc_id), None)
+        await mixed_voices.set_range(request.app, doc_id, current, await mixed_voices.chunks_of(doc_id), None)
     await _made_again(request, doc_id, row)
     return await _mixed_voices(request, doc_id)
 
@@ -427,7 +391,7 @@ async def set_voice_range(doc_id: str, body: VoiceRangeUpdate, request: Request)
             raise HTTPException(409, "the book has no voice yet")
         if voice is not None and voice[0] != current[0]:
             raise HTTPException(400, "a book's voices must all be of the same engine")
-        chunks = await with_skipped(db, doc_id, row, await mixed_voices._chunks(doc_id))
+        chunks = await with_skipped(db, doc_id, row, await mixed_voices.chunks_of(doc_id))
         at = {c["id"]: i for i, c in enumerate(chunks)}
         if body.first_chunk_id not in at or body.last_chunk_id not in at:
             raise HTTPException(404, "no such part")
@@ -437,7 +401,7 @@ async def set_voice_range(doc_id: str, body: VoiceRangeUpdate, request: Request)
         await mixed_voices.set_range(request.app, doc_id, current, chosen, voice)
     if voice is None or voice == current:
         await _made_again(request, doc_id, row)
-    mixed_voices.start_making(request.app, doc_id)
+    voice_making.start_making(request.app, doc_id)
     return await _mixed_voices(request, doc_id)
 
 

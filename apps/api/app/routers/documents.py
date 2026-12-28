@@ -1,7 +1,7 @@
 """`/api/docs` — upload, list, fetch, delete, settings/position, text/chunks.
 
 This router validates an upload and writes `source.<format>` (see
-`extraction.source_path` for how call sites find it again). Making the
+`source_files.source_path` for how call sites find it again). Making the
 `documents` row and starting the extraction is `app/services/documents.py`;
 the extraction itself is `app/services/extraction.py`.
 """
@@ -30,7 +30,7 @@ from app.models import (
     PositionUpdate,
     SentencePositions,
 )
-from app.services import audio_store, book_details, chunk_store, doc_language, export, generation, library_sync, mixed_voices, reading_progress, trash
+from app.services import audio_store, book_details, chunk_store, doc_language, export, generation, library_sync, mixed_voices, reading_progress, trash, voice_making
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.documents import (
     DOC_COLS,
@@ -45,11 +45,11 @@ from app.services.documents import (
 )
 from app.routers.phone import REMOTE_TOPIC
 from app.services.events import GLOBAL_TOPIC
-from app.services.extraction import (
+from app.services.doc_files import delete_doc_dir
+from app.services.extraction_pool import read_next
+from app.services.source_files import (
     SNIFF_BYTES,
-    delete_doc_dir,
     filename_name,
-    read_next,
     sniff_format,
     sniff_head,
     source_extension,
@@ -61,7 +61,7 @@ router = APIRouter(route_class=StrictJSONRoute, prefix="/api/docs", tags=["docum
 UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 
-# Formats a file must start with the magic bytes of (`extraction.sniff_head`).
+# Formats a file must start with the magic bytes of (`source_files.sniff_head`).
 _UPLOAD_MAGIC = {"pdf", "epub", "mobi"}
 # Formats without magic bytes worth checking: `textpipe.ebook.check_file`
 # looks at the whole file instead.
@@ -261,7 +261,7 @@ async def upload_document(
 @router.post("/{doc_id}/read-next", status_code=204)
 async def read_document_next(doc_id: str, request: Request) -> None:
     """The user opened this book while its text still has to be read: it
-    doesn't wait for the other books (see `extraction.read_next`). Does nothing
+    doesn't wait for the other books (see `extraction_pool.read_next`). Does nothing
     for a book that isn't waiting."""
     await fetch_doc_row(request.app.state.db, doc_id)
     read_next(doc_id)
@@ -386,7 +386,7 @@ _COVER_MEDIA_TYPES = {
 @router.get("/{doc_id}/cover")
 async def get_document_cover(doc_id: str, request: Request) -> FileResponse:
     """Serves the library-grid cover thumbnail generated at extraction
-    time (see `app/services/extraction.py`'s cover-generation code) --
+    time (see `app/services/covers.py`) --
     404 whether the document itself doesn't exist or it simply has no
     cover file (a missing cover is not exceptional, see `Document.
     has_cover`'s docstring in app/models.py).
@@ -474,7 +474,7 @@ async def restore_document(doc_id: str, request: Request) -> Document:
     # delete_document marked it stopped in the scheduler; undo that or every
     # job for it would be discarded.
     request.app.state.scheduler.resume_document(doc_id)
-    mixed_voices.start_making(request.app, doc_id)
+    voice_making.start_making(request.app, doc_id)
     doc = row_to_document(await fetch_doc_row(db, doc_id), await starts_at_body(db))
     await _publish_doc_removed(request, "doc.restored", doc_id)
     return doc

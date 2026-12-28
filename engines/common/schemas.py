@@ -174,7 +174,3 @@ class SynthesizeResponse(BaseModel):
 
 class LoadAccepted(BaseModel):
     accepted: bool = True
-
-
-class ErrorResponse(BaseModel):
-    detail: str

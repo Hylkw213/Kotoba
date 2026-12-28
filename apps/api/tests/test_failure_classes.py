@@ -22,7 +22,7 @@ import pytest
 
 from app.config import EngineConfig
 from app.db import open_db
-from app.services import audio_store, extraction
+from app.services import audio_store, extraction, extraction_pool, part_synthesis
 from app.services import engines as engines_mod
 from app.services.engines import EngineManager
 from app.services.events import EventBus
@@ -199,7 +199,7 @@ async def test_imports_keep_working_after_an_extraction_worker_dies(client):
     first = await _upload_and_wait(client)
     assert first["status"] == "ready", first
 
-    pids = list(extraction.get_pool()._processes)  # noqa: SLF001 - the point is to kill one
+    pids = list(extraction_pool.get_pool()._processes)  # noqa: SLF001 - the point is to kill one
     assert pids, "no live extraction workers"
     os.kill(pids[0], signal.SIGKILL)
     await asyncio.sleep(0.5)
@@ -247,7 +247,6 @@ class _StuckEngine:
 @pytest.mark.parametrize("how", ["cancelled", "engine down"])
 @pytest.mark.parametrize("earlier", [None, "failed"])
 async def test_an_export_that_stops_mid_part_does_not_leave_it_synthesizing(data_dir, tmp_path, how, earlier):
-    from app.services import export
 
     chunk = make_chunk(0, text="Hello there friend")
     write_doc_files("doc-1", [chunk])
@@ -257,7 +256,7 @@ async def test_an_export_that_stops_mid_part_does_not_leave_it_synthesizing(data
         if earlier:
             await audio_store.set_status(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0, earlier, error="boom")
         engine = _StuckEngine(fail=how == "engine down")
-        task = asyncio.create_task(export._synthesize_at_native_speed(
+        task = asyncio.create_task(part_synthesis.make_part(
             db=db, engines=engine, doc_id="doc-1", chunk=chunk,
             engine_id="kokoro", voice_id="v1",
         ))

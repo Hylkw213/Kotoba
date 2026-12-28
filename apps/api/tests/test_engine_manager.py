@@ -1,8 +1,7 @@
 """`EngineManager.acquire`: unload-before-load ordering and the coresident
 exemption (Kokoro-like engines never get unloaded by another engine's
 acquire), against `FakeEngine`s wired into an `httpx.MockTransport` — no
-real engine container involved. Also `unload_all` and the idle-unload
-watchdog.
+real engine container involved. Also the idle-unload watchdog.
 """
 
 from __future__ import annotations
@@ -78,22 +77,6 @@ async def test_synthesize_returns_parsed_response():
         assert resp.duration_s > 0
         assert resp.words is not None
         assert kokoro.synth_calls == [("Hello world", "v1", 1.0)]
-    finally:
-        await mgr.stop()
-
-
-async def test_unload_all_unloads_every_loaded_engine_including_coresident():
-    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, initially_loaded=True)
-    heavy = FakeEngine("heavy", "http://heavy.test", coresident=False, initially_loaded=True)
-    idle = FakeEngine("idle", "http://idle.test", coresident=False)  # never loaded
-    mgr = EngineManager(EventBus(), _configs(kokoro, heavy, idle), transport=make_transport([kokoro, heavy, idle]))
-    try:
-        await mgr.unload_all()
-        assert kokoro.loaded is False
-        assert kokoro.unload_calls == 1  # coresident is NOT exempt from unload_all
-        assert heavy.loaded is False
-        assert heavy.unload_calls == 1
-        assert idle.unload_calls == 0  # was never loaded -- nothing to unload
     finally:
         await mgr.stop()
 

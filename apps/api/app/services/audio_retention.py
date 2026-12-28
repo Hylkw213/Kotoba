@@ -68,18 +68,6 @@ async def _busy_reason(
     return None
 
 
-async def remove_download(app: FastAPI, doc_id: str) -> None:
-    """User-initiated removal of a download: dequeues the doc if queued and
-    drops its audio mode 'full' -> 'save' (so the scheduler doesn't just
-    re-synthesize it), and publishes the new queue state. Callers do the
-    playing/exporting checks first."""
-    from app.services import generation
-
-    await generation.dequeue(app, doc_id)
-    app.state.scheduler.retarget(doc_id)
-    await generation.refresh_and_publish(app)
-
-
 async def delete_doc_audio(app: FastAPI, doc_id: str) -> None:
     """Removes the doc's whole chunk-audio tree and `chunk_audio` rows and
     resets the scheduler's derived state. Callers do the safety checks."""
@@ -415,8 +403,8 @@ def _usage(doc_id: str, scan: dict[tuple[str, str], dict[str, int]], current: tu
         for chunk_id in ready:
             voice = current
             if chunk_id in parts:  # and not made again since
-                side = mixed_voices._sidecar(audio_store.chunk_audio_dir(doc_id, *current, audio_store.BASE_SPEED), chunk_id)
-                voice = mixed_voices._made_by(side, current) if side else current
+                side = mixed_voices.sidecar_of(audio_store.chunk_audio_dir(doc_id, *current, audio_store.BASE_SPEED), chunk_id)
+                voice = mixed_voices.made_by(side, current) if side else current
             plays[voice] = plays.get(voice, 0) + 1
         hit = _MIX_CACHE[str(audio_dir)] = (seen, sum(sizes.values()), sum(sizes[k] for k in used), plays)
     return {"bytes": hit[1], "unused": hit[1] - hit[2], "plays": hit[3]}

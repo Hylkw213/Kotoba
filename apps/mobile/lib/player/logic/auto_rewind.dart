@@ -1,5 +1,5 @@
 // Auto-rewind on resume. Pure Dart (no Flutter imports); the wiring is in
-// player_controller.dart. Spec: docs/listening-features-plan.md section 1.
+// player_controller.dart. Spec: docs/archive/listening-features-plan.md section 1.
 
 /// Resuming a book from its saved position in a new session.
 const newSessionRewindMs = 20000;

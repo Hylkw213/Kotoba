@@ -18,7 +18,7 @@ this chunk's last, or it is marked `continues`). A sentence-boundary pause in th
 sounds broken, so such a chunk gets only `CONTINUATION_PAUSE_MS` (the engine's
 trimmed ~0.12 s plus this is about a normal word gap) and no `gap_before_ms`.
 
-The pad is part of the cached padded file's name (`audio_store.padded_path`),
+The pad is part of the cached padded file's name (`audio_store._levelled_path`),
 so changed pauses just produce new files lazily; old `.pad<ms>` files stay
 orphaned until the chunk's audio is regenerated/dropped.
 """

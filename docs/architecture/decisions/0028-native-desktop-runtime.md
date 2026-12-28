@@ -91,4 +91,4 @@ child processes. There's no Docker and there are no GHCR images.
 
 `apps/desktop/src/{runtime,gpu,hostdeps,procs,paths}.js`,
 `apps/desktop/runtime/`, `scripts/lock-desktop-runtime.sh`,
-`scripts/assemble-desktop-resources.sh`, `docs/native-desktop-plan.md`.
+`scripts/assemble-desktop-resources.sh`, `docs/archive/native-desktop-plan.md`.

@@ -20,6 +20,17 @@ many processes that pool should have (ADR 36).
 Everything else in the container is ingestion, caching, the library
 lifecycle, or the HTTP surface over those.
 
+### Language learning
+
+![](embed:ApiLearning)
+
+Everything for reading in a language one is learning (ADR 53) is in
+`services/learning/`. **Learning Editions** makes the text that stands beside
+the book. Its models take gigabytes, so each job runs in a process that ends
+with it. **Words & Dictionaries** answers a click on a word. It runs in the
+api itself, because the desktop, the phone and the Anki export have to agree
+on what a word is.
+
 ### Inside the reader
 
 ![](embed:ReaderComponents)

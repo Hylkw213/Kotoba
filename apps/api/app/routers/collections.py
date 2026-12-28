@@ -1,7 +1,6 @@
 """Collections (user shelves): `GET/POST /api/collections`,
 `PATCH/DELETE /api/collections/{id}`, `PUT /api/collections/order`,
-`PUT/DELETE /api/collections/{id}/items/{doc_id}`,
-`PUT /api/collections/{id}/items` (reorder).
+`PUT/DELETE /api/collections/{id}/items/{doc_id}`.
 
 Deleting a collection never deletes books. Trashing a book keeps its
 `collection_items` rows; every listing filters on `documents.deleted_at`, so
@@ -164,28 +163,5 @@ async def remove_item(collection_id: str, doc_id: str, request: Request) -> Coll
             "DELETE FROM collection_items WHERE collection_id = ? AND document_id = ?",
             (collection_id, doc_id),
         )
-    await _changed(request)
-    return await _get(db, collection_id)
-
-
-@router.put("/{collection_id}/items", response_model=Collection)
-async def reorder_items(collection_id: str, body: IdList, request: Request) -> Collection:
-    """Reorder the shelf; ids not listed keep their order after the listed ones."""
-    db: Database = request.app.state.db
-    async with db.transaction() as tx:
-        await _require(tx, collection_id)
-        cur = await tx.execute(
-            "SELECT document_id FROM collection_items WHERE collection_id = ? ORDER BY sort_order, added_at",
-            (collection_id,),
-        )
-        existing = [r[0] for r in await cur.fetchall()]
-        inset = set(existing)
-        wanted = [i for i in dict.fromkeys(body.ids) if i in inset]
-        final = wanted + [i for i in existing if i not in set(wanted)]
-        for n, did in enumerate(final):
-            await tx.execute(
-                "UPDATE collection_items SET sort_order = ? WHERE collection_id = ? AND document_id = ?",
-                (n, collection_id, did),
-            )
     await _changed(request)
     return await _get(db, collection_id)

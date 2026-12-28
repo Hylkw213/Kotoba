@@ -6,7 +6,7 @@ they stop. It uses no Docker (ADR 28): both run as native processes from
 a Python runtime the bundled `uv` builds on first run. See
 `docs/architecture/decisions/0025-electron-desktop-app.md` for why
 Electron, `0028-native-desktop-runtime.md` for why it's native, and
-`docs/native-desktop-plan.md` for the design. ADR 31
+`docs/archive/native-desktop-plan.md` for the design. ADR 31
 (`0031-keep-electron-tauri-is-a-separate-decision.md`) records why it stays
 Electron.
 

@@ -11,8 +11,7 @@ from pathlib import Path
 
 from app.config import get_docs_dir
 from app.db import Reads, Transaction
-from app.services import audio_store
-from app.services.extraction import delete_doc_dir
+from app.services import audio_store, chunk_store
 
 _log = logging.getLogger(__name__)
 
@@ -20,6 +19,12 @@ _log = logging.getLogger(__name__)
 # document still has its row. Holds the `library_book_id` whose source file
 # is still to be deleted, if any.
 LEFTOVER_MARKER = ".purge-leftover"
+
+
+def delete_doc_dir(doc_dir: Path) -> None:
+    chunk_store.invalidate_dir(doc_dir)
+    if doc_dir.exists():
+        audio_store.remove_tree(doc_dir)
 
 
 def mark_for_removal(doc_id: str, library_book_id: str | None = None) -> None:

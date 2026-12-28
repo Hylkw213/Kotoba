@@ -375,8 +375,6 @@ async def fit_voices(app: Any) -> int:
     first time which voices it has. Only books nobody chose a voice for
     (`choose_voice`), and not a downloaded one, which would be made again.
     Returns how many changed."""
-    from app.services import mixed_voices
-
     db: Database = app.state.db
     cur = await db.execute(
         "SELECT id, language, language_override FROM documents WHERE status = 'ready' AND deleted_at IS NULL "

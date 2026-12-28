@@ -9,7 +9,7 @@ Two call sites:
 - `app/routers/library.py`'s `POST /api/library/sync` -- runs a sync on
   demand (Settings' "Rescan now" button, and right after Settings
   saves a new `library_folder_path`).
-- `app/main.py`'s lifespan -- runs one sync automatically at startup, as a
+- `app/startup.py`'s lifespan -- runs one sync automatically at startup, as a
   background task, when a library folder is already configured.
 
 After importing, every already-`ready` library book's KOReader `.sdr`
@@ -34,7 +34,6 @@ abort the whole sync.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import os
 import uuid
@@ -45,13 +44,12 @@ import aiosqlite
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-from app import config
 from app.config import get_docs_dir
 from app.db import Database, Reads, Transaction
 from app.services import doc_files, koreader_sidecar, library_add, library_folders, library_io, library_scan, library_tidy
 from app.services.documents import create_document_from_source
 from app.services.events import GLOBAL_TOPIC
-from app.services.extraction import delete_doc_dir, sniff_format, source_extension, source_path
+from app.services.source_files import file_sha256, same_content, sniff_format, source_extension, source_path
 
 _log = logging.getLogger(__name__)
 
@@ -100,23 +98,6 @@ def _sync_lock(app: FastAPI) -> asyncio.Lock:
     return held[1]
 
 
-async def resolve_configured_library(db: Reads) -> Path:
-    """Fetches `settings.library_folder_path` (id=1) and resolves it
-    against the host's home directory -- the same "not configured"/
-    `LibraryScanError` semantics `routers/library.py` and `routers/
-    settings.py` have always used."""
-    cur = await db.execute("SELECT library_folder_path FROM settings WHERE id = 1")
-    row = await cur.fetchone()
-    configured_path = row["library_folder_path"] if row else None
-    if not configured_path:
-        raise library_scan.LibraryScanError(
-            "Library folder path is not configured -- set it in Settings first"
-        )
-    return await library_io.run(
-        configured_path, library_scan.resolve_library_path, configured_path, config.get_host_home_dir()
-    )
-
-
 def _copy_book(src: Path, dst: Path, progress: Callable[[], None]) -> None:
     with src.open("rb") as fin, dst.open("wb") as fout:
         while chunk := fin.read(_COPY_CHUNK):
@@ -151,7 +132,7 @@ async def _import_one(app: FastAPI, library_path: Path, rel_id: str) -> None:
             library_path, _read_in_book, library_path, rel_id, doc_dir, progress=True
         )
     except BaseException:
-        delete_doc_dir(doc_dir)
+        doc_files.delete_doc_dir(doc_dir)
         raise
     stored_source_path = doc_dir / f"source.{ext}"
 
@@ -163,27 +144,6 @@ async def _import_one(app: FastAPI, library_path: Path, rel_id: str) -> None:
         filename=filename,
         library_book_id=rel_id,
     )
-
-
-def _digest(path: Path) -> str:
-    with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
-
-
-def same_content(path: Path, other: Path | tuple[int, str]) -> bool:
-    """Whether `path` holds exactly the bytes of `other`: a document's stored
-    copy of the book, or the `(size, SHA-256)` of one (`stored_identity`).
-    Sizes first, so a different file is mostly told apart without reading it.
-    Raises `OSError` when either file can't be read."""
-    size = path.stat().st_size
-    if isinstance(other, Path):
-        return other.stat().st_size == size and _digest(path) == _digest(other)
-    return other[0] == size and _digest(path) == other[1]
-
-
-def stored_identity(stored: Path) -> tuple[int, str]:
-    """`(size, SHA-256)` of a document's stored copy, for `library_ignored`."""
-    return stored.stat().st_size, _digest(stored)
 
 
 def _match_moved(
@@ -213,10 +173,10 @@ def _match_moved(
             candidates = by_size.get(path.stat().st_size)
             if not candidates:
                 continue
-            digest = _digest(path)
+            digest = file_sha256(path)
             for i, (doc_id, stored) in enumerate(candidates):
                 if stored not in digests:
-                    digests[stored] = _digest(stored)
+                    digests[stored] = file_sha256(stored)
                 if digests[stored] == digest:
                     del candidates[i]
                     # Named as `_import_one` names it: by the stored format.
@@ -466,7 +426,7 @@ async def _check_folder(library_path: Path) -> None:
 
 async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
     db: Database = app.state.db
-    library_path = await resolve_configured_library(db)
+    library_path = await library_io.resolve_configured_library(db)
     deduplicated = await _remove_duplicate_imports(app, db)
     await _put_added_locked(app, library_path)
 
@@ -562,7 +522,7 @@ async def put_added(app: FastAPI, asked: str | None = None) -> None:
 async def _put_added(app: FastAPI) -> None:
     async with _sync_lock(app):
         try:
-            if await _put_added_locked(app, await resolve_configured_library(app.state.db)):
+            if await _put_added_locked(app, await library_io.resolve_configured_library(app.state.db)):
                 tidy_soon(app)
         except library_scan.LibraryUnreachable as exc:
             await _set_status(app, LibraryStatus(reachable=False, detail=exc.detail))
@@ -622,6 +582,19 @@ async def _agree(db: Database, library_path: Path, kind: tuple[str, str]) -> Non
         await tx.execute(f"UPDATE settings SET {kind[0]} = 1, {kind[1]} = ? WHERE id = 1", (str(library_path),))
 
 
+async def book_read(app: FastAPI, doc_id: str) -> None:
+    """Called when a book was read in (`app.state.on_book_read`): only now is
+    its title known, so a library book's file can get its name, and one that
+    was added in the app goes into the folder."""
+    row = await (await app.state.db.execute(
+        "SELECT library_book_id, to_library FROM documents WHERE id = ?", (doc_id,)
+    )).fetchone()
+    if row is not None and row["library_book_id"]:
+        tidy_soon(app)
+    elif row is not None and row["to_library"]:
+        await put_added(app)
+
+
 def tidy_soon(app: FastAPI) -> None:
     """Tidies in the background: a book was read in, its details were edited,
     or tidying was turned on. Does nothing if one is about to start."""
@@ -640,7 +613,7 @@ async def _tidy_later(app: FastAPI) -> None:
         app.state.library_tidy_due = False
     async with _sync_lock(app):
         try:
-            await _tidy_locked(app, await resolve_configured_library(app.state.db))
+            await _tidy_locked(app, await library_io.resolve_configured_library(app.state.db))
         except library_scan.LibraryScanError:
             return  # no folder, or not in reach: the next sync does it
         except Exception:
@@ -654,7 +627,7 @@ async def _announce_tidy(app: FastAPI) -> None:
 
 async def tidy_preview(app: FastAPI) -> library_tidy.LibraryTidy:
     db: Database = app.state.db
-    library_path = await resolve_configured_library(db)
+    library_path = await library_io.resolve_configured_library(db)
     on, agreed = await _tidy_settings(db, library_path, _NAMES)
     plan = await library_tidy.plan(db, library_path)
     return library_tidy.LibraryTidy(
@@ -672,7 +645,7 @@ async def tidy_now(app: FastAPI) -> library_tidy.LibraryTidyResult:
     """The user agreed: tidy this folder now, and by itself from now on."""
     db: Database = app.state.db
     async with _sync_lock(app):
-        library_path = await resolve_configured_library(db)
+        library_path = await library_io.resolve_configured_library(db)
         plan = await library_tidy.plan(db, library_path)
         await _agree(db, library_path, _NAMES)
         moved, failed = await library_tidy.apply(db, library_path, plan)
@@ -685,7 +658,7 @@ async def undo_tidy(app: FastAPI) -> library_tidy.LibraryTidyResult:
     again at the next sync."""
     db: Database = app.state.db
     async with _sync_lock(app):
-        library_path = await resolve_configured_library(db)
+        library_path = await library_io.resolve_configured_library(db)
         async with db.transaction() as tx:
             await tx.execute("UPDATE settings SET organize_library = 0, tidied_folder = NULL WHERE id = 1")
         restored, failed = await library_tidy.undo(db, library_path)
@@ -695,7 +668,7 @@ async def undo_tidy(app: FastAPI) -> library_tidy.LibraryTidyResult:
 
 async def folders_preview(app: FastAPI) -> library_tidy.LibraryTidy:
     db: Database = app.state.db
-    library_path = await resolve_configured_library(db)
+    library_path = await library_io.resolve_configured_library(db)
     on, agreed = await _tidy_settings(db, library_path, _FOLDERS)
     plan = await library_folders.plan(db, library_path)
     return library_tidy.LibraryTidy(
@@ -713,7 +686,7 @@ async def folders_now(app: FastAPI) -> library_tidy.LibraryTidyResult:
     """The user agreed: a folder for each collection, now and from now on."""
     db: Database = app.state.db
     async with _sync_lock(app):
-        library_path = await resolve_configured_library(db)
+        library_path = await library_io.resolve_configured_library(db)
         plan = await library_folders.plan(db, library_path)
         await _agree(db, library_path, _FOLDERS)
         moved, failed = await library_folders.apply(db, library_path, plan)
@@ -725,7 +698,7 @@ async def undo_folders(app: FastAPI) -> library_tidy.LibraryTidyResult:
     """Every book back to the folder it came from, and collection folders off."""
     db: Database = app.state.db
     async with _sync_lock(app):
-        library_path = await resolve_configured_library(db)
+        library_path = await library_io.resolve_configured_library(db)
         async with db.transaction() as tx:
             await tx.execute(
                 "UPDATE settings SET collection_folders = 0, collection_folders_in = NULL WHERE id = 1"

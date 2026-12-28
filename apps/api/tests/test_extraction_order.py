@@ -1,10 +1,10 @@
-"""Which waiting book's text is read next (`extraction._Slots`)."""
+"""Which waiting book's text is read next (`extraction_pool._Slots`)."""
 
 from __future__ import annotations
 
 import asyncio
 
-from app.services import extraction
+from app.services import extraction_pool
 from tests.dbwrite import write
 
 
@@ -20,7 +20,7 @@ async def _start(slots, order, doc_id):
 
 
 async def test_the_opened_book_goes_first_and_the_rest_keeps_its_order():
-    slots, order = extraction._Slots(1), []
+    slots, order = extraction_pool._Slots(1), []
     async with slots.hold("busy"):
         tasks = [await _start(slots, order, d) for d in "abcd"]
         slots.open("c")
@@ -31,7 +31,7 @@ async def test_the_opened_book_goes_first_and_the_rest_keeps_its_order():
 
 
 async def test_no_more_at_once_than_there_are_slots():
-    slots, order = extraction._Slots(2), []
+    slots, order = extraction_pool._Slots(2), []
     async with slots.hold("x"):
         async with slots.hold("y"):
             task = await _start(slots, order, "a")
@@ -41,7 +41,7 @@ async def test_no_more_at_once_than_there_are_slots():
 
 
 async def test_a_cancelled_book_gives_its_place_back():
-    slots, order = extraction._Slots(1), []
+    slots, order = extraction_pool._Slots(1), []
     async with slots.hold("busy"):
         waiting = await _start(slots, order, "a")
         called = await _start(slots, order, "b")
@@ -55,7 +55,7 @@ async def test_a_cancelled_book_gives_its_place_back():
 
 
 async def test_a_place_freed_while_the_next_book_is_being_cancelled():
-    slots, order = extraction._Slots(1), []
+    slots, order = extraction_pool._Slots(1), []
     async with slots.hold("busy"):
         first = await _start(slots, order, "a")
         second = await _start(slots, order, "b")
@@ -66,7 +66,7 @@ async def test_a_place_freed_while_the_next_book_is_being_cancelled():
 
 
 async def test_an_opened_book_starts_at_once_in_an_extra_place():
-    slots, order = extraction._Slots(1, extra=1), []
+    slots, order = extraction_pool._Slots(1, extra=1), []
     async with slots.hold("busy"):
         tasks = [await _start(slots, order, d) for d in "abcd"]
         done = asyncio.Event()
@@ -96,7 +96,7 @@ async def test_an_opened_book_starts_at_once_in_an_extra_place():
 
 
 async def test_cancelling_a_book_in_an_extra_place():
-    slots, order = extraction._Slots(1, extra=1), []
+    slots, order = extraction_pool._Slots(1, extra=1), []
     async with slots.hold("busy"):
         task = await _start(slots, order, "a")
         slots.open("a")
@@ -107,8 +107,8 @@ async def test_cancelling_a_book_in_an_extra_place():
 
 
 async def test_read_next_endpoint(client, monkeypatch):
-    slots, order = extraction._Slots(1), []
-    monkeypatch.setattr(extraction, "_slots", slots)
+    slots, order = extraction_pool._Slots(1), []
+    monkeypatch.setattr(extraction_pool, "_slots", slots)
     await write(
         client.app.state.db,
         "INSERT INTO documents (id, title, filename, status, created_at) VALUES ('b', 'B', 'b.pdf', 'uploaded', '2026')"

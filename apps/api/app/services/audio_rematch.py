@@ -155,9 +155,9 @@ def _plan(folder: Path, new_hashes: dict[str, Any]) -> _Plan:
             try:
                 sig, data = _read(pair.folder / f"{pair.chunk_id}.json")
             except FileNotFoundError:
-                continue  # `_apply` finds it gone too
+                sig, data = None, {}  # the same file can be back by the time of `_apply`
             if sig != pair.sig:
-                pair.sig = (0, 0, 0)  # replaced meanwhile: `_apply` leaves it
+                pair.sig = (0, 0, 0)  # gone or replaced meanwhile: `_apply` leaves it
                 continue
             data["chunk_id"] = new_id
             (staging / f"{new_id}.json").write_text(

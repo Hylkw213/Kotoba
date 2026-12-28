@@ -7,7 +7,7 @@ the global SSE topic the same way `engine.status` already does -- see
 `services/generation.py::refresh_and_publish`. A queued document finishing
 generation on its own publishes the same event through a different path
 (`Scheduler.add_completion_listener` -> `services/generation.py::
-handle_doc_complete`, wired in `app/main.py`'s lifespan), not through this
+handle_doc_complete`, wired in `app/startup.py`'s lifespan), not through this
 router at all.
 """
 

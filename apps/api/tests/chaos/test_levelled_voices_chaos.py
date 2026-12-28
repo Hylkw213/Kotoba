@@ -21,7 +21,7 @@ import pytest
 
 from app.config import get_data_dir, get_docs_dir
 from app.engine_schemas import SynthesizeResponse
-from app.services import audio_store, mixed_voices, ogg_opus, voice_levels
+from app.services import audio_store, mixed_voices, ogg_opus, voice_levels, voice_making
 from tests.chaos.conftest import wait_until
 from tests.test_export import _chunk, _insert_doc
 
@@ -77,7 +77,7 @@ async def books(chaos_client, monkeypatch, hums, known):
     c = chaos_client
     engines = c.app.state.engines
     c.rng, c.who, c.gains, c.wrong, c.served = random.Random(0), *known, [], 0
-    monkeypatch.setattr(mixed_voices, "TRY_AGAIN_AFTER_S", (0.01, 0.02))
+    monkeypatch.setattr(voice_making, "TRY_AGAIN_AFTER_S", (0.01, 0.02))
     monkeypatch.setattr(voice_levels, "_levels", {})
 
     async def synth(engine, text, voice, _speed):

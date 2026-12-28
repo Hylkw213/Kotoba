@@ -3,7 +3,7 @@ folder on the host filesystem straight into the normal document library,
 with no manual per-book step. See `app/services/library_scan.py` for the
 two-layered path model and the recursive scan, and `app/services/
 library_sync.py` for the actual sync/import logic (also run automatically
-at API startup -- see `app/main.py`'s lifespan -- when a library folder is
+at API startup -- see `app/startup.py`'s lifespan -- when a library folder is
 already configured).
 
 This router is just the HTTP surface: `POST /api/library/sync` runs a

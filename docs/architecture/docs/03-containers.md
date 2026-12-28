@@ -25,8 +25,8 @@ be unit-tested without a DOM.
 ### The orchestrator
 
 The **API** is the part that talks to everything else. It owns
-ingestion, the synthesis scheduler, GPU arbitration, the library, exports
-and the SSE fan-out. It is a single process: the scheduler and the engine
+ingestion, the synthesis scheduler, GPU arbitration, the library, exports,
+language learning and the SSE fan-out. It is a single process: the scheduler and the engine
 manager are asyncio tasks inside it, not separate services. For a single
 user on a single box, an external queue or worker fleet would be
 infrastructure without a problem to solve — the scheduler's design (ADR 3)
@@ -50,5 +50,5 @@ on the same book (ADR 36). On a CPU there is one process per engine.
 Four, with a clear division: **SQLite** holds what the filesystem cannot
 express (job state, attempt counts, queue order, soft-delete timestamps),
 the **Document & Audio Store** holds everything large, the **Model & Voice
-Cache** is shared by every engine, and the **Library Folder** is the user's
+Cache** is shared by every engine and language learning, and the **Library Folder** is the user's
 own directory of books, which the app reads and imports but does not own.

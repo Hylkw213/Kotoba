@@ -81,16 +81,8 @@ Pool-aware surface (built in Phase 1, driven by `Scheduler` since Phase 2):
   - `list_instances(engine_id)` — one status dict per replica (this
     replica's OWN loaded/warm/availability, not the merged view).
   - `acquire_instance(instance_id)` / `unload_instance(instance_id)` —
-    `acquire`/`unload` restricted to one named replica instead of "the"
-    engine; `acquire(engine_id)` is exactly `acquire_instance(engine_id)`
+    load or unload one named replica; `acquire(engine_id)` is exactly `acquire_instance(engine_id)`
     (bare engine id == replica 0's instance id).
-  - `acquire_any(engine_id)` — picks a usable replica (an already-warm one
-    if any, else the first that VRAM admission allows loading) and returns
-    which `instance_id` it acquired, for a caller that doesn't care which
-    replica it gets, only that it gets one (not `Scheduler`'s own dispatch
-    path today -- it always knows exactly which instance_id it's targeting
-    -- but kept as the simple entry point for anything else that just
-    wants a working replica).
   - `synthesize_instance(instance_id, ...)` — `synthesize(engine_id, ...)`
     restricted to one named replica.
 
@@ -414,7 +406,7 @@ class EngineManager:
         # it) -- read by `Scheduler` to pause dispatch.
         self.vram_pressure: bool = False
         # Awaited whenever `vram_pressure` flips, so the Queue banner
-        # ("waiting for another app...") updates at once. Wired in main.py to
+        # ("waiting for another app...") updates at once. Wired in startup.py to
         # `generation.refresh_and_publish`; None in tests that don't care.
         self.on_pressure_change: Callable[[], Awaitable[object]] | None = None
         # Per-INSTANCE "why acquire() last refused to load this replica" --
@@ -543,7 +535,7 @@ class EngineManager:
 
     def _primary(self, cfg: EngineConfig) -> EngineInstance:
         """Replica 0 — what every single-instance-shaped method (`acquire`,
-        `synthesize`, `unload`) resolves a bare engine id to. See the
+        `synthesize`) resolves a bare engine id to. See the
         module docstring: this is what makes Kokoro's extra replicas
         entirely invisible to `Scheduler` and everything else in Phase 1."""
         return self._pool(cfg)[0]
@@ -727,7 +719,7 @@ class EngineManager:
         `status["id"]`'s own reason if it has one (true for replica 0,
         which is what a bare engine id's admission failure is keyed under),
         else the first reason found among its OTHER replicas, so a
-        pool-aware admission refusal (`acquire_instance`/`acquire_any` on a
+        pool-aware admission refusal (`acquire_instance` on a
         non-primary replica) still surfaces on the bare-engine-id view
         `catalog()`/`get_status()` return — "is ANYTHING in this engine's
         pool VRAM-blocked" is the only thing that view can express. For a
@@ -1002,22 +994,6 @@ class EngineManager:
                 await asyncio.wait_for(client.aclose(), timeout=5.0)
             except (asyncio.TimeoutError, Exception):
                 pass
-
-    async def unload_all(self) -> None:
-        """Unloads every currently-loaded engine, coresident included, EVERY
-        replica of it — for any caller that needs a hard "give the GPU
-        back now". `_refresh(cfg)` (not a per-instance refresh) up front
-        when nothing's cached yet so every instance in the pool has a known
-        status before the loop below decides what to unload — matching the
-        pre-pools behavior of always having a real answer, not a guess,
-        the first time an engine is asked about."""
-        async with self._lock:
-            for cfg in self.configs.values():
-                if self._cache.get(cfg.id) is None:
-                    await self._refresh(cfg)
-                for instance in self._pool(cfg):
-                    if instance.cache and instance.cache.get("loaded"):
-                        await self._unload_instance_and_wait(instance, cfg)
 
     async def _poll_once(self) -> None:
         for cfg in self.configs.values():
@@ -1348,52 +1324,9 @@ class EngineManager:
         cfg, instance = self._resolve_instance(instance_id)
         await self._acquire_instance(cfg, instance)
 
-    async def acquire_any(self, engine_id: str) -> str:
-        """Pool-aware "give me A working instance, I don't care which"
-        entry point for Phase 2's dispatcher: prefers an already-warm
-        replica if the pool has one (no `/load` round trip, picking
-        whichever has been idle longest among the warm ones — a simple
-        least-recently-used default; Phase 2 owns real dispatch policy and
-        may prefer picking by current queue depth instead once it has one),
-        else tries loading each replica in index order until one is
-        admitted by the VRAM governor. Returns the acquired instance_id, to
-        pass straight to `synthesize_instance`. Raises `EngineVramWaitError`
-        (same as `acquire`/`acquire_instance`) only if EVERY replica was
-        refused admission."""
-        cfg = self.configs.get(engine_id)
-        if cfg is None:
-            raise KeyError(f"unknown engine {engine_id!r}")
-        instances = self._pool(cfg)
-
-        # Fast path under the SAME arbitration lock `_acquire_instance` uses
-        # -- without it, "pick a warm instance" and "some other coroutine's
-        # `unload_instance` on that very instance" could interleave, handing
-        # back an instance_id that's no longer actually warm by the time
-        # the caller uses it.
-        async with self._lock:
-            for inst in instances:
-                if inst.cache is None:
-                    await self._refresh_instance(inst, cfg)
-            warm = [inst for inst in instances if inst.cache and inst.cache.get("warm")]
-            if warm:
-                warm.sort(key=lambda inst: self._last_activity.get(inst.instance_id, 0.0))
-                chosen = warm[0]
-                self.note_activity(chosen.instance_id)
-                return chosen.instance_id
-
-        last_exc: EngineVramWaitError | None = None
-        for inst in instances:
-            try:
-                await self._acquire_instance(cfg, inst)
-                return inst.instance_id
-            except EngineVramWaitError as exc:
-                last_exc = exc
-        assert last_exc is not None
-        raise last_exc
-
     async def _acquire_instance(self, cfg: EngineConfig, instance: EngineInstance) -> None:
-        """Shared implementation behind `acquire()`/`acquire_instance()`/
-        `acquire_any()` — the only place that performs the cross-engine
+        """Shared implementation behind `acquire()`/`acquire_instance()`
+        — the only place that performs the cross-engine
         eviction step, so every entry point gets the identical rule: unload
         every OTHER non-coresident engine's whole pool (never THIS engine's
         own other replicas — see `acquire_instance`'s docstring), then run
@@ -1423,19 +1356,8 @@ class EngineManager:
             await self._load_instance_and_wait(instance, cfg)
             self.note_activity(instance.instance_id)
 
-    async def unload(self, engine_id: str) -> None:
-        """Unloads `engine_id`'s replica 0 only — see `acquire()`'s
-        docstring for why that's "the" instance a bare engine id means.
-        Exactly `unload_instance(engine_id)`."""
-        cfg = self.configs.get(engine_id)
-        if cfg is None:
-            raise KeyError(f"unknown engine {engine_id!r}")
-        async with self._lock:
-            await self._unload_instance_and_wait(self._primary(cfg), cfg)
-
     async def unload_instance(self, instance_id: str) -> None:
-        """Pool-aware counterpart of `unload()` — unloads exactly the named
-        replica, leaving every sibling in its pool untouched."""
+        """Unloads exactly the named replica, leaving every sibling in its pool untouched."""
         cfg, instance = self._resolve_instance(instance_id)
         async with self._lock:
             await self._unload_instance_and_wait(instance, cfg)
@@ -1543,7 +1465,7 @@ class EngineManager:
     ) -> SynthesizeResponse:
         """Pool-aware counterpart of `synthesize()` — POSTs `/synthesize`
         to the SPECIFIC replica `instance_id` names (from `list_instances()`
-        /`acquire_any()`/`acquire_instance()`), rather than resolving a bare
+        /`acquire_instance()`), rather than resolving a bare
         engine id to replica 0. `Scheduler._run_job` (M12 Phase 2) is the
         first real caller."""
         _cfg, instance = self._resolve_instance(instance_id)

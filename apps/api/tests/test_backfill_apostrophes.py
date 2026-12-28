@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from app.services import audio_store, extraction, pronunciation
+from app.services import audio_store, pronunciation, startup_repairs
 from tests.dbwrite import write
 
 H = lambda s: hashlib.sha256(s.encode()).hexdigest()  # noqa: E731
@@ -39,7 +39,7 @@ async def test_backfill_normalization_fixes(client, data_dir):
     _audio(doc_id, bad)
     _audio(doc_id, good)
 
-    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 2
+    assert await startup_repairs.backfill_normalization_fixes(db, data_dir / "docs") == 2
 
     chunks = json.loads((doc_dir / "chunks.json").read_text())
     assert chunks[0]["normalized_text"] == "buy Nasser’s body"
@@ -59,7 +59,7 @@ async def test_backfill_normalization_fixes(client, data_dir):
 
     # Second run: no-op, file untouched.
     before = (doc_dir / "chunks.json").read_text()
-    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0
+    assert await startup_repairs.backfill_normalization_fixes(db, data_dir / "docs") == 0
     assert (doc_dir / "chunks.json").read_text() == before
 
 
@@ -81,9 +81,7 @@ async def test_backfill_regnal_and_pronunciation_version(client, data_dir):
     for c in (regnal, name_only, plain, war):
         _audio(doc_id, c)
 
-    assert pronunciation.has_affected_name("Abbas arrived")
-    assert not pronunciation.has_affected_name("The dog barked at the moon.")
-    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 3
+    assert await startup_repairs.backfill_normalization_fixes(db, data_dir / "docs") == 3
 
     chunks = json.loads((doc_dir / "chunks.json").read_text())
     assert chunks[0]["normalized_text"] == "Abbas the Second Hilmi ruled Egypt."
@@ -96,7 +94,7 @@ async def test_backfill_regnal_and_pronunciation_version(client, data_dir):
     assert [audio_store.status(c, *args) for c in chunks] == ["pending", "pending", "ready", "pending"]
 
     before = (doc_dir / "chunks.json").read_text()
-    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0
+    assert await startup_repairs.backfill_normalization_fixes(db, data_dir / "docs") == 0
     assert (doc_dir / "chunks.json").read_text() == before
 
 
@@ -138,7 +136,7 @@ async def test_backfill_dashes(client, data_dir):
         _audio(doc_id, c)
 
     # spaced: stored text already matches normalize(); only its hash is the old plain one
-    n = await extraction.backfill_normalization_fixes(db, data_dir / "docs")
+    n = await startup_repairs.backfill_normalization_fixes(db, data_dir / "docs")
     chunks = json.loads((doc_dir / "chunks.json").read_text())
     assert chunks[0]["normalized_text"] == "reverse Sykes-Picot now"
     assert chunks[0]["text_hash"] == PH("reverse Sykes-Picot now")
@@ -152,7 +150,7 @@ async def test_backfill_dashes(client, data_dir):
     assert audio_store.status(chunks[3], *args) == "ready"
 
     before = (doc_dir / "chunks.json").read_text()
-    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0
+    assert await startup_repairs.backfill_normalization_fixes(db, data_dir / "docs") == 0
     assert (doc_dir / "chunks.json").read_text() == before
 
 
@@ -177,7 +175,7 @@ async def test_backfill_gives_a_dutch_book_its_numbers_back(client, data_dir):
     )
     _audio(doc_id, plain)
 
-    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 1  # n1 only gains its language
+    assert await startup_repairs.backfill_normalization_fixes(db, data_dir / "docs") == 1  # n1 only gains its language
     chunks = json.loads((doc_dir / "chunks.json").read_text())
     assert chunks[0]["normalized_text"] == src
     assert chunks[0]["language"] == "nl"
@@ -185,7 +183,7 @@ async def test_backfill_gives_a_dutch_book_its_numbers_back(client, data_dir):
     assert audio_store.status(chunks[1], doc_id, "kokoro", "af", audio_store.BASE_SPEED) == "ready"
 
     before = (doc_dir / "chunks.json").read_text()
-    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0
+    assert await startup_repairs.backfill_normalization_fixes(db, data_dir / "docs") == 0
     assert (doc_dir / "chunks.json").read_text() == before
 
 
@@ -209,13 +207,13 @@ async def test_backfill_numbers_next_to_letters(client, data_dir):
     for c in (water, apart):
         _audio(doc_id, c)
 
-    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 1
+    assert await startup_repairs.backfill_normalization_fixes(db, data_dir / "docs") == 1
     chunks = json.loads((doc_dir / "chunks.json").read_text())
     assert chunks[0]["normalized_text"] == "drink H two O now"
     assert chunks[1] == apart
     args = (doc_id, "kokoro", "af", audio_store.BASE_SPEED)
     assert [audio_store.status(c, *args) for c in chunks] == ["pending", "ready"]
-    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0
+    assert await startup_repairs.backfill_normalization_fixes(db, data_dir / "docs") == 0
 
 
 async def test_backfill_reads_money_and_fractions_right(client, data_dir):
@@ -238,7 +236,70 @@ async def test_backfill_reads_money_and_fractions_right(client, data_dir):
         "INSERT INTO documents (id, title, filename, status, created_at) "
         "VALUES ('doc-money', 't', 't.epub', 'ready', '2024-01-01T00:00:00Z')",
     )
-    await extraction.backfill_normalization_fixes(db, data_dir / "docs")
+    await startup_repairs.backfill_normalization_fixes(db, data_dir / "docs")
     stored = json.loads((doc_dir / "chunks.json").read_text())
     assert [c["normalized_text"] for c in stored] == ["Add two and a half cups.", "It cost five million dollars.", "Cuesta £5."]
-    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0
+    assert await startup_repairs.backfill_normalization_fixes(db, data_dir / "docs") == 0
+
+
+async def test_a_book_in_order_is_read_once(client, data_dir, monkeypatch):
+    """Reading every book at every start took seconds with a big library. A
+    book that changed since, or a rule that did, is still looked at."""
+    db, docs = client.app.state.db, data_dir / "docs"
+    path = docs / "doc-once" / "chunks.json"
+    path.parent.mkdir(parents=True)
+    fine = {**_chunk("c0", "Nothing odd here."), "language": "en"}
+    path.write_text(json.dumps([fine]))
+    await write(
+        db,
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES ('doc-once', 't', 't.epub', 'ready', '2024-01-01T00:00:00Z')",
+    )
+    looked = []
+    real = pronunciation.chunk_hash
+    monkeypatch.setattr(pronunciation, "chunk_hash", lambda t: looked.append(t) or real(t))
+
+    async def run():
+        looked.clear()
+        return await startup_repairs.backfill_normalization_fixes(db, docs), len(looked)
+
+    assert await run() == (0, 1)
+    assert await run() == (0, 0)
+
+    # A restored or older book under the same name.
+    path.write_text(json.dumps([_chunk("c0", "buy Nasserʼs body")]))
+    assert await run() == (1, 1)
+    assert await run() == (0, 1)  # what was just written is checked once
+    assert await run() == (0, 0)
+
+    monkeypatch.setattr(startup_repairs, "_rules", lambda: "a newer textpipe")
+    assert await run() == (0, 1)
+    assert await run() == (0, 0)
+
+    # Damaged, or unknown rules (no source to read): look, as always.
+    (docs / ".checked-chunks.json").write_text("[]")
+    assert await run() == (0, 1)
+    monkeypatch.setattr(startup_repairs, "_rules", lambda: None)
+    assert await run() == (0, 1)
+    assert await run() == (0, 1)
+
+
+async def test_a_title_like_the_file_name_is_read_once(client, data_dir, monkeypatch):
+    db, docs = client.app.state.db, data_dir / "docs"
+    text = docs / "doc-title" / "text.json"
+    text.parent.mkdir(parents=True)
+    text.write_text(json.dumps({"title": "Emma"}))
+    await write(
+        db,
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES ('doc-title', 'Emma', 'Emma.epub', 'ready', '2024-01-01T00:00:00Z')",
+    )
+    asked = []
+    real = startup_repairs.resolve_title
+    monkeypatch.setattr(startup_repairs, "resolve_title", lambda *a: asked.append(a) or real(*a))
+    for _ in range(3):
+        assert await startup_repairs.backfill_titles(db, docs) == 0
+    assert len(asked) == 1
+    # The file was renamed: its text may have a better title than the new name.
+    await write(db, "UPDATE documents SET title = 'emma-1815', filename = 'emma-1815.epub' WHERE id = 'doc-title'")
+    assert await startup_repairs.backfill_titles(db, docs) == 1

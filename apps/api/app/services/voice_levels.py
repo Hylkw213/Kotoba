@@ -21,14 +21,11 @@ import threading
 from collections.abc import Sequence
 from pathlib import Path
 from statistics import median
-from typing import TYPE_CHECKING
 
 from app.atomic_write import write_atomic
 from app.config import get_data_dir
-from app.services import audio_store, ogg_opus
-
-if TYPE_CHECKING:
-    from app.services.audio_store import Part
+from app.services import audio_parts, ogg_opus
+from app.services.audio_parts import Part
 
 _log = logging.getLogger(__name__)
 
@@ -86,7 +83,7 @@ def measure(audio: Path | bytes) -> tuple[float, float] | None:
 
 def _read(opus: Path) -> Part | None:
     try:
-        return audio_store.read_part(opus)
+        return audio_parts.read_part(opus)
     except OSError:
         return None
 

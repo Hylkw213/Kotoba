@@ -23,7 +23,8 @@ from app.models import Document, DocumentFormat
 from app.services import book_details, doc_language, early_text
 from app.services.background import track_background_task
 from app.services.export import read_skip_credits
-from app.services.extraction import run_extraction, source_extension, source_path, title_from_filename
+from app.services.extraction import run_extraction
+from app.services.source_files import source_extension, source_path, title_from_filename
 
 _FORMATS = frozenset(get_args(DocumentFormat))
 
@@ -41,11 +42,11 @@ def _format_from_filename(filename: str) -> DocumentFormat:
 
 
 def find_cover_path(doc_id: str) -> Path | None:
-    """The doc's `cover.<ext>` file, if `app/services/extraction.py`'s
-    cover generation (or its `backfill_covers` migration) has produced one
+    """The doc's `cover.<ext>` file, if `app/services/covers.py`
+    (or `startup_repairs.backfill_covers`) has produced one
     -- purely a filesystem fact, no DB column (see `Document.has_cover`'s
     docstring in app/models.py). At most one `cover.*` ever exists per doc
-    (`_generate_cover` removes any stale one before writing a new one), so
+    (`generate_cover` removes any stale one before writing a new one), so
     the first glob match is authoritative."""
     return next(iter((get_docs_dir() / doc_id).glob("cover.*")), None)
 
@@ -156,16 +157,11 @@ async def fetch_doc_row(
 
 
 async def _extract(app: FastAPI, *, db: Database, doc_id: str, **kwargs: Any) -> None:
-    """`run_extraction`, and then a library book's file can get its name:
-    only now is the title known (services/library_tidy.py)."""
-    from app.services import library_sync  # it imports this module
-
+    """`run_extraction`, and then whoever waits for the book hears of it: the
+    library folder (`library_sync.book_read`, set in `app/startup.py`). A callback,
+    because that module makes books through this one."""
     await run_extraction(db=db, doc_id=doc_id, **kwargs)
-    row = await (await db.execute("SELECT library_book_id, to_library FROM documents WHERE id = ?", (doc_id,))).fetchone()
-    if row is not None and row["library_book_id"]:
-        library_sync.tidy_soon(app)
-    elif row is not None and row["to_library"]:
-        await library_sync.put_added(app)
+    await app.state.on_book_read(app, doc_id)
 
 
 async def create_document_from_source(
@@ -190,7 +186,7 @@ async def create_document_from_source(
     background task -- exactly what `upload_document` always did.
 
     Takes `app` rather than `Request` so a caller with no request of its
-    own (the library sync's startup background task, see `app/main.py`'s
+    own (the library sync's startup background task, see `app/startup.py`'s
     lifespan) can call this too -- everything this function needs
     (`app.state.db`/`bus`/`background_tasks`) is reachable the same way
     either kind of caller reaches it (`request.app` for a request handler).

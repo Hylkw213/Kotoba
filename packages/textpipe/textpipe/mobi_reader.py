@@ -879,9 +879,6 @@ class MobiBook:
 
     # -- the EpubBook interface ------------------------------------------------
 
-    def has_member(self, name: str) -> bool:
-        return name in self._by_path
-
     def read_member(self, name: str, *, limit: int | None = None, strict: bool = False) -> bytes | None:
         if name in self._part_numbers:
             data = self._text.read(self._part_numbers[name])

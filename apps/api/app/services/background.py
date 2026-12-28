@@ -29,6 +29,12 @@ def start_task(coro) -> asyncio.Task:
     return task
 
 
+def running_tasks() -> list[asyncio.Task]:
+    """What `start_task` started and is not done, for the shutdown."""
+    loop = asyncio.get_running_loop()  # tests run the app in a loop each
+    return [t for t in _started if not t.done() and t.get_loop() is loop]
+
+
 def track_background_task(app: FastAPI, coro) -> None:
     """Same fire-and-forget tracking as `track_background` below, for a
     call site that only has `app` (not a `Request`) -- e.g. `routers/

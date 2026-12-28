@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import os
 import sys
-from dataclasses import dataclass
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -26,80 +25,10 @@ from common.guard import (  # noqa: E402
     duration_in_bounds,
     spoken_length,
     synthesize_with_guard,
-    word_coverage,
 )
 
 
-@dataclass
-class _Word:
-    char_start: int
-    char_end: int
-
-
-def _words_for(text: str) -> list[_Word]:
-    """Word spans for every whitespace-delimited token in `text`, the way
-    a forced aligner would emit them (spans never include the separating
-    whitespace)."""
-    words = []
-    i = 0
-    for tok in text.split(" "):
-        start = text.index(tok, i)
-        end = start + len(tok)
-        words.append(_Word(char_start=start, char_end=end))
-        i = end
-    return words
-
-
 SENTENCE = "The quick brown fox jumps over the lazy dog, and then it runs away into the forest."
-
-
-def test_word_coverage_full_alignment_is_1_0_despite_spaces_and_punctuation():
-    words = _words_for(SENTENCE)
-    coverage = word_coverage(words, SENTENCE)
-    assert coverage == 1.0
-
-
-def test_word_coverage_half_words_missing_is_about_half():
-    words = _words_for(SENTENCE)
-    half = words[: len(words) // 2]
-    coverage = word_coverage(half, SENTENCE)
-    # Roughly half of the non-whitespace characters are covered; allow
-    # some slack since word lengths vary.
-    assert 0.35 <= coverage <= 0.65
-
-
-def test_word_coverage_no_words_is_0_0():
-    assert word_coverage([], SENTENCE) == 0.0
-    assert word_coverage(None, SENTENCE) == 0.0
-
-
-def test_word_coverage_empty_text_is_1_0_trivially():
-    assert word_coverage([], "") == 1.0
-    assert word_coverage(None, "") == 1.0
-
-
-def test_word_coverage_whitespace_only_text_is_1_0():
-    # No countable (non-whitespace) characters at all -> trivially "fully
-    # covered" regardless of words, matching the empty-text case.
-    assert word_coverage(None, "   \t\n  ") == 1.0
-
-
-def test_word_coverage_ignores_gaps_that_are_pure_whitespace():
-    text = "hello world"
-    words = [_Word(char_start=0, char_end=5), _Word(char_start=6, char_end=11)]
-    assert word_coverage(words, text) == 1.0
-
-
-def test_word_coverage_overlapping_spans_merge_correctly():
-    text = "abcdefghij"
-    words = [_Word(char_start=0, char_end=6), _Word(char_start=4, char_end=10)]
-    assert word_coverage(words, text) == 1.0
-
-
-def test_word_coverage_clamps_out_of_range_spans():
-    text = "abc"
-    words = [_Word(char_start=-5, char_end=100)]
-    assert word_coverage(words, text) == 1.0
 
 
 def test_duration_in_bounds_unaffected_by_coverage_fix():

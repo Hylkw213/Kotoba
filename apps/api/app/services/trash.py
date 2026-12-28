@@ -6,7 +6,7 @@ only" (`documents.ephemeral`) documents left behind idle for
 `EPHEMERAL_IDLE_HOURS` (the frontend deletes one the moment it's closed;
 this catches a tab closed mid-listen).
 
-Run on a periodic loop from `app/main.py`'s lifespan (`_trash_purge_loop`),
+Run on a periodic loop from `app/startup.py`'s lifespan (`_trash_purge_loop`),
 not triggered by any request -- like `library_sync`'s startup sync, a
 single bad row must never abort the batch or crash the loop, so every
 per-row failure is logged and skipped rather than raised.
@@ -25,8 +25,8 @@ from fastapi import FastAPI
 
 from app.config import get_docs_dir
 from app.db import Database
-from app.services import doc_files, library_io, library_scan, library_sync
-from app.services.extraction import source_path
+from app.services import doc_files, library_io, library_scan
+from app.services.source_files import same_content, source_path, stored_identity
 
 _log = logging.getLogger(__name__)
 
@@ -123,7 +123,7 @@ def _unlink_if_same(path: Path, stored: Path) -> None:
     was in the trash (#263). Raises `OSError` when that can't be told."""
     if not path.exists():
         return
-    if library_sync.same_content(path, stored):
+    if same_content(path, stored):
         path.unlink(missing_ok=True)
     else:
         _log.info("trash purge: %s is another book now; leaving it", path)
@@ -151,7 +151,7 @@ async def _delete_library_source(db: Database, library_book_id: str, doc_dir: Pa
         _log.warning("trash purge: no stored copy of %r to compare; leaving the library file", library_book_id)
         return
     try:
-        library_path = await library_sync.resolve_configured_library(db)
+        library_path = await library_io.resolve_configured_library(db)
         library_file = await library_io.run(
             library_path, library_scan.resolve_book_path, library_path, library_book_id
         )
@@ -166,7 +166,7 @@ async def _delete_library_source(db: Database, library_book_id: str, doc_dir: Pa
 
 async def _keep_ignoring(db: Database, library_book_id: str, stored: Path) -> None:
     try:
-        size, sha256 = await asyncio.to_thread(library_sync.stored_identity, stored)
+        size, sha256 = await asyncio.to_thread(stored_identity, stored)
     except OSError:
         return
     async with db.transaction() as tx:

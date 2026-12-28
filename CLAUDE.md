@@ -158,7 +158,7 @@ Python runtime that the bundled `uv` builds on first run in
 `~/.local/share/kotoba/runtime/`: a CPU or ROCm flavor
 (`src/gpu.js`), from the pinned lock files in `apps/desktop/runtime/`.
 Kotoba's own Python source ships in the app and goes on `PYTHONPATH`.
-See ADR 25 and ADR 28, `docs/native-desktop-plan.md`, and
+See ADR 25 and ADR 28, `docs/archive/native-desktop-plan.md`, and
 `apps/desktop/README.md` for day-to-day developer notes.
 
 - **Dev loop**: `just dev-app` runs the app with live reload -- Vite HMR
@@ -211,12 +211,17 @@ See ADR 25 and ADR 28, `docs/native-desktop-plan.md`, and
 ## Extraction pipeline
 
 `apps/api/app/services/extraction.py` runs `textpipe.pipeline.run` in a
-`ProcessPoolExecutor` (module-level pool, created in the app lifespan) so a
-slow PDF doesn't block the event loop. `textpipe`'s `progress_cb` is a
+`ProcessPoolExecutor` (`extraction_pool.py`: made by the first import, gone
+again when idle) so a slow PDF doesn't block the event loop. `textpipe`'s `progress_cb` is a
 plain sync callback invoked *inside the worker process*; it's bridged back
 to the API's asyncio loop via a `multiprocessing.Manager().Queue()` plus a
 drain thread (`loop.run_in_executor` + `call_soon_threadsafe`) — see that
 file's docstring before changing the progress-reporting shape.
+
+What the api starts and stops, in order, is `apps/api/app/startup.py`:
+register the stop next to the start. No two services may import each other,
+also not from inside a function (`tests/test_import_circles.py`): move what
+both need to a module below them, or pass a callback in.
 
 `apps/api/pyproject.toml` depends on `textpipe` via
 `[tool.uv.sources] textpipe = { path = "../../packages/textpipe", editable

@@ -101,12 +101,16 @@ def test_repeated_passages_each_get_their_own_file(data_dir):
     assert _sounds(chunks) == [None, *texts, None]
 
 
+def _padded(chunk_id: str):
+    return audio_store._levelled_path(audio_store.opus_path(DOC, *KOKORO, chunk_id), 400, "webm")[0]
+
+
 def test_padded_copies_of_moved_audio_are_dropped(data_dir):
     for c in _write_chunks(TEXTS[:3]):
         _add_audio(c)
-        audio_store.padded_path(DOC, *KOKORO, c["id"], "webm", 400).write_text(c["text"])
+        _padded(c["id"]).write_text(c["text"])
     chunks, _ = _reextract([TEXTS[0], "New.", *TEXTS[1:3]])
-    left = [audio_store.padded_path(DOC, *KOKORO, c["id"], "webm", 400).exists() for c in chunks]
+    left = [_padded(c["id"]).exists() for c in chunks]
     assert left == [True, False, False, False]
 
 
@@ -253,3 +257,26 @@ async def test_rows_follow_the_audio(client):
         await audio_rematch.sync_rows(tx, DOC, done)
     row = await audio_store.get_chunk_audio(db, DOC, "chunk-00004", *KOKORO)
     assert row["status"] == "failed" and row["attempts"] == 3
+
+
+def test_a_part_that_is_back_after_the_plan_keeps_its_timings(data_dir, monkeypatch):
+    """A part changing voice is out of the folder for a moment, and then the
+    very same file (a hard link) is back. Its audio used to be moved to the new
+    part without the timings (found by the chaos tests)."""
+    old = _write_chunks(["a", "b"])
+    for c in old:
+        _add_audio(c)
+    real, reads = audio_rematch._read, []
+
+    def read(path):
+        reads.append(path.name)
+        if reads.count("chunk-00000.json") == 2 and path.name == "chunk-00000.json":  # 1: `_pairs_in`
+            raise FileNotFoundError(path)
+        return real(path)
+
+    monkeypatch.setattr(audio_rematch, "_read", read)
+    chunks, _ = _reextract(["new", "a", "b"])
+    assert reads.count("chunk-00000.json") == 2
+    folder = audio_store.chunk_audio_dir(DOC, *KOKORO)
+    assert {p.stem for p in folder.glob("*.opus")} == {p.stem for p in folder.glob("*.json")}
+    assert _sounds(chunks)[2] == "b"

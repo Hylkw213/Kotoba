@@ -1,12 +1,12 @@
 """`GET /api/engines`, `GET /api/health`, `GET /api/gpu`,
-`POST /api/engines/{id}/load|unload`,
+`POST /api/engines/{id}/load`,
 `GET /api/engines/{id}/voices/{voice_id}/preview.opus`.
 
 Status/voices come from `app.state.engines` (`EngineManager`), which polls
 each engine's `/health` + `/info` + `/voices` every 10s and caches the
 merged result (see `app/services/engines.py`) — this router just serves
 that cache (filling on demand if empty) rather than hitting the engines
-itself, and drives arbitration (`acquire`/`unload`) through the same
+itself, and drives arbitration (`acquire`) through the same
 manager the scheduler uses, so there's exactly one place that talks GPU
 arbitration.
 """
@@ -187,15 +187,6 @@ async def load_engine(engine_id: str, request: Request, if_room: bool = False) -
     # `engine.status` SSE.
     track_acquire(request, engine_id)
     return {"accepted": True}
-
-
-@router.post("/api/engines/{engine_id}/unload")
-async def unload_engine(engine_id: str, request: Request) -> dict:
-    mgr: EngineManager = request.app.state.engines
-    if engine_id not in mgr.configs:
-        raise HTTPException(404, f"unknown engine {engine_id!r}")
-    await mgr.unload(engine_id)
-    return {"unloaded": True}
 
 
 @router.get("/api/engines/{engine_id}/voices/{voice_id}/preview.opus")
@@ -464,13 +455,6 @@ async def pace_voice(engine_id: str, body: _PaceVoiceIn, request: Request) -> di
     """One of the engine's voices, speaking slower or faster."""
     mgr = _engine_mgr(request, engine_id)
     r = await _call_engine(mgr, engine_id, "POST", "/voices/paces", body.model_dump())
-    return r.json()
-
-
-@router.post("/api/engines/{engine_id}/voices/{voice_id}/install")
-async def install_voice(engine_id: str, voice_id: str, request: Request) -> dict:
-    mgr = _engine_mgr(request, engine_id)
-    r = await _call_engine(mgr, engine_id, "POST", _voice_path(voice_id, "/install"))
     return r.json()
 
 

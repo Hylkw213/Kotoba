@@ -15,11 +15,11 @@ _API = Path(__file__).resolve().parents[1]
 _SCRIPT = """
 import asyncio, os, sys, time
 from pathlib import Path
-from app.services import extraction, import_preview
+from app.services import extraction, import_preview, extraction_pool
 async def main():
-    extraction.init_pool()
-    manager = extraction.get_manager()
-    worker = await extraction.run_in_pool(os.getpid)
+    extraction_pool.init_pool()
+    manager = extraction_pool.get_manager()
+    worker = await extraction_pool.run_in_pool(os.getpid)
     try:
         await import_preview._read(Path("missing.epub"), Path("."))
     except Exception:

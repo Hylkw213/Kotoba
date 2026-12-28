@@ -25,7 +25,7 @@ be made. It goes with the audio, and every change to it is made under
 `audio_store.AUDIO_DELETE_LOCK`, together with the files.
 
 A stretch of the book can also be given a voice by hand (`set_range`). Its
-parts are made one by one in the background, in that voice's own folder, and
+parts are made one by one in the background (`voice_making`), in that voice's own folder, and
 linked in as they land: until then the old audio plays."""
 
 from __future__ import annotations
@@ -42,19 +42,15 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any
 
-import httpx
 from fastapi import FastAPI
 
 from app.atomic_write import write_atomic
 from app.config import get_docs_dir
 from app.services import audio_store, chunk_store
-from app.services.engines import EngineUnreachableError
 
 _log = logging.getLogger(__name__)
 
 OWN_SPEED = audio_store.OWN_SPEED
-TRY_AGAIN_AFTER_S = (2.0, 10.0)  # a part is tried once more than this has entries
-GIVE_UP_AFTER = 3
 Voice = tuple[str, str]  # (engine id, voice id)
 # chunk id -> its new sidecar (None = no audio left under this voice)
 Changes = dict[str, dict[str, Any] | None]
@@ -70,7 +66,7 @@ def lock(app: FastAPI) -> asyncio.Lock:
     return held[1]
 
 
-async def _to_the_end(func: Callable[..., Any], *args: Any) -> Any:
+async def to_the_end(func: Callable[..., Any], *args: Any) -> Any:
     """`func` in a thread, also waited for when cancelled: a thread goes on,
     and with `lock` let go it would move files for a voice the book has left."""
     work = asyncio.ensure_future(asyncio.to_thread(func, *args))
@@ -164,7 +160,7 @@ def _folder(doc_id: str, voice: Voice, speed: float = audio_store.BASE_SPEED) ->
     return audio_store.chunk_audio_dir(doc_id, *voice, speed)
 
 
-def _sidecar(folder: Path, chunk_id: str) -> dict[str, Any] | None:
+def sidecar_of(folder: Path, chunk_id: str) -> dict[str, Any] | None:
     """The part's sidecar, if it has both of its files."""
     if not (folder / f"{chunk_id}.opus").exists():
         return None
@@ -174,7 +170,7 @@ def _sidecar(folder: Path, chunk_id: str) -> dict[str, Any] | None:
         return None
 
 
-def _made_by(sidecar: dict[str, Any], folder_voice: Voice) -> Voice:
+def made_by(sidecar: dict[str, Any], folder_voice: Voice) -> Voice:
     return (sidecar.get("engine_id") or folder_voice[0], sidecar.get("voice_id") or folder_voice[1])
 
 
@@ -203,18 +199,18 @@ def _keep(doc_id: str, current: Voice, hashes: dict[str, Any], parts: dict[str, 
     folder, own = _folder(doc_id, current), _folder(doc_id, current, OWN_SPEED)
     derived, derived_own = _derived(folder), _derived(own)
     out: Changes = {}
-    for chunk_id, made_by in parts.items():
-        voice: Voice = (made_by[0], made_by[1])
-        here = _sidecar(folder, chunk_id)
+    for chunk_id, wanted in parts.items():
+        voice: Voice = (wanted[0], wanted[1])
+        here = sidecar_of(folder, chunk_id)
         if here is not None and here.get("text_hash") != hashes.get(chunk_id):
             here = None
-        if here is not None and _made_by(here, current) == voice:
+        if here is not None and made_by(here, current) == voice:
             continue
         src = _folder(doc_id, source or voice)
-        sidecar = _sidecar(src, chunk_id) if src != folder else None
+        sidecar = sidecar_of(src, chunk_id) if src != folder else None
         if sidecar is None or sidecar.get("text_hash") != hashes.get(chunk_id):
             continue
-        if here is not None and _made_by(here, current) == current:
+        if here is not None and made_by(here, current) == current:
             _put_pair(folder, own, chunk_id, derived_own)
         _put_pair(src, folder, chunk_id, derived)
         out[chunk_id] = sidecar
@@ -231,10 +227,10 @@ def _release(doc_id: str, voice: Voice, only: set[str] | None = None) -> Changes
         chunk_id = jpath.name[: -len(".json")]
         if only is not None and chunk_id not in only:
             continue
-        sidecar = _sidecar(folder, chunk_id)
-        if sidecar is None or _made_by(sidecar, voice) == voice:
+        sidecar = sidecar_of(folder, chunk_id)
+        if sidecar is None or made_by(sidecar, voice) == voice:
             continue
-        mine = _sidecar(own, chunk_id)
+        mine = sidecar_of(own, chunk_id)
         if mine is not None:
             _put_pair(own, folder, chunk_id, derived)
         else:
@@ -259,7 +255,7 @@ def _change_voice_sync(
 ) -> list[tuple[Voice, Changes]]:
     with audio_store.AUDIO_DELETE_LOCK:
         chunks = _chunks_now(doc_id)
-        from_index = _index_of(chunks, chunk_id, sentence_id)
+        from_index = index_of(chunks, chunk_id, sentence_id)
         hashes = {c["id"]: c.get("text_hash") for c in chunks}
         before = {c["id"] for c in chunks if c["index"] < from_index}
         state = load_state(doc_id)
@@ -268,9 +264,9 @@ def _change_voice_sync(
         if keep:
             folder = _folder(doc_id, old)
             for part in (c["id"] for c in chunks if c["id"] in before):
-                sidecar = _sidecar(folder, part)
+                sidecar = sidecar_of(folder, part)
                 if sidecar is not None and sidecar.get("text_hash") == hashes[part]:
-                    parts[part] = list(_made_by(sidecar, old))
+                    parts[part] = list(made_by(sidecar, old))
         # Nothing should be kept in the new folder yet; the app can have been
         # killed in the middle of an earlier change to it.
         # The old one can hold some that `state` doesn't list: of chapters a
@@ -285,7 +281,7 @@ def _change_voice_sync(
         return [(new, left), (new, _keep(doc_id, new, hashes, parts, old)), (old, _release(doc_id, old))]
 
 
-async def _sync(app: FastAPI, doc_id: str, results: list[tuple[Voice, Changes]]) -> None:
+async def sync_rows(app: FastAPI, doc_id: str, results: list[tuple[Voice, Changes]]) -> None:
     """Brings the `chunk_audio` rows and the scheduler in step."""
     for voice, changes in results:
         await settle_rows(app.state.db, doc_id, changes, voice)
@@ -324,7 +320,7 @@ async def settle_rows(
             return {}
         folder, out = _folder(doc_id, voice), {}
         for chunk_id in chunk_ids:
-            sidecar = _sidecar(folder, chunk_id) if chunk_id in hashes else None
+            sidecar = sidecar_of(folder, chunk_id) if chunk_id in hashes else None
             if sidecar is not None and sidecar.get("text_hash") == hashes[chunk_id]:  # not of older text
                 out[chunk_id] = sidecar
         return out
@@ -374,7 +370,7 @@ async def settle_doc(db: Any, doc_id: str) -> None:
         for folder in audio.glob(f"*/*/{audio_store.speed_key(audio_store.BASE_SPEED)}"):
             for path in folder.glob("*.json"):
                 chunk_id = path.name[: -len(".json")]
-                sidecar = _sidecar(folder, chunk_id)
+                sidecar = sidecar_of(folder, chunk_id)
                 if sidecar is not None and chunk_id in hashes and sidecar.get("text_hash") == hashes[chunk_id]:
                     out.add((chunk_id, folder.parent.parent.name, folder.parent.name))
         return out
@@ -425,14 +421,14 @@ def books_using(voice: Voice) -> set[str]:
     return found
 
 
-async def _chunks(doc_id: str) -> list[dict[str, Any]]:
+async def chunks_of(doc_id: str) -> list[dict[str, Any]]:
     try:
         return await chunk_store.load_chunks(doc_id)
     except FileNotFoundError:
         return []
 
 
-def _index_of(chunks: list[dict[str, Any]], chunk_id: str | None, sentence_id: str | None) -> int:
+def index_of(chunks: list[dict[str, Any]], chunk_id: str | None, sentence_id: str | None) -> int:
     """The part being listened to; 0 (nothing heard yet) when not known."""
     for c in chunks:
         if c["id"] == chunk_id if chunk_id else sentence_id in c.get("sentence_ids", ()):
@@ -449,13 +445,13 @@ async def change_voice(
     try:
         row = await (await app.state.db.execute("SELECT keep_earlier_voices FROM settings WHERE id = 1")).fetchone()
         keep = row is None or bool(row["keep_earlier_voices"])
-        results = await _to_the_end(_change_voice_sync, doc_id, old, new, chunk_id, sentence_id, keep)
-        await _sync(app, doc_id, results)
+        results = await to_the_end(_change_voice_sync, doc_id, old, new, chunk_id, sentence_id, keep)
+        await sync_rows(app, doc_id, results)
     except Exception:  # noqa: BLE001
         _log.warning("keeping earlier parts of %r in their voice failed", doc_id, exc_info=True)
 
 
-def _errors(app: FastAPI) -> dict[str, str]:
+def errors(app: FastAPI) -> dict[str, str]:
     held = getattr(app.state, "mixed_voices_errors", None)
     if held is None:
         held = app.state.mixed_voices_errors = {}
@@ -482,7 +478,7 @@ def _set_range_sync(
         return [(current, _release(doc_id, current, chosen))]
 
 
-def _land_sync(
+def land_sync(
     doc_id: str, current: Voice, chunk_id: str, text_hash: Any, voice: Voice
 ) -> tuple[bool, list[tuple[Voice, Changes]]]:
     """`voice` has audio of the part now: the book plays it from here on.
@@ -499,15 +495,15 @@ def _land_sync(
         else:
             changes = _keep(doc_id, current, {chunk_id: text_hash}, {chunk_id: voice}, None)
             parts[chunk_id] = list(voice)
-        now = _sidecar(_folder(doc_id, current), chunk_id)
-        if now is None or _made_by(now, current) != voice or now.get("text_hash") != text_hash:
+        now = sidecar_of(_folder(doc_id, current), chunk_id)
+        if now is None or made_by(now, current) != voice or now.get("text_hash") != text_hash:
             return False, [(current, changes)]
         pending = {c: v for c, v in state["pending"].items() if c != chunk_id}
         _save_state(doc_id, {**state, "parts": parts, "pending": pending})
         return True, [(current, changes)]
 
 
-def _give_up_sync(doc_id: str, voice: Voice, chunk_id: str | None) -> None:
+def give_up_sync(doc_id: str, voice: Voice, chunk_id: str | None) -> None:
     """Leaves the part (None: all of them) still to be made in `voice` as it is."""
     with audio_store.AUDIO_DELETE_LOCK:
         state = load_state(doc_id)
@@ -521,169 +517,12 @@ async def set_range(
     app: FastAPI, doc_id: str, current: Voice, chunks: list[dict[str, Any]], voice: Voice | None
 ) -> None:
     """`chunks` are to play in `voice`; None = in the book's own voice, made
-    when the listener gets there. Call with `lock` held, then `start_making`."""
-    _errors(app).pop(doc_id, None)
-    results = await _to_the_end(_set_range_sync, doc_id, current, {c["id"]: c.get("text_hash") for c in chunks}, voice)
-    await _sync(app, doc_id, results)
+    when the listener gets there. Call with `lock` held, then `voice_making.start_making`."""
+    errors(app).pop(doc_id, None)
+    results = await to_the_end(_set_range_sync, doc_id, current, {c["id"]: c.get("text_hash") for c in chunks}, voice)
+    await sync_rows(app, doc_id, results)
     if results:
         app.state.scheduler.retarget(doc_id)
-
-
-async def _book_voice(app: FastAPI, doc_id: str) -> Voice | None:
-    row = await (await app.state.db.execute("SELECT engine_id, voice_id FROM documents WHERE id=? AND deleted_at IS NULL", (doc_id,))).fetchone()
-    return (row["engine_id"], row["voice_id"]) if row and row["engine_id"] and row["voice_id"] else None
-
-
-async def _next_to_make(app: FastAPI, doc_id: str, pending: dict[str, Any]) -> str:
-    """The first waiting part from where the listener is (the saved position),
-    then those before it: a whole book can be waiting."""
-    row = await (await app.state.db.execute("SELECT position_sentence_id FROM documents WHERE id=?", (doc_id,))).fetchone()
-    chunks = await _chunks(doc_id)
-    at = _index_of(chunks, None, row["position_sentence_id"]) if row and row["position_sentence_id"] else 0
-    waiting = [c for c in chunks if c["id"] in pending]
-    if not waiting:
-        return next(iter(pending))  # parts the book doesn't have any more
-    return next((c for c in waiting if c["index"] >= at), waiting[0])["id"]
-
-
-async def _make(app: FastAPI, doc_id: str, chunk: dict[str, Any], voice: Voice) -> None:
-    from app.services.export import _synthesize_at_native_speed
-
-    key = (doc_id, chunk["id"], *voice, audio_store.BASE_SPEED)
-    try:
-        await app.state.engines.acquire(voice[0])
-        await _synthesize_at_native_speed(
-            db=app.state.db, engines=app.state.engines, doc_id=doc_id, chunk=chunk,
-            engine_id=voice[0], voice_id=voice[1],
-        )
-    finally:
-        # The queue may have been making the same part, or the book gone to
-        # this voice or away from it: the row says what is there now.
-        await settle_row(
-            app.state.db, doc_id, chunk["id"], voice,
-            unmark=key not in app.state.scheduler._job_tasks
-        )
-
-
-async def _why(app: FastAPI, exc: Exception, voice: Voice) -> str:
-    """Why parts couldn't be made, as a sentence a listener can act on: the
-    exception's own text is an httpx or engine message (#216). The log has
-    the exception."""
-    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
-        return "The voice for these parts was deleted."
-    try:
-        known = {v.get("id") for v in await app.state.engines.voices(voice[0])}
-    except Exception:  # noqa: BLE001 -- an engine that is down says nothing here
-        known = set()
-    if known and voice[1] not in known:
-        return "The voice for these parts was deleted."
-    if isinstance(exc, (EngineUnreachableError, httpx.TransportError)):
-        return "The speech engine isn't running."
-    return "The speech engine couldn't make them."
-
-
-async def make_pending(app: FastAPI, doc_id: str) -> None:
-    """Makes the parts waiting for a voice, from the listener's position on,
-    one at a time so that the part being listened to never waits long. A part
-    that can't be made keeps the voice it had; after `GIVE_UP_AFTER` in a row the rest of that voice is
-    left too. Stops for a book in the trash (`start_making` goes on when it
-    is back)."""
-    tries: dict[tuple[str, Voice], int] = {}
-    failed_in_a_row = 0
-    while True:
-        pending = (await asyncio.to_thread(load_state, doc_id))["pending"]
-        if not pending or await _book_voice(app, doc_id) is None:
-            return
-        while app.state.engines.vram_pressure:
-            await asyncio.sleep(5)
-        chunk_id = await _next_to_make(app, doc_id, pending)
-        voice: Voice = (pending[chunk_id][0], pending[chunk_id][1])
-        try:
-            chunk = next((c for c in await _chunks(doc_id) if c["id"] == chunk_id), None)
-            if chunk is None:
-                await asyncio.to_thread(_give_up_sync, doc_id, voice, chunk_id)
-                continue
-            await _make(app, doc_id, chunk, voice)
-            async with lock(app):
-                current = await _book_voice(app, doc_id)
-                if current is None:
-                    return
-                landed, results = await _to_the_end(
-                    _land_sync, doc_id, current, chunk_id, chunk.get("text_hash"), voice
-                )
-                await _sync(app, doc_id, results)
-                if landed:
-                    failed_in_a_row = 0
-                    continue
-            wanted = (await asyncio.to_thread(load_state, doc_id))["pending"].get(chunk_id)
-            if wanted != list(voice):
-                continue  # chosen differently meanwhile
-            raise RuntimeError("the audio didn't match the part")
-        except Exception as exc:  # noqa: BLE001
-            n = tries.get((chunk_id, voice), 0)
-            tries[chunk_id, voice] = n + 1
-            _log.warning("making %s of %r in %r failed (%d)", chunk_id, doc_id, voice, n + 1, exc_info=n == 0)
-            if not (get_docs_dir() / doc_id).is_dir():
-                return
-            if n < len(TRY_AGAIN_AFTER_S) and failed_in_a_row == 0:
-                await asyncio.sleep(TRY_AGAIN_AFTER_S[n])
-                continue
-            failed_in_a_row += 1
-            _errors(app)[doc_id] = await _why(app, exc, voice)
-            everything = failed_in_a_row >= GIVE_UP_AFTER
-            await asyncio.to_thread(_give_up_sync, doc_id, voice, None if everything else chunk_id)
-            if everything:
-                failed_in_a_row = 0
-
-
-def start_making(app: FastAPI, doc_id: str, *, check: bool = False) -> None:
-    """Has `make_pending` run, once more if it is already busy with this
-    book: it may just have found nothing left to do. `check`: `settle_doc`
-    first."""
-    tasks = getattr(app.state, "mixed_voices_tasks", None)
-    if tasks is None:
-        tasks = app.state.mixed_voices_tasks = {}
-    if doc_id in tasks:
-        tasks[doc_id][1] = True
-        tasks[doc_id][2] |= check
-        return
-
-    async def run() -> None:
-        try:
-            while tasks[doc_id][1]:
-                tasks[doc_id][1] = False
-                if tasks[doc_id][2]:
-                    tasks[doc_id][2] = False
-                    await settle_doc(app.state.db, doc_id)
-                await make_pending(app, doc_id)
-        except Exception:  # noqa: BLE001
-            _log.warning("making parts of %r in another voice stopped", doc_id, exc_info=True)
-        finally:
-            del tasks[doc_id]
-
-    def ended(_task: Any) -> None:
-        if tasks.get(doc_id) is entry:  # cancelled before `run` began: no `finally`
-            del tasks[doc_id]
-
-    entry: list[Any] = [None, True, check]
-    tasks[doc_id] = entry
-    entry[0] = asyncio.create_task(run())
-    app.state.background_tasks.add(entry[0])
-    entry[0].add_done_callback(app.state.background_tasks.discard)
-    entry[0].add_done_callback(ended)
-
-
-async def resume(app: FastAPI) -> int:
-    """At startup: goes on with the books that had parts to make. All books
-    with a mix are checked: the app can have been stopped between moving a
-    part's audio and writing its row."""
-    def waiting() -> list[str]:
-        return [p.parent.parent.name for p in get_docs_dir().glob("*/audio/mix.json")]
-
-    docs = await asyncio.to_thread(waiting)
-    for doc_id in docs:
-        start_making(app, doc_id, check=True)
-    return len(docs)
 
 
 def _plays_sync(
@@ -700,11 +539,11 @@ def _plays_sync(
     kept: dict[str, dict[str, Any]] = {}
     has_own = set()
     for chunk_id in state["parts"]:
-        sidecar = _sidecar(folder, chunk_id) if chunk_id in hashes else None
-        if sidecar is None or sidecar.get("text_hash") != hashes[chunk_id] or _made_by(sidecar, current) == current:
+        sidecar = sidecar_of(folder, chunk_id) if chunk_id in hashes else None
+        if sidecar is None or sidecar.get("text_hash") != hashes[chunk_id] or made_by(sidecar, current) == current:
             continue
         kept[chunk_id] = sidecar
-        mine = _sidecar(own, chunk_id)
+        mine = sidecar_of(own, chunk_id)
         if mine is not None and mine.get("text_hash") == hashes[chunk_id]:
             has_own.add(chunk_id)
     return state, kept, has_own
@@ -714,7 +553,7 @@ def mix_id(kept: dict[str, dict[str, Any]], current: Voice) -> str | None:
     """Changes with which part plays in which voice; None = one voice."""
     if not kept:
         return None
-    parts = sorted((c, *_made_by(s, current)) for c, s in kept.items())
+    parts = sorted((c, *made_by(s, current)) for c, s in kept.items())
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
 
 
@@ -741,7 +580,7 @@ async def describe(
         }
     state, kept, has_own = await asyncio.to_thread(_plays_sync, doc_id, current, chunks)
     pending = state["pending"]
-    plays = {c: _made_by(s, current) for c, s in kept.items()}
+    plays = {c: made_by(s, current) for c, s in kept.items()}
     counts = Counter(plays.values())
     segments: list[dict[str, Any]] = []
     for i, c in enumerate(chunks):
@@ -765,5 +604,5 @@ async def describe(
         "waiting": [i for i, c in enumerate(chunks) if c["id"] in pending],
         "mix_id": mix_id(kept, current),
         "remake_parts": len(remake), "remake_seconds": round(sum(float(s.get("duration_s") or 0) for s in remake), 1),
-        "error": _errors(app).get(doc_id),
+        "error": errors(app).get(doc_id),
     }

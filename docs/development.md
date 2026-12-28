@@ -236,7 +236,7 @@ npm ffmpeg rsync`. Don't run `up`/`dev`/`smoke` through `just remote` while
 something else already holds `127.0.0.1:8000`/`:8101` on that machine.
 
 Release packages (`scripts/release-app.sh`, `just release-aur`) are built
-on that machine too; see `docs/desktop-app-plan.md`. When lock files change
+on that machine too; see `docs/archive/desktop-app-plan.md`. When lock files change
 (textpipe, api or Kokoro dependencies), rerun
 `scripts/lock-desktop-runtime.sh` and commit `apps/desktop/runtime/`;
 `release-app.sh` refuses stale ones.

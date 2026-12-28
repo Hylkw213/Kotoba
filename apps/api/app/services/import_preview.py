@@ -2,7 +2,7 @@
 text is.
 
 Reading a book's text takes from seconds to minutes and only a few books are
-read at once (`extraction._slots`), so in a big import most books wait. What
+read at once (`extraction_pool._slots`), so in a big import most books wait. What
 the library shows of a book is in its file and quick to read, so it is read
 first, in one process of its own: never behind the text workers, and without
 the sentence model they each keep loaded.
@@ -23,7 +23,9 @@ from typing import Any
 
 
 from app.db import Database
+from app.services.book_details import METADATA_VERSION
 from app.services.child_process import exit_with_parent
+from app.services.covers import generate_cover
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 _log = logging.getLogger(__name__)
@@ -33,7 +35,7 @@ _turn: asyncio.Lock | None = None
 
 
 def close() -> None:
-    """Ends the process. `extraction` calls this when it ends its own; the
+    """Ends the process. `extraction_pool` calls this when it ends its own; the
     next import starts a new one."""
     global _pool, _turn
     pool, _pool, _turn = _pool, None, None
@@ -44,10 +46,8 @@ def close() -> None:
 def _read_in_worker(source: str, doc_dir: str) -> dict[str, Any]:
     from textpipe.metadata import read_metadata
 
-    from app.services.extraction import _generate_cover
-
     meta = read_metadata(source)
-    _generate_cover(Path(source), Path(doc_dir))
+    generate_cover(Path(source), Path(doc_dir))
     return meta
 
 
@@ -75,8 +75,6 @@ async def _read(source: Path, doc_dir: Path) -> dict[str, Any]:
 async def run(db: Database, bus: EventBus, doc_id: str, doc_dir: Path, source: Path) -> None:
     """Never raises: without a preview the book shows its file name until its
     text has been read."""
-    from app.services.book_details import METADATA_VERSION
-
     try:
         meta = await _read(source, doc_dir)
         # Not once the text is done: the title found there is the better one.

@@ -94,7 +94,7 @@ class Document(BaseModel):
     # The imported file's path relative to the library folder root, set
     # only for documents auto-imported from the configured library folder
     # (see app/services/library_sync.py -- via `POST /api/library/sync` or
-    # the startup sync in app/main.py's lifespan), NULL/None for every
+    # the startup sync in app/startup.py's lifespan), NULL/None for every
     # plain upload. The frontend uses this to split the sidebar's
     # "Documents" (NULL) and "Library" (non-NULL) tabs (see App.tsx).
     library_book_id: str | None = None
@@ -107,7 +107,7 @@ class Document(BaseModel):
     # read time from `doc_dir.glob("cover.*")` (see `services/documents.py::
     # row_to_document`), the same way `format` is derived from `filename`
     # -- no DB column/migration needed, since this is purely a filesystem
-    # fact (see `app/services/extraction.py`'s cover-generation code).
+    # fact (see `app/services/covers.py`).
     has_cover: bool = False
     # The cover file's mtime in integer ms (None without a cover); clients
     # append it as `?v=` to `GET /api/docs/{id}/cover` so the URL is
@@ -534,11 +534,6 @@ class ExportStarted(BaseModel):
     resumed_from: dict[str, int] | None = None
     # Only sent for an export that was running already.
     already_running: bool = False
-
-
-class ChunkReadiness(BaseModel):
-    chunk_id: str
-    status: ChunkAudioStatus = "pending"
 
 
 class SentencePositions(BaseModel):

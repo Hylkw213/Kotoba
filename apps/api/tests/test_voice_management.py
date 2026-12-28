@@ -1,4 +1,4 @@
-"""`/api/engines/{id}/voices/...` install/delete/blend proxy routes."""
+"""`/api/engines/{id}/voices/...` delete/blend proxy routes."""
 
 from __future__ import annotations
 
@@ -54,10 +54,6 @@ class VoiceEngine:
                      "installed": True, "removable": True, "blend": body["components"]}
                 self.fake.voices.append(v)
                 return httpx.Response(201, json=v)
-            if method == "POST":
-                v = next(v for v in self.fake.voices if v["id"] == parts[1])
-                v["installed"] = True
-                return httpx.Response(200, json=v)
             self.fake.voices = [v for v in self.fake.voices if v["id"] != parts[1]]
             return httpx.Response(204)
         return self.fake.handle(request)
@@ -92,19 +88,7 @@ async def _add_doc(client, doc_id, voice_id, deleted_at=None):
     )
 
 
-async def test_install_proxies_and_refreshes_cache(client):
-    eng = _swap(client)
-    await client.get("/api/engines")  # prime cache
-    r = await client.post(f"/api/engines/{ENGINE_ID}/voices/af_bella/install")
-    assert r.status_code == 200 and r.json()["installed"] is True
-    assert ("POST", "/voices/af_bella/install") in eng.calls
-    entry = (await client.get("/api/engines")).json()[0]
-    bella = next(v for v in entry["voices"] if v["id"] == "af_bella")
-    assert bella.get("installed", True) is True
-    assert "supports_voice_management" in entry and "supports_blends" in entry
-
-
-async def test_install_publishes_engine_status(client):
+async def test_deleting_a_voice_publishes_engine_status(client):
     _swap(client)
     mgr = client.app.state.engines
     await client.get("/api/engines")
@@ -116,9 +100,7 @@ async def test_install_publishes_engine_status(client):
         return await orig(topic, event, payload)
 
     mgr.bus.publish = spy
-    await client.post(f"/api/engines/{ENGINE_ID}/voices/af_bella/install")
     # deleting a blend changes the voice list, so a status event must go out
-    published.clear()
     r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/af_blend_1")
     assert r.status_code == 204
     assert "engine.status" in published
@@ -126,7 +108,6 @@ async def test_install_publishes_engine_status(client):
 
 async def test_unknown_engine_404(client):
     _swap(client)
-    assert (await client.post("/api/engines/nope/voices/x/install")).status_code == 404
     assert (await client.delete("/api/engines/nope/voices/x")).status_code == 404
     r = await client.post("/api/engines/nope/voices/blends", json={"name": "a", "components": []})
     assert r.status_code == 404
@@ -136,7 +117,7 @@ async def test_engine_errors_pass_through(client):
     eng = _swap(client)
     for status in (400, 404, 409, 501, 502):
         eng.fail = (status, f"boom {status}")
-        r = await client.post(f"/api/engines/{ENGINE_ID}/voices/af_bella/install")
+        r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/af_bella")
         assert r.status_code == status and r.json()["detail"] == f"boom {status}"
 
 
@@ -231,7 +212,7 @@ async def test_delete_preset_used_by_book_allowed(client):
 async def test_unreachable_engine_502(client):
     eng = _swap(client)
     eng.fake.set_unreachable(True)
-    r = await client.post(f"/api/engines/{ENGINE_ID}/voices/af_bella/install")
+    r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/af_bella")
     assert r.status_code == 502
 
 
@@ -243,10 +224,10 @@ async def test_voice_ids_cant_break_or_escape_the_engine_path(client):
     r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/a%08b")
     assert r.status_code == 404, r.text
     eng.fail = (404, "unknown voice")
-    r = await client.post(f"/api/engines/{ENGINE_ID}/voices/..%3Funload/install")
+    r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/..%3Funload")
     assert r.status_code == 404, r.text
     # One path segment, `?` included: not `/voices/..` with a query string.
-    assert ("POST", "/voices/..?unload/install") in eng.calls
+    assert ("DELETE", "/voices/..?unload") in eng.calls
 
 
 async def test_design_take_loads_the_engine_and_saving_lists_the_voice(client):

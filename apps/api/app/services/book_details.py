@@ -20,7 +20,7 @@ from typing import Any
 
 
 from app.db import Database
-from app.services.extraction import source_path
+from app.services.source_files import source_path
 
 _log = logging.getLogger(__name__)
 

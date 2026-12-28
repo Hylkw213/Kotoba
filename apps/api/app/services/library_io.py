@@ -30,6 +30,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from app import config
+from app.db import Reads
+from app.services import library_scan
 from app.services.library_scan import LibraryUnreachable
 
 _log = logging.getLogger(__name__)
@@ -155,3 +158,20 @@ async def run(folder: Path | str, fn: Callable[..., Any], *args: Any, progress: 
     if is_unreachable_error(value):
         raise LibraryUnreachable(folder) from value
     raise value
+
+
+async def resolve_configured_library(db: Reads) -> Path:
+    """Fetches `settings.library_folder_path` (id=1) and resolves it
+    against the host's home directory -- the same "not configured"/
+    `LibraryScanError` semantics `routers/library.py` and `routers/
+    settings.py` have always used."""
+    cur = await db.execute("SELECT library_folder_path FROM settings WHERE id = 1")
+    row = await cur.fetchone()
+    configured_path = row["library_folder_path"] if row else None
+    if not configured_path:
+        raise library_scan.LibraryScanError(
+            "Library folder path is not configured -- set it in Settings first"
+        )
+    return await run(
+        configured_path, library_scan.resolve_library_path, configured_path, config.get_host_home_dir()
+    )

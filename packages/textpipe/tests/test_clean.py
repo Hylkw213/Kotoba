@@ -44,13 +44,13 @@ def test_join_lines_paragraph():
 
 
 def test_strip_bracket_citations():
-    assert clean.strip_citations("A claim [12] and another [3-5].") == "A claim and another."
-    assert clean.strip_citations("Multiple refs [3, 5, 9] here.") == "Multiple refs here."
+    assert clean.clean_box_text(["A claim [12] and another [3-5]."]) == "A claim and another."
+    assert clean.clean_box_text(["Multiple refs [3, 5, 9] here."]) == "Multiple refs here."
 
 
 def test_strip_author_year_citations():
     text = "This was shown (Smith et al., 2020) to be true (Jones, 2019)."
-    result = clean.strip_citations(text)
+    result = clean.clean_box_text([text])
     assert "Smith" not in result
     assert "Jones" not in result
     assert "2020" not in result
@@ -76,7 +76,7 @@ def test_strip_superscript_markers():
 
 def test_strip_urls():
     text = "See https://example.com/path?x=1 for details."
-    assert "https://" not in clean.strip_urls(text)
+    assert "https://" not in clean.clean_box_text([text])
 
 
 def test_should_stitch_cross_page():
@@ -105,9 +105,9 @@ def test_clean_box_text_full_pipeline():
 
 
 def test_strip_urls_keeps_trailing_punctuation():
-    assert clean.strip_urls("See https://x.org/a. Next") == "See . Next"
-    assert clean.strip_urls("(see https://x.org/a), ok") == "(see ), ok"
-    assert clean.strip_urls("go https://x.org/a?q=1;") == "go ;"
+    assert clean.clean_box_text(["See https://x.org/a. Next"]) == "See . Next"
+    assert clean.clean_box_text(["(see https://x.org/a), ok"]) == "(see ), ok"
+    assert clean.clean_box_text(["go https://x.org/a?q=1;"]) == "go ;"
 
 
 @pytest.mark.parametrize(

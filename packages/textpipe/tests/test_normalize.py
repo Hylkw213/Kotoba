@@ -500,7 +500,7 @@ def test_fix_regnal_is_idempotent():
 # --- dashes -----------------------------------------------------------------
 import pytest
 
-from textpipe.normalize import fix_dashes, map_norm_to_src, normalize as _norm
+from textpipe.normalize import map_norm_to_src, normalize as _norm
 
 
 @pytest.mark.parametrize(
@@ -541,11 +541,6 @@ def test_dash_spans_tile():
     nt = _norm("in 1914–18 war")
     s, e = map_norm_to_src(nt, nt.text.index("to"), nt.text.index("to") + 2)
     assert "–" in "in 1914–18 war"[s:e]
-
-
-def test_fix_dashes_idempotent():
-    assert fix_dashes("Sykes–Picot, a – b, c—") == "Sykes-Picot, a – b, c—"
-    assert fix_dashes(fix_dashes("A–B")) == "A-B"
 
 
 def test_numbers_are_spelled_out_in_english_only():

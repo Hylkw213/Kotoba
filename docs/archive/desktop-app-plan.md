@@ -4,7 +4,7 @@ Status: in progress, started 2026-09-29. Branch `easy-install`.
 
 > **2026-10-27: the Docker parts of this plan are superseded.** The app
 > now runs the api and Kokoro natively, with no Docker and no GHCR images
-> (ADR 28, `docs/native-desktop-plan.md`). The Docker-era module
+> (ADR 28, `docs/archive/native-desktop-plan.md`). The Docker-era module
 > contracts below (`src/docker.js`, `src/stack.js`, compose files) no
 > longer exist. They're kept as a record. "Needs the owner" below is
 > current.

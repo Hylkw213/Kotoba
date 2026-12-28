@@ -128,7 +128,7 @@ Kotoba, documented first in the README. Key choices:
 
 ## Source
 
-`apps/desktop/`, `docs/desktop-app-plan.md`
+`apps/desktop/`, `docs/archive/desktop-app-plan.md`
 
 - **2026-12-08**: the first public release is **0.1.0** after all. The
   repository was recreated with a scrubbed history before going public,

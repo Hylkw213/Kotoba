@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from app.config import get_docs_dir
-from app.services import audio_rematch, audio_retention, audio_store, mixed_voices
+from app.services import audio_rematch, audio_retention, audio_store, mixed_voices, voice_making
 from tests.test_export import CHUNKS, _insert_doc, _write_doc_files
 
 DOC = "d-mix"
@@ -102,7 +102,7 @@ async def test_without_a_part_the_saved_position_is_used(book):
     db = book.app.state.db
     async with db.transaction() as tx:
         await tx.execute("UPDATE documents SET position_sentence_id=? WHERE id=?", (CHUNKS[2]["sentence_ids"][0], DOC))
-    start = mixed_voices._index_of(CHUNKS, None, CHUNKS[2]["sentence_ids"][0])
+    start = mixed_voices.index_of(CHUNKS, None, CHUNKS[2]["sentence_ids"][0])
     await _switch(book, ALLOY, None)
     assert _heard(ALLOY) == [f"af_heart-{i}" if i < start else None for i in range(6)]
 
@@ -248,10 +248,10 @@ def made(book, monkeypatch):
     async def acquire(_engine_id):
         pass
 
-    monkeypatch.setattr("app.services.export._synthesize_at_native_speed", synth)
+    monkeypatch.setattr("app.services.part_synthesis.make_part", synth)
     monkeypatch.setattr(book.app.state.engines, "acquire", acquire)
-    monkeypatch.setattr(mixed_voices, "TRY_AGAIN_AFTER_S", (0.0, 0.0))
-    monkeypatch.setattr(mixed_voices, "start_making", lambda *_: None)  # the tests say when
+    monkeypatch.setattr(voice_making, "TRY_AGAIN_AFTER_S", (0.0, 0.0))
+    monkeypatch.setattr(voice_making, "start_making", lambda *_: None)  # the tests say when
     return made
 
 
@@ -267,14 +267,14 @@ async def test_a_stretch_gets_another_voice_and_the_old_one_plays_until_then(boo
     m = await _range(book, 0, 1, "af_bella")
     assert _timeline(m)[0] == ("af_bella", 0, 2, 2)
     assert _heard(NOVA) == before
-    await mixed_voices.make_pending(book.app, DOC)
+    await voice_making.make_pending(book.app, DOC)
     assert _heard(NOVA) == ["af_bella-0", "af_bella-1", *before[2:]]
     m = (await book.get(f"/api/docs/{DOC}/mixed-voices")).json()
     assert _timeline(m) == [("af_bella", 0, 2, 0), (ALLOY, 2, 4, 0), (NOVA, 4, 6, 0)]
     # Back to a voice that has the audio still: nothing is made.
     made.clear()
     await _range(book, 0, 1, HEART)
-    await mixed_voices.make_pending(book.app, DOC)
+    await voice_making.make_pending(book.app, DOC)
     assert _heard(NOVA) == before and made == []
 
 
@@ -291,7 +291,7 @@ async def test_removing_while_it_is_being_made_stops_that(book, made):
     await _three_voices(book)
     await _range(book, 0, 3, "af_bella")
     await _range(book, 1, 3, None)
-    await mixed_voices.make_pending(book.app, DOC)
+    await voice_making.make_pending(book.app, DOC)
     assert made == [("af_bella", CHUNKS[0]["id"])]
 
 
@@ -299,7 +299,7 @@ async def test_a_voice_change_of_the_book_keeps_what_was_chosen_earlier(book, ma
     await _three_voices(book)
     await _range(book, 0, 3, "af_bella")
     await _switch(book, "af_sky", 3)
-    await mixed_voices.make_pending(book.app, DOC)
+    await voice_making.make_pending(book.app, DOC)
     assert _heard("af_sky") == ["af_bella-0", "af_bella-1", "af_bella-2", None, None, None]
 
 
@@ -311,8 +311,8 @@ async def test_when_making_fails_the_old_audio_stays_and_it_says_so(book, made, 
     async def broken(**_):
         raise RuntimeError("engine down")
 
-    monkeypatch.setattr("app.services.export._synthesize_at_native_speed", broken)
-    await mixed_voices.make_pending(book.app, DOC)
+    monkeypatch.setattr("app.services.part_synthesis.make_part", broken)
+    await voice_making.make_pending(book.app, DOC)
     m = (await book.get(f"/api/docs/{DOC}/mixed-voices")).json()
     assert m["error"] == "The speech engine couldn't make them." and _heard(NOVA) == before
     assert _timeline(m)[0] == (HEART, 0, 2, 0)
@@ -332,9 +332,9 @@ async def test_a_deleted_voice_is_named_as_the_reason(book, made, monkeypatch, h
     async def voices(_engine_id):
         return [{"id": NOVA}, {"id": HEART}]
 
-    monkeypatch.setattr("app.services.export._synthesize_at_native_speed", broken)
+    monkeypatch.setattr("app.services.part_synthesis.make_part", broken)
     monkeypatch.setattr(book.app.state.engines, "voices", voices)
-    await mixed_voices.make_pending(book.app, DOC)
+    await voice_making.make_pending(book.app, DOC)
     m = (await book.get(f"/api/docs/{DOC}/mixed-voices")).json()
     assert m["error"] == "The voice for these parts was deleted."
 
@@ -360,14 +360,14 @@ async def test_starting_again_repairs_a_part_whose_row_was_never_written(book):
     db = book.app.state.db
     async with db.transaction() as tx:
         await tx.execute("DELETE FROM chunk_audio WHERE doc_id=? AND chunk_id=?", (DOC, CHUNKS[2]["id"]))
-    await mixed_voices.resume(book.app)
+    await voice_making.resume(book.app)
     await asyncio.wait([book.app.state.mixed_voices_tasks[DOC][0]])
     rows = await db.execute_fetchall("SELECT 1 FROM chunk_audio WHERE doc_id=? AND status='ready'", (DOC,))
     assert len(rows) == 6
 
 
 async def test_work_cancelled_before_it_began_can_start_again(book):
-    mixed_voices.start_making(book.app, DOC)
+    voice_making.start_making(book.app, DOC)
     task = book.app.state.mixed_voices_tasks[DOC][0]
     task.cancel()
     await asyncio.wait([task])
@@ -401,7 +401,7 @@ async def test_a_cancelled_change_is_finished_before_the_next_one_starts():
         go_on.wait(5)
         done.append(True)
 
-    task = asyncio.create_task(mixed_voices._to_the_end(move))
+    task = asyncio.create_task(mixed_voices.to_the_end(move))
     await asyncio.to_thread(began.wait, 5)
     task.cancel()
     await asyncio.sleep(0.05)
@@ -426,12 +426,12 @@ async def test_parts_are_made_from_where_the_listener_is(book, made, monkeypatch
     async with book.app.state.db.transaction() as tx:
         await tx.execute("UPDATE documents SET position_sentence_id=? WHERE id=?", (CHUNKS[2]["sentence_ids"][0], DOC))
     waiting = {CHUNKS[i]["id"]: ["kokoro", NOVA] for i in (0, 1, 2, 4)}
-    assert await mixed_voices._next_to_make(book.app, DOC, waiting) == CHUNKS[2]["id"]
+    assert await voice_making._next_to_make(book.app, DOC, waiting) == CHUNKS[2]["id"]
     del waiting[CHUNKS[2]["id"]]
-    assert await mixed_voices._next_to_make(book.app, DOC, waiting) == CHUNKS[4]["id"]
+    assert await voice_making._next_to_make(book.app, DOC, waiting) == CHUNKS[4]["id"]
     del waiting[CHUNKS[4]["id"]]
-    assert await mixed_voices._next_to_make(book.app, DOC, waiting) == CHUNKS[0]["id"]
-    assert await mixed_voices._next_to_make(book.app, DOC, {"gone": ["kokoro", NOVA]}) == "gone"
+    assert await voice_making._next_to_make(book.app, DOC, waiting) == CHUNKS[0]["id"]
+    assert await voice_making._next_to_make(book.app, DOC, {"gone": ["kokoro", NOVA]}) == "gone"
 
 
 async def test_one_voice_also_counts_for_chapters_still_being_read_in(book):

@@ -1,13 +1,17 @@
 ## Data and storage
 
 ```
-data/app.sqlite                      documents, chunk_audio, jobs, settings, library_ignored
+data/app.sqlite                      documents, chunk_audio, jobs, settings, collections,
+                                     bookmarks, book_references, words, ...
 data/docs/<id>/source.<ext>          pdf, epub, mobi, docx, md or txt
 data/docs/<id>/text.json             chapters, blocks, sentences
 data/docs/<id>/chunks.json           TTS-ready chunks + per-chunk text_hash
+data/docs/<id>/reference.json        the translation beside it, for a book being learned
 data/docs/<id>/images/               deduplicated, size-capped
 data/docs/<id>/audio/<engine>/<voice>/<speed>/<chunk>.opus + .json [+ .webm]
 data/docs/<id>/exports/<export_id>.m4b|.mp3
+data/learning/dictionaries/          one SQLite file per pair of languages
+data/learning/clips/                 words and sentences said out loud
 models/hf/                           shared Hugging Face cache
 ```
 

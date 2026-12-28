@@ -92,9 +92,6 @@ class GeneratedBook:
     def __exit__(self, *exc) -> None:
         self.close()
 
-    def has_member(self, name: str) -> bool:
-        return name in self._data
-
     def read_member(self, name: str, *, limit: int | None = None, strict: bool = False) -> bytes | None:
         return self._data.get(name)
 

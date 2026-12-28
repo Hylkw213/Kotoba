@@ -79,7 +79,7 @@ share one runtime.
 ### Language learning
 
 The Python packages are part of the runtime above. The models and
-dictionaries are downloaded only when a book first needs them (ADR 0050);
+dictionaries are downloaded only when a book first needs them (ADR 0053);
 Kotoba doesn't redistribute them. The list of JLPT levels is shipped with the
 app.
 

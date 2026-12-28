@@ -21,7 +21,7 @@ import pytest
 
 from app.config import get_docs_dir
 from app.db import open_db
-from app.services import audio_store, chunk_pause, export
+from app.services import audio_store, chunk_pause, export, part_synthesis
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from tests.fake_engine import FakeEngine, make_transport
@@ -202,7 +202,7 @@ async def test_export_m4b_has_3_chapters_and_correct_total_duration(data_dir, tm
 
 
 async def test_synthesize_at_native_speed_honors_engine_meta_degraded(data_dir, tmp_path):
-    """Regression test: `export._synthesize_at_native_speed` must mark a
+    """Regression test: `part_synthesis.make_part` must mark a
     chunk `degraded` when the engine's own `meta.degraded=True` says so,
     even though the export-side duration heuristic (`_is_degraded`) sees
     nothing wrong with this short, in-bounds chunk."""
@@ -217,7 +217,7 @@ async def test_synthesize_at_native_speed_honors_engine_meta_degraded(data_dir, 
     try:
         await _insert_doc(db, doc_id)
         await mgr.acquire("kokoro")
-        await export._synthesize_at_native_speed(
+        await part_synthesis.make_part(
             db=db, engines=mgr, doc_id=doc_id, chunk=chunk, engine_id="kokoro", voice_id="v1",
         )
         row = await audio_store.get_chunk_audio(db, doc_id, chunk["id"], "kokoro", "v1", 1.0)
@@ -274,7 +274,7 @@ async def test_synthesize_at_native_speed_guards_against_normalized_text_not_sou
     try:
         await _insert_doc(db, doc_id)
         await mgr.acquire("kokoro")
-        await export._synthesize_at_native_speed(
+        await part_synthesis.make_part(
             db=db, engines=mgr, doc_id=doc_id, chunk=chunk, engine_id="kokoro", voice_id="v1",
         )
         assert kokoro.synth_calls

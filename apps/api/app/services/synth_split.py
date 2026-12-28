@@ -2,7 +2,7 @@
 
 textpipe keeps every chunk's `normalized_text` within the engine limit when
 a book is imported, but normalization rules change over time and
-`extraction.backfill_normalization_fixes` rewrites stored chunks in place
+`startup_repairs.backfill_normalization_fixes` rewrites stored chunks in place
 ("235-8" -> "two hundred and thirty-five to eight", "Pelagius II" ->
 "Pelagius the Second"), which can push a chunk a few characters past the
 limit. The engine then 400s, deterministically, and the part can never be

@@ -269,14 +269,14 @@ async def test_title_falls_back_to_first_heading_when_pdf_has_no_title_metadata(
 
 
 async def test_backfill_titles_updates_existing_ready_docs(client, data_dir):
-    """The startup backfill (app.main's lifespan -> extraction.backfill_titles)
+    """The startup backfill (app.main's lifespan -> startup_repairs.backfill_titles)
     retroactively fixes docs extracted before documents.title tracked the
     PDF's own title: a `ready` doc whose title still equals its filename
     stem gets it re-derived from its already-written text.json, with no
     re-extraction needed. Second call is a no-op (idempotent)."""
     import json
 
-    from app.services.extraction import backfill_titles
+    from app.services.startup_repairs import backfill_titles
 
     db = client.app.state.db
     doc_dir = data_dir / "docs" / "doc-legacy"
@@ -924,7 +924,7 @@ async def test_put_position_reaches_the_phone_stream_with_its_device(client):
 
 def test_upload_names_are_read_the_same_on_every_os():
     # Windows' Path would read "a:b.pdf" as drive "a:" + "b.pdf".
-    from app.services.extraction import filename_name
+    from app.services.source_files import filename_name
 
     assert filename_name("a:b.pdf").stem == "a:b"
     assert filename_name("..\\..\\evil.pdf").stem == "evil"

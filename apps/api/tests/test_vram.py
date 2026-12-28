@@ -529,7 +529,10 @@ async def test_room_for_loading_ahead_never_counts_on_unloading(used_mb, room):
 async def test_an_engine_that_would_replace_another_has_no_room():
     book = FakeEngine("book", "http://book.test", coresident=False)
     blend = FakeEngine("blend", "http://blend.test", coresident=True)
-    mgr = EngineManager(EventBus(), _configs(book, blend), transport=make_transport([book, blend]))
+    mgr = EngineManager(
+        EventBus(), _configs(book, blend), transport=make_transport([book, blend]),
+        vram_reader=FakeVramReader(VramUsage(used_mb=1000, total_mb=20000)),
+    )
     try:
         await mgr.acquire("book")
         assert mgr.has_room_for("blend") is False and mgr.has_room_for("book") is True

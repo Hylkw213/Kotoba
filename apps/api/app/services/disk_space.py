@@ -10,7 +10,7 @@ Kotoba: not the engine's, not the part's. This module
 - remembers that the disk is full (`report_full`), until a part's audio is
   saved again (`report_ok`), and tells its listeners when that changes, so
   the player and the Queue page hear of it from the `generation.queue`
-  event (wired in `app/main.py`);
+  event (wired in `app/startup.py`);
 - gives the text the user sees (`describe`), with the space that is free.
 
 A data folder Kotoba can't write to (a read-only mount, a disk Linux

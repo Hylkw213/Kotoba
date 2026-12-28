@@ -500,7 +500,7 @@ async def test_sync_library_skips_unreadable_entry_without_failing(
     assert "Fiction/Foundation.epub" not in {d["library_book_id"] for d in docs}
 
 
-# ---- startup auto-sync (app/main.py's lifespan) ---------------------------
+# ---- startup auto-sync (app/startup.py) ---------------------------
 
 
 async def test_startup_sync_noop_when_not_configured(client):

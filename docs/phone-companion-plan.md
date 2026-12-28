@@ -229,7 +229,7 @@ device auth for the per-launch api token and `Host: kotoba`, reusing
 | POST | `/api/exports/{id}/cancel` |
 | GET | `/api/exports/{id}/download` (forward `Range`; 206 passthrough) |
 | GET | `/api/exports/{id}/timeline` (new, see below) |
-| POST | `/api/exports/{id}/delivered` (phone has the file + timeline; desktop may delete its copy, see audio-retention-plan.md) |
+| POST | `/api/exports/{id}/delivered` (phone has the file + timeline; desktop may delete its copy, see docs/archive/audio-retention-plan.md) |
 | PUT | `/api/docs/{id}/position` |
 | GET | `/api/engines` |
 | GET | `/api/docs/{id}/chunks`, `/api/docs/{id}/synthesis`, `/api/docs/{id}/audio/durations` (streaming playback) |

@@ -4,7 +4,7 @@ cross-page paragraph stitching, citation/superscript/URL stripping.
 Two URL-related passes exist by design, split between this module and
 ``normalize.py``:
 
-- ``strip_urls`` here removes explicit ``http(s)://`` links wholesale
+- ``clean_box_text`` here removes explicit ``http(s)://`` links wholesale
   (typically bibliography/footnote noise that shouldn't be spoken at all).
 - ``normalize.py`` separately reduces any *remaining* URL-shaped text
   (bare domains like ``example.com`` that were never wrapped in a protocol,
@@ -129,16 +129,6 @@ def collapse_whitespace(text: str) -> str:
 
 def strip_superscript_markers(text: str) -> str:
     return _SUPERSCRIPT_RE.sub("", text)
-
-
-def strip_citations(text: str) -> str:
-    text = _BRACKET_CITATION_RE.sub("", text)
-    text = _AUTHOR_YEAR_RE.sub("", text)
-    return text
-
-
-def strip_urls(text: str) -> str:
-    return _URL_RE.sub("", text)
 
 
 @lru_cache(maxsize=1)

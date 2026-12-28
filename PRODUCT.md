@@ -25,7 +25,7 @@ them back while highlighting the spoken text. Audio streams as soon as
 the first segments are ready. Whole books can be exported as M4B/MP3 or
 synced to a phone. It is also a reader for learning a language: a book
 in the language being learned, read aloud, with its translation beside it
-and its words a click away (ADR 0050). Success means a book goes from a file to listening
+and its words a click away (ADR 0053). Success means a book goes from a file to listening
 with no friction, and the app stays out of the way while it plays.
 
 ## Positioning

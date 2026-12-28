@@ -70,12 +70,15 @@ import wave
 from collections import OrderedDict
 from pathlib import Path
 from collections.abc import Iterable
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal
 
 import aiosqlite
 
 from app.config import get_docs_dir, get_opus_bitrate
 from app.db import Database, Reads, Transaction
+from app.services.audio_parts import (
+    AUDIO_DELETE_LOCK, Part, load_sidecar as load_sidecar, pack_sidecar, read_part, unpack_sidecar as unpack_sidecar,
+)
 from app.services import chunk_store, disk_space, ogg_opus, shutdown, voice_levels
 from app.engine_schemas import SynthesizeMeta, SynthesizeResponse
 
@@ -156,14 +159,6 @@ def opus_path(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id
 
 def json_path(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str) -> Path:
     return chunk_audio_dir(doc_id, engine_id, voice_id, speed) / f"{chunk_id}.json"
-
-
-def padded_path(
-    doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str, ext: Literal["webm", "opus"], pad_ms: int
-) -> Path:
-    """The `.opus` re-encoded with `pad_ms` of trailing silence, as `ext`,
-    at the voice's level (blocking: see `voice_levels`)."""
-    return _levelled_path(opus_path(doc_id, engine_id, voice_id, speed, chunk_id), pad_ms, ext)[0]
 
 
 def _index_derived(names: Iterable[str]) -> dict[str, list[str]]:
@@ -289,11 +284,6 @@ def pcm_to_wav(pcm: bytes, rate: int) -> bytes:
         w.setframerate(rate)
         w.writeframes(pcm)
     return out.getvalue()
-
-
-async def opus_to_pcm(opus: bytes, rate: int) -> bytes:
-    """Mono 16-bit samples."""
-    return await _run_ffmpeg(["-i", "pipe:0", "-ac", "1", "-ar", str(rate), "-f", "s16le", "pipe:1"], opus)
 
 
 async def voice_clip_wav(path: Path) -> bytes:
@@ -787,58 +777,6 @@ async def reset_missing_audio(
     return stale
 
 
-# -- sidecar format ---------------------------------------------------------
-
-SIDECAR_VERSION = 2
-_WORD_KEYS = frozenset(("char_start", "char_end", "s", "e", "w"))
-
-
-def _packable_word(w: Any) -> bool:
-    return (
-        isinstance(w, dict) and w.keys() == _WORD_KEYS
-        and isinstance(w["s"], (int, float)) and isinstance(w["e"], (int, float))
-    )
-
-
-def pack_sidecar(sidecar: dict[str, Any]) -> str:
-    """The on-disk text of `sidecar` (expanded shape): words as
-    `[char_start, char_end, s_ms, e_ms, w]`, times in whole milliseconds,
-    no whitespace. A word list of any other shape is kept as it is."""
-    out = dict(sidecar)
-    words = out.get("words")
-    if isinstance(words, list) and all(_packable_word(w) for w in words):
-        out["words"] = [
-            [w["char_start"], w["char_end"], round(w["s"] * 1000), round(w["e"] * 1000), w["w"]] for w in words
-        ]
-        out["v"] = SIDECAR_VERSION
-    else:
-        out.pop("v", None)
-    if isinstance(out.get("duration_s"), float):
-        out["duration_s"] = round(out["duration_s"], 4)
-    meta = out.get("meta")
-    if isinstance(meta, dict) and isinstance(meta.get("gen_time_s"), float):
-        out["meta"] = {**meta, "gen_time_s": round(meta["gen_time_s"], 3)}
-    return json.dumps(out, separators=(",", ":"), ensure_ascii=False)
-
-
-def unpack_sidecar(data: dict[str, Any]) -> dict[str, Any]:
-    """The expanded shape (words as `{char_start, char_end, s, e, w}`) of a
-    parsed sidecar in either on-disk format."""
-    if data.get("v") != SIDECAR_VERSION:
-        return data
-    out = {k: v for k, v in data.items() if k != "v"}
-    out["words"] = [
-        {"char_start": cs, "char_end": ce, "s": s / 1000, "e": e / 1000, "w": w}
-        for cs, ce, s, e, w in data.get("words") or []
-    ]
-    return out
-
-
-def load_sidecar(jpath: Path) -> dict[str, Any]:
-    """`jpath` read and expanded. Raises OSError / ValueError."""
-    return unpack_sidecar(json.loads(jpath.read_text(encoding="utf-8")))
-
-
 def read_sidecar(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str) -> dict[str, Any] | None:
     jpath = json_path(doc_id, engine_id, voice_id, speed, chunk_id)
     if not jpath.exists():
@@ -850,17 +788,6 @@ def read_sidecar(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk
 
 
 _SIDECARS_COMPACTED_MARKER = ".sidecars-v2"
-
-# Taken by everything that deletes chunk audio (`remove_tree`, `_remove_pair`),
-# by `audio_rematch.install` while it renames a re-extracted book's audio,
-# and, per file, by `compact_sidecars_sync` around its check-then-rename. A
-# rename onto a sidecar path that a delete running at the same moment had
-# just unlinked puts the file back: the book is left with word-timing files
-# and no audio, and the rmtree can't remove the now non-empty directory
-# (`delete_doc_dir` raises). Each holder keeps it briefly: one file, or one
-# tree's rmtree.
-AUDIO_DELETE_LOCK = threading.Lock()
-
 
 def remove_tree(path: Path, ignore_errors: bool = False) -> None:
     """`shutil.rmtree(path)` under `AUDIO_DELETE_LOCK`. Blocking."""
@@ -1023,24 +950,6 @@ async def ensure_padded(
     if gain:  # nor the one without the gain
         opath.with_name(f"{chunk_id}.pad{pad_ms}.{ext}").unlink(missing_ok=True)
     return ppath
-
-
-class Part(NamedTuple):
-    opus: bytes
-    sidecar: dict[str, Any]
-    stat: os.stat_result  # of the `.opus`
-
-
-def read_part(opath: Path) -> Part:
-    """A part's audio and its sidecar, which belong together: the part can get
-    another voice's between two separate reads (#161). The sidecar is empty
-    when there is none that can be read. Blocking."""
-    with AUDIO_DELETE_LOCK, opath.open("rb") as f:
-        try:
-            sidecar = load_sidecar(opath.with_suffix(".json"))
-        except (OSError, ValueError, TypeError, AttributeError):
-            sidecar = {}
-        return Part(f.read(), sidecar if isinstance(sidecar, dict) else {}, os.fstat(f.fileno()))
 
 
 def _levelled_path(opath: Path, pad_ms: int, ext: str, part: Part | None = None) -> tuple[Path, float]:

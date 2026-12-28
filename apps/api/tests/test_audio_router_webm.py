@@ -120,7 +120,7 @@ async def test_webm_endpoint_404_for_missing_document(client):
 
 
 def _pad_path(ext: str, pad_ms: int):
-    return audio_store.padded_path(DOC_ID, "kokoro", "af_heart", 1.0, CHUNK["id"], ext, pad_ms)
+    return audio_store._levelled_path(audio_store.opus_path(DOC_ID, "kokoro", "af_heart", 1.0, CHUNK["id"]), pad_ms, ext)[0]
 
 
 async def _ready(client, duration_s: float = 1.0) -> None:
