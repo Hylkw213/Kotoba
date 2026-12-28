@@ -135,14 +135,16 @@ def _looks_like_title(text: str) -> bool:
     """Conservative filter for "does this heading-box text look like a real
     document title" -- used only as a fallback when the PDF carries no
     ``/Title`` metadata (e.g. samples/paper.pdf). Rejects empty/overlong
-    text and all-caps garbage (a common layout-model artifact: a running
+    text and (nearly) all-caps garbage (a common layout-model artifact: a running
     header or decorative banner misclassified as title/section-header)."""
     text = text.strip()
     if not text or len(text) > _MAX_HEADING_TITLE_CHARS:
         return False
-    if len(text) > 3 and text == text.upper() and text != text.lower():
-        return False
-    return True
+    capitals = sum(c.isupper() for c in text)
+    small = sum(c.islower() for c in text)
+    # One misread small letter ("JOEL GREENBLATT v ANDREW TOBIAS") is no
+    # reason to keep it.
+    return capitals == 0 or capitals / (capitals + small) <= 0.85
 
 
 def _first_heading_title(raw: RawDocument, word_counts: Mapping[str, int] | None = None) -> str:
@@ -150,8 +152,10 @@ def _first_heading_title(raw: RawDocument, word_counts: Mapping[str, int] | None
     that looks like a plausible title, cleaned the same way body text is.
     Used by ``_guess_title`` when PDF metadata carries no title at all
     (e.g. samples/paper.pdf, whose title is only its first heading box on
-    page 0)."""
-    for page in raw.pages:
+    page 0). In a PDF only the first page counts: a later heading is as
+    likely the publisher or a line of authors, and the file name says more."""
+    is_pdf = (raw.metadata or {}).get("format") != "epub"
+    for page in raw.pages[:1] if is_pdf else raw.pages:
         for box in page.boxes:
             if box.role == "drop":
                 continue

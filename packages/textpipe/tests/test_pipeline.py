@@ -63,6 +63,26 @@ def test_guess_title_skips_dropped_and_all_caps_boxes():
     assert pipeline._guess_title(raw, "fallback") == "A Real Title"
 
 
+def test_guess_title_skips_pieces_of_cover_lettering():
+    raw = _raw([_box("section-header", "ST"), _box("section-header", "BA")])
+    assert pipeline._guess_title(raw, "100 Baggers") == "100 Baggers"
+
+
+def test_looks_like_title():
+    for text in ("DNA and RNA", "坊っちゃん", "1984", "iPhone", "Attention Is All You Need"):
+        assert pipeline._looks_like_title(text), text
+    for text in ("ST", "S", "RUNNING HEADER", "JOEL GREENBLATT v ANDREW TOBIAS", ""):
+        assert not pipeline._looks_like_title(text), text
+
+
+def test_guess_title_reads_only_the_first_page_of_a_pdf():
+    raw = _raw([_box("section-header", "BAGGERS")])
+    raw.pages.append(Page(page_number=1, width=612, height=792, boxes=[_box("section-header", "Laissez Faire Books")]))
+    assert pipeline._guess_title(raw, "100 Baggers") == "100 Baggers"
+    raw.metadata["format"] = "epub"  # its "pages" are files: the first may be only the cover
+    assert pipeline._guess_title(raw, "100 Baggers") == "Laissez Faire Books"
+
+
 def test_guess_title_falls_back_to_explicit_fallback_title_when_no_heading():
     raw = _raw([_box("text", "just body text")], metadata={"title": ""})
     assert pipeline._guess_title(raw, "my-document") == "my-document"

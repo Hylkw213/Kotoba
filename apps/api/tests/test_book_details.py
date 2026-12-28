@@ -104,3 +104,30 @@ async def test_backfill_reads_source_metadata_only(client):
     cur = await db.execute("SELECT metadata_version FROM documents WHERE id='nosrc'")
     assert (await cur.fetchone())[0] == book_details.METADATA_VERSION  # not retried forever
     assert await book_details.backfill(db, config.get_docs_dir()) == 0
+
+
+async def test_startup_cleans_leftover_pdf_titles_and_authors(client):
+    from app.services.extraction import backfill_titles
+
+    db = client.app.state.db
+    junk = "Microsoft Word - 10000.doc"
+    await add_doc(client, "junk", title=junk, filename="Common Stocks.pdf", author="Administrator", metadata_version=1)
+    await add_doc(client, "mine", title="Document", title_override="Document", filename="x.pdf", author="Ann",
+                  author_override="Administrator", metadata_version=1)
+    await add_doc(client, "epub", title="Document", filename="y.epub", author="Administrator", metadata_version=1)
+    # Its old text.json still has the leftover: the next start must not bring it back.
+    d = config.get_docs_dir() / "junk"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "text.json").write_text('{"title": "Microsoft Word - 10000.doc"}')
+
+    assert await backfill_titles(db, config.get_docs_dir()) == 1
+    assert await backfill_titles(db, config.get_docs_dir()) == 0
+    await book_details.backfill(db, config.get_docs_dir())
+
+    async def shown(doc_id):
+        doc = (await client.get(f"/api/docs/{doc_id}")).json()
+        return doc["title"], doc["author"]
+
+    assert await shown("junk") == ("Common Stocks", None)
+    assert await shown("mine") == ("Document", "Administrator")
+    assert await shown("epub") == ("Document", "Administrator")

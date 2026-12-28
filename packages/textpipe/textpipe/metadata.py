@@ -11,7 +11,8 @@ end: anything unreadable gives an empty result, never an exception.
   ``group-position`` (and ``collection-type`` = ``series`` when given).
 * MOBI: the EXTH author records (no series).
 * Text, Markdown, Word: what the file itself says (no series).
-* PDF: the info dictionary's ``/Author`` (no series).
+* PDF: the info dictionary's ``/Title`` and ``/Author``, unless they are
+  leftovers of the program that made it (``pdf_info``; no series).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import logging
 from pathlib import Path
 
 from .ebook import AnyBook, is_ebook, open_book
+from .pdf_info import pdf_author, pdf_title
 
 _log = logging.getLogger(__name__)
 
@@ -91,8 +93,8 @@ def _read_pdf(path: Path) -> dict:
         info = pdf.get_metadata_dict(skip_empty=True) or {}
     finally:
         pdf.close()
-    out["title"] = info.get("Title")
-    raw = (info.get("Author") or "").strip()
+    out["title"] = pdf_title(info.get("Title"))
+    raw = pdf_author(info.get("Author"))
     if raw:
         out["authors"] = [raw]
     return out

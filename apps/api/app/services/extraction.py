@@ -1281,9 +1281,13 @@ async def backfill_titles(db: Database, docs_dir: Path) -> int:
     started being applied in `run_extraction`: for every `ready` doc whose
     title still equals its filename stem, re-derive the title from its
     already-written `data/docs/<id>/text.json` (no re-extraction needed).
+    A PDF's leftover title ("Microsoft Word - 10000.doc", from before
+    `textpipe.pdf_info`) becomes the filename stem, unless the user typed it.
     Called once at app startup (see `app.main`'s lifespan). Returns the
     number of documents updated, purely so the caller can log it."""
-    cur = await db.execute("SELECT id, title, filename FROM documents WHERE status = 'ready'")
+    from textpipe.pdf_info import pdf_title
+
+    cur = await db.execute("SELECT id, title, filename, title_override FROM documents WHERE status = 'ready'")
     rows = await cur.fetchall()
     new_titles: list[tuple[str, str, str]] = []  # (new, id, old)
     for row in rows:
@@ -1299,6 +1303,12 @@ async def backfill_titles(db: Database, docs_dir: Path) -> int:
             # the same stale "source" value), so just use the filename stem.
             new_titles.append((stem, doc_id, title))
             continue
+        is_pdf = filename_name(filename).suffix.lower() == ".pdf"
+        if is_pdf and not row["title_override"] and title != stem:
+            cleaned = pdf_title(title) or stem
+            if cleaned != title:
+                new_titles.append((cleaned, doc_id, title))
+                continue
         if title != stem:
             continue  # already has a real title (either updated already, or user-set)
         text_path = docs_dir / doc_id / "text.json"
@@ -1308,6 +1318,8 @@ async def backfill_titles(db: Database, docs_dir: Path) -> int:
             extracted_title = json.loads(text_path.read_text(encoding="utf-8")).get("title", "")
         except (OSError, ValueError):
             continue
+        if is_pdf:
+            extracted_title = pdf_title(extracted_title)
         new_title = resolve_title(title, extracted_title)
         if new_title != title:
             new_titles.append((new_title, doc_id, title))

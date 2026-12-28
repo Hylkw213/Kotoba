@@ -74,10 +74,22 @@ async def store_detected(db: Database, doc_id: str, source: Path) -> None:
         _log.warning("metadata read failed for document %s", doc_id, exc_info=True)
 
 
+async def _drop_account_names(db: Database) -> None:
+    from textpipe.pdf_info import pdf_author
+
+    cur = await db.execute("SELECT id, author FROM documents WHERE author IS NOT NULL AND filename LIKE '%.pdf'")
+    ids = [(row["id"],) for row in await cur.fetchall() if not pdf_author(row["author"])]
+    if ids:
+        async with db.transaction() as tx:
+            await tx.executemany("UPDATE documents SET author = NULL WHERE id = ?", ids)
+
+
 async def backfill(db: Database, docs_dir: Path) -> int:
     """One-off, idempotent: documents whose `metadata_version` is NULL get
     their detected metadata from the stored source file (no extraction).
-    Returns how many were processed."""
+    Returns how many were processed. Also drops account names
+    ("Administrator") stored as a PDF's author before `textpipe.pdf_info`."""
+    await _drop_account_names(db)
     cur = await db.execute(
         "SELECT id FROM documents WHERE metadata_version IS NULL "
         "AND status NOT IN ('uploaded', 'extracting')"  # those read it while importing

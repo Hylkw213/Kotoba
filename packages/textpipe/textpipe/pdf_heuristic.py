@@ -61,6 +61,7 @@ import pypdfium2.raw as R
 
 from . import ocr_language as _ocr_language
 from .extract import SUPERSCRIPT_END, SUPERSCRIPT_START, Box, Line, LineExtent, Page, RawDocument, Span
+from .pdf_info import pdf_author, pdf_title
 
 _log = logging.getLogger(__name__)
 
@@ -2120,6 +2121,13 @@ def _metadata(pdf) -> dict:
             meta[key] = v
     except Exception:
         pass
+    raw_title = (meta.get("title") or "").strip()
+    meta["title"] = pdf_title(raw_title)
+    meta["author"] = pdf_author(meta.get("author"))
+    if raw_title and not meta["title"]:
+        # A leftover, not a title: the file name says more than a guess from
+        # the headings (see `pipeline._guess_title`).
+        meta["title_from_headings"] = False
     return meta
 
 
