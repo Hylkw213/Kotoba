@@ -170,3 +170,8 @@ test("packageNames: a new package counts, a new version doesn't", () => {
   assert.deepEqual(packageNames(file("1.0")), ["simplemma", "uvicorn"]);
   assert.deepEqual(packageNames(file("1.0")), packageNames(file("2.0")));
 });
+
+test("the hub runs the same voice models as the desktop app", async () => {
+  const { default: list } = await import("../../apps/desktop/src/enginelist.js");
+  assert.deepEqual(VOICE_MODELS, Object.fromEntries(list.offeredModels({ platform: "linux" }).map((id) => [id, list.engineModule(id)])));
+});

@@ -13,7 +13,7 @@ const childProcess = require("node:child_process");
 
 const { getOverSocket, UPSTREAM_HOST } = require("./scheme");
 const { isTcp, tcpUrl } = require("./endpoint");
-const { engineModule } = require("./voicemodels");
+const { engineModule, engineName, startsAtLaunch } = require("./enginelist");
 
 const LOG_LINES = 200;
 // Each process's log is kept under this size (#244): past it, the log so
@@ -116,12 +116,11 @@ const CUDA_ENV = { ENGINE_DEVICE: "cuda" };
 const DEVICE_ENV = { rocm: ROCM_ENV, cuda: CUDA_ENV };
 
 // The engine process spec for one endpoint (src/endpoint.js: a socket path,
-// or a loopback port on Windows). The first engine is "engine"; the
-// scaler's extra ones (src/scaler.js) are "engine-2", "engine-3", ...
-// `engineId` picks the engine (src/voicemodels.js MODULES): Kokoro, or a
+// or a loopback port on Windows). `engineId` and
+// `name` are from src/enginelist.js: Kokoro, or a
 // voice model (ADR 0038) that the api wants running. `modelPackages` is the folder
 // with what those need and Kokoro doesn't (CPU flavor, ADR 43), or null.
-function engineSpec({ python, sock, name = "engine", engineId = "kokoro", pythonPath, modelPackages = null, flavor, dataDir, modelsDir, homeDir, token, baseEnv = {} }) {
+function engineSpec({ python, sock, engineId = "kokoro", name = engineName(engineId), pythonPath, modelPackages = null, flavor, dataDir, modelsDir, homeDir, token, baseEnv = {} }) {
   return {
     name,
     // A loopback port 0 is filled in by procs once the engine reports the
@@ -132,7 +131,7 @@ function engineSpec({ python, sock, name = "engine", engineId = "kokoro", python
     env: {
       ...baseEnv,
       ...PYTHON_ENV,
-      PYTHONPATH: modelPackages && engineId !== "kokoro" ? [pythonPath, modelPackages].join(path.delimiter) : pythonPath,
+      PYTHONPATH: modelPackages && !startsAtLaunch(engineId) ? [pythonPath, modelPackages].join(path.delimiter) : pythonPath,
       HF_HOME: path.join(modelsDir, "hf"),
       // No other program uses that cache: the engine may remove what it no
       // longer needs from it.
@@ -158,8 +157,8 @@ function engineSpec({ python, sock, name = "engine", engineId = "kokoro", python
 // endless SSE stream would otherwise block the api restart forever.
 //
 // More engines (one per book prepared at once, GPU flavor only) are started
-// and stopped while the app runs by the scaler (src/scaler.js); the api
-// learns each change through `PUT /api/engines/kokoro/pool`.
+// and stopped while the app runs by src/engines.js; the api
+// learns each change through `PUT /api/engines/<id>/pool`.
 //
 // On Windows the endpoints are loopback ports, normally port 0: each
 // process binds a free port itself, first thing, and reports it (ADR 0037;
@@ -169,7 +168,7 @@ function engineSpec({ python, sock, name = "engine", engineId = "kokoro", python
 // Only `reload` (dev) still needs a fixed api port: uvicorn --reload.
 //
 // `modelSocks` ({ engineId: socket }) are the voice model engines offered
-// here (src/voicemodels.js): the api gets each one's socket up front, and
+// here (src/enginelist.js): the api gets each one's socket up front, and
 // KOTOBA_ENGINES / KOTOBA_DEVICE tell it which models to show at all.
 function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null, logDir = null, appVersion = null, modelSocks = {} }) {
   const selfPicked = (ep) => isTcp(ep) && ep.port === 0;
@@ -199,7 +198,7 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
         // The api's engine pool tells Kotoba's own processes (this app's
         // descendants) from other programs on the graphics card (host_load.py).
         KOTOBA_DESKTOP_PID: String(process.pid),
-        // The pool starts as this one socket; the scaler adds/removes more.
+        // The pool starts as this one socket; engines.js adds/removes more.
         // On Windows (TCP) the api just gets the engine's URL below.
         ...(isTcp(engineSock) ? {} : { ENGINE_UDS: engineSock, ENGINE_UDS_KOKORO: engineSock }),
         DATA_DIR: dataDir,
@@ -257,7 +256,7 @@ function createProcs({
   const running = new Map(); // name -> { child, exited: Promise }
   const tails = new Map(); // name -> last LOG_LINES lines
   const stoppingExtras = new Set(); // extra engines being stopped on purpose
-  const extraNames = new Set(); // engines started after launch (src/scaler.js)
+  const extraNames = new Set(); // engines started after launch (src/engines.js)
   const reported = new Map(); // name -> port it reported binding (LISTENING_RE)
   const portWaiters = new Map(); // name -> [resolve(port | null)]
   let stopping = false;
@@ -440,7 +439,7 @@ function createProcs({
         portWaiters.delete(spec.name);
       }
       if (extraNames.has(spec.name)) {
-        // A scaled engine: its exit is the scaler's business, never the
+        // An engine started later: its exit is engines.js's business, never the
         // "Kotoba stopped unexpectedly" screen.
         const deliberate = stoppingExtras.delete(spec.name);
         extraNames.delete(spec.name);
@@ -486,7 +485,7 @@ function createProcs({
     return running.has(name);
   }
 
-  // Scaler API: stop one extra engine on purpose (SIGTERM to its group,
+  // For engines.js: stop one extra engine on purpose (SIGTERM to its group,
   // SIGKILL after `graceMs`), no crash report, and remove its socket file
   // (uvicorn leaves it behind). Resolves once it is gone.
   async function stopExtra(name, graceMs = 10_000, killMs = 5_000) {

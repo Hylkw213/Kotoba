@@ -1272,9 +1272,14 @@ export interface paths {
         };
         /**
          * Engine Processes
-         * @description For the desktop app and the worktree hub: the engines whose
-         *     processes should run now (Kokoro, plus each voice model something
-         *     needs; see services/voice_models.py).
+         * @description Which engine processes should run now, for the program that starts and
+         *     stops them (ADR 54: the desktop app; the worktree hub reads `engines`).
+         *
+         *     `engines`: the ids (Kokoro, plus each voice model something needs; see
+         *     services/voice_models.py). `counts`: how many processes of each
+         *     (services/engine_scaler.py). `sockets`: the ones the api uses now, first =
+         *     replica 0, for each engine that has unix sockets; the launcher corrects
+         *     them with `PUT /api/engines/{id}/pool`.
          */
         get: operations["engine_processes_api_engines_processes_get"];
         put?: never;

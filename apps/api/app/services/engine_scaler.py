@@ -1,12 +1,12 @@
 """Automatic engine pool size ("prepare another book whenever there is VRAM
 to spare, give it back when another app needs it").
 
-The api only DECIDES; the desktop launcher (apps/desktop/src/scaler.js)
-owns the processes. Every `interval_s` the scaler computes a `desired` pool
-size for ONE engine and publishes it with that engine's id (`GET
-/api/engines/pool`, SSE `engines.pool`); the desktop polls it, spawns/stops
-engine processes and tells the api the resulting socket list (`PUT
-/api/engines/{engine_id}/pool`).
+The api only DECIDES; the launcher (apps/desktop/src/engines.js) owns the
+processes (ADR 54). Every `interval_s` the scaler computes a `desired` pool
+size for ONE engine. The launcher reads it (`GET /api/engines/processes`,
+`counts`), spawns/stops engine processes and tells the api the resulting
+socket list (`PUT /api/engines/{engine_id}/pool`). `GET /api/engines/pool`
+and the SSE `engines.pool` show the same to Settings, with the reason.
 
 Which engine: the one the first waiting book in the queue is prepared with
 (`_choose_engine`), so a book on Kitten or Zonos gets the extra engines a
@@ -590,6 +590,18 @@ class EngineScaler:
         self._reason = "downloads_paused" if paused else "fixed"
         await self.publish()
         return True
+
+    def counts(self, engine_ids: list[str]) -> dict[str, int]:
+        """How many processes of each of these engines should run: one, and
+        `desired` of the engine that is being grown."""
+        desired = self.desired if self.desired is not None else len(self._pool())
+        return {i: desired if i == self.engine_id else 1 for i in engine_ids}
+
+    def sockets(self, engine_ids: list[str]) -> dict[str, list[str]]:
+        """The unix sockets in each engine's pool, first = replica 0; not
+        the engines reached over TCP."""
+        pools = {i: [r.uds for r in self.engines._pool(self.engines.configs[i]) if r.uds] for i in engine_ids}
+        return {i: socks for i, socks in pools.items() if socks}
 
     def snapshot(self) -> dict[str, Any]:
         eng = self.engines

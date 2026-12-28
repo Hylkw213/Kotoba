@@ -421,8 +421,24 @@ async def test_put_pool_updates_membership_and_reports_it(client):
     r = await client.put("/api/engines/kokoro/pool", json={"sockets": ["/r/engine.sock", "/r/engine-2.sock"]})
     assert r.status_code == 200 and r.json()["running"] == 2
     assert (await client.get("/api/engines/pool")).json()["sockets"] == ["/r/engine.sock", "/r/engine-2.sock"]
+    client.app.state.scaler.desired = 3
+    assert (await client.get("/api/engines/processes")).json() == {
+        "engines": ["kokoro"], "counts": {"kokoro": 3}, "sockets": {"kokoro": ["/r/engine.sock", "/r/engine-2.sock"]},
+    }
     r = await client.put("/api/engines/kokoro/pool", json={"sockets": ["/r/engine.sock"]})
     assert r.json()["running"] == 1
+
+
+async def test_processes_leaves_out_sockets_of_engines_reached_over_tcp(client):
+    body = (await client.get("/api/engines/processes")).json()
+    assert body["counts"] == {"kokoro": 1} and body["sockets"] == {}
+
+
+async def test_counts_grow_only_the_scalers_engine(client):
+    scaler = client.app.state.scaler
+    scaler.engine_id, scaler.desired = "kitten", 4
+    assert scaler.counts(["kokoro", "kitten"]) == {"kokoro": 1, "kitten": 4}
+    assert scaler.counts(["kokoro"]) == {"kokoro": 1}, "a parked engine isn't asked for"
 
 
 async def test_count_want_ignores_books_with_only_failed_parts(tmp_path):

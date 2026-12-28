@@ -78,10 +78,21 @@ async def remove_download(engine_id: str, request: Request) -> list[dict]:
 
 @router.get("/api/engines/processes")
 async def engine_processes(request: Request) -> dict:
-    """For the desktop app and the worktree hub: the engines whose
-    processes should run now (Kokoro, plus each voice model something
-    needs; see services/voice_models.py)."""
-    return {"engines": await _models(request).running_ids()}
+    """Which engine processes should run now, for the program that starts and
+    stops them (ADR 54: the desktop app; the worktree hub reads `engines`).
+
+    `engines`: the ids (Kokoro, plus each voice model something needs; see
+    services/voice_models.py). `counts`: how many processes of each
+    (services/engine_scaler.py). `sockets`: the ones the api uses now, first =
+    replica 0, for each engine that has unix sockets; the launcher corrects
+    them with `PUT /api/engines/{id}/pool`."""
+    ids = await _models(request).running_ids()
+    scaler = request.app.state.scaler
+    return {
+        "engines": ids,
+        "counts": scaler.counts(ids),
+        "sockets": scaler.sockets(ids),
+    }
 
 
 @router.put("/api/engines/packages", status_code=204)

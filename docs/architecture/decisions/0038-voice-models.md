@@ -38,7 +38,7 @@ the time in front of you, before preparing starts.
   2026-12-23: there is no on/off any more, see the addition below.) The list
   of models that are on is stored in `settings.enabled_engines_json`
   (schema 39). Turning a model on starts its process (the desktop app polls
-  `GET /api/engines/processes`; `apps/desktop/src/voicemodels.js`) and loads
+  `GET /api/engines/processes`; `apps/desktop/src/engines.js`, ADR 54) and loads
   it, which downloads the weights with progress shown
   (`engines/common/hf_download.py`). A download counts as complete only when
   its marker file is written. "Remove download" deletes the weights.

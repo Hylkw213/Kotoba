@@ -395,7 +395,7 @@ function getOverSocket(socketPath, urlPath, { timeoutMs = 2000, httpRequest = ht
 
 // Any request over the api's socket with the launch token; resolves
 // { status, body } (body parsed as JSON when it is JSON) or rejects. Used by
-// the engine scaler (src/scaler.js), which talks to the api from the main
+// the engine launcher (src/engines.js), which talks to the api from the main
 // process, not through the window.
 /**
  * @param {any} socketPath

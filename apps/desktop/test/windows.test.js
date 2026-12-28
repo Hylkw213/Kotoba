@@ -68,8 +68,7 @@ test("paths: Windows keeps everything under %LOCALAPPDATA%\\Kotoba, with no sock
   assert.equal(p.socketDir, path.join(base, "run"));
   assert.ok(fs.statSync(p.socketDir).isDirectory());
   assert.equal(p.apiSock, null);
-  assert.equal(p.engineSock, null);
-  assert.deepEqual(p.engineSocks, []);
+  assert.deepEqual(p.engineSocks, {});
   assert.equal(p.uv, path.join("/res", "bin", "uv.exe"));
   assert.equal(pathsMod.coverCacheDir({ env, homeDir: "/home/u", platform: "win32" }), path.join(base, "cache", "covers"));
   // No LOCALAPPDATA: the usual place under the profile.

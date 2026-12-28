@@ -200,7 +200,7 @@ after that the engine runs only while some worktree needs it (a book being
 prepared, a sample) and for 10 minutes after its last use
 (`KOTOBA_ENGINE_IDLE_S` in the hub's environment changes that, for every
 worktree's api), then stops until it is needed again. The hub does what the
-desktop app's `apps/desktop/src/voicemodels.js` does: every 3 seconds it
+desktop app's `apps/desktop/src/engines.js` does: every 3 seconds it
 asks each running api for `GET /api/engines/processes`. VoxCPM2 needs a
 graphics card, so the api lists it as unavailable here, with that reason.
 

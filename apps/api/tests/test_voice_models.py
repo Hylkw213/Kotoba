@@ -62,7 +62,7 @@ async def test_an_unavailable_model_is_listed_but_cant_be_downloaded(client, tmp
     assert by_id["kokoro"]["unavailable"] is None
     r = await client.put("/api/models/voxcpm", json={"enabled": True})
     assert r.status_code == 409
-    assert (await client.get("/api/engines/processes")).json() == {"engines": ["kokoro"]}
+    assert await _processes(client) == ["kokoro"]
 
 
 async def _until(cond, tries=60, pause=0.05):

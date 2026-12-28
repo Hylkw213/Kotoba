@@ -14,6 +14,7 @@
 
 const path = require("node:path");
 const fs = require("node:fs");
+const { ENGINES, MAX_PER_ENGINE, engineName } = require("./enginelist");
 
 // Source dir in the checkout for each top-level package, relative to the
 // repo root. scripts/release-app.sh copies the same ones.
@@ -36,15 +37,11 @@ const PYTHON_PACKAGES = {
 // extraResources); in dev it's ignored in favour of `repoDir`.
 // Linux's sockaddr_un.sun_path holds 108 bytes including the trailing NUL.
 const MAX_SOCKET_PATH_BYTES = 107;
-// The engine pool grows on demand (src/scaler.js) up to MAX_PARALLEL
-// engine processes, each on its own socket (engine.sock, engine-2.sock,
-// ... engine-24.sock); all of them count for the socket path-length check.
-const MAX_PARALLEL = 24;
-const ENGINE_SOCKET_NAMES = Array.from({ length: MAX_PARALLEL }, (_, i) => (i === 0 ? "engine.sock" : `engine-${i + 1}.sock`));
-// One socket per voice model engine (src/voicemodels.js, ADR 0038).
-const VOICE_MODEL_IDS = ["kitten", "zonos", "voxcpm"];
-const MODEL_SOCKET_NAMES = VOICE_MODEL_IDS.map((id) => `engine-${id}.sock`);
-const SOCKET_NAMES = ["api.sock", ...ENGINE_SOCKET_NAMES, ...MODEL_SOCKET_NAMES];
+// One socket per engine process there can be (src/enginelist.js: engine.sock,
+// engine-2.sock, ... engine-kitten.sock, engine-kitten-2.sock, ...). All of
+// them count for the path-length check.
+const engineSocketNames = (engineId) => Array.from({ length: MAX_PER_ENGINE }, (_, i) => `${engineName(engineId, i + 1)}.sock`);
+const SOCKET_NAMES = ["api.sock", ...Object.keys(ENGINES).flatMap(engineSocketNames)];
 
 // Directory for the api's and engine's unix sockets (ADR 0030), created
 // 0700 so the kernel keeps every other user out. $XDG_RUNTIME_DIR/kotoba
@@ -90,7 +87,7 @@ function logDir({ env, homeDir, platform = process.platform }) {
 }
 
 // On Windows there are no sockets (the api and engine get loopback ports,
-// picked by main.js at launch, ADR 0037): apiSock/engineSock are null and
+// picked by main.js at launch, ADR 0037): apiSock is null, engineSocks empty and
 // socketDir is just a private dir for the overlay file.
 /** @param {{ env: NodeJS.ProcessEnv, homeDir: string, resourcesDir: string, dev?: boolean, repoDir: string, uid?: number, tmpDir?: string, platform?: NodeJS.Platform }} where */
 function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, tmpDir, platform = process.platform }) {
@@ -111,25 +108,12 @@ function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, t
   const common = {
     socketDir,
     apiSock: win ? null : path.join(socketDir, "api.sock"),
-    engineSock: win ? null : path.join(socketDir, "engine.sock"),
-    // Every possible engine socket (for cleanup and the scaler).
-    engineSocks: win ? [] : ENGINE_SOCKET_NAMES.map((n) => path.join(socketDir, n)),
-    // Voice model engines' sockets, by engine id (none on Windows, where
-    // only Kokoro runs so far).
-    modelSocks: win ? {} : Object.fromEntries(VOICE_MODEL_IDS.map((id) => [id, path.join(socketDir, `engine-${id}.sock`)])),
-    // Every possible socket of each voice model's engine pool, by engine id
-    // (first = its launch engine; the scaler adds the rest), for cleanup and
-    // the scaler.
-    modelPoolSocks: win
+    // Every possible socket of each engine, by engine id (its first process
+    // first): what engines.js starts processes on, and what a new start
+    // cleans up. None on Windows, where only Kokoro runs so far.
+    engineSocks: win
       ? {}
-      : Object.fromEntries(
-          VOICE_MODEL_IDS.map((id) => [
-            id,
-            Array.from({ length: ENGINE_SOCKET_NAMES.length }, (_, i) =>
-              path.join(socketDir, i === 0 ? `engine-${id}.sock` : `engine-${id}-${i + 1}.sock`),
-            ),
-          ]),
-        ),
+      : Object.fromEntries(Object.keys(ENGINES).map((id) => [id, engineSocketNames(id).map((n) => path.join(socketDir, n))])),
     dataDir,
     modelsDir,
     runtimeDir,
@@ -278,4 +262,4 @@ function folderProblem(dirs, { uid = null, user = "", fsImpl = fs } = {}) {
   };
 }
 
-module.exports = { MAX_PARALLEL, ENGINE_SOCKET_NAMES, VOICE_MODEL_IDS, baseDir, phoneParentDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, firstNotWritable, folderProblem, PYTHON_PACKAGES };
+module.exports = { baseDir, phoneParentDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, firstNotWritable, folderProblem, PYTHON_PACKAGES };

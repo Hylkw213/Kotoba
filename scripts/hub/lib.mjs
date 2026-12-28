@@ -213,7 +213,7 @@ export function whoseMove(w, now = Date.now()) {
 
 /** The voice models the hub can run besides Kokoro (ADR 0038), with their
  * engine modules: the desktop app's list on Linux (apps/desktop/src/
- * voicemodels.js). The api decides from KOTOBA_DEVICE which of them this
+ * enginelist.js; lib.test.mjs checks that they are the same). The api decides from KOTOBA_DEVICE which of them this
  * computer can run (VoxCPM2 needs a GPU). */
 export const VOICE_MODELS = {
   kitten: "engine_kitten.engine",

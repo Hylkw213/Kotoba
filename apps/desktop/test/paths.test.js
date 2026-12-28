@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { resolvePaths, baseDir, logDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, linkDevSource, firstNotOwned, firstNotWritable, folderProblem, PYTHON_PACKAGES, MAX_PARALLEL } = require("../src/paths");
+const { resolvePaths, baseDir, logDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, linkDevSource, firstNotOwned, firstNotWritable, folderProblem, PYTHON_PACKAGES } = require("../src/paths");
 
 // Uses a real temp dir (not a mocked fs) -- resolvePaths' job is exactly
 // "create these real directories", so faking fs would test nothing.
@@ -83,7 +83,7 @@ test("paths: sockets live in $XDG_RUNTIME_DIR/kotoba (0700) when set", () => {
   const r = resolvePaths({ env: { XDG_RUNTIME_DIR: rt }, homeDir: home, resourcesDir: "/x" });
   assert.equal(r.socketDir, path.join(rt, "kotoba"));
   assert.equal(r.apiSock, path.join(rt, "kotoba", "api.sock"));
-  assert.equal(r.engineSock, path.join(rt, "kotoba", "engine.sock"));
+  assert.equal(r.engineSocks.kokoro[0], path.join(rt, "kotoba", "engine.sock"));
   assert.equal(fs.statSync(r.socketDir).mode & 0o777, 0o700);
 });
 
@@ -120,16 +120,16 @@ test("paths: baseDir/logDir honour XDG_DATA_HOME, else the home default", () => 
 
 test("paths: engineSocks lists every possible engine socket and all fit the length limit", () => {
   const r = resolvePaths({ env: { XDG_RUNTIME_DIR: tmpHome() }, homeDir: tmpHome(), resourcesDir: "/x" });
-  assert.equal(MAX_PARALLEL, 24);
-  assert.deepEqual(r.engineSocks.map((p) => path.basename(p)), ["engine.sock", ...Array.from({ length: 23 }, (_, i) => `engine-${i + 2}.sock`)]);
-  assert.equal(r.engineSocks[0], r.engineSock);
-  assert.ok(r.engineSocks.every((f) => Buffer.byteLength(f) <= MAX_SOCKET_PATH_BYTES));
+  assert.deepEqual(Object.keys(r.engineSocks), ["kokoro", "kitten", "zonos", "voxcpm"]);
+  assert.deepEqual(r.engineSocks.kitten.slice(0, 2).map((p) => path.basename(p)), ["engine-kitten.sock", "engine-kitten-2.sock"]);
+  assert.deepEqual(r.engineSocks.kokoro.map((p) => path.basename(p)), ["engine.sock", ...Array.from({ length: 23 }, (_, i) => `engine-${i + 2}.sock`)]);
+  assert.ok(Object.values(r.engineSocks).flat().every((f) => Buffer.byteLength(f) <= MAX_SOCKET_PATH_BYTES));
 });
 
-test("paths: a runtime dir only just too long for engine-24.sock falls back to /tmp", () => {
+test("paths: a runtime dir only just too long for the longest socket name falls back to /tmp", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kt-tmp-"));
-  // fits api.sock/engine.sock but not engine-24.sock (3 bytes longer than engine.sock)
-  const room = MAX_SOCKET_PATH_BYTES - Buffer.byteLength("/kotoba/engine-24.sock") + 1;
+  // fits engine-voxcpm.sock but not engine-voxcpm-24.sock
+  const room = MAX_SOCKET_PATH_BYTES - Buffer.byteLength("/kotoba/engine-voxcpm-24.sock") + 1;
   const rt = "/" + "a".repeat(room - 1);
   const r = ensureSocketDir({ env: { XDG_RUNTIME_DIR: rt }, base: "/b", uid: process.getuid(), tmpDir: tmp });
   assert.equal(r, path.join(tmp, `kotoba-${process.getuid()}`));

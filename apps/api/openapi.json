@@ -16087,7 +16087,7 @@
     },
     "/api/engines/processes": {
       "get": {
-        "description": "For the desktop app and the worktree hub: the engines whose\nprocesses should run now (Kokoro, plus each voice model something\nneeds; see services/voice_models.py).",
+        "description": "Which engine processes should run now, for the program that starts and\nstops them (ADR 54: the desktop app; the worktree hub reads `engines`).\n\n`engines`: the ids (Kokoro, plus each voice model something needs; see\nservices/voice_models.py). `counts`: how many processes of each\n(services/engine_scaler.py). `sockets`: the ones the api uses now, first =\nreplica 0, for each engine that has unix sockets; the launcher corrects\nthem with `PUT /api/engines/{id}/pool`.",
         "operationId": "engine_processes_api_engines_processes_get",
         "responses": {
           "200": {

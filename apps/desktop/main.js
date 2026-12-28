@@ -37,8 +37,8 @@ const overlayMod = require("./src/overlay");
 const pathsMod = require("./src/paths");
 const procsMod = require("./src/procs");
 const rendererLogMod = require("./src/rendererlog");
-const scalerMod = require("./src/scaler");
-const voiceModelsMod = require("./src/voicemodels");
+const enginesMod = require("./src/engines");
+const { offeredModels } = require("./src/enginelist");
 const runMod = require("./src/run");
 const runtimeMod = require("./src/runtime");
 const setupFailMod = require("./src/setupfailure");
@@ -117,8 +117,7 @@ function logRenderer(win, label) {
 
 let splashWin = null; // shows progress/errors; gets the preload bridge
 let appWin = null; // shows the loaded Kotoba app; gets app-preload.js only
-let engineScaler = null; // src/scaler.js: grows/shrinks the engine pool while the app runs
-let voiceModels = null; // src/voicemodels.js: runs the engines of the voice models turned on
+let engines = null; // src/engines.js: runs the engine processes the api asks for
 let procs = null; // the object src/procs.js's createProcs() returns, once started
 let quitting = false;
 // "Open with > Kotoba" (src/openfiles.js): this launch's own arguments, and
@@ -481,8 +480,7 @@ async function start() {
     if (appWin && !appWin.isDestroyed() && !appWin.isVisible()) appWin.destroy();
     if (procs) {
       // Retry after a crash or a failed start: stop whatever's left first.
-      if (engineScaler) engineScaler.stop();
-      if (voiceModels) voiceModels.stop();
+      if (engines) engines.stop();
       await procs.down();
       procs = null;
       if (bail()) return;
@@ -617,12 +615,12 @@ async function start() {
     // sockets, or on Windows loopback ports. Port 0 there means "bind a free
     // one yourself and report it": procs fills these objects in from what
     // each process prints, so everything holding them (the scheme handler,
-    // the phone service, the scaler) sees the real port (ADR 0037). Only
+    // the phone service, engines.js) sees the real port (ADR 0037). Only
     // dev mode's uvicorn --reload needs a fixed api port up front.
     /** @type {string | { host: string, port: number }} */
     let apiEp = paths.apiSock;
     /** @type {string | { host: string, port: number }} */
-    let engineEp = paths.engineSock;
+    let engineEp = WIN ? null : paths.engineSocks.kokoro[0];
     if (WIN) {
       apiEp = { host: endpointMod.LOOPBACK, port: DEV_SERVER ? await endpointMod.freePort() : 0 };
       engineEp = { host: endpointMod.LOOPBACK, port: 0 };
@@ -631,8 +629,8 @@ async function start() {
 
     // Voice models this runtime can run (no VoxCPM2 without a GPU; none on
     // Windows yet) and their sockets.
-    const offered = voiceModelsMod.offeredModels();
-    const modelSocks = Object.fromEntries(offered.map((id) => [id, paths.modelSocks[id]]));
+    const offered = offeredModels();
+    const modelSocks = Object.fromEntries(offered.map((id) => [id, paths.engineSocks[id][0]]));
     // On a CPU they need more than the base runtime has: installed when the
     // first one is turned on (ADR 43).
     const modelPackages =
@@ -661,7 +659,7 @@ async function start() {
       }),
       apiSock: apiEp,
       engineSock: engineEp,
-      engineSocks: WIN ? [engineEp] : [...paths.engineSocks, ...Object.values(paths.modelPoolSocks).flat()],
+      engineSocks: WIN ? [engineEp] : Object.values(paths.engineSocks).flat(),
       venvDir: runtime.venvDir,
       logDir: paths.logDir,
       pidFile: paths.pidFile,
@@ -674,30 +672,17 @@ async function start() {
           ? () => schemeMod.requestOverSocket(apiEp, { method: "POST", path: "/api/shutdown", token: TOKEN, timeoutMs: 3000 })
           : null,
     });
-    // The engine pool grows/shrinks with free video memory (GPU flavor).
     const engineEnv = { python: runtime.python, pythonPath: paths.pythonPath, flavor: gpuInfo.flavor, dataDir: paths.dataDir, modelsDir: paths.modelsDir, homeDir: os.homedir(), token: TOKEN, baseEnv: childBaseEnv(), modelPackages: modelPackages?.dir };
-    engineScaler = scalerMod.createEngineScaler({
+    engines = enginesMod.createEngines({
       procs: p,
       specFor: (engineId, name, sock) => procsMod.engineSpec({ ...engineEnv, engineId, name, sock }),
-      // Kokoro's pool, or a voice model's (only one this runtime offers).
-      socketFor: (engineId, k) =>
-        engineId === "kokoro"
-          ? paths.engineSocks[k - 1]
-          : offered.includes(engineId)
-            ? paths.modelPoolSocks[engineId]?.[k - 1]
-            : undefined,
-      apiRequest: (opts) => schemeMod.requestOverSocket(apiEp, { ...opts, token: TOKEN }),
-      flavor: gpuInfo.flavor,
-      freemem: os.freemem,
-      log: (m) => console.log(`[kotoba] ${m}`),
-    });
-    voiceModels = voiceModelsMod.createVoiceModels({
-      procs: p,
-      specFor: (engineId, name, sock) => procsMod.engineSpec({ ...engineEnv, engineId, name, sock }),
-      packages: modelPackages,
-      socketFor: (id) => paths.modelSocks[id],
+      socketFor: (engineId, k) => paths.engineSocks[engineId][k - 1],
       apiRequest: (opts) => schemeMod.requestOverSocket(apiEp, { ...opts, token: TOKEN }),
       offered,
+      // Several processes of one engine only help on a graphics card.
+      pools: !WIN && gpuMod.GPU_FLAVORS.includes(gpuInfo.flavor),
+      packages: modelPackages,
+      freemem: os.freemem,
       log: (m) => console.log(`[kotoba] ${m}`),
     });
 
@@ -741,8 +726,7 @@ async function start() {
       // After the reload, or the page that is going away could take the news.
       appWin.webContents.once("did-finish-load", () => openFiles.ready());
       appWin.webContents.reloadIgnoringCache();
-      engineScaler.start();
-      voiceModels.start();
+      engines.start();
       updateChecker().start();
       console.log("[kotoba] ready (after first-run setup)");
       if (fallbackFrom) warnCpuFallback(appWin, fallbackFrom);
@@ -767,8 +751,7 @@ async function start() {
     if (bail() || win.isDestroyed()) return;
     win.show();
     if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
-    engineScaler.start();
-    voiceModels.start();
+    engines.start();
     updateChecker().start();
     console.log("[kotoba] ready");
     if (fallbackFrom) warnCpuFallback(win, fallbackFrom);
@@ -866,12 +849,11 @@ async function shutdown() {
   // quit during first-run setup doesn't orphan uv/python, and stop the big
   // wheel downloads (their .part files stay, for the next launch to resume).
   if (setupAbort) setupAbort.abort();
-  if (voiceModels) voiceModels.stop(); // also stops installing their packages
+  if (engines) engines.stop(); // also stops installing the voice models' packages
   await runMod.killAll();
   if (procs) {
     console.log("[kotoba] stopping processes…");
     showStoppingOverlay();
-    if (engineScaler) engineScaler.stop();
     try {
       await procs.down();
       console.log("[kotoba] processes stopped");

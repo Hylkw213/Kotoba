@@ -82,7 +82,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
                 group "Orchestration" {
                     scheduler = component "Synthesis Scheduler" "One asyncio task per engine-pool INSTANCE, pulling from a queue DERIVED every tick from documents + chunk_audio + the on-disk cache -- never persisted, so nothing is lost or corrupted on restart. Tiers: priority requests, forward-fill from the reading position, exports, then queued books by queue_position." "Python / asyncio"
                     engineManager = component "Engine Manager" "The API's client to the engine contract, plus GPU arbitration under one lock: polls health/info/voices every 10s, unloads other non-coresident engines before a load, retries transient synthesis failures, unloads idle engines, and runs the VRAM governor (admission control + LRU pressure shedding)." "Python / httpx"
-                    engineScaler = component "Engine Scaler" "Decides how many processes the engine of the book being prepared should have, from free VRAM, what held before and other programs on the card, or the number the user set (ADR 36). Only decides: the desktop app starts and stops them." "Python / asyncio"
+                    engineScaler = component "Engine Scaler" "Decides how many processes the engine of the book being prepared should have, from free VRAM, what held before and other programs on the card, or the number the user set (ADR 36). Only decides: the desktop app starts and stops them (ADR 54)." "Python / asyncio"
                     vramReader = component "VRAM Reader" "Reads whole-card VRAM from host sysfs (/sys/class/drm/card*/device/mem_info_vram_*) -- so the governor sees the compositor and any game on the card, not just this app's engines. Returns None and disables the governor where that sysfs isn't readable." "Python"
                     generationQueue = component "Generation Queue" "The one owner of documents.queue_position, maintaining the invariant background_synthesis=1 <=> queue_position IS NOT NULL. Replaced an implicit, racy most-recently-touched order." "Python"
                     eventBus = component "Event Bus" "In-process pub/sub fanned out to per-subscriber asyncio queues on a doc:<id> or global topic; the only path from a background task to a connected browser." "Python / asyncio"
@@ -253,7 +253,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
         kotoba.api.engineScaler -> kotoba.api.scheduler "Asks which book is being prepared, and how fast"
         kotoba.api.engineScaler -> kotoba.api.dbLayer "Reads the engines-per-book setting"
         kotoba.api.engineScaler -> kotoba.api.eventBus "Publishes the wanted pool size"
-        kotoba.api.enginesRouter -> kotoba.api.engineScaler "Tells the desktop app how many processes to run"
+        kotoba.api.enginesRouter -> kotoba.api.engineScaler "Tells the desktop app which engines to run, and how many of each"
 
         kotoba.api.extraction -> kotoba.api.textpipe "Runs the pipeline in a worker process"
         kotoba.api.extraction -> kotoba.docstore "Writes text.json, chunks.json, images, cover, extract.log" "Filesystem"

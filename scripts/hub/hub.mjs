@@ -266,7 +266,7 @@ async function ensureEngine() {
 
 // Kitten TTS, Zonos 3 and VoxCPM2 (ADR 0038), shared like the Kokoro engine
 // and run from main's checkout too. The hub does what the desktop app's
-// src/voicemodels.js does: every few seconds it asks each running api which
+// src/engines.js does: every few seconds it asks each running api which
 // engines it wants (`GET /api/engines/processes`, the models something
 // needs now), starts an engine for each model some worktree wants and stops
 // the ones none wants any more. The first load downloads the model's weights

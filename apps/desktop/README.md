@@ -29,7 +29,9 @@ apps/desktop/
   src/progress.js         one 0..1 fraction for the first-run setup popup
   src/setupmodels.js      the text models' part of it
   src/procs.js            start/stop the engine + api, stale-process cleanup, logs
-  src/scaler.js           grows/shrinks the engine pool from the api's `desired`
+  src/engines.js          runs the engine processes the api asks for
+  src/enginelist.js       which engines there are, and their names
+  src/enginepackages.js   installs what voice models need on a CPU
   runtime/                pinned, hashed lock files (scripts/lock-desktop-runtime.sh)
   resources/              generated, gitignored (scripts/assemble-desktop-resources.sh)
   test/*.test.js          node:test unit tests (spawn/fs injected)
@@ -39,18 +41,26 @@ apps/desktop/
 under plain `node --test` with no Electron runtime involved. Every spawn
 goes through an injected function, so tests never start a real process.
 
-## Engine pool (more books at once)
+## Engine processes
 
-The launch starts ONE Kokoro engine. On the GPU flavor `src/scaler.js` then
-polls `GET /api/engines/pool` every 3 s: the api decides `desired` from free
-video memory and the queue (`apps/api/app/services/engine_scaler.py`; the
-"Prepare up to" setting is only an upper limit, empty = 24). More engines
-start as `engine-K` on `engine-K.sock` (K = lowest free, 2..24, only with
->= 1.5 GB free RAM) and join the api's pool with
-`PUT /api/engines/kokoro/pool` once they answer `/health`. To shrink, the
-api is told first (it hands the engine's book back to the queue), then the
-process is stopped. The CPU flavor never scales. `procs.down()` stops every
-engine when the window closes.
+The launch starts ONE Kokoro engine and the api. Every other engine process
+is `src/engines.js`'s (ADR 54): every 3 s it asks the api what should run
+(`GET /api/engines/processes`) and makes it so. The api decides, this only
+does it.
+
+- **Voice models** run while something needs them (ADR 38). On a CPU their
+  Python packages are installed first (`src/enginepackages.js`).
+- **More processes of one engine** work on one book together, on a GPU only
+  (`apps/api/app/services/engine_scaler.py` counts them, from free video
+  memory and the queue; "Engines per book" in Settings fixes the number).
+  They are called `engine-2`, `engine-kitten-2`, ... (lowest free number, up
+  to 24, only with >= 1.5 GB free RAM). One joins the api's pool with
+  `PUT /api/engines/<id>/pool` once it answers `/health`. To remove one, the
+  api is told first (it gives the engine's part of the book back), then the
+  process is stopped.
+
+`src/enginelist.js` lists the engines and their names. `procs.down()` stops
+every process when the window closes.
 
 ## How a launch goes
 
@@ -119,7 +129,7 @@ engine when the window closes.
    **Voice models on a CPU** (ADR 43): the CPU runtime has no PyTorch. What
    the models other than Kokoro need is in `requirements-cpu-models.txt` and
    goes into `runtime/models-cpu-<hash>/` when the first one is turned on
-   (`createModelPackages`, started by `src/voicemodels.js`). Only their
+   (`createModelPackages`, started by `src/enginepackages.js`). Only their
    engines get that folder, on `PYTHONPATH`. The app tells the api how far it
    is (`PUT /api/engines/packages`), which shows it in Settings. Both lock
    files come from one resolution, so they can't disagree on a version.
