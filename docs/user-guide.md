@@ -626,7 +626,7 @@ break it until the day is over). **Clear listening history** at the bottom
 (it asks first) deletes every session and forgets when books were finished.
 
 **On the phone**, Settings > Listening shows today and the last 7 days of
-listening on that phone, with a **Clear** button for the phone's copy.
+listening on that phone, with a bin that clears the phone's copy.
 Sessions are recorded offline and sent to the desktop whenever it is
 connected, so they also appear in the desktop's Stats. Clearing the desktop
 history does not clear a phone's own copy, and the reverse.
@@ -737,8 +737,8 @@ whose fingerprint travels in the QR code; the desktop app connects out to
 the phone, so it opens no listening port itself.
 
 Use the same version of Kotoba on both: the phone's Settings says so when they
-differ, and which of the two is older. **Settings > Updates** on the phone
-checks GitHub for a new version when you press the button, or once a week if
+differ, and which of the two is older. **Settings > About** on the phone
+checks GitHub for a new version when you tap **Check for updates**, or once a week if
 you turn that on.
 
 Books downloaded to the phone play without the computer: chapters, skip,

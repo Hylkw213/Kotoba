@@ -522,11 +522,10 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byKey(const Key('pair-computer')), findsOneWidget);
       expect(find.byKey(const Key('reconnect')), findsNothing);
-      await t.scrollUntilVisible(find.byKey(const Key('storage-used')), 200);
-      expect(find.textContaining('1 book ·'), findsOneWidget);
-      await t.scrollUntilVisible(find.byKey(const Key('app-version')), 200);
-      expect(find.text('Forget this computer'), findsNothing);
-      expect(find.text('Re-pair'), findsNothing);
+      expect(find.byKey(const Key('computer')), findsNothing);
+      await t.tap(find.byKey(const Key('about')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('app-version')), findsOneWidget);
     });
 
     testWidgets('removing the last book brings the first screen back', (
@@ -634,11 +633,10 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byKey(const Key('pair-computer')), findsOneWidget);
       expect(find.byKey(const Key('reconnect')), findsNothing);
-      await t.scrollUntilVisible(find.byKey(const Key('storage-used')), 200);
-      expect(find.textContaining('1 book ·'), findsOneWidget);
-      await t.scrollUntilVisible(find.byKey(const Key('app-version')), 200);
-      expect(find.text('Forget this computer'), findsNothing);
-      expect(find.text('Re-pair'), findsNothing);
+      expect(find.byKey(const Key('computer')), findsNothing);
+      await t.tap(find.byKey(const Key('about')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('app-version')), findsOneWidget);
     });
   });
 }

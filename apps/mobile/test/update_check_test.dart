@@ -8,7 +8,7 @@ import 'package:kotoba_companion/app.dart';
 import 'package:kotoba_companion/app_info.dart';
 import 'package:kotoba_companion/logic/app_version.dart';
 import 'package:kotoba_companion/screens/home_shell.dart';
-import 'package:kotoba_companion/screens/settings_screen.dart';
+import 'package:kotoba_companion/screens/about_screen.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/state/update_checker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -226,8 +226,7 @@ void main() {
       final (_, gh) = await pumpApp(t);
       await t.tap(find.text('Settings').last);
       await t.pumpAndSettle();
-      await t.scrollUntilVisible(find.byKey(const Key('update-weekly')), 200);
-      await t.ensureVisible(find.byKey(const Key('update-check')));
+      await t.tap(find.byKey(const Key('about')));
       await t.pumpAndSettle();
       expect(find.textContaining('You have Kotoba 0.3.0.'), findsOneWidget);
       gh.offline = true;
@@ -238,6 +237,10 @@ void main() {
       await t.tap(find.byKey(const Key('update-check')));
       await t.pumpAndSettle();
       expect(find.textContaining("Couldn't reach GitHub"), findsNothing);
+      expect(find.text('Kotoba 9.0.0 is available'), findsOneWidget);
+      // Settings itself says so too.
+      await t.pageBack();
+      await t.pumpAndSettle();
       expect(find.text('Kotoba 9.0.0 is available'), findsOneWidget);
     });
 

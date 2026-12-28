@@ -5,7 +5,7 @@ import 'package:kotoba_companion/player/logic/stream_plan.dart';
 import 'package:kotoba_companion/player/logic/timeline_map.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/stream_source.dart';
-import 'package:kotoba_companion/screens/settings_screen.dart';
+import 'package:kotoba_companion/screens/listening_settings_screen.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/state/chunk_downloader.dart';
 import 'package:kotoba_companion/storage/chunk_store.dart';
@@ -174,10 +174,7 @@ void main() {
       await t.pump();
       expect(tile(t).value, isTrue);
       expect(app.pendingSettings, {'start_at_body'});
-      expect(
-        find.textContaining('sent to your computer when in reach'),
-        findsOneWidget,
-      );
+      expect(find.text('Sent to your computer when in reach'), findsOneWidget);
     });
 
     testWidgets('a failed save says so', (t) async {

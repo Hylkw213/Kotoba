@@ -13,7 +13,6 @@ import 'package:kotoba_companion/logic/library_cache.dart';
 import 'package:kotoba_companion/logic/library_view.dart';
 import 'package:kotoba_companion/player/logic/stream_plan.dart';
 import 'package:kotoba_companion/protocol/models.dart';
-import 'package:kotoba_companion/screens/settings_screen.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/storage/download.dart';
 import 'package:kotoba_companion/theme/kotoba_theme.dart';
@@ -185,27 +184,6 @@ void main() {
         skippedUnsavedMessage,
       );
       expect(skippedUnsavedMessage, contains("isn't on this phone"));
-    });
-
-    testWidgets('Settings splits finished and downloading books', (t) async {
-      final d = await makeDeps(ConnStatus.searching);
-      d.downloads.downloads.add(dl('a', 'm4b', size: 1000));
-      expect(storageSummary(d.downloads), startsWith('1 book · '));
-      final book = DocSummary.fromJson(const {'id': 'b', 'title': 'Book'});
-      await t.runAsync(() async {
-        await d.downloads.startBook(book);
-        expect(
-          storageSummary(d.downloads),
-          startsWith('1 book, 1 downloading · '),
-        );
-        // Paused, or sent with what the computer had: not on its way.
-        await d.downloads.pauseBook('b');
-        expect(
-          storageSummary(d.downloads),
-          startsWith('1 book, 1 partly saved · '),
-        );
-        await d.downloads.deleteBook('b');
-      });
     });
   });
 

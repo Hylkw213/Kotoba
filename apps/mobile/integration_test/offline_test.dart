@@ -239,9 +239,11 @@ void main() {
     // ---- Settings: a desktop setting changes offline, pending until later.
     await tab('Settings');
     expect(find.text('Looking for your computer…'), findsOneWidget);
+    await tap(key('listening-settings'));
     await tap(key('skip-back-pick'));
     await tap(find.text('10 seconds').last);
-    expect(find.textContaining('your computer gets it'), findsOneWidget);
+    expect(find.text('Sent to your computer when in reach'), findsOneWidget);
+    await tap(find.byTooltip('Back'));
 
     // ---- Play the complete book.
     await tab('Downloads');

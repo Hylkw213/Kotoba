@@ -15,6 +15,7 @@ import 'package:kotoba_companion/player/player_screen.dart';
 import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/protocol/friendly_error.dart';
 import 'package:kotoba_companion/protocol/models.dart';
+import 'package:kotoba_companion/screens/computer_settings_screen.dart';
 import 'package:kotoba_companion/screens/settings_screen.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/state/chunk_downloader.dart';
@@ -718,10 +719,9 @@ void main() {
   });
 
   group('settings screen', () {
-    testWidgets('fingerprint lives under Advanced; no Reconnect while '
-        'connected; version and storage shown', (t) async {
+    testWidgets('the computer has a page of its own; no Reconnect '
+        'while connected; About has the version', (t) async {
       final (d, _) = await deps(t);
-      d.downloads.downloads.add(dl('a', 'm4b', size: 3 * 1024 * 1024));
       await t.pumpWidget(KotobaApp(deps: d));
       await t.pumpAndSettle();
       await t.tap(find.text('Settings').last);
@@ -729,14 +729,40 @@ void main() {
       expect(find.byType(SettingsScreen), findsOneWidget);
       expect(find.byKey(const Key('reconnect')), findsNothing);
       expect(find.byKey(const Key('fingerprint')), findsNothing);
-      await t.scrollUntilVisible(find.text('1 book · 3.0 MB'), 200);
-      expect(find.text('1 book · 3.0 MB'), findsOneWidget);
-      await t.scrollUntilVisible(find.text('Version $appVersion'), 200);
-      expect(find.text('Version $appVersion'), findsOneWidget);
-      await t.tap(find.byKey(const Key('advanced')));
+      await t.tap(find.byKey(const Key('about')));
       await t.pumpAndSettle();
+      expect(find.text('Version $appVersion'), findsOneWidget);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('computer')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('pair-again')), findsOneWidget);
       expect(find.byKey(const Key('fingerprint')), findsOneWidget);
       expect(find.text('ab'), findsOneWidget);
+    });
+
+    testWidgets('forgetting the computer asks, then goes back to Settings', (
+      t,
+    ) async {
+      final (d, _) = await deps(t);
+      await t.pumpWidget(KotobaApp(deps: d));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Settings').last);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('computer')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('forget-computer')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Cancel'));
+      await t.pumpAndSettle();
+      expect(d.app.isPaired, isTrue);
+      await t.tap(find.byKey(const Key('forget-computer')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Forget'));
+      await t.pumpAndSettle();
+      expect(d.app.isPaired, isFalse);
+      expect(find.byType(ComputerSettingsScreen), findsNothing);
+      expect(t.takeException(), isNull);
     });
 
     testWidgets('Reconnect appears when not connected', (t) async {

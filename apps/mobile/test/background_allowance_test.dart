@@ -4,7 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/platform.dart';
 import 'package:kotoba_companion/theme/kotoba_theme.dart';
+import 'package:kotoba_companion/screens/computer_settings_screen.dart';
+import 'package:kotoba_companion/screens/downloads_screen.dart';
 import 'package:kotoba_companion/screens/settings_screen.dart';
+import 'package:kotoba_companion/state/chunk_downloader.dart';
+import 'package:kotoba_companion/storage/chunk_store.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/state/download_manager.dart';
 import 'package:kotoba_companion/protocol/models.dart';
@@ -79,9 +83,22 @@ void main() {
     expect(dm.backgroundAllowed, isFalse);
   });
 
-  testWidgets('settings row shows state and opens the request', (tester) async {
+  testWidgets('Downloads says so while books come in, and opens the request', (
+    tester,
+  ) async {
     final fake = FakeAllowance();
     final (dm, deps) = await make(fake);
+    await dm.refreshBackgroundAllowed();
+    final dir = Directory.systemTemp.createTempSync('kotoba-allowance');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final book = BookDownloader(
+      docId: 'd1',
+      title: 'Moby Dick',
+      store: ChunkStore(dir),
+      api: () => null,
+    )..status = BookDownloadStatus.transferring;
+    addTearDown(book.dispose);
+    dm.books['d1'] = book;
     await tester.pumpWidget(
       MaterialApp(
         home: Deps(
@@ -89,25 +106,20 @@ void main() {
           downloads: dm,
           tracker: deps.tracker,
           uploads: deps.uploads,
-          child: const SettingsScreen(),
+          child: const DownloadsScreen(),
         ),
       ),
     );
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('background-allowance')),
-      200,
+    await tester.pump();
+    final hint = find.byKey(const Key('background-hint'));
+    expect(hint, findsOneWidget);
+    await tester.tap(
+      find.descendant(of: hint, matching: find.byType(TextButton)),
     );
-    expect(find.textContaining('Battery > Unrestricted'), findsOneWidget);
-    await tester.ensureVisible(find.byKey(const Key('background-allowance')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('background-allowance')));
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(fake.requests, 1);
-    fake.allowed = true;
-    await dm.refreshBackgroundAllowed();
-    await tester.pumpAndSettle();
-    expect(find.text('Allowed'), findsOneWidget);
+    dm.books.clear();
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('settings subtitles use onSurfaceVariant, not the title colour', (
@@ -130,12 +142,18 @@ void main() {
     );
     await tester.pumpAndSettle();
     final titleStyle = DefaultTextStyle.of(
-      tester.element(find.text('Paired computer')),
+      tester.element(find.text('Listening')),
     ).style;
     expect(titleStyle.color, isNot(theme.colorScheme.onSurfaceVariant));
-    await tester.scrollUntilVisible(find.text('Nothing yet'), 200);
     final subStyle = DefaultTextStyle.of(
-      tester.element(find.text('Nothing yet')),
+      tester.element(
+        find
+            .descendant(
+              of: find.byType(ComputerTile),
+              matching: find.byType(Text),
+            )
+            .at(1),
+      ),
     ).style;
     expect(subStyle.color, theme.colorScheme.onSurfaceVariant);
   });

@@ -398,6 +398,40 @@ void main() {
     );
   });
 
+  testWidgets('ChoiceTile: the chosen one, and a menu from the whole row', (
+    tester,
+  ) async {
+    var value = 15;
+    await tester.pumpWidget(
+      _host(
+        (_) => StatefulBuilder(
+          builder: (_, setState) => ChoiceTile<int>(
+            title: 'Skip back',
+            options: const {10: '10 seconds', 15: '15 seconds'},
+            value: value,
+            onChanged: (v) => setState(() => value = v),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('15 seconds'), findsOneWidget);
+    expect(find.text('10 seconds'), findsNothing);
+    await tester.tap(find.text('Skip back'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('10 seconds'));
+    await tester.pumpAndSettle();
+    expect(value, 10);
+    expect(find.text('15 seconds'), findsNothing);
+
+    // Back closes the menu and leaves the page.
+    await tester.tap(find.text('Skip back'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('15 seconds'), findsNothing);
+    expect(find.text('Skip back'), findsOneWidget);
+  });
+
   testWidgets('GroupCard holds rows', (tester) async {
     await tester.pumpWidget(
       _host((_) => const GroupCard(children: [ListTile(title: Text('Theme'))])),

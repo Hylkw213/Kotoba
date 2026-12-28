@@ -7,7 +7,7 @@ import 'package:kotoba_companion/player/player_host.dart';
 import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/protocol/kotoba_api.dart';
 import 'package:kotoba_companion/protocol/listening_session.dart';
-import 'package:kotoba_companion/screens/settings_screen.dart';
+import 'package:kotoba_companion/screens/listening_settings_screen.dart';
 import 'package:kotoba_companion/state/app_state.dart' show ConnStatus;
 import 'package:kotoba_companion/state/listening_repository.dart';
 import 'package:kotoba_companion/storage/listening_store.dart';

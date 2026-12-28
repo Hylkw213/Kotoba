@@ -9,7 +9,7 @@ screen builds one of these by hand.
 |---|---|---|
 | tokens | `lib/theme/tokens.dart` (generated: `docs/design-system.md`), `kotoba_theme.dart` | colours, text styles, button and sheet themes |
 | atoms | `atoms/` | `PlayButton`, `TouchIconButton`, `OptionButton`, `DangerTextButton`, `IconLabelButton`, `TurtleIcon`, `ProgressLine`, `Loading`, `ProgressButton`, `SampleButton` |
-| molecules | `molecules/` | `NoticeBanner`, `showConfirmDialog`, `showTextInputDialog`, `showSheet`, `showTopSheet`, `DropdownChip`, `showMessage` / `messageSnackBar`, `TaskProgress`, `SectionHeader`, `SectionTitle`, `GroupCard`, `ItemRow`, `ItemHeader` |
+| molecules | `molecules/` | `NoticeBanner`, `showConfirmDialog`, `showTextInputDialog`, `showSheet`, `showTopSheet`, `DropdownChip`, `ChoiceTile`, `showMessage` / `messageSnackBar`, `TaskProgress`, `SectionHeader`, `SectionTitle`, `GroupCard`, `ItemRow`, `ItemHeader` |
 
 - **`PlayButton(playing, onPressed, busy, large)`**: the round filled
   play/pause button (mini player, player, the computer's remote). `busy`
@@ -55,6 +55,9 @@ screen builds one of these by hand.
 - **`DropdownChip(options, value, onChanged)`**: a chip that shows the
   chosen one of a few options and opens a menu of them, each with a count
   and a line about it (the Library's audio filter).
+- **`ChoiceTile(title, options, value, onChanged, subtitle)`**: a settings row
+  that picks one of a few: the chosen one muted at the end, a menu of them on a
+  tap anywhere on the row (skip times, the theme).
 - **`showMessage(context, text, actionLabel, onAction, top)`**: a brief
   message (snackbar) replacing the one before; `top` floats it at the top
   (the player). `messageSnackBar` is the same snackbar for a caller that

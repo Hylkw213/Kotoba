@@ -194,8 +194,8 @@ installed. See
 [ADR 39](architecture/decisions/0039-opt-in-update-check.md).
 
 The phone app talks to your own computer only, with one exception: the same
-check, under **Settings > Updates** on the phone, with the same rules (the
-button, or **Check once a week**, off by default). The note there about the
+check, under **Settings > About** on the phone, with the same rules (**Check
+for updates**, or **Check once a week**, off by default). The note there about the
 phone and the computer having different versions needs no internet: the
 computer tells the phone its version when they connect.
 

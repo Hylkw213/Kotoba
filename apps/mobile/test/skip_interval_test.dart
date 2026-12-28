@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/player/skip_icon.dart';
-import 'package:kotoba_companion/screens/settings_screen.dart';
+import 'package:kotoba_companion/screens/listening_settings_screen.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/storage/stores.dart';
+import 'package:kotoba_companion/ui/ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'player_test.dart' show FakeBackend, makeController, openScreen;
@@ -147,7 +148,7 @@ void main() {
     testWidgets('shows the cached value offline, changeable', (t) async {
       final saved = <int>[];
       await pump(t, online: false, prefs: {'skip_back_s': 45}, saved: saved);
-      final d = t.widget<DropdownButton<int>>(
+      final d = t.widget<ChoiceTile<int>>(
         find.byKey(const Key('skip-back-pick')),
       );
       expect(d.value, 45);
@@ -161,7 +162,7 @@ void main() {
     testWidgets('writes a pick when connected', (t) async {
       final saved = <int>[];
       await pump(t, forward: true, saved: saved);
-      final d = t.widget<DropdownButton<int>>(
+      final d = t.widget<ChoiceTile<int>>(
         find.byKey(const Key('skip-forward-pick')),
       );
       expect(d.value, 30);

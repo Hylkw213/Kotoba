@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/player/logic/shake_detector.dart';
 import 'package:kotoba_companion/player/player_controller.dart';
 import 'package:kotoba_companion/player/player_store.dart';
-import 'package:kotoba_companion/screens/settings_screen.dart';
+import 'package:kotoba_companion/screens/listening_settings_screen.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/storage/stores.dart';
 import 'package:shared_preferences/shared_preferences.dart';

@@ -10,6 +10,7 @@ export 'atoms/progress.dart';
 export 'atoms/progress_button.dart';
 export 'atoms/sample_button.dart';
 export 'atoms/turtle_icon.dart';
+export 'molecules/choice_tile.dart';
 export 'molecules/confirm_dialog.dart';
 export 'molecules/dropdown_chip.dart';
 export 'molecules/group_card.dart';
