@@ -19,7 +19,10 @@ export const CONTINUE_MAX_IDLE_DAYS = 14;
  * the last `CONTINUE_MAX_IDLE_DAYS` days of `now`. Books with no
  * `last_active_at` (progress only imported from a KOReader sidecar) can't
  * prove recency and are excluded. Most recently listened first
- * (`last_active_at` desc). Capped at `limit`. */
+ * (`last_active_at` desc). Capped at `limit`.
+ *
+ * Also a book that was opened without adding it (`ephemeral`), started or
+ * not: it is nowhere else in the library. */
 export function selectContinueItems(
   docs: Document[],
   limit: number = CONTINUE_LIMIT,
@@ -37,15 +40,12 @@ export function selectContinueItems(
   return docs
     .filter(
       (d) =>
-        !d.finished &&
         d.deleted_at == null &&
-        d.status === "ready" &&
-        started(d) &&
-        recent(d),
+        (d.ephemeral || (!d.finished && d.status === "ready" && started(d) && recent(d))),
     )
     .sort((a, b) => {
-      const ta = Date.parse(a.last_active_at!);
-      const tb = Date.parse(b.last_active_at!);
+      const ta = Date.parse(a.last_active_at ?? a.created_at);
+      const tb = Date.parse(b.last_active_at ?? b.created_at);
       return tb - ta;
     })
     .slice(0, limit);
@@ -74,7 +74,7 @@ export function ContinueRow({
   currentDocId,
   onSelect,
   hidden = false,
-  selection,
+  selection: rowSelection,
 }: {
   docs: Document[];
   currentDocId: string | null;
@@ -82,7 +82,6 @@ export function ContinueRow({
   hidden?: boolean;
   selection?: HeaderSelection;
 }) {
-  const selecting = selection?.selecting ?? false;
   const items = hidden ? [] : selectContinueItems(docs);
   const longPress = useLongPress();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -144,6 +143,9 @@ export function ContinueRow({
         onScroll={update}
       >
         {items.map((doc) => {
+          // What selected books can do is for books in the library.
+          const selection = doc.ephemeral ? undefined : rowSelection;
+          const selecting = selection?.selecting ?? false;
           const selected = selecting && !!selection?.isSelected(doc.id);
           return (
           <RowButton
@@ -191,7 +193,9 @@ export function ContinueRow({
             <div className="library-item-info">
               <div className="library-item-title">{doc.title}</div>
               <div className="library-item-meta">
-                {doc.last_active_at
+                {doc.ephemeral
+                  ? "Not in your library"
+                  : doc.last_active_at
                   ? formatRelativeDate(doc.last_active_at)
                   : doc.reading_progress != null
                     ? `${Math.round(doc.reading_progress * 100)}% read`

@@ -77,6 +77,7 @@ const baseSettings: Settings = {
   // The generated Settings type requires the fields the api always
   // returns (see the defaults in apps/api/app/models.py).
   default_ephemeral: false,
+  add_opened_files: false,
   skip_credits: true,
   start_at_body: true,
   auto_rewind: true,
@@ -1157,6 +1158,15 @@ describe('"listen only" (ephemeral) documents', () => {
     useReaderStore.getState().closeDocument();
     expect(deletes()).toEqual([]);
     expect(useReaderStore.getState().documents.map((d) => d.id)).toEqual([listenOnly.id, kept.id]);
+  });
+
+  it("adds one to the library folder, or just keeps it without a folder", async () => {
+    const posts = () => calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.url}`);
+    useReaderStore.setState({ settings: { library_folder_path: "/b" } as never });
+    await useReaderStore.getState().keepDocument(listenOnly.id);
+    useReaderStore.setState({ settings: { library_folder_path: null } as never });
+    await useReaderStore.getState().keepDocument(listenOnly.id);
+    expect(posts()).toEqual([`POST /api/docs/${listenOnly.id}/to-library`, `PATCH /api/docs/${listenOnly.id}/settings`]);
   });
 
   it("the player's late position save for a discarded document is skipped, not 404'd", async () => {

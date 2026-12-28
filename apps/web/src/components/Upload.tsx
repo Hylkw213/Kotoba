@@ -52,7 +52,7 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
         </>
       )}
       {listenOnly && !running && (
-        <div className="upload-listen-only">Listen only: the book is deleted when you close it</div>
+        <div className="upload-listen-only">Listen only: the book is deleted when you open another</div>
       )}
       {summary && (
         <div className="upload-summary" role="status">

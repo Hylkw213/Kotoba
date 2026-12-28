@@ -126,6 +126,24 @@ describe("adding books in the library", () => {
     expect(onAdd).toHaveBeenCalledWith([book], null);
   });
 
+  it("opens a book without adding it, which is then under none of the books", async () => {
+    const onSelect = vi.fn();
+    const uploadAndTrack = vi.fn(async () => ({ id: "once" }) as unknown as Document);
+    useReaderStore.setState({ uploadAndTrack });
+    const onAdd = await show({ onSelect });
+    await choose();
+    const button = [...document.querySelectorAll<HTMLButtonElement>(".add-books-dialog button")].find((b) => b.textContent === "Open without adding")!;
+    await act(async () => button.click());
+    expect(uploadAndTrack).toHaveBeenCalledWith(book, true);
+    expect(onSelect).toHaveBeenCalledWith("once");
+    expect(onAdd).not.toHaveBeenCalled();
+    expect(document.querySelector(".add-books-dialog")).toBeNull();
+    await act(async () => useReaderStore.setState((s) => ({ documents: [{ ...s.documents[0], id: "once", ephemeral: true }, ...s.documents] })));
+    expect(box.querySelector(".collection-chip")!.textContent).toBe("All1");
+    await act(async () => useReaderStore.setState((s) => ({ documents: s.documents.slice(0, 1) })));
+    expect(box.textContent).toContain("No books yet");
+  });
+
   it("takes more books in the dialog, each once", async () => {
     const onAdd = await show();
     await choose();

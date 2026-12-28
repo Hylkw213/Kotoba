@@ -84,7 +84,8 @@ export type AudioMode = "stream" | "save" | "full";
  *   `DELETE /api/docs/{id}` moved this document to the trash -- only ever
  *   non-null on a document returned by `GET /api/docs/trash`
  *   (`listTrash` in `api/client.ts`). See `Trash.tsx`.
- * - `ephemeral`: "Listen only" -- closing the book deletes it for good,
+ * - `ephemeral`: opened without adding it, or "Listen only" -- not shown
+ *   among the books, and opening another one deletes it for good,
  *   skipping the trash (see `store/reader.ts`'s `openDocument`/
  *   `closeDocument`).
  * - `bookmark_count`: live bookmarks/notes in this book (see `Bookmark`).
@@ -147,6 +148,8 @@ export type ChunkDurationsResponse =
  * - `default_ephemeral`: "Listen only" -- new uploads are created
  *   `ephemeral` (see `Document.ephemeral`), discarded once closed.
  *   Library imports never are.
+ * - `add_opened_files`: "Open with > Kotoba" adds the file; off, it only
+ *   opens it (`Document.ephemeral`).
  * - `skip_credits` (default on): don't read photo-credit lines ("credit"
  *   blocks). Live.
  * - `start_at_body` (default on): start books at the first chapter (skip

@@ -444,6 +444,7 @@ export default function App() {
 
   const uploadsFilter = (d: Document) =>
     d.library_book_id == null &&
+    !d.ephemeral &&
     (!uploadsQuery.trim() || d.title.toLowerCase().includes(uploadsQuery.trim().toLowerCase()));
 
   useLearningBook();
@@ -451,7 +452,7 @@ export default function App() {
   // Only while there are both: books in the library folder and books that
   // aren't. (One being read in gets there by itself.)
   const hasUploads = useReaderStore(
-    (s) => s.documents.some((d) => d.library_book_id != null) && s.documents.some((d) => d.library_book_id == null && d.status === "ready"),
+    (s) => s.documents.some((d) => d.library_book_id != null) && s.documents.some((d) => d.library_book_id == null && !d.ephemeral && d.status === "ready"),
   );
   const phoneAvailable = phoneBridge() != null;
 

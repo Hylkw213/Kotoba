@@ -156,9 +156,9 @@ CREATE TABLE IF NOT EXISTS documents (
     -- real -- DB rows, the docs/{id} dir, and, for a library import, the
     -- source file itself. See db.py's SCHEMA_VERSION 11 migration.
     deleted_at TEXT,
-    -- 1 = "listen only": the user doesn't want this book kept. Copied from
-    -- `settings.default_ephemeral` at upload time (plain uploads only --
-    -- library imports never are). `DELETE /api/docs/{id}` on one removes
+    -- 1 = opened without adding it, or "listen only": the user doesn't want
+    -- this book kept. From the upload's `once`/`opened`, else copied from
+    -- `settings.default_ephemeral` (library imports never are). `DELETE /api/docs/{id}` on one removes
     -- it for good instead of moving it to the trash, and the frontend
     -- issues that DELETE as soon as the book is closed; app/services/
     -- trash.py's purge also sweeps any left behind (tab closed mid-listen)
@@ -301,6 +301,9 @@ CREATE TABLE IF NOT EXISTS settings (
     -- "Listen only": 1 = new uploads are created `ephemeral` (see the
     -- documents column) -- discarded once closed rather than kept.
     default_ephemeral INTEGER NOT NULL DEFAULT 0,
+    -- 1 = a file opened with Kotoba from the file manager is added to the
+    -- library; 0 = it only opens (its document is `ephemeral`).
+    add_opened_files INTEGER NOT NULL DEFAULT 0,
     -- GLOBAL (not per-document): 1 = photo-credit blocks ("credit" kind) are
     -- skipped by playback, synthesis and export. See db.py's SCHEMA_VERSION 18
     -- migration.

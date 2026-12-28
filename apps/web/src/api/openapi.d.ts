@@ -298,6 +298,10 @@ export interface paths {
          *
          *     `library=true`: the file also goes into the library folder, when there is
          *     one (`services/library_add.py`).
+         *
+         *     `once=true`: only open the book, don't add it (`Document.ephemeral`).
+         *     `opened=true` ("Open with > Kotoba"): the same, unless
+         *     `settings.add_opened_files` is on.
          */
         post: operations["upload_document_api_docs_post"];
         delete?: never;
@@ -3842,6 +3846,11 @@ export interface components {
          */
         Settings: {
             /**
+             * Add Opened Files
+             * @default false
+             */
+            add_opened_files: boolean;
+            /**
              * Auto Rewind
              * @default true
              */
@@ -3963,6 +3972,8 @@ export interface components {
         };
         /** SettingsUpdate */
         SettingsUpdate: {
+            /** Add Opened Files */
+            add_opened_files?: boolean | null;
             /** Auto Rewind */
             auto_rewind?: boolean | null;
             /** Collection Folders */
@@ -6991,6 +7002,8 @@ export interface operations {
             query?: {
                 reuse?: boolean;
                 library?: boolean;
+                once?: boolean;
+                opened?: boolean;
             };
             header?: never;
             path?: never;

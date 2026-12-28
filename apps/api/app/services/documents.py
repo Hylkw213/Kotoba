@@ -176,6 +176,7 @@ async def create_document_from_source(
     filename: str,
     library_book_id: str | None = None,
     to_library: bool = False,
+    once: bool = False,
 ) -> Document:
     """Shared tail of "I already have a source file written to disk at
     `stored_source_path` (`doc_dir / 'source.<ext>'`), now make it a
@@ -184,7 +185,7 @@ async def create_document_from_source(
     `services/library_sync.py`'s sync (after it copies a file straight off
     the scanned library folder; no need to re-validate a file that's
     already sitting on disk there). Looks up the `settings` (id=1)
-    defaults, INSERTs the `documents` row, and fires `run_extraction` as a
+    defaults, INSERTs the `documents` row (`once`: an ephemeral one), and fires `run_extraction` as a
     background task -- exactly what `upload_document` always did.
 
     Takes `app` rather than `Request` so a caller with no request of its
@@ -215,7 +216,7 @@ async def create_document_from_source(
                 "skip_tables": 0,
                 "skip_front_matter": 1,
                 "skip_references": 1,
-                "ephemeral": 0,
+                "ephemeral": int(once),
             }
         else:
             defaults = {
@@ -229,7 +230,7 @@ async def create_document_from_source(
                 "skip_references": settings_row["default_skip_references"],
                 # "Listen only" is for books you upload to hear once -- a
                 # library import is by definition one you keep on disk.
-                "ephemeral": 0 if library_book_id else settings_row["default_ephemeral"],
+                "ephemeral": 0 if library_book_id else int(once or settings_row["default_ephemeral"]),
             }
 
         await tx.execute(

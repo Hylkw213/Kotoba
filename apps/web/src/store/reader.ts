@@ -193,7 +193,8 @@ export interface ReaderState {
   loadLibrary: () => Promise<void>;
   /** Fetches the Trash tab's list (see `Trash.tsx`). */
   loadTrash: () => Promise<void>;
-  uploadAndTrack: (file: File) => Promise<Document>;
+  /** `once`: only to open it, not added (`Document.ephemeral`). */
+  uploadAndTrack: (file: File, once?: boolean) => Promise<Document>;
   openDocument: (id: string) => Promise<void>;
   /** Open `id` unless it's already loaded or loading. Re-runs the open when
    * the previous attempt errored or has been loading longer than the timeout. */
@@ -214,6 +215,8 @@ export interface ReaderState {
   updateDocumentSettingsById: (id: string, update: DocumentSettingsUpdate) => Promise<void>;
   /** Puts an uploaded book in the library folder, in the background. */
   moveToLibrary: (id: string) => Promise<void>;
+  /** Keeps a book that was only opened: in the library folder when there is one. */
+  keepDocument: (id: string) => Promise<void>;
   reextractDocument: (id: string) => Promise<void>;
   updateDocumentDetails: (id: string, update: DocumentDetailsUpdate) => Promise<void>;
   /** Go to a chapter: the text view scrolls there. */
@@ -437,8 +440,8 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     }
   },
 
-  uploadAndTrack: async (file) => {
-    const doc = await api.uploadDocument(file);
+  uploadAndTrack: async (file, once) => {
+    const doc = await api.uploadDocument(file, once);
     set((s) => ({ documents: [doc, ...s.documents.filter((d) => d.id !== doc.id)] }));
     return doc;
   },
@@ -638,6 +641,11 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       currentDoc: s.currentDocId === id ? doc : s.currentDoc,
       documents: s.documents.map((d) => (d.id === id ? doc : d)),
     }));
+  },
+
+  keepDocument: async (id: string) => {
+    if (get().settings?.library_folder_path) await get().moveToLibrary(id);
+    else await get().updateDocumentSettingsById(id, { ephemeral: false });
   },
 
   updateDocumentDetails: async (id: string, update: DocumentDetailsUpdate) => {

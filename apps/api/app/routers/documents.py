@@ -132,14 +132,24 @@ def _same_source(new_source: Path, doc_ids: list[str]) -> str | None:
 
 @router.post("", response_model=Document, status_code=201)
 async def upload_document(
-    request: Request, response: Response, file: UploadFile = File(...), reuse: bool = False, library: bool = False
+    request: Request,
+    response: Response,
+    file: UploadFile = File(...),
+    reuse: bool = False,
+    library: bool = False,
+    once: bool = False,
+    opened: bool = False,
 ) -> Document:
     """`reuse=true` ("Open with > Kotoba", `apps/desktop/src/openfiles.js`):
     if a book that isn't in the Trash and could be read was made from this very file, answer
     200 with that book instead of adding a copy.
 
     `library=true`: the file also goes into the library folder, when there is
-    one (`services/library_add.py`)."""
+    one (`services/library_add.py`).
+
+    `once=true`: only open the book, don't add it (`Document.ephemeral`).
+    `opened=true` ("Open with > Kotoba"): the same, unless
+    `settings.add_opened_files` is on."""
     filename = file.filename or "upload.pdf"
     content_type = (file.content_type or "").lower()
     ext = source_extension(filename)
@@ -213,11 +223,11 @@ async def upload_document(
         await file.close()
 
     db: Database = request.app.state.db
-    if library:
-        row = await (await db.execute("SELECT library_folder_path FROM settings WHERE id = 1")).fetchone()
-        to_library = row is not None and bool(row["library_folder_path"])
-    else:
-        to_library = False
+    settings = await (
+        await db.execute("SELECT library_folder_path, default_ephemeral, add_opened_files FROM settings WHERE id = 1")
+    ).fetchone()
+    once = once or (opened and not (settings and settings["add_opened_files"]))
+    to_library = library and not once and settings is not None and bool(settings["library_folder_path"])
     if reuse:
         cur = await db.execute(
             "SELECT id FROM documents WHERE deleted_at IS NULL AND status != 'failed' ORDER BY created_at DESC, id"
@@ -226,6 +236,10 @@ async def upload_document(
         existing = await asyncio.to_thread(_same_source, stored_source_path, doc_ids)
         if existing is not None:
             delete_doc_dir(doc_dir)
+            if not once and not (settings and settings["default_ephemeral"]):
+                # Only opened before, added now.
+                async with db.transaction() as tx:
+                    await tx.execute("UPDATE documents SET ephemeral = 0 WHERE id = ?", (existing,))
             if to_library:
                 async with db.transaction() as tx:
                     await tx.execute("UPDATE documents SET to_library = 1 WHERE id = ? AND library_book_id IS NULL", (existing,))
@@ -240,6 +254,7 @@ async def upload_document(
         stored_source_path=stored_source_path,
         filename=filename,
         to_library=to_library,
+        once=once,
     )
 
 

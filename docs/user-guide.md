@@ -17,6 +17,14 @@ more files before you add them. You stay in the library afterwards. **Uploads** 
 while some of your books aren't in the folder; to put such a book there, add its
 file again.
 
+**Only reading something once?** Open the file with **Open with > Kotoba** in
+your file manager, or choose **Open without adding** in the Add book dialog. It
+isn't put in your library: until you open another book it is under **Continue**,
+marked "Not in your library", and after that (or a day without listening) Kotoba
+forgets it, with your place in it. Your own file isn't touched. **Add to
+library** above the text keeps it. Opening several files at once adds them all,
+and **Add files you open** in Settings always adds them.
+
 **PDF, EPUB, MOBI, Word, text and Markdown**: all are dropped/uploaded the same
 way; each document's Library entry shows its format as a badge and, for anything
 but a PDF, "N sections" in place of "N pages" (`page_count` there counts the

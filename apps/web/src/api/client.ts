@@ -105,12 +105,13 @@ async function requestInner<T>(path: string, init?: RequestInit): Promise<T> {
   }
 }
 
-/** Into the library folder, too, when there is one. A book made from this very
- * file is answered instead of added again. */
-export async function uploadDocument(file: File): Promise<Document> {
+/** Into the library folder, too, when there is one; `once`: only to open it,
+ * nothing is added. A book made from this very file is answered instead of
+ * added again. */
+export async function uploadDocument(file: File, once = false): Promise<Document> {
   const form = new FormData();
   form.append("file", file);
-  return request<Document>("/api/docs?library=true&reuse=true", { method: "POST", body: form });
+  return request<Document>(`/api/docs?${once ? "once" : "library"}=true&reuse=true`, { method: "POST", body: form });
 }
 
 export function listDocuments(): Promise<Document[]> {

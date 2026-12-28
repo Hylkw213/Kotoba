@@ -1,6 +1,8 @@
 // "Open with > Kotoba" from a file manager (#93): files named on the command
 // line, at the first start or handed over by a second one (main.js's
-// `second-instance`), are imported through the api, and the first one opens.
+// `second-instance`), are sent to the api, and the first one opens. A single
+// file only opens, unless the user wants opened files added (a setting the
+// api looks at); several at once are added, since only one can be shown.
 //
 // Nothing happens until ready() says the api answers and the page is loaded;
 // until then (a normal start, or all of first-run setup) files just wait.
@@ -71,21 +73,21 @@ function argsWithoutFiles(args, cwd) {
 }
 
 // Streams one file to POST /api/docs?reuse=true (an identical book that's
-// already there is returned instead of copied). Resolves to the document, or
-// rejects with a message to show.
-async function uploadFile({ endpoint, token, file, httpRequest = http.request }) {
+// already there is returned instead of copied). `single`: the only file that
+// was opened. Resolves to the document, or rejects with a message to show.
+async function uploadFile({ endpoint, token, file, single = false, httpRequest = http.request }) {
   // Opened before anything is sent, so an unreadable file gets its own message.
   const handle = await fs.promises.open(file).catch((err) => {
     throw new Error(READ_ERRORS[err.code] || `The file can't be read (${err.code}).`);
   });
   try {
-    return await sendFile(handle, { endpoint, token, file, httpRequest });
+    return await sendFile(handle, { endpoint, token, file, single, httpRequest });
   } finally {
     await handle.close().catch(() => {});
   }
 }
 
-async function sendFile(handle, { endpoint, token, file, httpRequest }) {
+async function sendFile(handle, { endpoint, token, file, single, httpRequest }) {
   const { size } = await handle.stat();
   const boundary = `kotoba-${crypto.randomBytes(16).toString("hex")}`;
   // Escaped the way browsers do it.
@@ -101,7 +103,7 @@ async function sendFile(handle, { endpoint, token, file, httpRequest }) {
   };
   if (token) headers.authorization = `Bearer ${token}`;
 
-  const req = httpRequest({ ...connectOpts(endpoint), method: "POST", path: "/api/docs?reuse=true", headers });
+  const req = httpRequest({ ...connectOpts(endpoint), method: "POST", path: `/api/docs?reuse=true&library=true${single ? "&opened=true" : ""}`, headers });
   const answered = new Promise((resolve, reject) => {
     req.on("error", reject);
     req.on("close", () => reject(new Error("Kotoba stopped before the import was done")));
@@ -135,14 +137,14 @@ async function sendFile(handle, { endpoint, token, file, httpRequest }) {
   return answered;
 }
 
-// `upload(file)` -> document; `openDoc(id)` shows a book; `changed()` tells
+// `upload(file, single)` -> document; `openDoc(id)` shows a book; `changed()` tells
 // the window the library has new books; `report(problems)` shows messages,
 // [{ file, message }].
 function createOpenFiles({ upload, openDoc, changed, report, now = Date.now }) {
   const waiting = []; // { file, opens }
   let isReady = false;
   let lastAdded = -Infinity;
-  let selection = null; // { opened }: shared by the files of one selection
+  let selection = null; // { opened, files }: shared by the files of one selection
   let working = null;
 
   async function work() {
@@ -155,7 +157,7 @@ function createOpenFiles({ upload, openDoc, changed, report, now = Date.now }) {
           continue;
         }
         try {
-          const doc = await upload(file);
+          const doc = await upload(file, group.files === 1);
           changed();
           if (!group.opened) {
             group.opened = true;
@@ -184,8 +186,9 @@ function createOpenFiles({ upload, openDoc, changed, report, now = Date.now }) {
       if (!files.length) return Promise.resolve();
       // While Kotoba is still starting everything counts as one selection: a
       // slow start can spread Explorer's launches out further than that.
-      if (!selection || (isReady && now() - lastAdded > SAME_SELECTION_MS)) selection = { opened: false };
+      if (!selection || (isReady && now() - lastAdded > SAME_SELECTION_MS)) selection = { opened: false, files: 0 };
       lastAdded = now();
+      selection.files += files.length;
       for (const file of files) waiting.push({ file, selection });
       return run();
     },

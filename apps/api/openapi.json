@@ -3382,6 +3382,11 @@
       "Settings": {
         "description": "App-level defaults applied to newly uploaded documents (see\n`routers/documents.py::upload_document`) -- mirrors the singleton\n`settings` table (id=1, see `schema.sql`). Existing documents keep\ntheir own settings regardless of later changes here.",
         "properties": {
+          "add_opened_files": {
+            "default": false,
+            "title": "Add Opened Files",
+            "type": "boolean"
+          },
           "auto_rewind": {
             "default": true,
             "title": "Auto Rewind",
@@ -3565,6 +3570,17 @@
       },
       "SettingsUpdate": {
         "properties": {
+          "add_opened_files": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Add Opened Files"
+          },
           "auto_rewind": {
             "anyOf": [
               {
@@ -7939,7 +7955,7 @@
         ]
       },
       "post": {
-        "description": "`reuse=true` (\"Open with > Kotoba\", `apps/desktop/src/openfiles.js`):\nif a book that isn't in the Trash and could be read was made from this very file, answer\n200 with that book instead of adding a copy.\n\n`library=true`: the file also goes into the library folder, when there is\none (`services/library_add.py`).",
+        "description": "`reuse=true` (\"Open with > Kotoba\", `apps/desktop/src/openfiles.js`):\nif a book that isn't in the Trash and could be read was made from this very file, answer\n200 with that book instead of adding a copy.\n\n`library=true`: the file also goes into the library folder, when there is\none (`services/library_add.py`).\n\n`once=true`: only open the book, don't add it (`Document.ephemeral`).\n`opened=true` (\"Open with > Kotoba\"): the same, unless\n`settings.add_opened_files` is on.",
         "operationId": "upload_document_api_docs_post",
         "parameters": [
           {
@@ -7959,6 +7975,26 @@
             "schema": {
               "default": false,
               "title": "Library",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "once",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Once",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "opened",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Opened",
               "type": "boolean"
             }
           }

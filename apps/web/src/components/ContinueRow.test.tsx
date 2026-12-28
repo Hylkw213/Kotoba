@@ -64,6 +64,11 @@ describe("selectContinueItems", () => {
     expect(selectContinueItems(docs, 12, NOW).map((d) => d.id)).toEqual(["d13"]);
   });
 
+  it("has a book that was only opened, started or not", () => {
+    const docs = [doc({ id: "d", last_active_at: daysAgo(1) }), doc({ id: "once", ephemeral: true, reading_progress: null, last_active_at: null, created_at: daysAgo(0) })];
+    expect(selectContinueItems(docs, 12, NOW).map((d) => d.id)).toEqual(["once", "d"]);
+  });
+
   it("caps at the limit", () => {
     const docs = Array.from({ length: 15 }, (_, i) => doc({ id: `d${i}` }));
     expect(selectContinueItems(docs, 12)).toHaveLength(12);

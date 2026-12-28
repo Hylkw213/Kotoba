@@ -69,6 +69,8 @@ export function LibraryTab({
   const loadSettings = useReaderStore((s) => s.loadSettings);
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
   const documents = useReaderStore((s) => s.documents);
+  /** Without a book that was only opened: that one is under Continue. */
+  const added = documents.filter((d) => !d.ephemeral);
   const libraryLoaded = useReaderStore((s) => s.libraryLoaded);
   const findingBooks = useReaderStore((s) => s.findingBooks);
   const generation = useReaderStore((s) => s.generation);
@@ -165,7 +167,7 @@ export function LibraryTab({
   const dialog = (
     <>
       {adding && <AddToLearningDialog key={adding.id} files={adding.files} onClose={() => setAdding(null)} />}
-      {chosen && <AddBooksDialog chosen={chosen} shown={shownCollection} onAdd={addHere} onClose={() => setChosen(null)} />}
+      {chosen && <AddBooksDialog chosen={chosen} shown={shownCollection} onAdd={addHere} onOpen={onSelect} onClose={() => setChosen(null)} />}
     </>
   );
   const title = fullPage ? (
@@ -184,7 +186,7 @@ export function LibraryTab({
     );
   }
 
-  if (documents.length === 0 && (findingBooks || (!settings.library_folder_path && firstFolder()))) {
+  if (added.length === 0 && (findingBooks || (!settings.library_folder_path && firstFolder()))) {
     return (
       <>
         {title}
@@ -194,11 +196,12 @@ export function LibraryTab({
     );
   }
 
-  if (documents.length === 0 && !unreachable) {
+  if (added.length === 0 && !unreachable) {
     return (
       <>
         {title}
         {banner}
+        <ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} />
       <EmptyState
         title="No books yet"
         action={
@@ -289,7 +292,7 @@ export function LibraryTab({
       <TidyNotice />
       <CollectionChips
         context={shelfContext}
-        docs={documents}
+        docs={added}
         value={activeShelf}
         onChange={(sel) => {
           setShelf(sel);
@@ -299,7 +302,7 @@ export function LibraryTab({
       <Library
         currentDocId={currentDocId}
         onSelect={onSelect}
-        filter={(d) => matchesShelf(d, activeShelf, shelfContext) && (!ql || matchesLibraryQuery(d, ql))}
+        filter={(d) => !d.ephemeral && matchesShelf(d, activeShelf, shelfContext) && (!ql || matchesLibraryQuery(d, ql))}
         emptyMessage={emptyMessage}
         header={(selection) => (
           <ContinueRow

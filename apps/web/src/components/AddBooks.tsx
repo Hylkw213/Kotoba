@@ -4,6 +4,7 @@ import { formatBytes } from "../lib/format";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { useWindowDrop } from "../lib/useWindowDrop";
 import { useCollectionsStore } from "../store/collections";
+import { useReaderStore } from "../store/reader";
 import { EXTENSIONS, fileProblem, MIME_TYPES, runSummary, useUploadsStore } from "../store/uploads";
 import { Button, Chip, ErrorText, FilePicker, HiddenFileInput, Hint, IconButton, Menu, MenuItem, Modal, TextInput, useDropdown } from "../ui";
 import { IconClose, IconNavBooks, IconTranslation } from "../ui/icons";
@@ -98,10 +99,12 @@ function ChosenFile({ file, onLeaveOut }: { file: File; onLeaveOut: () => void }
 
 /** The files just chosen (`chosen`), and the collection they go into: the one
  * that is shown (`shown`) unless another is picked, or none. */
-export function AddBooksDialog({ chosen, shown, onAdd, onClose }: {
+export function AddBooksDialog({ chosen, shown, onAdd, onOpen, onClose }: {
   chosen: File[];
   shown: string | null;
   onAdd: (files: File[], collectionId: string | null) => void;
+  /** Shows a book that is only opened, not added. */
+  onOpen: (docId: string) => void;
   onClose: () => void;
 }) {
   const collections = useCollectionsStore((s) => s.collections);
@@ -125,6 +128,12 @@ export function AddBooksDialog({ chosen, shown, onAdd, onClose }: {
       const id = name?.trim() ? (await useCollectionsStore.getState().create(name.trim())).id : into;
       onClose();
       onAdd(readable, id);
+    });
+  const openOnly = () =>
+    action.run(async () => {
+      const doc = await useReaderStore.getState().uploadAndTrack(readable[0], true);
+      onClose();
+      onOpen(doc.id);
     });
   return (
     <Modal title={files.length > 1 ? "Add books" : "Add book"} className="add-books-dialog" initialFocus=".add-books-submit" onClose={onClose}>
@@ -184,9 +193,16 @@ export function AddBooksDialog({ chosen, shown, onAdd, onClose }: {
           )}
         </div>
         {action.error && <ErrorText>{action.error}</ErrorText>}
-        <Button className="add-books-submit" type="submit" variant="primary" disabled={readable.length === 0 || action.pending}>
-          {readable.length > 1 ? `Add ${readable.length} books` : "Add book"}
-        </Button>
+        <div className="add-books-actions">
+          {readable.length === 1 && (
+            <Button disabled={action.pending} onClick={() => void openOnly()}>
+              Open without adding
+            </Button>
+          )}
+          <Button className="add-books-submit" type="submit" variant="primary" disabled={readable.length === 0 || action.pending}>
+            {readable.length > 1 ? `Add ${readable.length} books` : "Add book"}
+          </Button>
+        </div>
       </form>
     </Modal>
   );

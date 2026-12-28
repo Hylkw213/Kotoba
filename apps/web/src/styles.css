@@ -955,7 +955,7 @@ body.is-resizing * {
 .add-books-chip { max-width: 100%; }
 .add-books-chip > span { overflow: hidden; text-overflow: ellipsis; }
 .add-books-new { width: 11rem; }
-.add-books-submit { align-self: flex-end; }
+.add-books-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-4); }
 
 /* ---- tidying the library folder (TidyLibrary.tsx) ---- */
 

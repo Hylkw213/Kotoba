@@ -253,6 +253,8 @@ class Settings(BaseModel):
     # "Listen only": new uploads are created `ephemeral` (see
     # `Document.ephemeral`) -- a per-upload default like the ones above.
     default_ephemeral: bool = False
+    # A file opened from the file manager is added, not only opened.
+    add_opened_files: bool = False
     # GLOBAL, not per-document: skip photo-credit ("credit") blocks in
     # playback/synthesis/export. Live like `vram_reserve_mb` (see
     # routers/settings.py).
@@ -330,6 +332,7 @@ class SettingsUpdate(BaseModel):
     # write.
     library_folder_path: str | None = None
     default_ephemeral: bool | None = None
+    add_opened_files: bool | None = None
     start_at_body: bool | None = None
     auto_rewind: bool | None = None
     skip_back_s: SkipInterval | None = None

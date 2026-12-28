@@ -991,7 +991,7 @@ function tellOpenedFiles(patch) {
   if (appWin && !appWin.isDestroyed()) appWin.webContents.send("kotoba:opened-files:changed");
 }
 const openFiles = openFilesMod.createOpenFiles({
-  upload: (file) => openFilesMod.uploadFile({ endpoint: schemeCtx.socketPath, token: TOKEN, file }),
+  upload: (file, single) => openFilesMod.uploadFile({ endpoint: schemeCtx.socketPath, token: TOKEN, file, single }),
   changed: () => tellOpenedFiles({ changed: true }),
   openDoc: (docId) => tellOpenedFiles({ docId }),
   report: (problems) => {

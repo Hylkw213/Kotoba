@@ -37,10 +37,11 @@ test("filesFromArgs: switches, folders and doubles are left out", (t) => {
 
 // What main.js would see, with uploads and the clock faked.
 function setup({ fail = {} } = {}) {
-  const s = { uploaded: [], opened: [], changed: 0, problems: [], time: 0 };
+  const s = { uploaded: [], single: [], opened: [], changed: 0, problems: [], time: 0 };
   const open = createOpenFiles({
-    upload: async (file) => {
+    upload: async (file, single) => {
       if (fail[file]) throw new Error(fail[file]);
+      if (single) s.single.push(file);
       s.uploaded.push(file);
       return { id: `doc:${file}` };
     },
@@ -61,6 +62,7 @@ test("files wait until Kotoba is ready; all are imported and the first opens", a
   await open.ready();
   assert.deepEqual(s.uploaded, ["/a.pdf", "/b.EPUB", "/c.mobi"]);
   assert.deepEqual(s.opened, ["doc:/a.pdf"]);
+  assert.deepEqual(s.single, []); // several: all are added
   assert.equal(s.changed, 3);
 });
 
@@ -68,11 +70,13 @@ test("while running: one selection opens one book, a later file opens its own", 
   const { s, open } = setup();
   await open.ready();
   await open.add(["/a.pdf"]);
+  assert.deepEqual(s.single, ["/a.pdf"]);
   s.time = 500;
   await open.add(["/b.pdf"]);
   s.time = 10_000;
   await open.add(["/c.pdf"]);
   assert.deepEqual(s.opened, ["doc:/a.pdf", "doc:/c.pdf"]);
+  assert.deepEqual(s.single, ["/a.pdf", "/c.pdf"]);
 });
 
 test("after a crash files wait for the next start", async () => {
@@ -120,11 +124,13 @@ test("uploadFile streams the file with its name, the token and reuse", async (t)
   fs.writeFileSync(file, Buffer.alloc(300_000, "%PDF-"));
   const { seen, endpoint } = await fakeApi(t, dir, { status: 201, json: { id: "doc-1" } });
   assert.equal((await uploadFile({ endpoint, token: "T", file })).id, "doc-1");
-  assert.equal(seen.url, "/api/docs?reuse=true");
+  assert.equal(seen.url, "/api/docs?reuse=true&library=true");
   assert.equal(seen.headers.authorization, "Bearer T");
   assert.equal(Number(seen.headers["content-length"]), seen.body.length);
   assert.ok(seen.body.includes('filename="本 %22x%22.pdf"'));
   assert.ok(seen.body.includes(fs.readFileSync(file)));
+  await uploadFile({ endpoint, token: "T", file, single: true });
+  assert.equal(seen.url, "/api/docs?reuse=true&library=true&opened=true");
 });
 
 test("uploadFile rejects with the api's message, or the file's error", async (t) => {

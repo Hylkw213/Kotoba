@@ -342,11 +342,10 @@ function ReaderSkeleton({
   );
 }
 
-/** Shown on a "listen only" document (`Document.ephemeral`): says it will
- * be deleted on close, and offers the way out -- "Keep this book" turns it
- * into a normal document (one-way, see `DocumentSettingsUpdate.ephemeral`). */
-function ListenOnlyBanner() {
-  const updateSettings = useReaderStore((s) => s.updateSettings);
+/** Shown on a book that was only opened, or is "listen only"
+ * (`Document.ephemeral`): it isn't in the library, and can be added. */
+function NotAddedBanner({ docId }: { docId: string }) {
+  const keepDocument = useReaderStore((s) => s.keepDocument);
   const [error, setError] = useState<string | null>(null);
   return (
     <Notice
@@ -357,14 +356,14 @@ function ListenOnlyBanner() {
           size="sm"
           onClick={() => {
             setError(null);
-            updateSettings({ ephemeral: false }).catch((err) => setError(String(err)));
+            keepDocument(docId).catch((err) => setError(err instanceof Error ? err.message : String(err)));
           }}
         >
-          Keep this book
+          Add to library
         </Button>
       }
     >
-      Listen only — this book is deleted when you close it.
+      This book isn't in your library. Kotoba forgets it when you open another.
       {error && <ErrorText as="span" className="listen-only-banner-error">{error}</ErrorText>}
     </Notice>
   );
@@ -555,7 +554,7 @@ export function Reader({
         listenMode,
         <div className="reader">
           <div className="reader-main">
-            {currentDoc.ephemeral && <ListenOnlyBanner />}
+            {currentDoc.ephemeral && <NotAddedBanner docId={currentDoc.id} />}
             {/* The list's entry is the newer one: it is fetched again once all
                 of the text is read. */}
             {(currentDoc.text_damaged || documents.find((d) => d.id === currentDoc.id)?.text_damaged) && (
