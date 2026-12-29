@@ -930,7 +930,8 @@ export interface ModelsChangedEvent {
 
 /** Global `settings.changed`: the settings were written (`"settings"`), or
  * every document's start moved (`"start_at_body"`, `"body_start"`,
- * `"language"`), so documents need refetching too. */
+ * `"language"`) or books were changed with the `kotoba` command (`"books"`),
+ * so documents need refetching too. */
 export interface SettingsChangedEvent {
   reason: string;
 }

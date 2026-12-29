@@ -33,6 +33,7 @@ import {
   storeFolded,
   type LibrarySort,
 } from "../lib/libraryGrouping";
+import { coalesce } from "../lib/coalesce";
 import { learningNote, referenceStatusText } from "../lib/referenceStatus";
 import { firstFolder } from "../lib/firstFolder";
 import { useReferences } from "../lib/useReferences";
@@ -135,12 +136,10 @@ export function LibraryTab({
   // keeps a second window honest.
   useEffect(() => {
     void useCollectionsStore.getState().load();
-    const sub = subscribeToEvents(globalEventsUrl(), {
-      "collections.changed": () => {
-        void useCollectionsStore.getState().load();
-        void useReaderStore.getState().loadLibrary();
-      },
-    });
+    const reload = coalesce(() =>
+      Promise.all([useCollectionsStore.getState().load(), useReaderStore.getState().loadLibrary()]),
+    );
+    const sub = subscribeToEvents(globalEventsUrl(), { "collections.changed": reload });
     return () => sub.close();
   }, []);
 

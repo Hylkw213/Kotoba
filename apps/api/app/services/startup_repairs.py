@@ -111,7 +111,7 @@ async def backfill_titles(db: Database, docs_dir: Path) -> int:
     title still equals its filename stem, re-derive the title from its
     already-written `data/docs/<id>/text.json` (no re-extraction needed).
     A PDF's leftover title ("Microsoft Word - 10000.doc", from before
-    `textpipe.pdf_info`) becomes the filename stem, unless the user typed it.
+    `textpipe.pdf_info`) becomes the filename stem. A title the user typed stays, or comes back.
     Called once at app startup (see `app.main`'s lifespan). Returns the
     number of documents updated, purely so the caller can log it."""
     from textpipe.pdf_info import pdf_title
@@ -123,6 +123,13 @@ async def backfill_titles(db: Database, docs_dir: Path) -> int:
     for row in rows:
         doc_id, title, filename = row["id"], row["title"], row["filename"]
         stem = filename_name(filename).stem or "Untitled"
+        if row["title_override"]:
+            # Typed by the user, so it is the title. It can equal the filename
+            # too: "Keep the folder tidy" renames the file to it, and
+            # this backfill once took that for a book without a real title.
+            if title != row["title_override"]:
+                new_titles.append((row["title_override"], doc_id, title))
+            continue
         if title == "source" and stem != "source":
             # Repair the on-disk-stem bug: `_guess_title` used to fall back
             # to `Path(pdf_path).stem`, and the API always ran it on the
@@ -134,7 +141,7 @@ async def backfill_titles(db: Database, docs_dir: Path) -> int:
             new_titles.append((stem, doc_id, title))
             continue
         is_pdf = filename_name(filename).suffix.lower() == ".pdf"
-        if is_pdf and not row["title_override"] and title != stem:
+        if is_pdf and title != stem:
             cleaned = pdf_title(title) or stem
             if cleaned != title:
                 new_titles.append((cleaned, doc_id, title))

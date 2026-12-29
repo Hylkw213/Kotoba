@@ -44,6 +44,9 @@ extraResources:
     to: resources
   - from: runtime
     to: resources/runtime
+  # The `kotoba` command and its skill (src/agent/install.js, ADR 0055).
+  - from: agent
+    to: resources/agent
   # Kotoba's license and the third-party notices (repo root), next to the
   # compose files in every package: `${resourcesPath}/LICENSE` etc. The
   # AUR PKGBUILD also installs LICENSE into /usr/share/licenses/.

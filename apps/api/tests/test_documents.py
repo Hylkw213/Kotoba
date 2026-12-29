@@ -301,6 +301,34 @@ async def test_backfill_titles_updates_existing_ready_docs(client, data_dir):
     assert updated_again == 0
 
 
+async def test_backfill_keeps_and_restores_titles_typed_by_the_user(client, data_dir):
+    """Naming files after their books makes the filename equal the edited
+    title, which the backfill took for a book without a real title."""
+    import json
+
+    from app.services.startup_repairs import backfill_titles
+
+    db = client.app.state.db
+    for doc_id, title, filename in (
+        ("doc-kept", "Typed", "Typed.epub"),
+        ("doc-lost", "Original", "Original.epub"),
+        ("doc-pdf", "Typed", "Typed.pdf"),
+    ):
+        doc_dir = data_dir / "docs" / doc_id
+        doc_dir.mkdir(parents=True)
+        (doc_dir / "text.json").write_text(json.dumps({"title": "Original"}))
+        await write(
+            db,
+            "INSERT INTO documents (id, title, title_override, filename, status, created_at) "
+            "VALUES (?, ?, 'Typed', ?, 'ready', '2024-01-01T00:00:00Z')",
+            (doc_id, title, filename),
+        )
+
+    assert await backfill_titles(db, data_dir / "docs") == 1
+    assert {d["title"] for d in (await client.get("/api/docs")).json()} == {"Typed"}
+    assert await backfill_titles(db, data_dir / "docs") == 0
+
+
 async def test_upload_blank_pdf_fails_with_friendly_message(client):
     """A PDF with no readable text (blank pages, or image-only pages OCR
     couldn't read) used to land `status=ready` with 0 chunks, hanging the

@@ -41,7 +41,7 @@ const MAX_SOCKET_PATH_BYTES = 107;
 // engine-2.sock, ... engine-kitten.sock, engine-kitten-2.sock, ...). All of
 // them count for the path-length check.
 const engineSocketNames = (engineId) => Array.from({ length: MAX_PER_ENGINE }, (_, i) => `${engineName(engineId, i + 1)}.sock`);
-const SOCKET_NAMES = ["api.sock", ...Object.keys(ENGINES).flatMap(engineSocketNames)];
+const SOCKET_NAMES = ["api.sock", "agent.sock", ...Object.keys(ENGINES).flatMap(engineSocketNames)];
 
 // Directory for the api's and engine's unix sockets (ADR 0030), created
 // 0700 so the kernel keeps every other user out. $XDG_RUNTIME_DIR/kotoba
@@ -108,6 +108,8 @@ function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, t
   const common = {
     socketDir,
     apiSock: win ? null : path.join(socketDir, "api.sock"),
+    // The `kotoba` command's (src/agent, ADR 55).
+    agentSock: win ? null : path.join(socketDir, "agent.sock"),
     // Every possible socket of each engine, by engine id (its first process
     // first): what engines.js starts processes on, and what a new start
     // cleans up. None on Windows, where only Kokoro runs so far.
@@ -126,6 +128,7 @@ function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, t
       pythonPath: path.join(runtimeDir, "dev-src"),
       staticDir: path.join(repoDir, "apps", "web", "dist"),
       lockDir: path.join(repoDir, "apps", "desktop", "runtime"),
+      agentDir: path.join(repoDir, "apps", "desktop", "agent"),
       uv: null, // dev uses whatever `uv` is on PATH (main.js)
     };
   }
@@ -134,6 +137,7 @@ function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, t
     pythonPath: path.join(resourcesDir, "python"),
     staticDir: path.join(resourcesDir, "python", "static"),
     lockDir: path.join(resourcesDir, "runtime"),
+    agentDir: path.join(resourcesDir, "agent"),
     uv: path.join(resourcesDir, "bin", win ? "uv.exe" : "uv"),
   };
 }
@@ -190,7 +194,11 @@ function firstNotOwned(dirs, uid) {
     }
     if (st.uid !== uid) return p;
     if (st.isDirectory()) {
-      for (const name of fs.readdirSync(p)) stack.push(path.join(p, name));
+      try {
+        for (const name of fs.readdirSync(p)) stack.push(path.join(p, name));
+      } catch {
+        // ours, but closed to us: firstNotWritable says so
+      }
     }
   }
   return null;
@@ -210,7 +218,8 @@ function firstNotWritable(dirs, fsImpl = fs) {
     try {
       if (!fsImpl.statSync(dir).isDirectory()) continue;
       entries = fsImpl.readdirSync(dir, { withFileTypes: true });
-    } catch {
+    } catch (err) {
+      if (NOT_WRITABLE_CODES.has(err.code)) return { path: dir, code: err.code };
       continue; // not there yet: created later, by something that says so
     }
     const probe = path.join(dir, `.kotoba-write-test-${process.pid}`);
@@ -249,7 +258,24 @@ function folderProblem(dirs, { uid = null, user = "", fsImpl = fs } = {}) {
     };
   }
   const found = firstNotWritable(dirs, fsImpl);
-  if (!found) return null;
+  return found && notWritableProblem(found);
+}
+
+// The same screen for what resolvePaths threw when it couldn't make those
+// folders (a first start); null when it is something else.
+function cantMakeProblem(err) {
+  if (!err || !err.path) return null;
+  if (NOT_WRITABLE_CODES.has(err.code)) return notWritableProblem({ path: err.path, code: err.code });
+  if (err.code !== "ENOTDIR" && err.code !== "EEXIST") return null;
+  return {
+    text: "Kotoba can't make its data folder",
+    advice: `Something that isn't a folder is in the way of ${err.path}. Move or rename it, then press Check again.`,
+    details: `Path: ${err.path}\nError: ${err.code}`,
+    buttons: [{ id: "retry", label: "Check again" }],
+  };
+}
+
+function notWritableProblem(found) {
   const advice =
     found.code === "EROFS"
       ? "The disk it is on is read-only. Check the disk: Linux makes a disk read-only after an error on it."
@@ -258,8 +284,8 @@ function folderProblem(dirs, { uid = null, user = "", fsImpl = fs } = {}) {
     text: "Kotoba can't write to its data folder",
     advice: `${found.path} can't be written to. ${advice} Then press Check again.`,
     details: `Path: ${found.path}\nError: ${found.code}`,
-    buttons,
+    buttons: [{ id: "retry", label: "Check again" }],
   };
 }
 
-module.exports = { baseDir, phoneParentDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, firstNotWritable, folderProblem, PYTHON_PACKAGES };
+module.exports = { baseDir, phoneParentDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, firstNotWritable, folderProblem, cantMakeProblem, PYTHON_PACKAGES };

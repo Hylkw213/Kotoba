@@ -165,7 +165,8 @@ def taken_names(tree: dict[str, list[Entry]], books: list[Book], ignored: set[st
         join(rel, PurePosixPath(e.name).stem).casefold()
         for rel, entries in tree.items()
         for e in entries
-        if not e.is_dir or e.name.endswith(".sdr")
+        # A folder can be in the way as well: a collection called "Emma.epub".
+        if not e.is_dir or e.name.endswith(".sdr") or PurePosixPath(e.name).suffix.lower() in _LEAD_ORDER
     }
     # And the names of books whose file is gone or that are in the Trash: two
     # books with one path are one to a sync (#356).

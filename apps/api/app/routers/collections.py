@@ -11,6 +11,7 @@ the book is back in its collections on restore. Each document in
 
 from __future__ import annotations
 
+import unicodedata
 import uuid
 from datetime import UTC, datetime
 
@@ -36,6 +37,20 @@ def _clean(name: str) -> str:
     if not name:
         raise HTTPException(422, "name must not be empty")
     return name[:100]
+
+
+async def _check_free(tx: Reads, name: str, but: str | None = None) -> None:
+    """409 when another collection has this name, no matter the case or how
+    an é is stored. In the write's own transaction, so of two at the same
+    moment one wins. Collections that shared a name before this keep it."""
+
+    def key(text: str) -> str:
+        return unicodedata.normalize("NFC", unicodedata.normalize("NFC", text).casefold())
+
+    cur = await tx.execute("SELECT id, name FROM collections")
+    for c in await cur.fetchall():
+        if c["id"] != but and key(c["name"]) == key(name):
+            raise HTTPException(409, f"You already have a collection called “{c['name']}”.")
 
 
 async def _list(db: Reads) -> list[Collection]:
@@ -90,6 +105,7 @@ async def create_collection(body: CollectionCreate, request: Request) -> Collect
     db: Database = request.app.state.db
     name = _clean(body.name)
     async with db.transaction() as tx:
+        await _check_free(tx, name)
         cur = await tx.execute("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM collections")
         order = (await cur.one())[0]
         cid = uuid.uuid4().hex
@@ -139,9 +155,11 @@ async def reorder_items(collection_id: str, body: IdList, request: Request) -> C
 @router.patch("/{collection_id}", response_model=Collection)
 async def rename_collection(collection_id: str, body: CollectionUpdate, request: Request) -> Collection:
     db: Database = request.app.state.db
+    name = _clean(body.name)
     async with db.transaction() as tx:
         await _require(tx, collection_id)
-        await tx.execute("UPDATE collections SET name = ? WHERE id = ?", (_clean(body.name), collection_id))
+        await _check_free(tx, name, but=collection_id)
+        await tx.execute("UPDATE collections SET name = ? WHERE id = ?", (name, collection_id))
     await _changed(request)
     return await _get(db, collection_id)
 

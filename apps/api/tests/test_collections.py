@@ -1,6 +1,9 @@
 """Collections: CRUD, items, ordering, `collection_ids` on the listing, trash."""
 
 from __future__ import annotations
+
+import asyncio
+
 from tests.dbwrite import write
 
 
@@ -84,3 +87,21 @@ async def test_books_in_a_collection_get_the_users_order(client):
     r = await client.put(f"/api/collections/{c['id']}/items/eeeee")
     assert r.json()["document_ids"][-1] == "eeeee"
     assert (await client.put("/api/collections/nope/order", json={"ids": []})).status_code == 404
+
+
+async def test_two_collections_cant_have_one_name(client):
+    first = (await client.post("/api/collections", json={"name": "Caf\u00e9 Books"})).json()
+    for same in ("caf\u00e9  books", "Cafe\u0301 Books", "CAF\u00c9 BOOKS "):
+        r = await client.post("/api/collections", json={"name": same})
+        assert r.status_code == 409 and "Caf\u00e9 Books" in r.json()["detail"]
+    other = (await client.post("/api/collections", json={"name": "Other"})).json()
+    assert (await client.patch(f"/api/collections/{other['id']}", json={"name": "caf\u00e9 books"})).status_code == 409
+    # Its own name in another case is fine.
+    r = await client.patch(f"/api/collections/{first['id']}", json={"name": "caf\u00e9 books"})
+    assert r.status_code == 200 and r.json()["name"] == "caf\u00e9 books"
+    assert len((await client.get("/api/collections")).json()) == 2
+
+
+async def test_of_many_at_once_one_gets_the_name(client):
+    answers = await asyncio.gather(*[client.post("/api/collections", json={"name": "Race"}) for _ in range(20)])
+    assert sorted(r.status_code for r in answers) == [201] + [409] * 19

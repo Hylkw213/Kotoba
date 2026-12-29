@@ -311,7 +311,7 @@ async function prefetch(python, modelsDir) {
     env: { HF_HOME: path.join(modelsDir, "hf"), NLTK_DATA: path.join(modelsDir, "nltk_data"), HF_HUB_DISABLE_XET: "1" },
   });
   if (result.code !== 0) {
-    throw new Error(`Downloading the text-processing models failed (exit ${result.code}):\n${result.out.slice(-2000)}`);
+    throw new Error(`Downloading the text-processing models failed (exit ${result.code}):\n${result.out.slice(-6000)}`);
   }
   fs.writeFileSync(marker, "");
 }
@@ -521,15 +521,22 @@ async function start() {
       });
     }
 
-    const paths = pathsMod.resolvePaths({
-      env: process.env,
-      homeDir: os.homedir(),
-      // Packaged: electron-builder.yml's extraResources put the Python
-      // source, uv and the lock files under process.resourcesPath/resources.
-      resourcesDir: path.join(process.resourcesPath, "resources"),
-      dev: DEV,
-      repoDir: REPO_DIR,
-    });
+    let paths;
+    try {
+      paths = pathsMod.resolvePaths({
+        env: process.env,
+        homeDir: os.homedir(),
+        // Packaged: electron-builder.yml's extraResources put the Python
+        // source, uv and the lock files under process.resourcesPath/resources.
+        resourcesDir: path.join(process.resourcesPath, "resources"),
+        dev: DEV,
+        repoDir: REPO_DIR,
+      });
+    } catch (err) {
+      const problem = pathsMod.cantMakeProblem(err);
+      if (!problem) throw err;
+      return fail(problem.text, "", problem);
+    }
     overlay = overlayMod.createOverlay({ dir: paths.socketDir, fs });
     // Linux only: the Docker version never ran on Windows (and Windows has
     // no getuid).
@@ -572,6 +579,10 @@ async function start() {
     if (!setupMode) hadLibrary = fs.existsSync(path.join(paths.dataDir, "app.sqlite"));
     if ((needRuntime || needModels) && !setupMode) {
       if (!(await openAppForSetup(paths))) return;
+    }
+    // Without any network, say so now: uv keeps trying for 45 seconds.
+    if ((needRuntime || needModels) && !net.isOnline()) {
+      throw Object.assign(new Error("This computer isn't connected to a network."), { code: "ENETUNREACH" });
     }
     // One bar over both, by what each downloads.
     let runtimeShare = 0;
@@ -698,6 +709,11 @@ async function start() {
       coverCache: schemeMod.createCoverCache({ dir: pathsMod.coverCacheDir({ env: process.env, homeDir: os.homedir() }) }),
     };
     startPhone();
+    if (agentAccess) {
+      agentAccess
+        .start({ base: path.dirname(paths.dataDir), sourceDir: paths.agentDir, python: runtime.python, socket: paths.agentSock })
+        .catch((err) => console.error("[kotoba] the kotoba command isn't available:", err.message));
+    }
     // Windows: resolves once the engine has reported its port and the api
     // has been started with it (Linux: at once).
     await p.up();
@@ -845,6 +861,7 @@ async function shutdown() {
   if (overlay) overlay.hide();
   if (updates) updates.stop();
   if (phone) await phone.stop().catch(() => {});
+  if (agentAccess) await agentAccess.stop().catch(() => {});
   // Kill in-flight runtime installs / model downloads (src/run.js) so a
   // quit during first-run setup doesn't orphan uv/python, and stop the big
   // wheel downloads (their .part files stay, for the next launch to resume).
@@ -1232,6 +1249,18 @@ for (const [name, fn] of Object.entries({ get: theme.get, set: theme.set })) {
     return fn(arg);
   });
 }
+// The `kotoba` command for coding agents and scripts (src/agent, ADR 55).
+const agentAccess = WIN
+  ? null
+  : require("./src/agent").createAgentAccess({
+      readSettings,
+      writeSettings,
+      writeFile: path.join(path.dirname(settingsFile()), "agent.json"),
+      apiSocket: () => schemeCtx && schemeCtx.socketPath,
+      token: TOKEN,
+      homeDir: os.homedir(),
+      log: (m) => console.log(`[kotoba] ${m}`),
+    });
 // Also when the system switches: what shows behind the page while resizing.
 nativeTheme.on("updated", () => {
   if (splashWin && !splashWin.isDestroyed()) splashWin.setBackgroundColor(theme.background("splash"));
@@ -1298,7 +1327,17 @@ for (const [name, fn] of Object.entries(BACKUP_HANDLERS)) {
 // the argv that `second-instance` gets.
 const launchFiles = openFilesMod.filesFromArgs(OWN_ARGS, process.cwd());
 if (!app.requestSingleInstanceLock({ files: launchFiles })) {
-  app.quit();
+  // Either Kotoba is open already (it takes over), or the lock couldn't be
+  // made: then quitting without a word looks like nothing happened.
+  const found = pathsMod.firstNotWritable([app.getPath("userData")]);
+  if (found) {
+    const text = `${found.path} can't be written to (${found.code}). Check the folder's owner and permissions, then open Kotoba again.`;
+    console.error(`[kotoba] error: ${text}`);
+    app.whenReady().then(() => {
+      dialog.showErrorBox("Kotoba can't write to its settings folder", text);
+      app.quit();
+    });
+  } else app.quit();
 } else {
   openFiles.add(launchFiles);
   app.on("second-instance", (_event, _argv, _cwd, /** @type {any} */ data) => {

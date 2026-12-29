@@ -847,6 +847,14 @@ Future<bool> showAddToCollectionSheet(
   return changed == true;
 }
 
+/// Why a change to the collections failed: a name that is taken (409), else
+/// most likely the connection.
+String _collectionError(Object error, String name) =>
+    error is ApiException && error.status == 409
+    ? 'You already have a collection called “$name”.'
+    : "Couldn't change the collections. Check the connection to "
+          'your computer.';
+
 class _AddToCollection extends StatefulWidget {
   const _AddToCollection({
     required this.api,
@@ -946,9 +954,12 @@ class _AddToCollectionState extends State<_AddToCollection> {
       } else {
         await _addAll(c);
       }
-    } catch (_) {
-      if (mounted) setState(() => _busy = false);
-      _failed();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = _collectionError(e, name);
+      });
     }
   }
 
@@ -1109,7 +1120,7 @@ class _ManageCollectionsState extends State<_ManageCollections> {
     super.dispose();
   }
 
-  Future<void> _run(Future<void> Function() fn) async {
+  Future<void> _run(Future<void> Function() fn, {String name = ''}) async {
     setState(() {
       _busy = true;
       _error = null;
@@ -1117,10 +1128,8 @@ class _ManageCollectionsState extends State<_ManageCollections> {
     try {
       await fn();
       _changed = true;
-    } catch (_) {
-      _error =
-          "Couldn't change the collections. Check the connection to "
-          'your computer.';
+    } catch (e) {
+      _error = _collectionError(e, name);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1133,7 +1142,7 @@ class _ManageCollectionsState extends State<_ManageCollections> {
       final c = await widget.api.createCollection(name);
       _name.clear();
       _collections = [..._collections, c];
-    });
+    }, name: name);
   }
 
   Future<void> _rename(PhoneCollection c) async {
@@ -1149,7 +1158,7 @@ class _ManageCollectionsState extends State<_ManageCollections> {
     await _run(() async {
       final renamed = await widget.api.renameCollection(c.id, name);
       _collections = [for (final x in _collections) x.id == c.id ? renamed : x];
-    });
+    }, name: name);
   }
 
   Future<void> _delete(PhoneCollection c) async {

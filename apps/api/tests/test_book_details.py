@@ -131,3 +131,20 @@ async def test_startup_cleans_leftover_pdf_titles_and_authors(client):
     assert await shown("junk") == ("Common Stocks", None)
     assert await shown("mine") == ("Document", "Administrator")
     assert await shown("epub") == ("Document", "Administrator")
+
+
+async def test_only_the_command_makes_the_window_fetch_books_again(client, monkeypatch):
+    """`kotoba books edit` (ADR 55); the window's own edits don't need it."""
+    await add_doc(client)
+    seen = []
+
+    async def publish(topic, event, data):
+        seen.append((event, data))
+
+    monkeypatch.setattr(client.app.state.bus, "publish", publish)
+    for path, body in (("details", {"author": "A"}), ("settings", {"finished": True})):
+        assert (await client.patch(f"/api/docs/d1/{path}", json=body)).status_code == 200
+        assert ("settings.changed", {"reason": "books"}) not in seen
+        r = await client.patch(f"/api/docs/d1/{path}", json=body, headers={"x-kotoba-client": "cli"})
+        assert r.status_code == 200
+        assert seen.pop() == ("settings.changed", {"reason": "books"})
