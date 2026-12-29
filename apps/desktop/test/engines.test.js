@@ -11,8 +11,10 @@ const sock = (id, k = 1) => `/r/${engineName(id, k)}.sock`;
 
 // A fake procs + api: records the ORDER of every effect. `counts` and
 // `wanted` are what the api asks for; `api.pools` what it was last told.
-function setup({ counts = {}, wanted = [], offered = ["kitten", "zonos", "voxcpm"], pools = true, healthy = true, freemem = 8 * 1024 ** 3, packages = null } = {}) {
+// Kokoro's first process runs already, unless `launched` is empty.
+function setup({ counts = {}, wanted = [], offered = ["kitten", "zonos", "voxcpm"], pools = true, healthy = true, freemem = 8 * 1024 ** 3, packages = null, launched = ["kokoro"] } = {}) {
   const events = [];
+  const loads = [];
   const alive = new Set();
   const api = { counts, wanted, pools: { kokoro: [sock("kokoro")] }, status: 200, putStatus: 200 };
   const state = { healthy, freemem, t: 1_000_000, reports: [] };
@@ -37,6 +39,10 @@ function setup({ counts = {}, wanted = [], offered = ["kitten", "zonos", "voxcpm
         state.reports.push(json);
         return { status: 204, body: "" };
       }
+      if (method === "POST") {
+        loads.push(p);
+        return { status: 202, body: {} };
+      }
       if (method === "GET") {
         const ids = ["kokoro", ...api.wanted];
         const sockets = Object.fromEntries(ids.map((id) => [id, api.pools[id] || [sock(id)]]));
@@ -48,6 +54,7 @@ function setup({ counts = {}, wanted = [], offered = ["kitten", "zonos", "voxcpm
       return { status: api.putStatus, body: {} };
     },
     offered,
+    launched,
     pools,
     packages,
     freemem: () => state.freemem,
@@ -58,7 +65,7 @@ function setup({ counts = {}, wanted = [], offered = ["kitten", "zonos", "voxcpm
     await engines.tick();
     await settle();
   };
-  return { engines, tick, events, alive, api, state };
+  return { engines, tick, events, loads, alive, api, state };
 }
 
 test("engine names and modules: Kokoro's have no id, the others do", () => {
@@ -70,6 +77,65 @@ test("engine names and modules: Kokoro's have no id, the others do", () => {
 test("engines: every voice model on Linux (the api applies the device rule), none on Windows", () => {
   assert.deepEqual(offeredModels({ platform: "linux" }), ["kitten", "zonos", "voxcpm"]);
   assert.deepEqual(offeredModels({ platform: "win32" }), []);
+});
+
+// ---- Kokoro, which comes with the app
+
+const WARM = "/api/engines/kokoro/load?cpu_only=true";
+
+test("engines: Kokoro starts at once, without waiting for the interval, and is loaded once it answers", async () => {
+  const { engines, events, loads } = setup({ launched: [], pools: false, offered: [] });
+  engines.start();
+  await settle();
+  await settle();
+  assert.deepEqual(events, ["start engine"]);
+  assert.deepEqual(loads, [WARM]);
+  engines.stop();
+});
+
+test("engines: Kokoro comes back when it dies, isn't loaded again by itself, and never stops", async () => {
+  const { tick, events, loads, alive, state } = setup({ launched: [] });
+  await tick();
+  await tick();
+  assert.deepEqual(events, ["start engine"]);
+  alive.delete("engine");
+  await tick();
+  assert.equal(events.length, 2, "at once: someone may be listening");
+  state.t += 5_000;
+  alive.delete("engine");
+  await tick();
+  assert.equal(events.length, 2, "again so soon: not at once");
+  state.t += 31_000;
+  await tick();
+  assert.equal(events.length, 3);
+  state.t += 61_000;
+  alive.delete("engine");
+  await tick();
+  assert.deepEqual(events, Array(4).fill("start engine"));
+  assert.equal(loads.length, 1);
+});
+
+test("engines: Kokoro gets no extras before it answers, and doesn't wait for the voice models' packages", async () => {
+  const { tick, events, state } = setup({ launched: [], counts: { kokoro: 2 }, wanted: ["kitten"], packages: { isReady: () => false, install: () => new Promise(() => {}) } });
+  let answer;
+  state.healthy = () => new Promise((r) => (answer = r));
+  await tick();
+  assert.deepEqual(events, ["start engine"]);
+  await tick();
+  assert.deepEqual(events, ["start engine"]);
+  state.healthy = true;
+  answer(true);
+  await settle();
+  await settle();
+  assert.deepEqual(events.slice(0, 2), ["start engine", "start engine-2"]);
+});
+
+test("engines: on Windows Kokoro runs already: only loaded", async () => {
+  const { engines, events, loads } = setup({ pools: false, offered: [] });
+  engines.start();
+  await settle();
+  assert.deepEqual(events, []);
+  assert.deepEqual(loads, [WARM]);
 });
 
 // ---- voice models
@@ -387,7 +453,7 @@ test("procs: a voice model engine spec runs its own module; the api gets every m
   assert.equal(spec.env.ENGINE_MODULE, "engine_zonos.engine");
   assert.equal(spec.env.ENGINE_UDS, "/r/engine-zonos.sock");
   assert.equal(spec.env.ENGINE_DEVICE, "cuda");
-  const [, api] = processSpecs({
+  const [api] = processSpecs({
     python: "/py", apiSock: "/a", engineSock: "/e", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/st", homeDir: "/h",
     modelSocks: { kitten: sock("kitten"), zonos: sock("zonos") },
   });

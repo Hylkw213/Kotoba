@@ -35,13 +35,20 @@ from collections.abc import Callable
 from functools import lru_cache
 from typing import Any, cast
 
-import inflect
 from num2words import num2words
 
 from . import normalize_romance
 from .types import NormalizedText
 
-_INFLECT = inflect.engine()
+
+@lru_cache(maxsize=1)
+def _inflect() -> Any:
+    """Imported at the first number: it takes most of a second, and the api
+    imports this module before Kotoba's window can open."""
+    import inflect
+
+    return inflect.engine()
+
 
 _ABBREVIATIONS: dict[str, str] = {
     "Dr.": "Doctor",
@@ -206,7 +213,7 @@ def _number_to_words(numstr: str) -> str:
     value: int | float = float(numstr) if "." in numstr else int(numstr)
     try:
         # A string without `group`, `wantlist`: the types don't say so.
-        return cast(str, _INFLECT.number_to_words(cast(Any, value), andword="and"))
+        return cast(str, _inflect().number_to_words(cast(Any, value), andword="and"))
     except Exception:
         return _digits_one_by_one(numstr)
 
@@ -311,7 +318,7 @@ def _fraction_to_words(text: str) -> str:
     else:
         den_word = num2words(den, to="ordinal")
         if num != 1:
-            den_word = _INFLECT.plural(den_word)
+            den_word = _inflect().plural(den_word)
     return f"{_number_to_words(numstr)} {den_word}"
 
 

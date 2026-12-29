@@ -4,8 +4,13 @@
 // processes and makes it so, one loop for every engine:
 //
 //   - Voice models (ADR 0038) start when they are wanted and stop when they
-//     aren't. Kokoro's first process starts and stops with the api
-//     (procs.js processSpecs), so it is never started or stopped here.
+//     aren't.
+//   - Kokoro, which comes with the app, starts at the first round, once the
+//     window is open: reading doesn't wait for a voice (ADR 0056). It is
+//     started again when it dies and never stopped here. Then the api is asked
+//     to load it on the CPU, so the first Play is quick. On Windows its first
+//     process starts with the api instead (procs.js processSpecs), which has
+//     to know its port.
 //   - Extra processes, on a GPU only (`pools`): several engines work on one
 //     book (ADR 0036). One is added at a time, and only while the engine's
 //     first process runs.
@@ -28,11 +33,13 @@
 // this as it is): tests drive `tick()`.
 "use strict";
 
-const { ENGINES, MAX_PER_ENGINE, engineName, startsAtLaunch } = require("./enginelist");
+const { ENGINES, MAX_PER_ENGINE, engineName, alwaysRuns } = require("./enginelist");
 const { createEnginePackages } = require("./enginepackages");
 
 const MIN_FREE_RAM_BYTES = 1.5 * 1024 ** 3;
 const BACKOFF_MS = 30_000;
+// Kokoro is started again at once, unless it also stopped this short a time ago.
+const STEADY_MS = 60_000;
 const HEALTHY_TIMEOUT_MS = 180_000;
 
 /**
@@ -45,6 +52,7 @@ function createEngines({
   socketFor, // (engineId, k) -> socket path of that engine's k-th process
   apiRequest, // ({ method, path, json }) -> { status, body }
   offered, // the voice models this app can start (enginelist.js offeredModels)
+  launched = [], // the engines whose first process procs.up() started (Windows)
   pools, // more than one process per engine (GPU flavors)
   packages = null, // what voice models need installed first (enginepackages.js), or null
   freemem,
@@ -56,13 +64,15 @@ function createEngines({
   intervalMs = 3000,
   log = /** @type {(message: string) => void} */ (() => {}),
 }) {
-  const mine = Object.keys(ENGINES).filter((id) => startsAtLaunch(id) || offered.includes(id));
+  const mine = Object.keys(ENGINES).filter((id) => alwaysRuns(id) || offered.includes(id));
   /** @type {EngineProcess[]} what was started here, in start order */
   const started = [];
   const noStartUntil = new Map(); // engine id -> when its first process may start again
+  const exitedAt = new Map(); // engine id -> when its first process last exited by itself
   let noExtraUntil = 0;
   let stopped = false;
   let busy = false;
+  const warmed = new Set(); // engines the api was asked to load ahead of time
   let again = false; // an engine answered during a round: do another
   let timer = null;
   const installer = createEnginePackages({ packages, apiRequest, now, retryMs: backoffMs, log });
@@ -70,7 +80,7 @@ function createEngines({
   const of = (engineId) => started.filter((p) => p.engineId === engineId);
   const extrasOf = (engineId) => of(engineId).filter((p) => p.k > 1);
   const first = (engineId) => of(engineId).find((p) => p.k === 1);
-  const firstRuns = (engineId) => startsAtLaunch(engineId) || first(engineId)?.running === true;
+  const firstRuns = (engineId) => launched.includes(engineId) || first(engineId)?.running === true;
   const forget = (p) => {
     const i = started.indexOf(p);
     if (i >= 0) started.splice(i, 1);
@@ -91,6 +101,14 @@ function createEngines({
     if (r.status !== 200) throw new Error(`PUT pool of ${engineId} -> ${r.status}`);
   }
 
+  // Ahead of time, and on the CPU only: whoever just reads keeps the
+  // graphics card's memory. Once, so it isn't loaded again when it dies of that.
+  async function warm(engineId) {
+    if (warmed.has(engineId)) return;
+    warmed.add(engineId);
+    await apiRequest({ method: "POST", path: `/api/engines/${encodeURIComponent(engineId)}/load?cpu_only=true` });
+  }
+
   function start(engineId, k, why) {
     const p = { engineId, k, name: engineName(engineId, k), sock: socketFor(engineId, k), running: false };
     log(`engines: starting ${p.name} (${why})`);
@@ -105,6 +123,7 @@ function createEngines({
     if (ok) {
       p.running = true;
       again = true;
+      if (p.k === 1 && alwaysRuns(p.engineId)) await warm(p.engineId).catch((err) => log(`engines: ${p.name}: ${err.message}`));
       await guardedTick(); // the api hears of an extra at once
       return;
     }
@@ -133,13 +152,24 @@ function createEngines({
     for (const p of started.filter((q) => q.running && !procs.isRunning(q.name))) {
       forget(p);
       if (p.k > 1) continue; // replaced at once if there is still room for it
+      const before = exitedAt.get(p.engineId) ?? -Infinity;
+      exitedAt.set(p.engineId, now());
+      if (alwaysRuns(p.engineId) && now() - before >= STEADY_MS) {
+        log(`engines: ${p.name} exited; starting it again`);
+        continue;
+      }
       log(`engines: ${p.name} exited; starting it again in ${Math.round(backoffMs / 1000)} s if it is still needed`);
       backOff(p);
     }
   }
 
+  /** An engine's first process, unless it runs or failed a moment ago. */
+  function startFirst(id, why) {
+    if (!first(id) && now() >= (noStartUntil.get(id) || 0)) start(id, 1, why);
+  }
+
   async function voiceModels(wanted) {
-    const models = mine.filter((id) => !startsAtLaunch(id));
+    const models = mine.filter((id) => !alwaysRuns(id));
     for (const id of models) {
       const p = first(id);
       // Extras go before it (below).
@@ -147,9 +177,7 @@ function createEngines({
     }
     const need = models.filter((id) => wanted.has(id));
     if (models.length === 0 || !(await installer.ready(need.length > 0))) return;
-    for (const id of need) {
-      if (!first(id) && now() >= (noStartUntil.get(id) || 0)) start(id, 1, "needed now");
-    }
+    for (const id of need) startFirst(id, "needed now");
   }
 
   async function extras(wanted, counts, sockets) {
@@ -180,6 +208,7 @@ function createEngines({
   async function tick() {
     if (stopped || !active) return;
     forgetDead();
+    for (const id of mine) if (alwaysRuns(id) && !launched.includes(id)) startFirst(id, "comes with Kotoba");
     const r = await apiRequest({ method: "GET", path: "/api/engines/processes" });
     if (r.status !== 200 || !r.body || !Array.isArray(r.body.engines)) return;
     if (stopped) return;
@@ -203,15 +232,17 @@ function createEngines({
     }
   }
 
-  // Only Kokoro and only one of it (Windows): nothing to do here.
-  const active = pools || offered.length > 0;
+  // Only Kokoro, started already, and only one of it (Windows): nothing to do here.
+  const active = pools || offered.length > 0 || mine.some((id) => !launched.includes(id));
 
   return {
     tick: guardedTick,
     start() {
+      for (const id of launched) void warm(id).catch((err) => log(`engines: ${id}: ${err.message}`));
       if (!active || timer) return;
       timer = setInterval(guardedTick, intervalMs);
       timer.unref?.();
+      void guardedTick();
     },
     // Stop following the api; the processes themselves are stopped by
     // procs.down().

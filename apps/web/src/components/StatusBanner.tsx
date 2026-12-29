@@ -14,6 +14,8 @@ import { Notice } from "../ui";
 const GPU_POLL_INTERVAL_MS = 3000;
 
 
+const ON_CPU_TEXT = "The book you listen to is read on the CPU meanwhile.";
+
 /** What the VRAM-pressure notice says. When "Video memory to keep free" is
  * what leaves too little room (more than the card has, or more than other
  * apps use), it names that setting instead of blaming other apps (#232). */
@@ -98,7 +100,9 @@ export function StatusBanner({
   }, [settings, loadSettings]);
 
   const showPressureNotice = Boolean(gpuStatus?.pressure) && !pressureNoticeDismissed;
-  const pressureText = gpuPressureText(gpuStatus);
+  // The voice of this book can do without the graphics card (ADR 56).
+  const readsOnCpu = engines.some((e) => e.id === activeEngineId && e.cpu_first);
+  const pressureText = readsOnCpu ? `${gpuPressureText(gpuStatus).replace(/\.?$/, ".")} ${ON_CPU_TEXT}` : gpuPressureText(gpuStatus);
 
   const notable = bannerEngines(engines, activeEngineId).filter(
     (e) => dismissed[e.id] !== (availabilityReason(e) ?? ""),

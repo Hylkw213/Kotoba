@@ -131,7 +131,7 @@ changing it, recreate the container: `docker compose up -d <service>`).
 ## Engines
 
 Kokoro is the only engine. Every engine container speaks one shared HTTP
-contract (`/health /info /voices /load /unload /synthesize`, implemented
+contract (`/health /info /voices /load /unload /gpu /synthesize`, implemented
 once in `engines/common/server.py`) and self-unloads after
 `ENGINE_IDLE_UNLOAD_S` of idleness (Kokoro excepted, as it is coresident).
 The API arbitrates GPU access: acquiring one non-coresident engine unloads

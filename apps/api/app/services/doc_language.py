@@ -44,6 +44,7 @@ import json
 import logging
 import os
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +52,7 @@ from typing import Any
 from app.atomic_write import temp_beside
 from app.db import Database, Transaction
 from app.models import LanguageImpact
-from app.services import audio_store, chunk_store, mixed_voices, pronunciation
+from app.services import audio_store, chunk_store, extraction_pool, mixed_voices, pronunciation
 
 _log = logging.getLogger(__name__)
 
@@ -429,8 +430,9 @@ async def backfill(db: Database, docs_dir: Path) -> int:
             continue
         has_row_language = row["language_version"] is not None
         try:
-            language = await asyncio.to_thread(
-                backfill_text_json, doc_dir, row["language"], has_row_language=has_row_language
+            # In a worker process: see `text_damage.backfill`.
+            language = await extraction_pool.run_in_pool(
+                partial(backfill_text_json, doc_dir, row["language"], has_row_language=has_row_language)
             )
         except Exception:
             _log.warning("reading the languages of document %s failed", doc_id, exc_info=True)

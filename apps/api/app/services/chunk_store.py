@@ -177,12 +177,22 @@ def write_dir_sync(doc_dir: Path, chunks: list[dict[str, Any]], *, lock: Abstrac
     Blocking. `lock` is held only around the rename (the file is written
     before), e.g. `audio_store.AUDIO_DELETE_LOCK` so the swap can't land
     halfway through an audio delete."""
-    path = doc_dir / "chunks.json"
-    with temp_beside(path) as tmp:
-        tmp.write_text(json.dumps(chunks, indent=2), encoding="utf-8")
-        with lock or nullcontext():
-            os.replace(tmp, path)
-            invalidate_dir(doc_dir)
+    with temp_beside(doc_dir / "chunks.json") as tmp:
+        write_file_sync(tmp, chunks)
+        put_file_sync(doc_dir, tmp, lock=lock)
+
+
+def write_file_sync(path: Path, chunks: list[dict[str, Any]]) -> None:
+    """`write_dir_sync`'s first half, which takes long: a worker process can
+    do it."""
+    path.write_text(json.dumps(chunks, indent=2), encoding="utf-8")
+
+
+def put_file_sync(doc_dir: Path, written: Path, *, lock: AbstractContextManager[Any] | None = None) -> None:
+    """The second half: `written` becomes the book's chunks.json."""
+    with lock or nullcontext():
+        os.replace(written, doc_dir / "chunks.json")
+        invalidate_dir(doc_dir)
 
 
 def clear() -> None:

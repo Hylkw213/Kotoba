@@ -8,8 +8,9 @@ developer route (`just up`) runs them as Docker containers.
 
 ### The desktop app
 
-The **Desktop App** is the Electron main process. It starts the api and the
-engines when the window opens and stops them when it closes. The window loads
+The **Desktop App** is the Electron main process. It starts the api, opens the
+window once that answers, starts the engines after that (ADR 56), and stops
+them all when the window closes. The window loads
 `kotoba://app`, which the main process answers itself: the web files from
 disk, and `/api/*` by passing it on to the api with the launch token
 (ADR 30).

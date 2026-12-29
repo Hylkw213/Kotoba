@@ -484,6 +484,6 @@ test("paths: Windows keeps phone keys out of roaming %APPDATA%, moving old ones 
 test("procs: every Python process reads and writes UTF-8, whatever the system's code page", () => {
   const { processSpecs, engineSpec } = require("../src/procs");
   const o = { python: "p", pythonPath: "s", flavor: "cpu", dataDir: "d", modelsDir: "m", homeDir: "h" };
-  const specs = [...processSpecs({ ...o, apiSock: "/a", engineSock: "/e", staticDir: "st" }), engineSpec({ ...o, sock: "/k", engineId: "kitten" })];
+  const specs = [...processSpecs({ ...o, apiSock: "/a", engineSock: "/e", staticDir: "st" }), engineSpec({ ...o, sock: "/e" }), engineSpec({ ...o, sock: "/k", engineId: "kitten" })];
   assert.deepEqual(specs.map((s) => s.env.PYTHONUTF8), ["1", "1", "1"]);
 });

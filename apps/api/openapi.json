@@ -16379,7 +16379,7 @@
     },
     "/api/engines/{engine_id}/load": {
       "post": {
-        "description": "`if_room`: load it ahead of time, but only if that unloads nothing.",
+        "description": "Ahead of time: `if_room` loads it only if that unloads nothing,\n`cpu_only` only if that doesn't touch the graphics card (ADR 56).",
         "operationId": "load_engine_api_engines__engine_id__load_post",
         "parameters": [
           {
@@ -16398,6 +16398,16 @@
             "schema": {
               "default": false,
               "title": "If Room",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cpu_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Cpu Only",
               "type": "boolean"
             }
           }

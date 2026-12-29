@@ -80,8 +80,13 @@ class FakeEngine:
         vram_used_mb: float = 0.0,
         device: str = "cuda",
         ram_private_mb: float | None = None,
+        cpu_first: bool = False,
     ) -> None:
-        self.device = device
+        # Starts on the CPU and moves to `device` on `POST /gpu` (ADR 56).
+        self.starts_on_cpu = cpu_first
+        self.on_cpu = cpu_first
+        self.gpu_calls = 0
+        self._gpu_device = device
         self.engine_id = engine_id
         self.base_url = base_url.rstrip("/")
         self.voices = voices or [
@@ -128,11 +133,16 @@ class FakeEngine:
 
     # -- contract responses ---------------------------------------------
 
+    @property
+    def device(self) -> str:
+        return "cpu" if self.on_cpu else self._gpu_device
+
     def health(self) -> dict[str, Any]:
         return {
             "engine_id": self.engine_id, "status": self.status, "loaded": self.loaded,
             "warm": self.warm, "device": self.device,
-            "vram_used_mb": self.vram_used_mb if self.loaded else 0.0,
+            "vram_used_mb": self.vram_used_mb if self.loaded and not self.on_cpu else 0.0,
+            "cpu_first": self.on_cpu,
             **({"ram_private_mb": self.ram_private_mb if self.loaded else None} if self.ram_private_mb is not None else {}),
             "progress": None, "error": None,
         }
@@ -156,6 +166,7 @@ class FakeEngine:
         self.loaded = False
         self.warm = False
         self.status = "idle"
+        self.on_cpu = self.starts_on_cpu
 
     def do_synthesize(self, text: str, voice: str, speed: float) -> dict[str, Any]:
         import time
@@ -206,6 +217,10 @@ class FakeEngine:
             return httpx.Response(200, json=self.voices)
         if path == "/load":
             self.do_load()
+            return httpx.Response(202, json={"accepted": True})
+        if path == "/gpu":
+            self.gpu_calls += 1
+            self.on_cpu = False
             return httpx.Response(202, json={"accepted": True})
         if path == "/unload":
             self.do_unload()

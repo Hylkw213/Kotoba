@@ -3,7 +3,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const sec = require("../src/security");
-const { processSpecs } = require("../src/procs");
+const { processSpecs, engineSpec } = require("../src/procs");
 
 test("isSafeExternalUrl allows only http(s)", () => {
   assert.equal(sec.isSafeExternalUrl("https://example.com/x"), true);
@@ -41,7 +41,9 @@ test("isAllowedRendererRequest: own scheme, blob/data and devtools only", () => 
 });
 
 test("processSpecs passes the token to both processes", () => {
-  const [engine, api] = processSpecs({ python: "/py", apiSock: "/r/api.sock", engineSock: "/r/engine.sock", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", token: "abc" });
+  const o = { python: "/py", apiSock: "/r/api.sock", engineSock: "/r/engine.sock", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", token: "abc" };
+  const [api] = processSpecs(o);
+  const engine = engineSpec({ ...o, sock: o.engineSock });
   assert.equal(engine.env.ENGINE_TOKEN, "abc");
   assert.equal(api.env.ENGINE_TOKEN, "abc");
   assert.equal(api.env.KOTOBA_API_TOKEN, "abc");

@@ -184,7 +184,9 @@ async def _open_library(app: FastAPI, stop: AsyncExitStack) -> None:
 
 async def _repair_books(app: FastAPI) -> None:
     """Before anything uses the books: what earlier versions, or a run that
-    was cut off, left behind. All of it is idempotent."""
+    was cut off, left behind. All of it is idempotent. The window waits for
+    this, so only what takes no time: reading every book's text is
+    `_start_upkeep`'s."""
     # One-off idempotent backfill: docs extracted before documents.title
     # started tracking the PDF's own title (see extraction.resolve_title)
     # get it applied retroactively from their already-written text.json.
@@ -203,13 +205,6 @@ async def _repair_books(app: FastAPI) -> None:
         await book_details.backfill(app.state.db, get_docs_dir())
     except Exception:
         _log.warning("author/series metadata backfill failed", exc_info=True)
-
-    # Idempotent repair of stored chunks: apostrophe lookalikes (U+02BC etc.)
-    # between letters get U+2019, regnal numerals ("Henry VIII") are spelled
-    # out, and text_hash gets the pronunciation version for chunks with names
-    # the Kokoro names layer changes; changed chunks' cached audio goes stale
-    # and is re-synthesized.
-    await startup_repairs.backfill_normalization_fixes(app.state.db, get_docs_dir())
 
     # One-off idempotent repair for chunks the synthesis guard mislabeled
     # `degraded` while it bounded duration against the source `text`
@@ -383,6 +378,9 @@ async def _start_upkeep(app: FastAPI, stop: AsyncExitStack) -> None:
         app.state.background_tasks.add(task)
         task.add_done_callback(app.state.background_tasks.discard)
     _run(stop, body_start.run_backfill(app))
+    # How the books' text is spoken, after an update changed that. Changed
+    # parts are made again when they are next needed.
+    _run(stop, startup_repairs.run_normalization_fixes(app))
     fitting: set[asyncio.Task] = app.state.background_tasks
 
     def fit_voices() -> None:

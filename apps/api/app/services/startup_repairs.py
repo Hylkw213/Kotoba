@@ -1,6 +1,6 @@
-"""What `app.main` brings up to date in the stored books at every start: titles,
-covers and chunks from before a change in how they are made. Each is
-idempotent. Reading every book's text at every start took seconds with a big
+"""What `app.startup` brings up to date in the stored books at every start: titles
+and covers before the app opens, and chunks from before a change in how they are
+made while it is in use. Each is idempotent. Reading every book's text at every start took seconds with a big
 library, so `_Checked` keeps which files were found in order.
 
 Title backfill: `documents.title` used to be set once, at upload, to the
@@ -23,18 +23,22 @@ longer equals "source", unless its real filename actually is
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import re
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import textpipe
 
-from app.atomic_write import write_atomic
+from app.atomic_write import temp_beside, write_atomic
+from app.config import get_docs_dir
 from app.db import Database
-from app.services import chunk_store, pronunciation
+from app.services import audio_store, chunk_store, extraction_pool, pronunciation
 from app.services.covers import generate_cover
 from app.services.extraction import resolve_title
 from app.services.source_files import filename_name, source_path
@@ -96,7 +100,11 @@ class _Checked:
     def fine(self, doc_id: str, stamp: list[Any]) -> None:
         self._now[doc_id] = stamp
 
-    def save(self) -> None:
+    def save(self, *, complete: bool = True) -> None:
+        """`complete=False`: stopped halfway, so the books it didn't get to
+        keep what was known about them."""
+        if not complete:
+            self._now = {**self._before, **self._now}
         if self._rules is None or self._now == self._before:
             return
         try:
@@ -209,31 +217,11 @@ async def backfill_covers(db: Database, docs_dir: Path) -> int:
     return generated
 
 
-async def backfill_normalization_fixes(db: Database, docs_dir: Path) -> int:
-    """Idempotent repair of stored chunks after textpipe / pronunciation
-    changes. For every chunk it (1) applies each fix in `_TEXT_FIXES` to
-    `normalized_text` (apostrophe lookalikes between letters, which Kokoro's
-    G2P spells out letter by letter; regnal Roman numerals, "Henry VIII" ->
-    "Henry the Eighth") and (2) recomputes `text_hash` with
-    `pronunciation.chunk_hash` -- sha256 of the normalized text, plus the
-    pronunciation version for chunks containing a name the Kokoro names layer
-    pronounces differently. Chunks whose text or hash changes lazily read as
-    pending (cached audio is keyed by the sidecar's `text_hash` vs the
-    chunk's current one: `audio_store.status()` / `_chunk_ready`), so exactly
-    those, and only those, are re-synthesized when next requested or
-    scheduled; a chunk currently being streamed keeps its open file.
-
-    A chunk stored before chunks recorded their language gets the book's
-    language; in a book that isn't English it is then re-normalized from
-    `text`, which leaves numbers, years and times as written instead of
-    spelled out in English (`textpipe.normalize`). The English-only fixes
-    are applied to English (or unknown-language) chunks only.
-
-    Idempotent: every fix is a pure function whose output it leaves alone,
-    and the hash is a pure function of the text; a doc with nothing to change
-    is skipped after one JSON read, and not read again (`_Checked`). `chunks.json` is rewritten atomically
-    (tmp + replace). Best-effort per doc; never raises. Returns the number
-    of chunks changed."""
+def _repair_sync(path: Path, book_language: str | None, out: Path) -> int | None:
+    """Writes the chunks of the book at `path` as they should be to `out`.
+    How many have another text or hash than now; None when all is in order
+    (nothing written). Up to seconds for a long book, all in a worker process:
+    a thread would hold up every database query meanwhile."""
     from textpipe.normalize import (
         fix_apostrophes,
         fix_regnal_numerals,
@@ -256,48 +244,126 @@ async def backfill_normalization_fixes(db: Database, docs_dir: Path) -> int:
     # become "Htwo O", which no longer shows where the number was.
     # And for the rules that came later (money, fractions, minus, "St."): `reads_otherwise`.
     glued_number_re = re.compile(r"[^\W\d_][$]?\d")
-    cur = await db.execute("SELECT id, COALESCE(language_override, language) AS language FROM documents")
-    rows = await cur.fetchall()
-    changed_total = 0
-    checked = _Checked(docs_dir, "chunks")
-    for row in rows:
-        doc_dir = docs_dir / row["id"]
-        path = doc_dir / "chunks.json"
-        try:
-            stamp = checked.stamp(path)
-            if checked.was_fine(row["id"], stamp):
-                continue
-            chunks = json.loads(path.read_text(encoding="utf-8"))
-            changed = 0
-            tagged = False
-            for c in chunks:
-                nt = c.get("normalized_text")
-                if not isinstance(nt, str):
-                    continue
-                src = c.get("text")
-                renormalize = added_language = False
-                if "language" not in c:
-                    c["language"] = row["language"]
-                    renormalize = not is_english(row["language"])
-                    added_language = True
-                fixed = nt
-                if is_english(c["language"]):
-                    for fix in fixes:
-                        fixed = fix(fixed)
-                if isinstance(src, str) and (renormalize or dash_re.search(src) or glued_number_re.search(src) or reads_otherwise(src, c["language"])):
-                    fixed = normalize(src, c["language"]).text
-                want = pronunciation.chunk_hash(fixed)
-                tagged = tagged or added_language  # saved, but its audio still fits
-                if fixed != nt or c.get("text_hash") != want:
-                    c["normalized_text"] = fixed
-                    c["text_hash"] = want
-                    changed += 1
-            if not changed and not tagged:
-                checked.fine(row["id"], stamp)
-                continue
-            chunk_store.write_dir_sync(doc_dir, chunks)
-            changed_total += changed
-        except (OSError, ValueError, TypeError, AttributeError):
+    chunks = json.loads(path.read_text(encoding="utf-8"))
+    changed = 0
+    tagged = False
+    for c in chunks:
+        nt = c.get("normalized_text")
+        if not isinstance(nt, str):
             continue
-    checked.save()
+        src = c.get("text")
+        renormalize = False
+        if "language" not in c:
+            c["language"] = book_language
+            renormalize = not is_english(book_language)
+            tagged = True  # saved, but its audio still fits
+        fixed = nt
+        if is_english(c["language"]):
+            for fix in fixes:
+                fixed = fix(fixed)
+        if isinstance(src, str) and (renormalize or dash_re.search(src) or glued_number_re.search(src) or reads_otherwise(src, c["language"])):
+            fixed = normalize(src, c["language"]).text
+        want = pronunciation.chunk_hash(fixed)
+        if fixed != nt or c.get("text_hash") != want:
+            c["normalized_text"] = fixed
+            c["text_hash"] = want
+            changed += 1
+    if not changed and not tagged:
+        return None
+    chunk_store.write_file_sync(out, chunks)
+    return changed
+
+
+class _ChangedMeanwhile(Exception):
+    """The book was written by something else since it was read."""
+
+
+@contextmanager
+def _unless_changed(path: Path, stamp: list[Any]) -> Iterator[None]:
+    """For `put_file_sync`: nobody else swaps a book's chunks while this is
+    held, and the ones about to be replaced are the ones that were read."""
+    with audio_store.AUDIO_DELETE_LOCK:
+        if _Checked.stamp(path) != stamp:
+            raise _ChangedMeanwhile
+        yield
+
+
+async def backfill_normalization_fixes(
+    db: Database, docs_dir: Path, *, on_changed: Callable[[str], None] | None = None
+) -> int:
+    """Idempotent repair of stored chunks after textpipe / pronunciation
+    changes. For every chunk it (1) applies each fix in `fixes` to
+    `normalized_text` (apostrophe lookalikes between letters, which Kokoro's
+    G2P spells out letter by letter; regnal Roman numerals, "Henry VIII" ->
+    "Henry the Eighth") and (2) recomputes `text_hash` with
+    `pronunciation.chunk_hash` -- sha256 of the normalized text, plus the
+    pronunciation version for chunks containing a name the Kokoro names layer
+    pronounces differently. Chunks whose text or hash changes lazily read as
+    pending (cached audio is keyed by the sidecar's `text_hash` vs the
+    chunk's current one: `audio_store.status()` / `_chunk_ready`), so exactly
+    those, and only those, are re-synthesized when next requested or
+    scheduled; a chunk currently being streamed keeps its open file.
+
+    A chunk stored before chunks recorded their language gets the book's
+    language; in a book that isn't English it is then re-normalized from
+    `text`, which leaves numbers, years and times as written instead of
+    spelled out in English (`textpipe.normalize`). The English-only fixes
+    are applied to English (or unknown-language) chunks only.
+
+    Runs while the app is in use: 80 long books take half a minute after an
+    update, and nothing in the reader needs it. The books most likely to be
+    opened go first, the work is done in a worker process, and `on_changed(doc_id)`
+    is called for each book whose spoken text changed.
+
+    Idempotent: every fix is a pure function whose output it leaves alone,
+    and the hash is a pure function of the text; a doc with nothing to change
+    is skipped after one JSON read, and not read again (`_Checked`).
+    `chunks.json` is rewritten atomically, and never over a change made in the
+    meantime: that book is left for the next start. Best-effort per doc.
+    Returns the number of chunks changed."""
+    rows = await db.execute_fetchall(
+        # One that is read in (again) now gets today's text anyway.
+        "SELECT id, COALESCE(language_override, language) AS language FROM documents "
+        "WHERE status NOT IN ('uploaded', 'extracting') "
+        "ORDER BY queue_position IS NULL, last_active_at IS NULL, last_active_at DESC"
+    )
+    changed_total = 0
+    complete = False
+    checked = await asyncio.to_thread(_Checked, docs_dir, "chunks")
+    try:
+        for row in rows:
+            doc_id, path = row["id"], docs_dir / row["id"] / "chunks.json"
+            try:
+                stamp = checked.stamp(path)
+                if checked.was_fine(doc_id, stamp):
+                    continue
+                with temp_beside(path) as out:
+                    changed = await extraction_pool.run_in_pool(_repair_sync, path, row["language"], out)
+                    if changed is None:
+                        checked.fine(doc_id, stamp)
+                        continue
+                    lock = _unless_changed(path, stamp)
+                    await asyncio.to_thread(chunk_store.put_file_sync, path.parent, out, lock=lock)
+            except (OSError, ValueError, TypeError, AttributeError, KeyError, _ChangedMeanwhile):
+                continue
+            if changed:
+                changed_total += changed
+                if on_changed is not None:
+                    on_changed(doc_id)
+        complete = True
+    finally:
+        # Also when Kotoba is closed halfway: the next start goes on from here.
+        checked.save(complete=complete)
     return changed_total
+
+
+async def run_normalization_fixes(app: Any) -> None:
+    """Background task of the api (`app.startup`): never raises."""
+    try:
+        n = await backfill_normalization_fixes(
+            app.state.db, get_docs_dir(), on_changed=app.state.scheduler.text_changed
+        )
+        if n:
+            _log.info("spoken text brought up to date: %d part(s)", n)
+    except Exception:
+        _log.warning("bringing the books' spoken text up to date failed", exc_info=True)

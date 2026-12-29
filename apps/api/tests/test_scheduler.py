@@ -3435,6 +3435,34 @@ async def test_vram_pressure_still_pauses_capped_docs(data_dir, tmp_path, monkey
         await db.close()
 
 
+async def test_under_vram_pressure_only_the_playing_book_is_read_on_the_cpu(data_dir, tmp_path):
+    """The graphics card is full, but the voice can do without it (ADR 56):
+    for who listens, not to prepare books behind their back."""
+    write_doc_files("doc-queued", [make_chunk(0, block_id="q")])
+    write_doc_files("doc-playing", [make_chunk(0, block_id="p")])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, cpu_first=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-queued", "kokoro", "v1", queue_position=0)
+        await insert_doc(db, "doc-playing", "kokoro", "v1", background_synthesis=False)
+        await mgr.fresh_status("kokoro")
+        mgr.vram_pressure = True
+        assert await sched._next_job("kokoro", set()) is None, "nobody listens"
+        sched.resume("doc-playing")
+        async with asyncio.timeout(10):
+            while not kokoro.synth_calls:
+                await asyncio.sleep(0.02)
+        assert await _drain_ids(sched) in ([], ["chunk-00000"]), "nothing of the queued book"
+        assert await sched._next_job("kokoro", set(), assigned_doc_id="doc-queued") is None
+        kokoro.on_cpu = False
+        await mgr.fresh_status("kokoro")
+        assert await sched._next_job("kokoro", set()) is None, "a voice on the graphics card waits"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
 async def test_downloads_paused_gates_queued_docs_but_not_the_playing_one(data_dir, tmp_path):
     """"Pause all downloads": a queued, non-playing doc yields no job (neither
     through the whole-queue path nor the claimed-doc path), the playing doc

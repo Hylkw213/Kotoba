@@ -618,6 +618,11 @@ export interface Engine {
    * `availability`/`error` (the engine's own `/health` is untouched by an
    * admission refusal — the governor never even calls `/load`). */
   waiting_for_vram?: string | null;
+  /** It speaks on the CPU, or starts there, until the graphics card is ready
+   * or has room (ADR 56). */
+  cpu_first?: boolean;
+  /** `loading` before anyone asked for it: nothing to tell. */
+  ahead?: boolean;
   /** Present only on the ONE `engine.status` SSE event a governor action
    * (a load refusal, or an idle-eviction to free VRAM/under pressure)
    * itself publishes — a human reason like "unloaded to keep 4.0 GB free

@@ -460,14 +460,19 @@ class QueueSelector:
         """
         engine_id = instance_id.split("#", 1)[0]
         # The VRAM governor's "another process alone exceeds the budget"
-        # flag stops all dispatch.
-        if self.engines.vram_pressure:
+        # flag stops all dispatch, except what is being listened to when that
+        # can be read on the CPU (ADR 56).
+        only_playing = self.engines.vram_pressure
+        if only_playing and (assigned_doc_id is not None or not self.engines.reads_without_gpu(instance_id)):
             return None
 
         if assigned_doc_id is not None:
             return await self.next_job_for_claimed_doc(engine_id, assigned_doc_id, reserved)
 
         docs = await self.docs_for_engine(engine_id)
+        if only_playing:
+            docs = [d for d in docs if self._is_playing(d["id"])]
+            priority_position_only = True
         if not docs:
             return None
 

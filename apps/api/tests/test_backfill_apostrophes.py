@@ -256,8 +256,12 @@ async def test_a_book_in_order_is_read_once(client, data_dir, monkeypatch):
         "VALUES ('doc-once', 't', 't.epub', 'ready', '2024-01-01T00:00:00Z')",
     )
     looked = []
-    real = pronunciation.chunk_hash
-    monkeypatch.setattr(pronunciation, "chunk_hash", lambda t: looked.append(t) or real(t))
+
+    async def in_this_process(fn, *args):
+        looked.append(args)
+        return fn(*args)
+
+    monkeypatch.setattr(startup_repairs.extraction_pool, "run_in_pool", in_this_process)
 
     async def run():
         looked.clear()
@@ -303,3 +307,88 @@ async def test_a_title_like_the_file_name_is_read_once(client, data_dir, monkeyp
     # The file was renamed: its text may have a better title than the new name.
     await write(db, "UPDATE documents SET title = 'emma-1815', filename = 'emma-1815.epub' WHERE id = 'doc-title'")
     assert await startup_repairs.backfill_titles(db, docs) == 1
+
+
+async def _one_old_book(db, docs, doc_id="doc-late", active=None):
+    path = docs / doc_id / "chunks.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps([_chunk("c0", "buy Nasserʼs body")]))
+    await write(
+        db,
+        "INSERT INTO documents (id, title, filename, status, created_at, last_active_at) "
+        "VALUES (?, 't', 't.epub', 'ready', '2024-01-01T00:00:00Z', ?)", (doc_id, active),
+    )
+    return path
+
+
+async def test_a_book_changed_while_it_was_checked_is_left_alone(client, data_dir, monkeypatch):
+    """It runs while the app is in use: the user's own change wins."""
+    db, docs = client.app.state.db, data_dir / "docs"
+    path = await _one_old_book(db, docs)
+    real = startup_repairs._repair_sync
+
+    async def changed_meanwhile(fn, *args):
+        found = real(*args)
+        path.write_text(json.dumps([_chunk("c0", "read in again meanwhile, by the user")]))
+        return found
+
+    monkeypatch.setattr(startup_repairs.extraction_pool, "run_in_pool", changed_meanwhile)
+    told = []
+    assert await startup_repairs.backfill_normalization_fixes(db, docs, on_changed=told.append) == 0
+    assert "read in again meanwhile" in path.read_text() and told == []
+
+
+async def test_the_book_last_read_is_checked_first(client, data_dir):
+    db, docs = client.app.state.db, data_dir / "docs"
+    await _one_old_book(db, docs, "doc-a")
+    await _one_old_book(db, docs, "doc-b", "2025-01-01T00:00:00Z")
+    await _one_old_book(db, docs, "doc-c", "2026-01-01T00:00:00Z")
+    told = []
+    await startup_repairs.backfill_normalization_fixes(db, docs, on_changed=told.append)
+    assert told == ["doc-c", "doc-b", "doc-a"]
+
+
+async def test_the_app_opens_before_the_books_are_checked(data_dir, monkeypatch):
+    """A big library's check takes half a minute after an update."""
+    import asyncio
+
+    from app.main import app
+
+    started = asyncio.Event()
+
+    async def never_done(*_args, **_kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(startup_repairs, "backfill_normalization_fixes", never_done)
+    async with asyncio.timeout(20), app.router.lifespan_context(app):
+        await started.wait()
+
+
+async def test_a_book_being_read_in_is_left_alone(client, data_dir):
+    db, docs = client.app.state.db, data_dir / "docs"
+    path = await _one_old_book(db, docs)
+    before = path.read_text()
+    await write(db, "UPDATE documents SET status = 'extracting'")
+    assert await startup_repairs.backfill_normalization_fixes(db, docs) == 0
+    assert path.read_text() == before
+
+
+async def test_closing_halfway_forgets_nothing(client, data_dir, monkeypatch):
+    db, docs = client.app.state.db, data_dir / "docs"
+    for i in range(3):
+        path = await _one_old_book(db, docs, f"doc-{i}", f"2025-01-0{i + 1}T00:00:00Z")
+        path.write_text(json.dumps([{**_chunk("c0", "Nothing odd here."), "language": "en"}]))
+    await startup_repairs.backfill_normalization_fixes(db, docs)
+    (docs / "doc-2" / "chunks.json").write_text(json.dumps([_chunk("c0", "Changed since.")]))
+
+    async def closed(*_args):
+        raise RuntimeError("Kotoba closes")
+
+    monkeypatch.setattr(startup_repairs.extraction_pool, "run_in_pool", closed)
+    try:
+        await startup_repairs.backfill_normalization_fixes(db, docs)
+    except RuntimeError:
+        pass
+    known = json.loads((docs / ".checked-chunks.json").read_text())["files"]
+    assert set(known) >= {"doc-0", "doc-1"}

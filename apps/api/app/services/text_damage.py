@@ -4,12 +4,12 @@ extraction; `run_backfill` does the books from before the column."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from pathlib import Path
 
 from app.db import Database
+from app.services import extraction_pool
 from app.services.events import GLOBAL_TOPIC
 
 _log = logging.getLogger(__name__)
@@ -23,14 +23,16 @@ def _check_sync(doc_dir: Path) -> bool:
 
 
 async def backfill(db: Database, docs_dir: Path) -> int:
-    """Checks every ready book not checked yet. Returns how many are damaged."""
+    """Checks every ready book not checked yet. Returns how many are damaged.
+    In a worker process: in a thread it would share Python's lock with every
+    database query, which then takes seconds (each row waits for it)."""
     rows = await db.execute_fetchall("SELECT id FROM documents WHERE status = 'ready' AND text_damaged IS NULL")
     found = 0
     for doc_id in [r["id"] for r in rows]:
         if not (docs_dir / doc_id / "text.json").exists():
             continue
         try:
-            damaged = await asyncio.to_thread(_check_sync, docs_dir / doc_id)
+            damaged = await extraction_pool.run_in_pool(_check_sync, docs_dir / doc_id)
         except Exception:
             _log.warning("checking the text of document %s failed", doc_id, exc_info=True)
             damaged = False

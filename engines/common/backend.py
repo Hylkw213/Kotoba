@@ -101,6 +101,21 @@ class EngineBackend(ABC):
         for MIOpen kernel search.
         """
 
+    # -- optional: the CPU first, then the graphics card (ADR 56) -----------
+
+    def cpu_first(self) -> bool:
+        """Whether `load()` puts (or has put) the model on the CPU while
+        `load_gpu` can still move it to the graphics card."""
+        return False
+
+    def load_gpu(self) -> Callable[[], None]:
+        """Loads the model on the graphics card next to the one on the CPU,
+        which goes on speaking meanwhile. Returns what makes the switch:
+        `server.py` calls that between two forward passes, so it must be quick.
+        Raises when it can't; the CPU then stays in use, and `cpu_first`
+        must be False until the next `load`."""
+        raise NotImplementedError
+
     @abstractmethod
     def unload(self) -> None:
         """Free the model and any device memory (e.g. `torch.cuda.empty_cache()`)."""

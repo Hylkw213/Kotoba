@@ -292,7 +292,7 @@ class JobRunner:
             # `next_job` stops handing out jobs under VRAM pressure; this
             # covers a job already dispatched when that flipped, so it
             # doesn't reload the engine the governor just unloaded.
-            if s.engines.vram_pressure:
+            if s.engines.vram_pressure and not (s.is_playing(doc_id) and s.engines.reads_without_gpu(instance_id)):
                 logger.debug("discarding job for %s/%s: vram_pressure", doc_id, chunk_id)
                 return
 

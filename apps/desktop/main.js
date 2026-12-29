@@ -747,6 +747,7 @@ async function start() {
       socketFor: (engineId, k) => paths.engineSocks[engineId][k - 1],
       apiRequest: (opts) => schemeMod.requestOverSocket(apiEp, { ...opts, token: TOKEN }),
       offered,
+      launched: WIN ? ["kokoro"] : [], // by p.up(), below
       // Several processes of one engine only help on a graphics card.
       pools: !WIN && gpuMod.GPU_FLAVORS.includes(gpuInfo.flavor),
       packages: modelPackages,

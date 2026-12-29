@@ -20,6 +20,7 @@ from typing import Any
 
 
 from app.db import Database
+from app.services import extraction_pool
 from app.services.events import GLOBAL_TOPIC
 
 BODY_START_VERSION = 3
@@ -70,10 +71,13 @@ def resolve(text: Any, found: Any) -> StoredBodyStart:
     return StoredBodyStart(found.chapter_id, sentence_id, found.reason)
 
 
-async def compute(doc_dir: Path) -> StoredBodyStart:
-    """Off the event loop. Errors are logged and mean "computed, none"."""
+async def compute(doc_dir: Path, *, in_worker: bool = False) -> StoredBodyStart:
+    """Off the event loop; `in_worker`: in a worker process, for many books at
+    once while the app is in use (see `text_damage.backfill`). Errors are logged and mean "computed, none"."""
     try:
-        return await asyncio.get_running_loop().run_in_executor(None, compute_sync, doc_dir)
+        if in_worker:
+            return await extraction_pool.run_in_pool(compute_sync, doc_dir)
+        return await asyncio.to_thread(compute_sync, doc_dir)
     except Exception:
         _log.warning("body start detection failed for %s", doc_dir, exc_info=True)
         return StoredBodyStart(None, None, None)
@@ -102,7 +106,7 @@ async def backfill(db: Database, docs_dir: Path) -> int:
         doc_dir = docs_dir / doc_id
         if not (doc_dir / "text.json").exists():
             continue
-        result = await compute(doc_dir)
+        result = await compute(doc_dir, in_worker=True)
         await store(db, doc_id, result)
         done += 1
         await asyncio.sleep(0)

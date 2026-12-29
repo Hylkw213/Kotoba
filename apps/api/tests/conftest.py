@@ -89,13 +89,19 @@ def data_dir(tmp_path, monkeypatch):
 
 
 @pytest_asyncio.fixture
-async def client(data_dir):
+async def client(data_dir, monkeypatch):
     """An httpx.AsyncClient wired to the app over ASGITransport, with the
     app's lifespan (DB open/migrate, process pool, engine poller) driven
     manually since ASGITransport doesn't run lifespan events on its own.
     """
     from app.main import app
+    from app.services import startup_repairs
 
+    async def nothing(_app) -> None:
+        """Tests make books with made-up hashes, which this would correct
+        while they run (test_backfill_apostrophes.py calls it itself)."""
+
+    monkeypatch.setattr(startup_repairs, "run_normalization_fixes", nothing)
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as ac:

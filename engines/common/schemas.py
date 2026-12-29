@@ -39,6 +39,9 @@ class HealthResponse(BaseModel):
     # costs in RAM, for the automatic pool (#247). None: unknown (not Linux,
     # or an older engine).
     ram_private_mb: float | None = None
+    # It speaks (or, not loaded yet, will first speak) on the CPU, and `POST
+    # /gpu` moves it to the graphics card. False: it is where it stays.
+    cpu_first: bool = False
     progress: Progress | None = None
     error: str | None = None
 

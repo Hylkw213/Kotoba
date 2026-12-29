@@ -1322,7 +1322,8 @@ export interface paths {
         put?: never;
         /**
          * Load Engine
-         * @description `if_room`: load it ahead of time, but only if that unloads nothing.
+         * @description Ahead of time: `if_room` loads it only if that unloads nothing,
+         *     `cpu_only` only if that doesn't touch the graphics card (ADR 56).
          */
         post: operations["load_engine_api_engines__engine_id__load_post"];
         delete?: never;
@@ -13635,6 +13636,7 @@ export interface operations {
         parameters: {
             query?: {
                 if_room?: boolean;
+                cpu_only?: boolean;
             };
             header?: never;
             path: {
