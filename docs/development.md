@@ -174,13 +174,18 @@ missing, so a green run with many skips is not a full run.
 
 ## README screenshots
 
-The screenshots in `docs/images/` (light and dark, shown by the README to
-match the visitor's GitHub theme) come from `scripts/screenshots.sh`. Rerun
-it after a visible UI change and commit the PNGs. It runs the real api and
-Kokoro engine from the desktop app's runtime with a throwaway data
-directory, imports a few public-domain Project Gutenberg books, and
-captures the reader while it plays, Listen mode and the library with
-Playwright. It takes about three minutes on the CPU.
+The pictures in `docs/images/` (screenshots in light and dark, shown by the
+README to match the visitor's GitHub theme, and `demo.gif`) come from
+`scripts/screenshots.sh`. Rerun it after a visible UI change and commit what it
+wrote. It runs the real api and Kokoro engine from the desktop app's runtime
+with a throwaway data directory and a library of public-domain books (Standard
+Ebooks, from GitHub, and the Don Quixote pair in `samples/`). With Playwright it
+captures the reader while it plays, Listen mode, the library, a language book
+beside its translation, and the demo. It takes a few minutes on the CPU. The
+top of the script says how to run it without the desktop app.
+
+The phone's pictures in the README are the Play Store's,
+`apps/mobile/play/screenshots/` (see the README there).
 
 ## Repository layout
 

@@ -4,41 +4,58 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/Hylkw213/Kotoba)](https://github.com/Hylkw213/Kotoba/releases)
 
-Kotoba is an audiobook reader for your EPUBs and PDFs. Open a novel, a
-report or a scientific paper and press play: a natural-sounding
-text-to-speech (TTS) voice reads it to you, with the spoken text highlighted
-as it plays. Or turn a whole book into an audiobook: M4B with chapters, or
-MP3.
+Kotoba reads your own books aloud. Open a novel, a report or a scientific
+paper and press play: a natural-sounding text-to-speech (TTS) voice reads it
+to you, with the sentence and the word being spoken marked in the text. Turn a
+whole book into an audiobook (M4B with chapters, or MP3), or read a book in a
+language you are learning with its translation beside it.
 
-It runs 100% offline, powered by [Kokoro](https://github.com/hexgrad/kokoro)
-TTS on your own computer. It's a local alternative to cloud readers like
-Speechify: no account, no subscription, and your books never leave your own
-devices. The desktop app runs on Linux (CPU, or an AMD GPU when you have a
-supported one) and Windows (CPU only), and the
-[Android companion](apps/mobile/README.md) takes your books and audiobooks
-with you.
+It all runs on your own computer, with
+[Kokoro](https://github.com/hexgrad/kokoro) and other open voice models, and
+works offline once those are downloaded. It's a local alternative to cloud
+readers like Speechify: no account, no subscription, and your books never
+leave your own devices. The desktop app runs on Linux (on the processor, or on
+a supported AMD graphics card) and on Windows (processor only). An
+[Android app](#on-your-phone) is on its way.
 
 **[Download for Linux or Windows](https://github.com/Hylkw213/Kotoba/releases/latest)**
 · [Install steps](#install) · [User guide](docs/user-guide.md)
 
-![Opening a book from the library and pressing play: the sentence being read is highlighted and the spoken word underlined as it reads](docs/images/demo.gif)
+![Opening Alice's Adventures in Wonderland from the library and pressing play: the sentence being read is highlighted and the spoken word underlined as it reads](docs/images/demo.gif)
+
+## What it looks like
+
+**Read along.** The sentence being read is highlighted and the spoken word
+underlined. Click any sentence to listen from there.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/reader-dark.png">
   <img alt="The reader playing Alice's Adventures in Wonderland, with the sentence being read highlighted and the spoken word underlined" src="docs/images/reader-light.png">
 </picture>
 
+**Learn a language.** A book with its translation beside it, matched sentence
+by sentence.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/languages-dark.png">
+  <img alt="Don Quijote in Spanish read out loud, with the English translation in a second column and the same sentence highlighted in both" src="docs/images/languages-light.png">
+</picture>
+
 <table>
 <tr>
-<td>
+<td width="50%">
+
+**Your library**, with the books you are in the middle of on top.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/library-dark.png">
-  <img alt="The library: a folder of EPUBs with their covers, and a Continue row" src="docs/images/library-light.png">
+  <img alt="The library: book covers, a Continue row with how far each book is, and filters for reading status and collections" src="docs/images/library-light.png">
 </picture>
 
 </td>
-<td>
+<td width="50%">
+
+**Just listen**, with only the cover and the player.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/listen-dark.png">
@@ -51,42 +68,83 @@ with you.
 
 ## Features
 
-- **PDF, EPUB, MOBI, Word, text and Markdown** import, with text cleanup (headers, footers, footnotes,
-  captions, tables, front matter) and chapter detection.
-- **OCR for scanned PDFs** (Tesseract).
-- **Read-along highlighting**: the current sentence is highlighted while it
-  is spoken, using word-level timings from the engine.
-- **Streaming playback**: audio starts with the first segments and plays
-  while the rest is still being generated. Speed control, keyboard shortcuts,
-  and OS media keys / MPRIS.
-- **Per-document skip toggles** for captions, footnotes, tables and front
-  matter, plus built-in proper-name pronunciation fixes.
-- **EPUB or PDF to audiobook**: export a whole book as M4B (with chapters)
-  or MP3.
-- **Library folder**: point Kotoba at a folder of PDFs, EPUBs and MOBIs and
-  it imports them.
-- **Learn a language**: a book with its translation beside it, matched
-  sentence by sentence; click a word to look it up offline and save it,
-  export your words to Anki, and listen with a pause or a repeat after each
-  sentence.
-- **Four voice models**: Kokoro by default; Kitten TTS, Zonos 3 or (with
-  a graphics card) VoxCPM2 for more languages (Dutch and German among
-  them) or more natural voices. When you prepare a book you pick the
-  model, seeing how long each would take, and download it right there.
-- **Offline after first run**: the only network use is downloading the
-  runtime, and each voice model, dictionary and language model once. Kotoba looks for a new version only
-  when you press **Check for updates** in Settings, or once a week if you
-  turn that on (it's off by default).
-- **AMD ROCm GPU optional**: used automatically when present, with a CPU
-  fallback and GPU-sharing modes for when you game on the same card.
-- **NVIDIA GPU: experimental, untested.** See below.
+**Reading and listening**
+
+- **Starts right away**: audio plays while the rest of the book is still being
+  made. Or prepare a whole book ahead, or only the part you haven't read.
+- **Speed from 0.5x to 3.5x**, a stop timer, keyboard shortcuts, and the media
+  keys of your keyboard and headphones.
+- **Skips what you don't want to hear**: front matter and reference lists by
+  default; captions, footnotes and tables if you like.
+- **Your place is kept**, also when you read without the voice. Bookmarks and
+  notes, search in the book, and your own font, size and spacing.
+- **A PDF's own pages**, with figures and equations, or only its text.
+
+**Books in, audiobooks out**
+
+- **PDF, EPUB, MOBI, Word, text and Markdown**, with headers, footers and page
+  numbers left out and chapters found. Scanned PDFs are read with OCR
+  (Tesseract).
+- **Library folder**: point Kotoba at your folder of books and it brings them
+  in. Collections, series, reading status and a reading order keep it tidy.
+- **Export** a whole book as M4B (with chapters) or MP3.
+- **Back up** your library in one file and restore it on another computer.
+
+**Learning a language**
+
+- **The translation beside the text**: give Kotoba the same book in two
+  languages, or have it make a translation on your own computer.
+- **Click a word** to look it up in an offline dictionary and save it. Export
+  your words to Anki, with audio.
+- **Listening practice**: slower paces, a pause after each sentence, or each
+  sentence more than once.
+
+**Voices**
+
+- **Kokoro** is the default: fast and clear, in English, Spanish, French,
+  Italian, Portuguese, Hindi, Japanese and Chinese.
+- **More voice models** on Linux: Kitten TTS (small, 15 languages, Dutch and
+  German among them), Zonos 3 (more expressive, 21 languages) and VoxCPM2 (the
+  most natural; needs a graphics card with 8 GB free).
+- **Your own voices**: blend some, clone one from a recording, or describe the
+  one you want. What is possible depends on the voice model.
+
+**Private and local**
+
+- **Offline after the first run**: Kotoba only goes online to download its
+  runtime, and each voice model, dictionary and language model once. It looks
+  for a new version when you ask, or by itself if you turn that on.
+- **AMD graphics cards** (ROCm) make it much faster; Kotoba makes room when a
+  game needs the card. NVIDIA is [experimental and untested](#nvidia-gpus-untested).
+- **Works with coding agents** (Linux): ask Claude Code to sort your library or
+  change settings, or use the `kotoba` command yourself. Changing things is off
+  until you allow it. The agent itself is not local: see the
+  [user guide](docs/user-guide.md#changing-things-with-claude-code).
+
+## On your phone
+
+<p>
+  <img alt="The phone's library, with the books to continue" src="apps/mobile/play/screenshots/1-library.png" width="24%">
+  <img alt="Reading along on the phone" src="apps/mobile/play/screenshots/2-read-along.png" width="24%">
+  <img alt="The computer's library on the phone" src="apps/mobile/play/screenshots/3-computer.png" width="24%">
+  <img alt="Reading along in the dark" src="apps/mobile/play/screenshots/6-dark.png" width="24%">
+</p>
+
+The [Android app](apps/mobile/README.md) takes your books and their audio with
+you, and keeps your place in step with the computer. The two connect directly
+over your own Wi-Fi. It also reads EPUBs and PDFs by itself, with your phone's
+own voice.
+
+**There is no download for it yet**: for now you can only
+[build it yourself](apps/mobile/README.md#development).
 
 ## Project status
 
 Stable since 1.0. Linux is the main platform. The Windows app is new and
 **still in testing**: expect rough edges, and please
 [report what breaks](https://github.com/Hylkw213/Kotoba/issues). Windows
-runs on the CPU only, with Kokoro as its only voice model.
+runs on the CPU only, with Kokoro as its only voice model. The Android app
+has [no download yet](#on-your-phone).
 
 ## Install
 
@@ -151,9 +209,10 @@ card from the start after that. For an AMD GPU that is about 8 GB on disk (most 
 it the ROCm libraries; GPU code for AMD chips your computer doesn't have is
 deleted after the download).
 
-**Updating**: download the new AppImage (or install the new `.deb`) over
-the old one. Your library and settings live outside the app, so they
-survive updates and reinstalls.
+**Updating**: with the AppImage, **Settings > General > Updates** installs a new
+version for you. For the `.deb`, install the new one over the old one. Your
+library and settings live outside the app, so they survive updates and
+reinstalls.
 
 ### Windows (CPU only)
 
@@ -177,7 +236,7 @@ installer and are only used by Kotoba.
 - First launch downloads the Python runtime (about 0.6 GB on disk) into
   `%LOCALAPPDATA%\Kotoba`, which also holds the library, models and logs
   (`%LOCALAPPDATA%\Kotoba\logs`). Uninstalling asks whether to delete it;
-  the default keeps it. To update, run the new installer over the old one.
+  the default keeps it. To update, use **Settings > General > Updates**.
 - Tested on Windows 11 24H2. Design notes: ADR 0037 and
   [docs/windows-desktop-plan.md](docs/windows-desktop-plan.md).
 
@@ -215,10 +274,10 @@ NVIDIA GPU. Expect rough edges.
 
 1. Open **Kotoba** (the AppImage, your app launcher, or the Start menu on
    Windows) and wait for the first-run setup.
-2. Drop a book or document onto the window (or set a library folder in Settings).
-3. When extraction finishes, open the book and press play. The first
-   playback downloads the Kokoro voice model (about 0.3 GB) and loads it,
-   which takes under a minute.
+2. The setup asks where your books are. You can also drop a book onto the
+   window, or choose **Add book…**.
+3. Open a book and press play. A new install fetches the Kokoro voice model
+   (about 0.3 GB) while your books are being read in.
 4. Follow along with the highlighted sentence; `Space` plays/pauses, the
    arrow keys move by sentence.
 5. Use the Download button to export an M4B or MP3.
