@@ -11,6 +11,7 @@ import type {
 import { TextView } from "./TextView";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { RecenterButton } from "./RecenterButton";
+import { useReadingPlace } from "./useReadingPlace";
 import { StartHint } from "./StartHint";
 import { DamagedTextNotice } from "./DamagedTextNotice";
 import { BannerSlot } from "./bannerSlot";
@@ -101,13 +102,15 @@ function PdfViewTabs({ view, onChange }: { view: PdfView; onChange: (view: PdfVi
   );
 }
 
-/** The sentence at the top of the text column (the first one on screen). */
-function topSentenceOfText(): string | null {
+/** The sentence at the top of the text column: the first one on screen, or
+ * with `whole` the first one that starts there. */
+function topSentenceOfText(whole = false): string | null {
   const wrap = document.querySelector<HTMLElement>(".reader-column-wrap");
   if (!wrap) return null;
   const top = wrap.getBoundingClientRect().top;
   for (const el of wrap.querySelectorAll<HTMLElement>("[data-sentence-id]")) {
-    if (el.getBoundingClientRect().bottom > top) return el.dataset.sentenceId ?? null;
+    const box = el.getBoundingClientRect();
+    if ((whole ? box.top : box.bottom) > top) return el.dataset.sentenceId ?? null;
   }
   return null;
 }
@@ -338,28 +341,33 @@ function ReaderSkeleton({
   );
 }
 
-/** Shown on a book that was only opened, or is "listen only"
- * (`Document.ephemeral`): it isn't in the library, and can be added. */
-function NotAddedBanner({ docId }: { docId: string }) {
+/** Shown on a book that was only opened (`Document.ephemeral`): it isn't in
+ * the library, and can be added, or forgotten right away. The 30 days are
+ * `EPHEMERAL_IDLE_DAYS` in the api's `services/trash.py`. */
+function NotAddedBanner({ docId, onClose }: { docId: string; onClose: () => void }) {
   const keepDocument = useReaderStore((s) => s.keepDocument);
+  const removeDocument = useReaderStore((s) => s.removeDocument);
   const [error, setError] = useState<string | null>(null);
+  const run = (action: () => Promise<void>) => {
+    setError(null);
+    action().catch((err) => setError(err instanceof Error ? err.message : String(err)));
+  };
   return (
     <Notice
       className="listen-only-banner"
       role="status"
       action={
-        <Button
-          size="sm"
-          onClick={() => {
-            setError(null);
-            keepDocument(docId).catch((err) => setError(err instanceof Error ? err.message : String(err)));
-          }}
-        >
-          Add to library
-        </Button>
+        <>
+          <Button size="sm" variant="quiet" title="Your own file stays where it is" onClick={() => run(() => removeDocument(docId).then(onClose))}>
+            Forget it
+          </Button>
+          <Button size="sm" onClick={() => run(() => keepDocument(docId))}>
+            Add to library
+          </Button>
+        </>
       }
     >
-      This book isn't in your library. Kotoba forgets it when you open another.
+      This book isn't in your library. Kotoba keeps your place until you haven't read it for 30 days.
       {error && <ErrorText as="span" className="listen-only-banner-error">{error}</ErrorText>}
     </Notice>
   );
@@ -459,6 +467,8 @@ export function Reader({
   );
   const isPdf = currentDoc?.format === "pdf";
   const showPages = isPdf && pdfView.view === "pages" && pdfView.docId === docId;
+  const topSentence = useCallback(() => (showPages ? (pageSpotRef.current?.() ?? null) : topSentenceOfText(true)), [showPages]);
+  useReadingPlace(text, listenMode === "read", topSentence);
 
   const frame = (mode: ListenMode | null, body: ReactNode, chapters?: ReactNode) => (
     <div className="reader-shell">
@@ -550,7 +560,7 @@ export function Reader({
         listenMode,
         <div className="reader">
           <div className="reader-main">
-            {currentDoc.ephemeral && <NotAddedBanner docId={currentDoc.id} />}
+            {currentDoc.ephemeral && <NotAddedBanner docId={currentDoc.id} onClose={onClose} />}
             {/* The list's entry is the newer one: it is fetched again once all
                 of the text is read. */}
             {(currentDoc.text_damaged || documents.find((d) => d.id === currentDoc.id)?.text_damaged) && (

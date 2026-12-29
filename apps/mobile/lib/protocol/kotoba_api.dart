@@ -966,7 +966,7 @@ class KotobaApi {
     timeout: const Duration(seconds: 20),
   );
 
-  /// Not "Listen only": the computer doesn't delete it once it is closed.
+  /// In the library for good: the computer doesn't delete it after a while.
   Future<void> keepBook(String docId) => _json(
     'PATCH',
     '/api/docs/$docId/settings',

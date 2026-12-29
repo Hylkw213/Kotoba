@@ -9,7 +9,7 @@ import { isReadable } from "../../lib/readable";
 import { useReaderStore } from "../../store/reader";
 import type { PlayerApi } from "../PlayerContext";
 import { browseChapter, recenter } from "../chapterSync";
-import { chapterNav, pause, play, saySlowly, seekRelativeSentence, seekToSentence, skipByInterval, toggle } from "../playerActions";
+import { chapterNav, pause, play, readTo, saySlowly, seekRelativeSentence, seekToSentence, skipByInterval, toggle } from "../playerActions";
 import { getSkipState, type PlayerRuntime } from "../playerRuntime";
 import { isBlockSkipped } from "../textIndex";
 import { toggleBookmarkAtCurrentSpot } from "../bookmarkActions";
@@ -33,6 +33,7 @@ function createPlayerMethods(rt: PlayerRuntime): PlayerMethods {
     prevChapter: () => chapterNav(rt, -1),
     browseChapter: (id, opts) => browseChapter(rt, id, opts),
     recenter: () => recenter(rt),
+    readTo: (id, end) => readTo(rt, id, end),
     setSpeed: (speed) => useReaderStore.getState().updateSettings({ speed }),
     setEngineVoice: (engineId, voiceId, fromChunkId) =>
       useReaderStore.getState().updateSettings({

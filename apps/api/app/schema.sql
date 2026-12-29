@@ -161,15 +161,13 @@ CREATE TABLE IF NOT EXISTS documents (
     -- real -- DB rows, the docs/{id} dir, and, for a library import, the
     -- source file itself. See db.py's SCHEMA_VERSION 11 migration.
     deleted_at TEXT,
-    -- 1 = opened without adding it, or "listen only": the user doesn't want
-    -- this book kept. From the upload's `once`/`opened`, else copied from
-    -- `settings.default_ephemeral` (library imports never are). `DELETE /api/docs/{id}` on one removes
-    -- it for good instead of moving it to the trash, and the frontend
-    -- issues that DELETE as soon as the book is closed; app/services/
-    -- trash.py's purge also sweeps any left behind (tab closed mid-listen)
-    -- once `last_active_at` is EPHEMERAL_IDLE_HOURS old. PATCH
-    -- `ephemeral: false` ("Keep this book") turns it into a normal
-    -- document. See db.py's SCHEMA_VERSION 14 migration.
+    -- 1 = opened without adding it: the user hasn't asked to keep this book.
+    -- From the upload's `once`/`opened` (library imports never are).
+    -- `DELETE /api/docs/{id}` on one removes it for good instead of moving it
+    -- to the trash, and app/services/trash.py's purge removes it once
+    -- `last_active_at` is EPHEMERAL_IDLE_DAYS old. PATCH `ephemeral: false`
+    -- ("Add to library") turns it into a normal document. See db.py's
+    -- SCHEMA_VERSION 14 migration.
     ephemeral INTEGER NOT NULL DEFAULT 0,
     -- Last time a reading position was written for this document (UTC
     -- isoformat), NULL = never -- the purge above falls back to
@@ -303,8 +301,8 @@ CREATE TABLE IF NOT EXISTS settings (
     -- `app/services/library_scan.py::resolve_library_path` rejects it.
     -- See db.py's SCHEMA_VERSION 7 migration.
     library_folder_path TEXT,
-    -- "Listen only": 1 = new uploads are created `ephemeral` (see the
-    -- documents column) -- discarded once closed rather than kept.
+    -- No longer used: the "Listen only" setting. Opening a book without adding
+    -- it took its place.
     default_ephemeral INTEGER NOT NULL DEFAULT 0,
     -- 1 = a file opened with Kotoba from the file manager is added to the
     -- library; 0 = it only opens (its document is `ephemeral`).

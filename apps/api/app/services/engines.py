@@ -125,7 +125,6 @@ from app.config import (
     get_engine_uds,
     DEFAULT_EXPECTED_VRAM_MB,
     EngineConfig,
-    get_gpu_sysfs_card,
     get_gpu_vram_budget_mb_override,
     get_gpu_vram_reserve_mb_default,
 )
@@ -135,7 +134,7 @@ from app.services.events import GLOBAL_TOPIC, EventBus
 from app.services import synth_split
 from app.services.background import start_task
 from app.services.engine_speed import EngineSpeed
-from app.services.vram import VramReader, VramUsage
+from app.services.vram import NoVram, VramReader, VramUsage, default_vram_reader
 
 logger = logging.getLogger(__name__)
 
@@ -388,9 +387,7 @@ class EngineManager:
         self._idle_unload_task: asyncio.Task | None = None
 
         # -- VRAM governor (see the module docstring) -----------------------
-        self.vram_reader: VramReader = vram_reader if vram_reader is not None else VramReader(
-            card=get_gpu_sysfs_card()
-        )
+        self.vram_reader: VramReader | NoVram = vram_reader if vram_reader is not None else default_vram_reader()
         self.vram_reserve_mb: int = (
             vram_reserve_mb if vram_reserve_mb is not None else get_gpu_vram_reserve_mb_default()
         )

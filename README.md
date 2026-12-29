@@ -141,10 +141,15 @@ On Debian or Ubuntu you can install the `.deb` instead
 above and adds **Kotoba** to your app launcher.
 
 **First launch** downloads Kotoba's Python runtime into
-`~/.local/share/kotoba/runtime`: about 0.6 GB on disk, or about 8 GB with
-an AMD GPU (most of that is the ROCm libraries; GPU code for AMD chips your
-computer doesn't have is deleted after the download). It takes a few minutes on
-a typical connection; after that it starts in seconds, offline.
+`~/.local/share/kotoba/runtime`: about 0.6 GB on disk. It takes a few minutes on
+a typical connection; after that it starts in seconds, offline. No folder with
+books yet? Kotoba can make one for you.
+
+**With a graphics card**, Kotoba starts on the CPU too. The next time you open it,
+it offers to download what the card needs while you go on reading, and uses the
+card from the start after that. For an AMD GPU that is about 8 GB on disk (most of
+it the ROCm libraries; GPU code for AMD chips your computer doesn't have is
+deleted after the download).
 
 **Updating**: download the new AppImage (or install the new `.deb`) over
 the old one. Your library and settings live outside the app, so they
@@ -194,10 +199,10 @@ the same way as the AMD support and the code paths are covered by unit
 tests, but nobody has confirmed that a book is actually prepared on an
 NVIDIA GPU. Expect rough edges.
 
-- It's picked automatically when the proprietary NVIDIA driver is loaded
+- It's offered from the second start on when the proprietary NVIDIA driver is loaded
   (`/proc/driver/nvidia/version` exists). The open-source `nouveau`
   driver isn't supported; Kotoba runs on the CPU there.
-- The first launch downloads a CUDA runtime of several GB.
+- Saying yes downloads a CUDA runtime of several GB, while you go on reading.
 - If it doesn't work, switch Settings > Performance > "Speech engine runs
   on" to CPU, or start Kotoba with `KOTOBA_FLAVOR=cpu
   kotoba-audiobooks` (or the AppImage) to run it on the CPU, and please

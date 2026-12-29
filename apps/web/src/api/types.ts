@@ -86,10 +86,9 @@ export type AudioMode = "stream" | "save" | "full";
  *   `DELETE /api/docs/{id}` moved this document to the trash -- only ever
  *   non-null on a document returned by `GET /api/docs/trash`
  *   (`listTrash` in `api/client.ts`). See `Trash.tsx`.
- * - `ephemeral`: opened without adding it, or "Listen only" -- not shown
- *   among the books, and opening another one deletes it for good,
- *   skipping the trash (see `store/reader.ts`'s `openDocument`/
- *   `closeDocument`).
+ * - `ephemeral`: opened without adding it -- only under Continue, not among
+ *   the books. The api forgets it once nobody has read it for 30 days
+ *   (`services/trash.py`); deleting it skips the trash.
  * - `bookmark_count`: live bookmarks/notes in this book (see `Bookmark`).
  * - `collection_ids`: ids of the collections (user shelves) this book is
  *   in.
@@ -147,9 +146,6 @@ export type ChunkDurationsResponse =
  *   with an actionable `detail` message otherwise.
  * - `downloads_paused`: "Pause all downloads" -- queued books aren't
  *   synthesized in the background; the playing book still is.
- * - `default_ephemeral`: "Listen only" -- new uploads are created
- *   `ephemeral` (see `Document.ephemeral`), discarded once closed.
- *   Library imports never are.
  * - `add_opened_files`: "Open with > Kotoba" adds the file; off, it only
  *   opens it (`Document.ephemeral`).
  * - `skip_credits` (default on): don't read photo-credit lines ("credit"
@@ -477,7 +473,7 @@ export interface DocPreviewEvent {
  * library card patches these fields in place; see `onDocPosition` in
  * `store/reader.ts`. */
 /** SSE `doc.deleted` / `doc.restored` (global topic): a book went to the
- * Trash (or, listen-only, was removed for good) or came back from it, here
+ * Trash (or, only opened, was removed for good) or came back from it, here
  * or on another client such as the phone (#264). */
 export interface DocRemovedEvent {
   doc_id: string;

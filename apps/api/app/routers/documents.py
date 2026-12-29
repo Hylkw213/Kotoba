@@ -41,6 +41,7 @@ from app.services.documents import (
     reextract_and_resume,
     row_to_document,
     starts_at_body,
+    skip_kinds,
     with_skipped,
 )
 from app.routers.phone import REMOTE_TOPIC
@@ -114,6 +115,12 @@ def _is_valid_epub(path: Path) -> bool:
             return "META-INF/container.xml" in names
     except zipfile.BadZipFile:
         return False
+
+
+def _reuse_lock(app) -> asyncio.Lock:
+    if not hasattr(app.state, "reuse_lock"):
+        app.state.reuse_lock = asyncio.Lock()
+    return app.state.reuse_lock
 
 
 def _same_source(new_source: Path, doc_ids: list[str]) -> str | None:
@@ -203,7 +210,7 @@ async def upload_document(
                 _check_head(ext, head)
                 await asyncio.to_thread(out.write, head)
         if size == 0:
-            raise HTTPException(400, "empty file")
+            raise HTTPException(400, "This file is empty.")
         actual = await asyncio.to_thread(sniff_format, stored_source_path)
         if actual is not None and actual != ext:
             renamed = doc_dir / f"source.{actual}"
@@ -224,38 +231,40 @@ async def upload_document(
 
     db: Database = request.app.state.db
     settings = await (
-        await db.execute("SELECT library_folder_path, default_ephemeral, add_opened_files FROM settings WHERE id = 1")
+        await db.execute("SELECT library_folder_path, add_opened_files FROM settings WHERE id = 1")
     ).fetchone()
     once = once or (opened and not (settings and settings["add_opened_files"]))
     to_library = library and not once and settings is not None and bool(settings["library_folder_path"])
-    if reuse:
-        cur = await db.execute(
-            "SELECT id FROM documents WHERE deleted_at IS NULL AND status != 'failed' ORDER BY created_at DESC, id"
-        )
-        doc_ids = [r["id"] for r in await cur.fetchall()]
-        existing = await asyncio.to_thread(_same_source, stored_source_path, doc_ids)
-        if existing is not None:
-            delete_doc_dir(doc_dir)
-            if not once and not (settings and settings["default_ephemeral"]):
-                # Only opened before, added now.
-                async with db.transaction() as tx:
-                    await tx.execute("UPDATE documents SET ephemeral = 0 WHERE id = ?", (existing,))
-            if to_library:
-                async with db.transaction() as tx:
-                    await tx.execute("UPDATE documents SET to_library = 1 WHERE id = ? AND library_book_id IS NULL", (existing,))
-                track_background_task(request.app, library_sync.put_added(request.app))
-            response.status_code = 200
-            return row_to_document(await fetch_doc_row(db, existing), await starts_at_body(db))
+    # One at a time: the same file sent twice at once is one book, too.
+    async with _reuse_lock(request.app):
+        if reuse:
+            cur = await db.execute(
+                "SELECT id FROM documents WHERE deleted_at IS NULL AND status != 'failed' ORDER BY created_at DESC, id"
+            )
+            doc_ids = [r["id"] for r in await cur.fetchall()]
+            existing = await asyncio.to_thread(_same_source, stored_source_path, doc_ids)
+            if existing is not None:
+                delete_doc_dir(doc_dir)
+                if not once:
+                    # Only opened before, added now.
+                    async with db.transaction() as tx:
+                        await tx.execute("UPDATE documents SET ephemeral = 0 WHERE id = ?", (existing,))
+                if to_library:
+                    async with db.transaction() as tx:
+                        await tx.execute("UPDATE documents SET to_library = 1 WHERE id = ? AND library_book_id IS NULL", (existing,))
+                    track_background_task(request.app, library_sync.put_added(request.app))
+                response.status_code = 200
+                return row_to_document(await fetch_doc_row(db, existing), await starts_at_body(db))
 
-    return await create_document_from_source(
-        request.app,
-        doc_id=doc_id,
-        doc_dir=doc_dir,
-        stored_source_path=stored_source_path,
-        filename=filename,
-        to_library=to_library,
-        once=once,
-    )
+        return await create_document_from_source(
+            request.app,
+            doc_id=doc_id,
+            doc_dir=doc_dir,
+            stored_source_path=stored_source_path,
+            filename=filename,
+            to_library=to_library,
+            once=once,
+        )
 
 
 @router.post("/{doc_id}/read-next", status_code=204)
@@ -420,7 +429,7 @@ async def delete_document(doc_id: str, request: Request) -> Response:
     `POST /{doc_id}/restore` until `app/services/trash.py`'s periodic
     purge removes it for real, `TRASH_RETENTION_DAYS` later.
 
-    Except an ephemeral ("listen only") document, which is removed for
+    Except an ephemeral (only opened) document, which is removed for
     good right away -- not keeping it is the whole point."""
     db: Database = request.app.state.db
     row = await fetch_doc_row(db, doc_id)  # 404 if missing or already deleted
@@ -680,6 +689,11 @@ async def update_document_settings(
                     )
                     if update.finished:
                         await next_books.finished_tx(tx, doc_id)
+                    else:
+                        # Read to the end counts as finished by itself.
+                        await tx.execute(
+                            "UPDATE documents SET reading_progress = 0.98 WHERE id = ? AND reading_progress >= 0.99", (doc_id,)
+                        )
                 # `background_synthesis` is NOT a bare column write like the fields
                 # above -- it must also keep `queue_position` in step (the invariant
                 # `app/services/generation.py` owns) and its flip is a queue mutation,
@@ -808,8 +822,8 @@ async def update_document_position(
     doc_id: str, update: PositionUpdate, request: Request
 ) -> Document:
     db: Database = request.app.state.db
-    await fetch_doc_row(db, doc_id)
-    await _write_position(db, doc_id, update.position_sentence_id, update.position_offset_s)
+    before = await fetch_doc_row(db, doc_id)
+    await _write_position(db, doc_id, before, update.position_sentence_id, update.position_offset_s)
     row = await fetch_doc_row(db, doc_id)
     doc = row_to_document(row, await starts_at_body(db))
     payload = {
@@ -834,12 +848,16 @@ async def update_document_position(
 
 
 async def _write_position(
-    db: Database, doc_id: str, sentence_id: str | None, offset_s: float
+    db: Database, doc_id: str, row, sentence_id: str | None, offset_s: float
 ) -> None:
     """The one place a position is written from a request: keeps
     `reading_progress` in step with `position_sentence_id` (see
     `services/reading_progress.py`)."""
     fraction = reading_progress.fraction_for_sentence(get_docs_dir() / doc_id, sentence_id)
+    if fraction is not None and await asyncio.to_thread(
+        reading_progress.is_last_read, get_docs_dir() / doc_id, sentence_id, await skip_kinds(db, row)
+    ):
+        fraction = 1.0
     async with db.transaction() as tx:
         await tx.execute(
             "UPDATE documents SET position_sentence_id = ?, position_offset_s = ?, "

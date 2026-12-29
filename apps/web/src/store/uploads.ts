@@ -26,6 +26,7 @@ export function fileProblem(file: File): string | null {
   if (!EXTENSIONS.some((e) => name.endsWith(e)) && !MIME_TYPES.includes(file.type)) {
     return "Only PDF, EPUB, MOBI, Word (.docx), text and Markdown files are supported.";
   }
+  if (file.size === 0) return "This file is empty.";
   return null;
 }
 

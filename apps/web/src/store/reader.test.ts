@@ -76,7 +76,6 @@ const baseSettings: Settings = {
   vram_reserve_mb: 4096,
   // The generated Settings type requires the fields the api always
   // returns (see the defaults in apps/api/app/models.py).
-  default_ephemeral: false,
   add_opened_files: false,
   skip_credits: true,
   start_at_body: true,
@@ -718,6 +717,16 @@ describe("refreshSynthesisProgress", () => {
     expect(useReaderStore.getState().synthesisProgress["doc-a"]).toEqual(progress);
   });
 
+  it("a whole library's answers change the store a few times, not once each", async () => {
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify(progress), { status: 200 })) as unknown as typeof fetch;
+    let changes = 0;
+    const stop = useReaderStore.subscribe(() => changes++);
+    await Promise.all(Array.from({ length: 100 }, (_, i) => useReaderStore.getState().refreshSynthesisProgress(`doc-${i}`)));
+    await vi.waitFor(() => expect(Object.keys(useReaderStore.getState().synthesisProgress)).toHaveLength(100));
+    stop();
+    expect(changes).toBeLessThan(5);
+  });
+
   it("merges into synthesisProgress without clobbering other documents' entries", async () => {
     useReaderStore.setState({ synthesisProgress: { "doc-other": { ...progress, total: 5 } } });
     globalThis.fetch = vi.fn(
@@ -725,6 +734,7 @@ describe("refreshSynthesisProgress", () => {
     ) as unknown as typeof fetch;
 
     await useReaderStore.getState().refreshSynthesisProgress("doc-a");
+    await vi.waitFor(() => expect(useReaderStore.getState().synthesisProgress["doc-a"]).toBeDefined());
 
     const state = useReaderStore.getState().synthesisProgress;
     expect(state["doc-a"]).toEqual(progress);
@@ -1113,18 +1123,18 @@ describe("requestRecenter", () => {
   });
 });
 
-describe('"listen only" (ephemeral) documents', () => {
+describe('documents that were only opened (ephemeral)', () => {
   const originalFetch = globalThis.fetch;
-  const listenOnly: Document = { ...baseDoc, id: "doc-once", status: "ready", ephemeral: true };
+  const opened: Document = { ...baseDoc, id: "doc-once", status: "ready", ephemeral: true };
   const kept: Document = { ...baseDoc, id: "doc-kept", status: "extracting" };
   let calls: { url: string; method: string }[];
 
   beforeEach(() => {
     resetStore();
     useReaderStore.setState({
-      documents: [listenOnly, kept],
-      currentDocId: listenOnly.id,
-      currentDoc: listenOnly,
+      documents: [opened, kept],
+      currentDocId: opened.id,
+      currentDoc: opened,
     });
     calls = [];
     globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
@@ -1140,52 +1150,29 @@ describe('"listen only" (ephemeral) documents', () => {
 
   const deletes = () => calls.filter((c) => c.method === "DELETE").map((c) => c.url);
 
-  it("closing one deletes it and drops it from the list", () => {
-    useReaderStore.getState().closeDocument();
-    expect(deletes()).toEqual([`/api/docs/${listenOnly.id}`]);
-    expect(useReaderStore.getState().documents.map((d) => d.id)).toEqual([kept.id]);
-  });
-
-  it("opening another document deletes it", async () => {
+  it("stay when they are closed or another book is opened", async () => {
     await useReaderStore.getState().openDocument(kept.id);
-    expect(deletes()).toEqual([`/api/docs/${listenOnly.id}`]);
-  });
-
-  it("re-opening the same document (a reload) does not delete it", async () => {
-    await useReaderStore.getState().openDocument(listenOnly.id);
-    expect(deletes()).toEqual([]);
-  });
-
-  it("closing a kept document deletes nothing", () => {
-    useReaderStore.setState({ currentDocId: kept.id, currentDoc: kept });
+    await useReaderStore.getState().openDocument(opened.id);
     useReaderStore.getState().closeDocument();
     expect(deletes()).toEqual([]);
-  });
-
-  it("moving one to the library folder keeps it when it is closed", async () => {
-    vi.mocked(globalThis.fetch).mockResolvedValueOnce(
-      new Response(JSON.stringify({ ...listenOnly, ephemeral: false }), { status: 202 }),
-    );
-    await useReaderStore.getState().moveToLibrary(listenOnly.id);
-    useReaderStore.getState().closeDocument();
-    expect(deletes()).toEqual([]);
-    expect(useReaderStore.getState().documents.map((d) => d.id)).toEqual([listenOnly.id, kept.id]);
+    expect(useReaderStore.getState().documents.map((d) => d.id)).toEqual([opened.id, kept.id]);
   });
 
   it("adds one to the library folder, or just keeps it without a folder", async () => {
     const posts = () => calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.url}`);
     useReaderStore.setState({ settings: { library_folder_path: "/b" } as never });
-    await useReaderStore.getState().keepDocument(listenOnly.id);
+    await useReaderStore.getState().keepDocument(opened.id);
     useReaderStore.setState({ settings: { library_folder_path: null } as never });
-    await useReaderStore.getState().keepDocument(listenOnly.id);
-    expect(posts()).toEqual([`POST /api/docs/${listenOnly.id}/to-library`, `PATCH /api/docs/${listenOnly.id}/settings`]);
+    await useReaderStore.getState().keepDocument(opened.id);
+    expect(posts()).toEqual([`POST /api/docs/${opened.id}/to-library`, `PATCH /api/docs/${opened.id}/settings`]);
   });
 
-  it("the player's late position save for a discarded document is skipped, not 404'd", async () => {
-    useReaderStore.getState().closeDocument();
+  it("the player's late position save for a forgotten one is skipped, not 404'd", async () => {
+    await useReaderStore.getState().removeDocument(opened.id);
     await useReaderStore
       .getState()
-      .updateDocumentPositionById(listenOnly.id, { position_sentence_id: "b1:s0", position_offset_s: 0 });
+      .updateDocumentPositionById(opened.id, { position_sentence_id: "b1:s0", position_offset_s: 0 });
+    expect(deletes()).toEqual([`/api/docs/${opened.id}`]);
     expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
   });
 });

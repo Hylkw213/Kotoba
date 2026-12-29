@@ -198,6 +198,7 @@ async def main() -> int:
         "api",
         ["uv", "run", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(API_PORT)],
         {**base_env, "DATA_DIR": str(data), "KOTOBA_ENGINES": "kokoro",
+         "KOTOBA_DEVICE": "cpu",  # or it waits for a graphics card that is full of other apps
          "ENGINE_URL_KOKORO": f"http://127.0.0.1:{ENGINE_PORT}"},
         work / "api.log",
     )

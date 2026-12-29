@@ -159,6 +159,8 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
     if (rt.docId === doc.id && rt.engine) return;
     rt.docId = doc.id;
     rt.resume = { kind: "new" };
+    rt.readWithoutVoice = false;
+    rt.playFrom = null;
     rt.lastSettingsKey = null;
     rt.lastPlayheadChunk = null;
 
@@ -345,6 +347,7 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
       defaultStartChunk(chunks, blockMap, { ...(getSkipPrefs() ?? doc), start_sentence_id: doc.start_sentence_id });
     if (startChunk) {
       engine.primeAt(startChunk.id, doc.position_sentence_id ? doc.position_offset_s : 0);
+      if (doc.position_sentence_id && doc.reading_progress === 1) rt.playFrom = "start";
       // Seed the store's highlight directly: the Highlighter's rAF loop is
       // already running but nothing has been appended yet, so
       // `MediaElementEngine.getChunkTiming()` would return undefined and

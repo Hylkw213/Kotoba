@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
   // Resolves to an absolute path, or null if the user cancelled (or the
   // main process rejected the choice -- see main.js's handler).
   pickFolder: (defaultPath) => ipcRenderer.invoke("kotoba:pick-folder", defaultPath),
+  // First start: makes ~/Kotoba Books for someone without a books folder and
+  // resolves to its path.
+  makeBooksFolder: () => ipcRenderer.invoke("kotoba:make-books-folder"),
   // Opens the app's log folder in the system file manager (no path is
   // passed; the main process knows the directory). Resolves "" or an error.
   openLogFolder: () => ipcRenderer.invoke("kotoba:open-logs"),
@@ -38,6 +41,17 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
     get: () => ipcRenderer.invoke("kotoba:compute:get"),
     set: (choice) => ipcRenderer.invoke("kotoba:compute:set", choice),
     restart: () => ipcRenderer.invoke("kotoba:compute:restart"),
+    // The graphics card's runtime, installed while Kotoba runs on the CPU
+    // (src/gpusetup.js): get().gpu, and onGpu(cb) as it changes (returns an
+    // unsubscribe function).
+    startGpu: () => ipcRenderer.invoke("kotoba:compute:startGpu"),
+    laterGpu: () => ipcRenderer.invoke("kotoba:compute:laterGpu"),
+    cancelGpu: () => ipcRenderer.invoke("kotoba:compute:cancelGpu"),
+    onGpu: (cb) => {
+      const handler = (_event, state) => cb(state);
+      ipcRenderer.on("kotoba:compute:gpu", handler);
+      return () => ipcRenderer.removeListener("kotoba:compute:gpu", handler);
+    },
   },
   // Settings -> "Appearance" (src/theme.js): get() and set("system" |
   // "light" | "dark") -> the choice; it applies at once.

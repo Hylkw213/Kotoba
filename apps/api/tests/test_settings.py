@@ -46,7 +46,6 @@ async def test_get_settings_defaults(client):
         "default_skip_references": True,
         "vram_reserve_mb": 4096,
         "library_folder_path": None,
-        "default_ephemeral": False,
         "add_opened_files": False,
         "skip_credits": True,
         "start_at_body": True,

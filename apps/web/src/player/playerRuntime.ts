@@ -57,6 +57,13 @@ export interface PlayerRuntime {
   /** A pause between two sentences made by a listening mode
    * (`useLearnerListening`): the engine is paused, the app shows "playing". */
   gap: { cancel: () => void } | null;
+  /** The place moved along with someone reading without the voice (`readTo`):
+   * play then has the text follow the voice again. */
+  readWithoutVoice: boolean;
+  /** The place is the end of a book that was read to its end: the next play
+   * goes to this sentence instead of saying only the last one. "start": the
+   * book was opened like that. Null: play goes on from the place. */
+  playFrom: string | null;
   /** Goes up with every seek, by hand or by a listening mode. */
   moves: number;
 }
@@ -76,6 +83,8 @@ export function createPlayerRuntime(): PlayerRuntime {
     synthSpeedX: null,
     resume: { kind: "new" },
     gap: null,
+    readWithoutVoice: false,
+    playFrom: null,
     moves: 0,
   };
 }

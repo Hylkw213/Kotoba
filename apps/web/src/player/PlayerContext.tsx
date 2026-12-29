@@ -58,6 +58,9 @@ export interface PlayerApi {
    * browsing) and asks `TextView` to scroll it back to the middle. Never
    * seeks or changes playback. */
   recenter: () => void;
+  /** The reader has read up to this sentence without the voice: saves it as
+   * their place, and play starts there. Makes no sound. */
+  readTo: (sentenceId: string, end?: boolean) => void;
   setSpeed: (speed: number) => Promise<void>;
   /** `fromChunkId`: where the new voice starts (default: here). */
   setEngineVoice: (engineId: string, voiceId: string, fromChunkId?: string) => Promise<void>;

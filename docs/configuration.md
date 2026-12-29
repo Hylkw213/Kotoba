@@ -12,7 +12,12 @@ ROCm install is needed, only the normal `amdgpu` kernel driver. Your user
 has to be in the `render` and `video` groups: if it isn't, Kotoba says so
 and shows the command (`sudo usermod -aG render,video $USER`, then log out
 and back in), or lets you run on the CPU instead. With no AMD GPU, Kotoba
-runs on the CPU. The default voice, Kokoro, works that way, just slower. To
+runs on the CPU. The default voice, Kokoro, works that way, just slower.
+
+A new install always starts on the CPU, so that it is ready quickly. From the
+second start on, Kotoba offers to download what the GPU needs (above the library,
+and in Settings > Performance) while you go on reading; closing Kotoba pauses the
+download until the next start. The GPU is used from the start after that. To
 pick one yourself, use Settings > Performance > "Speech engine runs on"
 (Automatic, NVIDIA GPU, AMD GPU or CPU; it applies after a restart, which
 the setting offers). If the GPU you picked isn't found, Kotoba runs on

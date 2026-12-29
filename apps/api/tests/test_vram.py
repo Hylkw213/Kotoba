@@ -19,7 +19,7 @@ import pytest
 from app.config import EngineConfig
 from app.services.engines import EngineManager, EngineVramWaitError
 from app.services.events import EventBus
-from app.services.vram import NvmlReader, VramReader, VramUsage
+from app.services.vram import NoVram, NvmlReader, VramReader, VramUsage
 from tests.fake_engine import FakeEngine, make_transport
 
 
@@ -537,4 +537,16 @@ async def test_an_engine_that_would_replace_another_has_no_room():
         await mgr.acquire("book")
         assert mgr.has_room_for("blend") is False and mgr.has_room_for("book") is True
     finally:
+        await mgr.stop()
+
+
+async def test_on_the_cpu_a_graphics_card_full_of_other_apps_pauses_nothing(monkeypatch):
+    engine = FakeEngine("book", "http://book.test", coresident=True)
+    for device, kind in (("cpu", NoVram), ("gpu", VramReader)):
+        monkeypatch.setenv("KOTOBA_DEVICE", device)
+        mgr = EngineManager(EventBus(), _configs(engine), transport=make_transport([engine]))
+        assert type(mgr.vram_reader) is kind
+        if device == "cpu":
+            await mgr._vram_tick()
+            assert mgr.vram_pressure is False and mgr.vram_status()["available"] is False
         await mgr.stop()

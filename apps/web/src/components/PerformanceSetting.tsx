@@ -92,16 +92,16 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
   const [parallelInvalid, setParallelInvalid] = useState(false);
   const [speedStat, setSpeedStat] = useState<QueueSpeedStat>(loadQueueSpeedStat);
 
-  // A desktop platform that offers no GPU (Windows, ADR 0037) always runs
-  // one engine on the CPU, so the GPU/video-memory controls do nothing there.
-  const [cpuOnlyPlatform, setCpuOnlyPlatform] = useState(false);
+  // On the CPU there is always one engine, and what other apps do with the
+  // graphics card doesn't matter, so those controls do nothing then.
+  const [onCpu, setOnCpu] = useState(false);
   useEffect(() => {
     if (!compute) return;
     let cancelled = false;
     compute
       .get()
       .then((info) => {
-        if (!cancelled) setCpuOnlyPlatform(!info.choices.some((c) => c === "cuda" || c === "rocm"));
+        if (!cancelled) setOnCpu(info.active === "cpu");
       })
       .catch(() => {});
     return () => {
@@ -135,9 +135,9 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
       {compute && <ComputeDeviceSetting bridge={compute} />}
 
       <SettingsGroup title="Preparing books" id="settings-preparing-books">
-        {cpuOnlyPlatform ? (
+        {onCpu ? (
           <p className="settings-status" id="settings-cpu-only-note">
-            On Windows, Kotoba prepares books with one engine on the CPU, so there is nothing to tune here yet.
+            On the CPU, Kotoba prepares books with one engine, so there is nothing to tune here.
           </p>
         ) : (
           <SettingItem
@@ -194,7 +194,7 @@ export function PerformanceSetting({ saver: { settings, save, errorFor } }: { sa
         </SettingItem>
       </SettingsGroup>
 
-      {!cpuOnlyPlatform && (
+      {!onCpu && (
         <SettingsGroup title="Video memory">
           {gpu && !gpu.available ? (
             <p className="settings-gpu-budget-unavailable">

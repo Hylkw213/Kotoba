@@ -99,6 +99,11 @@ skill if an agent wouldn't find it with `--help`.
    "cpu"). A GPU choice the machine doesn't have runs on the CPU instead,
    with a warning dialog on each launch until "Don't show this again" is
    ticked (`hideCpuFallbackWarning`). `KOTOBA_FLAVOR=cpu|rocm|cuda` overrides all of this.
+   A new user's first start is always `cpu`, for a small download
+   (`src/gpusetup.js`): it saves `computeDevice: "cpu"` and `gpuOffer`. From
+   the second start on the web app offers the GPU, whose runtime is then
+   installed next to the CPU's while the app runs (`gpuDownload` in
+   settings.json until it is done; it resumes at the next start).
 3. **Runtime**: `~/.local/share/kotoba/runtime/venv-<flavor>-<hash>/`,
    built by `uv` from `runtime/requirements-<flavor>.txt` plus
    `requirements-nodeps.txt` (kokoro itself, `--no-deps`; GPU flavors only).

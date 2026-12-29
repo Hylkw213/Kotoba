@@ -130,7 +130,7 @@ class Document(BaseModel):
     # non-None on a row returned by `GET /api/docs/trash` -- every other
     # document-fetching endpoint filters deleted rows out.
     deleted_at: str | None = None
-    # "Listen only": discarded (no trash) once closed -- see schema.sql.
+    # Opened without adding: discarded (no trash) when not read for a while -- see schema.sql.
     ephemeral: bool = False
     # Live (not deleted) bookmarks/notes of this book (`routers/bookmarks.py`).
     bookmark_count: int = 0
@@ -253,9 +253,6 @@ class Settings(BaseModel):
     # None means "not configured yet" -- see SettingsUpdate.library_folder_path
     # below for the clear-vs-leave-unchanged write semantics.
     library_folder_path: str | None = None
-    # "Listen only": new uploads are created `ephemeral` (see
-    # `Document.ephemeral`) -- a per-upload default like the ones above.
-    default_ephemeral: bool = False
     # A file opened from the file manager is added, not only opened.
     add_opened_files: bool = False
     # GLOBAL, not per-document: skip photo-credit ("credit") blocks in
@@ -334,7 +331,6 @@ class SettingsUpdate(BaseModel):
     # stored verbatim. See routers/settings.py::update_settings for the
     # write.
     library_folder_path: str | None = None
-    default_ephemeral: bool | None = None
     add_opened_files: bool | None = None
     start_at_body: bool | None = None
     auto_rewind: bool | None = None

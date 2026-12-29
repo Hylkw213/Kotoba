@@ -3,8 +3,8 @@
  * see `PLAYBACK_AUDIO_SPEED`'s docstring in `client.ts`. This is what
  * collapses the `(engine, voice, speed)` cache key down to `(engine,
  * voice)` for playback (`Prefetcher`). */
-import { describe, expect, it } from "vitest";
-import { audioUrl, PLAYBACK_AUDIO_SPEED } from "./client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { audioUrl, getDocument, listDocuments, PLAYBACK_AUDIO_SPEED, TIMEOUT_MESSAGE } from "./client";
 
 describe("audioUrl", () => {
   it("always requests s=1.0, whatever the document's configured speed", () => {
@@ -31,5 +31,30 @@ describe("audioUrl", () => {
     // configured speed never reaches the URL.
     const at1_5x = audioUrl("doc-1", "c0", { e: "kokoro", v: "af_heart", s: 1.5 }, "webm");
     expect(at1_5x).toBe(url);
+  });
+});
+
+describe("an answer that breaks off halfway", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  const answer = (text: () => Promise<string>) => ({ ok: true, status: 200, text }) as Response;
+
+  it("is a failure, not an empty answer", async () => {
+    vi.stubGlobal("fetch", async () => answer(() => Promise.reject(new TypeError("network error"))));
+    await expect(listDocuments()).rejects.toThrow("network error");
+    vi.stubGlobal("fetch", async () => answer(async () => '[{"id":'));
+    await expect(listDocuments()).rejects.toThrow(SyntaxError);
+  });
+
+  it("times out when it stalls", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", async (_: string, init: RequestInit) =>
+      answer(() => new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))))));
+    const opened = expect(getDocument("d")).rejects.toThrow(TIMEOUT_MESSAGE);
+    await vi.advanceTimersByTimeAsync(31_000);
+    await opened;
   });
 });

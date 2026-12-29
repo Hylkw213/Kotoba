@@ -7,29 +7,30 @@ import type { HeaderSelection } from "./Library";
 /** Max cards in the "Continue listening" row. */
 export const CONTINUE_LIMIT = 12;
 
-/** A book drops out of Continue after this many days without being touched. */
+/** A book drops out of Continue after this many days without being touched... */
 export const CONTINUE_MAX_IDLE_DAYS = 14;
+/** ...but the last few stay however long ago that was: someone who reads now
+ * and then has to find their book here too. */
+export const CONTINUE_ALWAYS = 4;
 
 /** Books worth resuming: ready, not finished/trashed, with a
  * started-but-not-done position, and touched (played / position saved) within
- * the last `CONTINUE_MAX_IDLE_DAYS` days of `now`. Books with no
+ * the last `CONTINUE_MAX_IDLE_DAYS` days of `now`, or one of the last
+ * `CONTINUE_ALWAYS`. Books with no
  * `last_active_at` (progress only imported from a KOReader sidecar) can't
  * prove recency and are excluded. Most recently listened first
  * (`last_active_at` desc). Capped at `limit`.
  *
- * Also a book that was opened without adding it (`ephemeral`), started or
- * not: it is nowhere else in the library. */
+ * Also every book that was opened without adding it (`ephemeral`), started
+ * or not and however many there are: it is nowhere else in the library.
+ * Not one that couldn't be read: opening it said so. */
 export function selectContinueItems(
   docs: Document[],
   limit: number = CONTINUE_LIMIT,
   now: number = Date.now(),
 ): Document[] {
   const cutoff = now - CONTINUE_MAX_IDLE_DAYS * 24 * 60 * 60 * 1000;
-  const recent = (d: Document) => {
-    if (!d.last_active_at) return false;
-    const t = Date.parse(d.last_active_at);
-    return !Number.isNaN(t) && t >= cutoff;
-  };
+  const touched = (d: Document) => Date.parse(d.last_active_at ?? (d.ephemeral ? d.created_at : ""));
   const started = (d: Document) =>
     (d.reading_progress != null && d.reading_progress > 0 && d.reading_progress < 0.99) ||
     (d.reading_progress == null && d.position_sentence_id != null);
@@ -37,14 +38,11 @@ export function selectContinueItems(
     .filter(
       (d) =>
         d.deleted_at == null &&
-        (d.ephemeral || (!d.finished && d.status === "ready" && started(d) && recent(d))),
+        (d.ephemeral ? d.status !== "failed" : !d.finished && d.status === "ready" && started(d)) &&
+        !Number.isNaN(touched(d)),
     )
-    .sort((a, b) => {
-      const ta = Date.parse(a.last_active_at ?? a.created_at);
-      const tb = Date.parse(b.last_active_at ?? b.created_at);
-      return tb - ta;
-    })
-    .slice(0, limit);
+    .sort((a, b) => touched(b) - touched(a))
+    .filter((d, i) => d.ephemeral || (i < limit && (i < CONTINUE_ALWAYS || touched(d) >= cutoff)));
 }
 
 /** Horizontally scrolling row of in-progress books at the top of the Library tab.

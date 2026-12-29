@@ -1701,4 +1701,21 @@ describe("Library selection mode", () => {
       move.mockReset();
     }
   });
+
+  it("then only asks again for the books audio is being made for", () => {
+    vi.useFakeTimers();
+    documents = [testDoc({ id: "doc-a" }), testDoc({ id: "doc-b", background_synthesis: true })];
+    synthesisProgress = {};
+    act(() => root.render(<Library currentDocId={null} onSelect={() => {}} />));
+    refreshSynthesisProgress.mockClear();
+    act(() => void vi.advanceTimersByTime(10_500));
+    expect(refreshSynthesisProgress.mock.calls).toEqual([["doc-b"]]);
+    vi.useRealTimers();
+  });
+
+  it("keeps what is above the books when none match", () => {
+    documents = [];
+    act(() => root.render(<Library currentDocId={null} onSelect={() => {}} header={<p>above</p>} emptyMessage="none" />));
+    expect(container.textContent).toBe("abovenone");
+  });
 });

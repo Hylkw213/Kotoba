@@ -99,6 +99,19 @@ describe("SetupDialog", () => {
     expect(container.textContent).toContain("/home/me/More");
   });
 
+  it("makes a folder for someone who has none", async () => {
+    const b = fakeBridge({ phase: "progress", text: "Downloading…", fraction: 0.5 });
+    await mount(b);
+    expect(button("Make a new folder")).toBeUndefined(); // an older desktop app
+    window.kotobaDesktop!.makeBooksFolder = vi.fn().mockRejectedValueOnce(new Error("no space")).mockResolvedValue("/home/me/Kotoba Books");
+    b.push({ phase: "progress", text: "Downloading…", fraction: 0.6 });
+    await act(async () => button("Make a new folder")!.click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Choose one yourself");
+    await act(async () => button("Make a new folder")!.click());
+    expect(localStorage.getItem("kotoba.firstFolder")).toBe("/home/me/Kotoba Books");
+    expect(container.querySelector(".setup-folder-name")?.textContent).toBe("Kotoba Books");
+  });
+
   it("doesn't welcome someone who has a library already (an update needs new packages)", async () => {
     await mount(fakeBridge({ phase: "progress", text: "Downloading…", fraction: 0.5, returning: true }));
     expect(container.querySelector("h2")?.textContent).toBe("Getting Kotoba ready");

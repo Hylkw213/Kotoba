@@ -24,11 +24,13 @@ const live = new Set();
 /**
  * @param {string} cmd
  * @param {string[]} args
- * @param {{ env?: NodeJS.ProcessEnv, cwd?: string, onLine?: (line: string) => void, onSpawn?: (child: import("node:child_process").ChildProcess) => void, spawn?: typeof spawn }} [options]
+ * `signal`: aborting it stops the process.
+ * @param {{ signal?: AbortSignal, env?: NodeJS.ProcessEnv, cwd?: string, onLine?: (line: string) => void, onSpawn?: (child: import("node:child_process").ChildProcess) => void, spawn?: typeof spawn }} [options]
  * @returns {Promise<{ code: number | null, out: string, killed?: boolean }>}
  */
-function run(cmd, args, { env, cwd, onLine, onSpawn, spawn: spawnFn = spawn } = {}) {
+function run(cmd, args, { signal, env, cwd, onLine, onSpawn, spawn: spawnFn = spawn } = {}) {
   return new Promise((resolve) => {
+    if (signal?.aborted) return resolve({ code: -1, out: "stopped", killed: true });
     let child;
     try {
       child = spawnFn(cmd, args, {
@@ -43,6 +45,11 @@ function run(cmd, args, { env, cwd, onLine, onSpawn, spawn: spawnFn = spawn } = 
     }
     const entry = { child, killed: false };
     live.add(entry);
+    const stop = () => {
+      entry.killed = true;
+      child.kill("SIGTERM");
+    };
+    signal?.addEventListener("abort", stop, { once: true });
     if (onSpawn) onSpawn(child);
 
     let out = "";
@@ -60,10 +67,12 @@ function run(cmd, args, { env, cwd, onLine, onSpawn, spawn: spawnFn = spawn } = 
     child.stderr.on("data", onData);
     child.on("error", (err) => {
       live.delete(entry);
+      signal?.removeEventListener("abort", stop);
       resolve({ code: -1, out: out + String(err), killed: entry.killed });
     });
     child.on("close", (code) => {
       live.delete(entry);
+      signal?.removeEventListener("abort", stop);
       if (onLine && buf) onLine(buf);
       resolve({ code, out, killed: entry.killed });
     });

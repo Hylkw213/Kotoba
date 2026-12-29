@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { createRuntime, createModelPackages, runtimeKey, venvPython } = require("../src/runtime");
+const { createRuntime, createModelPackages, hasRuntime, runtimeKey, venvPython } = require("../src/runtime");
 
 // Real temp dirs for the lock files and runtime base (the module's job is
 // mostly "manage these directories"); run() is a recording fake, so no uv
@@ -218,6 +218,21 @@ test("runtime: gc keeps the last other flavor's ready runtime, so switching back
   fs.writeFileSync(path.join(lockDir, "requirements-rocm.txt"), "torch==2.15+rocm7.2\n");
   cpu.gc();
   assert.equal(fs.existsSync(rocm.venvDir), false);
+});
+
+test("runtime: gc leaves a graphics card's runtime alone that is still being installed", async () => {
+  const { lockDir, baseDir } = setup();
+  const cpu = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });
+  assert.equal(hasRuntime(baseDir), false);
+  await cpu.install();
+  assert.equal(hasRuntime(baseDir), true);
+  const rocm = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "rocm", lockDir, uv: "uv", run: recordingRun() });
+  const half = path.basename(rocm.venvDir);
+  for (const d of [half, "venv-cuda-0123456789ab", "cache", "downloads"]) fs.mkdirSync(path.join(baseDir, d), { recursive: true });
+  cpu.gc({ installing: half });
+  assert.deepEqual(fs.readdirSync(baseDir).sort(), [path.basename(cpu.venvDir), half, "cache", "downloads"].sort());
+  cpu.gc();
+  assert.deepEqual(fs.readdirSync(baseDir), [path.basename(cpu.venvDir)]);
 });
 
 test("runtime: gc never throws when a removal fails (Windows EPERM on a locked file)", async () => {

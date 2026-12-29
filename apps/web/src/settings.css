@@ -113,6 +113,7 @@ button:focus-visible {
   font-size: var(--font-size-md);
   line-height: var(--leading-normal);
 }
+.settings-gpu-setup { padding: var(--space-6) 0; }
 .settings-gpu-budget-unavailable { color: var(--text-muted); }
 /* Messages above the first group (Backup). */
 .settings-pane > :is(.settings-error, .settings-status) { margin: 0 0 var(--space-6); }

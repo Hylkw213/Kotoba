@@ -13,6 +13,10 @@ export interface KotobaDesktopBridge {
    * (or the main process rejected the choice, e.g. outside the home
    * folder -- see `apps/desktop/main.js`'s handler). */
   pickFolder(defaultPath?: string): Promise<string | null>;
+  /** Makes a folder for the books of someone who has none, `Kotoba Books` in
+   * the home folder (or uses it if it is there), and resolves to its path.
+   * Optional like the others. */
+  makeBooksFolder?(): Promise<string | null>;
   /** Shows/hides the on-screen text overlay (an Omarchy shell plugin, see
    * `integrations/omarchy/kotoba.overlay`). Optional so a newer web build
    * still runs inside an older desktop shell that lacks it. */
@@ -200,6 +204,26 @@ export interface ComputeInfo {
   choices: ComputeChoice[];
   /** Which GPU kinds were found on this computer. */
   hardware: { cuda: boolean; rocm: boolean };
+  /** The graphics card Kotoba could use but doesn't yet, or null. */
+  gpu?: GpuSetup | null;
+}
+
+/** Installing what a graphics card needs, while Kotoba runs on the CPU
+ * (apps/desktop/src/gpusetup.js). */
+export interface GpuSetup {
+  /** "AMD" or "NVIDIA". */
+  name: string;
+  /** Roughly what it takes on disk. */
+  gb: number;
+  /** Not answered yet: say that it is possible. */
+  offer: boolean;
+  /** `ready`: used from the next start. */
+  phase: "idle" | "downloading" | "ready" | "error";
+  fraction?: number;
+  detail?: string;
+  error?: string;
+  /** On an error: a command that fixes it. */
+  command?: string;
 }
 
 /** The main process's answer: a value, or a message to show. */
@@ -253,6 +277,13 @@ export interface ComputeBridge {
   set(choice: ComputeChoice): Promise<boolean>;
   /** Relaunches the desktop app. */
   restart(): Promise<boolean>;
+  /** Optional like the others in the bridge; there together. */
+  startGpu?(): Promise<void>;
+  /** "Not now": isn't offered again. */
+  laterGpu?(): Promise<void>;
+  cancelGpu?(): Promise<void>;
+  /** `ComputeInfo.gpu` as it changes. Returns an unsubscribe function. */
+  onGpu?(cb: (gpu: GpuSetup | null) => void): () => void;
 }
 
 export interface PhonePairing {

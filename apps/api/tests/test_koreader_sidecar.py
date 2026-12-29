@@ -471,14 +471,14 @@ async def test_sync_applies_sidecar_then_respects_app_position(
     assert docs["NoSidecar.epub"]["reading_progress"] is None
 
     # Reader moves on inside the app -> progress follows the position...
-    r = await client.put(f"/api/docs/{book['id']}/position", json={"position_sentence_id": "b3:s0", "position_offset_s": 1.5})
+    r = await client.put(f"/api/docs/{book['id']}/position", json={"position_sentence_id": "b2:s0", "position_offset_s": 1.5})
     assert r.status_code == 200
-    assert r.json()["reading_progress"] == pytest.approx(0.75)
+    assert r.json()["reading_progress"] == pytest.approx(0.5)
     # ...and an unchanged sidecar doesn't drag it back on the next sync.
     r = await client.post("/api/library/sync")
     assert r.json()["positions_updated"] == 0
     docs = await _docs_by_book(client)
-    assert docs["Book.epub"]["position_sentence_id"] == "b3:s0"
+    assert docs["Book.epub"]["position_sentence_id"] == "b2:s0"
 
     # A re-copied (newer) sidecar wins again.
     sidecar.write_text(_sidecar_lua(0.55), encoding="utf-8")

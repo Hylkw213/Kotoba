@@ -75,13 +75,13 @@ export function chapterIdForSentence(text: DocumentText, sentenceId: string | nu
   return block?.chapter_id ?? null;
 }
 
-/** Ids of "listen only" documents this tab has already discarded (see
- * `discardIfEphemeral`) -- the player still saves the position of the book
- * it's leaving *after* the store has moved on, which would 404 against a
- * document that no longer exists. */
-const discardedIds = new Set<string>();
+/** What `refreshSynthesisProgress` found and the store doesn't have yet: the
+ * library asks for every book, and drawing all of them again after each
+ * answer froze it for a minute with 1500. */
+let foundProgress: ReaderState["synthesisProgress"] = {};
+let progressTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Books this client moved to the Trash: the player still saves the position
+/** Books that went to the Trash, here or on another device: the player still saves the position
  * of one it had loaded, and the api no longer knows it. */
 const trashedIds = new Set<string>();
 
@@ -92,7 +92,7 @@ const OWN_DELETE_MEMORY_MS = 30_000;
 
 /** Whether `doc.deleted` for `id` is the echo of this client's own delete. */
 export function isOwnDelete(id: string): boolean {
-  return ownDeletes.has(id) || discardedIds.has(id);
+  return ownDeletes.has(id);
 }
 
 /** What the window says when the open or playing book was trashed elsewhere. */
@@ -199,9 +199,6 @@ export interface ReaderState {
   /** Open `id` unless it's already loaded or loading. Re-runs the open when
    * the previous attempt errored or has been loading longer than the timeout. */
   ensureOpen: (id: string) => Promise<void>;
-  /** Also discards the document being closed if it's "listen only" (see
-   * `Document.ephemeral`) -- as does `openDocument` for the one it
-   * replaces. */
   closeDocument: () => void;
   removeDocument: (id: string) => Promise<void>;
   /** Undoes a soft delete (`POST /api/docs/{id}/restore`) and refreshes
@@ -425,6 +422,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     set({ libraryLoading: true, error: null });
     try {
       const documents = await api.listDocuments();
+      for (const d of documents) if (!ownDeletes.has(d.id)) trashedIds.delete(d.id); // restored elsewhere
       set({ documents, libraryLoading: false, libraryLoaded: true });
     } catch (err) {
       set({ error: String(err), libraryLoading: false, libraryLoaded: true });
@@ -448,7 +446,6 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   },
 
   openDocument: async (id: string) => {
-    discardIfEphemeral(id);
     openStartedAt = Date.now();
     set({ docLoading: true, error: null, openError: null, currentDocId: id, currentDoc: null, text: null, chunks: [], textPartial: false, extraction: null });
     try {
@@ -509,7 +506,6 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   },
 
   closeDocument: () => {
-    discardIfEphemeral(null);
     set({
       currentDocId: null,
       currentDoc: null,
@@ -635,8 +631,8 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   },
 
   moveToLibrary: async (id: string) => {
-    // The answer, not the next refetch: a "listen only" book is kept from here
-    // on, and with the old copy closing it would still delete it.
+    // The answer, not the next refetch: a book that was only opened is kept from here
+    // on, and the reader stops saying it isn't in the library.
     const doc = await api.moveToLibrary(id);
     set((s) => ({
       currentDoc: s.currentDocId === id ? doc : s.currentDoc,
@@ -671,7 +667,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     update: PositionUpdate,
     opts?: { keepalive?: boolean },
   ) => {
-    if (discardedIds.has(id) || trashedIds.has(id)) return;
+    if (trashedIds.has(id)) return;
     lastOwnPositionWrite = {
       docId: id,
       sentenceId: update.position_sentence_id ?? null,
@@ -841,6 +837,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   onDocDeleted: (docId: string) => {
     const s = get();
     const wasOpen = s.currentDocId === docId;
+    trashedIds.add(docId);
     const known = s.documents.find((d) => d.id === docId) ?? (wasOpen ? s.currentDoc : null);
     const synthesisProgress = { ...s.synthesisProgress };
     delete synthesisProgress[docId];
@@ -1052,31 +1049,22 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   refreshSynthesisProgress: async (docId: string) => {
     try {
-      const progress = await api.getSynthesisProgress(docId);
-      set((s) => ({ synthesisProgress: { ...s.synthesisProgress, [docId]: progress } }));
+      foundProgress[docId] = await api.getSynthesisProgress(docId);
+      if (progressTimer) return; // goes along with the others
+      const show = () => {
+        const found = foundProgress;
+        foundProgress = {};
+        // Gone in the meantime: not back in.
+        for (const id of trashedIds) delete found[id];
+        if (Object.keys(found).length > 0) set((s) => ({ synthesisProgress: { ...s.synthesisProgress, ...found } }));
+      };
+      show();
+      progressTimer = setTimeout(() => {
+        progressTimer = undefined;
+        show();
+      }, 250);
     } catch {
       // Transient poll failure -- next interval/SSE-triggered refresh retries.
     }
   },
 }));
-
-/** Deletes the open document for good if it's "listen only" and the
- * reader is moving off it (`nextId` = what's being opened instead, or
- * `null` for none). Fire-and-forget: closing must not wait on, or fail
- * because of, the network -- a DELETE that never lands is swept up
- * server-side (`app/services/trash.py`'s EPHEMERAL_IDLE_HOURS). */
-function discardIfEphemeral(nextId: string | null): void {
-  const { currentDocId, currentDoc, documents } = useReaderStore.getState();
-  if (!currentDocId || currentDocId === nextId) return;
-  // `currentDoc` is still null while `openDocument` is fetching it.
-  const doc = currentDoc ?? documents.find((d) => d.id === currentDocId);
-  if (!doc?.ephemeral) return;
-  const id = doc.id;
-  discardedIds.add(id);
-  void api.deleteDocument(id).catch(() => {});
-  useReaderStore.setState((s) => {
-    const synthesisProgress = { ...s.synthesisProgress };
-    delete synthesisProgress[id];
-    return { documents: s.documents.filter((d) => d.id !== id), synthesisProgress };
-  });
-}

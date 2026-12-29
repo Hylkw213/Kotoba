@@ -3413,11 +3413,6 @@
             "title": "Default Engine Id",
             "type": "string"
           },
-          "default_ephemeral": {
-            "default": false,
-            "title": "Default Ephemeral",
-            "type": "boolean"
-          },
           "default_skip_captions": {
             "default": false,
             "title": "Default Skip Captions",
@@ -3624,17 +3619,6 @@
               }
             ],
             "title": "Default Engine Id"
-          },
-          "default_ephemeral": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Default Ephemeral"
           },
           "default_skip_captions": {
             "anyOf": [
@@ -8293,7 +8277,7 @@
     },
     "/api/docs/{doc_id}": {
       "delete": {
-        "description": "Soft delete: moves the document to the trash (`deleted_at` set) --\nit disappears from every normal listing/lookup but is recoverable via\n`POST /{doc_id}/restore` until `app/services/trash.py`'s periodic\npurge removes it for real, `TRASH_RETENTION_DAYS` later.\n\nExcept an ephemeral (\"listen only\") document, which is removed for\ngood right away -- not keeping it is the whole point.",
+        "description": "Soft delete: moves the document to the trash (`deleted_at` set) --\nit disappears from every normal listing/lookup but is recoverable via\n`POST /{doc_id}/restore` until `app/services/trash.py`'s periodic\npurge removes it for real, `TRASH_RETENTION_DAYS` later.\n\nExcept an ephemeral (only opened) document, which is removed for\ngood right away -- not keeping it is the whole point.",
         "operationId": "delete_document_api_docs__doc_id__delete",
         "parameters": [
           {

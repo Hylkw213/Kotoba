@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import type { ComputeBridge, ComputeChoice, ComputeInfo } from "../lib/desktop";
 import { SettingItem, SettingsGroup } from "./settingsUi";
-import { Button, ErrorText, Select } from "../ui";
+import { Button, ButtonRow, ErrorText, Select, TaskProgress } from "../ui";
+import { CommandToCopy } from "./CommandToCopy";
+import { useGpuSetup } from "./useGpuSetup";
 
 const LABELS: Record<ComputeChoice, string> = {
   auto: "Automatic",
@@ -34,6 +36,8 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
   const [saved, setSaved] = useState<ComputeChoice | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [restarting, setRestarting] = useState(false);
+  const gpu = useGpuSetup();
+  const gpuReady = gpu?.phase === "ready"; // that changes the saved choice
 
   useEffect(() => {
     let cancelled = false;
@@ -48,7 +52,7 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
     return () => {
       cancelled = true;
     };
-  }, [bridge]);
+  }, [bridge, gpuReady]);
 
   if (!info || saved == null)
     return (
@@ -58,7 +62,7 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
     );
 
   // The saved choice differs from what this launch started with.
-  const pending = saved !== info.choice;
+  const pending = saved !== info.choice || gpuReady;
 
   async function choose(choice: ComputeChoice) {
     setError(null);
@@ -108,6 +112,41 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
           ))}
         </Select>
       </SettingItem>
+      {gpu && !gpuReady && (
+        <SettingItem
+          label={`Your ${gpu.name} graphics card`}
+          description={`Makes audio much faster. What it needs (about ${gpu.gb} GB) is downloaded while you go on reading; the CPU does the work until then.`}
+          error={gpu.error}
+        >
+          {gpu.phase !== "downloading" && (
+            <ButtonRow>
+              {gpu.phase === "error" && (
+                <Button variant="quiet" onClick={() => void bridge.cancelGpu?.()}>
+                  Cancel
+                </Button>
+              )}
+              <Button disabled={restarting} onClick={() => void bridge.startGpu?.()}>
+                {gpu.phase === "error" ? "Retry" : "Download"}
+              </Button>
+            </ButtonRow>
+          )}
+        </SettingItem>
+      )}
+      {gpu?.command && (
+        <div className="settings-gpu-setup">
+          <CommandToCopy command={gpu.command} onCopy={() => void navigator.clipboard.writeText(gpu.command!)} />
+        </div>
+      )}
+      {gpu?.phase === "downloading" && (
+        <div className="settings-gpu-setup">
+          <TaskProgress
+            fraction={gpu.fraction ?? 0}
+            label={gpu.detail || "Getting ready to download…"}
+            stage="Graphics card"
+            onCancel={() => void bridge.cancelGpu?.()}
+          />
+        </div>
+      )}
       {pending && (
         <SettingItem label="Applies after a restart.">
           <Button className="settings-voice-button" disabled={restarting} onClick={() => void restart()}>

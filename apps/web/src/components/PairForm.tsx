@@ -186,10 +186,7 @@ export function PairForm({ docId, fixed = false, files, onStarted, onBack }: {
     try {
       const wrong = fileProblem(file);
       if (wrong) throw new Error(wrong);
-      const { uploadAndTrack, updateDocumentSettingsById } = useReaderStore.getState();
-      const added = await uploadAndTrack(file); // often in the library already
-      // "Listen only" would delete it once it is closed.
-      if (added.ephemeral) await updateDocumentSettingsById(added.id, { ephemeral: false });
+      const added = await useReaderStore.getState().uploadAndTrack(file); // often in the library already
       become({ kind: "book", id: added.id });
     } catch (e) {
       become({ kind: "file", name: file.name, error: errorMessage(e) });

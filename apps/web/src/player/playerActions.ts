@@ -44,6 +44,8 @@ import { applyRewind, rewindForResume, snapToSentenceStart } from "./autoRewind"
  * records its own time. */
 function markMoved(rt: PlayerRuntime): void {
   rt.moves += 1;
+  rt.readWithoutVoice = false;
+  rt.playFrom = null;
   if (rt.resume?.kind !== "playing") rt.resume = { kind: "moved" };
 }
 
@@ -330,9 +332,27 @@ function firstSentenceOf(text: DocumentText, chapterId: string): Sentence | unde
   return (blocks.find((b) => !skip || !isBlockSkipped(b, skip.prefs)) ?? blocks[0])?.sentences[0];
 }
 
+/** The reader has read up to `sentenceId` without the voice. `end`: that is the
+ * end of the book, so play goes on from the place they had before. */
+export function readTo(rt: PlayerRuntime, sentenceId: string, end = false): void {
+  if (isActivePlaybackState(useAudioStore.getState().playbackState)) return;
+  const chunk = chunkForSentence(getChunks(), sentenceId);
+  if (!chunk || !rt.engine) return;
+  const before = useAudioStore.getState().currentSentenceId;
+  markMoved(rt);
+  rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
+  const sentence = getSentenceMap().get(sentenceId);
+  moveSpot(rt, chunk, sentence ? startOfSentence(chunk, sentence) : 0, sentenceId);
+  rt.readWithoutVoice = true;
+  if (end) rt.playFrom = before;
+  persistPositionNow(rt);
+}
+
 export async function play(rt: PlayerRuntime): Promise<void> {
   const d = getDoc();
   if (!d) return;
+  if (rt.readWithoutVoice) useReaderStore.getState().setFollowingPlayback(true);
+  rt.readWithoutVoice = false;
   // Playing again after browsing another chapter takes the reader back to
   // the voice, as it did when the reader showed one chapter at a time.
   if (rt.browsingChapter) {
@@ -347,7 +367,13 @@ export async function play(rt: PlayerRuntime): Promise<void> {
     const fresh = useReaderStore.getState().currentDoc;
     if (fresh) ensurePrefetcherForSettings(rt, fresh);
   }
-  if (rt.engine?.getState() === "ended") {
+  const from = rt.playFrom;
+  rt.playFrom = null;
+  const fromChunk = from && from !== "start" ? chunkForSentence(getChunks(), from) : undefined;
+  if (from && fromChunk) {
+    const sentence = getSentenceMap().get(from);
+    moveSpot(rt, fromChunk, sentence ? startOfSentence(fromChunk, sentence) : 0, from);
+  } else if (from === "start" || rt.engine?.getState() === "ended") {
     // The book is over: from the start again.
     const start = defaultStartChunk(getChunks(), getBlockMap(), { ...(getSkipPrefs() ?? d), start_sentence_id: d.start_sentence_id });
     if (start) seekToChunkOffset(rt, start.id, 0, d.start_sentence_id && start.sentence_ids.includes(d.start_sentence_id) ? d.start_sentence_id : undefined);
@@ -435,11 +461,18 @@ export function toggle(rt: PlayerRuntime): void {
  * a paused player reports/saves the new spot. */
 export function seekToChunkOffset(rt: PlayerRuntime, chunkId: string, offsetS: number, sentenceId?: string): void {
   const chunk = getChunks().find((c) => c.id === chunkId);
-  const target = sentenceId ? getSentenceMap().get(sentenceId) : undefined;
   if (!chunk || !rt.engine) return;
   markMoved(rt);
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
   syncChapterForChunk(rt, chunk.id, true);
+  moveSpot(rt, chunk, offsetS, sentenceId);
+}
+
+/** The engine, the store and the prefetcher to one spot; what the reader
+ * shows is up to the caller. */
+function moveSpot(rt: PlayerRuntime, chunk: Chunk, offsetS: number, sentenceId?: string): void {
+  if (!rt.engine) return;
+  const target = sentenceId ? getSentenceMap().get(sentenceId) : undefined;
   const sentence = sentenceId ?? chunk.sentence_ids[0] ?? useAudioStore.getState().currentSentenceId;
   useAudioStore.getState().setPosition(chunk.id, sentence, null, offsetS);
   useAudioStore.getState().setPositionOffset(offsetS);

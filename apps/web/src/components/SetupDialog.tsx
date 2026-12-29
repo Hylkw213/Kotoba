@@ -3,6 +3,8 @@ import { getDesktopBridge, type SetupStatus } from "../lib/desktop";
 import { firstFolder, setFirstFolder } from "../lib/firstFolder";
 import { Button, ButtonRow, ErrorText, Modal, ProgressBar, SectionTitle } from "../ui";
 import { IconFolder } from "../ui/icons";
+import { BooksFolderChoice } from "./BooksFolderChoice";
+import { CommandToCopy } from "./CommandToCopy";
 import "../setup.css";
 
 /** The desktop app's first-run setup, as a popup over the app: on the first
@@ -98,20 +100,22 @@ function BooksFolder() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function pick(): Promise<void> {
+  async function change(): Promise<void> {
     setBusy(true);
     setError(null);
     try {
       const chosen = await getDesktopBridge()?.pickFolder(folder ?? undefined);
-      if (chosen) {
-        setFirstFolder(chosen);
-        setFolder(chosen);
-      }
+      if (chosen) keep(chosen);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
+  }
+
+  function keep(chosen: string): void {
+    setFirstFolder(chosen);
+    setFolder(chosen);
   }
 
   return (
@@ -126,22 +130,14 @@ function BooksFolder() {
               {folder}
             </div>
           </div>
-          <Button size="sm" disabled={busy} onClick={() => void pick()}>
+          <Button size="sm" disabled={busy} onClick={() => void change()}>
             Change
           </Button>
         </div>
       ) : (
-        <p className="setup-intro">Pick the folder with your books now, and they are here when setup is done. No books yet? An empty folder is fine.</p>
+        <BooksFolderChoice onFolder={keep} />
       )}
       {error && <ErrorText>{error}</ErrorText>}
-      {!folder && (
-        <ButtonRow align="end">
-          <Button variant="primary" size="lg" disabled={busy} onClick={() => void pick()}>
-            <IconFolder />
-            Choose folder
-          </Button>
-        </ButtonRow>
-      )}
     </section>
   );
 }
@@ -166,14 +162,7 @@ function SetupError({ status, onAction }: { status: SetupStatus; onAction: (id: 
   return (
     <>
       {lead && <p className="setup-intro">{lead}</p>}
-      {status.command && (
-        <div className="setup-command">
-          <code>{status.command}</code>
-          <Button size="sm" onClick={() => onAction("copy", status.command)}>
-            Copy
-          </Button>
-        </div>
-      )}
+      {status.command && <CommandToCopy command={status.command} onCopy={() => onAction("copy", status.command)} />}
       {rest && (
         <details className="setup-error-details">
           <summary>Show details</summary>

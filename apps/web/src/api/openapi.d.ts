@@ -350,7 +350,7 @@ export interface paths {
          *     `POST /{doc_id}/restore` until `app/services/trash.py`'s periodic
          *     purge removes it for real, `TRASH_RETENTION_DAYS` later.
          *
-         *     Except an ephemeral ("listen only") document, which is removed for
+         *     Except an ephemeral (only opened) document, which is removed for
          *     good right away -- not keeping it is the whole point.
          */
         delete: operations["delete_document_api_docs__doc_id__delete"];
@@ -3875,11 +3875,6 @@ export interface components {
              */
             default_engine_id: string;
             /**
-             * Default Ephemeral
-             * @default false
-             */
-            default_ephemeral: boolean;
-            /**
              * Default Skip Captions
              * @default false
              */
@@ -3989,8 +3984,6 @@ export interface components {
             collection_folders?: boolean | null;
             /** Default Engine Id */
             default_engine_id?: string | null;
-            /** Default Ephemeral */
-            default_ephemeral?: boolean | null;
             /** Default Skip Captions */
             default_skip_captions?: boolean | null;
             /** Default Skip Footnotes */
