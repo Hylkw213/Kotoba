@@ -252,7 +252,7 @@ function LibrarySetting({ saver }: { saver: SettingsSaver }) {
       <SettingsGroup title="Adding books">
         <SettingItem
           label="Add files you open"
-          description="A file you open with Kotoba from your file manager is added to your library. Off, it only opens, and you can add it from there."
+          description="A file you open with Kotoba from your file manager is added to your library. Off, it only opens: you find it under Continue, and can add it from there."
           htmlFor="settings-add-opened"
           error={saver.errorFor("add_opened_files")}
         >
@@ -260,18 +260,6 @@ function LibrarySetting({ saver }: { saver: SettingsSaver }) {
             id="settings-add-opened"
             checked={saver.settings.add_opened_files ?? false}
             onChange={(v) => saver.save({ add_opened_files: v })}
-          />
-        </SettingItem>
-        <SettingItem
-          label="Listen only"
-          description="Deletes an uploaded book for good (not to Trash) once you open another. For books you upload from now on; library books are always kept."
-          htmlFor="settings-ephemeral"
-          error={saver.errorFor("default_ephemeral")}
-        >
-          <Switch
-            id="settings-ephemeral"
-            checked={saver.settings.default_ephemeral ?? false}
-            onChange={(v) => saver.save({ default_ephemeral: v })}
           />
         </SettingItem>
       </SettingsGroup>

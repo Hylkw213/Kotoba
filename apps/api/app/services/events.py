@@ -15,6 +15,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
 
+from app.services import shutdown
+
 KEEPALIVE_INTERVAL_S = 15.0
 GLOBAL_TOPIC = "*"
 # Private topic: commands for the phone and what it follows on the desktop,
@@ -101,14 +103,26 @@ def format_sse(event: str, data: Any) -> str:
 
 
 async def sse_stream(bus: EventBus, topic: str) -> AsyncIterator[str]:
+    """Ends when the api shuts down: uvicorn waits for open requests, and the
+    window that has this one open can still be there."""
     sub = await bus.subscribe(topic)
+    loop = asyncio.get_running_loop()
+
+    def end() -> None:
+        if sub.queue.full():
+            sub.queue.get_nowait()
+        sub.queue.put_nowait(None)
+
     try:
-        while True:
-            try:
-                event, data = await asyncio.wait_for(sub.queue.get(), timeout=KEEPALIVE_INTERVAL_S)
-            except asyncio.TimeoutError:
-                yield ": keepalive\n\n"
-                continue
-            yield format_sse(event, data)
+        with shutdown.on_shutdown(lambda: loop.call_soon_threadsafe(end)):
+            while True:
+                try:
+                    item = await asyncio.wait_for(sub.queue.get(), timeout=KEEPALIVE_INTERVAL_S)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                if item is None:
+                    return
+                yield format_sse(*item)
     finally:
         await bus.unsubscribe(topic, sub)

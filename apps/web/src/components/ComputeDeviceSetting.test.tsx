@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ComputeDeviceSetting } from "./ComputeDeviceSetting";
-import type { ComputeBridge, ComputeInfo } from "../lib/desktop";
+import type { ComputeBridge, ComputeInfo, GpuSetup } from "../lib/desktop";
 
 function bridge(info: Partial<ComputeInfo> = {}): ComputeBridge {
   const full: ComputeInfo = {
@@ -83,6 +83,37 @@ describe("ComputeDeviceSetting", () => {
   it("says why it's on the CPU when the picked GPU wasn't found", async () => {
     await mount(bridge({ choice: "cuda", active: "cpu", fallbackFrom: "cuda" }));
     expect(container.textContent).toContain("Running on: CPU (no NVIDIA GPU (CUDA) found)");
+  });
+
+  it("gets a graphics card ready while the CPU does the work", async () => {
+    const gpu: GpuSetup = { name: "AMD", gb: 10, offer: false, phase: "idle" };
+    let tell: (g: GpuSetup | null) => void = () => {};
+    const b: ComputeBridge = {
+      ...bridge({ choice: "cpu", active: "cpu", gpu }),
+      startGpu: vi.fn(async () => {}),
+      cancelGpu: vi.fn(async () => {}),
+      onGpu: (cb) => ((tell = cb), () => {}),
+    };
+    window.kotobaDesktop = { pickFolder: async () => null, compute: b };
+    await mount(b);
+    const button = (label: string) => [...container.querySelectorAll("button")].find((x) => x.textContent === label);
+    expect(container.textContent).toContain("about 10 GB");
+    act(() => button("Download")!.click());
+    expect(b.startGpu).toHaveBeenCalled();
+    act(() => tell({ ...gpu, phase: "downloading", fraction: 0.25, detail: "1 of 4 GB" }));
+    expect(container.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("25");
+    act(() => button("Cancel")!.click());
+    expect(b.cancelGpu).toHaveBeenCalled();
+    act(() => tell({ ...gpu, phase: "error", error: "Join the render group", command: "sudo usermod" }));
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Join the render group");
+    expect(container.querySelector("code")?.textContent).toBe("sudo usermod");
+    expect(button("Retry")).toBeTruthy();
+    act(() => button("Cancel")!.click());
+    expect(b.cancelGpu).toHaveBeenCalledTimes(2);
+    expect(restartButton()).toBeUndefined();
+    await act(async () => tell({ ...gpu, phase: "ready" }));
+    expect(restartButton()).toBeTruthy();
+    delete window.kotobaDesktop;
   });
 
   it("says when KOTOBA_FLAVOR overrides the setting", async () => {

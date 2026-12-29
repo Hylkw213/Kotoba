@@ -201,6 +201,16 @@ function readyVenvOf(flavor, { baseDir, lockDir, platform }) {
   }
 }
 
+// Whether any runtime was ever completely installed here, of whatever flavor
+// or version.
+function hasRuntime(baseDir) {
+  try {
+    return fs.readdirSync(baseDir).some((d) => d.startsWith("venv-") && fs.existsSync(path.join(baseDir, d, READY_MARKER)));
+  } catch {
+    return false;
+  }
+}
+
 // Free bytes for an unprivileged user on the disk holding `dir` (or its
 // nearest existing parent); null when that can't be read.
 function freeBytes(dir, statfs = fs.statfsSync) {
@@ -439,7 +449,11 @@ function createRuntime({
   // another flavor, if it still matches its lock files, so switching
   // "Speech engine runs on" back doesn't download it again. When that is
   // the cpu one, its voice models' packages stay with it.
-  function gc({ rm = fs.rmSync } = {}) {
+  //
+  // `installing`: the venv of another flavor that is being installed next to
+  // this one (src/gpusetup.js). It stays, with the downloads for it.
+  /** @param {{ rm?: Function, installing?: string | null }} [options] */
+  function gc({ rm = fs.rmSync, installing = null } = {}) {
     let entries = [];
     try {
       entries = fs.readdirSync(baseDir);
@@ -451,7 +465,7 @@ function createRuntime({
       .map((f) => readyVenvOf(f, { baseDir, lockDir, platform }))
       .filter((v) => v !== null)
       .sort((a, b) => b.finished - a.finished)[0];
-    const keepVenvs = new Set([`venv-${key}`, ...(other ? [other.name] : [])]);
+    const keepVenvs = new Set([`venv-${key}`, ...(other ? [other.name] : []), ...(installing ? [installing] : [])]);
     let keepModels = modelsName;
     if (!keepModels && other && other.flavor === "cpu") {
       try {
@@ -463,7 +477,7 @@ function createRuntime({
     const failed = [];
     for (const name of entries) {
       const oldModels = name.startsWith("models-") && !(keepModels && name.startsWith(keepModels));
-      if ((name.startsWith("venv-") && !keepVenvs.has(name)) || oldModels || name === "cache" || name === "downloads") {
+      if ((name.startsWith("venv-") && !keepVenvs.has(name)) || oldModels || (!installing && (name === "cache" || name === "downloads"))) {
         try {
           rm(path.join(baseDir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
         } catch (e) {
@@ -559,6 +573,7 @@ module.exports = {
   winStopLeftovers,
   createModelPackages,
   createRuntime,
+  hasRuntime,
   runtimeKey,
   lockFileName,
   venvPython,

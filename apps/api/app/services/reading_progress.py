@@ -12,13 +12,15 @@ KOReader JSON import, the `.sdr` sidecar import -- see
 The fraction is `chunk.char_start / total_chars` for the chunk that holds
 the sentence, with `total_chars` the last chunk's `char_end` -- chunk
 granularity (<= ~300 chars) is far finer than any progress display needs,
-and `chunks.json` is a fraction of `text.json`'s size. The per-doc
+and `chunks.json` is a fraction of `text.json`'s size. At the last sentence
+that is read it is 1 (`is_last_read`). The per-doc
 sentence->fraction map is cached in memory keyed on the file's mtime,
 since the player PUTs a new position every few seconds while playing.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
@@ -28,6 +30,9 @@ _log = logging.getLogger(__name__)
 
 # doc_dir -> (chunks.json mtime_ns, {sentence_id: fraction})
 _cache: dict[Path, tuple[int, dict[str, float]]] = {}
+# doc_dir -> (text.json mtime_ns, each block's last sentence and, for a block
+# that can be skipped, its kind)
+_ends: dict[Path, tuple[int, list[tuple[str, str | None]]]] = {}
 _MAX_CACHED_DOCS = 32
 
 
@@ -72,5 +77,37 @@ def fraction_for_sentence(doc_dir: Path, sentence_id: str | None) -> float | Non
     return mapping.get(sentence_id)
 
 
+def is_last_read(doc_dir: Path, sentence_id: str | None, by_kind: dict[str, bool]) -> bool:
+    """Whether nothing that is read aloud comes after `sentence_id`: the book
+    is done there, also with a list of references after it, or when it is so
+    short that its last chunk starts well before 99%. `by_kind`: the kinds of
+    block this book leaves out (`documents.skip_kinds`). Reads two files the
+    first time: call off the event loop."""
+    path = doc_dir / "text.json"
+    try:
+        mtime_ns = path.stat().st_mtime_ns
+        cached = _ends.get(doc_dir)
+        if cached is None or cached[0] != mtime_ns:
+            blocks = json.loads(path.read_text(encoding="utf-8")).get("blocks", [])
+            ends = [
+                (b["sentences"][-1]["id"], b.get("kind") if b.get("skippable") else None)
+                for b in blocks
+                if b.get("sentences")
+            ]
+            if len(_ends) >= _MAX_CACHED_DOCS:
+                _ends.pop(next(iter(_ends)), None)
+            cached = _ends[doc_dir] = (mtime_ns, ends)
+    except (OSError, ValueError, KeyError):
+        return False
+    for last, kind in reversed(cached[1]):
+        read = not (kind and by_kind.get(kind))
+        if sentence_id == last or (not read and sentence_id and sentence_id.split(":")[0] == last.split(":")[0]):
+            return True
+        if read:
+            return False
+    return False
+
+
 def invalidate(doc_dir: Path) -> None:
     _cache.pop(doc_dir, None)
+    _ends.pop(doc_dir, None)

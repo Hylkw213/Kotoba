@@ -29,7 +29,7 @@ import { MoveMenuItems } from "./MoveMenuItems";
 import { OrderedCards } from "./OrderedCards";
 import { TRASH_RETENTION_DAYS } from "../lib/trash";
 import { Toast, type ToastMessage } from "./Toast";
-import { canPrepareRest } from "../lib/collections";
+import { canPrepareRest, isFinished } from "../lib/collections";
 import { PrepareDialog } from "./PrepareDialog";
 import { knownText, useBookWords } from "../lib/useBookWords";
 import { AddToLearningDialog } from "./AddToLearningDialog";
@@ -706,31 +706,34 @@ export function Library({
     .join(",");
   useEffect(() => {
     if (!readyDocsKey) return;
-    for (const id of readyDocsKey.split(",")) {
-      void refreshSynthesisProgress(id);
-    }
+    // A few at a time: opening a book mustn't wait for a whole library.
+    const waiting = readyDocsKey.split(",");
+    let stopped = false;
+    const next = async () => {
+      for (let id = waiting.shift(); id && !stopped; id = waiting.shift()) await refreshSynthesisProgress(id);
+    };
+    for (let i = 0; i < 6; i++) void next();
+    return () => {
+      stopped = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readyDocsKey]);
 
-  // Fallback poll: every 10s, refresh any ready document still <100%
-  // generated (covers documents that aren't the currently-open one, which
-  // otherwise only gets a `chunk.ready` SSE-triggered refresh via
-  // `Reader.tsx`).
+  // Fallback poll: every 10s, the books audio is being made for (the one that
+  // plays, and what is queued). Not every book without all of its audio: for
+  // someone who only reads that is the whole library, over and over.
   useEffect(() => {
     const interval = setInterval(() => {
       const state = useReaderStore.getState();
       for (const doc of state.documents) {
         if (doc.status !== "ready") continue;
         const fraction = state.synthesisProgress[doc.id]?.fraction ?? 0;
-        if (fraction < 1) void state.refreshSynthesisProgress(doc.id);
+        const making = doc.background_synthesis || doc.id === state.currentDocId || state.generation?.items.some((i) => i.doc_id === doc.id);
+        if (making && fraction < 1) void state.refreshSynthesisProgress(doc.id);
       }
     }, SYNTHESIS_POLL_INTERVAL_MS);
     return () => clearInterval(interval);
   }, []);
-
-  if (documents.length === 0) {
-    return <EmptyState action={emptyAction}>{emptyMessage}</EmptyState>;
-  }
 
   const headerNode =
     typeof header === "function"
@@ -741,6 +744,19 @@ export function Library({
           start: startSelecting,
         })
       : header;
+
+  if (documents.length === 0) {
+    return (
+      <>
+        {headerNode && (
+          <div className="library">
+            <div className="library-header">{headerNode}</div>
+          </div>
+        )}
+        <EmptyState action={emptyAction}>{emptyMessage}</EmptyState>
+      </>
+    );
+  }
 
   // With many groups: folded, their names are the overview.
   const allFolded = sections.every(isFolded);
@@ -1138,11 +1154,11 @@ export function Library({
                     data-action="finished"
                     onClick={() => {
                       setOpenMenuCard(null);
-                      void updateDocumentSettingsById(doc.id, { finished: !doc.finished });
+                      void updateDocumentSettingsById(doc.id, { finished: !isFinished(doc) });
                     }}
-                    icon={doc.finished ? <IconUndo /> : <IconCheck />}
+                    icon={isFinished(doc) ? <IconUndo /> : <IconCheck />}
                   >
-                    {doc.finished ? "Mark as unfinished" : "Mark as finished"}
+                    {isFinished(doc) ? "Mark as unfinished" : "Mark as finished"}
                   </MenuItem>
                 )}
                 <MenuSeparator />

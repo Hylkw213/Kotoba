@@ -80,7 +80,6 @@ function baseSettings(): Settings {
     library_folder_path: null,
     // The generated Settings type requires the fields the api always
     // returns (see the defaults in apps/api/app/models.py).
-    default_ephemeral: false,
     add_opened_files: false,
     skip_credits: true,
     start_at_body: true,

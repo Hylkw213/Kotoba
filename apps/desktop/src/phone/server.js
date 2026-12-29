@@ -163,7 +163,7 @@ const PHONE_READ_SETTINGS = ["languages_learning"];
 // The per-book settings a phone may change (PATCH /api/docs/{id}/settings):
 // the voice model and voice (the Prepare sheet), "Mark as finished" and
 // "Add to Learning" (the Library's book menu). `ephemeral` only as false: a
-// phone can keep a book that "Listen only" would delete, not mark one so.
+// phone can keep a book that the computer would delete after a while, not mark one so.
 const PHONE_DOC_SETTINGS = ["engine_id", "voice_id", "finished", "learning", "ephemeral"];
 
 function pickDocSettings(obj) {

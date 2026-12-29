@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Document, Settings } from "../api/types";
@@ -18,8 +18,9 @@ vi.mock("../api/client", async (original) => ({
     return made;
   },
 }));
-vi.mock("./Library", () => ({ Library: () => null }));
-vi.mock("./ContinueRow", () => ({ ContinueRow: () => null }));
+vi.mock("./Library", () => ({ Library: ({ header }: { header?: (selection: undefined) => ReactNode }) => header?.(undefined) ?? null }));
+vi.mock("./ReadNextRow", () => ({ ReadNextRow: () => null }));
+vi.mock("./ContinueRow", () => ({ ContinueRow: ({ docs }: { docs: Document[] }) => <p className="continue">{docs.map((d) => d.id).join()}</p> }));
 vi.mock("./TidyLibrary", () => ({ TidyNotice: () => null }));
 vi.mock("./AddToLearningDialog", () => ({ AddToLearningDialog: ({ files }: { files?: File[] }) => <p>learn {files?.[0]?.name}</p> }));
 vi.mock("../lib/useReferences", () => ({ useReferences: () => ({}) }));
@@ -143,7 +144,7 @@ describe("adding books in the library", () => {
     expect(onAdd).toHaveBeenCalledWith([book], null);
   });
 
-  it("opens a book without adding it, which is then under none of the books", async () => {
+  it("opens a book without adding it, which is then only under Continue", async () => {
     const onSelect = vi.fn();
     const uploadAndTrack = vi.fn(async () => ({ id: "once" }) as unknown as Document);
     useReaderStore.setState({ uploadAndTrack });
@@ -157,8 +158,21 @@ describe("adding books in the library", () => {
     expect(document.querySelector(".add-books-dialog")).toBeNull();
     await act(async () => useReaderStore.setState((s) => ({ documents: [{ ...s.documents[0], id: "once", ephemeral: true }, ...s.documents] })));
     expect(box.querySelectorAll(".collection-chip")[1].textContent).toBe("Not started1");
+    expect(box.querySelector(".continue")!.textContent).toContain("once"); // the one place it is
     await act(async () => useReaderStore.setState((s) => ({ documents: s.documents.slice(0, 1) })));
     expect(box.textContent).toContain("No books yet");
+  });
+
+  it("finds a book that was only opened, and only that one goes under Continue then", async () => {
+    await show();
+    const doc = { title: "Moby Dick", collection_ids: [], status: "ready" };
+    await act(async () => useReaderStore.setState((s) => ({ documents: [{ ...doc, id: "once", ephemeral: true } as unknown as Document, ...s.documents] })));
+    const search = box.querySelector<HTMLInputElement>('input[type="search"], input[placeholder="Search"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "moby");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(box.querySelector(".continue")!.textContent).toBe("once");
   });
 
   it("takes more books in the dialog, each once", async () => {

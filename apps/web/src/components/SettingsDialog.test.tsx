@@ -101,7 +101,6 @@ function baseSettings(): Settings {
     library_folder_path: null,
     // The generated Settings type requires the fields the api always
     // returns (see the defaults in apps/api/app/models.py).
-    default_ephemeral: false,
     add_opened_files: false,
     skip_credits: true,
     start_at_body: true,
@@ -852,22 +851,30 @@ describe("SettingsDialog", () => {
     {
       name: "a CPU-only platform (Windows)",
       choices: ["auto", "cpu"] as const,
+      active: "cpu",
       gpu: false,
     },
     {
-      name: "a platform with GPU choices",
+      name: "the CPU of a computer with a graphics card",
       choices: ["auto", "cpu", "rocm", "cuda"] as const,
+      active: "cpu",
+      gpu: false,
+    },
+    {
+      name: "a graphics card",
+      choices: ["auto", "cpu", "rocm", "cuda"] as const,
+      active: "rocm",
       gpu: true,
     },
   ])(
-    "Performance talks about the GPU only on $name",
-    async ({ choices, gpu }) => {
+    "Performance on $name: video memory only where it matters",
+    async ({ choices, active, gpu }) => {
       window.kotobaDesktop = {
         pickFolder: vi.fn(async () => null),
         compute: {
           get: vi.fn(async () => ({
             choice: "auto" as const,
-            active: "cpu",
+            active,
             overridden: false,
             choices: [...choices],
             hardware: { cuda: false, rocm: false },

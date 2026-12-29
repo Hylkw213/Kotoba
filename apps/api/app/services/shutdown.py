@@ -17,14 +17,32 @@ from __future__ import annotations
 import asyncio
 import signal
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 _shutting_down = False
+_on_shutdown: set[Callable[[], object]] = set()
 
 
 def mark_shutting_down() -> None:
+    """Can run in a signal handler, so what it calls must be quick."""
     global _shutting_down
     _shutting_down = True
+    for callback in list(_on_shutdown):
+        callback()
+
+
+@contextmanager
+def on_shutdown(callback: Callable[[], object]) -> Iterator[None]:
+    """While in it, `callback` is called when the shutdown starts (at once if
+    it has started)."""
+    _on_shutdown.add(callback)
+    try:
+        if _shutting_down:
+            callback()
+        yield
+    finally:
+        _on_shutdown.discard(callback)
 
 
 def reset() -> None:
@@ -32,7 +50,7 @@ def reset() -> None:
     _shutting_down = False
 
 
-def watch_signals() -> Callable[[], None]:
+def watch_signals() -> Callable[[], object]:
     """Marks the shutdown as soon as the server is told to stop, then lets its
     own handler do the rest. Returns what puts that handler back."""
     if threading.current_thread() is not threading.main_thread():

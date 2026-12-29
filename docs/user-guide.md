@@ -19,11 +19,15 @@ file again.
 
 **Only reading something once?** Open the file with **Open with > Kotoba** in
 your file manager, or choose **Open without adding** in the Add book dialog. It
-isn't put in your library: until you open another book it is under **Continue**,
-marked "Not in your library", and after that (or a day without listening) Kotoba
-forgets it, with your place in it. Your own file isn't touched. **Add to
-library** above the text keeps it. Opening several files at once adds them all,
+isn't put in your library: it is under **Continue**, marked "Not in your
+library", with your place in it. When you haven't read it for 30 days, Kotoba
+forgets it. Above the text, **Add to library** keeps it and **Forget it** removes
+it from Kotoba at once. Your own file isn't touched. Opening several files at once adds them all,
 and **Add files you open** in Settings always adds them.
+
+**Your place is kept while you read**, with the voice or without it: a page you
+stay on moves your place there, leafing through the book doesn't. The books you
+read last stay under **Continue**, however long ago that was.
 
 **PDF, EPUB, MOBI, Word, text and Markdown**: all are dropped/uploaded the same
 way; each document's Library entry shows its format as a badge and, for anything

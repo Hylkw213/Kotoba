@@ -266,13 +266,15 @@ export function LibraryTab({
   const add = learning ? <Button onClick={learn}>Add book…</Button> : onAdd && <AddBooksButton onFiles={setChosen} onLearn={learn} />;
   const libraryFolderPath = settings.library_folder_path;
   const ql = normalizeForSearch(query.trim());
+  const matches = (d: Document) => matchesShelves(d, shownShelves, shelfContext) && (!ql || matchesLibraryQuery(d, ql));
+  /** A search also finds a book that was only opened: it is nowhere below. */
+  const openedFound = ql && shownShelves.length === 0 ? documents.filter((d) => d.ephemeral && matches(d)) : [];
   const emptyMessage = ql
-    ? "No books match your search."
+    ? `No books${openedFound.length > 0 ? " in your library" : ""} match your search.`
     : shownShelves.length > 0
       ? "No books match these filters."
       : `No books found in ${libraryFolderPath}.`; // only while it doesn't answer: see "No books yet" above
 
-  const matches = (d: Document) => matchesShelves(d, shownShelves, shelfContext) && (!ql || matchesLibraryQuery(d, ql));
   const narrowed = ql !== "" || shownShelves.length > 0;
   const count = added.filter(matches).length;
 
@@ -368,10 +370,10 @@ export function LibraryTab({
         header={(selection) => (
           <>
             <ContinueRow
-              docs={added}
+              docs={learning ? added : narrowed ? openedFound : documents}
               currentDocId={currentDocId}
               onSelect={onSelect}
-              hidden={narrowed}
+              hidden={narrowed && (learning || openedFound.length === 0)}
               selection={selection}
             />
             <ReadNextRow

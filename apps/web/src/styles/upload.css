@@ -6,11 +6,6 @@
   color: var(--text);
 }
 
-.upload-listen-only {
-  margin-top: var(--space-3);
-  font-size: var(--font-size-sm);
-}
-
 .upload-error { text-align: left; }
 
 .upload-summary {

@@ -59,3 +59,12 @@ test("killAll: a child that already exited is not signalled", async () => {
   await killAll();
   assert.deepEqual(c.signals, []);
 });
+
+test("run: a signal stops the process, and one that was aborted before starts none", async () => {
+  const stop = new AbortController();
+  const started = Date.now();
+  const going = run(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { signal: stop.signal, onSpawn: () => setTimeout(() => stop.abort(), 50) });
+  assert.equal((await going).killed, true);
+  assert.ok(Date.now() - started < 5000);
+  assert.equal((await run("no-such-program", [], { signal: stop.signal })).out, "stopped");
+});

@@ -39,6 +39,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.config import get_gpu_sysfs_card
+
 logger = logging.getLogger(__name__)
 
 DRM_ROOT = Path("/sys/class/drm")
@@ -91,6 +93,16 @@ class NvmlReader:
         if self._lib.nvmlDeviceGetMemoryInfo(self._handle, ctypes.byref(mem)) != 0:
             return None
         return int(mem.used), int(mem.total)
+
+
+class NoVram:
+    """Engines on the CPU: what other apps do with the graphics card is none
+    of their business, so there is nothing to read and the governor is off."""
+
+    card: str | None = None
+
+    def read(self) -> VramUsage | None:
+        return None
 
 
 class VramReader:
@@ -172,3 +184,11 @@ class VramReader:
         """The resolved card name (e.g. `"card1"`), or `None` if none has
         been found yet/ever. Mainly for logging/diagnostics."""
         return self._find_card()
+
+
+def default_vram_reader() -> VramReader | NoVram:
+    # Only when the desktop app says so: the api of the compose stack isn't
+    # told what its engines run on.
+    if (os.environ.get("KOTOBA_DEVICE") or "").lower() == "cpu":
+        return NoVram()
+    return VramReader(card=get_gpu_sysfs_card())

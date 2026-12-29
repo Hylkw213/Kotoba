@@ -19,6 +19,7 @@ import type {
   GenerationQueueEvent,
 } from "./api/types";
 import { BannerContext, BannerSlot } from "./components/bannerSlot";
+import { GpuBanner } from "./components/GpuBanner";
 import { StatusBanner } from "./components/StatusBanner";
 import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
@@ -597,7 +598,19 @@ export default function App() {
     return () => window.removeEventListener("kotoba:goto-tab", onGoto);
   }, []);
 
-  const banner = <StatusBanner engines={engines} activeEngineId={activeEngineId} />;
+  const banner = (
+    <>
+      <StatusBanner engines={engines} activeEngineId={activeEngineId} />
+      {fullPage && (
+        <GpuBanner
+          onSettings={() => {
+            setSettingsTarget({ category: "performance", scrollTo: "settings-compute-device" });
+            setSettingsOpen(true);
+          }}
+        />
+      )}
+    </>
+  );
 
   return (
     <PlayerProvider>

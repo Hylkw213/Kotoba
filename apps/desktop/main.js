@@ -27,9 +27,11 @@ const { spawn } = require("node:child_process");
 // that ends in Electron's "A JavaScript error occurred" instead of a shutdown.
 for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
 
+const booksFolderMod = require("./src/booksfolder");
 const devtoolsMod = require("./src/devtools");
 const endpointMod = require("./src/endpoint");
 const gpuMod = require("./src/gpu");
+const gpuSetupMod = require("./src/gpusetup");
 const rocmpruneMod = require("./src/rocmprune");
 const hostdepsMod = require("./src/hostdeps");
 const openFilesMod = require("./src/openfiles");
@@ -147,6 +149,8 @@ let setupMode = false;
 let hadLibrary = false;
 let lastStatus = { phase: "progress", text: "Starting…" };
 let setupAbort = null; // AbortController for the resumable downloads (src/wheels.js)
+let gpuSetup = null; // offers and installs the graphics card's runtime while this launch runs on the CPU (src/gpusetup.js)
+let offerGpu = true; // not in the minutes after a new user's setup
 let fallbackFrom = null; // the GPU flavor picked in Settings but not found (running on CPU instead)
 // Where this start's setup puts the runtime and what it needs there, for
 // the failure screen's "needs about N GB free in <folder>" (#253).
@@ -458,6 +462,19 @@ function watchMissingPrograms(before) {
   }, 3000);
 }
 
+// The runtime of a graphics card, to install next to the CPU's.
+function gpuRuntime(paths, uv, flavor, signal = undefined) {
+  return runtimeMod.createRuntime({
+    baseDir: paths.runtimeDir,
+    flavor,
+    lockDir: paths.lockDir,
+    uv,
+    run: (cmd, args, options) => runMod.run(cmd, args, { ...options, signal }),
+    gpuTargets: flavor === "rocm" ? rocmpruneMod.detectTargets() : [],
+    stopLeftovers: null, // what runs from this folder now is Kotoba itself
+  });
+}
+
 // The whole host-deps -> runtime -> processes -> loadURL lifecycle. Re-run
 // wholesale on retry: every step is cheap to re-check and re-verifying
 // from the top avoids a matrix of "resume from step N" bugs for an
@@ -496,7 +513,41 @@ async function start() {
       return;
     }
 
-    const gpuInfo = gpuMod.detectHost({ choice: gpuMod.choiceFromSettings(readSettings()) });
+    let paths;
+    try {
+      paths = pathsMod.resolvePaths({
+        env: process.env,
+        homeDir: os.homedir(),
+        // Packaged: electron-builder.yml's extraResources put the Python
+        // source, uv and the lock files under process.resourcesPath/resources.
+        resourcesDir: path.join(process.resourcesPath, "resources"),
+        dev: DEV,
+        repoDir: REPO_DIR,
+      });
+    } catch (err) {
+      const problem = pathsMod.cantMakeProblem(err);
+      if (!problem) throw err;
+      return fail(problem.text, "", problem);
+    }
+    if (!setupMode) hadLibrary = fs.existsSync(path.join(paths.dataDir, "app.sqlite"));
+    // A new user starts on the CPU, whatever the computer has (src/gpusetup.js).
+    const onCpu = gpuSetupMod.firstStartOnCpu({
+      settings: readSettings(),
+      hadLibrary,
+      hadRuntime: runtimeMod.hasRuntime(paths.runtimeDir),
+      flavor: gpuMod.detectHost().flavor,
+      env: process.env,
+    });
+    if (onCpu) {
+      try {
+        writeSettings(onCpu);
+      } catch (err) {
+        // Not a reason not to open: this start is on the CPU all the same.
+        console.warn(`[kotoba] couldn't save the settings: ${err.message}`);
+      }
+      offerGpu = false;
+    }
+    const gpuInfo = gpuMod.detectHost({ choice: gpuMod.choiceFromSettings({ ...readSettings(), ...onCpu }) });
     activeFlavor = gpuInfo.flavor;
     fallbackFrom = gpuInfo.fallbackFrom || null;
     if (fallbackFrom) console.log(`[kotoba] no ${fallbackFrom} GPU found; running on the CPU`);
@@ -521,22 +572,6 @@ async function start() {
       });
     }
 
-    let paths;
-    try {
-      paths = pathsMod.resolvePaths({
-        env: process.env,
-        homeDir: os.homedir(),
-        // Packaged: electron-builder.yml's extraResources put the Python
-        // source, uv and the lock files under process.resourcesPath/resources.
-        resourcesDir: path.join(process.resourcesPath, "resources"),
-        dev: DEV,
-        repoDir: REPO_DIR,
-      });
-    } catch (err) {
-      const problem = pathsMod.cantMakeProblem(err);
-      if (!problem) throw err;
-      return fail(problem.text, "", problem);
-    }
     overlay = overlayMod.createOverlay({ dir: paths.socketDir, fs });
     // Linux only: the Docker version never ran on Windows (and Windows has
     // no getuid).
@@ -573,10 +608,26 @@ async function start() {
       vcRuntimeDir: bundledTools ? bundledTools.vcRuntime : null,
       gpuTargets: gpuInfo.flavor === "rocm" ? rocmpruneMod.detectTargets() : [],
     });
+    if (gpuInfo.flavor !== "cpu") gpuSetup = null;
+    if (!gpuSetup && gpuInfo.flavor === "cpu" && !process.env.KOTOBA_FLAVOR) {
+      gpuSetup = gpuSetupMod.createGpuSetup({
+        detect: () => gpuMod.detectHost().flavor,
+        help: (flavor) =>
+          flavor === "rocm-no-access" ? gpuMod.permissionHelp() : flavor === "rocm" ? gpuMod.missingCxxHeaders({ osRelease: osRelease() }) : null,
+        createRuntime: (flavor, signal) => gpuRuntime(paths, uv, flavor, signal),
+        readSettings,
+        writeSettings,
+        explain: (err) => setupFailMod.setupFailScreen(err, { dir: paths.runtimeDir }).advice,
+        onChange: (state) => {
+          if (appWin && !appWin.isDestroyed()) appWin.webContents.send("kotoba:compute:gpu", state && gpuState());
+        },
+        log: (m) => console.log(`[kotoba] ${m}`),
+      });
+    }
     const needRuntime = !runtime.isReady();
     const needModels = !prefetchDone(paths.modelsDir);
     setupWhere = needRuntime ? { dir: paths.runtimeDir, needBytes: runtime.setupBytes } : { dir: paths.runtimeDir };
-    if (!setupMode) hadLibrary = fs.existsSync(path.join(paths.dataDir, "app.sqlite"));
+    if ((needRuntime || needModels) && !hadLibrary) offerGpu = false; // also when setup was cut off before
     if ((needRuntime || needModels) && !setupMode) {
       if (!(await openAppForSetup(paths))) return;
     }
@@ -604,7 +655,13 @@ async function start() {
     }
     // Every start, not only after an install: what a locked file kept from
     // being removed last time (Windows) goes now. Never fails startup.
-    const leftover = runtime.gc();
+    // The graphics card's runtime can be half installed: see src/gpusetup.js.
+    const installing = gpuSetupMod.keptDownload({
+      installing: readSettings().gpuDownload,
+      active: gpuInfo.flavor,
+      detected: gpuMod.detectHost().flavor,
+    });
+    const leftover = runtime.gc({ installing: installing ? path.basename(gpuRuntime(paths, uv, installing).venvDir) : null });
     if (leftover.length) console.log(`[kotoba] couldn't remove from the runtime dir yet: ${leftover.join(", ")}`);
     // A ROCm runtime installed before it was shrunk to this computer's GPU
     // (src/rocmprune.js): shrink it now, once (~7 GB).
@@ -744,6 +801,8 @@ async function start() {
       appWin.webContents.reloadIgnoringCache();
       engines.start();
       updateChecker().start();
+      // An update's setup can come in the middle of it.
+      gpuSetup?.resume();
       console.log("[kotoba] ready (after first-run setup)");
       if (fallbackFrom) warnCpuFallback(appWin, fallbackFrom);
       return;
@@ -769,6 +828,7 @@ async function start() {
     if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
     engines.start();
     updateChecker().start();
+    gpuSetup?.resume();
     console.log("[kotoba] ready");
     if (fallbackFrom) warnCpuFallback(win, fallbackFrom);
     openFiles.ready();
@@ -833,7 +893,11 @@ function handleCrash(p, name, code) {
 // works whether the current page is splash.html or the loaded Kotoba app.
 // Only visible for Quit/Ctrl-Q/signals: closing the window removes the
 // window first, so there's nothing left to draw on.
-function showStoppingOverlay() {
+//
+// The page also saves the place and the listening time now, as it does when
+// its window closes: that comes after the api is gone. Resolves when it had
+// a moment for that.
+async function showStoppingOverlay() {
   const win = currentWindow();
   if (!win) return;
   const fg = nativeTheme.shouldUseDarkColors ? "#f5f5f7" : "#1d1d1f";
@@ -844,9 +908,11 @@ function showStoppingOverlay() {
       o.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:${theme.background("app")};color:${fg};font:14px system-ui,-apple-system,sans-serif;";
       o.textContent = "Stopping Kotoba…";
       document.body.appendChild(o);
+      window.dispatchEvent(new Event("beforeunload"));
+      return new Promise((done) => setTimeout(done, 200));
     })();
   `;
-  win.webContents.executeJavaScript(js).catch(() => {});
+  await Promise.race([win.webContents.executeJavaScript(js).catch(() => {}), new Promise((r) => setTimeout(r, 1000))]);
 }
 
 // Stop the processes, then really quit. Runs once, however we got here
@@ -866,11 +932,12 @@ async function shutdown() {
   // quit during first-run setup doesn't orphan uv/python, and stop the big
   // wheel downloads (their .part files stay, for the next launch to resume).
   if (setupAbort) setupAbort.abort();
+  if (gpuSetup) gpuSetup.stop();
   if (engines) engines.stop(); // also stops installing the voice models' packages
   await runMod.killAll();
   if (procs) {
     console.log("[kotoba] stopping processes…");
-    showStoppingOverlay();
+    await showStoppingOverlay();
     try {
       await procs.down();
       console.log("[kotoba] processes stopped");
@@ -944,6 +1011,12 @@ function runAction(id, payload) {
 ipcMain.on("kotoba:overlay", (event, state) => {
   if (!overlay || !securityMod.isAppUrl(event.sender.getURL(), APP_URL)) return;
   overlay.set(state);
+});
+
+// First start: a folder for the books of someone who has none.
+ipcMain.handle("kotoba:make-books-folder", async (event) => {
+  if (!securityMod.isAppUrl(event.sender.getURL(), APP_URL)) return null;
+  return booksFolderMod.makeBooksFolder(os.homedir());
 });
 
 // Settings -> "Library folder path" in the web app, via app-preload.js.
@@ -1270,6 +1343,10 @@ nativeTheme.on("updated", () => {
 // Settings -> "Speech engine runs on" (window.kotobaDesktop.compute in
 // app-preload.js). A new choice takes effect on the next start, so set()
 // only saves it; restart() relaunches the app.
+function gpuState() {
+  const state = gpuSetup?.state() ?? null;
+  return state && { ...state, offer: state.offer && offerGpu };
+}
 const COMPUTE_HANDLERS = {
   get: () => ({
     choice: gpuMod.choiceFromSettings(readSettings()),
@@ -1278,9 +1355,16 @@ const COMPUTE_HANDLERS = {
     // KOTOBA_FLAVOR beats the saved choice (src/gpu.js); the UI says so.
     overridden: ["cpu", "rocm", "cuda"].includes(process.env.KOTOBA_FLAVOR),
     ...gpuMod.hostOptions(),
+    gpu: gpuState(),
   }),
+  // The graphics card (src/gpusetup.js): these answer with nothing, what
+  // happens comes as "kotoba:compute:gpu".
+  startGpu: () => void gpuSetup?.start(),
+  laterGpu: () => void gpuSetup?.later(),
+  cancelGpu: () => void gpuSetup?.cancel(),
   set: (choice) => {
     if (!gpuMod.hostOptions().choices.includes(choice)) throw new Error("bad choice");
+    gpuSetup?.cancel();
     writeSettings({ computeDevice: choice, preferCpu: undefined });
     return true;
   },

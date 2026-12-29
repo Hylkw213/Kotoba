@@ -156,14 +156,12 @@ async def test_purge_expired_tolerates_missing_library_source_file(client, monke
     assert not (get_docs_dir() / doc_id).exists()
 
 
-# -- "Listen only" (ephemeral) documents ------------------------------------
+# -- Documents that were only opened (ephemeral) -----------------------------
 
 
-async def _upload_listen_only(client) -> str:
-    r = await client.put("/api/settings", json={"default_ephemeral": True})
-    assert r.status_code == 200 and r.json()["default_ephemeral"] is True
+async def _only_open(client) -> str:
     with OUTLINE_PDF.open("rb") as f:
-        r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
+        r = await client.post("/api/docs?once=true", files={"file": ("outline.pdf", f, "application/pdf")})
     assert r.json()["ephemeral"] is True
     doc_id = r.json()["id"]
     await _poll_status(client, doc_id)
@@ -175,14 +173,14 @@ async def _row(client, doc_id: str):
     return await cur.fetchone()
 
 
-async def test_uploads_are_kept_unless_listen_only_is_on(client):
+async def test_uploads_are_kept(client):
     with OUTLINE_PDF.open("rb") as f:
         r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
     assert r.json()["ephemeral"] is False
 
 
-async def test_deleting_a_listen_only_document_skips_the_trash(client):
-    doc_id = await _upload_listen_only(client)
+async def test_deleting_a_opened_document_skips_the_trash(client):
+    doc_id = await _only_open(client)
     assert (get_docs_dir() / doc_id).exists()
 
     r = await client.delete(f"/api/docs/{doc_id}")
@@ -194,8 +192,8 @@ async def test_deleting_a_listen_only_document_skips_the_trash(client):
     assert all(d["id"] != doc_id for d in r.json())
 
 
-async def test_keep_this_book_turns_a_listen_only_document_into_a_normal_one(client):
-    doc_id = await _upload_listen_only(client)
+async def test_keep_this_book_turns_a_opened_document_into_a_normal_one(client):
+    doc_id = await _only_open(client)
 
     r = await client.patch(f"/api/docs/{doc_id}/settings", json={"ephemeral": False})
     assert r.status_code == 200 and r.json()["ephemeral"] is False
@@ -208,7 +206,7 @@ async def test_keep_this_book_turns_a_listen_only_document_into_a_normal_one(cli
     assert any(d["id"] == doc_id for d in r.json())
 
 
-async def test_a_kept_document_cannot_be_made_listen_only(client):
+async def test_a_kept_document_cannot_be_made_an_opened_one(client):
     with OUTLINE_PDF.open("rb") as f:
         r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
     doc_id = r.json()["id"]
@@ -217,18 +215,16 @@ async def test_a_kept_document_cannot_be_made_listen_only(client):
     assert (await client.get(f"/api/docs/{doc_id}")).json()["ephemeral"] is False
 
 
-async def test_purge_sweeps_listen_only_documents_left_idle(client):
-    """A tab closed mid-listen never sends the DELETE -- the purge catches
-    it once no position has been written for EPHEMERAL_IDLE_HOURS."""
-    idle_id = await _upload_listen_only(client)
-    active_id = await _upload_listen_only(client)
-    await client.put("/api/settings", json={"default_ephemeral": False})
+async def test_purge_sweeps_opened_documents_left_idle(client):
+    """Kept until no position has been written for EPHEMERAL_IDLE_DAYS."""
+    idle_id = await _only_open(client)
+    active_id = await _only_open(client)
     with OUTLINE_PDF.open("rb") as f:
         r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
     kept_id = r.json()["id"]
     await _poll_status(client, kept_id)
 
-    long_ago = _iso(-datetime.timedelta(hours=trash.EPHEMERAL_IDLE_HOURS + 1))
+    long_ago = _iso(-datetime.timedelta(days=trash.EPHEMERAL_IDLE_DAYS, hours=1))
     db = client.app.state.db
     # Idle: created long ago, never played.
     await write(db, "UPDATE documents SET created_at = ? WHERE id IN (?, ?, ?)", (long_ago, idle_id, active_id, kept_id))
@@ -242,6 +238,19 @@ async def test_purge_sweeps_listen_only_documents_left_idle(client):
     assert not (get_docs_dir() / idle_id).exists()
     assert await _row(client, active_id) is not None
     assert await _row(client, kept_id) is not None
+
+
+async def test_purge_takes_an_opened_document_that_could_not_be_read_after_a_day(client):
+    day_old, new, read = [await _only_open(client) for _ in range(3)]
+    for doc_id in (day_old, new, read):
+        await _poll_status(client, doc_id)
+    db = client.app.state.db
+    await write(db, "UPDATE documents SET status = 'failed' WHERE id IN (?, ?)", (day_old, new))
+    await write(db, "UPDATE documents SET created_at = ? WHERE id IN (?, ?)", (_iso(-datetime.timedelta(days=1, hours=1)), day_old, read))
+    assert (await trash.purge_expired(client.app)).purged == 1
+    assert await _row(client, day_old) is None
+    assert await _row(client, new) is not None
+    assert await _row(client, read) is not None
 
 
 def _break_rmtree(monkeypatch, name: str):
@@ -288,8 +297,8 @@ async def test_one_undeletable_file_does_not_keep_a_document_in_the_trash(client
     assert not doc_dir.exists()
 
 
-async def test_deleting_a_listen_only_document_with_an_undeletable_file(client, monkeypatch):
-    doc_id = await _upload_listen_only(client)
+async def test_deleting_a_opened_document_with_an_undeletable_file(client, monkeypatch):
+    doc_id = await _only_open(client)
     await _poll_status(client, doc_id)
     (get_docs_dir() / doc_id / "locked.opus").write_bytes(b"x")
     _break_rmtree(monkeypatch, "locked.opus")

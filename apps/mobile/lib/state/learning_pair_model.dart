@@ -246,7 +246,7 @@ class LearningPairModel extends ChangeNotifier {
       final id = p.item?.docId;
       if (id == null) return p;
       arrived = true;
-      // "Listen only" would delete it once it is closed.
+      // A book opened without adding it is deleted after a while.
       unawaited(_api?.keepBook(id).catchError((Object _) {}));
       return BookPlace(id);
     }

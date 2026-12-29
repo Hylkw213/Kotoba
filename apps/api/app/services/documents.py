@@ -213,7 +213,6 @@ async def create_document_from_source(
                 "skip_tables": 0,
                 "skip_front_matter": 1,
                 "skip_references": 1,
-                "ephemeral": int(once),
             }
         else:
             defaults = {
@@ -225,9 +224,6 @@ async def create_document_from_source(
                 "skip_tables": settings_row["default_skip_tables"],
                 "skip_front_matter": settings_row["default_skip_front_matter"],
                 "skip_references": settings_row["default_skip_references"],
-                # "Listen only" is for books you upload to hear once -- a
-                # library import is by definition one you keep on disk.
-                "ephemeral": 0 if library_book_id else int(once or settings_row["default_ephemeral"]),
             }
 
         await tx.execute(
@@ -252,7 +248,7 @@ async def create_document_from_source(
                 defaults["skip_front_matter"],
                 defaults["skip_references"],
                 library_book_id,
-                defaults["ephemeral"],
+                int(once),
                 to_library,
             ),
         )

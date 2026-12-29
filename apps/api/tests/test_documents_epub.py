@@ -336,7 +336,7 @@ async def test_upload_text_and_word(client, fake_extraction, filename, content_t
         ("a.docx", b"not a zip", "not a valid word document"),
         ("a.docx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(600), "save it as .docx"),
         ("a.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(600), "save it as .docx"),
-        ("empty.txt", b"", "empty file"),
+        ("empty.txt", b"", "this file is empty"),
     ],
 )
 async def test_upload_unreadable_text_and_word_rejected(client, filename, data, message):

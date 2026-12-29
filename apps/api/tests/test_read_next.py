@@ -74,3 +74,10 @@ async def test_trash_and_restore(books):
     assert await ids(books) == ["bb", "ccc"]
     await books.post("/api/docs/a/restore")
     assert await ids(books) == ["a", "bb", "ccc"]
+
+
+async def test_a_book_read_to_its_end_can_be_marked_as_unfinished(books):
+    await write(books.app.state.db, "UPDATE documents SET reading_progress = 1 WHERE id = 'a'")
+    doc = (await books.patch("/api/docs/a/settings", json={"finished": False})).json()
+    assert doc["finished"] is False
+    assert doc["reading_progress"] < 0.99

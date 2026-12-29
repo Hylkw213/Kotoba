@@ -56,18 +56,26 @@ describe("selectContinueItems", () => {
     expect(selectContinueItems(docs, 12, NOW).map((d) => d.id)).toEqual(["new", "mid", "old"]);
   });
 
-  it("includes books touched 13 days ago, excludes 15 days and never-touched", () => {
-    const docs = [
-      doc({ id: "d13", last_active_at: daysAgo(13) }),
-      doc({ id: "d15", last_active_at: daysAgo(15) }),
-      doc({ id: "null", last_active_at: null }),
-    ];
-    expect(selectContinueItems(docs, 12, NOW).map((d) => d.id)).toEqual(["d13"]);
+  it("keeps the last four however old, older than two weeks only those, and never one that wasn't touched", () => {
+    const docs = [400, 1, 90, 15, 13, 60].map((n) => doc({ id: `d${n}`, last_active_at: daysAgo(n) }));
+    docs.push(doc({ id: "null", last_active_at: null }));
+    expect(selectContinueItems(docs, 12, NOW).map((d) => d.id)).toEqual(["d1", "d13", "d15", "d60"]);
+    const busy = [1, 2, 3, 4, 13, 15].map((n) => doc({ id: `d${n}`, last_active_at: daysAgo(n) }));
+    expect(selectContinueItems(busy, 12, NOW).map((d) => d.id)).toEqual(["d1", "d2", "d3", "d4", "d13"]);
   });
 
   it("has a book that was only opened, started or not", () => {
     const docs = [doc({ id: "d", last_active_at: daysAgo(1) }), doc({ id: "once", ephemeral: true, reading_progress: null, last_active_at: null, created_at: daysAgo(0) })];
     expect(selectContinueItems(docs, 12, NOW).map((d) => d.id)).toEqual(["once", "d"]);
+  });
+
+  it("leaves out an opened one that couldn't be read", () => {
+    expect(selectContinueItems([doc({ id: "bad", ephemeral: true, status: "failed", last_active_at: daysAgo(0) })], 12, NOW)).toEqual([]);
+  });
+
+  it("keeps every one of those until Kotoba forgets it: it is shown nowhere else", () => {
+    const docs = [...Array.from({ length: 13 }, (_, i) => doc({ id: `d${i}`, last_active_at: daysAgo(1) })), doc({ id: "once", ephemeral: true, last_active_at: daysAgo(29) })];
+    expect(selectContinueItems(docs, 12, NOW).map((d) => d.id).at(-1)).toBe("once");
   });
 
   it("caps at the limit", () => {

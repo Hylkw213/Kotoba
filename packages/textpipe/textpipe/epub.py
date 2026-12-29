@@ -405,6 +405,9 @@ def _tidy(raw: str, styles: bytes | None, dropped: bool = False) -> tuple[str, b
 # A new line that starts with a full-width space: a paragraph of a Chinese
 # book whose file has a whole chapter in one <p>.
 _CJK_PARAGRAPH_RE = re.compile(r"\n[ \t\r\n]*(?=\u3000)")
+# From the start of a line only: tried at every character, a book in one long
+# paragraph took minutes.
+_CJK_CHAPTER_LINE_RE = re.compile(r"^[^\n]*\u7b2c[^\n]*", re.M)
 _DRAWN_LINE_RE = re.compile(r"^[ \t]*[\u2014\u2015\u2500_-]{10,}[ \t\r]*$", re.M)
 
 
@@ -413,7 +416,7 @@ def _flatten_paragraphs(el, sheet: Stylesheet | None) -> list[tuple[str, bytes |
     raw, styles, dropped = _raw_styled(el, sheet)
     ends = {m.start() for m in _CJK_PARAGRAPH_RE.finditer(raw)}
     # So is a line that is the title of a chapter.
-    for m in re.finditer(r"[^\n]*\u7b2c[^\n]*", raw):
+    for m in _CJK_CHAPTER_LINE_RE.finditer(raw):
         if "\n" in raw and cjk_chapter(m[0]):
             ends |= {m.start(), m.end()}
     # A line drawn with dashes under it is no text.

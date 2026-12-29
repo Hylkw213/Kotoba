@@ -724,3 +724,16 @@ def test_hidden_text_is_left_out(tmp_path):
     )
     raw = extract_epub(_write_epub(tmp_path, [_html_doc("d", "d.xhtml", body)]))
     assert [text for _, text in _kinds_and_texts(raw)] == ["Seen this.", "Two", "Yes."]
+
+
+def test_a_book_in_one_long_paragraph_is_flattened_quickly():
+    import time
+
+    from lxml import html
+
+    from textpipe.epub import _flatten_paragraphs
+
+    el = html.fromstring("<p>" + "word " * 100_000 + "</p>")
+    started = time.monotonic()
+    assert len(_flatten_paragraphs(el, None)) == 1
+    assert time.monotonic() - started < 5  # it took a minute and a half

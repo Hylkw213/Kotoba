@@ -1,10 +1,9 @@
 """Recycle-bin purge: permanently removes documents that have sat in the
 trash (`documents.deleted_at` set by `DELETE /api/docs/{id}`, see
 `routers/documents.py`) for longer than `TRASH_RETENTION_DAYS`, unless
-`POST /api/docs/{id}/restore` cleared `deleted_at` first -- and "listen
-only" (`documents.ephemeral`) documents left behind idle for
-`EPHEMERAL_IDLE_HOURS` (the frontend deletes one the moment it's closed;
-this catches a tab closed mid-listen).
+`POST /api/docs/{id}/restore` cleared `deleted_at` first -- and books that
+were only opened, not added (`documents.ephemeral`), once nobody has read
+them for `EPHEMERAL_IDLE_DAYS`.
 
 Run on a periodic loop from `app/startup.py`'s lifespan (`_trash_purge_loop`),
 not triggered by any request -- like `library_sync`'s startup sync, a
@@ -32,8 +31,9 @@ _log = logging.getLogger(__name__)
 
 TRASH_RETENTION_DAYS = 7
 # An ephemeral document with no position write for this long is taken to
-# be abandoned. Long enough that pausing overnight doesn't lose the book.
-EPHEMERAL_IDLE_HOURS = 24
+# be abandoned. Long enough for someone who reads now and then to come back to
+# it. The web app says "30 days" (Reader.tsx NotAddedBanner).
+EPHEMERAL_IDLE_DAYS = 30
 
 
 @dataclass
@@ -49,7 +49,8 @@ def _ago_iso(delta: datetime.timedelta) -> str:
 async def purge_expired(app: FastAPI) -> PurgeResult:
     """Deletes every document whose `deleted_at` is more than
     `TRASH_RETENTION_DAYS` in the past, and every ephemeral one idle for
-    `EPHEMERAL_IDLE_HOURS` (see `purge_document`): the `documents`/`jobs`/
+    `EPHEMERAL_IDLE_DAYS`, or a day old when it couldn't be read (nothing
+    shows it any more) (see `purge_document`): the `documents`/`jobs`/
     `chunk_audio` rows, the `docs/{id}` dir, and -- for a library import
     -- the source file itself, off the (now read-write, see
     docker-compose.yml) library folder, if it is still the book that was
@@ -58,10 +59,12 @@ async def purge_expired(app: FastAPI) -> PurgeResult:
     result = PurgeResult()
     cur = await db.execute(
         "SELECT * FROM documents WHERE (deleted_at IS NOT NULL AND deleted_at <= ?)"
-        " OR (ephemeral = 1 AND COALESCE(last_active_at, created_at) <= ?)",
+        " OR (ephemeral = 1 AND COALESCE(last_active_at, created_at) <= ?)"
+        " OR (ephemeral = 1 AND status = 'failed' AND created_at <= ?)",
         (
             _ago_iso(datetime.timedelta(days=TRASH_RETENTION_DAYS)),
-            _ago_iso(datetime.timedelta(hours=EPHEMERAL_IDLE_HOURS)),
+            _ago_iso(datetime.timedelta(days=EPHEMERAL_IDLE_DAYS)),
+            _ago_iso(datetime.timedelta(days=1)),
         ),
     )
     rows = await cur.fetchall()

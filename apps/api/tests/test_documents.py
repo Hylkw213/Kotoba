@@ -988,6 +988,16 @@ async def test_upload_reuse_returns_the_book_made_from_the_same_file(client, dat
         await _poll_status(client, doc_id)
 
 
+async def test_upload_reuse_at_the_same_moment_is_one_book(client):
+    answers = await asyncio.gather(*(_upload(client, OUTLINE_PDF, "outline.pdf", reuse=True, once=i % 2 == 0) for i in range(6)))
+    assert sorted(a.status_code for a in answers) == [200] * 5 + [201]
+    assert len({a.json()["id"] for a in answers}) == 1
+    doc = (await client.get("/api/docs")).json()
+    assert len(doc) == 1
+    assert doc[0]["ephemeral"] is False  # some of them added it
+    await _poll_status(client, doc[0]["id"])
+
+
 async def test_upload_reuse_reads_a_file_that_failed_before_again(client):
     first = (await _upload(client, OUTLINE_PDF, "outline.pdf", reuse=True)).json()
     await _poll_status(client, first["id"])
@@ -1006,3 +1016,28 @@ async def test_upload_reuse_ignores_books_in_the_trash(client):
     assert again.status_code == 201
     assert again.json()["id"] != first["id"]
     await _poll_status(client, again.json()["id"])
+
+
+async def test_the_last_sentence_that_is_read_is_the_end_of_the_book(client):
+    """Not the last one of the references, which are left out; and a short
+    book's last chunk starts long before 99%."""
+    with PAPER_PDF.open("rb") as f:
+        doc_id = (await client.post("/api/docs", files={"file": ("paper.pdf", f, "application/pdf")})).json()["id"]
+    await _poll_status(client, doc_id)
+    blocks = [b for b in (await client.get(f"/api/docs/{doc_id}/text")).json()["blocks"] if b["sentences"]]
+    assert blocks[-1]["kind"] == "reference"
+    everything = blocks[-1]["sentences"][-1]["id"]
+    kinds = {"caption": "skip_captions", "footnote": "skip_footnotes", "metadata": "skip_front_matter", "table": "skip_tables", "reference": "skip_references"}
+    await client.patch(f"/api/docs/{doc_id}/settings", json=dict.fromkeys(kinds.values(), True))
+    read = [b for b in blocks if not (b["skippable"] and b["kind"] in {*kinds, "credit"})]
+
+    async def progress(sentence_id: str) -> float:
+        r = await client.put(f"/api/docs/{doc_id}/position", json={"position_sentence_id": sentence_id, "position_offset_s": 0})
+        return r.json()["reading_progress"]
+
+    assert await progress(read[-1]["sentences"][-1]["id"]) == 1
+    assert 0 < await progress(read[-2]["sentences"][-1]["id"]) < 0.99
+    assert await progress(blocks[-3]["sentences"][0]["id"]) == 1  # somewhere in the references
+    await client.patch(f"/api/docs/{doc_id}/settings", json={"skip_references": False})
+    assert await progress(read[-1]["sentences"][-1]["id"]) < 0.99
+    assert await progress(everything) == 1

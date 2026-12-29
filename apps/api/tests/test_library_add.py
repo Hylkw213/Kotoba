@@ -83,11 +83,10 @@ async def test_adding_the_same_book_again_answers_the_one_there_is(client, monke
     assert names(folder) == ["Postwar.epub"]
 
 
-async def test_without_library_or_a_folder_or_when_only_listening_nothing_is_put_there(client, monkeypatch, folder, tmp_path):
+async def test_without_library_or_a_folder_or_when_only_opened_nothing_is_put_there(client, monkeypatch, folder, tmp_path):
     await _configure_library(client, monkeypatch, folder, tmp_path)
     await add(client, library="false")
-    await client.put("/api/settings", json={"default_ephemeral": True})
-    await add(client, name="Once.epub")
+    await add(client, name="Once.epub", once="true")
     await _wait_until_all_ready(client)
     await client.post("/api/library/sync")
     assert names(folder) == []
@@ -150,8 +149,7 @@ def test_a_file_that_comes_during_the_copy_is_not_overwritten(tmp_path):
 
 
 async def test_an_upload_can_be_moved_to_the_folder_later(client, monkeypatch, folder, tmp_path):
-    await client.put("/api/settings", json={"default_ephemeral": True})
-    doc = await add(client, library="false")
+    doc = await add(client, library="false", once="true")
     await _wait_until_all_ready(client)
     url = f"/api/docs/{doc['id']}/to-library"
     assert (await client.post(url)).status_code == 409  # no folder

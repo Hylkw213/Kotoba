@@ -4,8 +4,8 @@ import { getDesktopBridge } from "../lib/desktop";
 import { firstFolder, setFirstFolder } from "../lib/firstFolder";
 import { saveLibraryFolder } from "../lib/libraryFolder";
 import { useReaderStore } from "../store/reader";
-import { Button, ButtonRow, ErrorText, Modal } from "../ui";
-import { IconFolder } from "../ui/icons";
+import { Modal } from "../ui";
+import { BooksFolderChoice } from "./BooksFolderChoice";
 import "../setup.css";
 
 /** A new install asks one thing: where the books are. `SetupDialog` asks it
@@ -72,36 +72,11 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
 function ChooseFolder({ refused }: { refused: string | null }) {
   const saveSettings = useReaderStore((s) => s.saveSettings);
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(refused);
-
-  async function pick(): Promise<void> {
-    setBusy(true);
-    setError(null);
-    try {
-      const chosen = await getDesktopBridge()?.pickFolder();
-      // Saving closes this dialog; the books are imported behind it.
-      if (chosen) await saveLibraryFolder(chosen, { saveSettings, loadLibrary });
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <Modal title="Where are your books?" titleId="welcome-title" className="setup-dialog welcome-dialog">
       <div className="setup-body">
-        <p className="setup-intro">
-          Pick the folder with your books and they show up in Kotoba. No books yet? An empty folder is fine.
-        </p>
-        {error && <ErrorText>{error}</ErrorText>}
-        <ButtonRow align="end">
-          <Button variant="primary" size="lg" disabled={busy} onClick={() => void pick()}>
-            <IconFolder />
-            Choose folder
-          </Button>
-        </ButtonRow>
+        {/* Saving closes this dialog; the books are imported behind it. */}
+        <BooksFolderChoice refused={refused} onFolder={(folder) => saveLibraryFolder(folder, { saveSettings, loadLibrary })} />
       </div>
     </Modal>
   );

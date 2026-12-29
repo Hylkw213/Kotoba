@@ -1,5 +1,4 @@
 import { useRef } from "react";
-import { useReaderStore } from "../store/reader";
 import { addAndOpen, EXTENSIONS, MIME_TYPES, runSummary, useUploadsStore } from "../store/uploads";
 import { DropArea, ErrorText, FilePicker } from "../ui";
 
@@ -12,8 +11,6 @@ export { uploadErrorMessage } from "../store/uploads";
  * handles the upload requests, opens a single new doc, and sums up several.
  */
 export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) {
-  // Settings are loaded app-wide by `StatusBanner`, always mounted beside this.
-  const listenOnly = useReaderStore((s) => s.settings?.default_ephemeral ?? false);
   const running = useUploadsStore((s) => s.running);
   const done = useUploadsStore((s) => s.done);
   const total = useUploadsStore((s) => s.total);
@@ -50,9 +47,6 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
             </FilePicker>
           </span>
         </>
-      )}
-      {listenOnly && !running && (
-        <div className="upload-listen-only">Listen only: the book is deleted when you open another</div>
       )}
       {summary && (
         <div className="upload-summary" role="status">

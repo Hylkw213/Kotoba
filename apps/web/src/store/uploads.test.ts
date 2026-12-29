@@ -98,5 +98,6 @@ describe("fileProblem", () => {
     expect(fileProblem(file("noext", "application/pdf"))).toBeNull();
     expect(fileProblem(file("a.doc"))).toMatch(/\.docx/);
     expect(fileProblem(file("a.png", "image/png"))).toMatch(/Only PDF/);
+    expect(fileProblem(new File([], "a.md"))).toBe("This file is empty.");
   });
 });

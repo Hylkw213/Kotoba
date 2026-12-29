@@ -98,12 +98,10 @@ async function requestInner<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(res.status, detail);
   }
   if (res.status === 204) return undefined as T;
-  try {
-    const text = await res.text();
-    return text ? (JSON.parse(text) as T) : (undefined as T);
-  } catch {
-    return undefined as T;
-  }
+  // An answer that breaks off halfway is a failed request, never an empty one:
+  // as `undefined` it would end up in the library as a book.
+  const text = await res.text();
+  return text ? (JSON.parse(text) as T) : (undefined as T);
 }
 
 /** Into the library folder, too, when there is one; `once`: only to open it,
