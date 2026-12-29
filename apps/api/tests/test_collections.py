@@ -63,3 +63,24 @@ async def test_trash_keeps_rows_and_restore_brings_back(client):
     assert got["document_ids"] == ["a"]
     docs = (await client.get("/api/docs")).json()
     assert docs[0]["collection_ids"] == [c["id"]]
+
+
+async def test_books_in_a_collection_get_the_users_order(client):
+    for d in ("a", "bb", "ccc", "dddd"):
+        await add_doc(client, d)
+    c = (await client.post("/api/collections", json={"name": "X"})).json()
+    for d in ("a", "bb", "ccc", "dddd"):
+        await client.put(f"/api/collections/{c['id']}/items/{d}")
+
+    async def order(*ids):
+        r = await client.put(f"/api/collections/{c['id']}/order", json={"ids": list(ids)})
+        return r.json()["document_ids"]
+
+    assert await order("dddd", "a", "bb", "ccc") == ["dddd", "a", "bb", "ccc"]
+    # Only some of them (a filter hides the rest): the others keep their place.
+    assert await order("ccc", "dddd", "nope", "ccc") == ["ccc", "a", "bb", "dddd"]
+    # A new one still comes last.
+    await add_doc(client, "eeeee")
+    r = await client.put(f"/api/collections/{c['id']}/items/eeeee")
+    assert r.json()["document_ids"][-1] == "eeeee"
+    assert (await client.put("/api/collections/nope/order", json={"ids": []})).status_code == 404

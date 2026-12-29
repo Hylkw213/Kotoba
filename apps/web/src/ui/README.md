@@ -77,11 +77,11 @@ the tokens in `tokens.css` ([docs/design-system.md](../../../../docs/design-syst
 - **`<TextInput size>`, `<Select size>`, `<TextArea>`**: every text box and
   dropdown. `size` `sm` 30px (a settings row), `md` 32px. `aria-invalid`
   marks one wrong. On a settings card a `<Select>` is filled.
-- **`<SelectMenu label options value onChange size>`**: a `<Select>` that opens
+- **`<SelectMenu label options value onChange prefix size>`**: a `<Select>` that opens
   the app's own `<Menu>`, with a ✓ at the chosen one, instead of the browser's
   list (the library's sort). For a few choices on a page. Options are
   `[value, label]` pairs in groups; a line goes between two groups. Same keys
-  as a native select.
+  as a native select. `prefix` ("Sort: ") shows on the button only.
 - **`<Switch checked onChange>`**: every on/off toggle (a real checkbox with
   `role="switch"`).
 - **`<Checkbox checked onChange indeterminate>`**: every checkbox (square,

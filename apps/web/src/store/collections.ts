@@ -4,6 +4,7 @@
 import { create } from "zustand";
 import * as api from "../api/client";
 import type { Collection } from "../api/types";
+import { reordered } from "../lib/ownOrder";
 import { useReaderStore } from "./reader";
 
 interface CollectionsState {
@@ -13,6 +14,8 @@ interface CollectionsState {
   rename: (id: string, name: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
   reorder: (ids: string[]) => Promise<void>;
+  /** The books in a collection: shown at once, put back if saving fails. */
+  reorderBooks: (id: string, docIds: string[]) => Promise<void>;
   setMember: (id: string, docId: string, member: boolean) => Promise<void>;
 }
 
@@ -42,6 +45,18 @@ export const useCollectionsStore = create<CollectionsState>((set, get) => ({
   },
   reorder: async (ids) => {
     set({ collections: await api.reorderCollections(ids) });
+  },
+  reorderBooks: async (id, docIds) => {
+    const put = (document_ids: (c: Collection) => string[]) =>
+      set({ collections: get().collections.map((c) => (c.id === id ? { ...c, document_ids: document_ids(c) } : c)) });
+    put((c) => reordered(c.document_ids ?? [], docIds));
+    try {
+      const saved = await api.reorderCollectionBooks(id, docIds);
+      put(() => saved.document_ids ?? []);
+    } catch {
+      useReaderStore.getState().setNotice("Couldn't save the new order. Try again.");
+      await get().load();
+    }
   },
   setMember: async (id, docId, member) => {
     if (member) await api.addToCollection(id, docId);

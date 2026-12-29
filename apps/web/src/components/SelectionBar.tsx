@@ -13,6 +13,7 @@ export function SelectionBar({
   onConfirm,
   onCancelConfirm,
   onAddToCollection,
+  onReadNext,
   onMarkFinished,
   onMoveToAllBooks,
   onDelete,
@@ -34,6 +35,7 @@ export function SelectionBar({
   onConfirm: () => void;
   onCancelConfirm: () => void;
   onAddToCollection: () => void;
+  onReadNext: () => void;
   onMarkFinished: () => void;
   /** Only on the Uploads page. */
   onMoveToAllBooks?: () => void;
@@ -104,6 +106,9 @@ export function SelectionBar({
       )}
       <Button size="lg" pill disabled={none} onClick={onAddToCollection}>
         Add to collection…
+      </Button>
+      <Button size="lg" pill disabled={none} onClick={onReadNext}>
+        Read next
       </Button>
       <Button size="lg" pill disabled={none} onClick={onMarkFinished}>
         Mark as finished

@@ -54,6 +54,7 @@ import { UpdateToast } from "./components/UpdateToast";
 import { UPDATES_GROUP_ID } from "./components/UpdatesSetting";
 import { useAvailableUpdate } from "./components/useAvailableUpdate";
 import { Toast } from "./components/Toast";
+import { NextBookToast } from "./components/NextBookToast";
 import { NowPlayingBar, useNowPlaying } from "./components/NowPlayingBar";
 import { activeDevice, showPhoneBar, useConnectStore } from "./connect/connectStore";
 import { isActivePlaybackState } from "./player/playerRuntime";
@@ -61,6 +62,8 @@ import { attachLibrarySpace } from "./player/keyboardShortcuts";
 import { phoneBridge } from "./lib/desktop";
 import { useOpenedFiles } from "./lib/useOpenedFiles";
 import { storeShelves } from "./lib/collections";
+import { useReadNextSync } from "./lib/useReadNextSync";
+import { useReadNextStore } from "./store/readNext";
 import { useLearningBook } from "./lib/useLearningBook";
 import { useHasLearning } from "./lib/useHasLearning";
 import { navigateToDoc, parseDocIdFromHash } from "./lib/navigate";
@@ -285,6 +288,7 @@ export default function App() {
   const setSidebarCollapsed = useReaderStore((s) => s.setSidebarCollapsed);
   const activeEngineId = useReaderStore((s) => s.currentDoc?.engine_id ?? null);
   // "Moved to the Trash on another device" and the like (#264).
+  useReadNextSync();
   const notice = useReaderStore((s) => s.notice);
   const noticeToast = useMemo(() => (notice ? { text: notice } : null), [notice]);
   const closeNotice = useCallback(() => useReaderStore.getState().setNotice(null), []);
@@ -383,6 +387,9 @@ export default function App() {
       // (its own step, past the point `onLibraryExtractDone`'s refetch
       // already ran) -- only published when a cover was actually written,
       // so there's no "missing cover" case to also handle here.
+      "read_next.changed": () => void useReadNextStore.getState().load(),
+      // Listened to its end: that can take a book off Read next.
+      "stats.changed": () => void useReadNextStore.getState().load(),
       "library.placed": () => void loadLibrary(),
       "library.not_placed": (data: { title: string }) =>
         useReaderStore.getState().setNotice(`“${data.title}” couldn't be put in your library folder. It stays in Uploads; Kotoba tries again later.`),
@@ -690,6 +697,7 @@ export default function App() {
       {phoneOpen && <PhonePanel onClose={() => setPhoneOpen(false)} />}
       <WelcomeDialog />
       <SetupDialog />
+      <NextBookToast />
       <Toast toast={noticeToast} onClose={closeNotice} />
       <UpdateToast
         onView={() => {

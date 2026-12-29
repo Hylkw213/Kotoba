@@ -291,6 +291,9 @@ export type LanguageImpact = components["schemas"]["LanguageImpact"];
  * (not trashed) books in shelf order. */
 export type Collection = components["schemas"]["Collection"];
 
+/** The Read next list (`GET /api/read-next`), first one first. */
+export type ReadNext = components["schemas"]["ReadNext"];
+
 /** One listening session (`POST /api/listening-sessions`). `device` is
  * always `"desktop"` today -- the phone reports via `NowPlaying` instead. */
 export type ListeningSessionPayload =

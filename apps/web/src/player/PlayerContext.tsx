@@ -89,6 +89,8 @@ export interface PlayerApi {
    * right now, no fetch needed). A cheap snapshot -- not reactive; callers
    * poll it (the player bar does, at 2 Hz). */
   getBufferedChunkIds: () => string[];
+  /** Opens a book and plays it from its own place; false when it didn't load. */
+  openAndPlay: (docId: string) => Promise<boolean>;
   /** Kotoba Connect: "Play here" -- pause the phone, then continue its book
    * on this computer at its spot. False when the phone has nothing loaded. */
   transferHere: () => Promise<boolean>;

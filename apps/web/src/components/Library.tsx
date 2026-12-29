@@ -25,6 +25,8 @@ import { EditDetailsDialog } from "./EditDetailsDialog";
 import { AddToCollectionDialog } from "./AddToCollectionDialog";
 import { AddBooksToCollectionDialog } from "./AddBooksToCollectionDialog";
 import { SelectionBar } from "./SelectionBar";
+import { MoveMenuItems } from "./MoveMenuItems";
+import { OrderedCards } from "./OrderedCards";
 import { TRASH_RETENTION_DAYS } from "../lib/trash";
 import { Toast, type ToastMessage } from "./Toast";
 import { canPrepareRest } from "../lib/collections";
@@ -35,7 +37,9 @@ import { EditionDialog } from "./EditionDialog";
 import { useModelsStore } from "../store/models";
 import { sectionsFor, seriesLabel, type LibrarySection } from "../lib/libraryGrouping";
 import { useAudioStore } from "../store/audio";
+import { moveTo } from "../lib/dragReorder";
 import { useLongPress } from "../lib/longPress";
+import { useReadNextStore } from "../store/readNext";
 import {
   IconCheck,
   IconClose,
@@ -44,6 +48,7 @@ import {
   IconTranslation,
   IconEllipsis,
   IconMoveUp,
+  IconNavBooks,
   IconPauseMini,
   IconPlayMini,
   IconRefresh,
@@ -316,10 +321,12 @@ export function Library({
   emptyMessage = "No documents yet — upload a book or document to get started.",
   header,
   heading,
+  headingNote,
   intro,
   arrange = sectionsFor,
   folded = NONE_FOLDED,
   onFold,
+  onReorder,
   note,
   uploads = false,
   selecting: selectingProp,
@@ -345,6 +352,8 @@ export function Library({
   /** A section heading ("All books") rendered above the cards, after
    * `header`, spanning every column. */
   heading?: string;
+  /** A quiet line beside the `heading`. */
+  headingNote?: string;
   /** Instead of a `heading`: a line that says what these books are. */
   intro?: string;
   /** Puts the books in order, under headers when they are grouped
@@ -354,6 +363,9 @@ export function Library({
    * some. */
   folded?: ReadonlySet<string>;
   onFold?: (sections: string[], fold: boolean) => void;
+  /** The user puts the books in order (dragged, or from a book's menu):
+   * saves a new one. */
+  onReorder?: (docIds: string[]) => void;
   /** More lines under a book (the Learning collection: its translation,
    * with how many of its words are known). */
   note?: (doc: Document) => { lines: string[]; title?: string };
@@ -380,6 +392,7 @@ export function Library({
   const enqueueGeneration = useReaderStore((s) => s.enqueueGeneration);
   const dequeueGeneration = useReaderStore((s) => s.dequeueGeneration);
   const enqueueGenerationBatch = useReaderStore((s) => s.enqueueGenerationBatch);
+  const readNext = useReadNextStore((s) => s.ids);
 
   // ---- Selection mode ----
   const [selectingLocal, setSelectingLocal] = useState(false);
@@ -406,8 +419,7 @@ export function Library({
   // selected: nothing else can be prepared.
   const sections = arrange(documents);
   const isFolded = (sec: LibrarySection) => sec.heading != null && folded.has(sec.key);
-  // Once each: a book in two collections is under both.
-  const shownDocs = [...new Set(sections.filter((sec) => !isFolded(sec)).flatMap((sec) => sec.docs))];
+  const shownDocs = sections.filter((sec) => !isFolded(sec)).flatMap((sec) => sec.docs);
   const orderedReady = shownDocs.filter((d) => d.status === "ready");
   const orderedReadyRef = useRef(orderedReady);
   orderedReadyRef.current = orderedReady;
@@ -612,6 +624,21 @@ export function Library({
     setToast({ text: `${ids.length === 1 ? "1 book" : `${ids.length} books`} marked as finished` });
   }
 
+  /** At the end of Read next, with the way to have it (or them) first. */
+  async function addToReadNext(docs: Document[]): Promise<void> {
+    const store = useReadNextStore.getState();
+    const others = readNext.some((id) => !docs.some((d) => d.id === id));
+    for (const d of docs) if (!(await store.put(d.id))) return;
+    if (selecting) exitSelection();
+    const firstFirst = async () => {
+      for (const [i, d] of docs.entries()) if (!(await store.put(d.id, i))) return;
+    };
+    setToast({
+      text: docs.length === 1 ? `Added “${docs[0].title}” to Read next` : `Added ${docs.length} books to Read next`,
+      action: others ? { label: "Put first", onClick: () => void firstFirst() } : undefined,
+    });
+  }
+
   /** What the bar asks before Delete: which books, and that Trash keeps them a while. */
   function deleteQuestion(): string {
     const one = selectedList.length === 1;
@@ -650,7 +677,7 @@ export function Library({
 
   // Per-card hamburger menu (prepare/re-extract/mark finished/delete) --
   // at most one open at a time, closed on an outside click or Escape.
-  /** The card whose menu is open: a book can have a card in several sections. */
+  /** The card whose menu is open. */
   const [openMenuCard, setOpenMenuCard] = useState<string | null>(null);
   // "Prepare" (⋯ menu and selection bar) opens the Prepare dialog whenever
   // there is something to choose there: another voice model (ADR 0038) or
@@ -747,6 +774,7 @@ export function Library({
               {intro}
             </Hint>
           )}
+          {heading && headingNote && !selecting && <Hint className="library-heading-note">{headingNote}</Hint>}
           {selecting ? groupButton(shownDocs, heading ?? "all") : foldAll}
         </div>
       )}
@@ -768,23 +796,35 @@ export function Library({
               </div>,
             ]
           : []),
-        ...(isFolded(section) ? [] : section.docs).map((doc) => {
+        ...(isFolded(section) ? [] : [section.docs.map((d) => d.id)]).map((ids) => {
+        const reorder = selecting ? undefined : onReorder;
+        return (
+        <OrderedCards key={`cards:${section.key}`} ids={ids} onReorder={reorder}>
+        {(dragProps) => section.docs.map((doc) => {
         const card = `${section.key}/${doc.id}`;
         const queueItem = generationQueueItem(generation, doc.id);
         const prepared =
           doc.status === "ready" && isPrepareOptIn(doc, queueItem)
             ? prepareState(synthesisProgress[doc.id], queueItem, generation?.paused ?? false, !!doc.prepare_from_sentence_id)
             : null;
+        const drag = dragProps(doc.id);
+        const hold = longPress.bind(() => {
+          if (selecting) toggleDoc(doc, false);
+          else startSelecting(doc);
+        });
+        const at = ids.indexOf(doc.id);
         return (
         <div
           key={card}
           className={`library-item library-card${doc.id === currentDocId ? " active" : ""}${selecting ? " selecting" : ""}${selecting && selectedIds.has(doc.id) ? " selected" : ""}`}
           data-doc-id={doc.id}
           tabIndex={selecting ? -1 : 0}
-          {...longPress.bind(() => {
-            if (selecting) toggleDoc(doc, false);
-            else startSelecting(doc);
-          })}
+          {...drag}
+          {...hold}
+          onPointerDown={(e) => {
+            hold.onPointerDown(e);
+            drag.onPointerDown?.(e);
+          }}
           // Shift-click selects books, not the page's text.
           onMouseDown={(e) => {
             if (e.shiftKey) e.preventDefault();
@@ -1035,6 +1075,19 @@ export function Library({
                     Move to All books
                   </MenuItem>
                 )}
+                {doc.status === "ready" && (
+                  <MenuItem
+                    data-action="read-next"
+                    onClick={() => {
+                      setOpenMenuCard(null);
+                      if (readNext.includes(doc.id)) void useReadNextStore.getState().remove(doc.id);
+                      else void addToReadNext([doc]);
+                    }}
+                    icon={<IconNavBooks />}
+                  >
+                    {readNext.includes(doc.id) ? "Remove from Read next" : "Add to Read next"}
+                  </MenuItem>
+                )}
                 <MenuItem
                   data-action="add-to-collection"
                   onClick={() => {
@@ -1045,6 +1098,21 @@ export function Library({
                 >
                   Add to collection…
                 </MenuItem>
+                {reorder && ids.length > 1 && (
+                  <>
+                    <MenuSeparator />
+                    <MoveMenuItems
+                      cards
+                      at={at}
+                      count={ids.length}
+                      onMove={(to) => {
+                        setOpenMenuCard(null);
+                        reorder(moveTo(ids, at, to));
+                      }}
+                    />
+                    <MenuSeparator />
+                  </>
+                )}
                 <MenuItem
                   data-action="reextract"
                   disabled={doc.status === "extracting"}
@@ -1128,6 +1196,9 @@ export function Library({
           </div>
         </div>
         );
+        })}
+        </OrderedCards>
+        );
         }),
       ])}
       </div>
@@ -1142,6 +1213,7 @@ export function Library({
           onConfirm={() => void runPrepare()}
           onCancelConfirm={() => setConfirmingLarge(false)}
           onAddToCollection={() => setBulkCollecting(true)}
+          onReadNext={() => void addToReadNext(selectedList)}
           onMarkFinished={() => void markSelectedFinished()}
           onDelete={() => setConfirmingDelete(true)}
           deleteQuestion={confirmingDelete && selectedList.length > 0 ? deleteQuestion() : null}

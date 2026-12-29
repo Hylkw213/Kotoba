@@ -8,7 +8,7 @@ export interface ToastMessage {
 }
 
 /** A quiet confirmation docked above the player bar: polite live region,
- * dismisses itself after `durationMs`. The region stays mounted (empty) so
+ * dismisses itself after `durationMs`, or with `null` stays until it is answered. The region stays mounted (empty) so
  * screen readers announce the text when it appears. */
 export function Toast({
   toast,
@@ -17,10 +17,10 @@ export function Toast({
 }: {
   toast: ToastMessage | null;
   onClose: () => void;
-  durationMs?: number;
+  durationMs?: number | null;
 }) {
   useEffect(() => {
-    if (!toast) return;
+    if (!toast || durationMs == null) return;
     const t = setTimeout(onClose, durationMs);
     return () => clearTimeout(t);
   }, [toast, onClose, durationMs]);
@@ -39,6 +39,11 @@ export function Toast({
               }}
             >
               {toast.action.label}
+            </Button>
+          )}
+          {durationMs == null && (
+            <Button variant="inverse" size="sm" onClick={onClose}>
+              Not now
             </Button>
           )}
         </div>

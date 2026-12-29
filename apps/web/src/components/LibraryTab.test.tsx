@@ -208,24 +208,33 @@ describe("adding books in the library", () => {
   });
 });
 
-describe("sorting and grouping the library", () => {
-  const trigger = (which: string) => box.querySelector<HTMLButtonElement>(`.library-tab-${which} button`)!;
+describe("sorting the library", () => {
+  const trigger = () => box.querySelector<HTMLButtonElement>(".library-tab-sort button")!;
   const choices = () => [...box.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+  const SORTS = ["Recently added", "Title", "Author", "Series"];
 
-  it.each([true, false])("are two choices, each marked and remembered (full page: %s)", async (fullPage) => {
+  it.each([true, false])("is one choice, marked and remembered (full page: %s)", async (fullPage) => {
     await show({ fullPage });
-    expect(trigger("sort").getAttribute("aria-label")).toBe("Sort library, Sort: Recently added");
-    act(() => trigger("sort").click());
-    expect(choices().map((c) => c.textContent)).toEqual(["Sort: Recently added", "Sort: Title"]);
-    act(() => choices()[1].click());
-    act(() => trigger("group").click());
-    expect(choices().map((c) => c.textContent)).toEqual(["None", "Reading status", "Collection", "Author", "Series"].map((g) => `Group: ${g}`));
-    expect(choices().map((c) => c.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false", "false"]);
-    act(() => choices()[3].click());
+    expect(trigger().getAttribute("aria-label")).toBe("Sort library, Sort: Recently added");
+    act(() => trigger().click());
+    expect(choices().map((c) => c.textContent)).toEqual(SORTS);
+    expect(choices().map((c) => c.getAttribute("aria-checked"))).toEqual(["true", "false", "false", "false"]);
+    act(() => choices()[2].click());
     act(() => root.unmount());
     root = createRoot(box);
     await show({ fullPage });
-    expect(trigger("sort").getAttribute("aria-label")).toBe("Sort library, Sort: Title");
-    expect(trigger("group").getAttribute("aria-label")).toBe("Group library, Group: Author");
+    expect(trigger().getAttribute("aria-label")).toBe("Sort library, Sort: Author");
+  });
+
+  it("has My order with one collection shown, and waits without it", async () => {
+    localStorage.setItem("library.shelf", "c:c1");
+    await show();
+    act(() => trigger().click());
+    expect(choices().map((c) => c.textContent)).toEqual([...SORTS, "My order"]);
+    act(() => choices()[4].click());
+    expect(trigger().getAttribute("aria-label")).toBe("Sort library, Sort: My order");
+    act(() => box.querySelector<HTMLButtonElement>(".filter-clear")!.click());
+    expect(trigger().getAttribute("aria-label")).toBe("Sort library, Sort: Recently added");
+    expect(localStorage.getItem("library.sort")).toBe("custom");
   });
 });

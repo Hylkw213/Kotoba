@@ -2,7 +2,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Document } from "../api/types";
-import { arrowState, ContinueRow, selectContinueItems } from "./ContinueRow";
+import { arrowState } from "./BookRow";
+import { ContinueRow, selectContinueItems } from "./ContinueRow";
 
 const NOW = Date.parse("2026-11-21T12:00:00Z");
 const daysAgo = (n: number) => new Date(NOW - n * 86400000).toISOString();

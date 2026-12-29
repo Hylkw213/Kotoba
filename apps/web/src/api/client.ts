@@ -9,6 +9,7 @@ import type {
   Stats,
   BookmarkCreate,
   Collection,
+  ReadNext,
   Document,
   NowPlaying,
   ConnectCommand,
@@ -138,6 +139,28 @@ export async function deleteCollection(id: string): Promise<void> {
 
 export function reorderCollections(ids: string[]): Promise<Collection[]> {
   return request<Collection[]>("/api/collections/order", { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify({ ids }) });
+}
+
+/** The books in a collection. `ids` may be part of them: the others keep their place. */
+export function reorderCollectionBooks(id: string, ids: string[]): Promise<Collection> {
+  return request<Collection>(`/api/collections/${id}/order`, { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify({ ids }) });
+}
+
+export function getReadNext(): Promise<ReadNext> {
+  return request<ReadNext>("/api/read-next");
+}
+
+/** Adds the book, or moves it, to `position` (0 = first); at the end without one. */
+export function putReadNext(docId: string, position?: number): Promise<ReadNext> {
+  return request<ReadNext>(`/api/read-next/items/${docId}${position == null ? "" : `?position=${position}`}`, { method: "PUT" });
+}
+
+export function removeReadNext(docId: string): Promise<ReadNext> {
+  return request<ReadNext>(`/api/read-next/items/${docId}`, { method: "DELETE" });
+}
+
+export function reorderReadNext(ids: string[]): Promise<ReadNext> {
+  return request<ReadNext>("/api/read-next/order", { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify({ ids }) });
 }
 
 export function addToCollection(id: string, docId: string): Promise<Collection> {

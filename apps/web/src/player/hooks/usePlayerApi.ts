@@ -14,6 +14,7 @@ import { getSkipState, type PlayerRuntime } from "../playerRuntime";
 import { isBlockSkipped } from "../textIndex";
 import { toggleBookmarkAtCurrentSpot } from "../bookmarkActions";
 import { ensurePrefetcherForSettings, refreshChunkDurations } from "./usePrefetch";
+import { openAt } from "../../connect/commands";
 import { transferHere, transferToPhone } from "../../connect/transfer";
 
 type PlayerMethods = Omit<PlayerApi, "isReady" | "volume">;
@@ -55,6 +56,7 @@ function createPlayerMethods(rt: PlayerRuntime): PlayerMethods {
     wordsForChunk: (chunkId) => decodedChunks.get(chunkId)?.words,
     timingSourceForChunk: (chunkId) => decodedChunks.get(chunkId)?.timingSource,
     getBufferedChunkIds: () => rt.engine?.getBufferedChunkIds() ?? [],
+    openAndPlay: (docId) => openAt(rt, { docId, autoplay: true }),
     transferHere: () => transferHere(rt),
     transferToPhone: () => transferToPhone(rt),
     setVolume: (v) => {

@@ -64,7 +64,7 @@ describe("matchesShelf", () => {
       doc({ id: "2", title: "B", author: "Y" }),
       doc({ id: "3", title: "C", author: "X", collection_ids: ["k"] }),
     ];
-    const sections = sectionsFor(books.filter((d) => matchesShelf(d, collectionSelection("k"))), { group: "author", sort: "title" });
+    const sections = sectionsFor(books.filter((d) => matchesShelf(d, collectionSelection("k"))), { sort: "author" });
     expect(sections.map((s) => [s.heading, s.docs.map((d) => d.id)])).toEqual([["X", ["1", "3"]]]);
   });
 });

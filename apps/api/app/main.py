@@ -27,7 +27,7 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from app.config import get_api_token
 from app import json_body, openapi_errors
-from app.routers import audio, bookmarks, collections, documents, engines, events, exports, learning, library, phone, settings, stats, storage
+from app.routers import audio, bookmarks, collections, documents, engines, events, exports, learning, library, phone, read_next, settings, stats, storage
 from app.routers import backup as backup_router
 from app.routers import generation as generation_router
 from app.routers import lifecycle
@@ -77,6 +77,7 @@ app.include_router(settings.router)
 app.include_router(library.router)
 app.include_router(bookmarks.router)
 app.include_router(collections.router)
+app.include_router(read_next.router)
 app.include_router(learning.router)
 app.include_router(stats.router)
 app.include_router(generation_router.router)

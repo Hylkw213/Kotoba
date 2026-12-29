@@ -413,6 +413,17 @@ CREATE TABLE IF NOT EXISTS collection_items (
 );
 CREATE INDEX IF NOT EXISTS idx_collection_items_doc ON collection_items (document_id);
 
+-- "Read next" (app/services/next_books.py): the books to read next, in the
+-- user's own order. A finished book keeps its row and is left out of the list,
+-- so "Mark as unfinished" puts it back. `again` = 1: it was finished already
+-- when it was added, to read it again. SCHEMA_VERSION 56.
+CREATE TABLE IF NOT EXISTS read_next (
+    document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    added_at TEXT NOT NULL,
+    again INTEGER NOT NULL DEFAULT 0
+);
+
 -- "Listening stats" (listening-features-plan item 9). One row per listening
 -- session (not per tick); `id` is a client uuid so a resync upserts instead of
 -- double counting. `listened_s` is wall-clock playing time, `content_s` the

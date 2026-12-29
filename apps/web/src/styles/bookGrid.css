@@ -31,6 +31,8 @@
 
 .library-intro { margin: 0; }
 
+.library-heading-note { margin: 0 auto 0 0; }
+
 .library-heading {
   margin: var(--space-2) 0 calc(-1 * var(--space-4));
 }
@@ -147,4 +149,24 @@
 .library-section-heading {
   margin: 0;
   padding-bottom: var(--space-3);
+}
+
+/* Books dragged into order (lib/dragReorder.ts): the others make room. */
+.library-item[data-reordering],
+.read-next-item[data-reordering] {
+  cursor: grabbing;
+  transition: transform 140ms ease-out;
+}
+
+.library-item[data-dragging],
+.read-next-item[data-dragging] {
+  z-index: 5;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library-item[data-reordering],
+  .read-next-item[data-reordering] {
+    transition: none;
+  }
 }

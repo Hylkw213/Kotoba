@@ -11,6 +11,14 @@ export interface RowBox {
   top: number;
   height: number;
 }
+export interface CardBox extends RowBox {
+  left: number;
+  width: number;
+}
+
+/** `list`: rows under each other. `row`: cards next to each other. `grid`:
+ * cards in lines. */
+export type ReorderLayout = "list" | "row" | "grid";
 
 /** Where row `from` lands after being dragged `dy` px: it passes a
  * neighbour once its leading edge is over that neighbour's middle. */
@@ -26,39 +34,63 @@ export function dropIndex(rows: RowBox[], from: number, dy: number): number {
   return from;
 }
 
+/** Where card `from` lands in a grid (or a row) after being dragged `dx`, `dy`
+ * px: in the place its middle is closest to. */
+export function dropPlace(cards: CardBox[], from: number, dx: number, dy: number): number {
+  const x = cards[from].left + cards[from].width / 2 + dx;
+  const y = cards[from].top + cards[from].height / 2 + dy;
+  const distance = (b: CardBox) => Math.hypot(b.left + b.width / 2 - x, b.top + b.height / 2 - y);
+  let best = from;
+  cards.forEach((b, i) => {
+    if (distance(b) < distance(cards[best])) best = i;
+  });
+  return best;
+}
+
+/** The place card `i` makes room to while `from` is held over `to`. */
+export function placeOf(i: number, from: number, to: number): number {
+  if (i > from && i <= to) return i - 1;
+  if (i < from && i >= to) return i + 1;
+  return i;
+}
+
 export function moveTo<T>(list: T[], from: number, to: number): T[] {
   const next = [...list];
   next.splice(to, 0, ...next.splice(from, 1));
   return next;
 }
 
-function scrollerOf(el: HTMLElement): HTMLElement | null {
+function scrollerOf(el: HTMLElement, across: boolean): HTMLElement | null {
   for (let p = el.parentElement; p; p = p.parentElement) {
-    if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight) return p;
+    const style = getComputedStyle(p);
+    if (/auto|scroll/.test(across ? style.overflowX : style.overflowY) && (across ? p.scrollWidth > p.clientWidth : p.scrollHeight > p.clientHeight))
+      return p;
   }
   return null;
 }
 
 /**
- * Reorder a vertical list by dragging a whole row with the mouse: no handle.
+ * Reorder a list (or, with `layout`, a row or grid of cards) by dragging a
+ * whole row with the mouse: no handle.
  * Spread `rowProps(id)` on each row; `onReorder` gets the new id order when a
  * row is dropped somewhere else. A press without movement stays a click, a
  * press inside `ignore` (a row's menu) never drags, Escape puts the row back,
  * and a list that changes mid-drag ends the drag. Touch keeps scrolling.
+ * `disabled`: nothing can be dragged now.
  */
 export function useDragReorder(
   ids: string[],
   onReorder: (ids: string[], movedId: string) => void,
-  { ignore }: { ignore?: string } = {},
+  { ignore, layout = "list", disabled = false }: { ignore?: string; layout?: ReorderLayout; disabled?: boolean } = {},
 ) {
   const rows = useRef(new Map<string, HTMLElement>());
-  const [drag, setDrag] = useState<{ id: string; from: number; to: number; dy: number; step: number } | null>(null);
+  const [drag, setDrag] = useState<{ id: string; from: number; to: number; dx: number; dy: number; boxes: CardBox[] } | null>(null);
   const latest = useRef({ ids, onReorder });
   latest.current = { ids, onReorder };
   const stop = useRef<(() => void) | null>(null);
 
   const key = ids.join("\n");
-  useEffect(() => () => stop.current?.(), [key]);
+  useEffect(() => () => stop.current?.(), [key, disabled]);
 
   const onPointerDown = useCallback(
     (id: string, e: ReactPointerEvent<HTMLElement>) => {
@@ -68,8 +100,10 @@ export function useDragReorder(
       const from = startIds.indexOf(id);
       const row = e.currentTarget;
       const { pointerId, clientX: x0, clientY: y0 } = e;
+      const across = layout === "row";
+      let x = x0;
       let y = y0;
-      let boxes: RowBox[] | null = null;
+      let boxes: CardBox[] | null = null;
       let scroller: HTMLElement | null = null;
       let scroll0 = 0;
       let to = from;
@@ -77,32 +111,37 @@ export function useDragReorder(
 
       const update = () => {
         if (!boxes) return;
-        const dy = y - y0 + (scroller ? scroller.scrollTop - scroll0 : 0);
-        to = dropIndex(boxes, from, dy);
-        setDrag({ id, from, to, dy, step: boxes[from].height });
+        const scrolled = scroller ? (across ? scroller.scrollLeft : scroller.scrollTop) - scroll0 : 0;
+        const dx = layout === "list" ? 0 : x - x0 + (across ? scrolled : 0);
+        const dy = across ? 0 : y - y0 + scrolled;
+        to = layout === "list" ? dropIndex(boxes, from, dy) : dropPlace(boxes, from, dx, dy);
+        setDrag({ id, from, to, dx, dy, boxes });
       };
       const autoScroll = () => {
         if (scroller) {
           const r = scroller.getBoundingClientRect();
-          const over = y < r.top + EDGE_PX ? y - (r.top + EDGE_PX) : Math.max(0, y - (r.bottom - EDGE_PX));
+          const [at, start, end] = across ? [x, r.left, r.right] : [y, r.top, r.bottom];
+          const over = at < start + EDGE_PX ? at - (start + EDGE_PX) : Math.max(0, at - (end - EDGE_PX));
           if (over !== 0) {
-            const before = scroller.scrollTop;
-            scroller.scrollTop += Math.max(-1, Math.min(1, over / EDGE_PX)) * MAX_SCROLL_PX;
-            if (scroller.scrollTop !== before) update();
+            const side = across ? "scrollLeft" : "scrollTop";
+            const before = scroller[side];
+            scroller[side] += Math.max(-1, Math.min(1, over / EDGE_PX)) * MAX_SCROLL_PX;
+            if (scroller[side] !== before) update();
           }
         }
         frame = requestAnimationFrame(autoScroll);
       };
       const onMove = (ev: PointerEvent) => {
         if (ev.pointerId !== pointerId) return;
+        x = ev.clientX;
         y = ev.clientY;
         if (!boxes) {
-          if (Math.hypot(ev.clientX - x0, y - y0) < START_PX) return;
+          if (Math.hypot(x - x0, y - y0) < START_PX) return;
           const found = startIds.map((i) => rows.current.get(i)?.getBoundingClientRect());
           if (found.some((b) => !b)) return end();
-          boxes = found.map((b) => ({ top: b!.top, height: b!.height }));
-          scroller = scrollerOf(row);
-          scroll0 = scroller?.scrollTop ?? 0;
+          boxes = found.map((b) => ({ top: b!.top, height: b!.height, left: b!.left, width: b!.width }));
+          scroller = scrollerOf(row, across);
+          scroll0 = (across ? scroller?.scrollLeft : scroller?.scrollTop) ?? 0;
           try {
             row.setPointerCapture?.(pointerId);
           } catch {
@@ -149,15 +188,19 @@ export function useDragReorder(
       window.addEventListener("keydown", onKey, true);
       stop.current = end;
     },
-    [ignore],
+    [ignore, layout],
   );
 
   const rowProps = (id: string) => {
     const i = ids.indexOf(id);
     let style: CSSProperties | undefined;
-    if (drag?.id === id) style = { transform: `translateY(${drag.dy}px)` };
-    else if (drag && i > drag.from && i <= drag.to) style = { transform: `translateY(${-drag.step}px)` };
-    else if (drag && i < drag.from && i >= drag.to) style = { transform: `translateY(${drag.step}px)` };
+    if (drag?.id === id) style = { transform: drag.dx ? `translate(${drag.dx}px, ${drag.dy}px)` : `translateY(${drag.dy}px)` };
+    else if (drag) {
+      const to = placeOf(i, drag.from, drag.to);
+      const [own, next] = [drag.boxes[i], drag.boxes[to]];
+      if (to !== i && layout === "list") style = { transform: `translateY(${(to - i) * drag.boxes[drag.from].height}px)` };
+      else if (to !== i) style = { transform: `translate(${next.left - own.left}px, ${next.top - own.top}px)` };
+    }
     return {
       ref: (el: HTMLElement | null) => {
         if (el) rows.current.set(id, el);
@@ -165,7 +208,10 @@ export function useDragReorder(
       },
       style,
       "data-dragging": drag?.id === id || undefined,
-      onPointerDown: (e: ReactPointerEvent<HTMLElement>) => onPointerDown(id, e),
+      "data-reordering": drag != null || undefined,
+      onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
+        if (!disabled) onPointerDown(id, e);
+      },
       // The browser's own drag (a cover image) would take the pointer away.
       onDragStart: (e: { preventDefault: () => void }) => e.preventDefault(),
     };

@@ -16,12 +16,14 @@ const isTyped = (e: KeyboardEvent) => e.key.length === 1 && !e.ctrlKey && !e.met
  * looks like a <Select>, as wide as its longest choice. The keys are a native
  * select's: Enter, Space and the up and down arrows open it, typing jumps to
  * the choice that starts with it. `options` are `[value, label]` pairs in
- * groups, with a line between two groups. */
+ * groups, with a line between two groups. `prefix` goes before the choice on
+ * the button only ("Sort: "). */
 export function SelectMenu<V extends string>({
   label,
   options,
   value,
   onChange,
+  prefix = "",
   size,
   className,
 }: {
@@ -30,6 +32,7 @@ export function SelectMenu<V extends string>({
   options: readonly (readonly (readonly [V, string])[])[];
   value: V;
   onChange: (value: V) => void;
+  prefix?: string;
   /** As on <Select>. */
   size?: "sm" | "md";
   /** Feature class: layout only. */
@@ -39,7 +42,7 @@ export function SelectMenu<V extends string>({
   const listRef = useRef<HTMLDivElement>(null);
   const typed = useRef({ text: "", at: 0 });
   const all = options.flat();
-  const chosen = all.find(([v]) => v === value)?.[1] ?? "";
+  const chosen = prefix + (all.find(([v]) => v === value)?.[1] ?? "");
 
   /** Focus the choice that starts with what was typed. The same letter again
    * goes to the next one with it. */
@@ -100,7 +103,7 @@ export function SelectMenu<V extends string>({
         {/* Unseen: they keep it as wide as the longest choice. */}
         {all.map(([v, text]) => (
           <span key={v} className="ui-select-menu-sizer" aria-hidden="true">
-            {text}
+            {prefix + text}
           </span>
         ))}
       </button>

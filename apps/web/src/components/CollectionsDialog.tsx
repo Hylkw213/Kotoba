@@ -5,6 +5,7 @@ import { useCollectionsStore } from "../store/collections";
 import { useReaderStore } from "../store/reader";
 import { Hint, IconButton, InlineConfirm, Menu, MenuItem, MenuSeparator, cx, useDropdown } from "../ui";
 import { IconEllipsis } from "../ui/icons";
+import { MoveMenuItems } from "./MoveMenuItems";
 import { CollectionsFrame, NameRow, useRun } from "./CollectionsFrame";
 
 /** "Collections" manage dialog. A row is a name and count, with what can be
@@ -99,18 +100,7 @@ export function CollectionsDialog({ onClose }: { onClose: () => void }) {
                 {canMove(searching) && (
                   <>
                     <MenuSeparator />
-                    <MenuItem disabled={at === 0} onSelect={() => move(c.id, 0)}>
-                      Move to top
-                    </MenuItem>
-                    <MenuItem disabled={at === 0} onSelect={() => move(c.id, at - 1)}>
-                      Move up
-                    </MenuItem>
-                    <MenuItem disabled={at === ordered.length - 1} onSelect={() => move(c.id, at + 1)}>
-                      Move down
-                    </MenuItem>
-                    <MenuItem disabled={at === ordered.length - 1} onSelect={() => move(c.id, ordered.length - 1)}>
-                      Move to bottom
-                    </MenuItem>
+                    <MoveMenuItems at={at} count={ordered.length} onMove={(to) => move(c.id, to)} />
                   </>
                 )}
                 <MenuSeparator />

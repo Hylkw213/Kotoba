@@ -624,6 +624,13 @@ class IdList(BaseModel):
     ids: list[str]
 
 
+class ReadNext(BaseModel):
+    """The books to read next, first one first (`routers/read_next.py`):
+    without the finished and the trashed ones."""
+
+    document_ids: list[str]
+
+
 class ListeningSession(BaseModel):
     """One listening session (`routers/stats.py`). The client makes the id
     and re-posts the same session as it grows (a flush every minute), so the

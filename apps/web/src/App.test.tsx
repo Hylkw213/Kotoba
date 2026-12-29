@@ -144,6 +144,7 @@ vi.mock("./components/AddToLearningDialog", () => ({
 vi.mock("./components/WordsTab", () => ({ WordsTab: () => <div data-testid="words" /> }));
 
 vi.mock("./api/client", () => ({
+  getReadNext: async () => ({ document_ids: [] }),
   syncLibrary: (...args: unknown[]) => mockSyncLibrary(...args),
   getLibraryStatus: (...args: unknown[]) => mockGetLibraryStatus(...args),
   getLibraryTidy: async () => ({ enabled: true, confirmed: true, moves: [], pending: 0, pdf: 0, calibre: 0, uploads: 0, undoable: 0 }),

@@ -1,30 +1,23 @@
-/** Library sort and grouping (listening plan #8): two choices. Grouping puts
- * the books under headers that fold; sorting is the order inside them. Pure so it is easy to test; the
+/** Library sort (listening plan #8): one choice. By author or series puts the
+ * books under headers that fold. Pure so it is easy to test; the
  * grid (`Library.tsx`) just renders what this returns. */
 
 import type { Document } from "../api/types";
 import { normalizeForSearch } from "./bookSearch";
-import { SMART_SHELVES, matchesShelf, type CollectionShelf, type StatusShelf } from "./collections";
 
-export type LibrarySort = "recent" | "title";
-export type LibraryGroup = "none" | "status" | "collection" | "author" | "series";
+/** `custom`: the order the user gave the books of a collection. */
+export type LibrarySort = "recent" | "title" | "author" | "series" | "custom";
 
 export const LIBRARY_SORT_LABELS: Record<LibrarySort, string> = {
   recent: "Recently added",
   title: "Title",
-};
-
-export const LIBRARY_GROUP_LABELS: Record<LibraryGroup, string> = {
-  none: "None",
-  status: "Reading status",
-  collection: "Collection",
   author: "Author",
   series: "Series",
+  custom: "My order",
 };
 
 export const UNKNOWN_AUTHOR = "Unknown author";
 export const NO_SERIES = "Not in a series";
-export const NO_COLLECTION = "Not in a collection";
 
 export interface LibrarySection {
   key: string;
@@ -98,58 +91,32 @@ function groupBy(
   }));
 }
 
-/** Under fixed headers, in their order, without the empty ones. A book can be
- * under several (it is in two collections). */
-function groupUnder(
-  docs: Document[],
-  headers: { key: string; heading: string; has: (d: Document) => boolean }[],
-  rest: string,
-): LibrarySection[] {
-  const sections = headers.map((h) => ({ key: h.key, heading: h.heading, docs: docs.filter(h.has) }));
-  const placed = new Set(sections.flatMap((s) => s.docs));
-  return [...sections, { key: REST, heading: rest, docs: docs.filter((d) => !placed.has(d)) }].filter((s) => s.docs.length > 0);
+/** `docs` as `ids` has them; a book that isn't in it comes last. */
+function byOwnOrder(docs: Document[], ids: readonly string[] = []): Document[] {
+  const at = new Map(ids.map((id, i) => [id, i]));
+  const place = (d: Document) => at.get(d.id) ?? ids.length;
+  return docs.slice().sort((a, b) => place(a) - place(b));
 }
 
-/** What is being read first, then what could be next. */
-const STATUS_ORDER: StatusShelf[] = ["in-progress", "not-started", "finished"];
-
 /** `docs` in the incoming order (the API's newest-first) unless `sort` says
- * otherwise. Series are always in reading order, and by title an author's
- * series come before the other books. `collections` are the headers of the
- * collection grouping: all of them, or the ones that are filtered on. */
+ * otherwise. Series are in reading order, and an author's series come before
+ * the other books. `custom` takes the books as `order` has them. */
 export function sectionsFor(
   docs: Document[],
-  {
-    sort = "recent",
-    group = "none",
-    collections = [],
-  }: { sort?: LibrarySort; group?: LibraryGroup; collections?: { shelf: CollectionShelf; name: string }[] } = {},
+  { sort = "recent", order }: { sort?: LibrarySort; order?: readonly string[] } = {},
 ): LibrarySection[] {
-  const byTitle = sort === "title";
-  const sorted = byTitle ? docs.slice().sort((a, b) => cmp(a.title, b.title)) : docs;
-  switch (group) {
+  const one = (sorted: Document[]) => [{ key: "all", heading: null, docs: sorted }];
+  switch (sort) {
     case "author":
-      return groupBy(sorted, (d) => d.author ?? null, UNKNOWN_AUTHOR, byTitle ? byAuthorOrder : () => 0);
+      return groupBy(docs, (d) => d.author ?? null, UNKNOWN_AUTHOR, byAuthorOrder);
     case "series":
-      return groupBy(sorted, (d) => d.series ?? null, NO_SERIES, (a, b) => (a.series ? bySeriesOrder(a, b) : 0));
-    case "status":
-      return groupUnder(
-        sorted,
-        STATUS_ORDER.map((id) => ({
-          key: id,
-          heading: SMART_SHELVES.find((s) => s.id === id)!.label,
-          has: (d) => matchesShelf(d, id),
-        })),
-        "",
-      );
-    case "collection":
-      return groupUnder(
-        sorted,
-        collections.map((c) => ({ key: c.shelf, heading: c.name, has: (d) => matchesShelf(d, c.shelf) })),
-        NO_COLLECTION,
-      );
+      return groupBy(docs, (d) => d.series ?? null, NO_SERIES, bySeriesOrder);
+    case "title":
+      return one(docs.slice().sort((a, b) => cmp(a.title, b.title)));
+    case "custom":
+      return one(byOwnOrder(docs, order));
     default:
-      return [{ key: "all", heading: null, docs: sorted }];
+      return one(docs);
   }
 }
 
@@ -183,30 +150,24 @@ function write(key: string, value: string): void {
   }
 }
 
-/** "author" and "series" were sorts before grouping was its own choice; they
- * had the books in title order. */
-const wasGroup = (v: string | null): v is "author" | "series" => v === "author" || v === "series";
-
 export function loadStoredSort(): LibrarySort {
-  const v = read(SORT_KEY);
-  return v === "title" || wasGroup(v) ? "title" : "recent";
+  // Test builds of 1.1.1 had grouping as a choice of its own.
+  const group = read(GROUP_KEY);
+  const v = group === "author" || group === "series" ? group : read(SORT_KEY);
+  return v != null && Object.hasOwn(LIBRARY_SORT_LABELS, v) ? (v as LibrarySort) : "recent";
 }
 
-export function loadStoredGroup(): LibraryGroup {
-  const v = read(GROUP_KEY);
-  if (v != null && Object.hasOwn(LIBRARY_GROUP_LABELS, v)) return v as LibraryGroup;
-  const old = read(SORT_KEY);
-  return wasGroup(old) ? old : "none";
-}
-
-/** Together: storing the sort alone would lose a grouping kept in it. */
-export function storeArrangement(sort: LibrarySort, group: LibraryGroup): void {
+export function storeSort(sort: LibrarySort): void {
   write(SORT_KEY, sort);
-  write(GROUP_KEY, group);
+  try {
+    window.localStorage.removeItem(GROUP_KEY);
+  } catch {
+    /* display preference only */
+  }
 }
 
-/** The folded sections, as `<group>:<section key>`: each grouping keeps its own. */
-export const foldKey = (group: LibraryGroup, section: string): string => `${group}:${section}`;
+/** The folded sections, as `<sort>:<section key>`: author and series each keep their own. */
+export const foldKey = (sort: LibrarySort, section: string): string => `${sort}:${section}`;
 
 export function loadFolded(): Set<string> {
   try {

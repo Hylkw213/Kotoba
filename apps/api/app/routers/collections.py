@@ -1,6 +1,7 @@
 """Collections (user shelves): `GET/POST /api/collections`,
 `PATCH/DELETE /api/collections/{id}`, `PUT /api/collections/order`,
-`PUT/DELETE /api/collections/{id}/items/{doc_id}`.
+`PUT/DELETE /api/collections/{id}/items/{doc_id}`,
+`PUT /api/collections/{id}/order` (the books in it).
 
 Deleting a collection never deletes books. Trashing a book keeps its
 `collection_items` rows; every listing filters on `documents.deleted_at`, so
@@ -20,6 +21,7 @@ from app.models import Collection, CollectionCreate, CollectionUpdate, IdList
 from app.services import library_sync
 from app.services.documents import fetch_doc_row
 from app.services.events import GLOBAL_TOPIC
+from app.services.own_order import reordered
 from app.json_body import StrictJSONRoute
 
 router = APIRouter(route_class=StrictJSONRoute, prefix="/api/collections", tags=["collections"])
@@ -111,6 +113,27 @@ async def reorder_collections(body: IdList, request: Request) -> list[Collection
             await tx.execute("UPDATE collections SET sort_order = ? WHERE id = ?", (n, cid))
     await _changed(request)
     return await _list(db)
+
+
+@router.put("/{collection_id}/order", response_model=Collection)
+async def reorder_items(collection_id: str, body: IdList, request: Request) -> Collection:
+    """The listed books change places among themselves; the others (hidden by
+    a filter, in the trash) keep theirs."""
+    db: Database = request.app.state.db
+    async with db.transaction() as tx:
+        await _require(tx, collection_id)
+        cur = await tx.execute(
+            "SELECT document_id FROM collection_items WHERE collection_id = ? ORDER BY sort_order, added_at, document_id",
+            (collection_id,),
+        )
+        for n, doc_id in enumerate(reordered([r["document_id"] for r in await cur.fetchall()], body.ids)):
+            await tx.execute(
+                "UPDATE collection_items SET sort_order = ? WHERE collection_id = ? AND document_id = ?",
+                (n, collection_id, doc_id),
+            )
+    # Not `_changed`: the order moves no files.
+    await request.app.state.bus.publish(GLOBAL_TOPIC, "collections.changed", {})
+    return await _get(db, collection_id)
 
 
 @router.patch("/{collection_id}", response_model=Collection)

@@ -30,7 +30,7 @@ from app.models import (
     PositionUpdate,
     SentencePositions,
 )
-from app.services import audio_store, book_details, chunk_store, doc_language, export, generation, library_sync, mixed_voices, reading_progress, trash, voice_making
+from app.services import audio_store, book_details, chunk_store, doc_language, export, generation, library_sync, mixed_voices, next_books, reading_progress, trash, voice_making
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.documents import (
     DOC_COLS,
@@ -678,6 +678,8 @@ async def update_document_settings(
                         + " WHERE id = ?",
                         ((now_iso(), doc_id) if update.finished else (doc_id,)),
                     )
+                    if update.finished:
+                        await next_books.finished_tx(tx, doc_id)
                 # `background_synthesis` is NOT a bare column write like the fields
                 # above -- it must also keep `queue_position` in step (the invariant
                 # `app/services/generation.py` owns) and its flip is a queue mutation,

@@ -5,6 +5,7 @@ import { AddToLearningDialog } from "./AddToLearningDialog";
 import type { Document, LibraryStatus } from "../api/types";
 import { useReaderStore } from "../store/reader";
 import { ContinueRow } from "./ContinueRow";
+import { ReadNextRow } from "./ReadNextRow";
 import { Library } from "./Library";
 import { BannerSlot } from "./bannerSlot";
 import { LibraryFilters } from "./LibraryFilters";
@@ -22,17 +23,14 @@ import {
   type ShelfContext,
 } from "../lib/collections";
 import {
-  LIBRARY_GROUP_LABELS,
   LIBRARY_SORT_LABELS,
   foldKey,
   loadFolded,
-  loadStoredGroup,
   loadStoredSort,
   matchesLibraryQuery,
   sectionsFor,
-  storeArrangement,
+  storeSort,
   storeFolded,
-  type LibraryGroup,
   type LibrarySort,
 } from "../lib/libraryGrouping";
 import { learningNote, referenceStatusText } from "../lib/referenceStatus";
@@ -41,9 +39,10 @@ import { useReferences } from "../lib/useReferences";
 import { normalizeForSearch } from "../lib/bookSearch";
 import { Button, ButtonRow, EmptyState, ErrorText, PageHeader, SearchField, SelectMenu, TextInput } from "../ui";
 
-const SORT_OPTIONS = [(["recent", "title"] as const).map((k) => [k, `Sort: ${LIBRARY_SORT_LABELS[k]}`] as const)];
-const groupOption = (k: LibraryGroup) => [k, `Group: ${LIBRARY_GROUP_LABELS[k]}`] as const;
-const GROUP_OPTIONS = [[groupOption("none")], (["status", "collection", "author", "series"] as const).map(groupOption)];
+const sortOption = (k: LibrarySort) => [k, LIBRARY_SORT_LABELS[k]] as const;
+const SORT_OPTIONS = [(["recent", "title", "author", "series"] as const).map(sortOption)];
+/** With one collection shown: also the order its books were put in. */
+const SORT_OPTIONS_COLLECTION = [...SORT_OPTIONS, [sortOption("custom")]];
 
 /** "All books" sidebar tab: every book, both the auto-imported contents of
  * the folder configured in Settings (`settings.library_folder_path`) and the
@@ -96,7 +95,6 @@ export function LibraryTab({
 
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<LibrarySort>(loadStoredSort);
-  const [group, setGroup] = useState<LibraryGroup>(loadStoredGroup);
   const [folded, setFolded] = useState(loadFolded);
   const page = learning ? "learning" : "library";
   const [shelves, setShelves] = useState(() => loadStoredShelves(page));
@@ -279,42 +277,39 @@ export function LibraryTab({
   const narrowed = ql !== "" || shownShelves.length > 0;
   const count = added.filter(matches).length;
 
+  // "My order" is a collection's: the one that is shown. Without it the
+  // choice waits.
+  const single = collections.find((c) => c.id === shownCollection);
+  const shownSort = sort === "custom" && !single ? "recent" : sort;
+
   const arrangement = (
-    <>
-      <SelectMenu
-        className="library-tab-group"
-        label="Group library"
-        options={GROUP_OPTIONS}
-        value={group}
-        onChange={(next) => {
-          setGroup(next);
-          storeArrangement(sort, next);
-        }}
-      />
-      <SelectMenu
-        className="library-tab-sort"
-        label="Sort library"
-        options={SORT_OPTIONS}
-        value={sort}
-        onChange={(next) => {
-          setSort(next);
-          storeArrangement(next, group);
-        }}
-      />
-    </>
+    <SelectMenu
+      className="library-tab-sort"
+      label="Sort library"
+      prefix="Sort: "
+      options={single ? SORT_OPTIONS_COLLECTION : SORT_OPTIONS}
+      value={shownSort}
+      onChange={(next) => {
+        setSort(next);
+        storeSort(next);
+      }}
+    />
   );
-  const groupHeaders = collections.map((c) => ({ shelf: collectionSelection(c.id), name: c.name })).filter((c) => shownCollections.length === 0 || shownCollections.includes(c.shelf));
-  const arrange = (docs: Document[]) => sectionsFor(docs, { sort, group, collections: groupHeaders });
+  const arrange = (docs: Document[]) => sectionsFor(docs, { sort: shownSort, order: single?.document_ids });
+  const reorder =
+    shownSort === "custom" && single
+      ? (ids: string[]) => void useCollectionsStore.getState().reorderBooks(single.id, ids)
+      : undefined;
   const fold = (sections: string[], on: boolean) => {
     const next = new Set(folded);
     for (const s of sections) {
-      if (on) next.add(foldKey(group, s));
-      else next.delete(foldKey(group, s));
+      if (on) next.add(foldKey(shownSort, s));
+      else next.delete(foldKey(shownSort, s));
     }
     setFolded(next);
     storeFolded(next);
   };
-  const prefix = foldKey(group, "");
+  const prefix = foldKey(shownSort, "");
   const foldedHere = new Set([...folded].filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length)));
 
   return (
@@ -372,21 +367,32 @@ export function LibraryTab({
           )
         }
         header={(selection) => (
-          <ContinueRow
-            docs={added}
-            currentDocId={currentDocId}
-            onSelect={onSelect}
-            hidden={narrowed}
-            selection={selection}
-          />
+          <>
+            <ContinueRow
+              docs={added}
+              currentDocId={currentDocId}
+              onSelect={onSelect}
+              hidden={narrowed}
+              selection={selection}
+            />
+            <ReadNextRow
+              docs={added}
+              currentDocId={currentDocId}
+              onSelect={onSelect}
+              hidden={narrowed}
+              selection={selection}
+            />
+          </>
         )}
         heading={!fullPage ? undefined : narrowed ? `${count} ${count === 1 ? "book" : "books"}` : learning ? undefined : "All books"}
+        headingNote={shownSort === "custom" ? "Drag books to change their order." : undefined}
         intro={
           learning && !narrowed
             ? "Books in a language you are learning, with a translation beside the text. Click a word in a book to see what it means."
             : undefined
         }
         arrange={arrange}
+        onReorder={reorder}
         // A search shows what it finds, also in a folded section.
         folded={ql ? undefined : foldedHere}
         onFold={ql ? undefined : fold}
