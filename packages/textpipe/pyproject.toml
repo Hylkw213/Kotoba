@@ -23,7 +23,7 @@ dependencies = [
     # PDF text/geometry/rendering (pdf_heuristic.py, ocr.py, covers.py):
     # Apache-2.0 / BSD-3-Clause, bundles PDFium. Replaced PyMuPDF (AGPL),
     # see ADR 0026.
-    "pypdfium2>=5.15.2",
+    "pypdfium2>=5.16.0",
     # OCR for scanned pages: a thin wrapper that runs the `tesseract`
     # program (installed in the apps/api image) as a subprocess. Apache-2.0.
     "pytesseract>=0.3.13",
@@ -34,7 +34,7 @@ dev = [
     "pytest",
     "reportlab",
     "pytest-xdist>=3.9",
-    "hypothesis>=6.173.3",
+    "hypothesis>=6.177.1",
     "pyright==1.1.414",
     "ruff==0.17.8",
 ]
