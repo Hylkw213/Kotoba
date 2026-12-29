@@ -22,6 +22,8 @@ class BookManifest {
     required this.chunks,
     this.startSentenceId,
     this.startChapterId,
+    this.skips,
+    this.textVersion,
     Map<String, double>? durations,
     DateTime? createdAt,
   }) : durations = durations ?? {},
@@ -39,6 +41,15 @@ class BookManifest {
   /// book was saved, so an offline, never-played book starts there too.
   final String? startSentenceId;
   final String? startChapterId;
+
+  /// The [DocSummary.skips] the chunks' `skipped` go by; null when saved by
+  /// an older app.
+  final String? skips;
+
+  /// The [DocSummary.textVersion] the chunks were made from; null when saved
+  /// by an older app. The book's text is fetched apart from them, and has a
+  /// version of its own.
+  final int? textVersion;
 
   /// Seconds of audio per chunk id, for the chunks saved so far.
   final Map<String, double> durations;
@@ -76,6 +87,8 @@ class BookManifest {
     'voice_id': voiceId,
     'start_sentence_id': startSentenceId,
     'start_chapter_id': startChapterId,
+    'skips': ?skips,
+    'text_version': ?textVersion,
     'created_at': createdAt.toIso8601String(),
     'durations': durations,
     'chunks': [
@@ -87,6 +100,7 @@ class BookManifest {
           'text_length': c.textLength,
           'chapter_id': c.chapterId,
           'skipped': c.skipped,
+          'hash': ?c.textHash,
         },
     ],
   };
@@ -98,6 +112,8 @@ class BookManifest {
     voiceId: j['voice_id'] as String,
     startSentenceId: j['start_sentence_id'] as String?,
     startChapterId: j['start_chapter_id'] as String?,
+    skips: j['skips'] as String?,
+    textVersion: (j['text_version'] as num?)?.toInt(),
     createdAt: DateTime.tryParse((j['created_at'] as String?) ?? ''),
     durations: {
       for (final e in ((j['durations'] as Map?) ?? const {}).entries)
@@ -115,6 +131,7 @@ class BookManifest {
           textLength: (c['text_length'] as num?)?.toInt() ?? 0,
           chapterId: c['chapter_id'] as String?,
           skipped: c['skipped'] == true,
+          textHash: c['hash'] as String?,
         ),
     ],
   );
@@ -376,13 +393,9 @@ class ChunkStore {
       if (old.existsSync()) old.renameSync(dir.path); // as it was
       rethrow;
     }
-    for (final id in [docId, next]) {
-      _index.remove(id);
-      _indexLoads.remove(id);
-    }
-    _hasBook
-      ..remove(next)
-      ..add(docId);
+    _forget(docId);
+    _forget(next);
+    _hasBook.add(docId);
     _moveTextBack(docId);
     unawaited(_deleteDir(old));
     return true;
@@ -402,6 +415,12 @@ class ChunkStore {
         final type = FileSystemEntity.typeSync(from);
         if (type == FileSystemEntityType.notFound ||
             FileSystemEntity.typeSync(to) != FileSystemEntityType.notFound) {
+          continue;
+        }
+        // The translation goes by its text; the new audio has another one
+        // when the old one stayed behind.
+        if (n.endsWith('.learning.json') &&
+            File(p.join(old.path, 'chunks.json')).existsSync()) {
           continue;
         }
         type == FileSystemEntityType.directory
@@ -453,12 +472,12 @@ class ChunkStore {
   }
 
   /// Removes `*.tmp` files a write that was cut short (app killed, phone out
-  /// of space) left in the book's folder.
+  /// of space) left in the book's folder, its pictures included.
   Future<void> deleteStaleTemps(String docId) async {
     final dir = bookDir(docId);
     try {
       if (!await dir.exists()) return;
-      await for (final e in dir.list()) {
+      await for (final e in dir.list(recursive: true)) {
         if (e is File && e.path.endsWith('.tmp')) {
           try {
             await e.delete();
@@ -657,6 +676,12 @@ class ChunkStore {
     );
   }
 
+  Future<void> deleteSizeCache(String docId) async {
+    try {
+      await _sizeFile(docId).delete();
+    } catch (_) {}
+  }
+
   /// Removes the saved parts [chunkIds] (audio and timings) of a book and
   /// keeps the rest of it (chunk list, text, pictures).
   Future<void> deleteParts(String docId, Iterable<String> chunkIds) async {
@@ -671,21 +696,42 @@ class ChunkStore {
         } catch (_) {}
       }
     }
-    try {
-      await _sizeFile(docId).delete();
-    } catch (_) {}
+    await deleteSizeCache(docId);
   }
 
-  Future<void> deleteBook(String docId) async {
+  /// Deletes everything saved of a book; with [keepImages] all but its
+  /// pictures (an audiobook file of it shows them too).
+  Future<void> deleteBook(String docId, {bool keepImages = false}) async {
     await deleteReplacement(docId);
     await _deleteDir(_oldDir(docId));
-    await _deleteFolder(docId);
+    if (!keepImages) return _deleteFolder(docId);
+    _forget(docId);
+    try {
+      await for (final e in bookDir(docId).list()) {
+        if (p.basename(e.path) == 'images') continue;
+        try {
+          await e.delete(recursive: true);
+        } catch (_) {}
+      }
+    } catch (_) {} // not there
   }
 
-  Future<void> _deleteFolder(String id) async {
+  /// Counts the times the folder of [docId] got other parts than it had
+  /// under the same ids (another text or voice, or deleted), so a book being
+  /// played from it can tell.
+  int changes(String docId) => _changes[docId] ?? 0;
+  final _changes = <String, int>{};
+  void noteChanged(String docId) => _changes[docId] = changes(docId) + 1;
+
+  void _forget(String id) {
+    noteChanged(id);
     _index.remove(id);
     _indexLoads.remove(id);
     _hasBook.remove(id);
+  }
+
+  Future<void> _deleteFolder(String id) async {
+    _forget(id);
     await _deleteDir(bookDir(id));
   }
 }

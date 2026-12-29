@@ -287,6 +287,12 @@ class Scheduler:
         requested again (cached audio deleted manually or by prune)."""
         self._queue.forget_chunk(doc_id, chunk_id)
 
+    def forget_audio(self, doc_id: str) -> None:
+        """`forget_chunk` for all of the book, in every voice: some of its
+        audio was deleted. A part remembered as ready is never made again,
+        so a book back in a voice that was deleted stayed at what was left."""
+        self._queue.ready_cache.discard_doc(doc_id)
+
     async def rearm_failed_for_priority(
         self, doc_id: str, chunk_ids: list[str], engine_id: str, voice_id: str, speed: float = audio_store.BASE_SPEED
     ) -> int:
@@ -517,13 +523,7 @@ class Scheduler:
         back to a voice it is still fully stored in, where no chunk will
         ever land to trigger it. Returns whether it fired. Never raises."""
         try:
-            cur = await self.db.execute(
-                "SELECT engine_id, voice_id FROM documents WHERE id = ? AND background_synthesis = 1 "
-                "AND deleted_at IS NULL AND engine_id IS NOT NULL AND voice_id IS NOT NULL",
-                (doc_id,),
-            )
-            row = await cur.fetchone()
-            if row is None or not await self._doc_fully_synthesized(doc_id, row["engine_id"], row["voice_id"]):
+            if not await self.queued_and_finished(doc_id):
                 return False
             await self._notify_doc_complete(doc_id)
             return True
@@ -531,13 +531,26 @@ class Scheduler:
             logger.exception("completion check failed for doc %s", doc_id)
             return False
 
+    async def queued_and_finished(self, doc_id: str) -> bool:
+        """Whether `doc_id` is queued with every part it was queued for made,
+        in the voice it has now. Not while its text is being read: a book
+        without chunks yet has nothing missing either."""
+        cur = await self.db.execute(
+            "SELECT engine_id, voice_id FROM documents WHERE id = ? AND background_synthesis = 1 "
+            "AND deleted_at IS NULL AND status = 'ready' AND engine_id IS NOT NULL AND voice_id IS NOT NULL",
+            (doc_id,),
+        )
+        row = await cur.fetchone()
+        return row is not None and await self._doc_fully_synthesized(doc_id, row["engine_id"], row["voice_id"])
+
     async def heal_drained_claim(self, doc_id: str) -> bool:
         """An instance's claimed queued book had nothing left to dispatch.
         Normally it is complete (its last chunk's landing already fired
         completion) or stuck on failed parts. If instead a row says
         `pending` while its audio is on disk, the book would sit at the
         head of the queue forever, claimed and released by every engine:
-        repair those rows, then complete the book if that finished it.
+        repair those rows. Then complete the book if it is all there, also
+        when nothing needed repair: its completion can have been missed.
         At most once per `HEAL_INTERVAL_S` per book. Returns whether the
         book completed. Never raises."""
         now = time.monotonic()
@@ -554,12 +567,32 @@ class Scheduler:
             if row is None:
                 return False
             chunks, _kinds = self._queue.load_doc_data(doc_id)
-            if not await repair_landed_rows(self.db, chunks, doc_id, row["engine_id"], row["voice_id"]):
-                return False
+            await repair_landed_rows(self.db, chunks, doc_id, row["engine_id"], row["voice_id"])
         except Exception:  # noqa: BLE001 - best effort; the next drain retries
             logger.exception("repairing drained queued doc %s failed", doc_id)
             return False
-        return await self.complete_if_finished(doc_id)
+        if await self.complete_if_finished(doc_id):
+            return True
+        # Not all there, and still nothing to hand out: it may only be
+        # remembered as ready (audio deleted by hand, say). Looked at afresh
+        # the next time round.
+        self.forget_audio(doc_id)
+        return False
+
+    async def heal_queued(self, engine_id: str) -> bool:
+        """`heal_drained_claim` for every queued book of `engine_id`, once
+        there is nothing left to dispatch for any of them. Returns whether
+        one completed."""
+        if self.downloads_paused:
+            return False
+        cur = await self.db.execute(
+            "SELECT id FROM documents WHERE background_synthesis = 1 AND deleted_at IS NULL AND engine_id = ?",
+            (engine_id,),
+        )
+        healed = False
+        for row in await cur.fetchall():
+            healed = await self.heal_drained_claim(row["id"]) or healed
+        return healed
 
     # -- observed state, for the generation panel --------------------------
 

@@ -84,6 +84,7 @@ class FakeDesktop {
   bool helloHang = false;
   String validBearer = 'dev1.sekret';
   List<int> exportBytes = List.generate(100000, (i) => i % 251);
+  int exportBytesSent = 0;
   List<int> lastUpload = [];
   String? lastUploadContentType;
 
@@ -106,6 +107,9 @@ class FakeDesktop {
 
   /// Exports this phone started (the `exports` of GET /phone/v1/exports/running).
   final List<Map<String, dynamic>> running = [];
+
+  /// So many of the next GET /phone/v1/exports/running get no answer.
+  int runningHangs = 0;
 
   /// false: GET /phone/v1/exports/running answers 404 (older desktop).
   bool runningSupported = true;
@@ -284,6 +288,10 @@ class FakeDesktop {
         res.statusCode = 204;
         return res.close();
       case ('GET', '/phone/v1/exports/running'):
+        if (runningHangs > 0) {
+          runningHangs--;
+          return; // never answers
+        }
         if (!runningSupported) return json(404, {'detail': 'nope'});
         return json(200, {'exports': List.of(running)});
       case ('POST', '/api/docs/d1/exports'):
@@ -370,6 +378,7 @@ class FakeDesktop {
           );
         }
         final slice = exportBytes.sublist(from);
+        exportBytesSent += slice.length;
         res.headers.contentLength = slice.length;
         res.add(slice);
         return res.close();

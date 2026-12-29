@@ -357,6 +357,65 @@ void main() {
       skip: hasSsl ? false : opensslSkip,
     );
 
+    const doc = DocSummary(
+      id: 'd1',
+      title: 'Moby Dick',
+      filename: '',
+      format: 'm4b',
+      status: 'ready',
+      hasCover: false,
+    );
+    const file = ExportItem(
+      jobId: 'e1',
+      status: 'done',
+      progress: 100,
+      format: 'm4b',
+    );
+
+    test(
+      'a file that was whole when the app was closed is not sent again',
+      () async {
+        final tmp = Directory.systemTemp.createTempSync('kotoba-whole');
+        addTearDown(() => tmp.deleteSync(recursive: true));
+        await pairedAndConnected();
+        await waitFor(() => app.isConnected);
+        final here = File('${tmp.path}/downloads/e1/Moby Dick.m4b')
+          ..createSync(recursive: true)
+          ..writeAsBytesSync(desk.exportBytes);
+        final downloads = DownloadManager(prefs: prefs, baseDir: tmp, app: app);
+        addTearDown(downloads.dispose);
+        await downloads.start(doc, file);
+        expect(downloads.forExport('e1')!.path, here.path);
+        expect(here.readAsBytesSync(), desk.exportBytes);
+        expect(desk.exportBytesSent, 0);
+      },
+      skip: hasSsl ? false : opensslSkip,
+    );
+
+    test('a full phone stops a file at once, not at its end', () async {
+      final tmp = Directory.systemTemp.createTempSync('kotoba-full');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      await pairedAndConnected();
+      await waitFor(() => app.isConnected);
+      desk.exportBytes = List.filled(5000000, 7);
+      Directory('${tmp.path}/downloads/e1').createSync(recursive: true);
+      // Every write to it fails: no space left on device.
+      Link(
+        '${tmp.path}/downloads/e1/Moby Dick.m4b.part',
+      ).createSync('/dev/full');
+      final downloads = DownloadManager(prefs: prefs, baseDir: tmp, app: app);
+      addTearDown(downloads.dispose);
+      var most = 0;
+      downloads.addListener(() {
+        final n = downloads.active['e1']?.done ?? 0;
+        if (n > most) most = n;
+      });
+      await downloads.start(doc, file);
+      expect(downloads.active['e1']!.error, contains('full'));
+      expect(downloads.active['e1']!.done, 0);
+      expect(most, 0);
+    }, skip: hasSsl ? false : opensslSkip);
+
     test('410 Gone on download shows the removed-from-computer text', () async {
       final tmp = Directory.systemTemp.createTempSync('kotoba-gone');
       addTearDown(() => tmp.deleteSync(recursive: true));

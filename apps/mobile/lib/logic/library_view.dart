@@ -1,6 +1,7 @@
 // Search and sort for the library list. Pure Dart.
 import '../player/logic/sync_decision.dart' show parseDesktopTime;
 import '../protocol/models.dart';
+import 'download_text.dart' show wholePercent;
 import 'history.dart';
 import 'search_fold.dart';
 
@@ -62,7 +63,7 @@ String? queueStatus(DesktopQueueItem? q, {bool paused = false}) {
   if (q == null) return null;
   if (q.isFailed) return "Couldn't finish";
   if (paused) return 'Paused';
-  if (q.isGenerating) return 'Preparing ${(q.fraction * 100).round()}%';
+  if (q.isGenerating) return 'Preparing ${wholePercent(q.fraction)}%';
   return 'Up next · #${q.position + 1}';
 }
 

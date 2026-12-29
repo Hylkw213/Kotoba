@@ -12,6 +12,7 @@ import '../state/download_manager.dart' show ActiveStatus;
 import '../state/chunk_downloader.dart' show BookDownloader, BookDownloadStatus;
 import '../state/local_books.dart';
 import '../state/add_books.dart';
+import '../logic/download_text.dart' show wholePercent;
 import '../logic/history.dart';
 import '../logic/library_view.dart';
 import '../player/left_off_text.dart' show phoneProgress;
@@ -151,9 +152,15 @@ abstract class BookListState<T extends StatefulWidget> extends State<T> {
         return openPlayer(context, some, autoplay: autoplay);
       }
     }
-    if (deps.player != null && dl == null && d.isReady) {
-      final saved = deps.downloads.books[d.id];
-      final hasAudio = saved != null && saved.hasPlayable;
+    final saved = deps.downloads.books[d.id];
+    final hasAudio = saved != null && saved.hasPlayable;
+    // Read in again on the computer just now (or when it was last in reach):
+    // what is on this phone still plays.
+    if (deps.player != null &&
+        dl == null &&
+        (d.isReady ||
+            hasAudio ||
+            !deps.app.isConnected && _phoneCanRead(deps, d.id))) {
       final phone = !hasAudio && _phoneCanRead(deps, d.id);
       if (phone && !await hasPhoneVoice(deps, d)) return;
       if (!mounted) return;
@@ -238,17 +245,21 @@ abstract class BookListState<T extends StatefulWidget> extends State<T> {
   /// card ("Downloading 40%"); null when nothing is.
   String? coming(Deps deps, String docId) {
     final dm = deps.downloads;
-    for (final a in dm.active.values) {
-      if (a.docId != docId) continue;
-      if (a.status == ActiveStatus.failed) return 'Download stopped';
+    final offline = !deps.app.isConnected;
+    final files = dm.active.values.where((a) => a.docId == docId);
+    for (final a in files) {
+      if (a.status == ActiveStatus.failed) continue;
+      if (offline) return 'Waiting for your computer';
       final f = a.fraction;
-      return f == null ? 'Downloading…' : 'Downloading ${(f * 100).round()}%';
+      return f == null ? 'Downloading…' : 'Downloading ${wholePercent(f)}%';
     }
+    if (files.isNotEmpty) return 'Download stopped';
     final b = dm.books[docId];
     if (b != null && !b.isComplete && !dm.sentAll(docId)) {
       final p = b.shown;
       return switch (b.status) {
-        BookDownloadStatus.paused => 'Download paused',
+        BookDownloadStatus.paused =>
+          b.goneFromComputer ? 'No longer on your computer' : 'Download paused',
         BookDownloadStatus.queued => 'Waiting to download',
         BookDownloadStatus.offline => 'Waiting for your computer',
         BookDownloadStatus.storageFull => 'This phone is full',
@@ -256,13 +267,19 @@ abstract class BookListState<T extends StatefulWidget> extends State<T> {
         _ =>
           p.total == 0
               ? 'Downloading…'
-              : 'Downloading ${(p.fraction * 100).round()}%',
+              : 'Downloading ${wholePercent(p.fraction)}%',
       };
     }
     for (final e in deps.tracker.exports) {
       if (e.docId != docId) continue;
       if (e.isRunning) {
-        return 'Making a file on computer ${percentLabel(e.fraction)}';
+        if (offline) return 'Waiting for your computer';
+        final f = exportFraction(
+          stage: e.stage,
+          message: e.message,
+          fraction: e.fraction,
+        );
+        return 'Making a file on computer ${percentLabel(f)}';
       }
       if (e.isFailed) return "Couldn't make the file";
     }

@@ -76,6 +76,8 @@ class PhoneService extends EventEmitter {
       phoneDir: this.phoneDir,
       apiGet: (p) => this._apiGet(p),
       deviceIds: () => this.devices.list().map((d) => d.id),
+      waitingIn: (jobId) => this.devices.list().map((d) => d.id).filter((id) => this.inbox.list(id).some((i) => i.export_id === jobId)),
+      sendDelivered: async (jobId) => (await this._api("POST", `/api/exports/${jobId}/delivered`)).status < 500, // 404: deleted meanwhile
       onDone: (deviceId, jobId) => this.sendToPhone(deviceId, jobId),
       emit: (evt) => this._emit(evt),
       afterTick: () => this.reconcileInbox(),
@@ -251,16 +253,19 @@ class PhoneService extends EventEmitter {
   // Asks the api about every export waiting in an inbox and withdraws the
   // ones that are gone: the export deleted, or its book deleted (in the
   // trash, or purged from it). Unknown answers (api down, 5xx) keep the item.
+  // One whose book is in the trash is watched again: it goes back into the
+  // inbox when the book is restored, and is dropped when it is purged.
   // Resolves the export ids withdrawn. Never runs twice at once.
   reconcileInbox() {
     if (this._reconciling) return this._reconciling;
     const run = (async () => {
       const withdrawn = [];
       for (const exportId of this.inbox.exportIds()) {
-        if (await this._exportGone(exportId)) {
-          this.withdrawExport(exportId);
-          withdrawn.push(exportId);
-        }
+        const gone = await this._exportGone(exportId);
+        if (!gone) continue;
+        const from = this.withdrawExport(exportId);
+        if (gone.docId) for (const deviceId of from) this.exportWatch.add(deviceId, exportId, gone.docId);
+        withdrawn.push(exportId);
       }
       return withdrawn;
     })();
@@ -272,27 +277,32 @@ class PhoneService extends EventEmitter {
     return run;
   }
 
-  // True only when the api says so: no such export job, or no such book.
+  // Only when the api says so: {} for no such export job, {docId} for no such
+  // book (it can come back from the trash). Else null.
   async _exportGone(exportId) {
     let job;
     try {
       job = await this._apiGet(`/api/jobs/${encodeURIComponent(exportId)}`);
     } catch {
-      return false;
+      return null;
     }
-    if (job.status === 404) return true;
-    if (job.status !== 200 || !job.json || typeof job.json.doc_id !== "string") return false;
+    if (job.status === 404) return {};
+    if (job.status !== 200 || !job.json || typeof job.json.doc_id !== "string") return null;
     try {
       const doc = await this._apiGet(`/api/docs/${encodeURIComponent(job.json.doc_id)}`);
-      return doc.status === 404;
+      return doc.status === 404 ? { docId: job.json.doc_id } : null;
     } catch {
-      return false;
+      return null;
     }
   }
 
   _apiGet(pathname) {
+    return this._api("GET", pathname);
+  }
+
+  _api(method, pathname) {
     return new Promise((resolve, reject) => {
-      const req = this.httpRequest({ ...connectOpts(this.apiSocket), method: "GET", path: pathname, headers: { host: "kotoba", authorization: `Bearer ${this.apiToken}`, "accept-encoding": "identity" } });
+      const req = this.httpRequest({ ...connectOpts(this.apiSocket), method, path: pathname, headers: { host: "kotoba", authorization: `Bearer ${this.apiToken}`, "accept-encoding": "identity" } });
       req.setTimeout(10000, () => req.destroy(new Error("api timed out")));
       req.on("error", reject);
       req.on("response", (res) => {
@@ -337,6 +347,8 @@ class PhoneService extends EventEmitter {
       const list = await this._apiGet(`/api/docs/${docId}/exports?partial=true`);
       const item = Array.isArray(list.json) ? list.json.find((x) => x.job_id === exportId) : null;
       if (!item || item.status !== "done") throw codedError("export_not_ready", "Export file is missing");
+      // A phone has it already and the computer's copy is gone.
+      if (item.file_present === false) throw codedError("export_not_found", "Export was already saved on a phone");
       format = item.format;
       sizeBytes = item.size_bytes;
       chaptersLabel = item.chapters_label;

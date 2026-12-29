@@ -334,6 +334,8 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
     server.emit("kotoba:authed", req.socket, id);
     const rec = devices.list().find((d) => d.id === id);
     const ms = (v) => (v ? Date.parse(v) : null);
+    // Now, not at the next tick: exports there already are old, later ones new.
+    if (exportWatch) void exportWatch.tick();
     emit({ type: "paired", device: { id, name: deviceName, pairedAt: rec ? ms(rec.paired_at) : Date.now(), lastSeenAt: rec ? ms(rec.last_seen_at) : null, connected: false } });
   }
 

@@ -8,6 +8,7 @@ import '../logic/labels.dart';
 import '../logic/library_cache.dart';
 import '../protocol/models.dart';
 import 'bookmarks_section.dart';
+import '../state/chunk_downloader.dart' show BookDownloadStatus;
 import '../state/home_tab.dart';
 import '../state/export_tracker.dart';
 import '../state/local_books.dart';
@@ -24,6 +25,8 @@ enum BookAction {
   unfinish,
   download,
   showDownloads,
+  showPaused,
+  showWaiting,
   saveM4b,
   saveMp3,
   saveChapters,
@@ -62,10 +65,16 @@ List<BookAction> bookActionsFor(BuildContext context, PlayerController c) {
       BookAction.unfinish
     else
       BookAction.finish,
-    if (parts == null && files.isEmpty)
+    // Sent with what the computer had made: the rest can still come.
+    if (files.isEmpty && (parts == null || dm.sentAll(id)))
       BookAction.download
-    else if (parts != null && !parts.isComplete)
-      BookAction.showDownloads,
+    else if (parts != null && !parts.isComplete && !dm.sentAll(id))
+      dm.isPaused(id)
+          ? BookAction.showPaused
+          : parts.status == BookDownloadStatus.offline ||
+                parts.status == BookDownloadStatus.storageFull
+          ? BookAction.showWaiting
+          : BookAction.showDownloads,
     if (!files.contains('m4b')) BookAction.saveM4b,
     if (!files.contains('mp3')) BookAction.saveMp3,
     BookAction.saveChapters,
@@ -78,6 +87,8 @@ String bookActionLabel(BookAction a) => switch (a) {
   BookAction.unfinish => 'Mark as unfinished',
   BookAction.download => 'Download to this phone',
   BookAction.showDownloads => 'Downloading — see Downloads',
+  BookAction.showPaused => 'Download paused — see Downloads',
+  BookAction.showWaiting => 'Download on hold — see Downloads',
   BookAction.saveM4b => 'Save as audiobook file (M4B)',
   BookAction.saveMp3 => 'Save as MP3',
   BookAction.saveChapters => 'Save some chapters',
@@ -178,6 +189,8 @@ Future<void> runBookAction(
     case BookAction.download:
       return _download(context, c);
     case BookAction.showDownloads:
+    case BookAction.showPaused:
+    case BookAction.showWaiting:
       return _goToDownloads(Navigator.of(context));
     case BookAction.saveM4b:
       return _saveAsFile(context, c, 'm4b');

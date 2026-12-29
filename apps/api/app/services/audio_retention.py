@@ -124,7 +124,9 @@ async def prune_other_voices(app: FastAPI, doc_id: str) -> list[tuple[str, str]]
             row = await cur.fetchone()
             if row is None or row["audio_mode"] != "full" or not row["engine_id"] or not row["voice_id"]:
                 return []
-            if await _busy_reason(app, doc_id, allow_playing=True, allow_queued=True) is not None:
+            # Not while queued either: it got yet another voice since, and the
+            # one it had stays until that is made.
+            if await _busy_reason(app, doc_id, allow_playing=True) is not None:
                 return []
             pairs = await _delete_other_voices(app, doc_id, row["engine_id"], row["voice_id"])
         if not pairs:
@@ -152,6 +154,7 @@ async def _delete_other_voices(
         await asyncio.to_thread(_remove_voice_dirs, audio_dir, pairs)
         with audio_store._SIDECAR_FIELD_LOCK:
             audio_store._SIDECAR_FIELD_CACHE.clear()
+        app.state.scheduler.forget_audio(doc_id)
     # After the files, and then once more against the disk: a part that was
     # just being made can write its row in between.
     async with app.state.db.transaction() as tx:

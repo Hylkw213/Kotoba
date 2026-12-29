@@ -23,12 +23,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 String cid(int i) => 'chunk-${i.toString().padLeft(5, '0')}';
 
-StreamChunk ch(int i, {bool skipped = false}) => StreamChunk(
+StreamChunk ch(int i, {bool skipped = false, String? hash}) => StreamChunk(
   id: cid(i),
   index: i,
   sentenceIds: ['s$i'],
   textLength: 100,
   skipped: skipped,
+  textHash: hash,
 );
 
 /// What part [i] sounds like in [voice] (so a test can tell voices apart).
@@ -54,6 +55,11 @@ class FakeDesktop implements DownloadApi {
   bool queued = false;
   String voice = 'af';
 
+  /// What [getDoc] says of the text; null: an older desktop.
+  int? textVersion;
+  String skips = '';
+  bool gone = false;
+
   /// When set, [chunkAudio] waits for it (a part "in flight").
   Completer<void>? holdAudio;
   final prioritized = <List<String>>[];
@@ -74,6 +80,7 @@ class FakeDesktop implements DownloadApi {
   @override
   Future<DocSummary> getDoc(String docId) async {
     _check();
+    if (gone) throw ApiException(404, 'none');
     return DocSummary(
       id: docId,
       title: 'Book',
@@ -84,6 +91,8 @@ class FakeDesktop implements DownloadApi {
       engineId: 'kokoro',
       voiceId: voice,
       positionSentenceId: position,
+      textVersion: textVersion,
+      skips: skips,
     );
   }
 
@@ -99,7 +108,7 @@ class FakeDesktop implements DownloadApi {
     await holdSetup?.future;
     settingUp--;
     if (textWithChunks) onText?.call(await getTextChunks(docId));
-    return chunks;
+    return [...chunks]; // a list of its own, as over the wire
   }
 
   /// Books asking for their chunk list right now (shared across desktops
@@ -209,8 +218,9 @@ class FakeDesktop implements DownloadApi {
                   id,
                   'ready',
                   audio: audio,
-                  meta: const {
-                    'words': [
+                  meta: {
+                    'text_hash': ?chunks[i].textHash,
+                    'words': const [
                       {'s': 0, 'e': 1, 'char_start': 0, 'char_end': 5},
                     ],
                   },
@@ -376,7 +386,7 @@ void main() {
         bytes: 210 * 1024 * 1024,
         preparing: 3100,
       );
-      expect(chunkProgressText(p), '210 MB · your computer is 44% done');
+      expect(chunkProgressText(p), '210 MB · your computer is 43% done');
     });
 
     test('speed and time left only while transferring', () {
@@ -428,7 +438,7 @@ void main() {
 
     test('notification text says how much is saved', () {
       const p = ChunkProgress(saved: 1773, total: 9394, bytes: 0, preparing: 0);
-      expect(keepAliveText('Native Nations', p), 'Saving Native Nations · 19%');
+      expect(keepAliveText('Native Nations', p), 'Saving Native Nations · 18%');
     });
 
     test('speed meter averages over its window', () {
@@ -793,6 +803,120 @@ void main() {
       expect(b.status, BookDownloadStatus.paused);
       b.resume();
       await until(() => b.isComplete);
+      b.dispose();
+    });
+
+    test(
+      'paused in the middle of a look: stays paused, keeps no slot',
+      () async {
+        final d = FakeDesktop([ch(0), ch(1)], ready: {0, 1})
+          ..holdSetup = Completer<void>();
+        final slots = TransferSlots(max: 1);
+        final b = BookDownloader(
+          docId: 'doc1',
+          title: 'Book',
+          store: store,
+          api: () => d,
+          slots: slots,
+          poll: const Duration(milliseconds: 20),
+          retry: const Duration(milliseconds: 20),
+        )..start();
+        await until(() => FakeDesktop.settingUp == 1);
+        b.pause();
+        final seen = <BookDownloadStatus>{};
+        b.addListener(() => seen.add(b.status));
+        d.holdSetup!.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        expect(seen.difference({BookDownloadStatus.paused}), isEmpty);
+        expect(b.status, BookDownloadStatus.paused);
+        expect(slots.active, 0);
+        b.resume();
+        await until(() => b.isComplete);
+        b.dispose();
+      },
+    );
+
+    test('deleted on the computer: stops, and says why', () async {
+      final d = FakeDesktop([ch(0), ch(1)], ready: {0});
+      var stopped = 0;
+      final b = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: store,
+        api: () => d,
+        poll: const Duration(milliseconds: 20),
+        onStale: () => stopped++,
+      )..start();
+      await until(() => b.progress.saved == 1);
+      d.gone = true;
+      await until(() => stopped == 1);
+      expect(b.goneFromComputer, isTrue);
+      expect(b.progress.saved, 1);
+      b.dispose();
+    });
+  });
+
+  group('the text changes on the computer', () {
+    FakeDesktop desktop(Set<int> ready) => FakeDesktop([
+      for (var i = 0; i < 4; i++) ch(i, hash: 'old$i'),
+    ], ready: ready)..textVersion = 1;
+
+    /// Part 1 reads something else now, just as long.
+    void change(FakeDesktop d) {
+      d.fetched.clear();
+      d.chunks[1] = ch(1, hash: 'new1');
+      d.textVersion = 2;
+    }
+
+    test('halfway: only the part that changed comes again', () async {
+      final d = desktop({0, 1});
+      final b = downloader(d)..start();
+      await until(() => b.progress.saved == 2);
+      change(d);
+      d.ready.addAll({2, 3});
+      await until(() => b.isComplete);
+      expect(d.fetched.toSet(), {cid(1), cid(2), cid(3)});
+      expect((await b.readManifest())!.chunks[1].textHash, 'new1');
+      b.dispose();
+    });
+
+    test('a complete book gets it, and plays the old one until then', () async {
+      final d = desktop({0, 1, 2, 3});
+      final b = downloader(d)..start();
+      await until(() => b.isComplete);
+      await until(() => b.textVersion == 1);
+      change(d);
+      d.ready.remove(1);
+      expect(await b.textOnComputer(await d.getDoc('doc1')), isTrue);
+      await until(() => b.status == BookDownloadStatus.waiting);
+      expect(b.replacing, isTrue);
+      expect(b.replacingVoice, isFalse); // it isn't "the new voice"
+      expect(await store.readOpus('doc1', cid(1)), isNotNull);
+      d.ready.add(1);
+      await until(() => b.isComplete);
+      expect((await b.readManifest())!.chunks[1].textHash, 'new1');
+      await until(() => b.textVersion == 2);
+      // And that was it.
+      expect(await b.textOnComputer(await d.getDoc('doc1')), isFalse);
+      b.dispose();
+    });
+
+    test('parts no longer left out come too, also after a restart', () async {
+      final d = desktop({0, 1, 2, 3})..skips = 'skip_references';
+      d.chunks[3] = ch(3, skipped: true, hash: 'old3');
+      var b = downloader(d)..start();
+      await until(() => b.isComplete);
+      expect(b.progress.total, 3);
+      await b.stop();
+      b = downloader(d)..start();
+      await until(() => b.isComplete);
+      d
+        ..fetched.clear()
+        ..skips = ''
+        ..chunks[3] = ch(3, hash: 'old3');
+      expect(await b.textOnComputer(await d.getDoc('doc1')), isTrue);
+      await until(() => b.isComplete && b.progress.total == 4);
+      expect(d.fetched, [cid(3)]);
       b.dispose();
     });
   });
@@ -1183,9 +1307,12 @@ void main() {
       first.dispose();
       final stale = File('${store.bookDir('doc1').path}/chunk-00001.opus.tmp')
         ..writeAsBytesSync([1, 2, 3]);
+      final picture = File('${store.bookDir('doc1').path}/images/a.png.tmp')
+        ..createSync(recursive: true);
       final b = downloader(d);
       await b.restorePaused();
       expect(stale.existsSync(), false);
+      expect(picture.existsSync(), false);
       expect(b.progress.saved, 2);
       b.dispose();
     });
@@ -1378,6 +1505,34 @@ void main() {
       await until(() => b.isComplete);
       expect(d.bundleCalls, 5);
       expect(d.durationsCalls, 4); // before requests 1, 3, 5, then done
+      b.dispose();
+    });
+
+    test('failed parts the computer made later still come', () async {
+      final d =
+          FakeDesktop([for (var i = 0; i < 4; i++) ch(i)], ready: {0, 1, 2, 3})
+            ..bundles = true
+            ..gaveUp.add(3);
+      final b = downloader(d)..start();
+      await until(() => b.isComplete);
+      expect(b.failedParts, 1);
+      DocSummary listed(String? made) => DocSummary(
+        id: 'doc1',
+        title: 'Book',
+        filename: 'b.epub',
+        format: 'epub',
+        status: 'ready',
+        hasCover: false,
+        engineId: 'kokoro',
+        voiceId: 'af',
+        preparedAt: made,
+      );
+      expect(await b.missingOnComputer(listed(null)), isFalse);
+      d.gaveUp.clear();
+      expect(await b.missingOnComputer(listed('2026-12-29')), isTrue);
+      await until(() => b.isComplete && b.progress.total == 4);
+      expect(b.failedParts, 0);
+      expect(await b.missingOnComputer(listed('2026-12-30')), isFalse);
       b.dispose();
     });
 
@@ -2123,6 +2278,48 @@ void main() {
       expect(await src.chunkAudio(cid(0)), [7]);
       await src.prioritize([cid(0)]);
       expect(remote.prioritized, [cid(0)]);
+    });
+
+    // The computer read the book again: the same ids, other text.
+    List<StreamChunk> readAgain() => [
+      chunks.first,
+      for (var i = 1; i < 4; i++)
+        StreamChunk(id: cid(i), index: i, sentenceIds: ['n$i'], textLength: 77),
+    ];
+
+    test('a whole saved book plays its own version, not a mix, once its text '
+        'changed on the computer', () async {
+      await saveSome([0, 1, 2, 3]);
+      final remote = _FakeRemote(readAgain(), {0: 7, 1: 7, 2: 7, 3: 7});
+      final src = LocalFirstChunkSource(
+        store: store,
+        docId: 'doc1',
+        remote: remote,
+      );
+      final book = await src.open();
+      expect(book.chunks.map((c) => c.textLength), [
+        for (final c in chunks) c.textLength,
+      ]);
+      expect(await src.chunkAudio(cid(1)), [1, 1]);
+      expect(remote.asked, isEmpty);
+    });
+
+    test('a partly saved book: parts whose text changed come from the '
+        'computer', () async {
+      await saveSome([0, 1]);
+      final remote = _FakeRemote(readAgain(), {0: 7, 1: 7, 2: 7});
+      final src = LocalFirstChunkSource(
+        store: store,
+        docId: 'doc1',
+        remote: remote,
+      );
+      final book = await src.open();
+      expect(book.durationsS, [2.0, 2.0, 2.0, null]);
+      expect(await src.chunkAudio(cid(0)), [0, 0]); // unchanged: from here
+      expect(await src.chunkAudio(cid(1)), [7]);
+      expect(await src.nextSaved(1), isNull);
+      await src.prioritize([cid(0), cid(1)]);
+      expect(remote.prioritized, [cid(1)]);
     });
 
     test('without any desktop (no pairing) it behaves the same', () async {

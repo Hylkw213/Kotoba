@@ -23,6 +23,8 @@ Future<bool> showConfirmDialog(
         key: key,
         title: Text(title),
         content: Text(message),
+        // A long title in a large font: the buttons stay in reach.
+        scrollable: true,
         actions: [
           TextButton(
             key: cancelKey,

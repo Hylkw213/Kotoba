@@ -397,6 +397,13 @@ class InstanceDispatcher:
                             continue
                         await _wait_for_wake(wake, tunables.IDLE_POLL_S)
                         continue
+                    if (
+                        is_reserved and self.pool_size(engine_id) <= 1 and not dispatch_gated()
+                        and await s.heal_queued(engine_id)
+                    ):
+                        # The same repair for the only instance, which never
+                        # claims a book.
+                        continue
                     if is_reserved and await s._maybe_rearm_transient_failures(engine_id):
                         # Something just returned to `pending`: dispatch
                         # immediately. Only the reserved instance sweeps,

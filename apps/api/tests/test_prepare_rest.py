@@ -39,6 +39,17 @@ async def _enqueue(client, **body) -> dict:
     return r.json()
 
 
+async def test_a_phone_that_downloads_the_book_gets_all_of_it_made(client):
+    db = client.app.state.db
+    await _seed_doc(db, "doc-a", n_chunks=5)
+    await _at(db, "doc-a", "b0:s3")
+    await _enqueue(client, doc_id="doc-a", from_position=True)
+    r = await client.post("/api/docs/doc-a/synthesis/all")
+    assert r.json()["added"] is False
+    item = (await client.get("/api/generation")).json()["items"][0]
+    assert (item["total"], item["remaining"]) == (5, 5)
+
+
 async def test_queue_counts_and_finishes_with_only_the_rest(client):
     db = client.app.state.db
     await _seed_doc(db, "doc-a", n_chunks=5)
@@ -54,6 +65,17 @@ async def test_queue_counts_and_finishes_with_only_the_rest(client):
     assert await scheduler.complete_if_finished("doc-a")
     row = await _row(client, "doc-a")
     assert row["prepared_at"] and row["audio_mode"] == "full" and row["prepare_from_sentence_id"] == "b0:s3"
+
+
+async def test_a_whole_book_that_is_made_already_does_not_stay_in_the_queue(client):
+    db = client.app.state.db
+    for doc_id in ("doc-a", "doc-b"):
+        await _seed_doc(db, doc_id, n_chunks=2)
+        for chunk_id in _ids(0, 1):
+            await _mark_ready(db, doc_id, chunk_id)
+    assert (await _enqueue(client, doc_id="doc-a", position=0))["items"] == []
+    r = await client.post("/api/generation/queue/batch", json={"doc_ids": ["doc-a", "doc-b"], "position": 0})
+    assert r.json()["items"] == []
 
 
 async def test_rest_already_made_by_listening_is_done_at_once(client):

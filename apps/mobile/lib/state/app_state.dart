@@ -601,6 +601,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (status != ConnStatus.connected) {
         listenError = null;
         status = ConnStatus.connected;
+        a.freshClient();
         a.dropStalled(const Duration(seconds: 2));
         notifyListeners();
         unawaited(syncSettings());

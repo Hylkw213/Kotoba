@@ -60,6 +60,9 @@ class ActiveDownload {
   /// The user stopped it (not a failure).
   bool cancelledByUser = false;
   Future<void> Function()? _restart;
+
+  /// Where the file goes (its `.part` next to it).
+  File? _dest;
   double? get fraction => total == null || total == 0 ? null : done / total!;
 }
 
@@ -86,8 +89,41 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       seed: _onPhoneBefore,
     );
     unawaited(refreshBackgroundAllowed());
+    unawaited(_sweepFiles());
     app.addListener(_onApp);
     _onApp();
+  }
+
+  /// A file that was coming in when the app was closed goes on from its
+  /// `.part` when the computer offers it again. One that nobody offers any
+  /// more (deleted there meanwhile) would take its space for good, seen
+  /// nowhere: gone after this long.
+  static const _staleFile = Duration(days: 7);
+
+  Future<void> _sweepFiles() async {
+    try {
+      final dir = Directory(p.join(baseDir.path, 'downloads'));
+      if (!await dir.exists()) return;
+      final known = {
+        for (final d in downloads) p.canonicalize(p.dirname(d.path)),
+      };
+      final now = _now();
+      await for (final d in dir.list()) {
+        if (d is! Directory || known.contains(p.canonicalize(d.path))) continue;
+        var newest = DateTime.fromMillisecondsSinceEpoch(0);
+        await for (final f in d.list()) {
+          final at = (await f.stat()).modified;
+          if (at.isAfter(newest)) newest = at;
+        }
+        if (now.difference(newest) < _staleFile) continue;
+        if (active.values.any(
+          (a) => a._dest != null && p.equals(a._dest!.parent.path, d.path),
+        )) {
+          continue;
+        }
+        await _deleteFolder(d);
+      }
+    } catch (_) {} // the next start tries again
   }
 
   /// Shown when the desktop no longer has the export (410 Gone).
@@ -260,17 +296,18 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _notifyTimer;
 
   void _notifySoon() {
-    final wait = _tick - DateTime.now().difference(_notifiedAt);
+    var wait = _tick - _now().difference(_notifiedAt);
+    if (wait > _tick) wait = _tick; // the clock was set back
     if (wait <= Duration.zero) {
       _notifyTimer?.cancel();
       _notifyTimer = null;
-      _notifiedAt = DateTime.now();
+      _notifiedAt = _now();
       notifyListeners();
       return;
     }
     _notifyTimer ??= Timer(wait, () {
       _notifyTimer = null;
-      _notifiedAt = DateTime.now();
+      _notifiedAt = _now();
       notifyListeners();
     });
   }
@@ -283,6 +320,11 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
 
   void _load() {
     pendingDelivered.addAll(_prefs.getStringList(_pendingKey) ?? const []);
+    _pendingExtras.addAll(_prefs.getStringList(_extrasKey) ?? const []);
+    _pendingStops.addAll(_prefs.getStringList(_stopsKey) ?? const []);
+    for (final id in _prefs.getStringList(_refusedKey) ?? const <String>[]) {
+      _refused[id] = DateTime.now();
+    }
     final raw = _prefs.getString(_key);
     if (raw == null) return;
     try {
@@ -298,12 +340,192 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     jsonEncode([for (final d in downloads) d.toJson()]),
   );
 
-  Future<void> _savePending() =>
-      _prefs.setStringList(_pendingKey, pendingDelivered.toList());
+  Future<void> _savePending() async {
+    await _prefs.setStringList(_pendingKey, pendingDelivered.toList());
+    await _prefs.setStringList(_extrasKey, _pendingExtras.toList());
+    await _prefs.setStringList(_stopsKey, _pendingStops.toList());
+  }
+
+  Future<void> _saveRefused() =>
+      _prefs.setStringList(_refusedKey, _refused.keys.toList());
+
+  /// Files saved without (all of) what goes with them: the connection went
+  /// right after the file.
+  final Set<String> _pendingExtras = {};
+
+  /// How soon the rest of a file is asked for again when the computer could
+  /// not give it while it stayed in reach (Kotoba on it was starting again).
+  @visibleForTesting
+  Duration extrasRetry = const Duration(minutes: 1);
+  static const _extrasKey = 'pending_extras';
+
+  /// What goes with an audio file: its timeline (the path is returned), and
+  /// for showing the book offline its text, translation, pictures and cover.
+  /// False when some of it has to be asked for again: the connection went,
+  /// or the computer couldn't say whether there is a timeline. Throws
+  /// [TransferCancelled] as soon as [cancel] is.
+  Future<(String?, bool)> _fetchExtras(
+    KotobaApi api,
+    String exportId,
+    String docId,
+    File audio, {
+    CancelToken? cancel,
+  }) async {
+    String? timeline;
+    var all = true;
+    Future<void> extra(
+      Future<void> Function() fetch, {
+      bool needed = false,
+    }) async {
+      if (!all) return;
+      final f = fetch();
+      try {
+        await _whileConnected(f, cancel);
+      } on TransferCancelled {
+        // It still ends by itself, and may leave a picture then.
+        f.whenComplete(() => _dropUnused(docId)).ignore();
+        rethrow;
+      } on ApiException catch (e) {
+        // 502: Kotoba on the computer is starting again; it has them later.
+        if (e.unauthorized || e.status == 502 || needed && e.status >= 500) {
+          all = false;
+        }
+      } on FileSystemException {
+        // The phone is full: the file itself is here.
+      } on FormatException {
+        // An answer this app can't read.
+      } on Error {
+        // The same: a retry gets that answer again.
+      } catch (_) {
+        all = false; // offline: the others would only wait for nothing
+      }
+    }
+
+    final text = textSidecarPath(audio.path);
+    await extra(() async {
+      final tl = await api.timelineJson(exportId);
+      if (tl == null) return; // none
+      final path = '${audio.path}.timeline.json';
+      await File(path).writeAsString(tl);
+      timeline = path;
+    }, needed: true);
+    await extra(
+      () async => writeTextSidecar(text, await api.getTextChunks(docId)),
+    );
+    await extra(
+      () async => writeReference(text, await api.getReferenceText(docId)),
+    );
+    await extra(() async {
+      final b = await api.getBookText(docId);
+      await saveBookImages(_downloadApi(api), chunkStore, docId, b.images);
+    });
+    await extra(() async {
+      final cover = await api.cover(docId);
+      if (cover != null) await saveCover(docId, cover);
+    });
+    return (timeline, all);
+  }
+
+  /// [f], or a [SocketException] once the computer is out of reach: over a
+  /// connection that died silently the answer never comes.
+  Future<T> _whileConnected<T>(Future<T> f, CancelToken? cancel) async {
+    f.ignore();
+    final lost = Completer<T>();
+    void look() {
+      if (!app.isConnected && !lost.isCompleted) {
+        lost.completeError(const SocketException('lost the computer'));
+      }
+    }
+
+    app.addListener(look);
+    final off = cancel?.listen(() {
+      if (!lost.isCompleted) lost.completeError(TransferCancelled());
+    });
+    try {
+      look();
+      return await Future.any([f, lost.future]);
+    } finally {
+      off?.call();
+      app.removeListener(look);
+    }
+  }
+
+  Future<void> _fetchPendingExtras() async {
+    for (final id in [..._pendingExtras]) {
+      final d = forExport(id), api = app.api;
+      if (d == null) {
+        _pendingExtras.remove(id);
+        continue;
+      }
+      if (api == null || !app.isConnected) break;
+      final (timeline, all) = await _fetchExtras(
+        api,
+        id,
+        d.docId,
+        File(d.path),
+      );
+      final i = downloads.indexWhere((x) => x.exportId == id);
+      if (i < 0) {
+        // Deleted meanwhile: what came in for it goes too.
+        _pendingExtras.remove(id);
+        if (!_runs.containsKey(id)) await _deleteFolder(File(d.path).parent);
+        continue;
+      }
+      if (timeline != null) {
+        downloads[i] = Download.fromJson({
+          ...d.toJson(),
+          'timeline_path': timeline,
+        });
+        await _save();
+        notifyListeners();
+      }
+      if (all) {
+        _pendingExtras.remove(id);
+        pendingDelivered.add(id);
+      }
+    }
+    await _savePending();
+  }
+
+  /// Books deleted here that this phone had put in the computer's queue,
+  /// still to be taken out of it (once it is in reach).
+  final Set<String> _pendingStops = {};
+  static const _stopsKey = 'pending_stops';
+  bool _stopping = false;
+
+  Future<void> _flushStops() async {
+    if (_stopping) return;
+    _stopping = true;
+    try {
+      for (final id in [..._pendingStops]) {
+        final a = app.api;
+        if (a == null || !app.isConnected) return;
+        if (!_pendingStops.contains(id)) continue; // wanted again meanwhile
+        try {
+          await a.stopSynthesizeAll(id);
+        } on ApiException catch (e) {
+          // Gone there, or an older desktop. Else the next connect tries again.
+          if (e.status >= 500 || e.unauthorized) continue;
+        } catch (_) {
+          return; // offline again
+        }
+        _pendingStops.remove(id);
+        // Downloaded again meanwhile, and this came after its own request:
+        // it asks once more.
+        books[id]?.connectionChanged();
+        await _savePending();
+      }
+    } finally {
+      _stopping = false;
+    }
+  }
 
   void _onApp() {
     final c = app.isConnected;
-    if (c && !_wasConnected) unawaited(flushDelivered());
+    if (c && !_wasConnected) {
+      unawaited(flushDelivered());
+      if (_pendingStops.isNotEmpty) unawaited(_flushStops());
+    }
     if (c != _wasConnected) {
       for (final b in books.values) {
         b.connectionChanged();
@@ -322,13 +544,28 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _kaTimer;
   DateTime _kaAt = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// Books whose files are being deleted. Kept, so closing the app halfway
+  /// doesn't bring the book back: [_loadBooks] finishes it.
+  final Set<String> _deletedBooks = {};
+  static const _deletedKey = 'deleted_books';
+
+  Future<void> _noteDeleted(String docId, {required bool done}) async {
+    done ? _deletedBooks.remove(docId) : _deletedBooks.add(docId);
+    await _prefs.setStringList(_deletedKey, _deletedBooks.toList());
+  }
+
   void _loadBooks() {
+    _deletedBooks.addAll(_prefs.getStringList(_deletedKey) ?? const []);
+    for (final id in [..._deletedBooks]) {
+      unawaited(_whileDeleting(id, () => _deleteFiles(id)));
+    }
     final raw = _prefs.getString(_booksKey);
     if (raw == null) return;
     try {
       for (final j in jsonDecode(raw) as List) {
         final m = j as Map<String, dynamic>;
         final id = m['doc_id'] as String;
+        if (_deletedBooks.contains(id)) continue;
         if (m['paused'] == true) _pausedBooks.add(id);
         _attach(
           id,
@@ -343,7 +580,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           reached: m.containsKey('requested_at')
               ? m['reached'] == true
               : _hasChunkList(id),
-        );
+        ).goneFromComputer = m['gone'] == true;
       }
     } catch (_) {}
   }
@@ -357,6 +594,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           'title': b.title,
           'paused': _pausedBooks.contains(b.docId),
           if (b.queuedByPhone) 'queued_by_phone': true,
+          if (b.goneFromComputer) 'gone': true,
           if (!b.prepare) 'prepare': false,
           'requested_at': b.requestedAt.toUtc().toIso8601String(),
           if (b.reached) 'reached': true,
@@ -484,6 +722,12 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   /// has already made come; it isn't asked for the rest, which the phone
   /// voice reads. The download then stops by itself ([sentAll]).
   Future<void> startBook(DocSummary doc, {bool prepare = true}) async {
+    // Just deleted: its folder has to be gone first, or what comes in now
+    // goes with it.
+    while (_deleting[doc.id] != null) {
+      await _deleting[doc.id];
+    }
+    if (_pendingStops.remove(doc.id)) unawaited(_savePending());
     unawaited(library.add(doc));
     // At once, also for a book that waits its turn to download.
     if (doc.textVersion != null) unawaited(texts.fetch(doc));
@@ -505,6 +749,10 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   /// audio the computer has made of it so far. A book already coming in
   /// whole carries on as it was.
   Future<void> sendToPhone(DocSummary doc) async {
+    // Being removed right now, which also takes it out of the Library.
+    while (_deleting[doc.id] != null) {
+      await _deleting[doc.id];
+    }
     await library.add(doc);
     unawaited(texts.fetch(doc));
     final b = books[doc.id];
@@ -527,8 +775,31 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   /// "Remove from this phone": everything of [docId] on the phone goes
   /// (files, saved parts) and it leaves the Library. The computer's copy
   /// stays as it is.
-  Future<void> removeFromPhone(String docId) async {
-    if (books.containsKey(docId)) await deleteBook(docId);
+  Future<void> removeFromPhone(String docId) =>
+      _whileDeleting(docId, () => _removeFromPhone(docId));
+
+  /// Deletions under way, by doc id ([startBook] waits for them).
+  final Map<String, Future<void>> _deleting = {};
+
+  Future<void> _whileDeleting(String docId, Future<void> Function() f) async {
+    final done = Completer<void>();
+    final before = _deleting[docId];
+    _deleting[docId] = done.future;
+    try {
+      await before;
+      await f();
+    } finally {
+      if (identical(_deleting[docId], done.future)) {
+        unawaited(_deleting.remove(docId));
+      }
+      done.complete();
+    }
+  }
+
+  Future<void> _removeFromPhone(String docId) async {
+    // First, so it is gone from there too when the app is closed halfway.
+    await library.remove(docId);
+    if (books.containsKey(docId)) await _deleteBook(docId);
     for (final d in [...downloads.where((d) => d.docId == docId)]) {
       await delete(d);
     }
@@ -536,7 +807,6 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       cancel(a.exportId);
       active.remove(a.exportId);
     }
-    await library.remove(docId);
     notifyListeners();
   }
 
@@ -547,8 +817,22 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     var any = false;
     for (final d in docs) {
       final b = books[d.id];
-      if (b == null || _pausedBooks.contains(d.id)) continue;
-      if (await b.voiceOnComputer(d.engineId, d.voiceId)) any = true;
+      if (b == null) continue;
+      if (b.goneFromComputer && d.isReady) {
+        // Its deletion was undone.
+        b.goneFromComputer = false;
+        _pausedBooks.remove(d.id);
+        b.resume();
+        await _saveBooks();
+        any = true;
+        continue;
+      }
+      if (_pausedBooks.contains(d.id)) continue;
+      if (await b.voiceOnComputer(d.engineId, d.voiceId) ||
+          await b.textOnComputer(d) ||
+          await b.missingOnComputer(d)) {
+        any = true;
+      }
     }
     if (any) {
       notifyListeners();
@@ -595,6 +879,13 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
         }
         if (b == null || now == null || now == b.textVersion) continue;
         if (!d.isReady || !b.hasText) continue;
+        // Its download is on it, or will be when it is resumed: the text
+        // goes with the parts. (Calling a paused one's text up to date hid
+        // from it that its parts had changed.)
+        if (!b.isComplete &&
+            (b.textVersion != null || !_pausedBooks.contains(d.id))) {
+          continue;
+        }
         final api = app.api;
         if (api == null || !app.isConnected) return;
         final a = _downloadApi(api);
@@ -607,7 +898,12 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
         ).load();
         if (!identical(books[d.id], b)) {
           // Deleted meanwhile: don't leave its folder behind.
-          if (books[d.id] == null) await chunkStore.deleteBook(d.id);
+          if (books[d.id] == null) {
+            await chunkStore.deleteBook(
+              d.id,
+              keepImages: downloads.any((x) => x.docId == d.id),
+            );
+          }
           continue;
         }
         if (text?.version != now) continue; // the next listing tries again
@@ -646,31 +942,39 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   /// The download is stopped first and waited for, so a part still being
   /// fetched can't land after the folder is gone (which brought the book
   /// back), and its `synthesis/all` can't re-queue the book after the undo.
-  Future<void> deleteBook(String docId) async {
+  Future<void> deleteBook(String docId) =>
+      _whileDeleting(docId, () => _deleteBook(docId));
+
+  Future<void> _deleteBook(String docId) async {
     final b = books.remove(docId);
     _pausedBooks.remove(docId);
+    await _noteDeleted(docId, done: false);
     if (b != null) {
       b.removeListener(_onBook);
       await b.stop(discard: true);
       b.dispose();
     }
     final a = app.api;
-    if (b != null &&
-        !b.isComplete &&
-        b.queuedByPhone &&
-        a != null &&
-        app.isConnected) {
-      unawaited(a.stopSynthesizeAll(docId).catchError((Object _) {}));
+    if (b != null && !b.isComplete && b.queuedByPhone && a != null) {
+      _pendingStops.add(docId);
+      await _savePending();
+      unawaited(_flushStops());
     }
-    await chunkStore.deleteBook(docId);
-    if (!downloads.any((d) => d.docId == docId)) {
+    await _deleteFiles(docId);
+    _syncKeepAlive();
+    notifyListeners();
+  }
+
+  Future<void> _deleteFiles(String docId) async {
+    final file = downloads.any((d) => d.docId == docId);
+    await chunkStore.deleteBook(docId, keepImages: file);
+    if (!file) {
       try {
         await coverFile(docId).delete();
       } catch (_) {}
     }
     await _saveBooks();
-    _syncKeepAlive();
-    notifyListeners();
+    await _noteDeleted(docId, done: true);
   }
 
   /// Best-effort `delivered` calls for everything still pending.
@@ -678,6 +982,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     if (_flushing) return;
     _flushing = true;
     try {
+      if (_pendingExtras.isNotEmpty) await _fetchPendingExtras();
       final tried = <String>{};
       // One can be added while another is being sent.
       while (true) {
@@ -706,8 +1011,28 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       }
     } finally {
       _flushing = false;
+      _retryExtras();
     }
   }
+
+  Timer? _extrasTimer;
+  int _extrasTries = 0;
+
+  /// What the computer couldn't give while it stayed in reach is asked for
+  /// again by itself, less often each time; else at the next connection.
+  void _retryExtras() {
+    _extrasTimer?.cancel();
+    _extrasTimer = null;
+    if (_pendingExtras.isEmpty) _extrasTries = 0;
+    if (_disposed || _pendingExtras.isEmpty || !app.isConnected) return;
+    _extrasTimer = Timer(
+      extrasRetry * (1 << _extrasTries.clamp(0, 6)),
+      () => unawaited(flushDelivered()),
+    );
+    _extrasTries++;
+  }
+
+  bool _disposed = false;
 
   Download? forExport(String exportId) {
     for (final d in downloads) {
@@ -780,12 +1105,36 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Starts (or resumes) downloading [item] of [doc]. Returns when finished.
   Future<void> start(DocSummary doc, ExportItem item) async {
-    final api = app.api;
-    if (api == null ||
-        active.containsKey(item.jobId) &&
-            active[item.jobId]!.status == ActiveStatus.running) {
-      return;
+    final id = item.jobId;
+    if (app.api == null) return;
+    final before = _runs[id];
+    if (before != null) {
+      final a = active[id];
+      if (a != null && !a.cancelledByUser) return; // it is coming
+      // Stopped just now: that one's files go first, or they take the new
+      // one's with them.
+      accept(id);
+      await before;
+      if (_runs.containsKey(id) || refused.contains(id)) return;
     }
+    accept(id);
+    final done = Completer<void>();
+    _runs[id] = done.future;
+    try {
+      await _start(doc, item);
+    } finally {
+      unawaited(_runs.remove(id));
+      done.complete();
+    }
+  }
+
+  /// The file downloads under way, by export id, also one that was stopped
+  /// and is still ending.
+  final Map<String, Future<void>> _runs = {};
+
+  Future<void> _start(DocSummary doc, ExportItem item) async {
+    final api = app.api;
+    if (api == null) return;
     unawaited(library.add(doc));
     final a = ActiveDownload(
       item.jobId,
@@ -801,11 +1150,18 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     final dest = File(
       p.join(baseDir.path, 'downloads', safeName(item.jobId), name),
     );
+    a._dest = dest;
     await _keepAlive.begin('Downloading ${doc.title}');
     // The system notification is redrawn at most every 2 s (each update is
     // a binder call and a redraw of the shade).
     var notifiedAt = DateTime.fromMillisecondsSinceEpoch(0);
     try {
+      // The app was closed between the last byte and the list: the file is
+      // whole, and asking for what comes after it says so.
+      if (forExport(item.jobId) == null && await dest.exists()) {
+        final part = File('${dest.path}.part');
+        if (!await part.exists()) await dest.rename(part.path);
+      }
       await _fetchFile(
         item.jobId,
         dest,
@@ -823,47 +1179,17 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           );
         },
       );
-      String? tlPath;
-      var timelineHandled = false;
-      try {
-        final tl = await api.timelineJson(item.jobId);
-        if (tl != null) {
-          tlPath = '${dest.path}.timeline.json';
-          await File(tlPath).writeAsString(tl);
-        }
-        timelineHandled = true; // saved, or confirmed 404
-      } catch (_) {
-        // Timeline is optional.
-      }
-      // The book's text, for the read-along view offline (optional).
-      try {
-        await writeTextSidecar(
-          textSidecarPath(dest.path),
-          await api.getTextChunks(doc.id),
-        );
-      } catch (_) {}
-      // Its translation, for reading them side by side offline (optional).
-      try {
-        await writeReference(
-          textSidecarPath(dest.path),
-          await api.getReferenceText(doc.id),
-        );
-      } catch (_) {}
-      // The book's pictures, for the read-along view offline (optional).
-      try {
-        final b = await api.getBookText(doc.id);
-        await saveBookImages(_downloadApi(api), chunkStore, doc.id, b.images);
-      } catch (_) {}
-      // The cover, for showing the book offline (optional).
-      try {
-        final cover = await api.cover(doc.id);
-        if (cover != null) await saveCover(doc.id, cover);
-      } catch (_) {}
+      final (tlPath, allHere) = await _fetchExtras(
+        api,
+        item.jobId,
+        doc.id,
+        dest,
+        cancel: a.cancel,
+      );
+      final size = await dest.length();
       // Removed from the phone while the last of it came in.
-      if (a.cancelledByUser) {
-        await _deleteFolder(dest.parent);
-        throw TransferCancelled();
-      }
+      if (a.cancelledByUser) throw TransferCancelled();
+      active.remove(item.jobId);
       downloads.removeWhere((d) => d.exportId == item.jobId);
       downloads.insert(
         0,
@@ -875,24 +1201,32 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           filename: name,
           path: dest.path,
           timelinePath: tlPath,
-          sizeBytes: await dest.length(),
+          sizeBytes: size,
           downloadedAt: DateTime.now(),
           chapters: item.chapters,
         ),
       );
       await _save();
-      active.remove(item.jobId);
-      if (timelineHandled) {
-        pendingDelivered.add(item.jobId);
-        await _savePending();
-        await flushDelivered();
-      }
+      // The rest comes when the computer is back in reach; until then it
+      // keeps its copy.
+      (allHere ? pendingDelivered : _pendingExtras).add(item.jobId);
+      await _savePending();
+      await flushDelivered();
     } on TransferCancelled {
       active.remove(item.jobId);
-      if (a.cancelledByUser) await _deletePartial(dest);
+      if (a.cancelledByUser) {
+        if (forExport(item.jobId) == null) {
+          await _deleteFolder(dest.parent);
+          await _dropUnused(doc.id);
+        } else {
+          await _deletePartial(dest); // it is here already: keep that one
+        }
+      }
     } catch (e) {
       a.status = ActiveStatus.failed;
-      final full = isOutOfSpace(e), gone = e is ApiException && e.gone;
+      // 404: its file is gone from the computer's disk.
+      final full = isOutOfSpace(e),
+          gone = e is ApiException && (e.gone || e.notFound);
       a.gone = gone;
       a.error = full
           ? storageFullText
@@ -921,7 +1255,8 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     ActiveDownload a, {
     required ProgressCallback onProgress,
   }) async {
-    var emptyTries = 0;
+    var emptyTries = 0, refusals = 0;
+    DateTime? downSince;
     while (true) {
       final before = a.done;
       try {
@@ -935,6 +1270,20 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
         );
         return;
       } catch (e) {
+        if (a.done > before) {
+          downSince = null;
+          refusals = 0;
+        }
+        // The computer is there, Kotoba on it isn't (it is starting again,
+        // say): that passes.
+        if (e is ApiException && e.status >= 500) {
+          downSince ??= DateTime.now();
+          if (DateTime.now().difference(downSince) >= fileWait) rethrow;
+          // Kotoba is there, but can't give this file: the next one goes on.
+          if (e.status == 500 && refusals >= 3) rethrow;
+          await _pause(serverRetry * (1 << (refusals++).clamp(0, 3)), a.cancel);
+          continue;
+        }
         if (e is ApiException ||
             e is TransferCancelled ||
             e is FileSystemException) {
@@ -948,12 +1297,37 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// True once the computer is in reach, false after [fileWait] without it.
+  /// How soon a file is asked for again after the computer could not give
+  /// it; longer each time.
+  @visibleForTesting
+  Duration serverRetry = const Duration(seconds: 2);
+
+  Future<void> _pause(Duration d, CancelToken cancel) async {
+    final c = Completer<void>();
+    final t = Timer(d, c.complete);
+    final off = cancel.listen(() {
+      if (!c.isCompleted) c.completeError(TransferCancelled());
+    });
+    try {
+      await c.future;
+    } finally {
+      t.cancel();
+      off();
+    }
+  }
+
+  /// True once the computer is in reach, false after [fileWait] without it,
+  /// or at once when this phone is no longer paired with it.
   Future<bool> _connectedAgain(CancelToken cancel) async {
     if (app.isConnected) return true;
     final c = Completer<bool>();
     void look() {
-      if (app.isConnected && !c.isCompleted) c.complete(true);
+      if (c.isCompleted) return;
+      if (app.isConnected) {
+        c.complete(true);
+      } else if (!app.isPaired || app.status == ConnStatus.revoked) {
+        c.complete(false);
+      }
     }
 
     app.addListener(look);
@@ -963,6 +1337,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     final t = Timer(fileWait, () {
       if (!c.isCompleted) c.complete(false);
     });
+    look();
     try {
       return await c.future;
     } finally {
@@ -976,9 +1351,44 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   /// (see [start]).
   void cancel(String exportId) {
     final a = active[exportId];
+    // Also one that isn't coming in yet: the computer may still offer it.
+    if (a != null || forExport(exportId) == null) refuse(exportId);
     if (a == null) return;
+    if (a.status == ActiveStatus.failed) {
+      dismissFailed(exportId);
+      return;
+    }
     a.cancelledByUser = true;
     a.cancel.cancel();
+  }
+
+  /// Files the user stopped, dismissed or deleted while the computer still
+  /// offers them: that doesn't bring one back, also not after a restart.
+  /// Asking for it does ([start]), and so does sending it again from the
+  /// computer: a refusal ends once the computer took the file off its list.
+  Set<String> get refused => _refused.keys.toSet();
+  final Map<String, DateTime> _refused = {}; // since when
+  static const _refusedKey = 'refused_files';
+
+  void refuse(String exportId) {
+    _refused[exportId] = DateTime.now();
+    unawaited(_saveRefused());
+    notifyListeners();
+  }
+
+  /// Ends a refusal.
+  void accept(String exportId) {
+    if (_refused.remove(exportId) != null) unawaited(_saveRefused());
+  }
+
+  /// The computer was asked at [askedAt] what it has for this phone, and
+  /// answered [offered]. It can take a moment to offer a file that is just
+  /// made, so only a refusal from well before that ends.
+  void noteOffered(Set<String> offered, DateTime askedAt) {
+    for (final MapEntry(key: id, value: at) in [..._refused.entries]) {
+      if (offered.contains(id)) continue;
+      if (askedAt.difference(at) > const Duration(minutes: 1)) accept(id);
+    }
   }
 
   /// Starts a failed file download again; it continues from its `.part`.
@@ -1006,15 +1416,21 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  void dismissFailed(String exportId) {
-    if (active[exportId]?.status == ActiveStatus.failed) {
-      active.remove(exportId);
-      notifyListeners();
-    }
+  /// Takes a failed file off the list. Its `.part` goes too, unless
+  /// [keepPart]: then another try carries on from it.
+  void dismissFailed(String exportId, {bool keepPart = false}) {
+    final a = active[exportId];
+    if (a == null || a.status != ActiveStatus.failed) return;
+    active.remove(exportId);
+    final dest = a._dest;
+    if (!keepPart && dest != null) unawaited(_deletePartial(dest));
+    notifyListeners();
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    _extrasTimer?.cancel();
     _kaTimer?.cancel();
     _notifyTimer?.cancel();
     _phoneBooks.dispose();
@@ -1030,6 +1446,11 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> delete(Download d) async {
+    // The computer hasn't heard it came, so it may offer it once more.
+    if (pendingDelivered.contains(d.exportId) ||
+        _pendingExtras.contains(d.exportId)) {
+      refuse(d.exportId);
+    }
     downloads.removeWhere((x) => x.exportId == d.exportId);
     for (final path in [
       d.path,
@@ -1046,14 +1467,27 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       final dir = Directory(p.dirname(d.path));
       if (await dir.exists() && (await dir.list().isEmpty)) await dir.delete();
     } catch (_) {}
-    if (!hasDownloadFor(d.docId)) {
-      try {
-        await coverFile(d.docId).delete();
-      } catch (_) {}
-      if (!chunkStore.hasBook(d.docId)) await chunkStore.deleteImages(d.docId);
-    }
+    await _dropPictures(d.docId);
     await _save();
     notifyListeners();
+  }
+
+  /// The cover and pictures of a book with nothing (more) on this phone.
+  Future<void> _dropPictures(String docId) async {
+    if (hasDownloadFor(docId)) return;
+    try {
+      await coverFile(docId).delete();
+    } catch (_) {}
+    if (!chunkStore.hasBook(docId)) await chunkStore.deleteImages(docId);
+  }
+
+  /// The same after a file that was stopped: a book still in the Library
+  /// keeps them.
+  Future<void> _dropUnused(String docId) async {
+    if (library.contains(docId) || active.values.any((a) => a.docId == docId)) {
+      return;
+    }
+    await _dropPictures(docId);
   }
 }
 

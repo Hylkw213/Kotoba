@@ -35,6 +35,14 @@ class ComputerScope extends InheritedWidget {
   bool updateShouldNotify(ComputerScope old) => old.computer != computer;
 }
 
+/// Whether the computer is known not to have [docId] any more: it lists its
+/// books now and this one isn't there, or its download found it gone.
+bool goneFromComputer(Deps deps, ComputerLibrary? computer, String docId) {
+  if (deps.downloads.books[docId]?.goneFromComputer ?? false) return true;
+  final docs = computer?.docs;
+  return docs != null && computer!.fresh && !docs.any((d) => d.id == docId);
+}
+
 /// Slides the computer's books down over the screen, to pick books to get
 /// (they are followed in Downloads).
 Future<void> openComputerBooks(BuildContext context) async {

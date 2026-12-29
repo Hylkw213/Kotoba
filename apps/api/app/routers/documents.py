@@ -474,6 +474,8 @@ async def restore_document(doc_id: str, request: Request) -> Document:
     # delete_document marked it stopped in the scheduler; undo that or every
     # job for it would be discarded.
     request.app.state.scheduler.resume_document(doc_id)
+    # Its last part can have landed as it went to the trash.
+    await request.app.state.scheduler.complete_if_finished(doc_id)
     voice_making.start_making(request.app, doc_id)
     doc = row_to_document(await fetch_doc_row(db, doc_id), await starts_at_body(db))
     await _publish_doc_removed(request, "doc.restored", doc_id)
@@ -705,6 +707,7 @@ async def update_document_settings(
     if queued is not None:
         if added:
             request.app.state.scheduler.retarget(doc_id)
+            await request.app.state.scheduler.complete_if_finished(doc_id)  # see `generation.enqueue`
         await generation.refresh_and_publish(request.app)
     elif revoiced:
         await generation.after_revoice(request.app, doc_id, added)

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../deps.dart';
+import '../logic/download_text.dart' show wholePercent;
 import '../logic/prepare_estimate.dart';
 import '../player/audio_backend.dart';
 import '../protocol/kotoba_api.dart';
@@ -320,7 +321,7 @@ class _PrepareSheetState extends State<PrepareSheet> {
       if (language != null) languageName(language),
       if (full > 0)
         '${formatEstimate(full)} of audio'
-            '${done > 0 ? ', ${(done * 100).round()}% already prepared' : ''}',
+            '${done > 0 ? ', ${wholePercent(done)}% already prepared' : ''}',
     ].join(' · ');
 
     final header = Padding(
@@ -365,122 +366,136 @@ class _PrepareSheetState extends State<PrepareSheet> {
     } else if (models == null) {
       body = const Loading(inset: true);
     } else {
-      body = Flexible(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            _sectionHead(context, 'Voice model', 'Times for your computer'),
-            for (final m in models) _modelTile(context, m),
-            ..._voiceSection(context),
-          ],
-        ),
+      // What stays in place under the list needs this much; on a small screen
+      // with a large font it scrolls along instead.
+      final tight =
+          MediaQuery.sizeOf(context).height * 0.85 <
+          MediaQuery.textScalerOf(context).scale(460);
+      final list = [
+        _sectionHead(context, 'Voice model', 'Times for your computer'),
+        for (final m in models) _modelTile(context, m),
+        ..._voiceSection(context),
+      ];
+      final footer = _footer(context, done);
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!tight) header,
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              children: [if (tight) header, ...list, if (tight) ...footer],
+            ),
+          ),
+          if (!tight) ...footer,
+        ],
       );
     }
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        header,
-        if (_loadError != null || models == null)
-          body
-        else ...[
-          body,
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Space.s9,
-                Space.s4,
-                Space.s9,
-                0,
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [header, body],
+      ),
+    );
+  }
+
+  /// Under the voices: what the choice costs, the two switches, the buttons.
+  List<Widget> _footer(BuildContext context, double done) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return [
+      if (_error != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Space.s9, Space.s4, Space.s9, 0),
+          child: Text(
+            _error!,
+            key: const Key('prepare-error'),
+            style: TextStyle(color: scheme.error),
+          ),
+        ),
+      const Divider(height: 17),
+      // Pinned, not at the end of the voice list: it is what the
+      // choice above costs, and a long list would scroll it away.
+      if (_switching && done > 0 && _voiceId != null)
+        Padding(
+          key: const Key('prepare-redo-warning'),
+          padding: const EdgeInsets.fromLTRB(
+            Space.s9,
+            Space.s2,
+            Space.s9,
+            Space.s4,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.info_outline_rounded,
+                size: 20,
+                color: scheme.onSurfaceVariant,
               ),
-              child: Text(
-                _error!,
-                key: const Key('prepare-error'),
-                style: TextStyle(color: scheme.error),
-              ),
-            ),
-          const Divider(height: 17),
-          // Pinned, not at the end of the voice list: it is what the
-          // choice above costs, and a long list would scroll it away.
-          if (_switching && done > 0 && _voiceId != null)
-            Padding(
-              key: const Key('prepare-redo-warning'),
-              padding: const EdgeInsets.fromLTRB(
-                Space.s9,
-                Space.s2,
-                Space.s9,
-                Space.s4,
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.info_outline_rounded,
-                    size: 20,
+              const SizedBox(width: Space.s6),
+              Expanded(
+                child: Text(
+                  _sameModel && _first.engineId != null
+                      ? 'The ${wholePercent(done)}% already prepared '
+                            'with ${_modelName(_first.engineId!)} will be '
+                            'prepared again with the new voice.'
+                      : 'Audio already prepared in another voice will be '
+                            'prepared again with the new voice.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
-                  const SizedBox(width: Space.s6),
-                  Expanded(
-                    child: Text(
-                      _sameModel && _first.engineId != null
-                          ? 'The ${(done * 100).round()}% already prepared '
-                                'with ${_modelName(_first.engineId!)} will be '
-                                'prepared again with the new voice.'
-                          : 'Audio already prepared in another voice will be '
-                                'prepared again with the new voice.',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      SwitchListTile(
+        key: const Key('prepare-download'),
+        contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
+        title: const Text('Send to this phone when it is ready'),
+        value: _download,
+        onChanged: _busy ? null : (v) => setState(() => _download = v),
+      ),
+      SwitchListTile(
+        key: const Key('prepare-first'),
+        contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
+        title: const Text('Prepare before other books'),
+        value: _jumpQueue,
+        onChanged: _busy ? null : (v) => setState(() => _jumpQueue = v),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(
+          Space.s9,
+          Space.s2,
+          Space.s9,
+          Space.s4,
+        ),
+        child: OverflowBar(
+          alignment: MainAxisAlignment.end,
+          overflowAlignment: OverflowBarAlignment.end,
+          spacing: Space.s4,
+          children: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const Key('prepare-confirm'),
+              onPressed: _busy || _modelId == null || _voiceId == null
+                  ? null
+                  : _prepare,
+              child: Text(
+                _docs.length == 1 ? 'Prepare' : 'Prepare ${_docs.length}',
               ),
             ),
-          SwitchListTile(
-            key: const Key('prepare-download'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
-            title: const Text('Send to this phone when it is ready'),
-            value: _download,
-            onChanged: _busy ? null : (v) => setState(() => _download = v),
-          ),
-          SwitchListTile(
-            key: const Key('prepare-first'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
-            title: const Text('Prepare before other books'),
-            value: _jumpQueue,
-            onChanged: _busy ? null : (v) => setState(() => _jumpQueue = v),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Space.s9,
-              Space.s2,
-              Space.s9,
-              Space.s4,
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('Cancel'),
-                ),
-                const SizedBox(width: Space.s4),
-                FilledButton(
-                  key: const Key('prepare-confirm'),
-                  onPressed: _busy || _modelId == null || _voiceId == null
-                      ? null
-                      : _prepare,
-                  child: Text(
-                    _docs.length == 1 ? 'Prepare' : 'Prepare ${_docs.length}',
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
+          ],
+        ),
+      ),
+    ];
   }
 
   String _modelName(String id) =>
@@ -505,10 +520,14 @@ class _PrepareSheetState extends State<PrepareSheet> {
               ),
             ),
           ),
-          Text(
-            meta,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+          const SizedBox(width: Space.s4),
+          Flexible(
+            child: Text(
+              meta,
+              textAlign: TextAlign.end,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
         ],

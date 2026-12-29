@@ -745,7 +745,9 @@ async def synthesize_whole_book(doc_id: str, request: Request) -> dict:
     remaining = summary["counts"]["pending"] + summary["counts"]["synthesizing"]
     added = False
     if remaining > 0:
-        added = await generation.enqueue(request.app, doc_id)
+        # All of it, also when it was queued "from where you are": the rest
+        # would be made only once that was done and the phone asked again.
+        added = await generation.enqueue(request.app, doc_id, from_position=False)
         # Nobody has the book open on the computer: the engine must be
         # brought up here or the queue would wait for it forever.
         track_acquire(request, row["engine_id"])

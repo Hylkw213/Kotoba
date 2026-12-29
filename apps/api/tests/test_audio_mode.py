@@ -109,8 +109,15 @@ async def test_generation_queue_endpoints_keep_mode_in_step(client):
 async def test_finished_generation_leaves_queue_but_stays_full(client):
     from app.services import generation
 
+    client.app.state.scheduler.set_downloads_paused(True)  # the parts are put there by hand below
     await _doc(client, "d1")
+    await write(
+        client.app.state.db,
+        "UPDATE documents SET engine_id = 'kokoro', voice_id = 'af_heart' WHERE id = 'd1'"
+    )
     await client.post("/api/docs/d1/audio-mode", json={"mode": "full"})
+    await _ready_rows(client, "d1", "af_heart")
+    _make_all_audio("d1", "af_heart")
     await generation.handle_doc_complete(client.app, "d1")
     assert (await client.get("/api/generation")).json()["items"] == []
     assert await _mode(client, "d1") == "full"
@@ -228,6 +235,7 @@ async def _row(client, doc_id: str):
 async def test_new_voice_on_downloaded_book_redownloads_and_keeps_old_until_done(client):
     from app.services import generation
 
+    client.app.state.scheduler.set_downloads_paused(True)  # the parts are put there by hand below
     await _downloaded(client, "d1")
     r = await client.patch("/api/docs/d1/settings", json={"voice_id": "af_bella"})
     assert r.status_code == 200
@@ -235,7 +243,8 @@ async def test_new_voice_on_downloaded_book_redownloads_and_keeps_old_until_done
     assert [i["doc_id"] for i in (await client.get("/api/generation")).json()["items"]] == ["d1"]
     assert _voices_on_disk("d1") == {"af_heart"}  # still there while af_bella downloads
 
-    _make_audio("d1", voice="af_bella")
+    await _ready_rows(client, "d1", "af_bella")
+    _make_all_audio("d1", "af_bella")
     await generation.handle_doc_complete(client.app, "d1")
     row = await _row(client, "d1")
     assert row["audio_mode"] == "full" and row["prepared_at"] and row["queue_position"] is None

@@ -391,23 +391,13 @@ class JobRunner:
                     "synth_speed_x": s.engines.synth_speed_x(engine_id),
                 },
             )
-            # A queued document (per the `doc` row the job was dispatched
-            # with; fine if slightly stale) that just ran out of non-ready
-            # chunks leaves the queue via the completion listeners.
-            #
-            # Kept in its own try/except: the chunk already landed and its
-            # status is committed, so a failure here must not fall through
-            # to the handlers below, which would re-record THIS chunk as a
-            # transient failure and clobber that status.
-            try:
-                if doc["background_synthesis"] and await s._doc_fully_synthesized(
-                    doc_id, engine_id, voice_id
-                ):
-                    await s._notify_doc_complete(doc_id)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.exception("generation-queue completion check failed for doc %s", doc_id)
+            # A queued document that just ran out of non-ready chunks leaves
+            # the queue via the completion listeners. Read again, not from
+            # the `doc` row the job was dispatched with: the book can have
+            # been queued, or got another voice, while this part was made.
+            # Never raises: a failure here must not re-record THIS chunk,
+            # which already landed, as a transient failure.
+            await s.complete_if_finished(doc_id)
         except asyncio.CancelledError:
             if landed is not None:
                 # The audio is already written: record it as landed rather
@@ -417,6 +407,10 @@ class JobRunner:
             elif instance_id in s._retired_instances or job["key"] in s._outdated_jobs:
                 await self._requeue_cancelled(doc_id, chunk, engine_id, voice_id, speed)
             raise
+        except audio_store.TextChanged:
+            # Just now, while the audio was being encoded.
+            if not await self._text_changed(doc_id, chunk, engine_id, voice_id, speed):
+                await self._requeue_cancelled(doc_id, chunk, engine_id, voice_id, speed)
         except audio_store.DocumentDeleted:
             # Document was deleted while this job was in-flight; discard the result
             logger.debug("synthesis result discarded for deleted document %s", doc_id)

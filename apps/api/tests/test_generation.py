@@ -301,6 +301,8 @@ async def test_handle_doc_complete_failure_keeps_the_book_queued(client):
     db = client.app.state.db
     await _seed_doc(db, "a")
     await client.post("/api/generation/queue", json={"doc_id": "a"})
+    for i in range(3):
+        await _mark_ready(db, "a", f"chunk-{i:05d}")
 
     await write(
         db,
@@ -762,6 +764,8 @@ async def test_completion_sets_prepared_at_and_removal_clears_it(client):
     db = client.app.state.db
     await _seed_doc(db, "a")
     await client.post("/api/generation/queue", json={"doc_id": "a"})
+    for i in range(3):
+        await _mark_ready(db, "a", f"chunk-{i:05d}")
     await generation.handle_doc_complete(client.app, "a")
 
     assert await _queue_ids(client) == []

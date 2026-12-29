@@ -414,10 +414,25 @@ class StreamChunk {
     required this.textLength,
     this.chapterId,
     this.skipped = false,
+    this.textHash,
   });
   final String id;
   final int index;
   final List<String> sentenceIds;
+
+  /// What the part's audio is made from (the start of the desktop's hash);
+  /// null in a chunk list saved by an older app. Ids are only places in the
+  /// book (`chunk-00012`): when its text is read again, the same id can be
+  /// another part.
+  final String? textHash;
+
+  /// Whether audio made for this part is right for [other] too.
+  bool sameAudio(StreamChunk other) =>
+      id == other.id &&
+      textLength == other.textLength &&
+      (textHash == null ||
+          other.textHash == null ||
+          textHash == other.textHash);
 
   /// Skipped per the desktop's rule (front matter etc. per the book's
   /// settings): neither played nor counted in the timeline.
@@ -441,7 +456,15 @@ class StreamChunk {
     textLength: ((j['text'] as String?) ?? '').length,
     chapterId: j['chapter_id'] as String?,
     skipped: j['skipped'] == true,
+    textHash: shortHash(j['text_hash']),
   );
+
+  /// Enough to tell parts apart; a long book has thousands in memory.
+  static String? shortHash(Object? h) => h is! String || h.isEmpty
+      ? null
+      : h.length > 16
+      ? h.substring(0, 16)
+      : h;
 }
 
 /// `GET /api/docs/{id}/synthesis`: how much of the book is synthesized.
@@ -484,13 +507,26 @@ double progressToFraction(num? percent) {
   return (v / 100).clamp(0.0, 1.0).toDouble();
 }
 
-/// "42%" for a 0-1 fraction.
+/// "42%" for a 0-1 fraction. Cut off, not rounded: 100% is only said of what
+/// is done. (The bit extra: 0.29 * 100 is 28.999...)
 String percentLabel(double fraction) =>
-    '${(fraction.clamp(0.0, 1.0) * 100).round()}%';
+    '${(fraction.clamp(0.0, 1.0) * 100 + 1e-6).floor()}%';
 
 double? _countFraction(RegExpMatch m) {
   final a = int.tryParse(m.group(1)!), b = int.tryParse(m.group(2)!);
   return a == null || b == null || b == 0 ? null : a / b;
+}
+
+/// How far an export is (0-1): the job's own "120/541" count is the truer
+/// figure while it makes the audio.
+double exportFraction({
+  String? stage,
+  String? message,
+  required double fraction,
+}) {
+  if (stage != 'synthesizing') return fraction;
+  final counts = RegExp(r'(\d+)\s*/\s*(\d+)').firstMatch(message ?? '');
+  return counts == null ? fraction : _countFraction(counts) ?? fraction;
 }
 
 /// Human text for an export's state, e.g. "Generating audio (42%)".
@@ -499,7 +535,6 @@ String exportProgressText({
   String? message,
   required double fraction,
 }) {
-  final counts = RegExp(r'(\d+)\s*/\s*(\d+)').firstMatch(message ?? '');
   String base;
   switch (stage) {
     case 'synthesizing':
@@ -516,10 +551,11 @@ String exportProgressText({
                 ? 'Working'
                 : '${stage[0].toUpperCase()}${stage.substring(1)}');
   }
-  // The job's own "120/541" count is the truer figure while synthesizing.
-  final done = stage == 'synthesizing' && counts != null
-      ? _countFraction(counts) ?? fraction
-      : fraction;
+  final done = exportFraction(
+    stage: stage,
+    message: message,
+    fraction: fraction,
+  );
   return '$base (${percentLabel(done)})';
 }
 

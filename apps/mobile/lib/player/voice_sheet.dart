@@ -303,7 +303,9 @@ class _VoiceSheetState extends State<VoiceSheet> {
       ];
     }
     final b = _book, next = b?.newVoice;
-    if (b == null || next == null || b.newVoiceReady) return const [];
+    if (b == null || next == null || b.newVoiceReady || !b.replacingVoice) {
+      return const [];
+    }
     final done = (b.progress.fraction * 100).floor();
     return [
       ListTile(
@@ -351,7 +353,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
     final voices = _voices;
     final playing = c.phoneVoice.inUse ? null : c.preparedVoice?.call();
     return [
-      if (b != null && b.newVoiceReady)
+      if (b != null && b.newVoiceReady && b.replacingVoice)
         _prepared(
           b.newVoice!,
           'Whole book',
@@ -481,7 +483,8 @@ class _VoiceSheetState extends State<VoiceSheet> {
   Widget _computer() {
     final connected = deps.app.isConnected;
     final playing = c.phoneVoice.inUse ? null : c.preparedVoice?.call();
-    final coming = _book?.newVoice;
+    final b = _book;
+    final coming = b != null && b.replacingVoice ? b.newVoice : null;
     final listed = _choices
         .voicesFor(_language)
         // Listed above, unless the computer has moved on from it.

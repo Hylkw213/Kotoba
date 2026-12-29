@@ -57,6 +57,21 @@ Future<void> openStreamPlayer(
   return showPlayer(context, c);
 }
 
+/// Closes the player when what it has open is [deleted] from the phone (its
+/// file or saved parts are about to go).
+Future<void> closeDeleted(
+  PlayerHost? host,
+  bool Function(Download d) deleted,
+) async {
+  if (host == null) return;
+  final preview = host.preview;
+  if (preview != null && deleted(preview.download)) {
+    await host.dropPreview(preview);
+  }
+  final current = host.current;
+  if (current != null && deleted(current.download)) await host.close();
+}
+
 /// The stand-in [Download] a streamed (or chunk-by-chunk saved) book plays
 /// under: its listening position is kept under [PlayerHost.streamId].
 Download streamDownloadFor(DocSummary doc) => Download(

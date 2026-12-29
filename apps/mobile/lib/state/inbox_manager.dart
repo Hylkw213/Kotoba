@@ -89,6 +89,9 @@ class InboxManager extends ChangeNotifier {
   bool _disposed = false;
   CancelToken? _poll;
 
+  /// When to try a file that failed again.
+  final _again = <String, ({int tries, DateTime at})>{};
+
   /// Titles received since launch (for tests / UI).
   final List<String> received = [];
 
@@ -107,6 +110,7 @@ class InboxManager extends ChangeNotifier {
         final api = app.api!;
         final token = _poll = CancelToken();
         List<InboxItem> items;
+        final askedAt = DateTime.now();
         try {
           items = await api.inbox(wait: wait, cancel: token);
           app.pool?.noteHello();
@@ -124,6 +128,7 @@ class InboxManager extends ChangeNotifier {
           if (!token.isCancelled) app.noteTransportError(e);
           break;
         }
+        downloads.noteOffered({for (final i in items) i.exportId}, askedAt);
         var failed = false;
         for (final item in orderInboxItems(items)) {
           if (!await _handle(item)) failed = true;
@@ -140,9 +145,21 @@ class InboxManager extends ChangeNotifier {
 
   /// Returns true when the item is finished (downloaded and acked).
   Future<bool> _handle(InboxItem item) async {
+    final wait = _again[item.exportId];
+    if (wait != null &&
+        DateTime.now().isBefore(wait.at) &&
+        downloads.forExport(item.exportId) == null &&
+        !downloads.refused.contains(item.exportId)) {
+      return false;
+    }
     var have = downloads.forExport(item.exportId);
     // Checked first: the tracker drops its row as soon as the file lands.
     final wasTracked = tracker?.isTracked(item.exportId) ?? false;
+    // Stopped here by the user: it doesn't come back by itself.
+    if (have == null && downloads.refused.contains(item.exportId)) {
+      return _ack(item);
+    }
+    if (have == null && _otherIsComing(item)) return false;
     if (have == null && !shouldAutoDownload(item, downloads)) {
       // Another format of this book is already here: skip, ack so it is not
       // redelivered. It stays downloadable from the book screen.
@@ -168,8 +185,18 @@ class InboxManager extends ChangeNotifier {
       await downloads.start(doc, export);
       have = downloads.forExport(item.exportId);
       if (have == null) {
-        // Failed (kept as a failed entry); clear it so the next try is clean.
+        if (downloads.refused.contains(item.exportId)) return _ack(item);
+        // Failed: its row stays, saying why (this phone is full, say), and
+        // it is tried again by itself, less often each time.
         final gone = downloads.active[item.exportId]?.gone ?? false;
+        if (!gone) {
+          final tries = (wait?.tries ?? 0) + 1;
+          _again[item.exportId] = (
+            tries: tries,
+            at: DateTime.now().add(retryDelay * (1 << (tries - 1).clamp(0, 6))),
+          );
+          return false;
+        }
         downloads.dismissFailed(item.exportId);
         // The computer no longer has the export (deleted there): it can never
         // download, so ack it instead of asking again forever (#241).
@@ -183,10 +210,23 @@ class InboxManager extends ChangeNotifier {
           '${item.title} received from ${app.desktop?.name ?? 'your computer'}',
         );
       }
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
     return _ack(item);
   }
+
+  /// The same book in another format failed and is tried again: only when
+  /// that one can't come is this one wanted.
+  bool _otherIsComing(InboxItem item) =>
+      item.chapters == null &&
+      downloads.active.values.any(
+        (a) =>
+            a.docId == item.docId &&
+            a.chapters == null &&
+            a.exportId != item.exportId &&
+            a.status == ActiveStatus.failed &&
+            _again.containsKey(a.exportId),
+      );
 
   Future<bool> _ack(InboxItem item) async {
     try {
@@ -197,6 +237,8 @@ class InboxManager extends ChangeNotifier {
     } catch (_) {
       return false;
     }
+    _again.remove(item.exportId);
+    downloads.accept(item.exportId); // sent again, it is wanted again
     return true;
   }
 

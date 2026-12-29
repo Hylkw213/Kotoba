@@ -277,7 +277,39 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
   /// none of them are in the voice being played (no mixing of voices).
   String? _folder;
 
-  /// Plays the saved copy alone, as the computer has another voice now.
+  /// Parts of [_chunks] whose saved audio is of another text: the computer
+  /// read the book again, and an id is only a place in it.
+  Set<String> _other = const {};
+  int _seen = 0; // [ChunkStore.changes] at [_look]
+
+  /// Compares what is saved with [_chunks], again after the download changed
+  /// it underneath.
+  Future<void> _look() async {
+    final folder = _folder;
+    if (folder == null) return;
+    final now = store.changes(folder), playing = _m;
+    if (now == _seen && playing != null) return;
+    final m = await store.manifest(folder);
+    if (_folder != folder) return;
+    _seen = now;
+    if (m == null || playing != null && _voiceOf(m) != _voiceOf(playing)) {
+      _folder = null; // gone, or in another voice than is playing
+      return;
+    }
+    _m = m;
+    _other = _otherText(m, _chunks);
+  }
+
+  static Set<String> _otherText(BookManifest m, List<StreamChunk> chunks) {
+    final mine = {for (final c in m.chunks) c.id: c};
+    return {
+      for (final c in chunks)
+        if (!(mine[c.id]?.sameAudio(c) ?? false)) c.id,
+    };
+  }
+
+  /// Plays the saved copy alone, as the computer has another voice or text
+  /// now.
   bool _savedOnly = false;
 
   /// The voice being played: the saved one, or the computer's when that has
@@ -301,13 +333,14 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
   /// manifest or the store's in-memory index, else once from the chunk's own
   /// file); null for the others. No per-chunk file IO in the steady state.
   Future<List<double?>> _localDurations(List<StreamChunk> chunks) async {
+    await _look();
     final folder = _folder;
     if (folder == null) return List.filled(chunks.length, null);
     final m = await _manifest();
     final idx = await store.savedIndex(folder);
     final out = <double?>[];
     for (final c in chunks) {
-      if (!idx.ids.contains(c.id)) {
+      if (!idx.ids.contains(c.id) || _other.contains(c.id)) {
         out.add(null);
         continue;
       }
@@ -333,6 +366,9 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
   Future<StreamBook> open() async {
     _folder = docId;
     _savedOnly = false;
+    _other = const {};
+    _m = null;
+    _seen = store.changes(docId);
     final m = await _manifest();
     final r = remote;
     if (r != null) {
@@ -341,7 +377,9 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
         // what is saved here.
         final b = await r.open();
         final v = r is VoicedSource ? (r as VoicedSource).voice : null;
-        if (v != null && v != _voiceOf(m)) {
+        final otherVoice = v != null && v != _voiceOf(m);
+        final other = _otherText(m, b.chunks);
+        if (otherVoice || other.isNotEmpty) {
           final have = (await store.savedIndex(docId)).ids;
           if (m.playable.isNotEmpty &&
               m.playable.every((c) => have.contains(c.id))) {
@@ -349,11 +387,16 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
             _chunks = m.playable;
             return StreamBook(_chunks, await _localDurations(_chunks));
           }
+        }
+        _other = other;
+        if (otherVoice) {
           final next = ChunkStore.replacementId(docId);
+          _seen = store.changes(next);
           final n = await store.manifest(next);
           final usable = n != null && _voiceOf(n) == v;
           _folder = usable ? next : null;
           _m = usable ? n : null;
+          if (usable) _other = _otherText(n, b.chunks);
         }
         _chunks = b.chunks;
         _remoteOpened = true;
@@ -391,8 +434,11 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
 
   @override
   Future<Uint8List?> chunkAudio(String chunkId) async {
+    await _look();
     final folder = _folder;
-    final saved = folder == null ? null : await store.readOpus(folder, chunkId);
+    final saved = folder == null || _other.contains(chunkId)
+        ? null
+        : await store.readOpus(folder, chunkId);
     if (saved != null) return saved;
     final r = remote;
     if (r == null || _savedOnly) throw ChunkNotSaved(chunkId);
@@ -405,17 +451,22 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
 
   /// The saved word timings of a chunk, in the voice being played.
   Future<List<ChunkWord>?> words(String chunkId) async {
+    await _look();
     final folder = _folder;
-    return folder == null ? null : store.readWords(folder, chunkId);
+    return folder == null || _other.contains(chunkId)
+        ? null
+        : store.readWords(folder, chunkId);
   }
 
   @override
   Future<int?> nextSaved(int from) async {
+    await _look();
     final folder = _folder;
     if (folder == null) return null;
     final idx = await store.savedIndex(folder);
     for (var i = from < 0 ? 0 : from; i < _chunks.length; i++) {
-      if (idx.ids.contains(_chunks[i].id)) return i;
+      final id = _chunks[i].id;
+      if (idx.ids.contains(id) && !_other.contains(id)) return i;
     }
     return null;
   }
@@ -427,11 +478,12 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
   Future<void> prioritize(List<String> chunkIds) async {
     final r = remote;
     if (r == null || _savedOnly) return;
+    await _look();
     final folder = _folder;
     final idx = folder == null ? null : await store.savedIndex(folder);
     final missing = [
       for (final id in chunkIds)
-        if (idx == null || !idx.ids.contains(id)) id,
+        if (idx == null || !idx.ids.contains(id) || _other.contains(id)) id,
     ];
     if (missing.isEmpty) return;
     try {

@@ -83,6 +83,8 @@ async def make_pending(app: FastAPI, doc_id: str) -> None:
     while True:
         pending = (await asyncio.to_thread(mixed_voices.load_state, doc_id))["pending"]
         if not pending or await _book_voice(app, doc_id) is None:
+            # The last part a queued book waited for can be one made here.
+            await app.state.scheduler.complete_if_finished(doc_id)
             return
         while app.state.engines.vram_pressure:
             await asyncio.sleep(5)

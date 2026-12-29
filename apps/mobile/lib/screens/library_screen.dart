@@ -213,9 +213,9 @@ class _LibraryScreenState extends BookListState<LibraryScreen> {
     final transfer = dm.active.values
         .where((x) => x.docId == d.id && x.status == ActiveStatus.failed)
         .firstOrNull;
-    final failed = (export?.isFailed ?? false) || transfer != null
-        ? (export, transfer)
-        : null;
+    final failed = (export?.isFailed ?? false) || transfer != null;
+    // It was deleted on the computer: asking again can't help.
+    final again = failed && !(transfer?.gone ?? false);
     final actions = [
       if (!local && connected && d.isReady)
         d.finished ? PhoneBookAction.unfinish : PhoneBookAction.finish,
@@ -226,8 +226,8 @@ class _LibraryScreenState extends BookListState<LibraryScreen> {
             ? PhoneBookAction.resume
             : PhoneBookAction.pause,
       if (export != null && export.isRunning) PhoneBookAction.stopFile,
-      if (failed != null) PhoneBookAction.retryFile,
-      if (export != null && export.isFailed) PhoneBookAction.dismissFile,
+      if (again) PhoneBookAction.retryFile,
+      if (failed) PhoneBookAction.dismissFile,
       if (connected)
         if (d.learning) ...[
           PhoneBookAction.translation,
@@ -260,11 +260,27 @@ class _LibraryScreenState extends BookListState<LibraryScreen> {
         unawaited(load());
       case PhoneBookAction.getRest:
         await dm.resumeBook(d.id);
-        if (mounted) say('Your computer prepares the rest of it');
+        if (!mounted) return;
+        say(
+          deps.app.isConnected
+              ? 'Your computer prepares the rest of it'
+              : 'The rest comes when your computer is in reach',
+        );
       case PhoneBookAction.pause:
+        // It may have come in while the menu was open.
+        if (dm.books[d.id]?.isComplete ?? true) {
+          return say('It is all on this phone already');
+        }
         await dm.pauseBook(d.id);
+        if (mounted) say('Download paused');
       case PhoneBookAction.resume:
         await dm.resumeBook(d.id);
+        if (!mounted) return;
+        say(
+          deps.app.isConnected
+              ? 'Download resumed'
+              : 'It goes on when your computer is in reach',
+        );
       case PhoneBookAction.learn when local:
         return learnWith(deps, file: _localFile(dm.local, d));
       case PhoneBookAction.learn:
@@ -280,7 +296,9 @@ class _LibraryScreenState extends BookListState<LibraryScreen> {
           stage: e.stage,
           fraction: e.fraction,
         );
-        if (stop) await deps.tracker.cancel(e.jobId);
+        if (!stop) return;
+        await deps.tracker.cancel(e.jobId);
+        if (mounted && deps.tracker.isTracked(e.jobId)) say(noComputerText);
       case PhoneBookAction.retryFile:
         if (transfer != null) {
           await dm.retry(transfer.exportId);
@@ -288,7 +306,12 @@ class _LibraryScreenState extends BookListState<LibraryScreen> {
           say(noComputerText);
         }
       case PhoneBookAction.dismissFile:
-        deps.tracker.dismiss(export!.jobId);
+        if (transfer != null) {
+          dm.cancel(transfer.exportId);
+          deps.tracker.dismiss(transfer.exportId);
+        } else {
+          deps.tracker.dismiss(export!.jobId);
+        }
       case PhoneBookAction.send:
         final f = _localFile(dm.local, d);
         final problem = await deps.uploads.enqueue(
@@ -299,13 +322,16 @@ class _LibraryScreenState extends BookListState<LibraryScreen> {
         );
         if (mounted) say(problem ?? deps.uploads.addedMessage([d.filename]));
       case PhoneBookAction.remove:
-        if (!await confirmRemoveFromPhone(context, d, onComputer: !local)) {
+        if (!await confirmRemoveFromPhone(
+          context,
+          d,
+          onComputer: !local,
+          gone: !local && goneFromComputer(deps, computer, d.id),
+        )) {
           return;
         }
         final host = deps.player;
-        final preview = host?.preview;
-        if (preview?.download.docId == d.id) await host!.dropPreview(preview!);
-        if (host?.current?.download.docId == d.id) await host!.close();
+        await closeDeleted(host, (x) => x.docId == d.id);
         if (local) {
           host?.bookmarks?.removeBook(d.id);
           await host?.store.removePosition(PlayerHost.streamId(d.id));

@@ -200,9 +200,8 @@ async def enqueue(
 
     if added or position is not None or from_position is not None:
         app.state.scheduler.retarget(doc_id)
-    if from_position:
-        # Listening made audio ahead: the rest may be there already, and
-        # then no part will land to take the book out of the queue.
+        # Every part may be there already (made before, or by listening
+        # ahead): no part will land then to take the book out of the queue.
         await app.state.scheduler.complete_if_finished(doc_id)
     return added
 
@@ -232,8 +231,7 @@ async def enqueue_many(
 
     for doc_id in valid:
         app.state.scheduler.retarget(doc_id)
-        if from_position:
-            await app.state.scheduler.complete_if_finished(doc_id)  # see `enqueue`
+        await app.state.scheduler.complete_if_finished(doc_id)  # see `enqueue`
     app.state.scheduler.wake_all_engines()
     return valid
 
@@ -475,6 +473,10 @@ async def handle_doc_complete(app: FastAPI, doc_id: str) -> None:
     # Dequeue and the prepared_at stamp are one transaction: a failed
     # stamp leaves the book queued, so it completes again next time.
     async with db.transaction() as tx:
+        # Once more, now that nothing else can write: another voice, or more
+        # of the book, can have been asked for since it was found complete.
+        if not await app.state.scheduler.queued_and_finished(doc_id):
+            return
         await dequeue_tx(tx, doc_id, keep_mode=True)
         await tx.execute(
             "UPDATE documents SET prepared_at = ? WHERE id = ?",
