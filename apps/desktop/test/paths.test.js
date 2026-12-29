@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { resolvePaths, baseDir, logDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, linkDevSource, firstNotOwned, firstNotWritable, folderProblem, PYTHON_PACKAGES } = require("../src/paths");
+const { resolvePaths, baseDir, logDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, linkDevSource, firstNotOwned, firstNotWritable, folderProblem, cantMakeProblem, PYTHON_PACKAGES } = require("../src/paths");
 
 // Uses a real temp dir (not a mocked fs) -- resolvePaths' job is exactly
 // "create these real directories", so faking fs would test nothing.
@@ -187,5 +187,39 @@ test("folderProblem: null when all is well; another user's files come first (#24
     const p = folderProblem([path.join(home, "data")], { uid: process.getuid() + 1, user: "me" });
     assert.equal(p.text, "Kotoba can't write to its own files");
     assert.equal(p.command, `sudo chown -R me: ${home}`);
+  }
+});
+
+test("a first start that can't make its folders says which and why", { skip: process.platform === "win32" || process.getuid() === 0 }, () => {
+  const home = tmpHome();
+  const base = path.join(home, ".local", "share", "kotoba");
+  const problem = () => {
+    try {
+      resolvePaths({ env: {}, homeDir: home, resourcesDir: "/opt/kotoba/resources" });
+    } catch (err) {
+      return cantMakeProblem(err);
+    }
+  };
+  fs.mkdirSync(base, { recursive: true });
+  fs.chmodSync(base, 0o500);
+  try {
+    assert.equal(problem().text, "Kotoba can't write to its data folder");
+    assert.match(problem().advice, /kotoba\/data can't be written to/);
+  } finally {
+    fs.chmodSync(base, 0o700);
+  }
+  fs.rmdirSync(base);
+  fs.writeFileSync(base, "a file");
+  assert.match(problem().advice, /isn't a folder is in the way/);
+  assert.equal(cantMakeProblem(new Error("something else")), null);
+
+  // Ours, but closed.
+  const closed = path.join(home, "closed");
+  fs.mkdirSync(closed);
+  fs.chmodSync(closed, 0);
+  try {
+    assert.equal(folderProblem([closed], { uid: process.getuid() }).text, "Kotoba can't write to its data folder");
+  } finally {
+    fs.chmodSync(closed, 0o700);
   }
 });

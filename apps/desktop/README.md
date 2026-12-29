@@ -62,6 +62,25 @@ does it.
 `src/enginelist.js` lists the engines and their names. `procs.down()` stops
 every process when the window closes.
 
+## The `kotoba` command
+
+Every start (Linux only) puts the `kotoba` command and a skill for coding agents
+in place and opens a second socket for it, `agent.sock` (ADR 55).
+`src/agent/server.js` lists what the socket lets through: looking things up
+always, changing them only with `{"write": true}` in `agent.json` next to
+`settings.json` (read on every request). `agentInstalled` in `settings.json` is
+what was put in place, so what the user deletes stays away.
+`agent/kotoba.py` is the command and `agent/skill/SKILL.md` the skill, both
+copied to `~/.local/share/kotoba/agent/`. Without
+the desktop app, against a worktree in the hub or a plain api:
+
+```bash
+KOTOBA_URL=http://<name>.localhost:7000 python3 apps/desktop/agent/kotoba.py books list
+```
+
+A new action needs its route in `ALLOWLIST`, a subcommand, and a line in the
+skill if an agent wouldn't find it with `--help`.
+
 ## How a launch goes
 
 1. **Host programs**: ffmpeg, espeak-ng and tesseract with English data

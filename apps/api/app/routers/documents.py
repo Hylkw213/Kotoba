@@ -720,6 +720,7 @@ async def update_document_settings(
                 "doc.learning",
                 {"doc_id": doc_id, "learning": doc.learning, "engine_id": doc.engine_id, "voice_id": doc.voice_id},
             )
+    await _tell_window(request)
 
     if doc.engine_id:
         # Acquiring a (possibly cold) engine can take a while (first-run
@@ -757,8 +758,17 @@ async def update_document_details(doc_id: str, update: DocumentDetailsUpdate, re
         if changed and row["audio_mode"] == "full":
             await generation.revoice(request.app, doc_id)  # a downloaded book: make the changed parts again
         await request.app.state.editions.language_changed(doc_id)
+    await _tell_window(request)
     row = await fetch_doc_row(db, doc_id)
     return row_to_document(row, await starts_at_body(db))
+
+
+async def _tell_window(request: Request) -> None:
+    """After a book was changed with the `kotoba` command (ADR 55): an open
+    window fetches its books again. The window's own changes don't need it,
+    and it would undo one it is showing already but hasn't sent yet."""
+    if request.headers.get("x-kotoba-client") == "cli":
+        await request.app.state.bus.publish(GLOBAL_TOPIC, "settings.changed", {"reason": "books"})
 
 
 def _language_choice(value: str | None) -> str | None:

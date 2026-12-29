@@ -51,6 +51,7 @@ const NETWORK = [
   /Request failed after \d+ retries/i,
   /error sending request/i,
   /fetch failed/i,
+  /LocalEntryNotFoundError/, // huggingface_hub: not here yet, and the Hub not reachable
 ];
 
 // Every code and message on an error and its causes (fetch wraps the

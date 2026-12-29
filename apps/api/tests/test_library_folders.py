@@ -67,6 +67,12 @@ def test_a_taken_name_gets_a_number_and_loses_it_again(tmp_path):
     assert moves(tmp_path, [numbered]) == {"D/a (2).epub": "Old/a.epub"}
 
 
+def test_a_folder_called_like_a_file_is_in_the_way_too(tmp_path):
+    touch(tmp_path, "C/a.epub", "a.epub/b.epub")
+    placed = book("C/a.epub", placed_folder="C", home_path="a")
+    assert moves(tmp_path, [placed]) == {"C/a.epub": "a (2).epub"}
+
+
 def test_a_book_out_of_its_collections_goes_home_unless_the_user_moved_it(tmp_path):
     touch(tmp_path, "C/a.epub", "Mine/b.epub")
     a = book("C/a.epub", placed_folder="C", home_path="Archive/a")

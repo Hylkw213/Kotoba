@@ -399,13 +399,14 @@ function getOverSocket(socketPath, urlPath, { timeoutMs = 2000, httpRequest = ht
 // process, not through the window.
 /**
  * @param {any} socketPath
- * @param {{ method?: string, path: string, token?: string, json?: any, timeoutMs?: number, httpRequest?: typeof http.request }} options
+ * @param {{ method?: string, path: string, token?: string, json?: any, timeoutMs?: number, headers?: Record<string, string>, httpRequest?: typeof http.request }} options
  * @returns {Promise<{ status: number, body: any }>}
  */
-function requestOverSocket(socketPath, { method = "GET", path: urlPath, token, json, timeoutMs = 5000, httpRequest = http.request }) {
+function requestOverSocket(socketPath, { method = "GET", path: urlPath, token, json, timeoutMs = 5000, headers: extra = {}, httpRequest = http.request }) {
   return new Promise((resolve, reject) => {
     const payload = json === undefined ? null : JSON.stringify(json);
-    const headers = { host: UPSTREAM_HOST };
+    /** @type {Record<string, any>} */
+    const headers = { ...extra, host: UPSTREAM_HOST };
     if (token) headers.authorization = `Bearer ${token}`;
     if (payload !== null) {
       headers["content-type"] = "application/json";

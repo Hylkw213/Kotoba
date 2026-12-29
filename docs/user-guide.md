@@ -167,7 +167,7 @@ you like: In progress and Not started shows both, and a collection narrows that
 to the books in it. **Clear** shows every book again. The filters work together
 with search, **Sort** and **Group**.
 
-To make a collection, choose **Manage collections…** in the Collections menu,
+No two collections can have the same name. To make a collection, choose **Manage collections…** in the Collections menu,
 then **New collection**. A book can be in any number of collections: open its
 card menu and choose **Add to collection...**, then tick the collections (or
 create one there). In **Manage collections…** you drag them into order, and
@@ -680,6 +680,49 @@ the document's live playback speed: 1.0x is cheaper to synthesize (no
 already has its own speed control. A book in several voices asks whether you
 want it as you hear it or in one voice. Exports are written to
 `data/docs/<id>/exports/`.
+
+## Changing things with Claude Code
+
+On Linux you can let a coding agent such as Claude Code work in Kotoba: "put my
+Japanese books in one collection", "fill in the missing authors", "read new
+books at 1.2x". Kotoba teaches Claude Code how by itself: open Kotoba, start a
+new Claude Code session and ask. What changes shows in Kotoba's window straight
+away.
+
+It can always look up your books, collections, queue and settings. Changing them
+is off until you allow it, in `~/.config/Kotoba/agent.json`:
+
+```json
+{ "write": true }
+```
+
+Claude Code asks you the first time and can write that file for you. It counts at
+once; delete the file to turn it off again.
+
+It works through a command, `kotoba`, which you can use yourself too:
+
+```bash
+kotoba books list --language ja
+kotoba collections create "Japanese" "Kokoro" "Botchan"
+kotoba books edit "Kokoro" --author "Natsume Sōseki"
+kotoba config set speed 1.2
+kotoba --help
+```
+
+It can change collections, book details, voices, speed, the queue and most
+settings. It can't delete books, read their text, or change your library
+folder, backups or phones. If you use **A folder for each collection** or have
+files named after their books, changing collections or titles moves or renames
+those files, as it does in the app.
+
+Kotoba itself still sends nothing anywhere. The agent does: your titles,
+authors and settings go to the company that runs it when it looks them up.
+
+The command is `~/.local/bin/kotoba` (or, if you have another program called
+kotoba, only `~/.local/share/kotoba/agent/kotoba`), and the instructions for agents are
+`~/.claude/skills/kotoba` and `~/.agents/skills/kotoba`. Don't want them? Delete
+them: Kotoba doesn't put them back. They also stay behind when you uninstall
+Kotoba.
 
 ## Backing up and moving to a new computer
 

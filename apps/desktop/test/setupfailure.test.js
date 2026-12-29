@@ -38,6 +38,7 @@ test("setup failure: Node's own errors (the resumable downloads) by their codes"
   assert.equal(classifySetupError(Object.assign(new Error("EACCES: permission denied, mkdir '/x'"), { code: "EACCES" })), "permission");
   assert.equal(classifySetupError(new Error("The installed Python environment doesn't work:\nImportError: libfoo.so")), "other");
   assert.equal(classifySetupError("weird"), "other");
+  assert.equal(classifySetupError(new Error("huggingface_hub.errors.LocalEntryNotFoundError: An error happened while trying to locate the file on the Hub")), "network");
 });
 
 test("setup failure: the headline and advice name the cause and what to do", () => {

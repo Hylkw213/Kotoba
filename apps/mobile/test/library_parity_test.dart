@@ -93,6 +93,11 @@ class _Api extends FakeApi {
   Future<void> setInCollection(String id, String docId, bool inIt) async {
     calls.add('collection $id $docId $inIt');
   }
+
+  /// As the computer answers: no two collections with one name.
+  @override
+  Future<PhoneCollection> createCollection(String name) async =>
+      throw ApiException(409, '{"detail":"taken"}');
 }
 
 void main() {
@@ -440,6 +445,19 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byKey(const Key('manage-collections')), findsOneWidget);
       expect(find.text('Holiday'), findsWidgets);
+
+      await t.enterText(
+        find.byKey(const Key('new-collection-name')),
+        'holiday',
+      );
+      await t.pump();
+      await t.tap(find.byKey(const Key('create-collection')));
+      await t.pumpAndSettle();
+      expect(
+        find.text('You already have a collection called “holiday”.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Check the connection'), findsNothing);
     });
 
     testWidgets("the computer's books: search, a shelf, and Back", (t) async {

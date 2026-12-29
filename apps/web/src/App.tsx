@@ -43,6 +43,7 @@ import {
 } from "./ui/icons";
 import { ShellActionsContext } from "./shellActions";
 import { Reader } from "./components/Reader";
+import { coalesce } from "./lib/coalesce";
 import { loadListenMode, storeListenMode, type ListenMode } from "./lib/listenMode";
 import { PlayerBar } from "./components/PlayerBar";
 import { PlayerProvider, usePlayer } from "./player/PlayerContext";
@@ -353,6 +354,7 @@ export default function App() {
   // /api/engines`. The PlayerBar's engine/voice selector and StatusBanner
   // both read from this.
   useEffect(() => {
+    const booksChanged = coalesce(loadLibrary);
     const sub = subscribeToEvents(globalEventsUrl(), {
       "engine.status": (evt: EngineStatusEvent) => applyEngineStatus(evt),
       // Voice models (ADR 0038): the payload is the whole list.
@@ -361,6 +363,7 @@ export default function App() {
       // so e.g. a library folder set elsewhere shows without a reload. Any
       // other reason moved every document's start: refetch those too.
       "settings.changed": (evt: SettingsChangedEvent) => {
+        if (evt.reason === "books") return booksChanged();
         void loadSettings();
         if (evt.reason !== "settings") void loadLibrary();
       },
