@@ -54,7 +54,7 @@ engines:
     coresident: true
     default_voice: en-US_Savannah
     optional: true
-    description: More expressive, in 22 languages. Slower; best with a graphics card.
+    description: More expressive, in 21 languages. Slower; best with a graphics card.
     license: Apache-2.0
     languages: [en-US, en-GB, cs, da, de, es, fi, fr, hi, it, ja, ko, nl, "no", pl, pt-BR, ro, ru, sv, tr, uk, zh]
     download_mb: {gpu: 2545, cpu: 2545}

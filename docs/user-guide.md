@@ -822,8 +822,8 @@ the 15 minutes over), so a phone left playing overnight still goes dark.
 Pause, hide the text (**Text**) or close the player and the screen turns off
 as usual.
 
-Install it by downloading `Kotoba-<version>.apk` from the same GitHub
-Release as the desktop packages; [apps/mobile/README.md](../apps/mobile/README.md)
+There is no download of the app yet. Once there is, `Kotoba-<version>.apk` will be
+in the same GitHub Release as the desktop packages; [apps/mobile/README.md](../apps/mobile/README.md)
 walks through sideloading, pairing and building it yourself. The design is in
 [phone-companion-plan.md](phone-companion-plan.md) and
 [ADR 32](architecture/decisions/0032-phone-companion-lan-listener.md).

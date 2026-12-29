@@ -16,8 +16,11 @@ Wi-Fi. With it you can:
   opened while the computer is out of reach, or with no computer paired at
   all, can be read right away.
 
-Android 10 or newer. There is no Play Store listing: you install the APK
-yourself.
+Android 10 or newer.
+
+**There is no download yet**: no release has an APK so far, and there is no
+Play Store listing. Until then, [build it yourself](#development). The steps
+below are for when a release has one.
 
 ## Install
 
