@@ -33,38 +33,17 @@ redirect and the `claude-guard.sh` hook are gone; ADR 21 is superseded).
 
 ## Getting changes into main: the `dev` branch
 
-Changes no longer go to main one PR at a time. They land on the integration
-branch `dev`, checked out in its own worktree (`~/Work/Kotoba-dev`;
-`git worktree add ../Kotoba-dev dev` if missing) and pushed to GitHub by the
-scripts below, and `dev` goes to main in one PR when the maintainer asks for
-it. GitHub enforces this: the main ruleset requires the `from-dev` check
-(`.github/workflows/source-branch.yml`), which fails every PR into main that
-isn't from `dev`, and the `dev` ruleset lets only repo admins push,
-force-push or delete `dev`.
+Every change goes through a pull request into the integration branch `dev`,
+which the maintainer approves and merges ("Rebase and merge"). `dev` goes to
+main in one PR when the maintainer asks for it: the main ruleset requires
+the `from-dev` check (`.github/workflows/source-branch.yml`), which fails
+every PR into main that isn't from `dev`.
 
-- **Start work from `dev`**: `git worktree add -b <branch> ../Kotoba-<name> dev`.
-  Only the scripts push `dev`; don't push it yourself and don't open PRs
-  for single changes.
-- **Finish**: commit on your branch, then `just land <branch> "Title (#issue)"`
-  (`scripts/dev-land.sh`). It applies your branch's change on top of `dev`
-  as one commit, runs the CI jobs for the files it touched locally
-  (`scripts/dev-check.sh`, the same areas and commands as CI) and commits
-  only if they pass; on a conflict or a failure `dev` stays as it was
-  (`git rebase dev` in your worktree, fix, land again). Lands queue on a
-  lock, so sessions can land at the same time. A land pushes `dev` to
-  GitHub, then removes your branch, its worktree and its hub preview with
-  the preview's data (`--keep` leaves them; anything uncommitted or in use
-  stays). Never commit in the `dev` worktree by hand.
-- **Name the issue** as `(#N)` in the message: the issue closes as soon as
-  the land reaches GitHub (`.github/workflows/close-on-dev.yml`; GitHub
-  itself only closes issues from the default branch).
-- **Try it**: the hub (`just hub`) shows the `dev` worktree like any other,
-  with everything landed so far.
-- **To main** (only when the maintainer asks): `just promote` rebases `dev`
-  on main, runs every check (`dev-check.sh --all`), pushes `dev`, opens the
-  `dev` -> main PR with `Closes #N` for each issue and turns on auto-merge
-  (rebase). After it merges, `just promote --sync` puts `dev` back on top
-  of main (GitHub rewrites the commits) and force-pushes it.
+- Branch off `dev`, one commit per PR, and run `scripts/dev-check.sh FILE...`
+  first: the CI jobs for those files, locally.
+- Name the issue as `(#N)` in the title: `.github/workflows/close-on-dev.yml`
+  closes it once the PR is merged.
+- Never push to `dev` or main directly.
 
 ## Python
 
@@ -165,27 +144,6 @@ See ADR 25 and ADR 28, `docs/archive/native-desktop-plan.md`, and
   for `apps/web`, `uvicorn --reload` for the api/textpipe, electronmon for
   the Electron main process (the engine isn't reloaded). Details in
   `apps/desktop/README.md`.
-- **Handing a change to the maintainer to test: always through the
-  worktree hub.** Don't open the Electron app, `just dev-app` or a dev
-  server for them. From inside your worktree run
-  `scripts/hub/hub up --title "…" --summary "…"` (`--issue N` too when
-  there is one). It starts the hub if needed, saves your brief, starts
-  your worktree at `http://<name>.localhost:7000` and prints the address:
-  give the maintainer that address. For a web or api change, first run
-  `scripts/hub/hub check`: it opens every page and book in a hidden browser
-  and fails if one crashes. The title is one line saying what
-  this version is; the summary says what changed and why, for someone
-  who hasn't read the code. Each worktree's app starts with five test books
-  in its library from `samples/`: a novel PDF (*Dr. Jekyll and Mr. Hyde*),
-  a two-column paper, a scanned page (OCR) and two EPUBs. Rerun `hub up` (or `hub note`, which starts
-  nothing) when the change changes. The maintainer answers in the
-  conversation, not through the hub. If your branch predates the hub,
-  run the main checkout's `scripts/hub/hub` from your worktree. For a
-  phone change, also give `http://<name>.localhost:7000/__hub/phone`: the
-  worktree's phone app on the hub's Android emulator, paired with its
-  desktop app, hot-reloaded on save. Not covered, so the real app is still
-  right for: Electron-only features (folder picker, phone pairing, updates,
-  overlay), engine changes. First-run setup: the hub's **First start** button. Details: `scripts/hub/README.md`.
 - **Dev mode** (`cd apps/desktop && npm start`) runs this checkout's
   Python source (symlinked into the runtime dir's `dev-src/`) and
   `apps/web/dist` (build it first). It needs `uv` on PATH.

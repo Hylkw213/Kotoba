@@ -63,18 +63,9 @@ test:
         (cd apps/web && npm run test)
     fi
 
-# The local `dev` integration branch: see CLAUDE.md "Getting changes into main".
-# Land a finished branch on dev, after the local checks for what it changed.
-land branch msg="":
-    scripts/dev-land.sh {{branch}} {{ if msg != "" { "-m " + quote(msg) } else { "" } }}
-
 # Run the CI jobs for these changed files locally (--all for every job).
 dev-check *args:
     scripts/dev-check.sh {{args}}
-
-# Open the dev -> main PR after every check; `just promote --sync` once it merged.
-promote *args:
-    scripts/dev-promote.sh {{args}}
 
 # Chaos tests (docs/chaos-testing-plan.md, findings in
 # docs/chaos-findings-2026-12-14.md), left out of `just test`: the api
@@ -211,13 +202,6 @@ remote-shell:
 # (yay -U). Re-run to update. See the script for --no-install.
 install-app *ARGS:
     ./scripts/install-app.sh {{ARGS}}
-
-# Every worktree's version of the app in the browser: http://localhost:7000
-# lists them (start, stop, what changed), http://<name>.localhost:7000 is one
-# worktree's app with live reload. Ctrl-C stops everything it started.
-# `just hub --start main foo` also starts those. See scripts/hub/README.md.
-hub *ARGS:
-    node scripts/hub/hub.mjs {{ARGS}}
 
 # Run the desktop app in dev mode with live reload: Vite HMR for the web app,
 # uvicorn --reload for the api/textpipe, electronmon for the Electron shell.
