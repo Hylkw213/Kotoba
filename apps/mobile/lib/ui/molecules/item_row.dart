@@ -33,7 +33,8 @@ class ItemRow extends StatelessWidget {
   /// Anything more under the quiet line (details, errors, buttons).
   final List<Widget> lines;
 
-  /// Right of the text: a bar, a place in line.
+  /// Right of the text: a bar, a place in line. Under it with a large font,
+  /// where it would leave the text a letter's width.
   final List<Widget> side;
   final Widget? trailing;
   final VoidCallback? onTap;
@@ -49,6 +50,7 @@ class ItemRow extends StatelessWidget {
       color: Theme.of(context).colorScheme.onSurfaceVariant,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
+    final large = MediaQuery.textScalerOf(context).scale(10) > 13;
     return InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
@@ -84,7 +86,7 @@ class ItemRow extends StatelessWidget {
                       Text(
                         m,
                         key: metaKey,
-                        maxLines: 3,
+                        maxLines: large ? 8 : 3,
                         overflow: TextOverflow.ellipsis,
                         style: muted,
                       ),
@@ -92,13 +94,19 @@ class ItemRow extends StatelessWidget {
                     if (lines.isNotEmpty) const SizedBox(height: Space.s1),
                     for (final l in lines)
                       DefaultTextStyle.merge(style: muted, child: l),
+                    if (large)
+                      for (final s in side) ...[
+                        const SizedBox(height: Space.s2),
+                        DefaultTextStyle.merge(style: muted, child: s),
+                      ],
                   ],
                 ),
               ),
-              for (final s in side) ...[
-                const SizedBox(width: Space.s6),
-                DefaultTextStyle.merge(style: muted, child: s),
-              ],
+              if (!large)
+                for (final s in side) ...[
+                  const SizedBox(width: Space.s6),
+                  DefaultTextStyle.merge(style: muted, child: s),
+                ],
               if (trailing != null) ...[
                 const SizedBox(width: Space.s2),
                 trailing!,

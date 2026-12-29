@@ -1,8 +1,12 @@
 // Wording and arithmetic for the progressive download's progress lines.
 // Pure Dart.
 
+/// 0.234 -> 23. Cut off, not rounded: 100 is only said of what is done, and
+/// every screen says the same. (The bit extra: 0.29 * 100 is 28.999...)
+int wholePercent(double f) => (f.clamp(0.0, 1.0) * 100 + 1e-6).floor();
+
 /// 0.234 -> "23%".
-String _pct(double f) => '${(f.clamp(0.0, 1.0) * 100).round()}%';
+String _pct(double f) => '${wholePercent(f)}%';
 
 /// 1240 -> "1,240".
 String groupedInt(int n) {
@@ -82,6 +86,7 @@ class ChunkProgress {
     this.bytesPerSecond,
     this.readyToFetch = 0,
     this.avgChunkBytes = 0,
+    this.computerKnown = true,
   });
 
   /// Parts saved on the phone / parts in the book (skipped ones excluded).
@@ -91,6 +96,10 @@ class ChunkProgress {
 
   /// Parts the computer has not synthesized yet.
   final int preparing;
+
+  /// Whether the computer was asked since the app started; else [preparing]
+  /// is only what isn't on the phone.
+  final bool computerKnown;
 
   /// Current transfer rate; null when nothing is transferring.
   final double? bytesPerSecond;
@@ -115,10 +124,11 @@ class ChunkProgress {
 /// "· 1.2 MB/s · about 2 min left" (the time only once the computer has
 /// prepared everything). How much of the book is saved is the row's ring,
 /// so it isn't repeated here; percentages, not counts, either way.
-/// [lastKnown]: the computer is out of reach, so its share is as last seen.
+/// [lastKnown]: the computer is out of reach or isn't asked (paused), so its
+/// share is as last seen.
 String chunkProgressText(ChunkProgress p, {bool lastKnown = false}) {
   final parts = <String>[sizeText(p.bytes)];
-  if (p.preparing > 0 && p.total > 0) {
+  if (p.preparing > 0 && p.total > 0 && p.computerKnown) {
     final done = (p.total - p.preparing) / p.total;
     parts.add(
       lastKnown
@@ -152,6 +162,21 @@ const newVoiceHint =
 const newVoiceFailedHint =
     'Your computer could not make some parts of the new voice, so the voice '
     'you have stays.';
+
+/// Under a book whose text changed on the computer (read again, or other
+/// parts left out), while its audio comes to the phone again.
+const newTextHint =
+    'The book changed on your computer. The version you have keeps playing '
+    'until the new one is complete. Until then the book takes extra space.';
+
+/// The same, when the computer could not make all of it.
+const newTextFailedHint =
+    'Your computer could not make some parts of the new version, so the one '
+    'you have stays.';
+
+/// A paused book that was deleted on the computer.
+const goneFromComputerHint =
+    'No longer on your computer. What is saved here still plays.';
 
 /// Shown while a download cannot write because the phone is full.
 const storageFullHeadline = 'Phone storage is full';

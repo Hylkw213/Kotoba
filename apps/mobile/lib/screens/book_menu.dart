@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../logic/history.dart' show progressText;
+import '../logic/labels.dart' show quoted;
 import '../logic/library_view.dart' show seriesLabel;
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
@@ -334,12 +335,17 @@ Future<bool> confirmRemoveFromPhone(
   BuildContext context,
   DocSummary doc, {
   bool onComputer = false,
+  bool gone = false,
 }) async {
   final ok = await showConfirmDialog(
     context,
     key: const Key('confirm-remove-local'),
-    title: 'Remove “${doc.title}”?',
-    message: onComputer
+    title: 'Remove ${quoted(doc.title)}?',
+    message: gone
+        ? 'Its audio and files are removed from this phone, and it leaves '
+              'your Library. It is no longer on your computer either, so you '
+              "can't get it back from there."
+        : onComputer
         // The text stays: the phone keeps the text of every book of the
         // computer's for its own voice (TextLibrary), until the computer
         // drops the book.

@@ -291,7 +291,7 @@ test("exports not started from the phone are discovered, delivered to the inbox,
   // discovery polls the plain list: never ?partial=true, so chapter exports are not pushed
   const polls = s.api.seen.filter((r) => r.url.startsWith("/api/exports"));
   assert.ok(polls.length > 0);
-  assert.ok(polls.every((r) => r.url === "/api/exports?status=pending,running"));
+  assert.ok(polls.every((r) => r.url === "/api/exports?status=pending,running,done"));
   s.api.state.e3 = { status: "done", progress: 100, message: null };
   s.api.state.active = [];
   await until(() => s.svc.inbox.list(id).length === 1, 3000, "inbox");
@@ -336,10 +336,54 @@ test("a watched chapter export says which chapters in the running list", async (
   w.stop();
 });
 
+test("an export that starts and ends between two ticks still reaches the phone; older ones don't", async () => {
+  const { createExportWatcher } = require("../src/phone/exportwatch");
+  const list = [{ job_id: "old", doc_id: "d1", status: "done" }];
+  const phoneDir = fs.mkdtempSync(path.join(os.tmpdir(), "kw-"));
+  const sent = [];
+  let phones = ["a", "b"];
+  const apiGet = async (p) => {
+    if (p.startsWith("/api/exports?")) return { status: 200, json: list };
+    if (p.startsWith("/api/jobs/")) return { status: 200, json: { status: "done", progress: 100, message: null } };
+    return { status: 200, json: p.includes("/exports") ? [] : { title: "T" } };
+  };
+  const w = createExportWatcher({ phoneDir, apiGet, onDone: async (d, j) => { sent.push(`${d} ${j}`); }, deviceIds: () => phones });
+  await w.tick();
+  assert.deepEqual(sent, []);
+  list.push({ job_id: "quick", doc_id: "d1", status: "done" });
+  await w.tick();
+  await w.tick(); // once
+  assert.deepEqual(sent, ["a quick", "b quick"]);
+  // one a phone asked for goes to that phone only
+  w.add("a", "mine", "d1");
+  list.push({ job_id: "mine", doc_id: "d1", status: "done" });
+  await w.tick();
+  await w.tick();
+  assert.deepEqual(sent.slice(2), ["a mine"]);
+  // made while no phone is paired: not for the one that pairs later
+  phones = [];
+  await w.tick();
+  list.push({ job_id: "between", doc_id: "d1", status: "done" });
+  phones = ["c"];
+  await w.tick();
+  await w.tick();
+  assert.equal(sent.length, 3);
+  // made just before Kotoba closed: noticed when it opens again
+  list.push({ job_id: "last", doc_id: "d1", status: "done" });
+  w.stop();
+  const again = createExportWatcher({ phoneDir, apiGet, onDone: async (d, j) => { sent.push(`${d} ${j}`); }, deviceIds: () => phones });
+  await again.tick();
+  assert.deepEqual(sent.slice(3), ["c last"]);
+  again.stop();
+});
+
 test("noteDelivered with two paired phones waits for both", () => {
   const { createExportWatcher } = require("../src/phone/exportwatch");
   const w = createExportWatcher({ phoneDir: fs.mkdtempSync(path.join(os.tmpdir(), "kw-")), apiGet: async () => ({ status: 404, json: null }), onDone: async () => {}, deviceIds: () => ["a", "b"] });
   assert.equal(w.noteDelivered("a", "unknown"), true); // no record: forward
+  // no record after a restart, but the other phone still has it waiting
+  const later = createExportWatcher({ phoneDir: fs.mkdtempSync(path.join(os.tmpdir(), "kw-")), apiGet: async () => ({ status: 404, json: null }), onDone: async () => {}, deviceIds: () => ["a", "b"], waitingIn: () => ["a", "b"] });
+  assert.equal(later.noteDelivered("a", "x"), false);
 });
 
 test("a deleted export is withdrawn from every phone's inbox, a trashed book's too; unknown answers keep it (#241)", async (t) => {
@@ -424,4 +468,123 @@ test("a phone that goes silent is dropped after silentMs, every socket of it; on
   assert.equal(s.svc.dialer.isConnected(id), false);
   await until(() => s.phone.open() === 0, 2000, "every socket closed");
   await hanging;
+});
+
+// Two phones and one finished export each has to get.
+function twoPhones(over = {}) {
+  const { createExportWatcher } = require("../src/phone/exportwatch");
+  const phoneDir = fs.mkdtempSync(path.join(os.tmpdir(), "kw-"));
+  const st = { paired: ["a", "b"], inbox: new Set(), told: [], failFor: null, phoneDir };
+  const apiGet = async (p) => {
+    if (p.startsWith("/api/exports?")) return { status: 200, json: [] };
+    if (p.startsWith("/api/jobs/")) return { status: 200, json: { status: "done", progress: 100, message: null } };
+    return { status: 200, json: p.includes("/exports") ? [] : { title: "T" } };
+  };
+  const w = createExportWatcher({
+    phoneDir,
+    apiGet,
+    onDone: async (d, j) => {
+      if (st.failFor === d) throw new Error("api unreachable");
+      st.inbox.add(`${d} ${j}`);
+    },
+    deviceIds: () => st.paired,
+    waitingIn: (j) => st.paired.filter((d) => st.inbox.has(`${d} ${j}`)),
+    sendDelivered: async (j) => {
+      st.told.push(j);
+      return true;
+    },
+    ...over,
+  });
+  return { w, st };
+}
+
+test("a phone that confirms before the other was even queued doesn't cost the other its file", async () => {
+  const { w, st } = twoPhones();
+  w.add("a", "e", "d1");
+  w.add("b", "e", "d1");
+  st.failFor = "b"; // its turn in this tick failed: next time
+  await w.tick();
+  assert.equal(w.noteDelivered("a", "e"), false);
+  st.inbox.delete("a e");
+  st.failFor = null;
+  await w.tick();
+  assert.deepEqual([...st.inbox], ["b e"]);
+  assert.equal(w.noteDelivered("b", "e"), true);
+  w.stop();
+});
+
+test("a phone whose file was queued before a restart is waited for too", async () => {
+  const { w, st } = twoPhones();
+  st.inbox.add("a e"); // from before
+  w.add("b", "e", "d1");
+  await w.tick();
+  assert.equal(w.noteDelivered("b", "e"), false);
+  st.inbox.delete("b e");
+  assert.equal(w.noteDelivered("a", "e"), true);
+  w.stop();
+});
+
+test("the phone a delivered file was held back for is removed: the api is told", async () => {
+  const { w, st } = twoPhones();
+  st.inbox = new Set(["a e", "b e"]);
+  assert.equal(w.noteDelivered("a", "e"), false);
+  st.inbox.delete("a e");
+  await w.tick();
+  assert.deepEqual(st.told, []);
+  st.paired = ["a"];
+  w.removeDevice("b");
+  await w.tick();
+  await w.tick(); // once
+  assert.deepEqual(st.told, ["e"]);
+  w.stop();
+});
+
+test("a full disk doesn't stop the watching", async () => {
+  const full = { ...fs, writeFileSync: () => { throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); } };
+  const { w, st } = twoPhones({ fs: full });
+  w.add("a", "e", "d1");
+  await w.tick();
+  assert.deepEqual([...st.inbox], ["a e"]);
+  w.add("a", "f", "d1");
+  await w.tick(); // a failed save used to leave the first tick "running" for good
+  assert.deepEqual([...st.inbox], ["a e", "a f"]);
+  w.stop();
+});
+
+test("an export already saved on a phone, its file gone, isn't queued again", async (t) => {
+  const s = await setup(t);
+  const { id } = await pairedStart(s);
+  s.svc._apiGet = async (p) => {
+    if (p.startsWith("/api/jobs/")) return { status: 200, json: { doc_id: "d1", kind: "export", status: "done" } };
+    if (p.startsWith("/api/docs/d1/exports")) return { status: 200, json: [{ job_id: "e9", status: "done", format: "mp3", size_bytes: null, delivered_at: "x", file_present: false }] };
+    return { status: 200, json: { title: "T" } };
+  };
+  await assert.rejects(s.svc.sendToPhone(id, "e9"), (e) => e.code === "export_not_found");
+  assert.equal(s.svc.inbox.pending(id), 0);
+});
+
+test("a book restored from the trash still reaches the phone it was waiting for", async (t) => {
+  const s = await setup(t);
+  const { id, auth } = await pairedStart(s);
+  await s.svc.sendToPhone(id, "e1");
+  s.api.state.trashed = new Set(["d1"]);
+  const list = s.svc._apiGet.bind(s.svc);
+  // the real api hides a trashed book's exports as well
+  s.svc._apiGet = async (p) => (s.api.state.trashed && p.startsWith("/api/docs/d1/exports") ? { status: 404, json: { detail: "not found" } } : list(p));
+  await until(() => s.svc.inbox.pending(id) === 0, 3000, "withdrawn");
+  await sleep(150);
+  assert.deepEqual((await s.phone.request({ path: "/phone/v1/exports/running", headers: auth })).json, { exports: [] });
+  s.api.state.trashed = null;
+  await until(() => s.svc.inbox.pending(id) === 1, 3000, "queued again");
+  assert.equal(s.svc.inbox.list(id)[0].export_id, "e1");
+});
+
+test("a damaged inbox file costs only what is damaged", () => {
+  const { createInbox } = require("../src/phone/inbox");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-inbox-"));
+  fs.writeFileSync(path.join(dir, "inbox.json"), JSON.stringify({ a: [null, 3, { id: "1", export_id: "e1" }], b: null, c: "x" }));
+  const inbox = createInbox({ phoneDir: dir });
+  assert.deepEqual(inbox.exportIds(), ["e1"]);
+  assert.deepEqual(inbox.list("b"), []);
+  assert.equal(inbox.add("b", { exportId: "e2", docId: "d", title: "T", format: "mp3", sizeBytes: 1 }), 1);
 });

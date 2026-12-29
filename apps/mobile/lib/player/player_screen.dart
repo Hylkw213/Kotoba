@@ -1548,8 +1548,12 @@ class _NewVoiceBanner extends StatelessWidget {
         }
         return NoticeBanner(
           key: const Key('new-voice-ready'),
-          message: '${choices.nameOf(b.newVoice!)} is ready on this phone.',
-          icon: Icons.record_voice_over_rounded,
+          message: b.replacingVoice
+              ? '${choices.nameOf(b.newVoice!)} is ready on this phone.'
+              : 'A new version of this book is ready on this phone.',
+          icon: b.replacingVoice
+              ? Icons.record_voice_over_rounded
+              : Icons.auto_stories_rounded,
           actionLabel: 'Switch',
           onAction: () async {
             final nav = Navigator.of(context), route = ModalRoute.of(context)!;

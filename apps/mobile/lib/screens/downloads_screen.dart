@@ -10,6 +10,7 @@ import '../player/left_off_text.dart';
 import '../theme/tokens.dart';
 import '../widgets/cover.dart';
 import '../player/player_entry.dart';
+import '../player/player_host.dart' show PlayerHost;
 import '../protocol/friendly_error.dart';
 import '../protocol/models.dart';
 import '../state/chunk_downloader.dart';
@@ -21,7 +22,9 @@ import '../widgets/connection_banner.dart';
 import '../widgets/export_error.dart';
 import '../ui/ui.dart';
 import '../state/home_tab.dart';
-import 'computer_books_screen.dart' show ComputerScope, openComputerBooks;
+import 'computer_books_screen.dart'
+    show ComputerScope, goneFromComputer, openComputerBooks;
+import 'book_list.dart' show noComputerText;
 
 class DownloadsScreen extends StatefulWidget {
   const DownloadsScreen({super.key});
@@ -153,12 +156,11 @@ class _DownloadsScreenState extends State<DownloadsScreen>
           String? author(String id) => docs[id]?.author;
 
           // Audiobook files the computer is making for this phone. One that
-          // is done and being downloaded shows once, under "Downloading".
+          // is done and being downloaded (or that failed to) shows once,
+          // under "Downloading".
           final exports = [
             for (final e in tracker.exports)
-              if (!(e.isDone &&
-                  dm.active[e.jobId]?.status == ActiveStatus.running))
-                e,
+              if (!(e.isDone && dm.active.containsKey(e.jobId))) e,
           ];
           final transfers = dm.active.values.toList();
           // Books saved part by part, by what they are waiting on: parts
@@ -191,7 +193,16 @@ class _DownloadsScreenState extends State<DownloadsScreen>
             for (final i in queue?.items ?? const <DesktopQueueItem>[])
               if (!onPhone.contains(i.docId)) i,
           ];
-          final entries = _entries(dm);
+          final entries = _byBook(_entries(dm));
+          // Nothing moves without the computer, or with only stopped ones.
+          final moving =
+              connected &&
+              (transfers.any((a) => a.status == ActiveStatus.running) ||
+                  downloading.any(
+                    (b) =>
+                        b.status != BookDownloadStatus.offline &&
+                        b.status != BookDownloadStatus.storageFull,
+                  ));
 
           final preparingCount =
               exports.length + waiting.length + queueOnly.length;
@@ -271,7 +282,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
             }
           }
           for (final i in queueOnly) {
-            final row = _QueueRow(i, queue: queue!, author: author(i.docId));
+            final row = _QueueRow(i, queue: queue!, doc: docs[i.docId]);
             if (i.isGenerating) {
               preparing.add(row);
             } else {
@@ -289,7 +300,15 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                 children: preparing,
               ),
             if (downloadingCount > 0) ...[
-              SectionHeader('Downloading', rule: true, count: downloadingCount),
+              SectionHeader(
+                moving
+                    ? 'Downloading'
+                    : connected
+                    ? 'Stopped'
+                    : 'Waiting to download',
+                rule: true,
+                count: downloadingCount,
+              ),
               if (!dm.backgroundAllowed)
                 ListTile(
                   key: const Key('background-hint'),
@@ -338,11 +357,11 @@ class _DownloadsScreenState extends State<DownloadsScreen>
               ),
               // A book's files together: chapter files under the book,
               // not as books of their own with the same title.
-              for (final (i, g) in _byBook(entries).indexed)
+              for (final (i, g) in entries.indexed)
                 _BookTile(
                   g,
                   desktopDoc: connected ? docs[g.docId] : null,
-                  part: i > 0 && _byBook(entries)[i - 1].docId == g.docId,
+                  part: i > 0 && entries[i - 1].docId == g.docId,
                 ),
             ],
           ];
@@ -477,9 +496,9 @@ class _BarPct extends StatelessWidget {
         if (known) ...[
           const SizedBox(width: Space.s4),
           SizedBox(
-            width: 34,
+            width: MediaQuery.textScalerOf(context).scale(34),
             child: Text(
-              '${(value.clamp(0.0, 1.0) * 100).floor()}%',
+              '${wholePercent(value)}%',
               textAlign: TextAlign.right,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
@@ -505,7 +524,7 @@ String queueItemMeta(DesktopQueueItem i, DesktopQueue q) {
         : 'Preparing';
   }
   if (q.downloadsPaused) return 'Paused on your computer';
-  return i.ready > 0 ? '${(i.fraction * 100).floor()}% prepared' : 'Waiting';
+  return i.ready > 0 ? '${wholePercent(i.fraction)}% prepared' : 'Waiting';
 }
 
 /// Why nothing in the section is moving, when the computer holds it back.
@@ -544,16 +563,18 @@ class _QueueHeldNote extends StatelessWidget {
 
 /// A book in the computer's queue that this phone is not downloading.
 class _QueueRow extends StatelessWidget {
-  const _QueueRow(this.i, {required this.queue, this.author});
+  const _QueueRow(this.i, {required this.queue, this.doc});
   final DesktopQueueItem i;
   final DesktopQueue queue;
-  final String? author;
+
+  /// The book as the computer lists it, when that is known.
+  final DocSummary? doc;
   @override
   Widget build(BuildContext context) => _Row(
     key: Key('queue-${i.docId}'),
     docId: i.docId,
     title: i.title,
-    author: author,
+    author: doc?.author,
     meta: queueItemMeta(i, queue),
     metaKey: Key('queue-text-${i.docId}'),
     bar: i.isGenerating ? i.fraction : null,
@@ -566,14 +587,15 @@ class _QueueRow extends StatelessWidget {
       tooltip: 'Download "${i.title}" to this phone',
       icon: Icons.arrow_downward_rounded,
       onPressed: () => Deps.of(context).downloads.startBook(
-        DocSummary(
-          id: i.docId,
-          title: i.title,
-          filename: '',
-          format: '',
-          status: 'ready',
-          hasCover: false,
-        ),
+        doc ??
+            DocSummary(
+              id: i.docId,
+              title: i.title,
+              filename: '',
+              format: '',
+              status: 'ready',
+              hasCover: false,
+            ),
       ),
     ),
   );
@@ -589,7 +611,7 @@ class _ExportRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final deps = Deps.of(context);
     final tracker = deps.tracker;
-    final active = deps.downloads.active[e.jobId];
+    final connected = deps.app.isConnected;
     double? bar;
     String? meta = [?e.chapters, formatLabel(e.format)].join(' · ');
     final lines = <Widget>[];
@@ -604,48 +626,43 @@ class _ExportRow extends StatelessWidget {
               child: const Text('Dismiss'),
             ),
             FilledButton.tonal(
-              onPressed: () => tracker.retry(e.jobId),
+              onPressed: () async {
+                if (!await tracker.retry(e.jobId) && context.mounted) {
+                  showMessage(context, noComputerText);
+                }
+              },
               child: const Text('Retry'),
             ),
           ]),
         );
     } else if (e.isDone) {
-      final failed = active?.status == ActiveStatus.failed;
-      if (!failed) bar = progressUnknown;
-      if (failed) {
-        lines
-          ..add(
-            FailedExport(
-              FriendlyError(
-                'Ready, but the download to this phone stopped. Tap Retry '
-                'to continue from where it stopped.',
-                active!.errorDetails ?? active.error,
-              ),
-            ),
-          )
-          ..add(
-            _RowActions([
-              FilledButton.tonal(
-                onPressed: () => tracker.retryDownload(e.jobId),
-                child: const Text('Retry'),
-              ),
-            ]),
-          );
-      } else {
-        meta = '$meta · ready, downloading to this phone';
-        trailing = IconButton(
-          tooltip: 'Cancel download',
-          icon: const Icon(Icons.close_rounded),
-          onPressed: () => tracker.cancelDownload(e.jobId),
-        );
-      }
+      // Not coming in yet: then it has a row of its own ([_TransferRow]).
+      if (connected) bar = progressUnknown;
+      meta = connected
+          ? '$meta · ready, the download starts soon'
+          : '$meta · ready, waiting for your computer to be in reach';
+      trailing = IconButton(
+        tooltip: 'Cancel download',
+        icon: const Icon(Icons.close_rounded),
+        onPressed: () => tracker.cancelDownload(e.jobId),
+      );
     } else {
-      final f = e.fraction;
-      bar = f > 0 ? f : progressUnknown;
+      final f = exportFraction(
+        stage: e.stage,
+        message: e.message,
+        fraction: e.fraction,
+      );
+      bar = f > 0 ? f : (connected ? progressUnknown : null);
       lines.add(
         Text(
-          exportProgressText(stage: e.stage, message: e.message, fraction: f),
-          maxLines: 1,
+          connected
+              ? exportProgressText(
+                  stage: e.stage,
+                  message: e.message,
+                  fraction: e.fraction,
+                )
+              : 'Waiting for your computer to be in reach',
+          maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
       );
@@ -660,6 +677,10 @@ class _ExportRow extends StatelessWidget {
             fraction: e.fraction,
           )) {
             await tracker.cancel(e.jobId);
+            // Not told: it goes on making it.
+            if (context.mounted && tracker.isTracked(e.jobId)) {
+              showMessage(context, noComputerText);
+            }
           }
         },
       );
@@ -695,6 +716,7 @@ class _TransferRow extends StatelessWidget {
     final deps = Deps.of(context);
     final dm = deps.downloads;
     final failed = a.status == ActiveStatus.failed;
+    final connected = deps.app.isConnected;
     final f = a.fraction;
     return _Row(
       key: Key('transfer-${a.exportId}'),
@@ -702,8 +724,13 @@ class _TransferRow extends StatelessWidget {
       title: a.docTitle,
       meta: failed
           ? a.chapters
-          : [?a.chapters, 'Downloading to this phone'].join(' · '),
-      bar: failed ? null : (f ?? progressUnknown),
+          : [
+              ?a.chapters,
+              connected
+                  ? 'Downloading to this phone'
+                  : 'Waiting for your computer to be in reach',
+            ].join(' · '),
+      bar: failed ? null : (f ?? (connected ? progressUnknown : null)),
       lines: [
         if (failed) ...[
           FailedExport(
@@ -714,14 +741,17 @@ class _TransferRow extends StatelessWidget {
           ),
           _RowActions([
             TextButton(
-              onPressed: () => dm.dismissFailed(a.exportId),
+              // Out of the tracker too, else that starts it again.
+              onPressed: () => deps.tracker.cancelDownload(a.exportId),
               child: const Text('Dismiss'),
             ),
-            FilledButton.tonal(
-              key: Key('transfer-retry-${a.exportId}'),
-              onPressed: () => dm.retry(a.exportId),
-              child: const Text('Retry'),
-            ),
+            // Deleted on the computer: trying again can't work.
+            if (!a.gone)
+              FilledButton.tonal(
+                key: Key('transfer-retry-${a.exportId}'),
+                onPressed: () => dm.retry(a.exportId),
+                child: const Text('Retry'),
+              ),
           ]),
         ],
       ],
@@ -768,8 +798,6 @@ class _Entry {
   BookDownloader? parts;
 }
 
-/// Books fully saved on the phone, files of the same book (e.g. the
-/// audiobook and the MP3) together.
 /// [entries] with each book's files next to each other, books in the order
 /// they first come.
 List<_Entry> _byBook(List<_Entry> entries) {
@@ -786,6 +814,8 @@ List<_Entry> _byBook(List<_Entry> entries) {
   ];
 }
 
+/// Books fully saved on the phone, files of the same book (e.g. the
+/// audiobook and the MP3) together.
 List<_Entry> _entries(DownloadManager dm) {
   final byDoc = <String, _Entry>{};
   for (final d in dm.downloads) {
@@ -843,10 +873,12 @@ class _PartsRow extends StatelessWidget {
         final meta = preparing
             ? (item != null && q != null
                   ? queueItemMeta(item, q)
-                  : 'Waiting for your computer')
+                  : b.error ?? 'Waiting for your computer')
             : status ??
                   (b.replacing
-                      ? 'Downloading the new voice'
+                      ? (b.replacingVoice
+                            ? 'Downloading the new voice'
+                            : 'Downloading the new version')
                       : 'Downloading to this phone');
         // The bar is the computer's progress while it makes this book; the
         // phone's copy is the ring.
@@ -870,17 +902,19 @@ class _PartsRow extends StatelessWidget {
               Text(
                 chunkProgressText(
                   p,
-                  lastKnown: b.status == BookDownloadStatus.offline,
+                  lastKnown: paused || b.status == BookDownloadStatus.offline,
                 ),
                 key: Key('parts-text-${b.docId}'),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
               ),
             if (b.replacing)
               Text(
-                b.replacementFailed ? newVoiceFailedHint : newVoiceHint,
+                b.replacingVoice
+                    ? (b.replacementFailed ? newVoiceFailedHint : newVoiceHint)
+                    : (b.replacementFailed ? newTextFailedHint : newTextHint),
                 key: Key('parts-voice-${b.docId}'),
               ),
+            if (paused && b.goneFromComputer)
+              Text(goneFromComputerHint, key: Key('parts-gone-${b.docId}')),
           ],
           // The ring, then one menu for the rest (so the text keeps its
           // width); a tap on the row plays what is saved.
@@ -935,18 +969,8 @@ class _PartsRow extends StatelessWidget {
     );
   }
 
-  void _play(BuildContext context) => openSavedParts(
-    context,
-    b.doc ??
-        DocSummary(
-          id: b.docId,
-          title: b.title,
-          filename: '',
-          format: '',
-          status: 'ready',
-          hasCover: false,
-        ),
-  );
+  void _play(BuildContext context) =>
+      openSavedParts(context, b.doc ?? _bareDoc(b.docId, b.title));
 }
 
 Future<void> _confirmDeleteParts(
@@ -954,15 +978,53 @@ Future<void> _confirmDeleteParts(
   DownloadManager dm,
   BookDownloader b,
 ) async {
+  // The row can be gone by the time this is answered (the book came in).
+  final host = Deps.of(context).player;
+  final messenger = ScaffoldMessenger.of(context);
   final ok = await showConfirmDialog(
     context,
     title: 'Delete from this phone?',
     message:
-        '"${b.title}" (${sizeText(b.bytesOnPhone)}) will be removed from this phone. It stays on your computer.',
+        '${quoted(b.title)} (${sizeText(b.bytesOnPhone)}) will be removed from this phone. ${_afterDelete(context, b.docId)}',
     confirmLabel: 'Delete',
   );
-  if (ok == true) await dm.deleteBook(b.docId);
+  if (ok != true) return;
+  final id = PlayerHost.streamId(b.docId);
+  await closeDeleted(host, (d) => d.exportId == id);
+  await dm.deleteBook(b.docId);
+  _sayDeleted(messenger);
 }
+
+/// The row is gone by now, so its page says it.
+void _sayDeleted(ScaffoldMessengerState messenger) {
+  if (!messenger.mounted) return;
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(messageSnackBar('Deleted from this phone'));
+}
+
+/// Whether what is deleted here can be had again.
+String _afterDelete(BuildContext context, String docId) {
+  final gone = goneFromComputer(
+    Deps.of(context),
+    // Asked from a tap, not while building: nothing to follow.
+    context.getInheritedWidgetOfExactType<ComputerScope>()?.computer,
+    docId,
+  );
+  return gone
+      ? "The book is no longer on your computer, so you can't get it back "
+            'from there.'
+      : 'It stays on your computer.';
+}
+
+DocSummary _bareDoc(String id, String title) => DocSummary(
+  id: id,
+  title: title,
+  filename: '',
+  format: '',
+  status: 'ready',
+  hasCover: false,
+);
 
 /// One downloaded book, like a downloads list in a video app: cover (with
 /// how far you are along its bottom edge), title, author, one line with the
@@ -981,16 +1043,7 @@ class _BookTile extends StatelessWidget {
 
   List<Download> get files => entry.files;
 
-  DocSummary get _doc =>
-      entry.parts?.doc ??
-      DocSummary(
-        id: entry.docId,
-        title: entry.title,
-        filename: '',
-        format: '',
-        status: 'ready',
-        hasCover: false,
-      );
+  DocSummary get _doc => entry.parts?.doc ?? _bareDoc(entry.docId, entry.title);
 
   /// What a tap plays: the audiobook file, else the book saved in parts.
   Download get _main => files.isEmpty
@@ -1003,8 +1056,18 @@ class _BookTile extends StatelessWidget {
       ? openSavedParts(context, _doc, autoplay: false)
       : openPlayer(context, _main, autoplay: false);
 
+  /// Its saved parts change in place too: a new version that waited for the
+  /// player to close takes the old one's place (its size, its length).
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => switch (entry.parts) {
+    final p? => ListenableBuilder(
+      listenable: p,
+      builder: (context, _) => _tile(context),
+    ),
+    null => _tile(context),
+  };
+
+  Widget _tile(BuildContext context) {
     final main = _main;
     final author = desktopDoc?.author;
     return ListeningState(
@@ -1012,7 +1075,10 @@ class _BookTile extends StatelessWidget {
       doc: desktopDoc,
       manifest: entry.parts?.manifest,
       readManifest: entry.parts?.readManifest,
-      voice: entry.parts?.doc?.voiceId,
+      voice: switch (entry.parts) {
+        final p? => savedCopyKey(p),
+        null => null,
+      },
       builder: (context, ms, map) {
         final total = map?.timeline.durationMs ?? 0;
         final d = desktopDoc;
@@ -1038,7 +1104,10 @@ class _BookTile extends StatelessWidget {
             if (entry.parts case final p? when files.isEmpty && !p.isComplete)
               p.shown.saved == 0
                   ? 'Text only, for the phone voice'
-                  : 'Audio ${(p.shown.fraction * 100).floor()}%',
+                  : 'Audio ${wholePercent(p.shown.fraction)}%',
+            if (entry.parts case final p?
+                when files.isEmpty && p.isComplete && p.failedParts > 0)
+              'some parts could not be made',
             formatBytes(entry.bytes),
           ].join(' · '),
           metaKey: const Key('left-off-subtitle'),
@@ -1061,9 +1130,9 @@ class _BookTile extends StatelessWidget {
     final count = files.length + (parts == null ? 0 : 1);
     final pick = await showSheet<Object>(
       context,
-      isScrollControlled: false,
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
+      maxHeightFactor: 0.85,
+      builder: (ctx) => ListView(
+        shrinkWrap: true,
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(Space.s7, 0, Space.s7, Space.s4),
@@ -1083,9 +1152,14 @@ class _BookTile extends StatelessWidget {
             title: const Text('Play'),
             onTap: () => Navigator.pop(ctx, 'play'),
           ),
-          for (final d in files)
+          for (final (i, d) in files.indexed)
             ListTile(
-              key: Key('delete-${d.format}'),
+              // Two files of one format: made in another voice, say.
+              key: Key(
+                files.take(i).any((o) => o.format == d.format)
+                    ? 'delete-${d.format}-${d.exportId}'
+                    : 'delete-${d.format}',
+              ),
               leading: Icon(
                 Icons.delete_outline_rounded,
                 color: Theme.of(ctx).colorScheme.error,
@@ -1096,7 +1170,14 @@ class _BookTile extends StatelessWidget {
                     : 'Delete ${formatShort(d.format)} file',
                 style: TextStyle(color: Theme.of(ctx).colorScheme.error),
               ),
-              subtitle: Text(formatBytes(d.sizeBytes)),
+              subtitle: Text(
+                [
+                  formatBytes(d.sizeBytes),
+                  if (files.any((o) => o != d && o.format == d.format))
+                    'saved ${MaterialLocalizations.of(ctx).formatMediumDate(d.downloadedAt)}, '
+                        '${TimeOfDay.fromDateTime(d.downloadedAt).format(ctx)}',
+                ].join(' · '),
+              ),
               onTap: () => Navigator.pop(ctx, d),
             ),
           if (parts != null)
@@ -1107,7 +1188,9 @@ class _BookTile extends StatelessWidget {
                 color: Theme.of(ctx).colorScheme.error,
               ),
               title: Text(
-                'Delete download',
+                count == 1
+                    ? 'Delete download'
+                    : 'Delete the copy saved in parts',
                 style: TextStyle(color: Theme.of(ctx).colorScheme.error),
               ),
               subtitle: Text(formatBytes(parts.bytesOnPhone)),
@@ -1131,13 +1214,18 @@ class _BookTile extends StatelessWidget {
     DownloadManager dm,
     Download d,
   ) async {
+    final host = Deps.of(context).player;
+    final messenger = ScaffoldMessenger.of(context);
     final ok = await showConfirmDialog(
       context,
       title: 'Delete from this phone?',
       message:
-          '"${d.docTitle}" (${[?d.chapters, formatShort(d.format), formatBytes(d.sizeBytes)].join(', ')}) will be removed from this phone. It stays on your computer.',
+          '${quoted(d.docTitle)} (${[?d.chapters, formatShort(d.format), formatBytes(d.sizeBytes)].join(', ')}) will be removed from this phone. ${_afterDelete(context, d.docId)}',
       confirmLabel: 'Delete',
     );
-    if (ok == true) await dm.delete(d);
+    if (ok != true) return;
+    await closeDeleted(host, (x) => x.exportId == d.exportId);
+    await dm.delete(d);
+    _sayDeleted(messenger);
   }
 }

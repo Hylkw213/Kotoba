@@ -134,6 +134,40 @@ void main() {
       skip: hasSsl ? false : opensslSkip,
     );
 
+    test('a look that is never answered does not end the following', () async {
+      final tmp = Directory.systemTemp.createTempSync('kotoba-trk-tls3');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      app.api!.answerWithin = const Duration(milliseconds: 300);
+      desk
+        ..runningHangs = 1
+        ..jobs['e1'] = {
+          'id': 'e1',
+          'doc_id': 'd1',
+          'status': 'running',
+          'progress': 25,
+        };
+      final downloads = DownloadManager(prefs: prefs, baseDir: tmp, app: app);
+      final tracker = ExportTracker(
+        prefs: prefs,
+        app: app,
+        downloads: downloads,
+        pollInterval: const Duration(milliseconds: 100),
+        errorBackoff: const Duration(milliseconds: 100),
+      );
+      addTearDown(tracker.dispose);
+      tracker.add(
+        TrackedExport(
+          jobId: 'e1',
+          docId: 'd1',
+          title: 'Moby Dick',
+          format: 'm4b',
+          startedAt: DateTime.now(),
+        ),
+      );
+      await waitFor(() => tracker.byJob('e1')?.progress == 25);
+      expect(desk.runningHangs, 0);
+    }, skip: hasSsl ? false : opensslSkip);
+
     test(
       'older desktop (404 on /running) is followed through /api/jobs',
       () async {

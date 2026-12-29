@@ -19,7 +19,11 @@ function createInbox({ phoneDir, fs = nodeFs, now = () => Date.now(), randomId =
     if (data) return data;
     try {
       const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-      data = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+      data = {};
+      // Anything that isn't an item is left out: it would fail every poll.
+      for (const [deviceId, items] of Object.entries(parsed && typeof parsed === "object" ? parsed : {})) {
+        if (Array.isArray(items)) data[deviceId] = items.filter((i) => i && typeof i.id === "string" && typeof i.export_id === "string");
+      }
     } catch {
       data = {};
     }
@@ -29,8 +33,10 @@ function createInbox({ phoneDir, fs = nodeFs, now = () => Date.now(), randomId =
   function save() {
     const d = load();
     for (const k of Object.keys(d)) if (!d[k].length) delete d[k];
-    ensureDir(fs, phoneDir);
-    writePrivate(fs, file, JSON.stringify(d, null, 2));
+    try {
+      ensureDir(fs, phoneDir);
+      writePrivate(fs, file, JSON.stringify(d, null, 2));
+    } catch {} // a full disk: the phone still gets it, until Kotoba closes
   }
 
   const list = (deviceId) => (load()[deviceId] || []).map((i) => ({ ...i }));

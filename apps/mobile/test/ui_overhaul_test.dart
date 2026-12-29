@@ -567,6 +567,36 @@ void main() {
       expect(find.text('Delete from this phone?'), findsOneWidget); // confirm
     });
 
+    testWidgets('two files of one format and the copy in parts can be told '
+        'apart when deleting', (t) async {
+      final (d, _) = await deps(t, withPlayer: true);
+      final dir = Directory.systemTemp.createTempSync('kotoba-two');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      d.downloads.downloads
+        ..add(dl('a', 'm4b', exportId: 'x2', size: 3 * 1024 * 1024))
+        ..add(dl('a', 'm4b', exportId: 'x1', size: 2 * 1024 * 1024));
+      final b = BookDownloader(
+        docId: 'a',
+        title: 'Title a',
+        store: ChunkStore(dir),
+        api: () => null,
+      )..status = BookDownloadStatus.complete;
+      addTearDown(b.dispose);
+      d.downloads.books['a'] = b;
+      await t.pumpWidget(KotobaApp(deps: d));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Downloads').last);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('more-a')));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(find.byKey(const Key('delete-m4b')), findsOneWidget);
+      expect(find.byKey(const Key('delete-m4b-x1')), findsOneWidget);
+      expect(find.textContaining('MB · saved Sun, Nov 1'), findsNWidgets(2));
+      expect(find.text('Delete the copy saved in parts'), findsOneWidget);
+      expect(find.text('Delete download'), findsNothing);
+    });
+
     testWidgets('a book marked unfinished elsewhere is not Finished here '
         '(#344)', (t) async {
       final (d, _) = await deps(t, docs: [doc('a', finished: true)]);

@@ -58,6 +58,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import tempfile
 import uuid
 from pathlib import Path
@@ -124,6 +125,11 @@ _RUNNING_EXPORTS: dict[str, asyncio.Task] = {}
 # cancelling background tasks), which leaves the job `pending` so
 # `resume_interrupted_exports` restarts it on the next startup.
 _USER_CANCELLED: set[str] = set()
+
+# Called with the doc id after every part an export made itself: it can be
+# the last one a queued book was waiting for, and no scheduler job lands then
+# to notice (`Scheduler.complete_if_finished`).
+PartMade = Callable[[str], Awaitable[object]]
 
 INTERRUPTED_MESSAGE = "interrupted when Kotoba closed; resumes on next start"
 
@@ -208,6 +214,8 @@ def cancel_export(job_id: str) -> bool:
     task = _RUNNING_EXPORTS.get(job_id)
     if task is None or task.done():
         return False
+    if job_id in _USER_CANCELLED:
+        return True  # cancelling: a second one would cut that short, and leave the job `running`
     _USER_CANCELLED.add(job_id)
     task.cancel()
     return True
@@ -241,6 +249,25 @@ async def _update_job(db: Database, job_id: str, **fields: Any) -> None:
     set_clause = ", ".join(f"{k} = ?" for k in fields)
     async with db.transaction() as tx:
         await tx.execute(f"UPDATE jobs SET {set_clause} WHERE id = ?", (*fields.values(), job_id))
+
+
+END_RETRY_S = 5.0
+
+
+async def _end_job(db: Database, job_id: str, **fields: Any) -> None:
+    """`_update_job` for how an export ended, tried until it is written: on a
+    full disk the database can't be written to either, and the job said
+    `running` until Kotoba started again."""
+    while True:
+        try:
+            return await _update_job(db, job_id, **fields)
+        except sqlite3.OperationalError:
+            logger.warning("could not record how export %s ended; trying again", job_id, exc_info=True)
+        try:
+            await asyncio.sleep(END_RETRY_S)
+        except asyncio.CancelledError:
+            if job_id not in _USER_CANCELLED:  # shutdown: it starts again next time
+                raise
 
 
 def _legacy_progress_number(tracker: ProgressTracker) -> float:
@@ -503,6 +530,7 @@ async def create_export(
     chapters_label: str | None = None,
     one_voice: bool = False,
     mix_id: str | None = None,
+    on_part_made: PartMade | None = None,
 ) -> str:
     """Inserts the `jobs` row and schedules the export as a background
     `asyncio.Task` (tracked on `background_tasks`, mirroring
@@ -547,6 +575,7 @@ async def create_export(
         chapter_ids=chapter_ids,
         chapters_label=chapters_label,
         one_voice=one_voice,
+        on_part_made=on_part_made,
     )
     return job_id
 
@@ -567,6 +596,7 @@ def _spawn_export(
     chapter_ids: list[str] | None,
     chapters_label: str | None,
     one_voice: bool = False,
+    on_part_made: PartMade | None = None,
 ) -> asyncio.Task:
     task = asyncio.create_task(
         _run_export(
@@ -583,6 +613,7 @@ def _spawn_export(
             chapter_ids=chapter_ids,
             chapters_label=chapters_label,
             one_voice=one_voice,
+            on_part_made=on_part_made,
         )
     )
     background_tasks.add(task)
@@ -603,6 +634,7 @@ async def resume_interrupted_exports(
     bus: EventBus,
     engines: EngineManager,
     background_tasks: set,
+    on_part_made: PartMade | None = None,
 ) -> int:
     """Startup: restarts export jobs a previous process left unfinished --
     `pending` (shutdown-cancelled, see `_run_export`) or `running` (hard
@@ -640,6 +672,7 @@ async def resume_interrupted_exports(
             doc_id=row["doc_id"], job_id=row["id"], fmt=fmt, engine_id=engine_id,
             voice_id=voice_id, speed=speed, include_skippable=include_skippable,
             chapter_ids=chapter_ids, chapters_label=label, one_voice=one_voice,
+            on_part_made=on_part_made,
         )
         resumed += 1
     return resumed
@@ -663,6 +696,7 @@ async def _run_export(
     chapter_ids: list[str] | None = None,
     chapters_label: str | None = None,
     one_voice: bool = False,
+    on_part_made: PartMade | None = None,
 ) -> None:
     tracker: ProgressTracker | None = None
     parts_dir = get_docs_dir() / doc_id / "exports" / f".parts-{job_id}"
@@ -747,16 +781,20 @@ async def _run_export(
             for chunk in pending:
                 try:
                     for _ in range(3):  # taken away again before it was linked: once more
-                        await part_synthesis.make_part(
-                            db=db,
-                            engines=engines,
-                            doc_id=doc_id,
-                            chunk=chunk,
-                            engine_id=engine_id,
-                            voice_id=voice_id,
-                            speed=speed,
-                            one_voice=one_voice,
-                        )
+                        chunk = await _spoken_now(doc_id, chunk)
+                        try:
+                            await part_synthesis.make_part(
+                                db=db,
+                                engines=engines,
+                                doc_id=doc_id,
+                                chunk=chunk,
+                                engine_id=engine_id,
+                                voice_id=voice_id,
+                                speed=speed,
+                                one_voice=one_voice,
+                            )
+                        except audio_store.TextChanged:
+                            continue
                         if await asyncio.to_thread(
                             _take_parts, parts_dir, doc_id, engine_id, voice_id, speed, [chunk], one_voice
                         ):
@@ -781,6 +819,8 @@ async def _run_export(
                 sidecar = _part_sidecar(parts_dir, chunk["id"])
                 actual_duration_s = float(sidecar.get("duration_s") or _estimate_chunk_duration_s(chunk))
                 tracker.advance(1, weight=actual_duration_s)
+                if on_part_made is not None:
+                    await on_part_made(doc_id)
                 await bus.publish(
                     f"doc:{doc_id}",
                     "chunk.ready",
@@ -817,7 +857,7 @@ async def _run_export(
         )
 
         tracker.set_stage("done", "done")
-        await _update_job(
+        await _end_job(
             db,
             job_id,
             status="done",
@@ -860,7 +900,7 @@ async def _run_export(
         else:
             message = "cancelled"
             snapshot = None
-        await _update_job(
+        await _end_job(
             db,
             job_id,
             status="cancelled",
@@ -889,13 +929,26 @@ async def _run_export(
         if tracker is not None:
             tracker.set_stage("failed", str(exc))
             snapshot = tracker.snapshot()
-        await _update_job(
+        await _end_job(
             db, job_id, status="failed", message=str(exc), finished_at=_now_iso(),
             progress_json=json.dumps(snapshot) if snapshot is not None else None,
         )
         await bus.publish(f"doc:{doc_id}", "export.failed", {"job_id": job_id, "error": str(exc)})
     finally:
         await asyncio.shield(asyncio.to_thread(audio_store.remove_tree, parts_dir, True))
+
+
+async def _spoken_now(doc_id: str, chunk: dict[str, Any]) -> dict[str, Any]:
+    """The part as the book has it now: how its text is spoken can change
+    during the export (the book's language). With other text the book was read
+    again, and the parts already taken don't go with the new ones."""
+    try:
+        now = await chunk_store.chunk_by_id(doc_id, chunk["id"])
+    except (OSError, ValueError):
+        return chunk
+    if now is None or now.get("text") != chunk.get("text"):
+        raise ValueError("the book's text changed while it was exported; export it again")
+    return now
 
 
 def _take_parts(

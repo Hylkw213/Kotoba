@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../deps.dart';
+import '../state/chunk_downloader.dart' show BookDownloadStatus;
 import '../state/computer_library.dart';
 import '../state/download_manager.dart';
 import '../state/home_tab.dart';
@@ -67,6 +68,14 @@ class _HomeShellState extends State<HomeShell> {
         builder: (context, _) {
           final busy =
               deps.tracker.hasRunning ||
+              deps.downloads.books.values.any(
+                (b) => switch (b.status) {
+                  BookDownloadStatus.starting ||
+                  BookDownloadStatus.settingUp ||
+                  BookDownloadStatus.transferring => true,
+                  _ => false,
+                },
+              ) ||
               deps.downloads.active.values.any(
                 (a) => a.status == ActiveStatus.running,
               );

@@ -33,6 +33,9 @@ class FakeApi extends KotobaApi {
   final List<String> downloaded = [];
   int started = 0;
 
+  /// The computer can't read this file, ever.
+  String? broken;
+
   /// The next download fails with this.
   Object? failNext;
 
@@ -65,7 +68,12 @@ class FakeApi extends KotobaApi {
   }) async => 'new${++started}';
 
   @override
-  Future<void> cancelExport(String jobId) async => cancelled.add(jobId);
+  Future<void> cancelExport(String jobId) async {
+    if (cancelError != null) throw cancelError!;
+    cancelled.add(jobId);
+  }
+
+  Object? cancelError;
 
   @override
   Future<File> download(
@@ -76,6 +84,7 @@ class FakeApi extends KotobaApi {
     Duration stall = kStallTimeout,
   }) async {
     downloaded.add(exportId);
+    if (exportId == broken) throw ApiException(500, 'can not read it');
     final f = failNext;
     failNext = null;
     if (f != null) throw f;
@@ -94,8 +103,32 @@ class FakeApi extends KotobaApi {
     return dest;
   }
 
+  /// The timeline is never answered: the link went silent.
+  bool silent = false;
+  String? timelineBody;
+  Object? timelineError;
   @override
-  Future<String?> timelineJson(String exportId) async => null;
+  Future<String?> timelineJson(String exportId) async {
+    if (timelineError != null) throw timelineError!;
+    if (silent) await Completer<void>().future;
+    return timelineBody;
+  }
+
+  final acked = <String>[];
+  @override
+  Future<void> ackInbox(List<String> ids) async => acked.addAll(ids);
+
+  /// What the computer has for the phone, given out until it is acked.
+  List<InboxItem> offered = [];
+  @override
+  Future<List<InboxItem>> inbox({int wait = 25, CancelToken? cancel}) async {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    return [
+      for (final i in offered)
+        if (!acked.contains(i.id)) i,
+    ];
+  }
+
   @override
   Future<void> markDelivered(String exportId) async {
     delivered.add(exportId);
@@ -103,16 +136,21 @@ class FakeApi extends KotobaApi {
     if (goneThere.contains(exportId)) throw ApiException(404, 'none');
   }
 
+  final unqueued = <String>[];
+  @override
+  Future<void> stopSynthesizeAll(String docId) async => unqueued.add(docId);
+
   final delivered = <String>[];
   final goneThere = <String>{};
   Completer<void>? deliverHold;
 
   /// Holds back the cover, the last thing fetched with a file.
   Completer<void>? coverHold;
+  Uint8List? coverBytes;
   @override
   Future<Uint8List?> cover(String docId) async {
     await coverHold?.future;
-    return null;
+    return coverBytes;
   }
 
   @override
@@ -511,9 +549,166 @@ void main() {
       expect(ok(), isTrue);
     }
 
+    Iterable<String> parts(Rig r) => r.tmp
+        .listSync(recursive: true)
+        .map((f) => f.path)
+        .where((p) => p.endsWith('.part'));
+
+    Future<InboxManager> offered(
+      Rig r, {
+      bool starts = true,
+      bool closes = false,
+    }) async {
+      r.api.offered = [
+        InboxItem.fromJson(const {
+          'id': 'i1',
+          'export_id': 'x1',
+          'doc_id': 'd1',
+          'title': 'Moby Dick',
+          'format': 'm4b',
+        }),
+      ];
+      if (starts) r.api.hold = Completer<void>();
+      final inbox = InboxManager(
+        app: r.app,
+        downloads: r.downloads,
+        notifier: RecNotifier(),
+        retryDelay: const Duration(milliseconds: 20),
+      );
+      if (!closes) addTearDown(inbox.dispose);
+      if (starts) await until(() => parts(r).isNotEmpty);
+      return inbox;
+    }
+
+    test('the computer sends, once stopped, does not start again', () async {
+      final r = await Rig.make();
+      await offered(r);
+      r.downloads.cancel('x1');
+      await until(() => r.api.acked.contains('i1'));
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(r.api.downloaded, ['x1']);
+      expect(r.downloads.active, isEmpty);
+      expect(parts(r), isEmpty);
+    });
+
+    test('the computer sends does not bring back a removed book', () async {
+      final r = await Rig.make();
+      await offered(r);
+      await r.downloads.removeFromPhone('d1');
+      await until(() => r.api.acked.contains('i1'));
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(r.api.downloaded, ['x1']);
+      expect(r.downloads.library.contains('d1'), isFalse);
+    });
+
+    test(
+      'book deleted out of reach leaves the queue once it is back',
+      () async {
+        final r = await Rig.make();
+        await r.downloads.startBook(_doc);
+        r.downloads.books['d1']!.queuedByPhone = true;
+        r.app
+          ..status = ConnStatus.searching
+          ..bumpLibrary();
+        await r.downloads.deleteBook('d1');
+        expect(r.api.unqueued, isEmpty);
+        // Also when the app was closed in between.
+        final dm = DownloadManager(prefs: r.prefs, baseDir: r.tmp, app: r.app);
+        addTearDown(dm.dispose);
+        r.app
+          ..status = ConnStatus.connected
+          ..bumpLibrary();
+        await until(() => r.api.unqueued.contains('d1'));
+      },
+    );
+
+    test(
+      'goes on after Kotoba on the computer was away for a moment',
+      () async {
+        final r = await Rig.make();
+        r.downloads.serverRetry = const Duration(milliseconds: 40);
+        r.api.failNext = ApiException(502, 'Kotoba api unreachable');
+        final done = r.downloads.start(_doc, item);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(r.downloads.active['x1']!.status, ActiveStatus.running);
+        await done;
+        expect(r.downloads.forExport('x1'), isNotNull);
+      },
+    );
+
+    test('the computer sends that fails says so, and is tried again', () async {
+      final r = await Rig.make();
+      r.api.failNext = FileSystemException(
+        'write',
+        'x',
+        const OSError('No space left on device', 28),
+      );
+      final inbox = await offered(r, starts: false);
+      await until(
+        () => r.downloads.active['x1']?.status == ActiveStatus.failed,
+      );
+      expect(r.downloads.active['x1']!.error, contains('full'));
+      await until(() => r.downloads.forExport('x1') != null);
+      expect(r.downloads.active, isEmpty);
+      expect(inbox.received, ['Moby Dick']);
+    });
+
+    test('left half done and offered no more goes after a week', () async {
+      final r = await Rig.make();
+      final old = File('${r.tmp.path}/downloads/gone/a.m4b.part')
+        ..createSync(recursive: true);
+      final young = File('${r.tmp.path}/downloads/new/a.m4b.part')
+        ..createSync(recursive: true);
+      old.setLastModifiedSync(DateTime.now().subtract(const Duration(days: 8)));
+      final dm = DownloadManager(prefs: r.prefs, baseDir: r.tmp, app: r.app);
+      addTearDown(dm.dispose);
+      await until(() => !old.parent.existsSync());
+      expect(young.existsSync(), isTrue);
+    });
+
+    test('that failed leaves nothing behind once dismissed', () async {
+      final r = await Rig.make();
+      r.api.failNext = ApiException(400, 'boom');
+      await r.downloads.start(_doc, item);
+      final part = File('${r.tmp.path}/downloads/x1/Moby Dick.m4b.part');
+      part.createSync(recursive: true);
+      r.downloads.cancel('x1');
+      expect(r.downloads.active, isEmpty);
+      await until(() => !part.parent.existsSync());
+    });
+
+    test('is there at once when the connection goes right after it, and gets '
+        'its timeline later', () async {
+      final r = await Rig.make();
+      r.api
+        ..silent = true
+        ..timelineBody = '{}';
+      final done = r.downloads.start(_doc, item);
+      await until(
+        () => File('${r.tmp.path}/downloads/x1/Moby Dick.m4b').existsSync(),
+      );
+      r.app
+        ..status = ConnStatus.searching
+        ..bumpLibrary();
+      await done;
+      expect(r.downloads.forExport('x1')!.timelinePath, isNull);
+      expect(r.api.delivered, isEmpty); // the computer keeps its copy
+      r.api.silent = false;
+      r.app
+        ..status = ConnStatus.connected
+        ..bumpLibrary();
+      await until(() => r.api.delivered.contains('x1'));
+      expect(
+        File(r.downloads.forExport('x1')!.timelinePath!).readAsStringSync(),
+        '{}',
+      );
+    });
+
     test('of a book removed meanwhile does not come back', () async {
       final r = await Rig.make();
-      r.api.coverHold = Completer<void>();
+      r.api
+        ..coverHold = Completer<void>()
+        ..coverBytes = Uint8List(3);
       final done = r.downloads.start(_doc, item);
       final folder = Directory('${r.tmp.path}/downloads/x1');
       await until(() => folder.existsSync());
@@ -524,6 +719,8 @@ void main() {
       expect(r.downloads.downloads, isEmpty);
       expect(r.downloads.active, isEmpty);
       expect(folder.existsSync(), isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(r.downloads.coverFile('d1').existsSync(), isFalse);
     });
 
     test(
@@ -574,6 +771,295 @@ void main() {
       await first;
       expect(r.api.delivered, ['old', 'later']);
       expect(r.downloads.pendingDelivered, isEmpty);
+    });
+
+    void link(Rig r, ConnStatus s) {
+      r.app.status = s;
+      r.app.bumpLibrary(); // tells its listeners
+    }
+
+    /// The app is closed and opened again.
+    DownloadManager reopened(Rig r) {
+      final dm = DownloadManager(prefs: r.prefs, baseDir: r.tmp, app: r.app);
+      addTearDown(dm.dispose);
+      return r.downloads = dm;
+    }
+
+    test('stopped out of reach stays stopped after a restart', () async {
+      final r = await Rig.make();
+      (await offered(r, closes: true)).dispose();
+      link(r, ConnStatus.searching);
+      r.downloads.cancel('x1');
+      await until(() => r.downloads.active.isEmpty);
+      r.api.hold = null;
+      reopened(r);
+      link(r, ConnStatus.connected);
+      await offered(r, starts: false);
+      await until(() => r.api.acked.contains('i1'));
+      expect(r.api.downloaded, ['x1']);
+      expect(r.downloads.downloads, isEmpty);
+    });
+
+    test('stopped here comes when the computer sends it again', () async {
+      final r = await Rig.make();
+      await offered(r);
+      r.downloads.cancel('x1');
+      await until(() => r.api.acked.contains('i1'));
+      r.api.hold = null;
+      r.api.offered = [
+        InboxItem.fromJson(const {
+          'id': 'i2',
+          'export_id': 'x1',
+          'doc_id': 'd1',
+          'title': 'Moby Dick',
+          'format': 'm4b',
+        }),
+      ];
+      await until(() => r.downloads.forExport('x1') != null);
+    });
+
+    test('stopped before the phone heard it was done stays away', () async {
+      final r = await Rig.make();
+      r.add('x1');
+      await offered(r);
+      r.tracker.cancelDownload('x1');
+      await until(() => r.api.acked.contains('i1'));
+      r.api.hold = null;
+      r.api.jobs['x1'] = job('x1', 'done', p: 100);
+      await r.tracker.tick();
+      r.clock = r.clock.add(const Duration(minutes: 1));
+      await r.tracker.tick();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(r.api.downloaded, ['x1']);
+      expect(r.tracker.exports, isEmpty);
+    });
+
+    test('deleted here before the computer heard it came stays away', () async {
+      final r = await Rig.make();
+      await r.downloads.start(_doc, item);
+      r.downloads.pendingDelivered.add('x1'); // lost the computer just then
+      await r.downloads.delete(r.downloads.forExport('x1')!);
+      await offered(r, starts: false);
+      await until(() => r.api.acked.contains('i1'));
+      expect(r.api.downloaded, ['x1']);
+      expect(r.downloads.downloads, isEmpty);
+    });
+
+    test('does not wait for a computer that was unpaired', () async {
+      final r = await Rig.make();
+      r.api.failNext = const SocketException('reset');
+      final done = r.downloads.start(_doc, item);
+      await until(() => r.app.status == ConnStatus.searching);
+      await r.app.forget();
+      await done.timeout(const Duration(seconds: 1));
+    });
+
+    test('stopped while its text comes in is gone at once', () async {
+      final r = await Rig.make();
+      r.api.silent = true;
+      final done = r.downloads.start(_doc, item);
+      final folder = Directory('${r.tmp.path}/downloads/x1');
+      await until(() => File('${folder.path}/Moby Dick.m4b').existsSync());
+      r.downloads.cancel('x1');
+      await done.timeout(const Duration(seconds: 1));
+      expect(r.downloads.active, isEmpty);
+      expect(folder.existsSync(), isFalse);
+      expect(r.downloads.downloads, isEmpty);
+    });
+
+    test('stopped and asked for again at once comes', () async {
+      final r = await Rig.make();
+      r.api.hold = Completer<void>();
+      final first = r.downloads.start(_doc, item);
+      await until(() => parts(r).isNotEmpty);
+      r.downloads.cancel('x1');
+      r.api.hold = null;
+      await r.downloads.start(_doc, item);
+      await first;
+      expect(r.downloads.forExport('x1'), isNotNull);
+      expect(File(r.downloads.forExport('x1')!.path).existsSync(), isTrue);
+      expect(r.downloads.active, isEmpty);
+    });
+
+    test('stopped being made does not show again', () async {
+      final r = await Rig.make();
+      r.add('x1');
+      r.api.running = [run('x1')]; // the computer's list is a bit behind
+      await r.tracker.cancel('x1');
+      r.add('x2');
+      await r.tracker.tick();
+      expect(r.tracker.byJob('x1'), isNull);
+    });
+
+    test('done just as it is stopped stays away', () async {
+      final r = await Rig.make();
+      r.add('x1');
+      r.api.cancelError = ApiException(409, 'not running');
+      await r.tracker.cancel('x1');
+      expect(r.tracker.exports, isEmpty);
+      await offered(r, starts: false);
+      await until(() => r.api.acked.contains('i1'));
+      expect(r.api.downloaded, isEmpty);
+    });
+
+    test('that is here is told at once, and once', () async {
+      final r = await Rig.make();
+      r.add('x1'); // still "being made", as far as the phone knows
+      await r.downloads.start(_doc, item);
+      expect(r.notifier.shown, ['Moby Dick is ready to play']);
+      r.api.running = [run('x1')];
+      r.add('x2');
+      await r.tracker.tick();
+      r.api
+        ..running = []
+        ..jobs['x1'] = job('x1', 'done', p: 100);
+      await r.tracker.tick();
+      await r.tracker.tick();
+      expect(r.notifier.shown, ['Moby Dick is ready to play']);
+    });
+
+    test('the computer no longer has is not offered again', () async {
+      for (final status in [410, 404]) {
+        final r = await Rig.make();
+        r.add('x1');
+        r.api.jobs['x1'] = job('x1', 'done', p: 100);
+        await r.tracker.tick();
+        r.clock = r.clock.add(const Duration(minutes: 1));
+        r.api.failNext = ApiException(status, 'gone');
+        await r.tracker.tick();
+        await until(
+          () => r.downloads.active['x1']?.status == ActiveStatus.failed,
+        );
+        await until(() => r.tracker.exports.isEmpty);
+        expect(
+          r.downloads.active['x1']!.error,
+          DownloadManager.removedFromComputerText,
+        );
+      }
+    });
+
+    test('of the same book as M4B and MP3: the MP3 waits while the M4B is '
+        'tried again', () async {
+      final r = await Rig.make();
+      r.api.failNext = FileSystemException(
+        'write',
+        'x',
+        const OSError('No space left on device', 28),
+      );
+      final inbox = await offered(r, starts: false);
+      r.api.offered = [
+        ...r.api.offered,
+        InboxItem.fromJson(const {
+          'id': 'i2',
+          'export_id': 'x2',
+          'doc_id': 'd1',
+          'title': 'Moby Dick',
+          'format': 'mp3',
+        }),
+      ];
+      await until(() => r.api.acked.length == 2);
+      expect(inbox.received, ['Moby Dick']);
+      expect(r.api.downloaded, ['x1', 'x1']);
+      expect(r.downloads.active, isEmpty);
+    });
+
+    /// Made on the computer, and the phone knows it.
+    Future<void> made(Rig r) async {
+      r.add('x1');
+      r.api.jobs['x1'] = job('x1', 'done', p: 100);
+      await r.tracker.tick();
+      expect(r.tracker.byJob('x1')!.isDone, isTrue);
+    }
+
+    test('ready but not coming in yet, cancelled, stays away', () async {
+      final r = await Rig.make();
+      await made(r);
+      r.tracker.cancelDownload('x1');
+      expect(r.tracker.exports, isEmpty);
+      reopened(r); // also after a restart
+      await offered(r, starts: false);
+      await until(() => r.api.acked.contains('i1'));
+      expect(r.api.downloaded, isEmpty);
+    });
+
+    test('that failed to come in stays away once dismissed', () async {
+      final r = await Rig.make();
+      await made(r);
+      r.clock = r.clock.add(const Duration(minutes: 1));
+      r.api.failNext = ApiException(400, 'boom');
+      await r.tracker.tick();
+      await until(
+        () => r.downloads.active['x1']?.status == ActiveStatus.failed,
+      );
+      r.tracker.cancelDownload('x1');
+      expect(r.downloads.active, isEmpty);
+      await r.tracker.tick();
+      reopened(r); // also after a restart
+      final again = r.newTracker();
+      r.clock = r.clock.add(const Duration(minutes: 1));
+      await again.tick();
+      expect(again.exports, isEmpty);
+      await offered(r, starts: false);
+      await until(() => r.api.acked.contains('i1'));
+      expect(r.api.downloaded, ['x1']);
+    });
+
+    test('being made that could not be stopped goes on, and comes', () async {
+      final r = await Rig.make();
+      r.add('x1');
+      r.api.cancelError = const SocketException('out of reach');
+      await r.tracker.cancel('x1');
+      expect(r.tracker.byJob('x1')!.isRunning, isTrue); // the screen says so
+      expect(r.downloads.refused, isEmpty);
+      link(r, ConnStatus.connected);
+      await offered(r, starts: false);
+      await until(() => r.downloads.forExport('x1') != null);
+      expect(r.tracker.exports, isEmpty);
+    });
+
+    test(
+      'the computer can not read does not keep the others waiting',
+      () async {
+        final r = await Rig.make();
+        r.downloads.serverRetry = const Duration(milliseconds: 5);
+        r.api.broken = 'x1';
+        await offered(r, starts: false);
+        r.api.offered = [
+          ...r.api.offered,
+          InboxItem.fromJson(const {
+            'id': 'i2',
+            'export_id': 'x2',
+            'doc_id': 'd2',
+            'title': 'Emma',
+            'format': 'm4b',
+          }),
+        ];
+        await until(() => r.downloads.forExport('x2') != null);
+        expect(r.downloads.active['x1']!.status, ActiveStatus.failed);
+      },
+    );
+
+    test('that comes in while the app closes breaks nothing', () async {
+      final r = await Rig.make();
+      final inbox = await offered(r, closes: true);
+      inbox.dispose();
+      r.api.hold!.complete();
+      await until(() => r.downloads.forExport('x1') != null);
+      // An error after the dispose would fail this test.
+      await until(() => r.api.acked.contains('i1'));
+    });
+
+    test('gets its timeline also when the link never went', () async {
+      final r = await Rig.make();
+      r.downloads.extrasRetry = const Duration(milliseconds: 40);
+      r.api
+        ..timelineBody = '{}'
+        ..timelineError = ApiException(502, 'Kotoba api unreachable');
+      await r.downloads.start(_doc, item);
+      expect(r.downloads.forExport('x1')!.timelinePath, isNull);
+      r.api.timelineError = null;
+      await until(() => r.downloads.forExport('x1')!.timelinePath != null);
+      await until(() => r.api.delivered.contains('x1'));
     });
   });
 

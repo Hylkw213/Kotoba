@@ -129,6 +129,11 @@ class AudioWriteError(OSError):
         super().__init__(exc.errno, f"{message} ({exc.strerror or exc})")
 
 
+class TextChanged(Exception):
+    """The part has other text by now (the book was read again, or its
+    language changed): audio of the old text would replace that of the new."""
+
+
 class DocumentDeleted(Exception):
     """Raised when attempting to write audio for a document that has been deleted."""
 
@@ -443,7 +448,8 @@ async def write(
     """Encodes `synth`'s WAV to Opus and writes the chunk's `.opus` + `.json`
     sidecar. Returns the `.opus` path.
 
-    Raises `DocumentDeleted` if the document's base directory has been deleted."""
+    Raises `DocumentDeleted` if the document's base directory has been deleted,
+    `TextChanged` if the part's text isn't the one of `text_hash` any more."""
     try:
         wav_bytes = base64.b64decode(synth.audio_wav_b64, validate=True)
     except binascii.Error as exc:
@@ -488,6 +494,12 @@ async def write(
         # Locked from the first file on: the folder can't be deleted between
         # writing the new files and swapping them in.
         with AUDIO_DELETE_LOCK:
+            try:
+                current = chunk_store.chunk_by_id_from_dir_sync(doc_dir, chunk_id)
+            except (OSError, ValueError):
+                current = None
+            if current is not None and current.get("text_hash") != text_hash:
+                raise TextChanged(chunk_id)
             try:
                 d.mkdir(parents=True, exist_ok=True)
                 tmp_opath.write_bytes(opus_bytes)
@@ -760,12 +772,15 @@ async def reset_missing_audio(
     changed its text) back to `pending`, so the scheduler makes it again and
     completion (which reads these rows) waits for it. Returns the chunk ids
     reset. Rows for chunk ids no longer in `chunks` are left alone."""
-    files = await file_status_map(chunks, doc_id, engine_id, voice_id, BASE_SPEED)
+    # The rows first: a part's file is there before its row says so, so one
+    # that lands in between isn't taken for missing. The other way round it
+    # went back to `pending` with its audio on disk, and its book hung.
     rows = await db.execute_fetchall(
         "SELECT chunk_id FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? "
         "AND status IN ('ready','degraded')",
         (doc_id, engine_id, voice_id, BASE_SPEED),
     )
+    files = await file_status_map(chunks, doc_id, engine_id, voice_id, BASE_SPEED)
     stale = [r["chunk_id"] for r in rows if files.get(r["chunk_id"]) == "pending"]
     if stale:
         async with db.transaction() as tx:

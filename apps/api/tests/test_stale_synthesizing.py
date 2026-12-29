@@ -263,3 +263,66 @@ async def test_drained_claim_leaves_real_work_and_synthesizing_rows_alone(data_d
     finally:
         await mgr.stop()
         await db.close()
+
+
+async def test_the_only_engine_repairs_a_queued_book_too(data_dir, tmp_path, monkeypatch):
+    """One engine never claims a book, so the repair of a drained claim
+    never came: the book stayed queued at 100%, and a phone downloading it
+    waited for its last parts for good."""
+    doc_id = "doc-1"
+    write_doc_files(doc_id, [make_chunk(0)])
+    db, _bus, mgr, sched = await make_scheduler(tmp_path, [FakeEngine("kokoro", "http://kokoro.test", coresident=True)])
+    done = asyncio.Event()
+
+    async def on_complete(_d: str) -> None:
+        done.set()
+
+    sched.add_completion_listener(on_complete)
+    try:
+        await insert_doc(db, doc_id, "kokoro", "v1")
+        await audio_store.set_status(db, doc_id, "chunk-00000", "kokoro", "v1", 1.0, "pending")
+        _sidecar(doc_id, "chunk-00000", 1.6)
+        monkeypatch.setattr(audio_store, "status", lambda chunk, *a, **k: "ready")
+        await sched.start()
+        await asyncio.wait_for(done.wait(), 10)
+        row = await audio_store.get_chunk_audio(db, doc_id, "chunk-00000", "kokoro", "v1", 1.0)
+        assert row["status"] == "ready"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_a_part_landing_during_the_missing_audio_check_stays_ready(data_dir, tmp_path, monkeypatch):
+    """The files were listed before the rows were read: a part that landed
+    in between was put back to `pending` with its audio on disk."""
+    chunk = make_chunk(0)
+    db = await open_db(tmp_path / "test.sqlite")
+    landed = False
+    real = db.execute_fetchall
+
+    async def land() -> None:
+        nonlocal landed
+        if not landed:
+            landed = True
+            await audio_store.set_status(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0, "ready")
+
+    async def files(*_a, **_k):
+        seen = "ready" if landed else "pending"
+        await land()
+        return {chunk["id"]: seen}
+
+    async def fetchall(*a, **k):
+        rows = await real(*a, **k)
+        await land()
+        return rows
+
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        monkeypatch.setattr(audio_store, "file_status_map", files)
+        monkeypatch.setattr(db, "execute_fetchall", fetchall)
+        assert await audio_store.reset_missing_audio(db, [chunk], "doc-1", "kokoro", "v1") == []
+        row = await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0)
+        assert row["status"] == "ready"
+    finally:
+        await db.close()

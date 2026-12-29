@@ -12,12 +12,21 @@ from typing import Any
 import aiosqlite
 
 from app.db import Database
-from app.services import audio_store, mixed_voices, timings
+from app.services import audio_store, chunk_store, mixed_voices, timings
 from app.services.engines import EngineManager
 from app.services.scheduler import _duration_guard_degraded
 from app.services.scheduler.job_runner import _landed_from_disk
 
 _log = logging.getLogger(__name__)
+
+
+async def _check_text(doc_id: str, chunk: dict[str, Any]) -> None:
+    try:
+        current = await chunk_store.chunk_by_id(doc_id, chunk["id"])
+    except (OSError, ValueError):
+        return
+    if current is None or current.get("text_hash") != chunk.get("text_hash"):
+        raise audio_store.TextChanged(chunk["id"])
 
 
 def is_degraded(text: str, duration_s: float) -> bool:
@@ -43,7 +52,9 @@ async def make_part(
     one_voice: bool = False,
 ) -> None:
     """`one_voice`: also when the part keeps another voice in the book; what
-    is made is set aside then (`audio_store._landing_dir`)."""
+    is made is set aside then (`audio_store._landing_dir`). Raises
+    `TextChanged` when `chunk` is not what the book says any more."""
+    await _check_text(doc_id, chunk)
     chunk_id = chunk["id"]
     # Its row is about the audio it plays, which stays.
     aside = one_voice and bool(

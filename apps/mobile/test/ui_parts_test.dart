@@ -476,6 +476,30 @@ void main() {
     expect(find.text(''), findsNothing);
   });
 
+  testWidgets('ItemRow: with a large font the side goes under the text', (
+    tester,
+  ) async {
+    for (final (scale, under) in [(1.0, false), (2.0, true)]) {
+      await tester.pumpWidget(
+        _host(
+          (context) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(scale)),
+            child: const ItemRow(
+              cover: SizedBox(),
+              title: 'Emma',
+              side: [Text('45%')],
+            ),
+          ),
+        ),
+      );
+      final title = tester.getRect(find.text('Emma'));
+      final side = tester.getRect(find.text('45%'));
+      expect(side.top >= title.bottom, under);
+    }
+  });
+
   testWidgets('ItemHeader: what a sheet is about', (tester) async {
     await tester.pumpWidget(
       _host(

@@ -306,7 +306,10 @@ void main() {
           ('two', [em(0, 3)]),
         ]);
       await dm.noteLibrary([await d.getDoc('doc1')]);
-      expect(dm.books['doc1']!.textVersion, 2);
+      await until(
+        () =>
+            dm.books['doc1']!.textVersion == 2 && dm.books['doc1']!.isComplete,
+      );
       expect(d.fetched, isEmpty); // no audio again
       final saved = await BookTextLoader(
         api: () => null,

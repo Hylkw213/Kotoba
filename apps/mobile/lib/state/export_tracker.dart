@@ -228,6 +228,7 @@ class ExportTracker extends ChangeNotifier with WidgetsBindingObserver {
   // ---- mutations ----
 
   void add(TrackedExport e) {
+    downloads.accept(e.jobId);
     exports.removeWhere((x) => x.jobId == e.jobId);
     exports.insert(0, e);
     _changed();
@@ -245,16 +246,25 @@ class ExportTracker extends ChangeNotifier with WidgetsBindingObserver {
   /// file is deleted.
   void cancelDownload(String jobId) {
     downloads.cancel(jobId);
-    if (byJob(jobId)?.isDone ?? false) dismiss(jobId);
+    // Also one that isn't "done" here yet: its file was coming in already.
+    if (byJob(jobId) != null) dismiss(jobId);
   }
 
   Future<void> cancel(String jobId) async {
     try {
       await app.api?.cancelExport(jobId);
+    } on ApiException catch (e) {
+      // 404, 409: it was done just before, or is no longer there.
+      if (!e.notFound && e.status != 409) {
+        app.noteTransportError(e);
+        return;
+      }
     } catch (e) {
       app.noteTransportError(e);
       return;
     }
+    // The computer's list can be a bit behind, and its file made already.
+    downloads.refuse(jobId);
     dismiss(jobId);
   }
 
@@ -343,6 +353,11 @@ class ExportTracker extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _applyRunning(RunningExport it) {
+    // The computer's list is a few seconds behind.
+    if (downloads.forExport(it.jobId) != null ||
+        downloads.refused.contains(it.jobId)) {
+      return;
+    }
     var row = byJob(it.jobId);
     if (row == null) {
       row = TrackedExport(
@@ -396,15 +411,25 @@ class ExportTracker extends ChangeNotifier with WidgetsBindingObserver {
 
   // ---- hand-off to downloads ----
 
+  /// Rows whose file is here (whatever the row says: the file can come
+  /// before we hear it is done), and those the user doesn't want any more.
   void _onDownloads() {
-    final removed = <TrackedExport>[];
+    if (exports.isEmpty) return;
+    final refused = downloads.refused;
+    final here = <TrackedExport>[], unwanted = <TrackedExport>[];
     for (final e in exports) {
-      if (e.isDone && downloads.forExport(e.jobId) != null) removed.add(e);
+      if (downloads.forExport(e.jobId) != null) {
+        here.add(e);
+      } else if (refused.contains(e.jobId)) {
+        unwanted.add(e);
+      }
     }
-    if (removed.isEmpty) return;
-    for (final e in removed) {
+    if (here.isEmpty && unwanted.isEmpty) return;
+    for (final e in [...here, ...unwanted]) {
       exports.removeWhere((x) => x.jobId == e.jobId);
       _handing.remove(e.jobId);
+    }
+    for (final e in here) {
       unawaited(_notifier.show('Kotoba', '${e.name} is ready to play'));
     }
     _changed();
@@ -445,7 +470,9 @@ class ExportTracker extends ChangeNotifier with WidgetsBindingObserver {
       ),
     );
     // A failed attempt stays in `_handing` (no automatic retry loop); the row
-    // offers "Retry" and the failure shows in the downloads list.
+    // offers "Retry" and the failure shows in the downloads list. Not for one
+    // the computer no longer has: the downloads list says so.
+    if (downloads.active[e.jobId]?.gone ?? false) dismiss(e.jobId);
     _onDownloads();
   }
 
@@ -453,7 +480,7 @@ class ExportTracker extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> retryDownload(String jobId) async {
     final e = byJob(jobId);
     if (e == null) return;
-    downloads.dismissFailed(jobId);
+    downloads.dismissFailed(jobId, keepPart: true);
     _handing.add(jobId);
     await _download(e);
   }

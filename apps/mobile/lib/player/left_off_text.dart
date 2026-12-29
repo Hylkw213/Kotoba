@@ -123,8 +123,8 @@ final _partsMaps = <String, _PartsMap>{};
 /// [docId]'s timeline map, from [live] (its chunk list while it downloads)
 /// or else from [read] (from disk). A live map is keyed by what it is built
 /// from (how many durations and their sum: a count alone would miss a
-/// duration refreshed in place); one read from disk (a complete book's,
-/// which changes only with its voice) by [voice].
+/// duration refreshed in place); one read from disk by [voice]: which saved
+/// copy it is (see [savedCopyKey]).
 @visibleForTesting
 Future<TimelineMap?> partsMapFor(
   String docId,
@@ -166,6 +166,15 @@ _PartsMap _partsMapFor(
   return _remember(_partsMaps, docId, e);
 }
 
+/// Tells [b]'s saved copies apart: another voice, another text or more parts
+/// have other lengths. While a new one comes in, the old one plays.
+String savedCopyKey(BookDownloader b) {
+  final own = b.replacing || b.newVoiceReady
+      ? b.bytesOnPhone - b.progress.bytes
+      : b.progress.bytes;
+  return '${b.doc?.engineId}/${b.doc?.voiceId}:$own';
+}
+
 /// Rebuilds [builder] with a download's listening position: the live one when
 /// this book is the one playing, otherwise where playback would start (the
 /// phone's saved position, or the desktop's when that is newer -- the same
@@ -190,7 +199,7 @@ class ListeningState extends StatelessWidget {
   final BookManifest? manifest;
   final Future<BookManifest?> Function()? readManifest;
 
-  /// The voice of the saved copy: another one has other lengths.
+  /// Which saved copy it is ([savedCopyKey]).
   final String? voice;
   final Widget Function(BuildContext context, int? ms, TimelineMap? map)
   builder;
@@ -259,7 +268,7 @@ Future<double?> phoneProgress(
           download.docId,
           parts.manifest,
           parts.readManifest,
-          parts.doc?.voiceId,
+          savedCopyKey(parts),
         ).future
       : await timelineMapFor(download);
   final total = map?.timeline.durationMs ?? 0;

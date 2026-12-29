@@ -30,7 +30,7 @@ import re
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
@@ -175,65 +175,78 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> Ex
 
     mix_id = None if body.one_voice else await _mix_id(doc_id, engine_id, voice_id)
 
-    # Idempotent while an identical export is still pending/running: return
-    # that job instead of starting a duplicate (a second tap, a second
-    # client, a resumed-after-restart job...).
-    cur = await db.execute(
-        "SELECT id, params_json FROM jobs WHERE doc_id = ? AND kind = 'export' "
-        "AND status IN ('pending', 'running') ORDER BY created_at, id",
-        (doc_id,),
-    )
-    for existing in await cur.fetchall():
-        try:
-            ep = json.loads(existing["params_json"] or "{}")
-        except (TypeError, ValueError):
-            continue
-        if (
-            ep.get("format") == body.format
-            and ep.get("engine_id") == engine_id
-            and ep.get("voice_id") == voice_id
-            and bool(ep.get("include_skippable", False)) == body.include_skippable
-            and ep.get("chapter_ids") == chapter_ids
-            and ep.get("mix_id") == mix_id
-        ):
-            return ExportStarted(job_id=existing["id"], resumed_from=None, already_running=True)
-
-    # Best-effort: how much of this export is already cached from a prior
-    # run at the same (engine, voice, speed) -- e.g. resubmitting the same
-    # settings after a cancel. `None` if it can't be determined upfront
-    # (missing chunks/text -- `create_export`'s background task reports
-    # that as a normal `failed` job, exactly as before this existed).
-    resumed_from: dict[str, int] | None = None
-    try:
-        included, pending, _blocks_by_id, _chapter_titles = export.compute_export_plan(
-            doc_id, engine_id, voice_id, speed, body.include_skippable,
-            await export.read_skip_credits(db),
-            *await export.read_start(db, doc_id),
-            skip_references=await export.read_skip_references(db, doc_id),
-            chapter_ids=chapter_ids,
-            one_voice=body.one_voice,
+    async with _starting(request.app):
+        # Idempotent while an identical export is still pending/running: return
+        # that job instead of starting a duplicate (a second tap, a second
+        # client, a resumed-after-restart job...).
+        cur = await db.execute(
+            "SELECT id, params_json FROM jobs WHERE doc_id = ? AND kind = 'export' "
+            "AND status IN ('pending', 'running') ORDER BY created_at, id",
+            (doc_id,),
         )
-        resumed_from = {"done": len(included) - len(pending), "total": len(included)}
-    except Exception:  # noqa: BLE001 - purely a response hint, never fatal here
-        resumed_from = None
+        for existing in await cur.fetchall():
+            try:
+                ep = json.loads(existing["params_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            if (
+                ep.get("format") == body.format
+                and ep.get("engine_id") == engine_id
+                and ep.get("voice_id") == voice_id
+                and bool(ep.get("include_skippable", False)) == body.include_skippable
+                and ep.get("chapter_ids") == chapter_ids
+                and ep.get("mix_id") == mix_id
+            ):
+                return ExportStarted(job_id=existing["id"], resumed_from=None, already_running=True)
 
-    job_id = await export.create_export(
-        db=db,
-        bus=request.app.state.bus,
-        engines=engines_mgr,
-        background_tasks=request.app.state.background_tasks,
-        doc_id=doc_id,
-        fmt=body.format,
-        engine_id=engine_id,
-        voice_id=voice_id,
-        speed=speed,
-        include_skippable=body.include_skippable,
-        chapter_ids=chapter_ids,
-        chapters_label=chapters_label,
-        one_voice=body.one_voice,
-        mix_id=mix_id,
-    )
-    return ExportStarted(job_id=job_id, resumed_from=resumed_from)
+        # Best-effort: how much of this export is already cached from a prior
+        # run at the same (engine, voice, speed) -- e.g. resubmitting the same
+        # settings after a cancel. `None` if it can't be determined upfront
+        # (missing chunks/text -- `create_export`'s background task reports
+        # that as a normal `failed` job, exactly as before this existed).
+        resumed_from: dict[str, int] | None = None
+        try:
+            included, pending, _blocks_by_id, _chapter_titles = export.compute_export_plan(
+                doc_id, engine_id, voice_id, speed, body.include_skippable,
+                await export.read_skip_credits(db),
+                *await export.read_start(db, doc_id),
+                skip_references=await export.read_skip_references(db, doc_id),
+                chapter_ids=chapter_ids,
+                one_voice=body.one_voice,
+            )
+            resumed_from = {"done": len(included) - len(pending), "total": len(included)}
+        except Exception:  # noqa: BLE001 - purely a response hint, never fatal here
+            resumed_from = None
+
+        job_id = await export.create_export(
+            db=db,
+            bus=request.app.state.bus,
+            engines=engines_mgr,
+            background_tasks=request.app.state.background_tasks,
+            doc_id=doc_id,
+            fmt=body.format,
+            engine_id=engine_id,
+            voice_id=voice_id,
+            speed=speed,
+            include_skippable=body.include_skippable,
+            chapter_ids=chapter_ids,
+            chapters_label=chapters_label,
+            one_voice=body.one_voice,
+            mix_id=mix_id,
+            on_part_made=request.app.state.scheduler.complete_if_finished,
+        )
+        return ExportStarted(job_id=job_id, resumed_from=resumed_from)
+
+
+def _starting(app: FastAPI) -> asyncio.Lock:
+    """Held from looking for an identical export to starting one: two
+    requests at once (a double tap, the phone and the computer) both found
+    none and made the same file twice."""
+    loop = asyncio.get_running_loop()
+    held = getattr(app.state, "export_start_lock", None)
+    if held is None or held[0] is not loop:
+        held = app.state.export_start_lock = (loop, asyncio.Lock())
+    return held[1]
 
 
 async def _mix_id(doc_id: str, engine_id: str, voice_id: str) -> str | None:

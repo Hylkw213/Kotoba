@@ -224,6 +224,9 @@ async function setup(t, { phoneOpts, serviceOpts = {} } = {}) {
   return { api, phone, svc, events, dataDir, identity, pair, cleanup };
 }
 
+// Requests at the api, without the desktop's own look at the exports once a phone pairs.
+const asked = (api) => api.seen.filter((r) => !r.url.startsWith("/api/exports?")).length;
+
 test("allowlist: exact routes and id validation", () => {
   assert.ok(isAllowed("GET", "/api/docs"));
   assert.ok(isAllowed("POST", "/api/docs"));
@@ -384,12 +387,12 @@ test("voice samples: the shipped clip, read from disk; nothing else", async (t) 
   const { res: paired } = await pair();
   const auth = authOf(paired.json);
 
-  const before = api.seen.length;
+  const before = asked(api);
   const ok = await phone.request({ path: "/phone/v1/voice-samples/kitten/en_iris.opus", headers: auth });
   assert.equal(ok.status, 200);
   assert.equal(ok.headers["content-type"], "audio/ogg");
   assert.equal(ok.text, "OggS-iris");
-  assert.equal(api.seen.length, before); // never asks the api (no synthesis)
+  assert.equal(asked(api), before); // never asks the api (no synthesis)
 
   const none = await phone.request({ path: "/phone/v1/voice-samples/kitten/mine.opus", headers: auth });
   assert.equal(none.status, 404);
@@ -591,10 +594,10 @@ test("oversized declared upload is 413 and never reaches the api", async (t) => 
   const s = await setup(t);
   const { res } = await s.pair();
   const auth = authOf(res.json);
-  const before = s.api.seen.length;
+  const before = asked(s.api);
   const r = await s.phone.request({ method: "POST", path: "/api/docs", headers: { ...auth, "content-length": String(1024 ** 3 + 1) } });
   assert.equal(r.status, 413);
-  assert.equal(s.api.seen.length, before);
+  assert.equal(asked(s.api), before);
 });
 
 test("/pair: token bucket limits to ~10/s; a failed attempt closes the socket but keeps the live code", async (t) => {

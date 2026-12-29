@@ -83,6 +83,24 @@ class KotobaApi {
     return _controlClient = p.createHttpClient(maxConnections: 1);
   }
 
+  /// The next [hello] gets a client of its own. An aborted request on a
+  /// connection that died with the Wi-Fi doesn't always give its place in
+  /// the client back, and with one connection every later hello then waited
+  /// behind it: the app kept looking for a desktop that was there.
+  void _dropControl() {
+    if (_controlClient == null) return;
+    _controlClient!.close(force: true);
+    _controlClient = null;
+  }
+
+  /// The same for the other requests, called once the desktop is back: new
+  /// ones start on a new client; those still running end by themselves.
+  void freshClient() {
+    if (pool == null) return; // tests bring their own
+    _client?.close();
+    _client = null;
+  }
+
   /// With `force: false` requests already in flight run to completion
   /// before the client shuts down; a later request builds a fresh client.
   void close({bool force = true}) {
@@ -179,6 +197,7 @@ class KotobaApi {
               onTimeout: () {
                 abandoned = true;
                 req?.abort();
+                if (control) _dropControl();
                 throw TimeoutException('Desktop did not answer', timeout);
               },
             ));
@@ -570,16 +589,22 @@ class KotobaApi {
               'POST',
               '/api/docs/$docId/exports',
               jsonBody: {'format': format, 'chapter_ids': ?chapterIds},
+              timeout: const Duration(seconds: 60),
             )
             as Map<String, dynamic>;
     return j['job_id'] as String;
   }
 
+  /// How long following an export waits for an answer. Over a connection that
+  /// went silent none comes, and the next look waits for this one.
+  Duration answerWithin = const Duration(seconds: 20);
+
   /// Exports this phone started that the desktop still watches. Throws an
   /// [ApiException] with `notFound` on an older desktop.
   Future<List<RunningExport>> runningExports() async {
     final j =
-        await _json('GET', '/phone/v1/exports/running') as Map<String, dynamic>;
+        await _json('GET', '/phone/v1/exports/running', timeout: answerWithin)
+            as Map<String, dynamic>;
     return [
       for (final e in ((j['exports'] ?? j['items']) as List? ?? const []))
         RunningExport.fromJson(e as Map<String, dynamic>),
@@ -587,11 +612,12 @@ class KotobaApi {
   }
 
   Future<JobInfo> getJob(String jobId) async => JobInfo.fromJson(
-    await _json('GET', '/api/jobs/$jobId') as Map<String, dynamic>,
+    await _json('GET', '/api/jobs/$jobId', timeout: answerWithin)
+        as Map<String, dynamic>,
   );
 
   Future<void> cancelExport(String jobId) async {
-    await _json('POST', '/api/exports/$jobId/cancel');
+    await _json('POST', '/api/exports/$jobId/cancel', timeout: answerWithin);
   }
 
   /// Null when the export has no timeline (404, made before it existed).
@@ -607,8 +633,12 @@ class KotobaApi {
 
   /// Raw JSON text of the timeline, or null (404). Saved next to downloads.
   Future<String?> timelineJson(String exportId) async {
-    final res = await _send('GET', '/api/exports/$exportId/timeline');
-    final body = await _readBody(res);
+    final res = await _send(
+      'GET',
+      '/api/exports/$exportId/timeline',
+      timeout: kStallTimeout,
+    );
+    final body = await _readBody(res, idle: const Duration(seconds: 90));
     if (res.statusCode == 404) return null;
     if (res.statusCode != 200) throw ApiException(res.statusCode, body);
     return body;
@@ -1283,7 +1313,10 @@ class KotobaApi {
       total = res.contentLength >= 0 ? res.contentLength : null;
     }
 
-    final sink = part.openWrite(
+    // Each piece is on its way to the disk before the next one is read: a
+    // full phone stops the download there and then, and a slow one isn't
+    // sent more than it can keep in memory.
+    final out = await part.open(
       mode: resumed ? FileMode.append : FileMode.write,
     );
     var done = have;
@@ -1295,7 +1328,7 @@ class KotobaApi {
       while (await it.moveNext()) {
         if (cancel?.isCancelled ?? false) break;
         final chunk = it.current;
-        sink.add(chunk);
+        await out.writeFrom(chunk);
         done += chunk.length;
         final now = DateTime.now();
         if (now.difference(lastReport).inMilliseconds >= 200) {
@@ -1304,11 +1337,12 @@ class KotobaApi {
         }
       }
       if (cancel?.isCancelled ?? false) throw TransferCancelled();
-      await sink.flush();
+      // Really on the disk: the computer deletes its copy after this.
+      await out.flush();
     } finally {
       off?.call();
       unawaited(it.cancel());
-      await sink.close();
+      await out.close();
     }
     if (total != null && done < total) {
       throw const HttpException('Download ended early');

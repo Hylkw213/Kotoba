@@ -239,6 +239,43 @@ void main() {
       return (tile.subtitle as Text?)?.data;
     }
 
+    testWidgets('fits a small screen with a large font', (t) async {
+      final (_, api) = await open(t, [
+        book('a', title: 'A rather long title of a book ' * 4),
+      ]);
+      api.fraction = 0.4;
+      await t.longPress(find.textContaining('A rather long').last);
+      await t.pumpAndSettle();
+      t.view.physicalSize = const Size(320, 568);
+      t.view.devicePixelRatio = 1;
+      t.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(t.platformDispatcher.clearAllTestValues);
+      await t.pumpAndSettle();
+      t.takeException(); // the page under it isn't what this is about
+      await t.tap(find.byKey(const Key('prepare-selected')));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      final list = find
+          .descendant(
+            of: find.byType(PrepareSheet),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      Future<Finder> to(String key) async {
+        final f = find.byKey(Key(key));
+        await t.scrollUntilVisible(f, 60, scrollable: list);
+        await t.ensureVisible(f);
+        await t.pumpAndSettle();
+        return f;
+      }
+
+      await t.tap(await to('prepare-voice-bf_emma'));
+      await t.pumpAndSettle();
+      final go = await to('prepare-confirm');
+      expect(t.takeException(), isNull);
+      expect(go.hitTestable(), findsOneWidget);
+    });
+
     testWidgets("the book's voice comes first in the list (#295)", (t) async {
       await open(t, [book('a', title: 'Alpha', voice: 'bf_emma')]);
       await selectAndPrepare(t, ['Alpha']);

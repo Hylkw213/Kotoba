@@ -340,6 +340,7 @@ async def _go_on_with_work(app: FastAPI, stop: AsyncExitStack) -> None:
             bus=app.state.bus,
             engines=app.state.engines,
             background_tasks=app.state.background_tasks,
+            on_part_made=app.state.scheduler.complete_if_finished,
         )
         if n_exports:
             _log.info("resumed %d interrupted export(s) from the previous run", n_exports)

@@ -40,8 +40,10 @@ void main() {
         'Generating audio (1%)',
       );
     });
-    test('0.9 is 1%, 100 is 100%, overflow clamps', () {
-      expect(percentLabel(progressToFraction(0.9)), '1%');
+    test('0.9 is 0%, 99.6 is not done yet, 100 is 100%, overflow clamps', () {
+      expect(percentLabel(progressToFraction(0.9)), '0%');
+      expect(percentLabel(progressToFraction(99.6)), '99%');
+      expect(percentLabel(0.29), '29%');
       expect(percentLabel(progressToFraction(100.0)), '100%');
       expect(progressToFraction(250), 1.0);
       expect(progressToFraction(-3), 0.0);
