@@ -28,7 +28,7 @@ dependencies:
   file_picker: ^13.6.3
   sensors_plus: ^7.0.0
   flutter_foreground_task: ^11.0.3
-  path_provider: ^2.1.6
+  path_provider: ^2.1.7
   path: ^1.9.1
   crypto: ^3.0.8
   just_audio: ^0.10.6
