@@ -7,7 +7,7 @@ import '../state/local_books.dart';
 
 /// Authority of the app's `CoverProvider`: `${applicationId}.covers` in the
 /// Android manifest. The worktree hub's builds have an id of their own
-/// (scripts/hub, android/app/build.gradle.kts) and pass it in.
+/// (android/app/build.gradle.kts) and pass it in.
 const coverAuthority =
     '${String.fromEnvironment('KOTOBA_APP_ID', defaultValue: 'app.kotoba.companion')}.covers';
 

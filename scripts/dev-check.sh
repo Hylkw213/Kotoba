@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The CI jobs a change needs, run locally: the same areas as CI
 # (scripts/ci-changes.sh) and the same commands as .github/workflows/ci.yml.
-# Used by scripts/dev-land.sh before a change goes onto `dev`.
+# Run before a PR into `dev` is opened.
 #
 #   scripts/dev-check.sh FILE...     the jobs for these changed files
 #   scripts/dev-check.sh --all       every job (as a push to main does)

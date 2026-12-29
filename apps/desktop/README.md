@@ -103,8 +103,8 @@ every process when the window closes.
    a package only once it is whole, so on Linux the CPU runtime's bar also
    follows what uv has written (`watchWritten` in `src/runtime.js`); the
    models' progress is read off the files on disk (`src/setupmodels.js`).
-   The hub's **First start** plays all this without the download
-   (`scripts/hub/README.md`).
+   The maintainer's worktree hub (not in this repo) plays all this without
+   the download, with its **First start**.
 
    **Resuming**: closing the app during setup loses (almost) nothing.
    The giant wheels (torch is 6.2 GB for ROCm) are fetched by

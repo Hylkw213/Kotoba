@@ -48,7 +48,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        // The worktree hub (scripts/hub) installs each worktree's build as
+        // The maintainer's worktree hub installs each worktree's build as
         // its own app next to the others on its emulator, e.g.
         // app.kotoba.companion.hub_dev, so they keep their own data. Unset
         // in every other build. The Dart side is told the same id through

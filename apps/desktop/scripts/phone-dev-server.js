@@ -5,7 +5,7 @@
 //   node scripts/phone-dev-server.js --api-socket <path> [--api-token <t>] --data-dir <dir> [--extra-hosts 127.0.0.1,...] [--app-version 9.9.9]
 //
 // --api-port <n> instead of --api-socket: an api on 127.0.0.1:<n> (the
-// worktree hub's, scripts/hub/phone.mjs).
+// maintainer's worktree hub, which isn't in this repo).
 //
 // --extra-hosts adds hosts to the dialer's sweep (e.g. 127.0.0.1 for the
 // phone app running as a Linux Flutter app, `scripts/mobile-linux.sh`).

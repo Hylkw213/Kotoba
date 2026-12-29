@@ -1,6 +1,6 @@
 name: Close issues on dev
 
-# Changes land on `dev` (scripts/dev-land.sh), not on main, and GitHub
+# Changes land on `dev` (through a PR), not on main, and GitHub
 # only closes an issue named in a commit when it reaches the default
 # branch. So this closes every open issue that a commit newly pushed to
 # `dev` names as "(#N)", as soon as it lands. Numbers that are PRs, and
