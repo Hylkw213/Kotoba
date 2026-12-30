@@ -5,7 +5,9 @@ requests. It is made on first use and shut down again after `POOL_IDLE_S`
 without work, because every worker keeps the sentence-splitting model
 loaded (about 1 GB each); see `in_use`. How many workers it gets depends
 on the cores and free memory at that moment (`_choose_workers`), plus spare
-ones for books the user opens (`_choose_spare`). The
+ones for books the user opens (`_choose_spare`). Another program can take
+that memory later, so a further worker only starts while there is still
+room for it (`_room_for`); one always may. The
 `Manager()` below follows the same rule: made on the first extraction
 (`get_manager`; starting it spawns a whole server process), closed with the
 pool. Both are
@@ -30,7 +32,8 @@ import logging
 import multiprocessing
 import os
 import threading
-from collections.abc import AsyncIterator, Iterator
+import time
+from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
@@ -51,6 +54,9 @@ WORKER_MEMORY_BYTES = 1_200_000_000
 # How long the workers stay after the last import. Long enough that books
 # added one after another don't each wait for the model to load again.
 POOL_IDLE_S = 180.0
+# How long a worker takes to load the model: until then the memory it is going
+# to use still counts as free.
+WORKER_START_S = 10.0
 _pool: ProcessPoolExecutor | None = None
 _manager: SyncManager | None = None
 # Guards the lazy `Manager()` start in `get_manager`, which runs in executor
@@ -68,12 +74,16 @@ class _Waiting:
 class _Slots:
     """`count` places, given out in order of arrival, and `extra` more that
     only go to books the user opened: those start at once, or go to the front
-    when the extra places are taken too. Event loop only."""
+    when the extra places are taken too. `room(busy, starting)` says whether
+    one more fits next to the `busy` ones, of which `starting` only just began;
+    the first place doesn't ask. Event loop only."""
 
-    def __init__(self, count: int, extra: int = 0) -> None:
+    def __init__(self, count: int, extra: int = 0, room: Callable[[int, int], bool] = lambda busy, starting: True) -> None:
         self.count = count
         self.extra = extra
-        self._free = count  # only above 0 while nobody waits
+        self._room = room
+        self._given: list[float] = []  # when the latest places were given
+        self._free = count  # above 0 while somebody waits: there was no room
         self._extra_used = 0  # only above 0 while `_free` is 0
         self._waiting: list[_Waiting] = []
 
@@ -81,13 +91,35 @@ class _Slots:
     def full(self) -> bool:
         return self._free == 0
 
+    def _take(self) -> bool:
+        """Takes a free place, if there is one and room for it."""
+        if self._free == 0:
+            return False
+        now = time.monotonic()
+        self._given = [t for t in self._given if now - t < WORKER_START_S]
+        busy = self.count - self._free
+        if busy and not self._room(busy, len(self._given)):
+            return False
+        self._given.append(now)
+        self._free -= 1
+        return True
+
+    def _admit(self) -> None:
+        """Lets those who waited for room start, as far as there is any now."""
+        while self._waiting:
+            if self._waiting[0].turn.done():  # cancelled, and about to leave the line
+                self._waiting.pop(0)
+            elif self._take():
+                self._waiting.pop(0).turn.set_result(None)
+            else:
+                return
+
     @contextlib.asynccontextmanager
     async def hold(self, doc_id: str) -> AsyncIterator[None]:
-        if self._free:
-            self._free -= 1
-        else:
+        if self._waiting or not self._take():
             entry = _Waiting(doc_id, asyncio.get_running_loop().create_future())
             self._waiting.append(entry)
+            self._admit()
             try:
                 await entry.turn
             except asyncio.CancelledError:
@@ -109,6 +141,7 @@ class _Slots:
                     break  # back to `count` at once before the others go on
                 self._waiting.pop(0)
                 first.turn.set_result(None)
+                self._admit()
                 return
             self._waiting.pop(0)
         if self._extra_used:
@@ -122,7 +155,10 @@ class _Slots:
         if entry is None:
             return
         self._waiting.remove(entry)
-        if self._extra_used < self.extra:
+        if self._free:  # it waited for room; the user doesn't
+            self._free -= 1
+            entry.turn.set_result(None)
+        elif self._extra_used < self.extra:
             self._extra_used += 1
             entry.turn.set_result(None)
         else:
@@ -204,6 +240,15 @@ def _choose_spare(workers: int) -> int:
     return max(0, min(MAX_SPARE, free * 3 // 4 // WORKER_MEMORY_BYTES - workers))
 
 
+def _room_for(busy: int, starting: int) -> bool:
+    """Whether another book can be read next to `busy` others: by a worker
+    that is there already, or a new one that leaves room for one more."""
+    if _pool is not None and len(_pool._processes or ()) > busy:
+        return True
+    free = host_load.available_memory()
+    return free is None or free >= (starting + 2) * WORKER_MEMORY_BYTES
+
+
 def _start_worker() -> None:
     # Many books at once (a restored library) use every core: a voice model
     # that is loading or reading goes first.
@@ -228,7 +273,7 @@ def _ensure_pool() -> None:
         _spare = _choose_spare(_workers)
         _pool = _new_pool()
     if _slots is None:
-        _slots = _Slots(_workers, _spare)
+        _slots = _Slots(_workers, _spare, _room_for)
 
 
 def get_slots() -> _Slots:
