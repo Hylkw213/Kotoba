@@ -38,7 +38,7 @@ import textpipe
 from app.atomic_write import temp_beside, write_atomic
 from app.config import get_docs_dir
 from app.db import Database
-from app.services import audio_store, book_checks, chunk_store, mixed_voices, pronunciation, shutdown, text_checks
+from app.services import audio_store, book_checks, chunk_store, doc_language, generation, mixed_voices, pronunciation, shutdown, text_checks, unsettled
 from app.services.covers import generate_cover
 from app.services.extraction import resolve_title
 from app.services.source_files import filename_name, source_path
@@ -273,20 +273,6 @@ def _repair_sync(path: Path, book_language: str | None, out: Path) -> list[str] 
     return changed
 
 
-def _unsettled(path: Path) -> Path:
-    """There from before a book's text is replaced until its audio rows fit that
-    text: Kotoba can be killed in between. Names the parts that changed; empty
-    when an older version wrote it."""
-    return path.with_name(".unsettled")
-
-
-def _unsettled_parts(path: Path) -> list[str]:
-    try:
-        return [str(c) for c in json.loads(_unsettled(path).read_text(encoding="utf-8"))]
-    except (OSError, ValueError, TypeError):
-        return []
-
-
 async def _put_chunks(
     db: Database, doc_id: str, path: Path, stamp: list[Any], out: Path, *, changed: list[str]
 ) -> None:
@@ -294,36 +280,12 @@ async def _put_chunks(
     def lock() -> Iterator[None]:
         with chunk_store.unless_changed(path, stamp, audio_store.AUDIO_DELETE_LOCK):
             if changed:  # only now is it sure that the text is replaced
-                # With those of a run that couldn't correct the rows.
-                parts = dict.fromkeys([*_unsettled_parts(path), *changed])
-                write_atomic(_unsettled(path), json.dumps(list(parts)))
+                unsettled.mark(path.parent, changed)
             yield
 
     await asyncio.to_thread(chunk_store.put_file_sync, path.parent, out, lock=lock())
     if changed:
-        await _settle(db, doc_id, path)
-
-
-async def _settle(db: Database, doc_id: str, path: Path) -> None:
-    """Never raises: `_unsettled` says whether it worked."""
-    try:
-        if parts := _unsettled_parts(path):
-            # It was the old text that the engine refused.
-            async with db.transaction() as tx:
-                await tx.executemany(
-                    "DELETE FROM chunk_audio WHERE doc_id = ? AND chunk_id = ? AND status = 'failed'",
-                    [(doc_id, c) for c in parts],
-                )
-        # The parts that changed have no audio any more, in any voice. Left
-        # `ready`, a queued book counted as done without them.
-        rows = await db.execute_fetchall(
-            "SELECT DISTINCT engine_id, voice_id FROM chunk_audio WHERE doc_id = ?", (doc_id,)
-        )
-        await mixed_voices.settle_voices(db, doc_id, [(r["engine_id"], r["voice_id"]) for r in rows])
-        await mixed_voices.settle_doc(db, doc_id)
-        _unsettled(path).unlink(missing_ok=True)
-    except Exception:
-        _log.warning("checking the audio rows of document %s failed", doc_id, exc_info=True)
+        await unsettled.settle(db, doc_id, path.parent)
 
 
 @book_checks.with_worker
@@ -372,8 +334,8 @@ CHECK_TRIES = 5  # for a book that something else keeps writing
 async def _check_book(db: Database, doc_id: str, path: Path, checked: _Checked) -> int:
     """How many of its parts are spoken differently now. Raises when it
     couldn't be checked."""
-    if _unsettled(path).exists():
-        await _settle(db, doc_id, path)
+    if unsettled.marker(path.parent).exists():
+        await unsettled.settle(db, doc_id, path.parent)
     died = False
     for _ in range(CHECK_TRIES):
         stamp = checked.stamp(path)
@@ -433,7 +395,7 @@ async def _check_books(
                 books.failed(doc_id)
                 _log.warning("bringing the spoken text of document %s up to date failed", doc_id, exc_info=True)
                 continue
-            if _unsettled(path).exists():
+            if unsettled.marker(path.parent).exists():
                 books.failed(doc_id)  # rows of the old text can still say `ready`
             if changed:
                 changed_total += changed
@@ -457,6 +419,14 @@ async def run_normalization_fixes(app: Any) -> None:
     except Exception:
         _log.warning("bringing the books' spoken text up to date failed", exc_info=True)
     if not shutdown.is_shutting_down():
+        try:
+            await doc_language.finish_changes(app, get_docs_dir())
+        except Exception:
+            _log.warning("finishing language changes failed", exc_info=True)
+        try:
+            await generation.requeue_unchecked(app)
+        except Exception:
+            _log.warning("looking for books that left the queue unchecked failed", exc_info=True)
         try:
             # What was prepared already couldn't leave the queue before this.
             # Also when the check failed: nobody waits for it any more.

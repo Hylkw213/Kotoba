@@ -35,7 +35,9 @@ Algorithm (`next_desired`, pure, unit-tested):
 - All of this is the AUTOMATIC mode (`parallel_prepare` NULL, the
   default). With "Engines per book" set to a number the pool is exactly
   that many while a book waits, started at once, and none of these rules
-  apply (`_tick_fixed`).
+  apply (`_tick_fixed`). Only when they put the card over its limit by
+  speaking at once is it one fewer, for `CEILING_RETRY_S` or until there is
+  room for all of them.
 - Pressure (free VRAM < the reserve, the governor's `vram_pressure`, or an
   extra instance refused admission): scale DOWN one engine per tick.
 - Otherwise, `want` below the current size: drop to `want` at once.
@@ -103,7 +105,7 @@ from typing import Any, Callable
 
 from app.config import DEFAULT_RAM_MB, get_data_dir
 from app.db import Database
-from app.services.engines import MAX_POOL_SIZE, EngineInstance, EngineManager
+from app.services.engines import MAX_POOL_SIZE, ROOM_MARGIN_MB, EngineInstance, EngineManager
 from app.services.host_load import HostLoad
 from app.services.events import GLOBAL_TOPIC, EventBus
 
@@ -229,6 +231,13 @@ class EngineScaler:
         self.desired: int | None = None  # None until the first tick: starts at `running`
         self._up_since: float | None = None
         self._limit_setting: int | None = None
+        # Fewer than "Engines per book" says, until then (`_fixed_that_fit`).
+        self._fixed_max: int | None = None
+        self._fixed_max_until = 0.0
+        self._fixed_needs_mb: float | None = None  # what the set number held; None: no early try
+        self._fixed_room_since: float | None = None
+        self._fixed_early_at: float | None = None  # when it was last tried again early
+        self._outgrew_seen = engines.outgrew_card
         self._reason = "available"
         self._want = 1
         # Each instance's `vram_used_mb` the first time it was seen loaded:
@@ -354,6 +363,7 @@ class EngineScaler:
         self.engine_id = engine_id
         self.desired = len(self._pool())
         self._up_since = None
+        self._fixed_max = None
         self._reset_throughput()
         self._fresh_mb.clear()
 
@@ -507,18 +517,25 @@ class EngineScaler:
     async def tick(self) -> None:
         eng = self.engines
         eng._read_vram()  # refresh the free-VRAM reading
+        # Every tick, or a number chosen later would pay for what is long past.
+        outgrew, self._outgrew_seen = eng.outgrew_card != self._outgrew_seen, eng.outgrew_card
         target = await self._choose_engine()
         if target is not None and target != self.engine_id:
             self._switch_engine(target)
+            outgrew = False  # that was with the other one
         pool = self._pool()
         running = len(pool)
         await self._watch_host(self._clock())
         self._note_fresh()
         self._read_ram()
+        started = self.desired is None
         if self.desired is None:
             self.desired = running
-        self._limit_setting = await self._read_limit()
-        if self._limit_setting is not None and await self._tick_fixed(running):
+        limit = await self._read_limit()
+        if limit != self._limit_setting and not started:
+            self._fixed_max, outgrew = None, False  # chosen again: try that
+        self._limit_setting = limit
+        if self._limit_setting is not None and await self._tick_fixed(running, outgrew):
             return
         cap = self._cap()
         eligible, reason = self._eligibility()
@@ -590,12 +607,13 @@ class EngineScaler:
         self.desired = new
         await self.publish()
 
-    async def _tick_fixed(self, running: int) -> bool:
+    async def _tick_fixed(self, running: int, outgrew: bool) -> bool:
         """A fixed "Engines per book" (`parallel_prepare` set): exactly that
         many engines on the book being prepared, started at once. None of
         the automatic rules apply (growth hold, free VRAM and the reserve,
         the throughput ceiling, making room for a game): the user
-        chose the number. Still 1 while no book is waiting, while downloads
+        chose the number. Fewer when they turn out not to fit while they all
+        speak (`_fixed_that_fit`). Still 1 while no book is waiting, while downloads
         are paused, on the CPU, and when extras may not start (`_no_extras`). Returns False on the CPU, where the
         automatic path's own "1 engine" handling applies."""
         if self.engines._all_cpu():
@@ -603,7 +621,12 @@ class EngineScaler:
         n = max(1, min(self._limit_setting or 1, MAX_POOL_SIZE))
         paused = getattr(self.scheduler, "downloads_paused", False)
         held = "downloads_paused" if paused else self._no_extras()
-        self._want = 1 if held else await self._count_want(n)
+        fit = await self._fixed_that_fit(running, outgrew)
+        if not held and fit is not None and fit < n:
+            n, held = fit, "low_vram"
+            self._want = await self._count_want(n)
+        else:
+            self._want = 1 if held else await self._count_want(n)
         self._up_since = None
         self._busy_with = None
         new = self._want
@@ -613,6 +636,36 @@ class EngineScaler:
         self._reason = held or "fixed"
         await self.publish()
         return True
+
+    async def _fixed_that_fit(self, running: int, outgrew: bool) -> int | None:
+        """How many engines the card holds while they all speak, when that is
+        known to be fewer than asked for. Each time they put it over its limit
+        together one goes: held at the same number, they stopped and started
+        without end. Tried again after `CEILING_RETRY_S`, or once there has been
+        room for what they held then for `up_hold_s`: an app that was starting
+        looks like their own growth, and can be closed again. That only once
+        per `CEILING_RETRY_S`, or one that comes and goes would stop and start
+        them."""
+        now = self._clock()
+        if self._fixed_max is not None and now >= self._fixed_max_until:
+            self._fixed_max = None
+        if self._fixed_max is not None and self._fixed_needs_mb is not None and not outgrew:
+            room = await self.engines.room_for_all_mb()
+            if room is None or room < self._fixed_needs_mb + ROOM_MARGIN_MB:
+                self._fixed_room_since = None
+            elif self._fixed_room_since is None:
+                self._fixed_room_since = now
+            elif now - self._fixed_room_since >= self.up_hold_s:
+                logger.info("engine pool: room for the set number of %s engines again", self.engine_id)
+                self._fixed_max, self._fixed_early_at = None, now
+        if outgrew and running > 1:
+            if self._fixed_max is None:  # else it was for more engines
+                early = self._fixed_early_at is None or now - self._fixed_early_at >= CEILING_RETRY_S
+                self._fixed_needs_mb = self.engines.outgrew_with_mb if early else None
+            self._fixed_room_since = None
+            self._fixed_max, self._fixed_max_until = running - 1, now + CEILING_RETRY_S
+            logger.info("engine pool: %d %s engines don't fit while they speak", running, self.engine_id)
+        return self._fixed_max
 
     def counts(self, engine_ids: list[str]) -> dict[str, int]:
         """How many processes of each of these engines should run: one, and

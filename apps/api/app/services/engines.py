@@ -259,6 +259,14 @@ class EngineTooBigError(EngineVramWaitError):
     """The same, but waiting won't help: it needs more than Kotoba may use of
     this card, also when nothing else is on it."""
 
+    LIKE = "% of memory on the graphics card, and Kotoba can use %"  # finds the parts that failed with it
+
+    def __init__(self, name: str, need_mb: float, most_mb: float) -> None:
+        super().__init__(
+            f"{name} needs {need_mb / 1024:.1f} GB of memory on the graphics card, "
+            f"and Kotoba can use {most_mb / 1024:.1f} GB of it at most"
+        )
+
 
 def lost_engine(exc: Exception) -> bool:
     """Whether the engine's process stopped, or isn't there: whoever has work
@@ -486,9 +494,20 @@ class EngineManager:
         # `used_total` back under budget (some OTHER process alone exceeds
         # it) -- read by `Scheduler` to pause dispatch.
         self.vram_pressure: bool = False
+        # During `vram_pressure`: whether other apps still have the card over its
+        # limit, or it only lacks the room to begin again (`_vram_tick`).
+        self._over_limit = True
+        # What the last `_vram_tick` ended with: the card's usage, and what
+        # Kotoba's engines hold of it (`vram_status`).
+        self._looked: tuple[VramUsage | None, float] | None = None
+        # How often Kotoba's own engines put the card over its limit, by speaking
+        # at once: for the scaler, which then has fewer of them.
+        self.outgrew_card = 0
+        self.outgrew_with_mb = 0.0  # what they held together, the last time
         # Until when an engine that hasn't answered is still starting.
+        self._first_answer_until = time.monotonic() + STARTING_GRACE_S
         self._starting_until = (
-            time.monotonic() + STARTING_GRACE_S if os.environ.get("KOTOBA_ENGINE_STARTS_LATER") == "1" else 0.0
+            self._first_answer_until if os.environ.get("KOTOBA_ENGINE_STARTS_LATER") == "1" else 0.0
         )
         self._answered: set[str] = set()  # engine ids
         # When an instance was last to go from the CPU to the graphics card (ADR 56).
@@ -508,6 +527,8 @@ class EngineManager:
         # is the same, and with it full no part is made that would tell again.
         # What does tell: a part that is made asks for the card as always.
         self._cant_use_gpu: set[str] = set()
+        # Engine id -> the last `gpu_usable` it said. Also of one that stopped.
+        self._said_gpu_usable: dict[str, bool] = {}
         # Engine ids loading before anyone asked for them (`warm_on_cpu`).
         self._ahead: set[str] = set()
         # Awaited whenever `vram_pressure` or `_no_room` changes, so the Queue banner
@@ -813,11 +834,30 @@ class EngineManager:
             return bool(status["cpu_first"])
         return instance.started_on_cpu or bool((self._cache.get(instance.engine_id) or {}).get("starting"))
 
-    def _needs_no_room(self, cfg: EngineConfig, instance: EngineInstance) -> bool:
-        """Whether loading it takes nothing on the graphics card. Before its
-        first load an engine says "cpu" whatever it will use; one that is
-        `gpu_only` goes to the card."""
-        return self._is_cpu_instance(instance) and (not cfg.gpu_only or self._belongs_on_cpu(instance))
+    def _gpu_usable(self, engine_id: str) -> bool | None:
+        """Whether PyTorch can use the graphics card, as far as is known: what
+        this engine said, else what the others did, which have the same PyTorch.
+        None: unknown, or they don't agree."""
+        if engine_id in self._said_gpu_usable:
+            return self._said_gpu_usable[engine_id]
+        said = set(self._said_gpu_usable.values())
+        return said.pop() if len(said) == 1 else None
+
+    def _will_use_gpu(self, instance: EngineInstance) -> bool:
+        """An engine says "cpu" before its first load, whatever it will use.
+        Whether this one goes to the graphics card then. Only when that is
+        known, or it can't do without: the others must not wait for a card they
+        can't use, and loading one tells."""
+        if (instance.cache or {}).get("loaded") or self._starts_on_cpu(instance):
+            return False
+        if get_engine_device() == "cpu" or instance.instance_id in self._cant_use_gpu:
+            return False
+        usable = self._gpu_usable(instance.engine_id)
+        return usable is True or (usable is None and self.configs[instance.engine_id].gpu_only)
+
+    def _needs_no_room(self, instance: EngineInstance) -> bool:
+        """Whether loading it takes nothing on the graphics card."""
+        return self._is_cpu_instance(instance) and not self._will_use_gpu(instance)
 
     def _belongs_on_cpu(self, instance: EngineInstance) -> bool:
         """Whether the CPU is the place of this voice now, so that a full
@@ -834,10 +874,7 @@ class EngineManager:
                 or self._gpu_tried.get(iid, 0.0) > time.monotonic()
                 or self._too_big(instance)
             )
-        if (instance.cache or {}).get("loaded"):
-            return self._is_cpu_instance(instance)
-        # Before its first load an engine says "cpu", also when it goes to the card.
-        return self._is_cpu_instance(instance) and (get_engine_device() == "cpu" or iid in self._cant_use_gpu)
+        return self._needs_no_room(instance)
 
     def _all_cpu(self) -> bool:
         """Whether nothing here uses the graphics card, or will soon."""
@@ -847,12 +884,21 @@ class EngineManager:
     def books_wait(self, instance_id: str) -> bool:
         """Whether preparing and exporting books wait with this voice, because
         the graphics card is full (ADR 56). What is listened to doesn't, when
-        `reads_without_gpu`."""
+        `listener_goes_on`."""
         try:
             _cfg, instance = self._resolve_instance(instance_id)
         except KeyError:
             return self.vram_pressure
-        return (self.vram_pressure or instance_id in self._no_room) and not self._belongs_on_cpu(instance)
+        if self._belongs_on_cpu(instance) or self._never_fits(instance):
+            return False  # nothing to wait for: `acquire` says that it is too big
+        return self.vram_pressure or instance_id in self._no_room
+
+    def _never_fits(self, instance: EngineInstance) -> bool:
+        """Whether this voice needs the graphics card, and more of it than Kotoba
+        may ever use. Not while it is loaded or loading: it did get in."""
+        if (instance.cache or {}).get("loaded") or self._is_coming(instance) or self._starts_on_cpu(instance):
+            return False
+        return not self._needs_no_room(instance) and self._too_big(instance)
 
     def check_fits(self, engine_id: str) -> None:
         """Raises `EngineTooBigError` when this voice can never fit on the
@@ -861,11 +907,16 @@ class EngineManager:
         cfg = self.configs[engine_id]
         instance = self._primary(cfg)
         if self._too_big(instance) and not (instance.cache or {}).get("loaded"):
-            need, most = self._expected_for(instance.instance_id) / 1024, self._budget_mb() / 1024
-            raise EngineTooBigError(
-                f"{cfg.display_name} needs {need:.1f} GB of memory on the graphics card, "
-                f"and Kotoba can use {most:.1f} GB of it at most"
-            )
+            raise EngineTooBigError(cfg.display_name, self._expected_for(instance.instance_id), self._budget_mb())
+
+    def fits_now(self, engine_id: str) -> bool:
+        """Whether `check_fits` has nothing to say, for certain: not before the
+        card was read."""
+        instance = self._primary(self.configs[engine_id])
+        if self._needs_no_room(instance):
+            return True
+        known = self.vram_budget_override_mb is not None or self._vram_last_usage is not None
+        return known and not self._too_big(instance)
 
     def _misses_room(self, instance: EngineInstance) -> bool:
         """Whether this voice speaks on the CPU only because other apps leave
@@ -966,10 +1017,21 @@ class EngineManager:
         per-ENGINE fallback (that table only ever knows about engine ids,
         never replica indices — every replica of the same engine starts
         from the same table entry)."""
-        if instance_id in self._expected_vram_mb:
-            return self._expected_vram_mb[instance_id]
         engine_id = instance_id.split("#", 1)[0]
-        return float(DEFAULT_EXPECTED_VRAM_MB.get(engine_id, 1000))
+        table = float(DEFAULT_EXPECTED_VRAM_MB.get(engine_id, 1000))
+        seen = self._expected_vram_mb.get(instance_id)
+        if seen is None:
+            return table
+        # Seen to hold more than Kotoba may use, though it should fit: a peak,
+        # or a wrong number. A voice that only runs on the card would never be
+        # loaded again to correct that. One that starts on the CPU just stays there.
+        cfg = self.configs.get(engine_id)
+        usual = float(cfg.expected_vram_mb) if cfg and cfg.expected_vram_mb else table
+        instance = next((i for i in self._instances.get(engine_id, []) if i.instance_id == instance_id), None)
+        starts_on_cpu = instance is None or instance.started_on_cpu or self._starts_on_cpu(instance)
+        if not starts_on_cpu and usual <= self._budget_mb() < seen:
+            return usual
+        return seen
 
     def _merge_vram_wait(self, status: dict[str, Any]) -> dict[str, Any]:
         """Adds `waiting_for_vram` to a merged per-engine status dict —
@@ -1003,7 +1065,7 @@ class EngineManager:
         payload = {**self._merge_vram_wait(status), "gpu_action_reason": reason}
         await self.bus.publish(GLOBAL_TOPIC, "engine.status", payload)
 
-    def vram_status(self) -> dict[str, Any]:
+    def vram_status(self, *, waits: bool = False) -> dict[str, Any]:
         """`GET /api/gpu`'s payload — see `routers/engines.py`. `available`
         is `False` (every numeric field `None`) when `VramReader` has never
         produced a reading (no sysfs, permissions, not Linux) — the
@@ -1020,8 +1082,14 @@ class EngineManager:
         `_merge_instances`) sums every REACHABLE replica, loaded or not —
         deliberately different roundings for deliberately different
         questions ("what does this pool currently hold in VRAM" here vs.
-        "what does `GET /api/engines` report for this engine" there)."""
-        usage = self._vram_last_usage
+        "what does `GET /api/engines` report for this engine" there).
+
+        `waits`: something waits for room, so with the numbers that was decided
+        on. The card is also read in between, and newer ones could say that there
+        is room while the wait only ends at the next look."""
+        usage, held = self._vram_last_usage, self._held_mb()
+        if waits and self._looked is not None and self._looked[0] is not None:
+            usage, held = self._looked
         available = self._vram_available and usage is not None
         engines_mb: dict[str, float] = {}
         for cfg in self.configs.values():
@@ -1034,7 +1102,7 @@ class EngineManager:
                 engines_mb[cfg.id] = sum(loaded_mb)
         others_mb = None
         if usage is not None:
-            others_mb = max(usage.used_mb - self._held_mb(), 0.0)
+            others_mb = max(usage.used_mb - held, 0.0)
         return {
             "available": available,
             "total_mb": usage.total_mb if usage else None,
@@ -1119,7 +1187,7 @@ class EngineManager:
         (it unloads via `_unload_instance_and_wait` directly, not
         `unload_instance()`, to avoid re-entering the lock) — same
         contract as the pre-pools `_vram_admit` this replaces."""
-        if self.vram_reader is None or self._needs_no_room(cfg, instance):
+        if self.vram_reader is None or self._needs_no_room(instance):
             self._vram_wait_reason.pop(instance.instance_id, None)  # it starts on the CPU after all
             return True
         return await self._make_room(cfg, instance)
@@ -1220,6 +1288,12 @@ class EngineManager:
                 logger.exception("VRAM governor tick failed")
 
     async def _vram_tick(self) -> None:
+        try:
+            await self._look_at_card()
+        finally:
+            self._looked = (self._vram_last_usage, self._held_mb())
+
+    async def _look_at_card(self) -> None:
         for cfg in self.configs.values():
             for inst in self._pool(cfg):
                 self._look_for_room(inst)
@@ -1233,7 +1307,14 @@ class EngineManager:
         budget = self._budget_mb()
         if usage.used_mb > budget:
             # Asked without the lock: an engine can be slow to answer.
-            if await self._shed_for_pressure(budget) and not self.vram_pressure and await self._others_fill_the_card():
+            if (
+                await self._shed_for_pressure(budget) and not (self.vram_pressure and self._over_limit)
+                and await self._others_fill_the_card()
+            ):
+                self._over_limit = True
+                if self.vram_pressure:
+                    await self._tell_pressure_change()  # who listened could go on
+                    return
                 logger.warning(
                     "VRAM pressure: %.0f MB used > %.0f MB budget with nothing left to unload "
                     "-- pausing synthesis", usage.used_mb, budget,
@@ -1250,7 +1331,7 @@ class EngineManager:
                 (i.cache or {}).get("loaded") and not self._is_cpu_instance(i)
                 for cfg in self.configs.values() for i in self._pool(cfg)
             )
-            headroom = min(self._expected_vram_mb.values(), default=0.0)
+            headroom = min(map(self._expected_for, self._expected_vram_mb), default=0.0)
             if still_there:
                 headroom = min(headroom, ROOM_MARGIN_MB)
             if usage.used_mb + headroom <= budget:
@@ -1258,6 +1339,9 @@ class EngineManager:
                     "VRAM pressure cleared (%.0f MB used, %.0f MB budget)", usage.used_mb, budget
                 )
                 await self._set_pressure(False)
+            elif self._over_limit:
+                self._over_limit = False
+                await self._tell_pressure_change()  # who listens can go on
 
     async def _others_fill_the_card(self) -> bool:
         """Over the budget, with nothing left to unload: whether that is more
@@ -1267,11 +1351,23 @@ class EngineManager:
         usage = self._read_vram()  # after asking, so that both are of the same moment
         if usage is None:
             return False
-        grown = max(
-            (i.vram_mb - self._expected_for(i.instance_id) for cfg in self.configs.values() for i in self._pool(cfg)),
-            default=0.0,
-        )
-        return usage.used_mb - max(grown, 0.0) > self._budget_mb()
+        grown = [
+            max(i.vram_mb - self._expected_for(i.instance_id), 0.0)
+            for cfg in self.configs.values() for i in self._pool(cfg)
+        ]
+        if usage.used_mb - max(grown, default=0.0) <= self._budget_mb():
+            return False
+        if usage.used_mb - sum(grown) <= self._budget_mb():
+            self.outgrew_card += 1
+            self.outgrew_with_mb = self._held_mb()
+        return True
+
+    async def room_for_all_mb(self) -> float | None:
+        """What Kotoba's engines may hold together, next to what other apps use
+        now. None when the card can't be read."""
+        await self._ask_what_they_hold(self._others_on_gpu(None))
+        usage = self._read_vram()
+        return None if usage is None else self._budget_mb() - max(usage.used_mb - self._held_mb(), 0.0)
 
     async def _set_pressure(self, value: bool) -> None:
         """Sets `vram_pressure`; on a flip, tells `on_pressure_change` (the
@@ -1376,6 +1472,8 @@ class EngineManager:
             instance.downloaded = health.downloaded
             instance.moving = health.moving
             instance.process = health.process
+            if health.gpu_usable is not None:
+                self._said_gpu_usable[cfg.id] = health.gpu_usable
             instance.gone = False
             instance.vram_mb = health.vram_used_mb or 0.0
             instance.started_on_cpu = instance.started_on_cpu or health.cpu_first
@@ -1458,6 +1556,8 @@ class EngineManager:
         since, before = time.monotonic(), instance.cache
         last_used = self._last_activity.get(instance.instance_id)
         instance.cache = status = await self._fetch_instance_status(instance, cfg)
+        if not any(i is instance for i in self._pool(cfg)):
+            return status  # removed meanwhile: the next one gets its number
         if (
             status["warm"] and status["vram_used_mb"] and not instance.moving and not self._is_cpu_instance(instance)
             and not self._inflight_synth.get(instance.instance_id)
@@ -1718,7 +1818,7 @@ class EngineManager:
             ):
                 return False
         instance = self._primary(cfg)
-        usage = None if self.vram_reader is None or self._needs_no_room(cfg, instance) else self._read_vram()
+        usage = None if self.vram_reader is None or self._needs_no_room(instance) else self._read_vram()
         if usage is None:
             return True
         used = usage.used_mb + self._still_coming_mb(instance.instance_id)
@@ -1782,6 +1882,8 @@ class EngineManager:
                 return  # changed while it waited for its turn
             if instance.gone:  # nothing to unload other voices for
                 raise EngineUnreachableError(f"could not reach engine {cfg.id!r} ({instance.instance_id}) to load it")
+            if self._never_fits(instance):
+                self.check_fits(cfg.id)  # before the other voices are unloaded for it
 
             for other_id, other_cfg in self.configs.items():
                 if other_id == cfg.id or other_cfg.coresident:
@@ -1808,12 +1910,12 @@ class EngineManager:
 
     async def wait_until_back(self, engine_id: str) -> bool:
         """After `lost_engine`: waits until the engine's first process answers
-        again. False when it doesn't come back, at once when it never answered
-        (not installed, say)."""
+        again. False when it doesn't come back. One that never answered may not
+        be there at all: only waited for while Kotoba itself just started."""
         cfg = self.configs[engine_id]
-        if engine_id not in self._answered:
+        until = time.monotonic() + ENGINE_BACK_S if engine_id in self._answered else self._first_answer_until
+        if time.monotonic() >= until:
             return False
-        until = time.monotonic() + ENGINE_BACK_S
         while engine_id not in self.parked:  # `acquire` starts that one
             status = await self._refresh_instance_and_remerge(self._primary(cfg), cfg)
             if status.get("availability") != "unreachable":
@@ -1831,7 +1933,7 @@ class EngineManager:
         cfg = self.configs[engine_id]
         instance = self._primary(cfg)
         status = await self._refresh_instance_and_remerge(instance, cfg)
-        if status.get("loaded") or self._needs_no_room(cfg, instance) or instance.gone:
+        if status.get("loaded") or self._needs_no_room(instance) or instance.gone:
             return True
         used = await self._vram_claimed(instance)
         if used is None or self._too_big(instance):
@@ -1884,9 +1986,14 @@ class EngineManager:
         return True
 
     def crashed_on_gpu(self, engine_id: str) -> bool:
-        """Whether this voice keeps off the graphics card because it died there."""
+        """Whether this voice keeps off the graphics card because it died there.
+        Once that time is over, until the first one has tried it again: extras
+        load there at once."""
         now = time.monotonic()
-        return any(now < self._gpu_crashed_until.get(i.instance_id, now) for i in self._pool(self.configs[engine_id]))
+        return any(
+            iid in self._gpu_crashed_until and (now < self._gpu_crashed_until[iid] or self.instance_on_cpu(iid))
+            for iid in (i.instance_id for i in self._pool(self.configs[engine_id]))
+        )
 
     def _on_to_gpu(self, cfg: EngineConfig, instance: EngineInstance) -> None:
         """After it read something: on to the graphics card, if it is still on
@@ -1897,6 +2004,7 @@ class EngineManager:
         last = self._gpu_tried.get(instance.instance_id)
         if (instance.cache or {}).get("cpu_first") and (last is None or now - last >= GPU_RETRY_S):
             self._gpu_tried[instance.instance_id] = now
+            self._gpu_crashed_until.pop(instance.instance_id, None)
             start_task(self._move_to_gpu(cfg, instance))
 
     async def _move_to_gpu(self, cfg: EngineConfig, instance: EngineInstance) -> None:
@@ -2090,6 +2198,18 @@ class EngineManager:
                 (start, await self._synthesize_one(instance, instance_id, text[start:end], voice, speed, seed))
             )
         return synth_split.join_synths(pieces, seed)
+
+    def listener_goes_on(self, instance_id: str) -> bool:
+        """Whether who listens gets new audio while `books_wait`: from the CPU,
+        or from a voice that is still on the card, once that is under its limit.
+        Books wait for more room than that, or they would stop and start."""
+        if self.reads_without_gpu(instance_id):
+            return True
+        try:
+            _cfg, instance = self._resolve_instance(instance_id)
+        except KeyError:
+            return False
+        return self.vram_pressure and not self._over_limit and bool((instance.cache or {}).get("warm"))
 
     def reads_without_gpu(self, instance_id: str) -> bool:
         """Whether this replica can speak without the graphics card's memory:

@@ -143,6 +143,7 @@ class _EngineState:
                 cpu_first=cpu_first,
                 moving=self._moving,
                 process=self.process,
+                gpu_usable=vram.gpu_usable(),
                 downloaded=self.backend.downloaded(),
                 progress=self.progress,
                 error=self.error,

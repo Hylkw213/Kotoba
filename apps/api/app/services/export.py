@@ -141,6 +141,7 @@ NO_ROOM_MESSAGE = "Waiting for enough free memory on the graphics card"
 PRESSURE_POLL_S = 5.0
 # Its process stopped, and the desktop app starts it again (ADR 56).
 ENGINE_STOPPED_MESSAGE = "Waiting for the voice to start again"
+ENGINE_STARTS_MESSAGE = "Waiting for the voice to start"
 # It gives up when that happens this often without a part made in between (the
 # part may be what stops it), or this often in all in `STOPS_WITHIN_S`.
 MAX_STOPS_PER_PART = 3
@@ -809,7 +810,7 @@ async def _run_export(
             stops_at_part += 1
             if stops_at_part >= MAX_STOPS_PER_PART or len(stops) >= MAX_STOPS:
                 raise RuntimeError("the speech engine keeps stopping; try again later, or with another voice") from exc
-            await show("waiting", ENGINE_STOPPED_MESSAGE)
+            await show("waiting", ENGINE_STOPPED_MESSAGE if engines.has_answered(engine_id) else ENGINE_STARTS_MESSAGE)
             if not await engines.wait_until_back(engine_id):
                 raise RuntimeError("the speech engine isn't running") from exc
 

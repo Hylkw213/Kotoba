@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 
 import pytest
 
 from app import config
-from app.services import doc_language, extraction_pool
+from app.services import doc_language, extraction_pool, startup_repairs
 from app.services.events import REMOTE_TOPIC
 from tests.dbwrite import write
 
@@ -28,6 +29,8 @@ VOICES = [
     {"id": "my_mix", "language": "es", "blend": [{"voice": "em_alex", "weight": 1}]},
     {"id": "pf_dora", "language": "pt-BR"},
 ]
+
+run_the_check = startup_repairs.run_normalization_fixes  # `client` replaces it
 
 
 class FakeEngines:
@@ -620,17 +623,10 @@ async def test_choosing_a_language_is_refused_when_unknown_or_while_extracting(c
 
 
 async def test_a_downloaded_book_is_queued_again_for_the_changed_parts(client, monkeypatch):
-    from app.services import generation
-
     await _chosen_language_doc(client, monkeypatch, audio_mode="full", prepared_at="now")
-    asked = []
-
-    async def revoice(app, doc_id):
-        asked.append(doc_id)
-
-    monkeypatch.setattr(generation, "revoice", revoice)
-    await client.patch("/api/docs/d1/details", json={"language": "nl"})
-    assert asked == ["d1"]
+    doc = (await client.patch("/api/docs/d1/details", json={"language": "nl"})).json()
+    assert doc["prepared_at"] is None
+    assert [i["doc_id"] for i in (await client.get("/api/generation")).json()["items"]] == ["d1"]
 
 
 @pytest.mark.parametrize("audio_mode", ["stream", "full"])
@@ -642,10 +638,10 @@ async def test_the_scheduler_forgets_the_old_text_when_the_language_changes(clie
     told = []
     monkeypatch.setattr(client.app.state.scheduler, "text_changed", told.append)
 
-    async def revoice(app, doc_id):
+    async def after_revoice(*_args):
         pass
 
-    monkeypatch.setattr(generation, "revoice", revoice)
+    monkeypatch.setattr(generation, "after_revoice", after_revoice)
     await client.patch("/api/docs/d1/details", json={"language": "nl"})
     assert told == ["d1"]
     await client.patch("/api/docs/d1/details", json={"title": "Other"})  # no new language: nothing to forget
@@ -673,6 +669,290 @@ async def test_the_chosen_language_reaches_a_re_extraction_and_survives_it(clien
     assert seen[0]["language"] == "nl"
     doc = (await client.get("/api/docs/d1")).json()
     assert (doc["language"], doc["detected_language"]) == ("nl", "en")
+
+
+@pytest.mark.parametrize("how", ["the database fails", "killed"])
+async def test_a_language_that_was_only_half_changed_leaves_no_old_audio_as_ready(client, monkeypatch, how):
+    """The text is stored before the rows: old audio still said `ready`."""
+    from app.services import audio_store, startup_repairs
+
+    class Killed(BaseException):
+        pass
+
+    await _chosen_language_doc(client, monkeypatch, audio_mode="full", background_synthesis=1, queue_position=0)
+    app, db = client.app, client.app.state.db
+    app.state.scheduler.set_downloads_paused(True)
+    doc_dir = config.get_docs_dir() / "d1"
+    transaction = db.transaction
+
+    def fails():
+        raise OSError("database or disk is full") if how == "the database fails" else Killed()
+
+    with monkeypatch.context() as m:
+        m.setattr(db, "transaction", fails)
+        with pytest.raises((OSError, Killed)):
+            await doc_language.set_override(db, doc_dir, "d1", "nl")
+    assert db.transaction == transaction
+    # Its first part is still to be made, so this isn't a prepared book.
+    await app.state.scheduler.complete_if_finished("d1")
+    assert (await client.get("/api/docs/d1")).json()["prepared_at"] is None
+
+    if how == "the database fails":  # they try again
+        assert (await client.patch("/api/docs/d1/details", json={"language": "nl"})).status_code == 200
+        queued = (await client.get("/api/generation")).json()["items"]
+        assert [i["doc_id"] for i in queued] == ["d1"], "its changed part has to be made"
+    else:
+        await startup_repairs.backfill_normalization_fixes(db, config.get_docs_dir())
+    rows = await db.execute_fetchall("SELECT chunk_id FROM chunk_audio WHERE doc_id = 'd1' AND status = 'ready'")
+    assert [r["chunk_id"] for r in rows] == ["chunk-00001"]
+    assert not (doc_dir / ".unsettled").exists()
+    assert audio_store.opus_path("d1", "kokoro", "af_heart", 1.0, "chunk-00001").exists()
+
+
+@pytest.mark.parametrize("last", [None, "fr"])
+async def test_the_language_chosen_last_stays(client, monkeypatch, last):
+    """Chosen while the one before was being stored: "Automatic" was compared
+    with what the book had before both, and lost."""
+    from app.services import chunk_store
+
+    doc_dir = await _chosen_language_doc(client, monkeypatch)
+    writing, go_on, put = threading.Event(), threading.Event(), chunk_store.write_dir_sync
+
+    def slow(*args, **kwargs):
+        writing.set()
+        assert go_on.wait(10)
+        put(*args, **kwargs)
+
+    monkeypatch.setattr(chunk_store, "write_dir_sync", slow)
+    first = asyncio.create_task(client.patch("/api/docs/d1/details", json={"language": "nl"}))
+    assert await asyncio.to_thread(writing.wait, 10)
+    second = asyncio.create_task(client.patch("/api/docs/d1/details", json={"language": last}))
+    await asyncio.sleep(0.2)
+    go_on.set()
+    assert [r.status_code for r in await asyncio.gather(first, second)] == [200, 200]
+    assert (await client.get("/api/docs/d1")).json()["language_override"] == last
+    assert {c["language"] for c in _chunks(doc_dir)} == {last or "en"}
+
+
+async def test_saving_the_same_language_changes_nothing(client, monkeypatch):
+    doc_dir = await _chosen_language_doc(client, monkeypatch, language_override="en")
+    before = (doc_dir / "chunks.json").stat().st_mtime_ns
+    r = await client.patch("/api/docs/d1/details", json={"title": "Other", "language": "en"})
+    assert (r.status_code, r.json()["title"]) == (200, "Other")
+    assert (doc_dir / "chunks.json").stat().st_mtime_ns == before
+    await write(client.app.state.db, "UPDATE documents SET status = 'extracting' WHERE id = 'd1'")
+    (doc_dir / ".unsettled").write_text("[]")
+    assert (await client.patch("/api/docs/d1/details", json={"language": "en"})).status_code == 200
+
+
+async def _next_start(client) -> None:
+    from app.services import shutdown
+
+    shutdown.reset()  # an earlier test's app leaves it set
+    await run_the_check(client.app)
+
+
+async def _killed_while_changing(client, monkeypatch, language: str, when: str) -> None:
+    """Kotoba is killed while the book's language changes to `language`."""
+    from app.services import chunk_store
+
+    class Killed(BaseException):
+        pass
+
+    def killed(*_args, **_kwargs):
+        raise Killed
+
+    db = client.app.state.db
+    with monkeypatch.context() as m:
+        if when == "before the text":
+            m.setattr(chunk_store, "write_dir_sync", killed)
+        else:
+            m.setattr(db, "transaction", killed)
+        with pytest.raises(Killed):
+            await doc_language.set_override(db, config.get_docs_dir() / "d1", "d1", language)
+
+
+@pytest.mark.parametrize("when", ["before the text", "after the text"])
+@pytest.mark.parametrize("language", ["nl", "en"])  # "en": no part is spoken differently
+async def test_a_language_change_that_was_killed_is_finished_by_the_next_start(client, monkeypatch, language, when):
+    """The text was in the new language, the book said the old one, for good."""
+    doc_dir = await _chosen_language_doc(client, monkeypatch, audio_mode="full", prepared_at="now")
+    await _killed_while_changing(client, monkeypatch, language, when)
+    assert (await client.get("/api/docs/d1")).json()["language_override"] is None
+    await _next_start(client)
+    doc = (await client.get("/api/docs/d1")).json()
+    assert doc["language_override"] == language and {c["language"] for c in _chunks(doc_dir)} == {language}
+    assert (doc["prepared_at"] is None) is (language == "nl"), "its changed part is made again"
+    rows = await client.app.state.db.execute_fetchall("SELECT chunk_id FROM chunk_audio WHERE doc_id = 'd1' AND status = 'ready'")
+    assert "chunk-00001" in [r["chunk_id"] for r in rows] and len(rows) == (1 if language == "nl" else 2)
+    assert not [p.name for p in doc_dir.iterdir() if p.name.startswith(".")]
+
+
+@pytest.mark.parametrize("later", ["fr", None])
+async def test_a_later_choice_wins_from_a_language_change_that_was_killed(client, monkeypatch, later):
+    """Also the language that the book still showed: that brings its text back."""
+    doc_dir = await _chosen_language_doc(client, monkeypatch)
+    before = _chunks(doc_dir)
+    await _killed_while_changing(client, monkeypatch, "nl", "after the text")
+    assert (await client.patch("/api/docs/d1/details", json={"language": later})).status_code == 200
+    for _ in range(2):
+        await _next_start(client)
+        assert (await client.get("/api/docs/d1")).json()["language_override"] == later
+        assert {c["language"] for c in _chunks(doc_dir)} == {later or "en"}
+    if later is None:
+        assert [c["text_hash"] for c in _chunks(doc_dir)] == [c["text_hash"] for c in before]
+
+
+async def test_a_killed_change_chosen_again_makes_the_changed_parts(client, monkeypatch):
+    """The start's check was done with the rows by then, and forgot which."""
+    from app.services import unsettled
+
+    doc_dir = await _chosen_language_doc(client, monkeypatch, audio_mode="full", prepared_at="now")
+    await _killed_while_changing(client, monkeypatch, "nl", "after the text")
+    await unsettled.settle(client.app.state.db, "d1", doc_dir)
+    doc = (await client.patch("/api/docs/d1/details", json={"language": "nl"})).json()
+    assert (doc["language_override"], doc["prepared_at"]) == ("nl", None)
+
+
+@pytest.mark.parametrize("finishing", [False, True])
+@pytest.mark.parametrize("when", ["stored", "settled"])
+async def test_a_downloaded_book_is_made_again_when_killed_after_its_language_was_stored(client, monkeypatch, when, finishing):
+    """It stayed "prepared" without its changed parts: nothing was left to say
+    that they had to be made. `finishing`: by the start after another kill."""
+    from app.services import mixed_voices
+
+    class Killed(BaseException):
+        pass
+
+    doc_dir = await _chosen_language_doc(client, monkeypatch, audio_mode="full", prepared_at="now")
+    db, settle = client.app.state.db, mixed_voices.settle_doc
+    if finishing:
+        await _killed_while_changing(client, monkeypatch, "nl", "after the text")
+
+    async def killed(*args):
+        if (await client.get("/api/docs/d1")).json()["language_override"] != "nl":
+            return await settle(*args)  # the start's check, before it finishes the change
+        if when == "settled":
+            await settle(*args)
+        raise Killed
+
+    with monkeypatch.context() as m:
+        m.setattr(mixed_voices, "settle_doc", killed)
+        with pytest.raises(Killed):
+            await (_next_start(client) if finishing else doc_language.set_override(db, doc_dir, "d1", "nl"))
+    await _next_start(client)
+    doc = (await client.get("/api/docs/d1")).json()
+    queued = [i["doc_id"] for i in (await client.get("/api/generation")).json()["items"]]
+    assert (doc["language_override"], doc["prepared_at"], queued) == ("nl", None, ["d1"])
+    # Once it is made it stays so.
+    await write(db, "UPDATE documents SET prepared_at = 'later', queue_position = NULL, background_synthesis = 0 WHERE id = 'd1'")
+    await _next_start(client)
+    assert (await client.get("/api/docs/d1")).json()["prepared_at"] == "later"
+
+
+async def test_a_change_that_failed_before_the_text_was_replaced_is_not_done_later(client, monkeypatch):
+    """They were told that it failed."""
+    from app.services import chunk_store
+
+    def full(*_args, **_kwargs):
+        raise OSError("disk is full")
+
+    doc_dir = await _chosen_language_doc(client, monkeypatch)
+    with monkeypatch.context() as m:
+        m.setattr(chunk_store, "write_dir_sync", full)
+        with pytest.raises(OSError):
+            await doc_language.set_override(client.app.state.db, doc_dir, "d1", "nl")
+    await _next_start(client)
+    assert (await client.get("/api/docs/d1")).json()["language_override"] is None
+    assert {c["language"] for c in _chunks(doc_dir)} == {"en"}
+
+
+async def test_a_change_that_was_stored_is_not_done_again(client, monkeypatch):
+    """Killed just before its note was removed; then another choice was stored."""
+    doc_dir = await _chosen_language_doc(client, monkeypatch, language_override="fr")
+    (doc_dir / ".language-change").write_text(json.dumps({"from": None, "to": "nl"}))
+    await _next_start(client)
+    assert (await client.get("/api/docs/d1")).json()["language_override"] == "fr"
+    assert not (doc_dir / ".language-change").exists()
+
+
+async def test_a_check_leaves_the_marker_of_a_later_language_change(client, monkeypatch):
+    """The check of the start was still settling an older one when a change
+    failed halfway: its rows of the old text kept saying `ready`."""
+    from app.services import mixed_voices, unsettled
+
+    doc_dir = await _chosen_language_doc(client, monkeypatch)
+    db = client.app.state.db
+    unsettled.mark(doc_dir, ["chunk-00000"])  # the same part as the change below
+    inside, go_on, settle_doc = asyncio.Event(), asyncio.Event(), mixed_voices.settle_doc
+
+    async def slow(*args):
+        await settle_doc(*args)
+        inside.set()
+        await go_on.wait()
+
+    monkeypatch.setattr(mixed_voices, "settle_doc", slow)
+    check = asyncio.create_task(unsettled.settle(db, "d1", doc_dir))
+    await inside.wait()
+
+    def fails():
+        raise OSError("database or disk is full")
+
+    with monkeypatch.context() as m:
+        m.setattr(db, "transaction", fails)
+        with pytest.raises(OSError):
+            await doc_language.set_override(db, doc_dir, "d1", "nl")
+    go_on.set()
+    await check
+    assert unsettled.parts(doc_dir) == ["chunk-00000"]
+    await unsettled.settle(db, "d1", doc_dir)
+    assert not unsettled.marker(doc_dir).exists()
+    rows = await db.execute_fetchall("SELECT chunk_id FROM chunk_audio WHERE doc_id = 'd1' AND status = 'ready'")
+    assert [r["chunk_id"] for r in rows] == ["chunk-00001"]
+
+
+async def test_a_book_read_again_while_its_language_changes_is_read_in_the_new_one(client, monkeypatch):
+    from app.services import chunk_store, extraction
+    from app.services.events import EventBus
+
+    doc_dir = await _chosen_language_doc(client, monkeypatch, total_words=8)
+    db = client.app.state.db
+    writing, go_on = threading.Event(), threading.Event()
+    put, seen = chunk_store.write_dir_sync, []
+
+    def slow(*args, **kwargs):
+        writing.set()
+        assert go_on.wait(10)
+        put(*args, **kwargs)
+
+    async def fake_pool(fn, source, opts, *rest):
+        seen.append(opts.get("language"))
+        return {"title": "T", "page_count": 1, "chapter_count": 1, "chunk_count": 2, "total_words": 8, "language": "en"}
+
+    monkeypatch.setattr(chunk_store, "write_dir_sync", slow)
+    monkeypatch.setattr(extraction_pool, "run_in_pool", fake_pool)
+    monkeypatch.setattr(extraction.audio_rematch, "install", lambda d: None)
+    (doc_dir / "source.epub").write_bytes(b"")
+    (doc_dir / ".unsettled").write_text("[]")
+    changing = asyncio.create_task(doc_language.set_override(db, doc_dir, "d1", "nl"))
+    await asyncio.to_thread(writing.wait, 10)
+    reading = asyncio.create_task(extraction.run_extraction(
+        db=db, bus=EventBus(), doc_id="d1", doc_dir=doc_dir,
+        source_file_path=doc_dir / "source.epub", opts_dict={"fallback_title": "T"},
+    ))
+    await asyncio.sleep(0.3)
+    go_on.set()
+    await asyncio.gather(changing, reading)
+    assert seen[0] == "nl"
+    assert (await client.get("/api/docs/d1")).json()["language"] == "nl"
+    assert not (doc_dir / ".unsettled").exists(), "that was about the text it had"
+
+    doc_language.change_note(doc_dir).write_text(json.dumps({"from": "nl", "to": "fr", "changed": True}))
+    await extraction.run_extraction(
+        db=db, bus=EventBus(), doc_id="d1", doc_dir=doc_dir,
+        source_file_path=doc_dir / "source.epub", opts_dict={"fallback_title": "T"},
+    )
+    assert not doc_language.change_note(doc_dir).exists(), "its text is in the language the book says"
 
 
 async def test_books_added_before_a_model_spoke_their_language_get_a_voice(client, monkeypatch):

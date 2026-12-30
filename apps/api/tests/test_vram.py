@@ -563,3 +563,29 @@ async def test_on_the_cpu_a_graphics_card_full_of_other_apps_pauses_nothing(monk
             await mgr._vram_tick()
             assert mgr.vram_pressure is False and mgr.vram_status()["available"] is False
         await mgr.stop()
+
+
+async def test_what_waits_for_room_is_told_with_the_numbers_it_waits_for():
+    """The card is read between two looks of the governor as well: for some
+    seconds the banner said to keep less memory free, on numbers with room."""
+    voice = FakeEngine("voice", "http://voice.test", coresident=True, vram_used_mb=1000)
+    reader = FakeVramReader(VramUsage(used_mb=19000, total_mb=20000))
+    mgr = EngineManager(
+        EventBus(), _configs(voice, expected_vram_mb={"voice": 1000}), transport=make_transport([voice]),
+        vram_reader=reader, vram_reserve_mb=4096,
+    )
+    try:
+        await mgr._vram_tick()
+        assert mgr.vram_pressure
+        reader.usage = VramUsage(used_mb=1000, total_mb=20000)
+        mgr._read_vram()  # the scaler
+        said = mgr.vram_status(waits=True)
+        assert (said["used_mb"], said["others_mb"]) == (19000, 19000)
+        await mgr._vram_tick()
+        assert not mgr.vram_pressure
+        assert mgr.vram_status(waits=True)["others_mb"] == 1000
+        mgr.vram_reader.usage = VramUsage(used_mb=1500, total_mb=20000)
+        mgr._read_vram()
+        assert mgr.vram_status()["used_mb"] == 1500, "nothing waits: the newest"
+    finally:
+        await mgr.stop()

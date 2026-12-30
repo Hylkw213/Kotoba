@@ -82,7 +82,9 @@ class FakeEngine:
         ram_private_mb: float | None = None,
         cpu_first: bool = False,
         downloaded: bool | None = True,
+        gpu_usable: bool | None = None,
     ) -> None:
+        self.gpu_usable = gpu_usable  # None: it doesn't know yet, or doesn't say
         self.downloaded = downloaded  # None: an engine that doesn't say
         # Starts on the CPU and moves to `device` on `POST /gpu` (ADR 56).
         self.starts_on_cpu = cpu_first
@@ -155,6 +157,7 @@ class FakeEngine:
             "moving": self.moving, "process": str(self.process),
             **({"downloaded": self.downloaded} if self.downloaded is not None else {}),
             **({"ram_private_mb": self.ram_private_mb if self.loaded else None} if self.ram_private_mb is not None else {}),
+            **({"gpu_usable": self.gpu_usable} if self.gpu_usable is not None else {}),
             "progress": None, "error": None,
         }
 

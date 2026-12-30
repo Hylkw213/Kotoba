@@ -57,6 +57,17 @@ def fdinfo_vram_bytes(proc: Path = Path("/proc/self")) -> int | None:
     return total if seen else None
 
 
+def gpu_usable() -> bool | None:
+    """Whether PyTorch can use the graphics card. None when that isn't known:
+    it isn't imported (yet)."""
+    if os.environ.get("ENGINE_DEVICE") == "cpu":
+        return False
+    try:
+        return bool(sys.modules["torch"].cuda.is_available())
+    except Exception:  # noqa: BLE001 -- also while another thread imports it
+        return None
+
+
 def vram_used_mb() -> float | None:
     """This process's VRAM in MB, or None on CPU / when unknown."""
     try:

@@ -12,7 +12,7 @@ from fastapi import FastAPI
 
 from app.config import get_docs_dir
 from app.services import audio_store, mixed_voices, part_synthesis, text_checks
-from app.services.engines import EngineManager, EngineUnreachableError, lost_engine
+from app.services.engines import EngineManager, EngineTooBigError, EngineUnreachableError, lost_engine
 from app.services.mixed_voices import Voice
 
 _log = logging.getLogger(__name__)
@@ -74,6 +74,8 @@ async def _why(app: FastAPI, exc: Exception, voice: Voice) -> str:
         known = set()
     if known and voice[1] not in known:
         return "The voice for these parts was deleted."
+    if isinstance(exc, EngineTooBigError):
+        return f"{exc}."
     if isinstance(exc, (EngineUnreachableError, httpx.TransportError)):
         return "The speech engine isn't running."
     return "The speech engine couldn't make them."

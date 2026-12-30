@@ -582,10 +582,11 @@ async def test_a_backup_brings_back_which_parts_keep_which_voice(book, tmp_path)
     assert _heard(NOVA) == ["af_heart-0", "af_heart-1", "af_alloy-2", "af_alloy-3", "af_nova-4", "af_nova-5"]
 
 
-async def test_the_banner_says_that_parts_in_another_voice_wait(book, made):
+async def test_the_banner_says_that_parts_in_another_voice_wait(book, made, monkeypatch):
     await _three_voices(book)
     await _range(book, 0, 2, "af_bella")
     engines = book.app.state.engines
+    monkeypatch.setattr(engines, "_look_for_room", lambda _i: None)  # the app's own look at the card
     engines._no_room.add("kokoro")
     making = asyncio.create_task(voice_making.make_pending(book.app, DOC))
     try:

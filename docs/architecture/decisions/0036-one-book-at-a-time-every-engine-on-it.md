@@ -95,5 +95,8 @@ The pool prepares one queued book at a time, and every engine works on it.
   started at once, and the free-VRAM, learning, throughput-ceiling and
   game rules don't apply. The CPU per-engine limit doesn't either. It's
   still 1 with nothing queued, with downloads paused, and on the CPU
-  (`EngineScaler._tick_fixed`). A value stored before now means that many
+  (`EngineScaler._tick_fixed`). And one fewer, each time they
+  put the card over its limit by speaking at once (ADR 56), for half an hour or
+  until other apps leave room for what they held then: kept at that
+  number, they stopped and started without end. A value stored before now means that many
   engines, where it used to mean "up to".

@@ -22,6 +22,7 @@ import pytest
 from app.config import EngineConfig, get_docs_dir
 from app.db import open_db
 from app.services import audio_store
+from app.services import scheduler as scheduler_mod
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.vram import VramUsage
@@ -3515,12 +3516,44 @@ async def test_the_banner_says_why_the_book_that_is_listened_to_stops(data_dir, 
         mgr._primary(mgr.configs["cardk"]).cache["reads_without_gpu"] = True
         assert not await sched.playing_waits(), "it is read on the CPU"
         mgr._primary(mgr.configs["cardk"]).cache["reads_without_gpu"] = False
-        await write(
-            db,
-            "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status) "
-            "VALUES ('doc-playing', 'chunk-00000', 'cardk', 'v1', 1.0, 'ready')",
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize(
+    "made, mode, says",
+    [
+        ([], "stream", True),
+        ([3, 4, 5], "stream", False),
+        ([3, 5], "stream", False),  # the other one is a footnote, which is skipped
+        ([3, 4], "stream", True),
+        ([0, 1, 2], "full", True),
+        ([3, 4, 5], "full", False),
+    ],
+)
+async def test_the_banner_only_shows_when_the_listener_misses_something(data_dir, tmp_path, made, mode, says):
+    """From where they are on: what lies before it, they don't wait for."""
+    voice = FakeEngine("cardk", "http://cardk.test", coresident=True, vram_used_mb=1000)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [voice])
+    chunks = [make_chunk(i, block_id="note" if i == 4 else "b0") for i in range(6)]
+    write_doc_files("doc", chunks, blocks=[{"id": "note", "kind": "footnote"}])
+    try:
+        await insert_doc(
+            db, "doc", "cardk", "v1", background_synthesis=False, audio_mode=mode, position_sentence_id="b0:s3",
         )
-        assert not await sched.playing_waits(), "its audio is all there"
+        await write(db, "UPDATE documents SET skip_footnotes = 1")
+        for i in made:
+            path = audio_store.opus_path("doc", "cardk", "v1", 1.0, chunks[i]["id"])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.with_suffix(".json").write_text(json.dumps({"text_hash": chunks[i]["text_hash"], "duration_s": 1.0}))
+            path.write_bytes(b"opus")
+            await audio_store.set_status(db, "doc", chunks[i]["id"], "cardk", "v1", 1.0, "ready", duration_s=1.0)
+        await mgr.fresh_status("cardk")
+        sched._mark_playing("doc")
+        mgr.vram_pressure = True
+        assert await sched.playing_waits() is says
     finally:
         await sched.stop()
         await mgr.stop()
@@ -3924,6 +3957,179 @@ async def test_stop_waits_until_the_parts_being_made_recorded_how_they_ended(dat
         assert not sched._job_tasks
         rows = await db.execute_fetchall("SELECT status FROM chunk_audio")
         assert "synthesizing" not in [r["status"] for r in rows]
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize("others", ["over the limit", "little"])
+@pytest.mark.parametrize("who", ["queued", "listening"])
+async def test_a_voice_too_big_for_the_graphics_card_fails_and_says_so(data_dir, tmp_path, monkeypatch, who, others):
+    """A voice that only runs there: the book, or who listens, waited without end."""
+    monkeypatch.setenv("KOTOBA_DEVICE", "gpu")
+    monkeypatch.setattr(scheduler_mod, "IDLE_POLL_S", 0.02)
+    voice = FakeEngine("big", "http://big.test", coresident=True, vram_used_mb=7800)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [voice])
+    mgr.configs["big"].expected_vram_mb = 7800
+    mgr._expected_vram_mb["big"] = 7800.0
+    mgr.vram_reserve_mb = 4096
+    mgr.vram_reader = FakeVramReader(VramUsage(used_mb=500 if others == "little" else 6000, total_mb=8192))
+    stuck: list[str] = []
+
+    async def told(doc_id: str) -> None:
+        stuck.append(doc_id)
+
+    sched.add_stuck_listener(told)
+    write_doc_files("d", [make_chunk(i) for i in range(3)])
+    try:
+        await insert_doc(
+            db, "d", "big", "v1",
+            **({"queue_position": 0} if who == "queued" else {"background_synthesis": False}),
+        )
+        await mgr.fresh_status("big")
+        await mgr._vram_tick()
+        await sched.start()
+        sched.retarget("d") if who == "queued" else sched.resume("d")
+        async with asyncio.timeout(5):
+            while len(rows := await db.execute_fetchall("SELECT error FROM chunk_audio WHERE status = 'failed'")) < 3:
+                await asyncio.sleep(0.02)
+        assert {r["error"] for r in rows} == {
+            "big needs 7.6 GB of memory on the graphics card, and Kotoba can use 4.0 GB of it at most"
+        }
+        assert voice.load_calls == 0
+        async with asyncio.timeout(5):
+            while not stuck:
+                await asyncio.sleep(0.02)
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize("over", [True, False])
+async def test_a_part_for_who_listens_is_made_once_the_card_is_under_its_limit(data_dir, tmp_path, over):
+    voice = FakeEngine("cardk", "http://cardk.test", coresident=True, vram_used_mb=1000)
+    write_doc_files("doc", [make_chunk(0)])
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [voice])
+    try:
+        await insert_doc(db, "doc", "cardk", "v1", background_synthesis=False)
+        await mgr.acquire("cardk")
+        mgr.vram_pressure, mgr._over_limit = True, over
+        sched._mark_playing("doc")
+        sched.touch("doc")
+        reserved: set = set()
+        job = await sched._next_job("cardk", reserved)
+        assert (job is None) is over
+        assert await sched.playing_waits() is over
+        if job:
+            await sched._run_job("cardk", job, reserved)
+            assert voice.synth_calls
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_the_banner_goes_when_the_listener_goes_back_to_what_is_made(data_dir, tmp_path, monkeypatch):
+    """What was asked for ahead stays in the list, but nobody waits for it."""
+    voice = FakeEngine("cardk", "http://cardk.test", coresident=True, vram_used_mb=1000)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [voice])
+    a_minute = "word " * int(60 * scheduler_mod.ESTIMATED_CHARS_PER_S / 5)
+    chunks = [
+        make_chunk(i, text=f"{a_minute}{i:02d}.", block_id="note" if i == 31 else "b0") for i in range(40)
+    ]
+    write_doc_files("doc", chunks, blocks=[{"id": "note", "kind": "footnote"}])
+    monkeypatch.setattr(sched, "retarget", lambda _d: None)
+
+    async def make(i: int) -> None:
+        path = audio_store.opus_path("doc", "cardk", "v1", 1.0, chunks[i]["id"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.with_suffix(".json").write_text(json.dumps({"text_hash": chunks[i]["text_hash"], "duration_s": 60.0}))
+        path.write_bytes(b"opus")
+        await audio_store.set_status(db, "doc", chunks[i]["id"], "cardk", "v1", 1.0, "ready", duration_s=60.0)
+
+    async def says(*asked: int) -> bool:
+        sched.priority("doc", [chunks[i]["id"] for i in asked])
+        return await sched.playing_waits()
+
+    try:
+        await insert_doc(db, "doc", "cardk", "v1", background_synthesis=False, audio_mode="save", position_sentence_id="b0:s0")
+        await write(db, "UPDATE documents SET skip_footnotes = 1")
+        for i in range(20):
+            await make(i)
+        await mgr.fresh_status("cardk")
+        mgr.vram_pressure = True
+        assert not await says(0, 1, 2)
+        # The place is only saved while it plays: it still says the start.
+        assert await says(30, 32, 33)
+        assert not await says(0, 1, 2)
+        assert await says(30, 32, 33)
+        await make(30)
+        assert await says(30, 32, 33), "the next one, after the footnote"
+        reserved: set = set()
+        assert not await says(0, 1, 2)
+        mgr.vram_pressure = False
+        job = await sched._next_job("cardk", reserved)
+        assert job["chunk"]["index"] == 32, "it is still made"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_parts_that_failed_because_the_voice_was_too_big_go_on_once_it_fits(data_dir, tmp_path, monkeypatch, restarted):
+    """ "Video memory to keep free" was set too high for a moment, and the whole
+    book had failed. Other failures stay."""
+    monkeypatch.setenv("KOTOBA_DEVICE", "gpu")
+    monkeypatch.setattr(scheduler_mod, "IDLE_POLL_S", 0.02)
+    voice = FakeEngine("big", "http://big.test", coresident=True, vram_used_mb=7800)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [voice])
+    mgr.configs["big"].expected_vram_mb = 7800
+    mgr._expected_vram_mb["big"] = 7800.0
+    mgr.vram_reader = FakeVramReader(VramUsage(used_mb=500, total_mb=16384))
+    told: list[str] = []
+
+    async def tell(doc_id: str) -> None:
+        told.append(doc_id)
+
+    async def failed() -> list[str]:
+        return [r["error"] for r in await db.execute_fetchall("SELECT error FROM chunk_audio WHERE status = 'failed'")]
+
+    async def reserve(mb: int) -> None:
+        await write(db, "UPDATE settings SET vram_reserve_mb = ?", (mb,))
+        mgr.set_vram_reserve_mb(mb)
+
+    sched.add_stuck_listener(tell)
+    write_doc_files("d", [make_chunk(i) for i in range(4)])
+    try:
+        await reserve(12000)
+        await insert_doc(db, "d", "big", "v1", queue_position=0)
+        await audio_store.set_status(db, "d", "chunk-00003", "big", "v1", 1.0, "failed", error="400: no", attempts=3)
+        await mgr.fresh_status("big")
+        await mgr._vram_tick()
+        await sched.start()
+        sched.retarget("d")
+        async with asyncio.timeout(5):
+            while len(await failed()) < 4:
+                await asyncio.sleep(0.02)
+        await reserve(11000)  # still too much
+        await asyncio.sleep(0.2)
+        assert len(await failed()) == 4 and voice.load_calls == 0
+        told.clear()
+        if restarted:
+            await sched.stop()
+            sched = Scheduler(db, bus, mgr)
+            sched.add_stuck_listener(tell)
+        await reserve(4096)
+        if restarted:
+            await sched.start()
+        async with asyncio.timeout(5):
+            while len(voice.synth_calls) < 3 or len(await failed()) > 1:
+                await asyncio.sleep(0.02)
+        assert await failed() == ["400: no"]
+        assert "d" in told, "the Queue page hears it"
     finally:
         await sched.stop()
         await mgr.stop()

@@ -86,3 +86,23 @@ def test_release_cached_over_is_a_no_op_without_a_gpu(monkeypatch):
     cuda.is_available = lambda: False
     _fake_torch(monkeypatch, cuda)
     assert release_cached_over(1) is False and cuda.emptied == 0
+
+
+def test_whether_the_card_can_be_used_is_unknown_until_torch_is_there(monkeypatch):
+    import types
+
+    from common.vram import gpu_usable
+
+    monkeypatch.delenv("ENGINE_DEVICE", raising=False)
+    monkeypatch.delitem(sys.modules, "torch", raising=False)
+    assert gpu_usable() is None and "torch" not in sys.modules
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace())  # being imported
+    assert gpu_usable() is None
+    cuda = _FakeCuda(0, 0)
+    _fake_torch(monkeypatch, cuda)
+    assert gpu_usable() is True
+    cuda.is_available = lambda: False
+    assert gpu_usable() is False
+    cuda.is_available = lambda: True
+    monkeypatch.setenv("ENGINE_DEVICE", "cpu")
+    assert gpu_usable() is False

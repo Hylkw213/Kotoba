@@ -23,7 +23,7 @@ from textpipe.language import spoken_length
 from app.db import Database
 from app.services import audio_store, chunk_store, disk_space, mixed_voices, timings
 from app.services import scheduler as tunables  # tunables are read at call time
-from app.services.engines import EngineBadResponseError, EngineUnreachableError
+from app.services.engines import EngineBadResponseError, EngineTooBigError, EngineUnreachableError
 
 if TYPE_CHECKING:
     from app.services.scheduler.core import Scheduler
@@ -292,7 +292,7 @@ class JobRunner:
             # `next_job` stops handing out jobs under VRAM pressure; this
             # covers a job already dispatched when that flipped, so it
             # doesn't reload the engine the governor just unloaded.
-            if s.engines.books_wait(instance_id) and not (s.is_playing(doc_id) and s.engines.reads_without_gpu(instance_id)):
+            if s.engines.books_wait(instance_id) and not (s.is_playing(doc_id) and s.engines.listener_goes_on(instance_id)):
                 logger.debug("discarding job for %s/%s: the graphics card is full", doc_id, chunk_id)
                 return
 
@@ -446,6 +446,11 @@ class JobRunner:
                 await s._notify_doc_stuck_if_settled(doc_id, engine_id, voice_id)
             else:
                 await self.record_transient_failure(doc_id, chunk_id, instance_id, voice_id, speed, exc)
+        except EngineTooBigError as exc:
+            # Trying again won't help, nor would any other part of the book: no
+            # backoff, so that whoever waits hears it now. Until the voice does
+            # fit (`_rearm_too_big`).
+            await self._fail(doc_id, chunk_id, engine_id, voice_id, speed, str(exc))
         except audio_store.AudioWriteError as exc:
             # Disk full / read-only: not this part's fault (see
             # `record_transient_failure`), so no traceback.
@@ -578,6 +583,19 @@ class JobRunner:
             )
         except BaseException:  # noqa: BLE001 - best effort during cancellation/shutdown
             pass
+
+    async def _fail(
+        self, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float, error: str
+    ) -> None:
+        """Gives a part up until the user tries again."""
+        s = self._s
+        logger.warning("part failed: doc=%s chunk=%s engine=%s voice=%s: %s", doc_id, chunk_id, engine_id, voice_id, error)
+        await audio_store.set_status(s.db, doc_id, chunk_id, engine_id, voice_id, speed, "failed", error=error)
+        await s.bus.publish(
+            f"doc:{doc_id}", "chunk.failed",
+            {"chunk_id": chunk_id, "engine_id": engine_id, "voice_id": voice_id, "speed": speed, "error": error},
+        )
+        await s._notify_doc_stuck_if_settled(doc_id, engine_id, voice_id)
 
     async def record_transient_failure(
         self, doc_id: str, chunk_id: str, instance_id: str, voice_id: str, speed: float, exc: Exception
@@ -768,6 +786,28 @@ class JobRunner:
         rounds = s._rearm_rounds.get(key, 0)
         return max(1, math.ceil(_rearm_delay_s(rounds)))
 
+    async def _rearm_too_big(self, engine_id: str) -> bool:
+        """Another try for the parts that failed because their voice was too big
+        for the graphics card, once it isn't: Kotoba may use more of it now."""
+        s = self._s
+        if not s.engines.fits_now(engine_id):
+            return False
+        rows = list(await s.db.execute_fetchall(
+            "SELECT doc_id, chunk_id, voice_id, speed FROM chunk_audio "
+            "WHERE engine_id = ? AND status = 'failed' AND error LIKE ?",
+            (engine_id, EngineTooBigError.LIKE),
+        ))
+        for r in rows:
+            await audio_store.set_status(
+                s.db, r["doc_id"], r["chunk_id"], engine_id, r["voice_id"], r["speed"], "pending", attempts=0, error=None,
+            )
+            s.forget_chunk(r["doc_id"], r["chunk_id"])
+        if rows:
+            logger.info("engine %r fits on the graphics card now; trying %d part(s) again", engine_id, len(rows))
+        for doc_id in {r["doc_id"] for r in rows}:
+            await s._stuck.notify(doc_id)  # it isn't any more: the Queue page is told the same way
+        return bool(rows)
+
     async def maybe_rearm_transient_failures(self, engine_id: str) -> bool:
         """Called from the reserved instance's idle branch. Heals the case
         `reset_failed_for_engine` cannot see: `/health` stays fine (no
@@ -790,6 +830,9 @@ class JobRunner:
         cached = s.engines.get_cached(engine_id)
         if not cached or cached.get("availability") in ("unreachable", "error"):
             return False
+
+        if await self._rearm_too_big(engine_id):
+            return True
 
         cur = await s.db.execute(
             "SELECT doc_id, chunk_id, voice_id, speed, error FROM chunk_audio "

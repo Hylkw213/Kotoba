@@ -230,6 +230,17 @@ describe("QueueTab", () => {
     expect(head.querySelector('[role="progressbar"]')).toBeNull();
   });
 
+  it("says that it waits while the book's voice isn't running", async () => {
+    setGen(gen([item({ doc_id: "g1", state: "generating" })]));
+    h.state.engines = [{ id: "kokoro", availability: "unreachable" }, { id: "other", availability: "ready" }];
+    await mount();
+    expect(container.querySelector(".dl-hero-state")!.textContent).toBe("Waiting");
+    expect(container.querySelector(".dl-hero")!.textContent).toContain("Waiting for the voice to start again.");
+    h.state.engines = [{ id: "kokoro", availability: "ready" }, { id: "other", availability: "unreachable" }];
+    await rerender();
+    expect(container.querySelector(".dl-hero-state")!.textContent).toBe("Preparing");
+  });
+
   it("follows the book that is read on the CPU while the graphics card is full", async () => {
     vi.useFakeTimers();
     try {

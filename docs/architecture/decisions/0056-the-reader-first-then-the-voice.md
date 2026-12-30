@@ -96,11 +96,19 @@ nothing could be read before that.
    limit, and also after the voice was unloaded or its process started again: no
    part would be made that could tell. A voice that starts on the card doesn't
    wait here with a card that is nearly full: loading it is refused, as before.
-   With a card over its limit it waits, also when it can never fit; the banner
-   says what helps. What Kotoba's own voice takes on top of its need at rest,
+   Before its first load it says "cpu", like one that will really run there:
+   `/health`'s `gpu_usable` tells them apart, once an engine here has loaded
+   PyTorch. Until then such a voice doesn't wait, and loading it tells: a wait
+   for a card it can't use might never end.
+   With a card over its limit it waits, and the banner says what helps. One that
+   needs more than Kotoba may ever use there doesn't: its parts fail, and say how
+   much it needs, until Kotoba may use enough: then they are made after all. What it was seen to hold isn't enough for that, when the number
+   in `engines.yaml` does fit: it is loaded again, which corrects it. What Kotoba's own voice takes on top of its need at rest,
    while it speaks, doesn't put the card over its limit, though it can use some
    of the memory to keep free then. That goes for one voice at a time, or several
-   would go far over it together. `tests/test_books_wait.py` has every case.
+   would go far over it together. Books go on once there is room to spare again;
+   who listens to a voice that is still on the card as soon as the card is under
+   its limit. `tests/test_books_wait.py` has every case.
 
 ## Consequences
 
