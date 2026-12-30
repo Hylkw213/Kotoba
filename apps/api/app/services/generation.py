@@ -312,6 +312,7 @@ async def _generation_item(
     position: int,
     state: Literal["generating", "queued", "failed"],
     rate: float | None,
+    voice_down: bool,
 ) -> GenerationItem:
     """Shared per-doc row builder for both `items` entries and
     `playing_item` below -- counts always come from `audio_store.
@@ -345,6 +346,7 @@ async def _generation_item(
         fraction=fraction,
         remaining=remaining,
         eta_s=(remaining / rate) if rate else None,
+        waits_for_voice=voice_down and state != "failed",
     )
 
 
@@ -385,6 +387,9 @@ async def queue_state(app: FastAPI) -> GenerationState:
     rate = scheduler.recent_chunk_rate()
     downloads_paused = scheduler.downloads_paused
 
+    def voice_down(engine_id: str) -> bool:
+        return (engines.get_cached(engine_id) or {}).get("availability") == "unreachable"
+
     items: list[GenerationItem] = []
     remaining_total = 0
     for position, row in enumerate(rows):
@@ -393,7 +398,7 @@ async def queue_state(app: FastAPI) -> GenerationState:
         # queued book never does, grace window or not.
         generating = row["id"] in active_ids and (not downloads_paused or row["id"] == playing_doc_id)
         state = "generating" if generating else "queued"
-        item = await _generation_item(db, row, position, state, rate)
+        item = await _generation_item(db, row, position, state, rate, voice_down(row["engine_id"]))
         if item.state != "failed":
             remaining_total += item.remaining
         items.append(item)
@@ -422,7 +427,7 @@ async def queue_state(app: FastAPI) -> GenerationState:
         if prow is not None:
             # position=-1: meaningless sentinel, this doc isn't in the
             # queue at all -- see GenerationItem.position's docstring.
-            playing_item = await _generation_item(db, prow, -1, "generating", rate)
+            playing_item = await _generation_item(db, prow, -1, "generating", rate, voice_down(prow["engine_id"]))
 
     # `active_doc_id`: single primary for a caller that doesn't walk
     # `items`/`playing_item` itself (see GenerationState's docstring) --

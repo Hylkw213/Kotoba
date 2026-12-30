@@ -38,7 +38,7 @@ const { createEnginePackages } = require("./enginepackages");
 
 const MIN_FREE_RAM_BYTES = 1.5 * 1024 ** 3;
 const BACKOFF_MS = 30_000;
-// Kokoro is started again at once, unless it also stopped this short a time ago.
+// Kokoro and extras are started again at once, unless one also stopped this short a time ago.
 const STEADY_MS = 60_000;
 const HEALTHY_TIMEOUT_MS = 180_000;
 
@@ -70,6 +70,7 @@ function createEngines({
   const noStartUntil = new Map(); // engine id -> when its first process may start again
   const exitedAt = new Map(); // engine id -> when its first process last exited by itself
   let noExtraUntil = 0;
+  let extraExitedAt = -Infinity; // when an extra last exited by itself
   let stopped = false;
   let busy = false;
   const warmed = new Set(); // engines the api was asked to load ahead of time
@@ -161,7 +162,13 @@ function createEngines({
   function forgetDead() {
     for (const p of started.filter((q) => q.running && !procs.isRunning(q.name))) {
       forget(p);
-      if (p.k > 1) continue; // replaced at once if there is still room for it
+      if (p.k > 1) {
+        // Replaced at once if there is still room for it, unless another one
+        // stopped a moment ago: they could go on like that.
+        if (now() - extraExitedAt < STEADY_MS) backOff(p);
+        extraExitedAt = now();
+        continue;
+      }
       const before = exitedAt.get(p.engineId) ?? -Infinity;
       exitedAt.set(p.engineId, now());
       if (alwaysRuns(p.engineId) && now() - before >= STEADY_MS) {

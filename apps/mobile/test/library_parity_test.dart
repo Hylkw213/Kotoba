@@ -34,15 +34,20 @@ DocSummary book(
   collectionIds: collections,
 );
 
-DesktopQueueItem queued(String id, {String state = 'queued', int pos = 1}) =>
-    DesktopQueueItem(
-      docId: id,
-      title: id,
-      position: pos,
-      state: state,
-      total: 10,
-      ready: 4,
-    );
+DesktopQueueItem queued(
+  String id, {
+  String state = 'queued',
+  int pos = 1,
+  bool waitsForVoice = false,
+}) => DesktopQueueItem(
+  docId: id,
+  title: id,
+  position: pos,
+  state: state,
+  total: 10,
+  ready: 4,
+  waitsForVoice: waitsForVoice,
+);
 
 class _Api extends FakeApi {
   _Api(this.docs, {this.queue = const DesktopQueue()});
@@ -217,6 +222,22 @@ void main() {
         'Preparing 40%',
       );
       expect(queueStatus(queued('a', state: 'failed')), "Couldn't finish");
+      final waits = queued('a', waitsForVoice: true);
+      expect(queueStatus(waits), 'Waiting for the voice');
+      expect(queueStatus(waits, paused: true), 'Paused');
+    });
+
+    test("the Downloads tab says when the computer's voice isn't running", () {
+      const says = 'Waiting for the voice to start';
+      const on = DesktopQueue();
+      final waits = queued('a', waitsForVoice: true);
+      expect(queueItemMeta(waits, on), says);
+      expect(queueItemMeta(queued('a'), on), '40% prepared');
+      expect(queueItemMeta(waits, const DesktopQueue(paused: true)), 'On hold');
+      expect(
+        queueItemMeta(waits, const DesktopQueue(downloadsPaused: true)),
+        'Paused on your computer',
+      );
     });
 
     test('a held queue still shows the book that is listened to', () {

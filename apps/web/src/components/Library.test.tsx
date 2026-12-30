@@ -97,6 +97,7 @@ function generationWith(
             fraction: 0.2,
             remaining: 8,
             eta_s: null,
+            waits_for_voice: false,
           },
         ]
       : [],

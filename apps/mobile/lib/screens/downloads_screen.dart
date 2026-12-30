@@ -515,7 +515,7 @@ class _BarPct extends StatelessWidget {
 }
 
 /// The computer's side in a few words, for a row's quiet line: "about
-/// 8 min left", "62% prepared", "Waiting".
+/// 8 min left", "62% prepared", "Waiting for the voice to start", "Waiting".
 String queueItemMeta(DesktopQueueItem i, DesktopQueue q) {
   if (i.isFailed) return 'Some of it could not be prepared';
   if (i.isGenerating) {
@@ -528,6 +528,7 @@ String queueItemMeta(DesktopQueueItem i, DesktopQueue q) {
   }
   if (q.paused) return 'On hold';
   if (q.downloadsPaused) return 'Paused on your computer';
+  if (i.waitsForVoice) return 'Waiting for the voice to start';
   return i.ready > 0 ? '${wholePercent(i.fraction)}% prepared' : 'Waiting';
 }
 

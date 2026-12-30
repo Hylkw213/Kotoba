@@ -2231,6 +2231,11 @@
               }
             ],
             "title": "Voice Id"
+          },
+          "waits_for_voice": {
+            "default": false,
+            "title": "Waits For Voice",
+            "type": "boolean"
           }
         },
         "required": [
