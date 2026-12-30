@@ -117,6 +117,9 @@ run_the_check = startup_repairs.run_normalization_fixes  # `client` replaces it
 async def _old_version_book(app, doc_id: str, *, queued: bool, parts: int = 2) -> None:
     """All of it made in two voices by an older version, that said its first
     part differently. The book is in the second one now."""
+    # The app's own scheduler would make the changed parts at the same time as
+    # the test does, and say `synthesizing` over its `ready`.
+    app.state.scheduler.set_downloads_paused(True)
     texts = ["buy Nasser\u02bcs body", *(f"Nothing odd here, part {i}." for i in range(1, parts))]
     chunks = [
         {"id": f"c{i}", "index": i, "block_id": "b", "sentence_ids": [f"s{i}"], "language": "en", "text": t,
