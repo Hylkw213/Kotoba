@@ -173,6 +173,27 @@ test("handleRequest e2e: JSON request gets Host/token, no Origin; Range gets 206
   });
 });
 
+test("handleRequest while the api starts: what needs it waits, the page doesn't", async () => {
+  const asked = [];
+  const httpRequest = (o) => {
+    asked.push(o.path);
+    const req = /** @type {any} */ (new (require("node:events").EventEmitter)());
+    req.destroy = () => {};
+    req.end = () => setImmediate(() => req.emit("error", new Error("reached")));
+    return req;
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-start-"));
+  fs.writeFileSync(path.join(dir, "index.html"), "<html></html>");
+  let ready = /** @type {(v?: unknown) => void} */ (() => {});
+  const opts = { socketPath: "/s", token: "t", distDir: dir, httpRequest, apiReady: new Promise((r) => (ready = r)) };
+  const books = scheme.handleRequest(new Request("kotoba://app/api/docs"), opts);
+  assert.equal((await scheme.handleRequest(new Request("kotoba://app/"), opts)).status, 200);
+  assert.deepEqual(asked, []);
+  ready();
+  assert.equal((await books).status, 502);
+  assert.deepEqual(asked, ["/api/docs"]);
+});
+
 test("handleRequest during first-run setup (no socket yet): /api answers 503, the page still loads", async () => {
   const distDir = makeDist();
   const opts = { socketPath: null, token: "t", distDir, coverCache: null };

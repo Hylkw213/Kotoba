@@ -12,6 +12,7 @@ import {
   TextButton,
   useOutsidePress,
 } from "../ui";
+import { useFirstBooks } from "../lib/firstBooks";
 import { prefetchCovers } from "../lib/coverCache";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "../store/reader";
@@ -687,6 +688,7 @@ export function Library({
   const hasOtherModel = useModelsStore((s) => s.models.some((m) => m.optional));
   const hasPrepareChoice = hasOtherModel || engines.some((e) => e.voices.length > 1);
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const firstBooks = useFirstBooks();
   const [learningDocId, setLearningDocId] = useState<string | null>(null);
   const [pairingDocId, setPairingDocId] = useState<string | null>(null);
   const bookWords = useBookWords();
@@ -710,7 +712,10 @@ export function Library({
     const waiting = readyDocsKey.split(",");
     let stopped = false;
     const next = async () => {
-      for (let id = waiting.shift(); id && !stopped; id = waiting.shift()) await refreshSynthesisProgress(id);
+      for (let id = waiting.shift(); id && !stopped; id = waiting.shift()) {
+        while (useReaderStore.getState().docLoading) await new Promise((r) => setTimeout(r, 100));
+        await refreshSynthesisProgress(id);
+      }
     };
     for (let i = 0; i < 6; i++) void next();
     return () => {
@@ -770,6 +775,13 @@ export function Library({
   const importable = allDocuments.filter((d) => d.status !== "failed");
   const readyCount = importable.filter((d) => d.status === "ready").length;
 
+  let left = firstBooks;
+  const drawn = (docs: Document[]) => {
+    const some = left < docs.length ? docs.slice(0, left) : docs;
+    left -= some.length;
+    return some;
+  };
+
   return (
     <>
       {readyCount < importable.length && (
@@ -814,9 +826,10 @@ export function Library({
           : []),
         ...(isFolded(section) ? [] : [section.docs.map((d) => d.id)]).map((ids) => {
         const reorder = selecting ? undefined : onReorder;
+        const docs = drawn(section.docs);
         return (
         <OrderedCards key={`cards:${section.key}`} ids={ids} onReorder={reorder}>
-        {(dragProps) => section.docs.map((doc) => {
+        {(dragProps) => docs.map((doc) => {
         const card = `${section.key}/${doc.id}`;
         const queueItem = generationQueueItem(generation, doc.id);
         const prepared =

@@ -448,6 +448,12 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   openDocument: async (id: string) => {
     openStartedAt = Date.now();
     set({ docLoading: true, error: null, openError: null, currentDocId: id, currentDoc: null, text: null, chunks: [], textPartial: false, extraction: null });
+    // Asked for together when the library says the book is there. Not for one
+    // that is still being read in: its text could be older than what `doc`
+    // says about it.
+    const bookText = () => Promise.all([api.getDocumentText(id), api.getDocumentChunks(id)]);
+    const early = get().documents.find((d) => d.id === id)?.status === "ready" ? bookText() : null;
+    early?.catch(() => {}); // it counts where it is awaited
     try {
       const doc = await api.getDocument(id);
       // Stale-response guard: the user may have clicked another document (or
@@ -457,10 +463,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       trashedIds.delete(id); // it is there again: restored on another device
       set({ currentDoc: doc });
       if (isReadable(doc)) {
-        const [text, chunksResp] = await Promise.all([
-          api.getDocumentText(id),
-          api.getDocumentChunks(id),
-        ]);
+        const [text, chunksResp] = await (early ?? bookText());
         if (get().currentDocId !== id) return; // superseded while fetching text/chunks
         set({
           text,

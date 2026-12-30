@@ -225,6 +225,32 @@ async def test_backfill_covers_is_idempotent(client, data_dir):
     assert second == 0  # already has a cover.* file -- skipped fast, nothing regenerated
 
 
+async def test_backfill_covers_looks_once_for_a_cover_that_isnt_there(client, data_dir, monkeypatch):
+    """Every start would open each of those books again."""
+    db = client.app.state.db
+    doc_dir = data_dir / "docs" / "doc-plain"
+    doc_dir.mkdir(parents=True)
+    (doc_dir / "source.txt").write_text("No cover here.")
+    await write(
+        db,
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES ('doc-plain', 'x', 'x.txt', 'ready', '2024-01-01T00:00:00Z')"
+    )
+    looked = []
+
+    async def run(_fn, src, _doc_dir):
+        looked.append(src)
+
+    monkeypatch.setattr(startup_repairs.book_checks, "run", run)
+    assert await startup_repairs.backfill_covers(db, data_dir / "docs") == 0
+    assert await startup_repairs.backfill_covers(db, data_dir / "docs") == 0
+    assert len(looked) == 1
+
+    (doc_dir / "source.txt").write_text("Another file now, so it is looked at again.")
+    await startup_repairs.backfill_covers(db, data_dir / "docs")
+    assert len(looked) == 2
+
+
 async def test_backfill_covers_skips_doc_with_no_source_file(client, data_dir):
     db = client.app.state.db
     doc_dir = data_dir / "docs" / "doc-no-source"

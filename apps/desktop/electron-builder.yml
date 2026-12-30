@@ -18,6 +18,10 @@ directories:
   buildResources: build
   output: dist
 
+# Linux: the executable is a small script that starts the api and Electron at
+# the same moment (build/launcher.sh, ADR 0057).
+afterPack: build/after-pack.js
+
 # The app's own source is listed here. Its few runtime npm dependencies
 # (selfsigned, qrcode: the phone companion, ADR 0032) are
 # in package.json "dependencies", which electron-builder bundles from
@@ -127,6 +131,7 @@ linux:
 # .pacman here is for scripts/install-app.sh; Arch users get the AUR one.
 # See ADR 0027.
 deb:
+  appArmorProfile: build/apparmor-profile.tpl
   synopsis: Local, offline EPUB and PDF reader that reads aloud
   depends:
     - libgtk-3-0

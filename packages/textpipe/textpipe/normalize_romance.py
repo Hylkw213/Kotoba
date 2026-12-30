@@ -13,8 +13,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 
-from num2words import num2words
-
 _UPPER = "A-ZÀ-ÖØ-Þ"
 _VULGAR = {
     "1/2": "½", "1/3": "⅓", "2/3": "⅔", "1/4": "¼", "3/4": "¾", "1/5": "⅕", "1/8": "⅛", "3/8": "⅜", "5/8": "⅝", "7/8": "⅞",
@@ -194,6 +192,8 @@ def rules(language: str) -> tuple[str, Callable[[re.Match[str]], str]] | None:
             number = int(numeral[0]) if numeral[0].isdigit() else _roman(numeral[0])
             if number == 1:
                 return "première" if text.endswith("ère") else "premier" if text.endswith("er") else text
+            from num2words import num2words
+
             return num2words(number, lang="fr", to="ordinal").replace("vingtsième", "vingtième")
         if kind == "x_reais":
             amount = re.fullmatch(r"R\$\s?([\d.]+)(?:,(\d+))?(?:\s(\w+))?", text)

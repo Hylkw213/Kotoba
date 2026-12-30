@@ -181,11 +181,12 @@ function linkDevSource(pythonPath, repoDir, platform = process.platform) {
 // version's containers ran as root, so upgrading from it leaves a
 // root-owned data/models tree the native processes can't write to; the
 // app checks this up front instead of failing halfway (a database write,
-// a model download). Doesn't follow symlinks.
-function firstNotOwned(dirs, uid) {
+// a model download). Doesn't follow symlinks. `deep: false` looks no further
+// than what is right in `dirs`.
+function firstNotOwned(dirs, uid, { deep = true } = {}) {
   const stack = [...dirs];
   while (stack.length) {
-    const p = stack.pop();
+    const p = /** @type {string} */ (stack.pop());
     let st;
     try {
       st = fs.lstatSync(p);
@@ -193,7 +194,7 @@ function firstNotOwned(dirs, uid) {
       continue; // vanished, or not there yet
     }
     if (st.uid !== uid) return p;
-    if (st.isDirectory()) {
+    if (st.isDirectory() && (deep || dirs.includes(p))) {
       try {
         for (const name of fs.readdirSync(p)) stack.push(path.join(p, name));
       } catch {
@@ -244,10 +245,11 @@ function firstNotWritable(dirs, fsImpl = fs) {
 
 // What the start-error screen says when Kotoba can't write to its folders,
 // or null when it can (#244): { text, advice, details, command?, buttons }
-// for fail() in main.js. `uid` null (Windows) skips the owner check.
-function folderProblem(dirs, { uid = null, user = "", fsImpl = fs } = {}) {
+// for fail() in main.js. `uid` null (Windows) skips the owner check; `deep`:
+// see firstNotOwned.
+function folderProblem(dirs, { uid = null, user = "", fsImpl = fs, deep = true } = {}) {
   const buttons = [{ id: "retry", label: "Check again" }];
-  const notOwned = uid === null ? null : firstNotOwned(dirs, uid);
+  const notOwned = uid === null ? null : firstNotOwned(dirs, uid, { deep });
   if (notOwned) {
     return {
       text: "Kotoba can't write to its own files",

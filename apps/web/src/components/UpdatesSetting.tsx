@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AvailableUpdate, InstallState, UpdatesBridge, UpdatesState } from "../lib/desktop";
-import { UPDATE_MARK_EVENT } from "./useAvailableUpdate";
+import { UPDATE_MARK_EVENT, UPDATES_GROUP_ID } from "./useAvailableUpdate";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { VersionList } from "./VersionList";
 import { Button, ButtonRow, ErrorText, Hint, InlineConfirm, ProgressBar, Switch } from "../ui";
@@ -112,9 +112,6 @@ export function InstallUpdate({
     </div>
   );
 }
-
-/** What a notice about a new version scrolls Settings to. */
-export const UPDATES_GROUP_ID = "settings-updates";
 
 /** Desktop only: the Updates group in Settings > General (ADR 0039). Nothing here uses the network
  * except the buttons and, once turned on, the weekly check. */

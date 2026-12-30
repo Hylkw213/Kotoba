@@ -125,8 +125,9 @@ on copies; its baseline of raw elements per file only ever goes down.
 ## Desktop app (`apps/desktop`)
 
 The Electron app that packages Kotoba as a normal Linux app: install it,
-open it, a splash screen shows until the api answers, the Kokoro engine starts
-behind the open window (ADR 56: never make the window wait for the voice), close
+open it, the window shows the books at once while the api still starts (ADR 57:
+nothing may be added to the way to a readable book), the Kokoro engine starts
+behind it (ADR 56: never make the window wait for the voice), close
 the window and they stop. No terminal, no tray icon, nothing left running.
 Since ADR 28 it uses **no Docker**, and since ADR 30 **no TCP port** (the desktop opens no ports at all; the phone companion connects out to the phone, ADR 32): the api and
 engine listen on unix sockets (`$XDG_RUNTIME_DIR/kotoba/{api,engine}.sock`) and

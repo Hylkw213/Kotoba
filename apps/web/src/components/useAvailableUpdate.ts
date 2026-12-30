@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { getDesktopBridge } from "../lib/desktop";
 
+/** The group in Settings, to scroll to. */
+export const UPDATES_GROUP_ID = "settings-updates";
+
 /** Settings > Updates says which version to mark (a string, or null), after
  * a check, a skip or a switch there. */
 export const UPDATE_MARK_EVENT = "kotoba:update-mark";

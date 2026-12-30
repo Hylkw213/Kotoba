@@ -68,6 +68,17 @@ test("firstNotOwned: null when everything is ours, missing dirs ignored", () => 
   assert.equal(firstNotOwned([path.join(home, "a"), path.join(home, "nope")], process.getuid()), null);
 });
 
+test("firstNotOwned: deep: false looks at the folders and what is right in them", (t) => {
+  const home = tmpHome();
+  fs.mkdirSync(path.join(home, "a", "b"), { recursive: true });
+  fs.writeFileSync(path.join(home, "a", "b", "f"), "");
+  const seen = [];
+  const lstat = fs.lstatSync;
+  t.mock.method(fs, "lstatSync", (p, ...rest) => (seen.push(path.relative(home, String(p))), lstat(p, ...rest)));
+  assert.equal(firstNotOwned([path.join(home, "a")], process.getuid(), { deep: false }), null);
+  assert.deepEqual(seen, ["a", "a/b"]);
+});
+
 test("firstNotOwned: reports the first entry owned by someone else", () => {
   const home = tmpHome();
   fs.mkdirSync(path.join(home, "a", "b"), { recursive: true });

@@ -326,6 +326,7 @@ async function serveCover(request, ctx, cache, id, v) {
   const headers = (type, len) => ({ "content-type": type, "content-length": String(len), "cache-control": COVER_CACHE_CONTROL });
   const hit = await cache.get(id, v);
   if (hit) return new Response(hit.data, { status: 200, headers: headers(hit.type, hit.data.length) });
+  await ctx.apiReady;
   const res = await proxyToSocket(request, ctx);
   if (res.status !== 200) return res;
   const data = Buffer.from(await res.arrayBuffer());
@@ -350,7 +351,8 @@ function isMainOnly(pathname) {
 // protocol.handle("kotoba", (request) => handleRequest(request, opts))
 // `devServer` (dev mode only) sends everything but /api/* to Vite instead of
 // `distDir`.
-async function handleRequest(request, { socketPath, token, distDir, httpRequest, devServer, coverCache }) {
+// `apiReady`: resolves once the api answers; what needs it waits until then.
+async function handleRequest(request, { socketPath, token, distDir, httpRequest, devServer, coverCache, apiReady }) {
   let url;
   try {
     url = new URL(request.url);
@@ -366,10 +368,11 @@ async function handleRequest(request, { socketPath, token, distDir, httpRequest,
   if (coverCache && request.method === "GET") {
     const m = COVER_RE.exec(url.pathname);
     const v = url.searchParams.get("v");
-    if (m && v !== null && /^\d+$/.test(v)) return serveCover(request, { socketPath, token, url, httpRequest }, coverCache, m[1], v);
+    if (m && v !== null && /^\d+$/.test(v)) return serveCover(request, { socketPath, token, url, httpRequest, apiReady }, coverCache, m[1], v);
   }
   if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
     if (isMainOnly(url.pathname)) return new Response("Forbidden", { status: 403 });
+    await apiReady;
     return proxyToSocket(request, { socketPath, token, url, httpRequest });
   }
   if (devServer) return proxyToDevServer(request, { devServer, url, httpRequest });

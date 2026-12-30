@@ -1,12 +1,10 @@
-"""What `app.startup` brings up to date in the stored books at every start: titles
-and covers before the app opens, and chunks from before a change in how they are
-made while it is in use. Each is idempotent. Reading every book's text at every start took seconds with a big
+"""What `app.startup` brings up to date in the stored books at every start, while the app is in use: titles, covers, and chunks
+from before a change in how they are made. Each is idempotent. Reading every book's text at every start took seconds with a big
 library, so `_Checked` keeps which files were found in order.
 
 Title backfill: `documents.title` used to be set once, at upload, to the
 filename stem, and never touched again -- see `resolve_title` for the fix
-(applied going forward inside `run_extraction`). `backfill_titles`, called
-once from `app.main`'s lifespan right after the DB opens, applies the same
+(applied going forward inside `run_extraction`). `backfill_titles` applies the same
 rule retroactively to already-`ready` docs whose title still equals their
 filename stem, using each doc's already-written `text.json` (no need to
 re-run extraction). It's idempotent: a doc whose title has already been
@@ -28,7 +26,7 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -39,7 +37,8 @@ from app.atomic_write import temp_beside, write_atomic
 from app.config import get_docs_dir
 from app.db import Database
 from app.services import audio_store, book_checks, chunk_store, doc_language, generation, mixed_voices, pronunciation, shutdown, text_checks, unsettled
-from app.services.covers import generate_cover
+from app.services.covers import generate_cover_in_worker
+from app.services.events import GLOBAL_TOPIC
 from app.services.extraction import resolve_title
 from app.services.source_files import filename_name, source_path
 
@@ -112,6 +111,10 @@ class _Checked:
             _log.warning("couldn't keep which books were checked", exc_info=True)
 
 
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 async def backfill_titles(db: Database, docs_dir: Path) -> int:
     """One-off, idempotent backfill for docs extracted before `resolve_title`
     started being applied in `run_extraction`: for every `ready` doc whose
@@ -119,14 +122,14 @@ async def backfill_titles(db: Database, docs_dir: Path) -> int:
     already-written `data/docs/<id>/text.json` (no re-extraction needed).
     A PDF's leftover title ("Microsoft Word - 10000.doc", from before
     `textpipe.pdf_info`) becomes the filename stem. A title the user typed stays, or comes back.
-    Called once at app startup (see `app.main`'s lifespan). Returns the
+    Called once per start (`run_book_backfills`). Returns the
     number of documents updated, purely so the caller can log it."""
     from textpipe.pdf_info import pdf_title
 
     cur = await db.execute("SELECT id, title, filename, title_override FROM documents WHERE status = 'ready'")
     rows = await cur.fetchall()
     new_titles: list[tuple[str, str, str]] = []  # (new, id, old)
-    checked = _Checked(docs_dir, "titles")
+    checked = await asyncio.to_thread(_Checked, docs_dir, "titles")
     for row in rows:
         doc_id, title, filename = row["id"], row["title"], row["filename"]
         stem = filename_name(filename).stem or "Untitled"
@@ -160,7 +163,7 @@ async def backfill_titles(db: Database, docs_dir: Path) -> int:
             stamp = checked.stamp(text_path, title, filename)
             if checked.was_fine(doc_id, stamp):
                 continue
-            extracted_title = json.loads(text_path.read_text(encoding="utf-8")).get("title", "")
+            extracted_title = (await asyncio.to_thread(_read_json, text_path)).get("title", "")
         except (OSError, ValueError):
             continue
         if is_pdf:
@@ -177,19 +180,15 @@ async def backfill_titles(db: Database, docs_dir: Path) -> int:
     return len(new_titles)
 
 
-async def backfill_covers(db: Database, docs_dir: Path) -> int:
+@book_checks.with_worker
+async def backfill_covers(db: Database, docs_dir: Path, *, on_made: Callable[[str], Awaitable[None]] | None = None) -> int:
     """One-off, idempotent backfill for docs whose directory predates the
     cover-thumbnail feature: for every document row, generates
     `data/docs/<id>/cover.<ext>` from its already-stored `source.pdf`/
-    `source.epub` if one doesn't already exist. Called once at app
-    startup (see `app.main`'s lifespan), right after `backfill_titles` --
-    deliberately BEFORE `extraction_pool.init_pool()` runs, so unlike
-    `run_extraction`'s own cover generation (which always goes through the
-    extraction process pool), this calls `generate_cover` directly,
-    synchronously, in-process. That's fine: this is a startup-only cost,
-    a doc that already has a cover skips almost for free (one `Path.glob`
-    call, no textpipe import even needed), and a single page render / EPUB
-    image fetch is only a few hundred ms (see `textpipe.covers`).
+    `source.epub` if one doesn't already exist, in the worker process of
+    the one-time checks. A book without a cover to find is remembered
+    (`_Checked`), or every start would open each of those again.
+    `on_made` hears of each cover made.
 
     Idempotent the same way `backfill_titles` is: a doc that already has a
     `cover.*` file (generated by this backfill, or by a normal
@@ -202,18 +201,64 @@ async def backfill_covers(db: Database, docs_dir: Path) -> int:
     cur = await db.execute("SELECT id FROM documents WHERE status NOT IN ('uploaded', 'extracting')")
     rows = await cur.fetchall()
     generated = 0
-    for row in rows:
-        doc_id = row["id"]
-        doc_dir = docs_dir / doc_id
-        if any(doc_dir.glob("cover.*")):
-            continue
-        try:
-            src = source_path(doc_dir)
-        except FileNotFoundError:
-            continue
-        if generate_cover(src, doc_dir) is not None:
+
+    def without_cover() -> list[tuple[str, Path]]:
+        out = []
+        for row in rows:
+            doc_dir = docs_dir / row["id"]
+            if any(doc_dir.glob("cover.*")):
+                continue
+            try:
+                out.append((row["id"], source_path(doc_dir)))
+            except FileNotFoundError:
+                continue
+        return out
+
+    checked = await asyncio.to_thread(_Checked, docs_dir, "covers")
+    complete = False
+    try:
+        for doc_id, src in await asyncio.to_thread(without_cover):
+            try:
+                stamp = checked.stamp(src)
+                if checked.was_fine(doc_id, stamp):
+                    continue
+                made = await book_checks.run(generate_cover_in_worker, str(src), str(docs_dir / doc_id))
+            except (OSError, book_checks.NoAnswer):
+                continue  # the next start tries again
+            if made is None:
+                checked.fine(doc_id, stamp)
+                continue
             generated += 1
+            if on_made is not None:
+                await on_made(doc_id)
+        complete = True
+    finally:
+        checked.save(complete=complete)
     return generated
+
+
+# The first moments are for opening a book.
+BOOK_BACKFILLS_AFTER_S = 5.0
+
+
+async def run_book_backfills(app: Any) -> None:
+    """Background task of the api (`app.startup`): never raises. The window
+    shows what changes as it does."""
+    await asyncio.sleep(BOOK_BACKFILLS_AFTER_S)
+    db, bus, docs_dir = app.state.db, app.state.bus, get_docs_dir()
+    try:
+        if await backfill_titles(db, docs_dir):
+            await bus.publish(GLOBAL_TOPIC, "settings.changed", {"reason": "books"})
+    except Exception:
+        _log.warning("bringing the books' titles up to date failed", exc_info=True)
+
+    async def made(doc_id: str) -> None:
+        await bus.publish(GLOBAL_TOPIC, "cover.ready", {"doc_id": doc_id})
+
+    try:
+        await backfill_covers(db, docs_dir, on_made=made)
+    except Exception:
+        _log.warning("making missing covers failed", exc_info=True)
 
 
 def _repair_sync(path: Path, book_language: str | None, out: Path) -> list[str] | None:

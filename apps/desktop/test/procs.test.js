@@ -88,7 +88,7 @@ test("procs: specs -- both on unix sockets, api pointed at the engine, both on t
   assert.equal(engine.env.ENGINE_HOST, undefined);
   assert.equal(engine.env.ENGINE_DEVICE, "cpu");
   assert.equal(engine.env.HF_TOKEN, "t");
-  assert.deepEqual(api.args, ["-m", "uvicorn", "app.main:app", "--uds", "/r/api.sock"]);
+  assert.deepEqual(api.args, ["-m", "app.serve", "--uds", "/r/api.sock"]);
   assert.equal(api.env.KOTOBA_ALLOWED_HOSTS, "kotoba");
   assert.equal(api.env.ENGINE_UDS, "/r/engine.sock");
   assert.equal(api.env.ENGINE_URL_KOKORO, "http://kotoba");
@@ -255,7 +255,7 @@ test("procs: reload adds --reload and a --reload-dir per dir to the api only", (
   assert.deepEqual(api.args, ["-m", "uvicorn", "app.main:app", "--uds", "/r/api.sock", "--reload", "--reload-dir", "/repo/apps/api/app", "--reload-dir", "/repo/packages/textpipe/textpipe", "--timeout-graceful-shutdown", "1"]);
   assert.deepEqual(engine.args, ["-m", "common.run"]);
   const [, plain] = bothSpecs(base);
-  assert.deepEqual(plain.args, ["-m", "uvicorn", "app.main:app", "--uds", "/r/api.sock"]);
+  assert.deepEqual(plain.args, ["-m", "app.serve", "--uds", "/r/api.sock"]);
 });
 
 test("procs: output arriving after exit (before close) is logged, not a write-after-end", async () => {

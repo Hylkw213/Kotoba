@@ -177,8 +177,8 @@ function engineSpec({ python, sock, engineId = "kokoro", name = engineName(engin
 // KOTOBA_ENGINES / KOTOBA_DEVICE tell it which models to show at all.
 function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null, logDir = null, appVersion = null, modelSocks = {} }) {
   const selfPicked = (ep) => isTcp(ep) && ep.port === 0;
-  const apiArgs = selfPicked(apiSock) && !reload
-    ? ["-m", "app.serve", "--host", apiSock.host]
+  const apiArgs = !reload && (selfPicked(apiSock) || !isTcp(apiSock))
+    ? ["-m", "app.serve", ...(isTcp(apiSock) ? ["--host", apiSock.host] : ["--uds", apiSock])]
     : ["-m", "uvicorn", "app.main:app", ...(isTcp(apiSock) ? ["--host", apiSock.host, "--port", String(apiSock.port)] : ["--uds", apiSock]), ...(reload ? ["--reload", ...reload.apiDirs.flatMap((d) => ["--reload-dir", d]), "--timeout-graceful-shutdown", "1"] : [])];
   const common = {
     ...baseEnv,
@@ -539,7 +539,7 @@ function createProcs({
   // process up() started has exited (no point waiting out the timeout then).
   // That is the api, and on Windows the engine: nothing starts that one again.
   // It isn't waited for, only seen to be gone.
-  async function waitHealthy(timeoutMs, pollMs = 100) {
+  async function waitHealthy(timeoutMs, pollMs = 15) {
     const until = Date.now() + timeoutMs;
     const allRun = () => specs.every((s) => running.has(s.name));
     while (true) {
@@ -617,4 +617,4 @@ function createProcs({
   return { killStale, up, waitHealthy, down, logs, startExtra, stopExtra, isRunning, waitEngineHealthy, waitPort };
 }
 
-module.exports = { createProcs, processSpecs, engineSpec, ROCM_ENV, CUDA_ENV, winReadCmdline, winKillTree };
+module.exports = { createProcs, processSpecs, engineSpec, defaultIsAlive, ROCM_ENV, CUDA_ENV, winReadCmdline, winKillTree };
