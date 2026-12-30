@@ -21,7 +21,8 @@ Algorithm (`next_desired`, pure, unit-tested):
   graphics card (`host_load.py`: a game, a video editor). The pool frees
   the card for it: held at one engine (reason `busy`) once two samples in
   a row (`HOST_SAMPLE_S` apart) show other programs over `HOST_GPU_BUSY`
-  of its time, until `HOST_QUIET_S` without that.
+  of its time, until `HOST_QUIET_S` without that. Nor while the voice keeps
+  off the card because it died there (`crashed`, ADR 56).
 - `want` = `cap` while a queued book (background synthesis, not playing,
   not stuck on failed parts) is waiting, else 1. The pool prepares one book
   at a time with every engine on it (ADR 36): one Kokoro process runs
@@ -83,8 +84,9 @@ snapshot's `ram_fits` says how many engines fit, for Settings' warning.
 
 `per_engine_mb` is what ONE MORE engine would hold: the smallest loaded
 instance's `vram_used_mb`, but no more than the largest any instance held
-when the scaler first saw it loaded (a fresh engine). A busy engine's cache
-grows toward its peak (one lone engine reached 8.5 GB), and pricing the
+when the scaler first saw it loaded (a fresh engine). Only instances on the
+card count: one on the CPU, or still moving to the card (ADR 56), holds less.
+A busy engine's cache grows toward its peak (one lone engine reached 8.5 GB), and pricing the
 next engine at that kept the pool at 1 with ~5 GB to spare. Falls back to
 the engine's expected VRAM when nothing is loaded.
 """
@@ -101,7 +103,7 @@ from typing import Any, Callable
 
 from app.config import DEFAULT_RAM_MB, get_data_dir
 from app.db import Database
-from app.services.engines import MAX_POOL_SIZE, EngineManager
+from app.services.engines import MAX_POOL_SIZE, EngineInstance, EngineManager
 from app.services.host_load import HostLoad
 from app.services.events import GLOBAL_TOPIC, EventBus
 
@@ -355,23 +357,26 @@ class EngineScaler:
         self._reset_throughput()
         self._fresh_mb.clear()
 
+    def _vram_held(self, instance: EngineInstance) -> float | None:
+        """What this instance holds, once all of it is on the card."""
+        cache = instance.cache
+        if not cache or not cache.get("loaded") or self.engines._is_cpu_instance(instance):
+            return None
+        return float(cache["vram_used_mb"]) if cache.get("vram_used_mb") else None
+
     def _note_fresh(self) -> None:
         pool = self._pool()
         ids = {i.instance_id for i in pool}
         for gone in set(self._fresh_mb) - ids:
             del self._fresh_mb[gone]  # a re-added replica is fresh again
         for i in pool:
-            if i.instance_id not in self._fresh_mb and i.cache and i.cache.get("loaded") and i.cache.get("vram_used_mb"):
-                self._fresh_mb[i.instance_id] = float(i.cache["vram_used_mb"])
+            if i.instance_id not in self._fresh_mb and (held := self._vram_held(i)) is not None:
+                self._fresh_mb[i.instance_id] = held
 
     def _per_engine_mb(self) -> float | None:
         """What one more engine would hold (see the module docstring)."""
         pool = self._pool()
-        loaded = [
-            float(i.cache["vram_used_mb"])
-            for i in pool
-            if i.cache and i.cache.get("loaded") and i.cache.get("vram_used_mb")
-        ]
+        loaded = [held for i in pool if (held := self._vram_held(i)) is not None]
         if loaded:
             fresh = [v for k, v in self._fresh_mb.items() if any(i.instance_id == k for i in pool)]
             return min(min(loaded), max(fresh)) if fresh else min(loaded)
@@ -380,17 +385,20 @@ class EngineScaler:
     def _ram_per_engine_mb(self) -> float:
         """RAM one more engine would hold: the most any loaded engine of
         the pool reports (`ram_private_mb`), else engines.yaml's `ram_mb`
-        for the device, else DEFAULT_RAM_MB."""
+        for the device, else DEFAULT_RAM_MB. One that is on the CPU for now
+        says nothing about the next, which goes to the graphics card."""
+        all_cpu = self.engines._all_cpu()
         reported = [
             float(i.cache["ram_private_mb"])
             for i in self._pool()
             if i.cache and i.cache.get("loaded") and i.cache.get("ram_private_mb")
+            and (all_cpu or not self.engines._is_cpu_instance(i))
         ]
         if reported:
             return max(reported)
         cfg = self.engines.configs[self.engine_id]
         ram = getattr(cfg, "ram_mb", None) or {}
-        device = "cpu" if self.engines._all_cpu() else "gpu"
+        device = "cpu" if all_cpu else "gpu"
         return float(ram.get(device) or ram.get("gpu") or DEFAULT_RAM_MB)
 
     def _read_ram(self) -> None:
@@ -448,7 +456,21 @@ class EngineScaler:
             return False, "no_vram_info"
         if self._busy_with is not None:
             return False, "busy"
+        if held := self._no_extras():
+            return False, held
         return True, "available"
+
+    def _no_extras(self) -> str | None:
+        """Why this voice may have no extra engines on the graphics card now,
+        however many are asked for: they start there at once, not on the CPU as
+        the first one does (ADR 56). None when it may."""
+        if self.engines.crashed_on_gpu(self.engine_id):
+            return "crashed"
+        # The first one waits on the CPU for room there. Not while it is on the
+        # card: our own engines can fill that, and would stop and start again.
+        if self.engines.instance_on_cpu(self.engine_id) and self.engines.books_wait(self.engine_id):
+            return "low_vram"
+        return None
 
     async def _read_limit(self) -> int | None:
         cur = await self.db.execute("SELECT parallel_prepare FROM settings WHERE id = 1")
@@ -574,20 +596,21 @@ class EngineScaler:
         the automatic rules apply (growth hold, free VRAM and the reserve,
         the throughput ceiling, making room for a game): the user
         chose the number. Still 1 while no book is waiting, while downloads
-        are paused and on the CPU. Returns False on the CPU, where the
+        are paused, on the CPU, and when extras may not start (`_no_extras`). Returns False on the CPU, where the
         automatic path's own "1 engine" handling applies."""
         if self.engines._all_cpu():
             return False
         n = max(1, min(self._limit_setting or 1, MAX_POOL_SIZE))
         paused = getattr(self.scheduler, "downloads_paused", False)
-        self._want = 1 if paused else await self._count_want(n)
+        held = "downloads_paused" if paused else self._no_extras()
+        self._want = 1 if held else await self._count_want(n)
         self._up_since = None
         self._busy_with = None
         new = self._want
         if new != self.desired:
             logger.info("engine pool: fixed size, desired %s -> %d (running %d)", self.desired, new, running)
         self.desired = new
-        self._reason = "downloads_paused" if paused else "fixed"
+        self._reason = held or "fixed"
         await self.publish()
         return True
 

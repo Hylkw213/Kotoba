@@ -112,7 +112,7 @@ export function detailedReason(engine: Engine): string {
 export function notableEngines(engines: Engine[]): Engine[] {
   return engines.filter(
     (e) =>
-      e.availability === "loading" ||
+      (e.availability === "loading" && !e.ahead) ||
       e.availability === "error" ||
       e.availability === "unreachable" ||
       Boolean(e.waiting_for_vram),

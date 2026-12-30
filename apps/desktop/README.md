@@ -1,8 +1,8 @@
 # `apps/desktop`
 
 The Electron app that makes Kotoba a normal Linux app: open it, the api
-and the Kokoro engine start behind a splash screen, close the window and
-they stop. It uses no Docker (ADR 28): both run as native processes from
+starts behind a splash screen and the Kokoro engine once the window is open
+(ADR 56), close the window and they stop. It uses no Docker (ADR 28): both run as native processes from
 a Python runtime the bundled `uv` builds on first run. See
 `docs/architecture/decisions/0025-electron-desktop-app.md` for why
 Electron, `0028-native-desktop-runtime.md` for why it's native, and

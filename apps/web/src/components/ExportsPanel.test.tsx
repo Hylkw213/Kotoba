@@ -34,6 +34,11 @@ describe("stageLabel", () => {
     expect(stageLabel(snapshot({ stage: "pending", message: "queued" }), null)).toBe("queued");
   });
 
+  it("says why it waits", () => {
+    const waiting = { stage: "waiting", message: "Waiting for another app", done: 3, total: 12 };
+    expect(stageLabel(snapshot(waiting), null)).toBe("Waiting for another app");
+  });
+
   it('shows "Synthesized (cached)" when synthesizing is instantly done === total (fully-cached resume)', () => {
     expect(
       stageLabel(snapshot({ stage: "synthesizing", done: 771, total: 771, unit: "chunks" }), null),

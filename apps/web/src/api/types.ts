@@ -207,8 +207,8 @@ export type ChapterSynthesisProgress =
  * there). `state` is OBSERVED by the backend (`Scheduler.active_doc_ids()`,
  * ground truth from what's actually reserved/dispatching), never guessed
  * from queue position -- several items can read `"generating"` at once
- * (independent engines), and NONE do while `GenerationState.paused` is
- * true; `"failed"` = every part is ready or failed and some failed, so
+ * (independent engines), and only the playing one can while
+ * `GenerationState.paused` is true (read on the CPU); `"failed"` = every part is ready or failed and some failed, so
  * the book can never finish on its own (the Queue page's "Couldn't
  * finish"). `total`/`ready`/`failed`/`fraction` come from the same
  * `synthesis_summary` helper `GET /api/docs/{id}/synthesis` uses, so this
@@ -224,9 +224,10 @@ export type GenerationItem = components["schemas"]["GenerationItem"];
  * (`POST .../queue`, `DELETE .../queue/{id}`, `POST .../order`) returns
  * too -- callers never need a follow-up GET after a mutation (see
  * `store/reader.ts`).
- * - `paused`: nothing is synthesized at all -- today only
- *   `vram_pressure` (another app is hogging the GPU). "Pause all
- *   downloads" is `downloads_paused`.
+ * - `paused`: the queue is held -- the graphics card is full
+ *   (another app is hogging the GPU). The playing book may still be read on the CPU: its
+ *   item reads `"generating"` then. "Pause all downloads" is
+ *   `downloads_paused`.
  * - `active_doc_id`: a SINGLE primary doc for a caller that doesn't want
  *   to walk `items`/`playing_item` itself -- the playing doc when it's
  *   genuinely active right now, else the lowest-position active queued
@@ -618,6 +619,11 @@ export interface Engine {
    * `availability`/`error` (the engine's own `/health` is untouched by an
    * admission refusal — the governor never even calls `/load`). */
   waiting_for_vram?: string | null;
+  /** What is listened to is read without the graphics card: it speaks on the
+   * CPU, or starts there (ADR 56). */
+  reads_without_gpu?: boolean;
+  /** `loading` before anyone asked for it: nothing to tell. */
+  ahead?: boolean;
   /** Present only on the ONE `engine.status` SSE event a governor action
    * (a load refusal, or an idle-eviction to free VRAM/under pressure)
    * itself publishes — a human reason like "unloaded to keep 4.0 GB free
@@ -766,9 +772,8 @@ export interface GpuStatus {
   /** Loaded engines' own reported VRAM use, keyed by engine id — engines
    * that are unloaded or haven't reported a number are simply absent. */
   engines: Record<string, number>;
-  /** `true` while synthesis is paused because even unloading every engine
-   * couldn't bring usage back under budget (some other process alone
-   * exceeds it) — see `StatusBanner`'s sticky notice. Clears itself
+  /** `true` while something waits for room on the graphics card: the queue,
+   * the book that is listened to, or parts in another voice — see `StatusBanner`'s sticky notice. Clears itself
    * automatically. */
   pressure: boolean;
 }
@@ -849,9 +854,10 @@ export interface EnginePool {
   reserve_mb: number;
   /** False on the CPU, while downloads are paused, or without VRAM info. */
   auto_available: boolean;
-  /** available | cpu | no_vram_info | downloads_paused | busy | low_vram | low_ram | limit | saturated | fixed
+  /** available | cpu | no_vram_info | downloads_paused | busy | low_vram | low_ram | limit | saturated | fixed | crashed
    * (`fixed`: "Engines per book" is set, so exactly that many run while a book is prepared;
-   * `low_ram`: the computer's memory, not video memory, keeps the pool from growing, #247) */
+   * `low_ram`: the computer's memory, not video memory, keeps the pool from growing, #247;
+   * `crashed`: the voice died on the graphics card and keeps off it for a while) */
   reason?: string;
   /** With reason `busy`: the other program using the graphics card (its
    * process name, e.g. "eu4"); the pool stays at one engine meanwhile. */

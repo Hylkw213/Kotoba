@@ -230,6 +230,28 @@ describe("QueueTab", () => {
     expect(head.querySelector('[role="progressbar"]')).toBeNull();
   });
 
+  it("follows the book that is read on the CPU while the graphics card is full", async () => {
+    vi.useFakeTimers();
+    try {
+      const listened = item({ doc_id: "g1", title: "A", position: 0, state: "generating", eta_s: 3600 });
+      const held = { paused: true, vram_pressure: true, playing_doc_id: "g1" };
+      setGen(gen([listened, item({ position: 1 })], held));
+      await mount();
+      expect(container.querySelector(".dl-hero-state")!.textContent).toBe("Preparing");
+      expect(container.querySelector(".dl-hero")!.textContent).not.toContain("Time left");
+      const refresh = h.state.refreshGeneration as ReturnType<typeof vi.fn>;
+      refresh.mockClear();
+      await act(async () => vi.advanceTimersByTime(3000));
+      expect(refresh).toHaveBeenCalled();
+      setGen(gen([{ ...listened, state: "queued" }], held));
+      await rerender();
+      expect(container.querySelector(".dl-hero-state")!.textContent).toBe("Paused");
+      expect(container.querySelector(".dl-hero")!.textContent).toContain("Waiting for another app");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows '3 at once' in the toolbar only when several books are prepared", async () => {
     const three = [1, 2, 3].map((n) => item({ doc_id: `g${n}`, title: `G${n}`, state: "generating", position: n }));
     setGen(gen(three));

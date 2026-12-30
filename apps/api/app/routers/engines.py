@@ -33,18 +33,23 @@ from app.text_input import PlainText, has_control
 from app.config import get_previews_dir
 from app.db import SCHEMA_VERSION
 from app.engine_schemas import Pace, SynthesizeResponse
-from app.services import audio_store, mixed_voices, voice_levels
-from app.services.background import track_acquire
+from app.services import audio_store, mixed_voices, voice_levels, voice_making
+from app.services.background import track_acquire, track_background
 from app.services.engines import (
     EngineBadResponseError,
     EngineManager,
     EngineUnreachableError,
     EngineVramWaitError,
 )
+from app.services.host_load import available_memory
 
 _log = logging.getLogger(__name__)
 
 router = APIRouter(route_class=StrictJSONRoute)
+
+# Free memory (RAM) a voice needs to be loaded before anyone asked for it: it
+# holds about 600 MB.
+WARM_FREE_RAM_BYTES = 3 * 1024**3
 
 # Language-specific preview texts for voice samples. Each voice's language
 # (from the engine's /voices response) determines which text is used.
@@ -131,12 +136,14 @@ async def get_gpu(request: Request) -> dict:
     """Live VRAM-governor numbers (see `EngineManager.vram_status`/the
     module docstring in `app/services/engines.py`): whole-card used/total
     VRAM (host sysfs), the computed budget/reserve, per-loaded-engine
-    usage, an "other apps" remainder, and whether synthesis is currently
-    paused for VRAM pressure. `available: false` (every numeric field
-    `null`) when the host sysfs VRAM files aren't readable — the governor
+    usage, an "other apps" remainder, and whether anything waits for room on
+    the card: the queue, the book that is listened to, or parts in another voice.
+    `available: false` (every numeric field `null`) when the host sysfs VRAM files aren't readable — the governor
     is then fully disabled rather than guessing."""
     mgr: EngineManager = request.app.state.engines
-    return mgr.vram_status()
+    scheduler = request.app.state.scheduler
+    waits = await scheduler.held() or await scheduler.playing_waits() or voice_making.waits_for_room(mgr)
+    return {**mgr.vram_status(), "pressure": waits}
 
 
 @router.get("/api/engines/pool")
@@ -175,13 +182,20 @@ async def put_pool(engine_id: str, body: PoolSockets, request: Request) -> dict:
 
 
 @router.post("/api/engines/{engine_id}/load", status_code=202)
-async def load_engine(engine_id: str, request: Request, if_room: bool = False) -> dict:
-    """`if_room`: load it ahead of time, but only if that unloads nothing."""
+async def load_engine(engine_id: str, request: Request, if_room: bool = False, cpu_only: bool = False) -> dict:
+    """Ahead of time: `if_room` loads it only if that unloads nothing,
+    `cpu_only` only if that doesn't touch the graphics card (ADR 56)."""
     mgr: EngineManager = request.app.state.engines
     if engine_id not in mgr.configs:
         raise HTTPException(404, f"unknown engine {engine_id!r}")
     if if_room and not mgr.has_room_for(engine_id):
         return {"accepted": False}
+    if cpu_only:
+        free = available_memory()
+        if free is not None and free < WARM_FREE_RAM_BYTES:
+            return {"accepted": False}
+        track_background(request, mgr.warm_on_cpu(engine_id))
+        return {"accepted": True}
     # `acquire` can take a while (cold start / first-run download) — same
     # pattern as `PATCH settings`: accept immediately, report progress via
     # `engine.status` SSE.

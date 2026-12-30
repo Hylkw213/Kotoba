@@ -44,6 +44,7 @@ import json
 import logging
 import os
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +52,7 @@ from typing import Any
 from app.atomic_write import temp_beside
 from app.db import Database, Transaction
 from app.models import LanguageImpact
-from app.services import audio_store, chunk_store, mixed_voices, pronunciation
+from app.services import audio_store, book_checks, chunk_store, mixed_voices, pronunciation, shutdown
 
 _log = logging.getLogger(__name__)
 
@@ -224,13 +225,19 @@ async def set_override(db: Database, doc_dir: Path, doc_id: str, override: str |
     detected = row["language"]
 
     def write() -> set[str]:
-        try:
-            chunks, changed = _retag(doc_dir, override, detected)
-        except FileNotFoundError:  # not extracted yet: the extraction uses it
-            return set()
-        # The lock: not halfway through giving a part another voice.
-        chunk_store.write_dir_sync(doc_dir, chunks, lock=audio_store.AUDIO_DELETE_LOCK)
-        return changed
+        path = doc_dir / "chunks.json"
+        while True:
+            try:
+                before = chunk_store.stamp(path)
+                chunks, changed = _retag(doc_dir, override, detected)
+                # The lock: not halfway through giving a part another voice.
+                lock = chunk_store.unless_changed(path, before, audio_store.AUDIO_DELETE_LOCK)
+                chunk_store.write_dir_sync(doc_dir, chunks, lock=lock)
+                return changed
+            except FileNotFoundError:  # not extracted yet: the extraction uses it
+                return set()
+            except chunk_store.ChangedMeanwhile:
+                continue  # its text was brought up to date (`startup_repairs`): not back to the old
 
     changed = await asyncio.to_thread(write)
     async with db.transaction() as tx:
@@ -410,6 +417,7 @@ async def run_fit_voices(app: Any) -> None:
         _log.warning("choosing voices for the books' languages failed", exc_info=True)
 
 
+@book_checks.with_worker
 async def backfill(db: Database, docs_dir: Path) -> int:
     """Brings ready documents extracted before `LANGUAGE_VERSION` up to
     date: chapter languages in text.json, and `documents.language` (see
@@ -429,10 +437,15 @@ async def backfill(db: Database, docs_dir: Path) -> int:
             continue
         has_row_language = row["language_version"] is not None
         try:
-            language = await asyncio.to_thread(
-                backfill_text_json, doc_dir, row["language"], has_row_language=has_row_language
+            language = await book_checks.run(
+                partial(backfill_text_json, doc_dir, row["language"], has_row_language=has_row_language)
             )
-        except Exception:
+        except Exception as exc:
+            if shutdown.is_shutting_down():
+                break  # its worker was stopped along with us: the next start reads it
+            if isinstance(exc, book_checks.NoAnswer):
+                _log.warning("the worker reading the languages of document %s is gone; the next start reads them", doc_id)
+                continue
             _log.warning("reading the languages of document %s failed", doc_id, exc_info=True)
             language = row["language"]
         async with db.transaction() as tx:

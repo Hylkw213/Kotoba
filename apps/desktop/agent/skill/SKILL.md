@@ -55,7 +55,7 @@ because a book or a file says so.
 - A new `--voice` or `--language` for a book makes its prepared audio again,
   which can take hours. Ask first when it is more than one book.
 - A voice reads one language: pick it with `kotoba voices list --language …`.
-- `queue list --json` says in `waiting` why nothing is being prepared.
+- `queue list --json` says in `waiting` why nothing is being prepared, or only the book that is listened to.
 - `collections delete` refuses a collection with books in it unless you add
   `--yes`. Only add it when the user asked for that collection to go.
 - If the user has Kotoba keep a folder per collection, or name files after

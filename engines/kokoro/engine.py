@@ -36,6 +36,12 @@ overrides that. G2P, voice packs (numpy
 arrays) and word timings are shared; only the forward pass differs
 (`_infer`). With ONNX nothing here imports torch or the `kokoro` package,
 so neither has to be installed.
+
+On a GPU with `KOTOBA_CPU_FIRST=1` (the desktop app, ADR 56) it starts on
+ONNX, which speaks after about 3 seconds, and moves to PyTorch on the graphics
+card when the api asks (`load_gpu`), which takes longer. Only when the ONNX
+weights are here already; without them it loads as always, and fetches them for
+the next time.
 """
 
 from __future__ import annotations
@@ -45,12 +51,15 @@ import importlib.util
 import json
 import logging
 import os
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
-from common import spoken_words
+from common import rocm, spoken_words
 from common.backend import (
     EngineBackend,
     PreparedSynth,
@@ -79,6 +88,13 @@ logger = logging.getLogger("engine.kokoro")
 
 SAMPLE_RATE = 24000
 MAX_CHARS = 300
+_WARM_UP_PHONEMES = "wˈɔɹmɪŋ ˌʌp ðə mˈɑdᵊl."
+# Tries to get to the graphics card before it stays on the CPU until the next
+# load. A full card doesn't count: that passes.
+GPU_TRIES = 3
+# After it couldn't start on the CPU, this long until it may try that again: a
+# damaged file never works, and every try reads all of it.
+CPU_RETRY_S = 60.0
 REPO_ID = "hexgrad/Kokoro-82M"
 # Commit of hexgrad/Kokoro-82M (looked up 2026-10-28) that everything is
 # fetched at: the model (config.json, kokoro-v1_0.pth, see `_load_model`)
@@ -128,6 +144,30 @@ def _load_onnx(env, progress_cb: ProgressCallback) -> OnnxKokoro:
         providers=env.get("KOKORO_ONNX_PROVIDERS"),
         threads=thread_count(env),
     )
+
+
+def _onnx_model_ready(env) -> bool:
+    """Is all of the ONNX export here, and the runtime to run it?"""
+    from huggingface_hub import try_to_load_from_cache
+
+    return importlib.util.find_spec("onnxruntime") is not None and all(
+        isinstance(try_to_load_from_cache(repo, name, revision=revision), str)
+        for repo, name, revision in ((REPO_ID, "config.json", REVISION), (ONNX_REPO_ID, variant_file(env), ONNX_REVISION))
+    )
+
+
+def _fetch_onnx_in_background(env, done: Callable[[], None]) -> None:
+    """The ONNX export (330 MB), for the next start, then `done`. Best effort."""
+
+    def fetch() -> None:
+        try:
+            snapshot(ONNX_REPO_ID, ONNX_REVISION, [variant_file(env)], lambda *_: None, end=100.0)
+        except Exception:  # noqa: BLE001
+            logger.info("couldn't fetch the voice for the CPU; trying again next time", exc_info=True)
+        else:
+            done()
+
+    threading.Thread(target=fetch, name="fetch-onnx", daemon=True).start()
 
 
 def _torch_model_ready() -> bool:
@@ -258,6 +298,17 @@ class Backend(EngineBackend):
         # of `self._kmodel`.
         self._runtime, self._runtime_forced = runtime_from_env(os.environ)
         self._onnx: OnnxKokoro | None = None
+        self._wants_cpu_first = (
+            os.environ.get("KOTOBA_CPU_FIRST") == "1" and self._runtime == "torch" and not self._runtime_forced
+        )
+        # None until it was looked up, which /health asks every time.
+        self._cpu_first: bool | None = None
+        self._gpu_failures = 0  # since the last load
+        self._skip_cpu = False  # the next load: it just failed there
+        # When the CPU gets another chance after that, if nothing loads before.
+        self._cpu_again_at: float | None = None
+        self._started_on_cpu = False  # the last load, also one that failed
+        self._load_lock = threading.Lock()
 
     def info(self) -> InfoResponse:
         return InfoResponse(
@@ -300,7 +351,111 @@ class Backend(EngineBackend):
     def create_blend(self, name: str, components: list[BlendComponent], try_out: bool = False) -> Voice:
         return self._voice_store().create_blend(name, components, try_out)
 
+    def cpu_first(self) -> bool:
+        if self._cpu_again_at is not None and time.monotonic() >= self._cpu_again_at:
+            self._try_cpu_again()
+        if self._cpu_first is None:
+            self._cpu_first = self._wants_cpu_first and _onnx_model_ready(os.environ)
+        return self._cpu_first
+
+    def downloaded(self) -> bool:
+        if self._loaded():
+            return True
+        if self.cpu_first() or self._runtime == "onnx":
+            model = _onnx_model_ready(os.environ)
+        else:
+            model = _torch_model_ready()
+        store = self._voice_store()
+        return model and store.has_pack(store.default_voice)
+
+    def _onnx_fetched(self) -> None:
+        """Without a load that would tell: the next one starts on the CPU now.
+        Not while the model is on the graphics card, where it stays."""
+        with self._load_lock:  # a load that is busy goes first
+            if self._loaded() or self._skip_cpu:
+                return
+            self._cpu_first = None
+            if self.cpu_first():
+                self.device = "cpu"
+
+    def _try_cpu_again(self) -> None:
+        """It couldn't start there, maybe for a lack of memory, and nothing was
+        loaded since: with a full graphics card the api doesn't ask for that."""
+        if not self._load_lock.acquire(blocking=False):
+            return  # a load is busy, and decides
+        try:
+            if self._loaded():
+                return  # kept: its first words can still fail (`load_failed`)
+            self._cpu_again_at = None
+            first = self._wants_cpu_first and _onnx_model_ready(os.environ)
+            if first:
+                self.device = "cpu"
+            self._cpu_first, self._skip_cpu = first, False
+        finally:
+            self._load_lock.release()
+
+    def cpu_start_failed(self) -> bool:
+        if not self._started_on_cpu:
+            return False
+        self._started_on_cpu = False
+        self._onnx, self._frontends = None, {}
+        self._cpu_first, self._skip_cpu = False, True
+        self._cpu_again_at = time.monotonic() + CPU_RETRY_S
+        self.device = self._requested_device
+        return True
+
+    def load_failed(self) -> None:
+        again_at = self._cpu_again_at
+        self.unload()  # the CPU is next, if it can start there
+        if again_at is not None:  # but it just failed there too
+            self._cpu_first, self._skip_cpu = False, True
+            self._cpu_again_at = again_at
+            self.device = self._requested_device
+
+    def load_gpu(self) -> Callable[[], None]:
+        self._cpu_first = False
+        import torch
+
+        if not torch.cuda.is_available():  # that doesn't pass
+            raise RuntimeError("no graphics card that PyTorch can use")
+        try:
+            model = self._load_torch_model(lambda *_: None)
+            # Its first pass takes seconds (MIOpen builds its kernels).
+            store = self._voice_store()
+            self._infer_torch(model, _WARM_UP_PHONEMES, store.pack(store.default_voice), 1.0)
+        except Exception as exc:
+            if "out of memory" not in str(exc).lower():
+                self._gpu_failures += 1
+            self._cpu_first = self._gpu_failures < GPU_TRIES
+            raise
+
+        def switch() -> None:
+            self._kmodel, self._onnx = model, None
+            self.device = self._requested_device
+
+        return switch
+
+    @staticmethod
+    def device_of(model) -> str:
+        return str(model.device).split(":")[0]
+
     def load(self, progress_cb: ProgressCallback) -> None:
+        with self._load_lock:
+            self._load(progress_cb)
+
+    def _load(self, progress_cb: ProgressCallback) -> None:
+        # Looked up again: it may have been fetched.
+        self._cpu_first, self._skip_cpu = (False if self._skip_cpu else None), False
+        self._gpu_failures = 0
+        self._started_on_cpu = self.cpu_first()
+        if self._started_on_cpu:
+            # Nothing but the CPU: the graphics card is the next step.
+            self._onnx = _load_onnx({**os.environ, "KOKORO_ONNX_PROVIDERS": ""}, progress_cb)
+            self.device = self._onnx.device
+            self._load_frontend_and_voice(progress_cb)
+            return
+        if self._wants_cpu_first and not _onnx_model_ready(os.environ):
+            _fetch_onnx_in_background(os.environ, self._onnx_fetched)
         if self._runtime == "onnx":
             try:
                 self._load_onnx_model(progress_cb)
@@ -315,6 +470,12 @@ class Backend(EngineBackend):
                 self._load_frontend_and_voice(progress_cb)
                 _remove_torch_model()
                 return
+        self._kmodel = self._load_torch_model(progress_cb)
+        self.device = self.device_of(self._kmodel)
+        self._load_frontend_and_voice(progress_cb)
+
+    def _load_torch_model(self, progress_cb: ProgressCallback):
+        """The PyTorch model on the graphics card (or the CPU without one)."""
         import torch
 
         if self._requested_device == "cuda" and not torch.cuda.is_available():
@@ -326,10 +487,12 @@ class Backend(EngineBackend):
         else:
             device = self._requested_device
 
+        # Before the model is built. The server leaves it to us when it expected
+        # to start on the CPU.
+        rocm.use_standard_attention()
         # The model is downloaded at the pinned REVISION on first use (HF_HOME
         # points at the models dir).
         model = _load_model(device, progress_cb)
-        self.device = device
         # ROCm workaround: MIOpen's RNN path JIT-compiles a dropout kernel
         # whenever an LSTM carries a non-zero `dropout`, and that kernel
         # #includes rocrand headers the PyTorch ROCm wheel doesn't ship ->
@@ -338,8 +501,7 @@ class Backend(EngineBackend):
         for m in model.modules():
             if isinstance(m, torch.nn.LSTM) and m.dropout:
                 m.dropout = 0.0
-        self._kmodel = model
-        self._load_frontend_and_voice(progress_cb)
+        return model
 
     def _load_onnx_model(self, progress_cb: ProgressCallback) -> None:
         self._onnx = _load_onnx(os.environ, progress_cb)
@@ -367,13 +529,16 @@ class Backend(EngineBackend):
         """One forward pass: (audio as float32, pred_dur or None), both
         numpy, on whichever runtime is loaded. `pack` is the voice's style
         array, one row per phoneme count."""
-        ref_s = pack[len(phonemes) - 1]
         if self._onnx is not None:
-            out = self._onnx.run(phonemes, ref_s, speed)
+            out = self._onnx.run(phonemes, pack[len(phonemes) - 1], speed)
             return out.audio, out.pred_dur
+        return self._infer_torch(self._kmodel, phonemes, pack, speed)
+
+    @staticmethod
+    def _infer_torch(model, phonemes: str, pack: np.ndarray, speed: float):
         import torch
 
-        model = self._kmodel
+        ref_s = pack[len(phonemes) - 1]
         output = model(phonemes, torch.from_numpy(ref_s).to(model.device), speed, return_output=True)
         if output.audio is None:
             return None, None
@@ -395,6 +560,11 @@ class Backend(EngineBackend):
         self._frontends = {}
         self._kmodel = None
         self._onnx = None
+        self._cpu_first = self._cpu_again_at = None
+        # Without the ONNX model it goes to the graphics card again: the api
+        # has to see that, to make room for it.
+        if self.cpu_first():
+            self.device = "cpu"  # where it starts again
         # Collect first so the dropped model's tensors are actually freed;
         # empty_cache only releases blocks nothing references any more.
         gc.collect()

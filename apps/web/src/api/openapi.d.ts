@@ -1322,7 +1322,8 @@ export interface paths {
         put?: never;
         /**
          * Load Engine
-         * @description `if_room`: load it ahead of time, but only if that unloads nothing.
+         * @description Ahead of time: `if_room` loads it only if that unloads nothing,
+         *     `cpu_only` only if that doesn't touch the graphics card (ADR 56).
          */
         post: operations["load_engine_api_engines__engine_id__load_post"];
         delete?: never;
@@ -1809,9 +1810,9 @@ export interface paths {
          * @description Live VRAM-governor numbers (see `EngineManager.vram_status`/the
          *     module docstring in `app/services/engines.py`): whole-card used/total
          *     VRAM (host sysfs), the computed budget/reserve, per-loaded-engine
-         *     usage, an "other apps" remainder, and whether synthesis is currently
-         *     paused for VRAM pressure. `available: false` (every numeric field
-         *     `null`) when the host sysfs VRAM files aren't readable — the governor
+         *     usage, an "other apps" remainder, and whether anything waits for room on
+         *     the card: the queue, the book that is listened to, or parts in another voice.
+         *     `available: false` (every numeric field `null`) when the host sysfs VRAM files aren't readable — the governor
          *     is then fully disabled rather than guessing.
          */
         get: operations["get_gpu_api_gpu_get"];
@@ -13635,6 +13636,7 @@ export interface operations {
         parameters: {
             query?: {
                 if_room?: boolean;
+                cpu_only?: boolean;
             };
             header?: never;
             path: {

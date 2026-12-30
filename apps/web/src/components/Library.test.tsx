@@ -964,6 +964,16 @@ describe("Library synthesis progress bar", () => {
     expect(container.querySelector(".library-item-download")?.textContent).toBe("Paused");
   });
 
+  it("a book that is read on the CPU while the queue is held doesn't read 'Paused'", () => {
+    documents = [testDoc({ background_synthesis: true })];
+    generation = { ...generationWith({ doc_id: "doc-a", position: 0, state: "generating" })!, paused: true };
+    synthesisProgress = { "doc-a": testProgress({ fraction: 0.17, ready: 17 }) };
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-download")?.textContent).toBe("Preparing 17%");
+  });
+
   it("downloaded: no ring, 'Prepared' at 100%, and the menu offers 'Remove from Prepared'", () => {
     documents = [testDoc({ background_synthesis: true })];
     generation = generationWith(null);

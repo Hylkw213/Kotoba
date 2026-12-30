@@ -64,7 +64,8 @@ How far ahead a playing document is filled is its own `audio_mode` (ADR
 playhead, refilling in one burst once it falls below
 `LOOKAHEAD_REFILL_BELOW_S`; "full" forward-fills without limit, and every
 queued document is drained. `EngineManager.vram_pressure` stops all
-dispatch; "Pause all downloads" (`downloads_paused`) stops queue work but
+dispatch but the playing document's lookahead, when its engine can do that on
+the CPU (ADR 56); "Pause all downloads" (`downloads_paused`) stops queue work but
 not the playing document's lookahead. (A global `gpu_mode` used to gate
 this too; ADR 35 removed it.)
 

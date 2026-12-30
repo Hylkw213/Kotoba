@@ -11,6 +11,7 @@ import pytest
 
 from app.config import EngineConfig
 from app.db import open_db
+from app.services import engines as engines_mod
 from app.services.engine_scaler import EngineScaler, next_desired
 from app.services.engines import EngineManager
 from app.services.events import EventBus
@@ -781,6 +782,24 @@ async def test_low_ram_with_lots_of_vram_keeps_one_engine_and_says_why(tmp_path)
         await db.close()
 
 
+async def test_the_voice_on_the_cpu_does_not_price_the_next_engine_in_ram(tmp_path):
+    """On the CPU it holds 600 MB, on the graphics card 1.6 GB."""
+    db, mgr, scaler, _ = await _scaler(
+        tmp_path, queued=1, usage=VramUsage(used_mb=2000, total_mb=24000), ram_mb={"gpu": 1600}
+    )
+    try:
+        inst = mgr._pool(mgr.configs["kokoro"])[0]
+        inst.cache = {"loaded": True, "device": "cpu", "cpu_first": True, "ram_private_mb": 600.0}
+        assert scaler._ram_per_engine_mb() == 1600
+        inst.cache = {"loaded": True, "device": "cuda", "ram_private_mb": 1700.0}
+        assert scaler._ram_per_engine_mb() == 1700
+        inst.cache = {"loaded": True, "device": "cpu", "ram_private_mb": 600.0}
+        assert scaler._ram_per_engine_mb() == 600, "it stays there, and so does the next"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
 async def test_the_pool_grows_only_as_far_as_ram_allows(tmp_path):
     from app.services.engine_scaler import RAM_MARGIN_MB
 
@@ -882,6 +901,115 @@ async def test_a_fixed_count_is_not_limited_but_says_how_many_fit(tmp_path):
         snap = scaler.snapshot()
         assert snap["desired"] == 6 and snap["reason"] == "fixed"
         assert snap["ram_fits"] == 3  # the one running + two more
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_per_engine_mb_only_counts_engines_on_the_graphics_card(tmp_path):
+    """Kokoro's first process starts on the CPU (ADR 56): what it holds there, or
+    halfway to the card, is not what one more engine needs."""
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=3, usage=VramUsage(2000, 16000))
+    inst = scaler._pool()[0]
+    try:
+        inst.cache = {"loaded": True, "device": "cpu", "vram_used_mb": 300.0}
+        await scaler.tick()
+        assert scaler._per_engine_mb() == mgr._expected_for("kokoro")
+        inst.cache = {"loaded": True, "device": "cuda", "vram_used_mb": 1600.0}
+        await scaler.tick()
+        assert scaler._per_engine_mb() == 1600.0
+    finally:
+        await scaler.stop()
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize("limit", [None, 3])
+async def test_no_extra_engines_on_a_card_that_took_the_voice_down(tmp_path, monkeypatch, limit):
+    """They would load straight onto it. Also not with "Engines per book" set:
+    each that dies is replaced at once."""
+    monkeypatch.setattr(engines_mod, "GPU_RETRY_S", 0.0)
+    first = FakeEngine("kokoro", "http://one", coresident=True, vram_used_mb=1600, cpu_first=True)
+    other = FakeEngine("kitten", "http://two", coresident=True, vram_used_mb=1600)
+    db = await open_db(tmp_path / "s.sqlite")
+    if limit is not None:
+        await write(db, "UPDATE settings SET parallel_prepare = ?", (limit,))
+    configs = [EngineConfig(id=e.engine_id, display_name="E", url=e.base_url, replica_urls=[]) for e in (first, other)]
+    mgr = EngineManager(
+        EventBus(), configs, transport=make_transport([first, other]),
+        vram_reader=FakeVramReader(VramUsage(used_mb=2000, total_mb=30000)), vram_reserve_mb=4096,
+    )
+    clock = {"t": 0.0}
+    scaler = EngineScaler(mgr, FakeSched(1), db, mgr.bus, up_hold_s=20.0, clock=lambda: clock["t"])
+
+    async def wanted(running: int = 1) -> int:
+        """What it asks for in the end."""
+        monkeypatch.setattr(scaler, "_pool", lambda: mgr._pool(mgr.configs[scaler.engine_id]) * running)
+        for _ in range(10):
+            clock["t"] += 10.0
+            await scaler.tick()
+        return scaler.counts([scaler.engine_id])[scaler.engine_id]
+
+    try:
+        await mgr.acquire("kokoro")
+        assert await wanted() > 1, "on the CPU, but nothing is wrong with the card"
+        await mgr.synthesize("kokoro", "Hello there.", "v1", 1.0)
+        await _wait_until(lambda: first.gpu_calls == 1 and bool(mgr._to_gpu))
+        assert (await mgr.fresh_status("kokoro"))["device"] == "cuda" and not mgr._to_gpu
+        first.restart()  # died of the card
+        await mgr.fresh_status("kokoro")
+        assert await wanted(running=3) == 1, "also those that run already go"
+        assert await wanted() == 1
+        assert scaler.snapshot()["reason"] == "crashed" and not scaler.snapshot()["auto_available"]
+
+        scaler._switch_engine("kitten")
+        assert await wanted() > 1, "another voice has nothing to do with it"
+        scaler._switch_engine("kokoro")
+        assert await wanted() == 1
+
+        mgr._gpu_crashed_until["kokoro"] -= engines_mod.GPU_CRASH_RETRY_S  # half an hour later
+        assert await wanted() > 1
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize("limit", [None, 3])
+async def test_no_extra_engines_while_the_first_waits_for_room_on_the_card(tmp_path, monkeypatch, limit):
+    """Its books wait then. Extras would only take memory, and ask for room
+    that isn't there again and again."""
+    first = FakeEngine("kokoro", "http://one", coresident=True, vram_used_mb=1600, cpu_first=True)
+    db = await open_db(tmp_path / "s.sqlite")
+    if limit is not None:
+        await write(db, "UPDATE settings SET parallel_prepare = ?", (limit,))
+    reader = FakeVramReader(VramUsage(used_mb=25500, total_mb=30000))
+    mgr = EngineManager(
+        EventBus(), [EngineConfig(id="kokoro", display_name="K", url="http://one", replica_urls=[])],
+        transport=make_transport([first]), vram_reader=reader, vram_reserve_mb=4096,
+    )
+    clock = {"t": 0.0}
+    scaler = EngineScaler(mgr, FakeSched(1), db, mgr.bus, up_hold_s=20.0, clock=lambda: clock["t"])
+
+    async def wanted() -> int:
+        for _ in range(10):
+            clock["t"] += 10.0
+            await scaler.tick()
+        return scaler.counts(["kokoro"])["kokoro"]
+
+    try:
+        await mgr.fresh_status("kokoro")
+        assert mgr.books_wait("kokoro") and not mgr.vram_pressure
+        assert await wanted() == 1 and scaler.snapshot()["reason"] == "low_vram"
+        reader.usage = VramUsage(used_mb=2000, total_mb=30000)
+        await mgr._vram_tick()
+        assert not mgr.books_wait("kokoro")
+        assert await wanted() > 1
+        # On the card, a full one doesn't stop the number the user chose.
+        await mgr.acquire("kokoro")
+        await mgr._move_to_gpu(mgr.configs["kokoro"], mgr._primary(mgr.configs["kokoro"]))
+        await mgr.fresh_status("kokoro")
+        mgr.vram_pressure = True
+        assert mgr.books_wait("kokoro") and scaler._no_extras() is None
     finally:
         await mgr.stop()
         await db.close()

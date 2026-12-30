@@ -7,6 +7,7 @@ Every `engines/*/run.py` calls `create_app(backend)` with a concrete
     GET  /voices
     POST /load
     POST /unload
+    POST /gpu                         (from the CPU to the graphics card)
     POST /synthesize
     POST /voices/{voice_id}/install   (optional voice management)
     DELETE /voices/{voice_id}
@@ -23,11 +24,13 @@ See the plan's "Architecture -> Engine HTTP contract" table and
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import os
 import random
 import threading
 import time
+import uuid
 from typing import Callable
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -70,6 +73,7 @@ class _EngineState:
     def __init__(self, backend: EngineBackend, idle_unload_s: float) -> None:
         self.backend = backend
         self.idle_unload_s = idle_unload_s
+        self.process = uuid.uuid4().hex
         self.timing_source = backend.info().timing_source
 
         self.status: EngineStatus = "idle"
@@ -96,6 +100,8 @@ class _EngineState:
         # request. `_lifecycle_lock` serializes backend.load vs backend.unload.
         self._inflight = 0
         self._lifecycle_lock = threading.Lock()
+        # `start_gpu`'s thread is loading the model on the graphics card.
+        self._moving = False
         # Set by `unload()` when it had to wait for the engine to go idle.
         self._unload_pending = False
 
@@ -125,6 +131,7 @@ class _EngineState:
     # -- health ------------------------------------------------------------
     def health(self) -> HealthResponse:
         with self._state_lock:
+            cpu_first = self.backend.cpu_first()  # before `device`, which it can change
             return HealthResponse(
                 engine_id=self.backend.engine_id,
                 status=self.status,
@@ -133,6 +140,10 @@ class _EngineState:
                 device=self.backend.device,
                 vram_used_mb=_vram_used_mb(),
                 ram_private_mb=ram.ram_private_mb(),
+                cpu_first=cpu_first,
+                moving=self._moving,
+                process=self.process,
+                downloaded=self.backend.downloaded(),
                 progress=self.progress,
                 error=self.error,
             )
@@ -156,8 +167,9 @@ class _EngineState:
                     self.progress = Progress(stage=stage, pct=pct)
 
             # Before the model is built: AMD cards use standard attention
-            # (common/rocm.py).
-            rocm.use_standard_attention()
+            # (common/rocm.py). Not for a start on the CPU: it imports torch.
+            if not self.backend.cpu_first():
+                rocm.use_standard_attention()
             with self._lifecycle_lock:  # not concurrently with backend.unload
                 self.backend.load(cb)
             with self._state_lock:
@@ -183,26 +195,79 @@ class _EngineState:
             self._touch()
             self._run_pending_unload()  # outside every lock
         except Exception as exc:  # noqa: BLE001 - reported via /health
-            logger.exception("load failed")
+            on_cpu, error = self.backend.cpu_start_failed(), str(exc)
+            logger.exception("couldn't start on the CPU" if on_cpu else "load failed")
+        else:
+            return
+        # Here the exception is gone, which held on to what was loaded. Still
+        # "loading" until that is freed: the api measures the memory after it.
+        try:
+            with self._lifecycle_lock, self._synth_lock:
+                if not on_cpu:
+                    self.backend.load_failed()
+                gc.collect()
+                vram.release_cached()
+        except Exception:  # noqa: BLE001 - what went wrong first is what counts
+            logger.warning("couldn't free what was loaded", exc_info=True)
+        with self._state_lock:
+            # Not an error yet: it can still load on the graphics card.
+            self.status = "idle" if on_cpu else "error"
+            self.error = None if on_cpu else error
+            self.loaded = False
+            self.warm = False
+            self.progress = None
+            self._unload_pending = False  # failed load: nothing to unload
+
+    def start_gpu(self) -> None:
+        """From the CPU to the graphics card, in the background: what is
+        asked meanwhile is still spoken on the CPU."""
+        with self._state_lock:
+            if self._moving or not self.warm or not self.backend.cpu_first():
+                return
+            self._moving = True
+        threading.Thread(target=self._do_move, daemon=True).start()
+
+    def _do_move(self) -> None:
+        try:
+            if not self._move():
+                # What was loaded of the model is only garbage now that the
+                # exception is gone. Its memory stays with PyTorch until told.
+                gc.collect()
+                with self._synth_lock:
+                    vram.release_cached()
+        finally:
             with self._state_lock:
-                self.status = "error"
-                self.error = str(exc)
-                self.loaded = False
-                self.warm = False
-                self.progress = None
-                self._unload_pending = False  # failed load: nothing to unload
+                self._moving = False
+            self._run_pending_unload()
+
+    def _move(self) -> bool:
+        t0 = time.monotonic()
+        try:
+            rocm.use_standard_attention()
+            switch = self.backend.load_gpu()
+            with self._synth_lock:
+                switch()
+        except Exception:  # noqa: BLE001 - it still speaks
+            logger.warning("couldn't move to the graphics card; staying on the CPU", exc_info=True)
+            return False
+        logger.info("on the graphics card after %.1f s", time.monotonic() - t0)
+        return True
 
     def unload(self) -> None:
         """Unload the model. If a synth request is in flight or a load/warm-up
-        is running, defer: record `_unload_pending` and return; the unload
+        (also one onto the graphics card) is running, defer: record `_unload_pending` and return; the unload
         then runs as soon as the engine goes idle (`_run_pending_unload`,
         called when the last request ends and when a load finishes). The
         api polls /health for `loaded == false`, so it must eventually happen."""
         with self._state_lock:
-            if self._inflight > 0 or self.status == "loading":
+            if self._busy():
                 self._unload_pending = True
                 return
         self._run_unload()
+
+    def _busy(self) -> bool:
+        """Must not be unloaded now. Under `_state_lock`."""
+        return self._inflight > 0 or self.status == "loading" or self._moving
 
     def cancel_pending_unload(self) -> None:
         """An explicit /load supersedes an earlier deferred /unload. Only the
@@ -216,14 +281,14 @@ class _EngineState:
         Must be called WITHOUT `_state_lock` held (and from no thread that
         holds `_lifecycle_lock`: `_do_load` calls it after releasing it)."""
         with self._state_lock:
-            go = self._unload_pending and self._inflight == 0 and self.status != "loading"
+            go = self._unload_pending and not self._busy()
         if go:
             self._run_unload()
 
     def _run_unload(self) -> None:
         with self._lifecycle_lock:
             with self._state_lock:
-                if self._inflight > 0 or self.status == "loading":
+                if self._busy():
                     self._unload_pending = True  # raced with a new request
                     return
                 self._unload_pending = False
@@ -254,7 +319,7 @@ class _EngineState:
             with self._state_lock:
                 if self.warm and self.status == "ready":
                     return
-                if self.status == "error":
+                if self.status in ("error", "idle"):  # idle: `cpu_start_failed`
                     raise RuntimeError(self.error or "load failed")
             time.sleep(0.2)
         raise TimeoutError("timed out waiting for engine to load")
@@ -486,6 +551,11 @@ def create_app(backend: EngineBackend) -> FastAPI:
     def unload() -> HealthResponse:
         state.unload()
         return state.health()
+
+    @app.post("/gpu", status_code=202, response_model=LoadAccepted)
+    def gpu() -> LoadAccepted:
+        state.start_gpu()
+        return LoadAccepted()
 
     @app.post("/synthesize", response_model=SynthesizeResponse)
     async def synthesize(req: SynthesizeRequest, request: Request) -> SynthesizeResponse:

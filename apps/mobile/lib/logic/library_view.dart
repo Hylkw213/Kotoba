@@ -57,13 +57,14 @@ String collectionShelf(String id) => 'c:$id';
 
 /// What the computer is doing with a book in its preparation queue, for the
 /// card's meta line (the desktop card's words): "Couldn't finish",
-/// "Preparing 40%", "Paused" (the whole queue is held) or "Up next · #2".
-/// Null for a book not in the queue.
+/// "Preparing 40%", "Paused" (the queue is held, and this isn't the book the
+/// computer goes on reading to a listener) or "Up next · #2". Null for a book
+/// not in the queue.
 String? queueStatus(DesktopQueueItem? q, {bool paused = false}) {
   if (q == null) return null;
   if (q.isFailed) return "Couldn't finish";
-  if (paused) return 'Paused';
   if (q.isGenerating) return 'Preparing ${wholePercent(q.fraction)}%';
+  if (paused) return 'Paused';
   return 'Up next · #${q.position + 1}';
 }
 

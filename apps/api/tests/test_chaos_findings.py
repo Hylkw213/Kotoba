@@ -367,3 +367,33 @@ async def test_a_part_made_from_text_that_changed_meanwhile_is_not_ready(data_di
         await sched.stop()
         await mgr.stop()
         await db.close()
+
+
+@pytest.mark.parametrize("cancelled", [True, False])
+async def test_a_part_that_landed_just_before_its_text_changed_is_not_ready(data_dir, tmp_path, cancelled):
+    """Its audio was written, its row not yet: whoever changed the text had
+    nothing to put back, and the row then said `ready` for the old text."""
+    db, mgr, sched, job = await _language_book(tmp_path)
+    try:
+        at_the_row = audio_store.set_status
+
+        async def text_changes_first(*args, **kwargs):
+            if args[6] in ("ready", "degraded") and not changed:
+                changed.append(1)
+                sched._job_tasks[job["key"]] = asyncio.current_task() if cancelled else asyncio.create_task(asyncio.sleep(0))
+                await _change_language(sched, db, "fr")
+            await at_the_row(*args, **kwargs)
+
+        changed: list = []
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(audio_store, "set_status", text_changes_first)
+            making = asyncio.create_task(sched._run_job("kokoro", job, {job["key"]}))
+            await asyncio.gather(making, return_exceptions=True)
+        assert changed and making.cancelled() == cancelled
+        assert audio_store.status(_current_chunk(), "doc-1", "kokoro", "v1", 1.0) == "pending"
+        row = await audio_store.get_chunk_audio(db, "doc-1", job["chunk"]["id"], "kokoro", "v1", 1.0)
+        assert row is None or row["status"] == "pending", dict(row)
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()

@@ -17,20 +17,35 @@ import subprocess
 import time
 from typing import Any
 
+import httpx
 import pytest
 
 from app.config import get_docs_dir
 from app.db import open_db
-from app.services import audio_store, chunk_pause, export, part_synthesis
+from app.services import (
+    audio_store, book_checks, chunk_pause, export, part_synthesis, pronunciation, shutdown, startup_repairs,
+)
+from app.services import engines as engines_mod
 from app.services.engines import EngineManager
 from app.services.events import EventBus
+from app.services.progress import ProgressTracker
+from app.services.vram import VramUsage
 from tests.fake_engine import FakeEngine, make_transport
 from tests.dbwrite import write
+from tests.test_vram import FakeVramReader
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
     reason="ffmpeg/ffprobe not available on this host",
 )
+
+
+@pytest.fixture(autouse=True)
+def _not_shutting_down():
+    """An earlier test's app leaves it set, and an export that fails then only
+    says that it was interrupted."""
+    shutdown.reset()
+
 
 DOC_ID = "doc-export-1"
 CHAPTERS = [
@@ -794,6 +809,468 @@ async def test_user_cancel_ends_cancelled(data_dir, tmp_path):
     await db.close()
 
 
+@pytest.mark.parametrize("since", ["the start", "halfway"])
+async def test_an_export_waits_while_another_app_fills_the_graphics_card(data_dir, tmp_path, monkeypatch, since):
+    """Also with a voice that could go on on the CPU: a whole book would slow
+    down the game. It says so, goes on by itself, and can be cancelled."""
+    monkeypatch.setattr(export, "PRESSURE_POLL_S", 0.01)
+    _write_doc_files(DOC_ID)
+    eng = FakeEngine("kokoro", "http://kokoro.test", coresident=True, cpu_first=True)
+    db, bus, mgr = await _make_ctx(tmp_path, [eng])
+    await _insert_doc(db, DOC_ID)
+    bg: set = set()
+    made_before = 0 if since == "the start" else 2
+    synthesize = eng.do_synthesize
+
+    def fills_up(*args):
+        mgr.vram_pressure = len(eng.synth_calls) + 1 == made_before
+        return synthesize(*args)
+
+    async def waits() -> None:
+        async with asyncio.timeout(10):
+            while (row := await _job(db, job_id))["message"] != export.WAITING_MESSAGE:
+                assert row["status"] in ("pending", "running"), row
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        assert len(eng.synth_calls) == made_before
+        assert json.loads(row["progress_json"])["stage"] == "waiting"
+
+    async def start() -> str:
+        return await export.create_export(
+            db=db, bus=bus, engines=mgr, background_tasks=bg, doc_id=DOC_ID,
+            fmt="mp3", engine_id="kokoro", voice_id="v1", speed=1.0, include_skippable=False,
+        )
+
+    try:
+        mgr.vram_pressure = not made_before
+        eng.do_synthesize = fills_up  # type: ignore[method-assign]
+        job_id = await start()
+        await waits()
+        assert export.cancel_export(job_id)
+        await asyncio.gather(*bg, return_exceptions=True)
+        assert (await _job(db, job_id))["status"] == "cancelled"
+
+        job_id = await start()
+        await waits()
+        eng.do_unload()  # as the governor does meanwhile
+        loads = eng.load_calls
+        mgr.vram_pressure = False
+        assert (await _wait_for_job(db, job_id))["status"] == "done"
+        assert eng.load_calls == loads + 1
+        assert len(eng.synth_calls) == 5
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize("waits_for", ["the card", "its voice"])
+async def test_the_time_an_export_waits_says_nothing_about_the_time_left(data_dir, tmp_path, monkeypatch, waits_for):
+    """An hour of a game made the rest of the book look like days. And while
+    it waits nobody knows how long it takes."""
+    now = [0.0]
+    monkeypatch.setattr(export, "ProgressTracker", lambda: ProgressTracker(clock=lambda: now[0]))
+    monkeypatch.setattr(export, "PRESSURE_POLL_S", 0.01)
+    monkeypatch.setattr(engines_mod, "ENGINE_BACK_POLL_S", 0.01)
+    _write_doc_files(DOC_ID)
+    eng = FakeEngine("kokoro", "http://kokoro.test", coresident=True, cpu_first=True)
+    db, bus, mgr = await _make_ctx(tmp_path, [eng])
+    await _insert_doc(db, DOC_ID)
+    synthesize, waited = eng.do_synthesize, []
+
+    def make(*args):  # one second for each part
+        now[0] += 1.0
+        if len(eng.synth_calls) == 2 and not waited:
+            if waits_for == "the card":
+                mgr.vram_pressure = True
+            else:
+                eng.set_unreachable(True)
+                raise httpx.ReadError("the connection was closed")
+        return synthesize(*args)
+
+    eng.do_synthesize = make  # type: ignore[method-assign]
+    said: list[dict] = []
+    publish = bus.publish
+
+    async def listen(topic, event, data):
+        if event == "export.progress":
+            said.append(data)
+            if data["stage"] == "waiting" and not waited:
+                waited.append(1)
+                now[0] += 3600
+                mgr.vram_pressure = False
+                eng.set_unreachable(False)
+        await publish(topic, event, data)
+
+    monkeypatch.setattr(bus, "publish", listen)
+    try:
+        job_id = await export.create_export(
+            db=db, bus=bus, engines=mgr, background_tasks=set(), doc_id=DOC_ID,
+            fmt="mp3", engine_id="kokoro", voice_id="v1", speed=1.0, include_skippable=False,
+        )
+        assert (await _wait_for_job(db, job_id))["status"] == "done"
+        before = [d["eta_s"] for d in said if d["stage"] == "synthesizing" and d["done"] == 2]
+        assert before[0] is not None and before[0] < 60
+        waiting = [d for d in said if d["stage"] == "waiting"]
+        assert waiting and all(d["eta_s"] is None and d["rate_label"] is None for d in waiting)
+        after = [d["eta_s"] for d in said if d["stage"] == "synthesizing" and d["done"] >= 3]
+        assert all(e is None or e < 60 for e in after), after
+        assert after[-1] is not None, "known again after two parts"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize("since", ["the start", "halfway"])
+async def test_an_export_waits_until_its_voice_fits_on_the_graphics_card(data_dir, tmp_path, monkeypatch, since):
+    """Another app can leave room for a small voice, which ends `vram_pressure`,
+    and too little for this one."""
+    monkeypatch.setattr(export, "PRESSURE_POLL_S", 0.01)
+    _write_doc_files(DOC_ID)
+    big = FakeEngine("big", "http://big.test", vram_used_mb=7800)
+    small = FakeEngine("small", "http://small.test", coresident=True, initially_loaded=True, vram_used_mb=1000)
+    db, bus, mgr = await _make_ctx(tmp_path, [big, small])
+    mgr._expected_vram_mb.update(big=7800, small=1000)
+    mgr.vram_reserve_mb = 4096
+    empty, taken = VramUsage(used_mb=1000, total_mb=20000), VramUsage(used_mb=12000, total_mb=20000)
+    mgr.vram_reader = FakeVramReader(empty if since == "halfway" else taken)
+    await _insert_doc(db, DOC_ID)
+    await mgr.catalog()
+    made_before = 0 if since == "the start" else 2
+    synthesize = big.do_synthesize
+
+    def fills_up(*args):
+        if len(big.synth_calls) + 1 == made_before:
+            mgr.vram_reader.usage = taken
+            mgr.vram_pressure = True
+        return synthesize(*args)
+
+    big.do_synthesize = fills_up  # type: ignore[method-assign]
+    bg: set = set()
+
+    async def start() -> str:
+        return await export.create_export(
+            db=db, bus=bus, engines=mgr, background_tasks=bg, doc_id=DOC_ID,
+            fmt="mp3", engine_id="big", voice_id="v1", speed=1.0, include_skippable=False,
+        )
+
+    async def waits(job_id: str) -> None:
+        async with asyncio.timeout(10):
+            while (row := await _job(db, job_id))["message"] != export.NO_ROOM_MESSAGE:
+                assert row["status"] == "running", row
+                if row["message"] == export.WAITING_MESSAGE:
+                    big.do_unload()  # the governor did, for the other app
+                    mgr.vram_pressure = False
+                await asyncio.sleep(0.01)
+        small.do_load()  # someone listens with it again
+        await mgr.fresh_status("small")
+        unloads = small.unload_calls
+        await asyncio.sleep(0.1)
+        assert small.unload_calls == unloads, "not taken away for nothing at every try"
+        assert len(big.synth_calls) == made_before
+        assert json.loads((await _job(db, job_id))["progress_json"])["stage"] == "waiting"
+
+    try:
+        job_id = await start()
+        await waits(job_id)
+        assert export.cancel_export(job_id)
+        await asyncio.gather(*bg, return_exceptions=True)
+        assert (await _job(db, job_id))["status"] == "cancelled"
+
+        job_id = await start()
+        await waits(job_id)
+        mgr.vram_reader.usage = empty
+        assert (await _wait_for_job(db, job_id))["status"] == "done"
+        assert len(big.synth_calls) == 5
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_an_export_waits_for_room_with_a_voice_that_could_go_on_on_the_cpu(data_dir, tmp_path, monkeypatch):
+    monkeypatch.setattr(export, "PRESSURE_POLL_S", 0.01)
+    _write_doc_files(DOC_ID)
+    eng = FakeEngine("kokoro", "http://kokoro.test", coresident=True, cpu_first=True, vram_used_mb=1000)
+    db, bus, mgr = await _make_ctx(tmp_path, [eng])
+    mgr.vram_reserve_mb = 4096
+    room, taken = VramUsage(used_mb=1000, total_mb=20000), VramUsage(used_mb=15400, total_mb=20000)
+    mgr.vram_reader = FakeVramReader(taken)
+    await _insert_doc(db, DOC_ID)
+    try:
+        job_id = await export.create_export(
+            db=db, bus=bus, engines=mgr, background_tasks=set(), doc_id=DOC_ID,
+            fmt="mp3", engine_id="kokoro", voice_id="v1", speed=1.0, include_skippable=False,
+        )
+        async with asyncio.timeout(10):
+            while (row := await _job(db, job_id))["message"] != export.NO_ROOM_MESSAGE:
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        assert eng.synth_calls == [] and json.loads(row["progress_json"])["stage"] == "waiting"
+        mgr.vram_reader.usage = room
+        await mgr._vram_tick()
+        assert (await _wait_for_job(db, job_id))["status"] == "done"
+        assert len(eng.synth_calls) == 5
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_an_export_goes_on_on_the_cpu_when_its_voice_never_fits_on_the_card(data_dir, tmp_path):
+    _write_doc_files(DOC_ID)
+    eng = FakeEngine("kokoro", "http://kokoro.test", coresident=True, cpu_first=True)
+    db, bus, mgr = await _make_ctx(tmp_path, [eng])
+    mgr.vram_reserve_mb = 4096
+    mgr.vram_reader = FakeVramReader(VramUsage(used_mb=500, total_mb=4096))
+    await _insert_doc(db, DOC_ID)
+    try:
+        await mgr.fresh_status("kokoro")
+        await mgr._vram_tick()
+        job_id = await export.create_export(
+            db=db, bus=bus, engines=mgr, background_tasks=set(), doc_id=DOC_ID,
+            fmt="mp3", engine_id="kokoro", voice_id="v1", speed=1.0, include_skippable=False,
+        )
+        assert (await _wait_for_job(db, job_id, timeout=10))["status"] == "done"
+        assert eng.gpu_calls == 0
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_an_export_with_a_voice_too_big_for_the_graphics_card_says_so(data_dir, tmp_path):
+    """It would wait for ever."""
+    _write_doc_files(DOC_ID)
+    db, bus, mgr = await _make_ctx(tmp_path, [FakeEngine("big", "http://big.test")])
+    mgr._expected_vram_mb["big"] = 7800
+    mgr.vram_reserve_mb = 4096
+    mgr.vram_reader = FakeVramReader(VramUsage(used_mb=500, total_mb=8192))
+    await _insert_doc(db, DOC_ID)
+    try:
+        job_id = await export.create_export(
+            db=db, bus=bus, engines=mgr, background_tasks=set(), doc_id=DOC_ID,
+            fmt="mp3", engine_id="big", voice_id="v1", speed=1.0, include_skippable=False,
+        )
+        row = await _wait_for_job(db, job_id)
+        assert row["status"] == "failed"
+        assert row["message"] == "big needs 7.6 GB of memory on the graphics card, and Kotoba can use 4.0 GB of it at most"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_an_export_does_not_wait_for_an_app_when_the_card_is_too_small(data_dir, tmp_path, monkeypatch):
+    """4 GB, of which 4 GB must stay free (the default): what is in use is always
+    too much, so `vram_pressure` never ends."""
+    monkeypatch.setenv("KOTOBA_DEVICE", "gpu")
+    monkeypatch.setattr(export, "PRESSURE_POLL_S", 0.01)
+    _write_doc_files(DOC_ID)
+    db, bus, mgr = await _make_ctx(tmp_path, [FakeEngine("big", "http://big.test")])
+    mgr._expected_vram_mb["big"] = 1000
+    mgr.vram_reserve_mb = 4096
+    mgr.vram_reader = FakeVramReader(None)
+    mgr.vram_pressure = True
+    await _insert_doc(db, DOC_ID)
+    try:
+        job_id = await export.create_export(
+            db=db, bus=bus, engines=mgr, background_tasks=set(), doc_id=DOC_ID,
+            fmt="mp3", engine_id="big", voice_id="v1", speed=1.0, include_skippable=False,
+        )
+        async with asyncio.timeout(10):
+            while (await _job(db, job_id))["message"] != export.WAITING_MESSAGE:
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        assert (await _job(db, job_id))["status"] == "running", "the card wasn't read yet"
+        mgr.vram_reader.usage = VramUsage(used_mb=500, total_mb=4096)
+        await mgr._vram_tick()
+        assert mgr.vram_pressure
+        row = await _wait_for_job(db, job_id, timeout=5)
+        assert row["status"] == "failed"
+        assert row["message"] == "big needs 1.0 GB of memory on the graphics card, and Kotoba can use 0.0 GB of it at most"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def _start_with_a_dying_voice(tmp_path, monkeypatch, dies, back_after_s: float | None = 0.05):
+    """Its process stops when `dies(text)` says so, and the desktop app starts
+    it again after `back_after_s`, if at all."""
+    monkeypatch.setattr(engines_mod, "ENGINE_BACK_POLL_S", 0.01)
+    _write_doc_files(DOC_ID)
+    eng = FakeEngine("kokoro", "http://kokoro.test", coresident=True, cpu_first=True)
+    db, bus, mgr = await _make_ctx(tmp_path, [eng])
+    await _insert_doc(db, DOC_ID)
+    synthesize = eng.do_synthesize
+
+    def back():
+        eng.restart()
+        eng.set_unreachable(False)
+
+    def make(text, *args):
+        if dies(text):
+            eng.set_unreachable(True)
+            if back_after_s is not None:
+                asyncio.get_running_loop().call_later(back_after_s, back)
+            raise httpx.ReadError("the connection was closed")
+        return synthesize(text, *args)
+
+    eng.do_synthesize = make  # type: ignore[method-assign]
+    bg: set = set()
+    job_id = await export.create_export(
+        db=db, bus=bus, engines=mgr, background_tasks=bg, doc_id=DOC_ID,
+        fmt="mp3", engine_id="kokoro", voice_id="v1", speed=1.0, include_skippable=False,
+    )
+    return db, mgr, eng, job_id, bg
+
+
+async def test_an_export_goes_on_after_its_voice_stopped(data_dir, tmp_path, monkeypatch):
+    """On its way to the graphics card, say."""
+    seen: list[str] = []
+
+    def dies(text):
+        seen.append(text)
+        return len(seen) == 3
+
+    db, mgr, eng, job_id, _bg = await _start_with_a_dying_voice(tmp_path, monkeypatch, dies)
+    try:
+        assert (await _wait_for_job(db, job_id))["status"] == "done"
+        assert seen[2] == seen[3] and len(seen) == 6, "that part once more"
+        assert eng.load_calls == 2, "loaded by the api, which makes room for it"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_an_export_goes_on_after_its_voice_stopped_while_it_loaded(data_dir, tmp_path, monkeypatch):
+    monkeypatch.setattr(engines_mod, "LOAD_POLL_INTERVAL_S", 0.01)
+    load, loads = FakeEngine.do_load, []
+
+    def dies_once(self):
+        loads.append(1)
+        if len(loads) == 1:
+            self.set_unreachable(True)
+            asyncio.get_running_loop().call_later(0.05, self.set_unreachable, False)
+        else:
+            load(self)
+
+    monkeypatch.setattr(FakeEngine, "do_load", dies_once)
+    db, mgr, _eng, job_id, _bg = await _start_with_a_dying_voice(tmp_path, monkeypatch, lambda text: False)
+    try:
+        assert (await _wait_for_job(db, job_id))["status"] == "done"
+        assert len(loads) == 2
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize("how", ["one part", "now and then"])
+async def test_an_export_gives_up_on_a_voice_that_keeps_stopping(data_dir, tmp_path, monkeypatch, how):
+    monkeypatch.setattr(export, "MAX_STOPS", 4)
+    seen: list[str] = []
+
+    def dies(text):
+        seen.append(text)
+        return len(seen) >= 2 if how == "one part" else len(seen) % 2 == 0
+
+    if how == "now and then":
+        monkeypatch.setattr(export, "MAX_STOPS", 2)
+    db, mgr, _eng, job_id, _bg = await _start_with_a_dying_voice(tmp_path, monkeypatch, dies)
+    try:
+        row = await _wait_for_job(db, job_id)
+        assert row["status"] == "failed" and "keeps stopping" in row["message"]
+        assert len(seen) == 4
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_stops_at_a_part_the_voice_refused_do_not_count_for_the_next(data_dir, tmp_path, monkeypatch):
+    seen: list[str] = []
+
+    def dies(text):
+        seen.append(text)
+        if len(seen) == 3:
+            request = httpx.Request("POST", "http://kokoro.test/synthesize")
+            raise httpx.HTTPStatusError("no", request=request, response=httpx.Response(400, request=request))
+        return len(seen) in (1, 2, 4)
+
+    db, mgr, _eng, job_id, _bg = await _start_with_a_dying_voice(tmp_path, monkeypatch, dies)
+    try:
+        row = await _wait_for_job(db, job_id)
+        assert row["status"] == "done", row["message"]
+        assert seen[0] == seen[1] == seen[2] != seen[3] == seen[4]
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_an_export_gives_up_on_a_voice_that_keeps_stopping_between_two_parts(data_dir, tmp_path, monkeypatch):
+    db, mgr, eng, job_id, _bg = await _start_with_a_dying_voice(tmp_path, monkeypatch, lambda text: False)
+    monkeypatch.setattr(export, "PRESSURE_POLL_S", 0.01)
+    acquire, tries = mgr.acquire, []
+
+    async def stops(engine_id):
+        if not eng.synth_calls:
+            return await acquire(engine_id)
+        tries.append(1)
+        raise engines_mod.EngineUnreachableError("it stopped")
+
+    monkeypatch.setattr(mgr, "acquire", stops)
+    made = part_synthesis.make_part
+
+    async def one_part(**kwargs):
+        await made(**kwargs)
+        mgr.vram_pressure = True  # another app needs the card for a moment
+        asyncio.get_running_loop().call_later(0.05, setattr, mgr, "vram_pressure", False)
+
+    monkeypatch.setattr(part_synthesis, "make_part", one_part)
+    try:
+        row = await _wait_for_job(db, job_id)
+        assert row["status"] == "failed" and "keeps stopping" in row["message"]
+        assert len(tries) == export.MAX_STOPS_PER_PART and len(eng.synth_calls) == 1
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_an_export_waits_for_a_stopped_voice_but_not_for_ever(data_dir, tmp_path, monkeypatch):
+    db, mgr, _eng, job_id, bg = await _start_with_a_dying_voice(tmp_path, monkeypatch, lambda text: True, None)
+    try:
+        async with asyncio.timeout(10):
+            while (await _job(db, job_id))["message"] != export.ENGINE_STOPPED_MESSAGE:
+                await asyncio.sleep(0.01)
+        assert json.loads((await _job(db, job_id))["progress_json"])["stage"] == "waiting"
+        assert export.cancel_export(job_id)
+        await asyncio.gather(*bg, return_exceptions=True)
+        assert (await _job(db, job_id))["status"] == "cancelled"
+
+        monkeypatch.setattr(engines_mod, "ENGINE_BACK_S", 0.1)
+        job_id = await export.create_export(
+            db=db, bus=mgr.bus, engines=mgr, background_tasks=bg, doc_id=DOC_ID,
+            fmt="mp3", engine_id="kokoro", voice_id="v1", speed=1.0, include_skippable=False,
+        )
+        row = await _wait_for_job(db, job_id)
+        assert (row["status"], row["message"]) == ("failed", "the speech engine isn't running")
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_an_export_does_not_wait_for_a_voice_that_was_never_there(data_dir, tmp_path):
+    _write_doc_files(DOC_ID)
+    eng = FakeEngine("kokoro", "http://kokoro.test")
+    eng.set_unreachable(True)
+    db, bus, mgr = await _make_ctx(tmp_path, [eng])
+    await _insert_doc(db, DOC_ID)
+    try:
+        job_id = await export.create_export(
+            db=db, bus=bus, engines=mgr, background_tasks=set(), doc_id=DOC_ID,
+            fmt="mp3", engine_id="kokoro", voice_id="v1", speed=1.0, include_skippable=False,
+        )
+        row = await _wait_for_job(db, job_id, timeout=5)
+        assert (row["status"], row["message"]) == ("failed", "the speech engine isn't running")
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
 @pytest.mark.parametrize("stale_status", ["pending", "running"])
 async def test_startup_resumes_interrupted_export_with_same_id(data_dir, tmp_path, stale_status):
     db, bus, mgr, bg, job_id, _ = await _start_slow_export(tmp_path)
@@ -818,6 +1295,44 @@ async def test_startup_resumes_interrupted_export_with_same_id(data_dir, tmp_pat
     assert json.loads(row["params_json"])["format"] == "mp3"
     assert (await _job(db, "job-old"))["status"] == "cancelled"
     await db.close()
+
+
+async def test_after_an_update_a_resumed_export_has_only_the_new_pronunciation(data_dir, tmp_path, monkeypatch):
+    """The books' text is brought up to date in the background (ADR 56). An
+    export took all the audio there was before that."""
+
+    async def in_this_process(fn, *args):
+        return fn(*args)
+
+    monkeypatch.setattr(book_checks, "run", in_this_process)
+    _write_doc_files(DOC_ID)
+    path = get_docs_dir() / DOC_ID / "chunks.json"
+    chunks = json.loads(path.read_text())
+    for c in chunks:
+        c["text_hash"] = pronunciation.chunk_hash(c["normalized_text"])
+    chunks[0]["text"] = "Buy Nasser\u02bcs book."
+    chunks[0]["normalized_text"] = "Buy Nasser\u02bcs book."  # as an older version left it
+    path.write_text(json.dumps(chunks))
+    eng = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr = await _make_ctx(tmp_path, [eng])
+    await _insert_doc(db, DOC_ID)
+    started: dict = dict(db=db, bus=bus, engines=mgr, background_tasks=set())
+    try:
+        job_id = await export.create_export(
+            **started, doc_id=DOC_ID, fmt="mp3", engine_id="kokoro", voice_id="v1", speed=1.0, include_skippable=False,
+        )
+        assert (await _wait_for_job(db, job_id))["status"] == "done"
+        # Kotoba was closed at the end of it, and updated.
+        await write(db, "UPDATE jobs SET status = 'pending' WHERE id = ?", (job_id,))
+        eng.synth_calls.clear()
+        check = asyncio.create_task(startup_repairs.backfill_normalization_fixes(db, get_docs_dir()))
+        assert await export.resume_interrupted_exports(**started) == 1
+        assert (await _wait_for_job(db, job_id))["status"] == "done"
+        assert [text for text, *_ in eng.synth_calls] == ["Buy Nasser\u2019s book."]
+        await check
+    finally:
+        await mgr.stop()
+        await db.close()
 
 
 # -- ffmpeg children vs shutdown ---------------------------------------------
@@ -874,8 +1389,6 @@ async def test_ffmpeg_spawned_in_own_session(monkeypatch, fn):
 
 
 async def test_failure_during_shutdown_leaves_export_pending(data_dir, tmp_path, monkeypatch):
-    from app.services import shutdown
-
     _write_doc_files(DOC_ID)
     eng = FakeEngine("kokoro", "http://kokoro.test", coresident=True, timing_source="native")
     db, bus, mgr = await _make_ctx(tmp_path, [eng])

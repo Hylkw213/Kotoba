@@ -66,7 +66,7 @@ every PR into main that isn't from `dev`.
 ## The engine HTTP contract
 
 Every `engines/*` container speaks the same HTTP contract
-(`/health /info /voices /load /unload /synthesize`) via one shared
+(`/health /info /voices /load /unload /gpu /synthesize`) via one shared
 implementation, `engines/common/server.py`, wrapping a per-engine
 `EngineBackend` (`engines/common/backend.py`).
 
@@ -125,8 +125,9 @@ on copies; its baseline of raw elements per file only ever goes down.
 ## Desktop app (`apps/desktop`)
 
 The Electron app that packages Kotoba as a normal Linux app: install it,
-open it, a splash screen starts the api and the Kokoro engine, close the
-window and they stop. No terminal, no tray icon, nothing left running.
+open it, a splash screen shows until the api answers, the Kokoro engine starts
+behind the open window (ADR 56: never make the window wait for the voice), close
+the window and they stop. No terminal, no tray icon, nothing left running.
 Since ADR 28 it uses **no Docker**, and since ADR 30 **no TCP port** (the desktop opens no ports at all; the phone companion connects out to the phone, ADR 32): the api and
 engine listen on unix sockets (`$XDG_RUNTIME_DIR/kotoba/{api,engine}.sock`) and
 the window loads `kotoba://app`, a custom scheme the main process serves

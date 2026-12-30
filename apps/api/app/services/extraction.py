@@ -79,6 +79,7 @@ from app.db import Database, Transaction
 from app.services import (
     audio_rematch, book_details, bookmarks, chunk_store, covers, doc_language, early_text, extraction_pool,
     import_preview, koreader_sidecar, library_io, mixed_voices, pronunciation, reading_progress, shutdown,
+    text_checks,
 )
 from app.services.background import start_task
 from app.services.events import GLOBAL_TOPIC, EventBus
@@ -592,6 +593,7 @@ async def _run_extraction_admitted(
         if opening is not None:
             await opening
         installed = await asyncio.to_thread(audio_rematch.install, doc_dir)
+        text_checks.read_in(doc_id)
         if scheduler is not None:
             scheduler.invalidate_doc(doc_id)
     except BrokenProcessPool:

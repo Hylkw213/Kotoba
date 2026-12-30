@@ -292,8 +292,8 @@ class JobRunner:
             # `next_job` stops handing out jobs under VRAM pressure; this
             # covers a job already dispatched when that flipped, so it
             # doesn't reload the engine the governor just unloaded.
-            if s.engines.vram_pressure:
-                logger.debug("discarding job for %s/%s: vram_pressure", doc_id, chunk_id)
+            if s.engines.books_wait(instance_id) and not (s.is_playing(doc_id) and s.engines.reads_without_gpu(instance_id)):
+                logger.debug("discarding job for %s/%s: the graphics card is full", doc_id, chunk_id)
                 return
 
             if await self._text_changed(doc_id, chunk, engine_id, voice_id, speed):
@@ -367,6 +367,11 @@ class JobRunner:
                 s.db, doc_id, chunk_id, engine_id, voice_id, speed, final_status,
                 duration_s=duration_s, timing_source=timing_source_out, path=str(opath),
             )
+            # Its text can have changed since it was written. Looked at after its
+            # row: whoever changes the text goes through the rows after that.
+            if await self._text_changed(doc_id, chunk, engine_id, voice_id, speed):
+                landed = None
+                return
             s._ready_cache.add((doc_id, chunk_id, engine_id, voice_id, speed))
             # A chunk that landed starts any future failure's re-arm round
             # count fresh.
@@ -383,6 +388,7 @@ class JobRunner:
             s._chunk_completions.append((time.monotonic(), engine_id))
             s._audio_made[engine_id] = s._audio_made.get(engine_id, 0.0) + (duration_s or 0.0)
             s._last_active[doc_id] = time.monotonic()
+            s._last_instance[doc_id] = instance_id
             await s.bus.publish(
                 f"doc:{doc_id}", "chunk.ready",
                 {
@@ -457,8 +463,11 @@ class JobRunner:
                 # Parts of this book may change voice while they are made:
                 # the row says what is there in the end (#161). Also after a
                 # job that didn't land, in any book: a cancel that arrives
-                # while a failure is recorded left it `synthesizing`.
-                if speed == audio_store.BASE_SPEED and (landed is None or mixed_voices.has_mix(doc_id)):
+                # while a failure is recorded left it `synthesizing`. And one
+                # cancelled because its text changed, just after it landed.
+                if speed == audio_store.BASE_SPEED and (
+                    landed is None or job["key"] in s._outdated_jobs or mixed_voices.has_mix(doc_id)
+                ):
                     if not await asyncio.shield(
                         mixed_voices.settle_row(s.db, doc_id, chunk_id, (engine_id, voice_id), unmark=True)
                     ):

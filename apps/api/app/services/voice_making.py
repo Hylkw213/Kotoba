@@ -11,14 +11,21 @@ import httpx
 from fastapi import FastAPI
 
 from app.config import get_docs_dir
-from app.services import audio_store, mixed_voices, part_synthesis
-from app.services.engines import EngineUnreachableError
+from app.services import audio_store, mixed_voices, part_synthesis, text_checks
+from app.services.engines import EngineManager, EngineUnreachableError, lost_engine
 from app.services.mixed_voices import Voice
 
 _log = logging.getLogger(__name__)
 
 TRY_AGAIN_AFTER_S = (2.0, 10.0)  # a part is tried once more than this has entries
 GIVE_UP_AFTER = 3
+
+_waiting: dict[str, str] = {}  # doc_id -> the engine its parts wait for
+
+
+def waits_for_room(engines: EngineManager) -> bool:
+    """Whether parts in another voice wait for room on the graphics card."""
+    return any(engines.books_wait(engine_id) for engine_id in _waiting.values())
 
 
 async def _book_voice(app: FastAPI, doc_id: str) -> Voice | None:
@@ -78,6 +85,15 @@ async def make_pending(app: FastAPI, doc_id: str) -> None:
     that can't be made keeps the voice it had; after `GIVE_UP_AFTER` in a row the rest of that voice is
     left too. Stops for a book in the trash (`start_making` goes on when it
     is back)."""
+    try:
+        await _make_pending(app, doc_id)
+    finally:
+        _waiting.pop(doc_id, None)
+
+
+async def _make_pending(app: FastAPI, doc_id: str) -> None:
+    # A part that lands and gets another text after that loses its voice again.
+    await text_checks.checked(doc_id)
     tries: dict[tuple[str, Voice], int] = {}
     failed_in_a_row = 0
     while True:
@@ -86,10 +102,13 @@ async def make_pending(app: FastAPI, doc_id: str) -> None:
             # The last part a queued book waited for can be one made here.
             await app.state.scheduler.complete_if_finished(doc_id)
             return
-        while app.state.engines.vram_pressure:
-            await asyncio.sleep(5)
         chunk_id = await _next_to_make(app, doc_id, pending)
         voice: Voice = (pending[chunk_id][0], pending[chunk_id][1])
+        if app.state.engines.books_wait(voice[0]):
+            _waiting[doc_id] = voice[0]
+            await asyncio.sleep(5)
+            continue
+        _waiting.pop(doc_id, None)
         try:
             chunk = next((c for c in await mixed_voices.chunks_of(doc_id) if c["id"] == chunk_id), None)
             if chunk is None:
@@ -117,6 +136,10 @@ async def make_pending(app: FastAPI, doc_id: str) -> None:
             _log.warning("making %s of %r in %r failed (%d)", chunk_id, doc_id, voice, n + 1, exc_info=n == 0)
             if not (get_docs_dir() / doc_id).is_dir():
                 return
+            engines = app.state.engines
+            if lost_engine(exc) and engines.has_answered(voice[0]) and not await engines.wait_until_back(voice[0]):
+                # Not started again (ADR 56): none of the others can be made either.
+                n, failed_in_a_row = len(TRY_AGAIN_AFTER_S), GIVE_UP_AFTER
             if n < len(TRY_AGAIN_AFTER_S) and failed_in_a_row == 0:
                 await asyncio.sleep(TRY_AGAIN_AFTER_S[n])
                 continue

@@ -38,9 +38,9 @@ import logging
 import os
 import shutil
 from collections import Counter, deque
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Coroutine
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from fastapi import FastAPI
 
@@ -49,6 +49,8 @@ from app.config import get_docs_dir
 from app.services import audio_store, chunk_store
 
 _log = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 OWN_SPEED = audio_store.OWN_SPEED
 Voice = tuple[str, str]  # (engine id, voice id)
@@ -66,10 +68,9 @@ def lock(app: FastAPI) -> asyncio.Lock:
     return held[1]
 
 
-async def to_the_end(func: Callable[..., Any], *args: Any) -> Any:
-    """`func` in a thread, also waited for when cancelled: a thread goes on,
-    and with `lock` let go it would move files for a voice the book has left."""
-    work = asyncio.ensure_future(asyncio.to_thread(func, *args))
+async def finish(job: Coroutine[Any, Any, _T]) -> _T:
+    """`job`, also waited for when cancelled."""
+    work = asyncio.ensure_future(job)
     try:
         return await asyncio.shield(work)
     except asyncio.CancelledError:
@@ -79,6 +80,12 @@ async def to_the_end(func: Callable[..., Any], *args: Any) -> Any:
             except asyncio.CancelledError:
                 pass
         raise
+
+
+async def to_the_end(func: Callable[..., Any], *args: Any) -> Any:
+    """`func` in a thread, also waited for when cancelled: a thread goes on,
+    and with `lock` let go it would move files for a voice the book has left."""
+    return await finish(asyncio.to_thread(func, *args))
 
 
 def _state_path(doc_id: str) -> Path:
@@ -292,6 +299,14 @@ async def sync_rows(app: FastAPI, doc_id: str, results: list[tuple[Voice, Change
 _row_locks: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Lock]] = {}
 
 
+def _row_lock(doc_id: str) -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    held = _row_locks.get(doc_id)
+    if held is None or held[0] is not loop:
+        held = _row_locks[doc_id] = (loop, asyncio.Lock())
+    return held[1]
+
+
 async def settle_row(db: Any, doc_id: str, chunk_id: str, voice: Voice, *, unmark: bool = False) -> bool:
     """`settle_rows` for one part. Returns whether there is audio."""
     return chunk_id in await settle_rows(db, doc_id, [chunk_id], voice, unmark=unmark)
@@ -308,10 +323,6 @@ async def settle_rows(
     a part marked `synthesizing` is waiting again. Returns those with audio."""
     if not chunk_ids:
         return set()
-    loop = asyncio.get_running_loop()
-    held = _row_locks.get(doc_id)
-    if held is None or held[0] is not loop:
-        held = _row_locks[doc_id] = (loop, asyncio.Lock())
 
     def on_disk() -> dict[str, dict[str, Any]]:
         try:  # looked up now: the book can have been read again since the caller did
@@ -325,7 +336,7 @@ async def settle_rows(
                 out[chunk_id] = sidecar
         return out
 
-    async with held[1]:
+    async with _row_lock(doc_id):
         found = await asyncio.to_thread(on_disk)
         gone = [(doc_id, c, *voice, audio_store.BASE_SPEED) for c in chunk_ids if c not in found]
         where = "WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=? "
@@ -375,12 +386,15 @@ async def settle_doc(db: Any, doc_id: str) -> None:
                     out.add((chunk_id, folder.parent.parent.name, folder.parent.name))
         return out
 
-    files = await asyncio.to_thread(on_disk)
-    rows = await db.execute_fetchall(
-        "SELECT chunk_id, engine_id, voice_id FROM chunk_audio WHERE doc_id=? AND speed=? "
-        "AND status IN ('ready','degraded')",
-        (doc_id, audio_store.BASE_SPEED),
-    )
+    # The lock: a `settle_rows` that looked at the disk before the change may be
+    # about to write what it saw.
+    async with _row_lock(doc_id):
+        files = await asyncio.to_thread(on_disk)
+        rows = await db.execute_fetchall(
+            "SELECT chunk_id, engine_id, voice_id FROM chunk_audio WHERE doc_id=? AND speed=? "
+            "AND status IN ('ready','degraded')",
+            (doc_id, audio_store.BASE_SPEED),
+        )
     differ: dict[Voice, list[str]] = {}
     for chunk_id, engine_id, voice_id in files ^ {(r["chunk_id"], r["engine_id"], r["voice_id"]) for r in rows}:
         differ.setdefault((engine_id, voice_id), []).append(chunk_id)

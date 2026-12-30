@@ -80,8 +80,20 @@ class FakeEngine:
         vram_used_mb: float = 0.0,
         device: str = "cuda",
         ram_private_mb: float | None = None,
+        cpu_first: bool = False,
+        downloaded: bool | None = True,
     ) -> None:
-        self.device = device
+        self.downloaded = downloaded  # None: an engine that doesn't say
+        # Starts on the CPU and moves to `device` on `POST /gpu` (ADR 56).
+        self.starts_on_cpu = cpu_first
+        self.on_cpu = cpu_first
+        self.gpu_is_final = False
+        self.fails_on_cpu = False
+        self.gpu_calls = 0
+        # With `slow_move`, `POST /gpu` only starts it: `end_move` ends it.
+        self.slow_move = self.moving = False
+        self.process = 1
+        self._gpu_device = device
         self.engine_id = engine_id
         self.base_url = base_url.rstrip("/")
         self.voices = voices or [
@@ -109,6 +121,8 @@ class FakeEngine:
         # per-engine numbers and the "refine expected VRAM from what was
         # actually observed after load" behavior without a real engine.
         self.vram_used_mb = vram_used_mb
+        # What it holds there while nothing is loaded: PyTorch's context.
+        self.vram_left_mb = 0.0
         # `/health`'s `ram_private_mb` while loaded (None: an engine that
         # doesn't say, like one older than #247).
         self.ram_private_mb = ram_private_mb
@@ -128,11 +142,18 @@ class FakeEngine:
 
     # -- contract responses ---------------------------------------------
 
+    @property
+    def device(self) -> str:
+        return "cpu" if self.on_cpu else self._gpu_device
+
     def health(self) -> dict[str, Any]:
         return {
             "engine_id": self.engine_id, "status": self.status, "loaded": self.loaded,
             "warm": self.warm, "device": self.device,
-            "vram_used_mb": self.vram_used_mb if self.loaded else 0.0,
+            "vram_used_mb": self.vram_used_mb if self.loaded and not self.on_cpu else self.vram_left_mb,
+            "cpu_first": self.on_cpu and not self.moving and not self.gpu_is_final,
+            "moving": self.moving, "process": str(self.process),
+            **({"downloaded": self.downloaded} if self.downloaded is not None else {}),
             **({"ram_private_mb": self.ram_private_mb if self.loaded else None} if self.ram_private_mb is not None else {}),
             "progress": None, "error": None,
         }
@@ -147,15 +168,29 @@ class FakeEngine:
 
     def do_load(self) -> None:
         self.load_calls += 1
+        if self.on_cpu and self.fails_on_cpu:
+            self.on_cpu = False  # idle again: the next load goes to `device`
+            return
         self.loaded = True
         self.warm = True
         self.status = "ready"
+
+    def end_move(self, *, failed: bool = False, final: bool = False) -> None:
+        """`final`: it says that it won't try again."""
+        self.moving, self.on_cpu, self.gpu_is_final = False, failed, final
 
     def do_unload(self) -> None:
         self.unload_calls += 1
         self.loaded = False
         self.warm = False
         self.status = "idle"
+        self.on_cpu = self.starts_on_cpu
+        self.moving = self.gpu_is_final = False
+
+    def restart(self) -> None:
+        """It died, and is back before anyone noticed."""
+        self.do_unload()
+        self.process += 1
 
     def do_synthesize(self, text: str, voice: str, speed: float) -> dict[str, Any]:
         import time
@@ -206,6 +241,12 @@ class FakeEngine:
             return httpx.Response(200, json=self.voices)
         if path == "/load":
             self.do_load()
+            return httpx.Response(202, json={"accepted": True})
+        if path == "/gpu":
+            self.gpu_calls += 1
+            self.moving = True
+            if not self.slow_move:
+                self.end_move()
             return httpx.Response(202, json={"accepted": True})
         if path == "/unload":
             self.do_unload()

@@ -284,9 +284,9 @@ class InstanceDispatcher:
                 assigned_doc_id = None
 
         def dispatch_gated() -> bool:
-            # Same gate as `QueueSelector.next_job`'s top: no work under
-            # VRAM pressure.
-            return s.engines.vram_pressure
+            # Same gate as `QueueSelector.next_job`'s top: no work while
+            # the graphics card is full.
+            return s.engines.books_wait(instance_id)
 
         try:
             while not s._stopping:

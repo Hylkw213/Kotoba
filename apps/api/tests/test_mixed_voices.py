@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from app.config import get_docs_dir
-from app.services import audio_rematch, audio_retention, audio_store, mixed_voices, voice_making
+from app.services import audio_rematch, audio_retention, audio_store, mixed_voices, part_synthesis, voice_making
+from app.services.engines import EngineUnreachableError
 from tests.test_export import CHUNKS, _insert_doc, _write_doc_files
 
 DOC = "d-mix"
@@ -318,6 +320,90 @@ async def test_when_making_fails_the_old_audio_stays_and_it_says_so(book, made, 
     assert _timeline(m)[0] == (HEART, 0, 2, 0)
 
 
+async def test_parts_wait_for_room_on_the_graphics_card(book, made, monkeypatch):
+    await _three_voices(book)
+    await _range(book, 0, 2, "af_bella")
+    engines, sleep, naps = book.app.state.engines, asyncio.sleep, []
+
+    async def nap(s):
+        if s == 5:
+            assert made == []
+            naps.append(s)
+            engines._no_room.clear()
+        await sleep(0)
+
+    engines._no_room.add("kokoro")
+    monkeypatch.setattr(voice_making, "asyncio", SimpleNamespace(sleep=nap, to_thread=asyncio.to_thread))
+    await voice_making.make_pending(book.app, DOC)
+    assert naps == [5] and len(made) == 3
+
+
+@pytest.mark.parametrize("back", [True, False])
+async def test_parts_wait_for_an_engine_that_stopped(book, made, monkeypatch, back):
+    """The desktop app starts it again, which can take longer than the tries."""
+    await _three_voices(book)
+    await _range(book, 0, 2, "af_bella")
+    make, state = part_synthesis.make_part, {"up": False, "waits": 0}
+
+    async def stopped(**kw):
+        if not state["up"]:
+            raise httpx.ConnectError("no such socket")
+        await make(**kw)
+
+    async def wait_until_back(_engine_id):
+        state["waits"] += 1
+        state["up"] = back
+        return back
+
+    monkeypatch.setattr("app.services.part_synthesis.make_part", stopped)
+    monkeypatch.setattr(book.app.state.engines, "wait_until_back", wait_until_back)
+    book.app.state.engines._answered.add("kokoro")
+    monkeypatch.setattr(voice_making, "TRY_AGAIN_AFTER_S", (0.0,))
+    await voice_making.make_pending(book.app, DOC)
+    m = (await book.get(f"/api/docs/{DOC}/mixed-voices")).json()
+    assert state["waits"] == 1, "not once more for every part"
+    if back:
+        assert m["error"] is None and _heard(NOVA)[:3] == ["af_bella-0", "af_bella-1", "af_bella-2"]
+    else:
+        assert m["error"] == "The speech engine isn't running."
+
+
+async def test_parts_are_tried_again_when_the_engine_has_not_answered_yet(book, made, monkeypatch):
+    """Kotoba just opened again, and the engine starts later than the api."""
+    await _three_voices(book)
+    await _range(book, 0, 2, "af_bella")
+    make, tries = part_synthesis.make_part, []
+
+    async def starts(**kw):
+        tries.append(1)
+        if len(tries) < 3:
+            raise EngineUnreachableError("no such socket")
+        await make(**kw)
+
+    monkeypatch.setattr("app.services.part_synthesis.make_part", starts)
+    book.app.state.engines._answered.discard("kokoro")
+    await voice_making.make_pending(book.app, DOC)
+    m = (await book.get(f"/api/docs/{DOC}/mixed-voices")).json()
+    assert m["error"] is None and _heard(NOVA)[:3] == ["af_bella-0", "af_bella-1", "af_bella-2"]
+
+
+async def test_parts_are_given_up_when_the_engine_never_answers(book, made, monkeypatch):
+    await _three_voices(book)
+    await _range(book, 0, 5, "af_bella")
+    tries = []
+
+    async def not_there(**_kw):
+        tries.append(1)
+        raise EngineUnreachableError("no such socket")
+
+    monkeypatch.setattr("app.services.part_synthesis.make_part", not_there)
+    book.app.state.engines._answered.discard("kokoro")
+    await voice_making.make_pending(book.app, DOC)
+    m = (await book.get(f"/api/docs/{DOC}/mixed-voices")).json()
+    assert m["error"] == "The speech engine isn't running."
+    assert len(tries) == 5, "three for the first part, then two parts more"
+
+
 @pytest.mark.parametrize("how", ["404", "gone from the list"])
 async def test_a_deleted_voice_is_named_as_the_reason(book, made, monkeypatch, how):
     """#216: the raw httpx text was shown ("Client error '404 Not Found' for
@@ -494,3 +580,22 @@ async def test_a_backup_brings_back_which_parts_keep_which_voice(book, tmp_path)
     shutil.copytree(elsewhere / "docs" / DOC, get_docs_dir() / DOC)
     assert (await book.get(f"/api/docs/{DOC}/mixed-voices")).json() == before
     assert _heard(NOVA) == ["af_heart-0", "af_heart-1", "af_alloy-2", "af_alloy-3", "af_nova-4", "af_nova-5"]
+
+
+async def test_the_banner_says_that_parts_in_another_voice_wait(book, made):
+    await _three_voices(book)
+    await _range(book, 0, 2, "af_bella")
+    engines = book.app.state.engines
+    engines._no_room.add("kokoro")
+    making = asyncio.create_task(voice_making.make_pending(book.app, DOC))
+    try:
+        await asyncio.sleep(0.3)
+        assert made == []
+        assert (await book.get("/api/gpu")).json()["pressure"]
+        engines._no_room.discard("kokoro")
+        assert not (await book.get("/api/gpu")).json()["pressure"], "there is room again"
+        engines._no_room.add("kokoro")
+    finally:
+        making.cancel()
+        await asyncio.gather(making, return_exceptions=True)
+    assert not (await book.get("/api/gpu")).json()["pressure"], "nothing waits any more"

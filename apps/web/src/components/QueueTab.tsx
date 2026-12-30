@@ -355,6 +355,7 @@ export function QueueTab({
   const [detailsFor, setDetailsFor] = useState<string | null>(null);
   const busy = items.length > 0;
   const pausedAll = generation?.downloads_paused ?? false;
+  // The book that is listened to can still be read then, on the CPU.
   const gpuPaused = generation?.paused ?? false;
   // The disk is full (#243), or the data folder can't be written (#244):
   // nothing new can be saved until that changes.
@@ -368,8 +369,9 @@ export function QueueTab({
     };
   }, [refreshGeneration]);
 
-  // The SSE event covers queue changes; the moving numbers need a poll.
-  const polling = busy && !pausedAll && !gpuPaused;
+  // The SSE event covers queue changes; the moving numbers need a poll. Also
+  // with a full graphics card: nothing else tells when a book is listened to.
+  const polling = busy && !pausedAll;
   useEffect(() => {
     if (!polling) return;
     const t = setInterval(() => void refreshGeneration?.(), 3000);
@@ -627,7 +629,7 @@ export function QueueTab({
   function heldState(): { label: string; reason: string | null } {
     if (pausedAll) return { label: "Paused", reason: null };
     if (diskFull) return { label: diskFull.kind === "not_writable" ? "Can't save" : "Disk full", reason: diskFull.message };
-    if (gpuPaused) return { label: "Paused", reason: "Waiting for another app to free up the graphics card." };
+    if (gpuPaused && atOnce === 0) return { label: "Paused", reason: "Waiting for another app to free up the graphics card." };
     return { label: "Preparing", reason: null };
   }
 
@@ -745,7 +747,8 @@ export function QueueTab({
         value: `${item.ready.toLocaleString()} of ${item.total.toLocaleString()} parts`,
       });
     }
-    if (eta && heroActive && !held) stats.push({ label: "Time left", value: eta });
+    // On the CPU only what comes next is read, not the whole book.
+    if (eta && heroActive && !held && !gpuPaused) stats.push({ label: "Time left", value: eta });
     const speed = heroActive && !held ? speedStatFor(generation?.rate_chunks_per_s) : null;
     if (speed) stats.push(speed);
     // Steam's download banner: the book's art fills the band and fades into

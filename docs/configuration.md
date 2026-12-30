@@ -92,7 +92,8 @@ from four things:
   needs the memory, and stops all synthesis while other apps alone leave
   too little.
 - **Idle unload**: every engine, Kokoro included, unloads after ~60 s with
-  no synthesis activity, so between bursts the GPU is idle. This runs on
+  no synthesis activity, so between bursts the GPU is idle. While Kokoro is on
+  the CPU, where it holds no video memory, that is 15 minutes. This runs on
   top of each engine's own `ENGINE_IDLE_UNLOAD_S` watchdog.
 
 **Pause all downloads** (Queue page) stops queued books; the book you are
@@ -131,7 +132,7 @@ changing it, recreate the container: `docker compose up -d <service>`).
 ## Engines
 
 Kokoro is the only engine. Every engine container speaks one shared HTTP
-contract (`/health /info /voices /load /unload /synthesize`, implemented
+contract (`/health /info /voices /load /unload /gpu /synthesize`, implemented
 once in `engines/common/server.py`) and self-unloads after
 `ENGINE_IDLE_UNLOAD_S` of idleness (Kokoro excepted, as it is coresident).
 The API arbitrates GPU access: acquiring one non-coresident engine unloads

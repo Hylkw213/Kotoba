@@ -295,7 +295,9 @@ class _DownloadsScreenState extends State<DownloadsScreen>
           final rows = <Widget>[
             if (preparing.isNotEmpty)
               _Preparing(
-                title: held && queue.paused ? 'On hold' : 'Preparing',
+                title: held && queue.paused && !queue.isGenerating
+                    ? 'On hold'
+                    : 'Preparing',
                 note: held ? _QueueHeldNote(queue) : null,
                 children: preparing,
               ),
@@ -516,18 +518,21 @@ class _BarPct extends StatelessWidget {
 /// 8 min left", "62% prepared", "Waiting".
 String queueItemMeta(DesktopQueueItem i, DesktopQueue q) {
   if (i.isFailed) return 'Some of it could not be prepared';
-  if (q.paused) return 'On hold';
   if (i.isGenerating) {
-    final eta = i.etaS;
+    // While the queue is held it is only read a little ahead of the listener,
+    // so there is no time left to give.
+    final eta = q.paused ? null : i.etaS;
     return eta != null && eta > 0
         ? timeLeftText(Duration(seconds: eta.round()))
         : 'Preparing';
   }
+  if (q.paused) return 'On hold';
   if (q.downloadsPaused) return 'Paused on your computer';
   return i.ready > 0 ? '${wholePercent(i.fraction)}% prepared' : 'Waiting';
 }
 
-/// Why nothing in the section is moving, when the computer holds it back.
+/// Why little or nothing in the section is moving, when the computer holds it
+/// back.
 class _QueueHeldNote extends StatelessWidget {
   const _QueueHeldNote(this.q);
   final DesktopQueue q;
@@ -550,7 +555,9 @@ class _QueueHeldNote extends StatelessWidget {
           Expanded(
             child: Text(
               q.paused
-                  ? 'Your computer has paused preparing: another app needs the graphics card.'
+                  ? (q.isGenerating
+                        ? 'Another app needs the graphics card: your computer only prepares the book you are listening to.'
+                        : 'Your computer has paused preparing: another app needs the graphics card.')
                   : 'Preparing is paused in Kotoba on your computer (Queue).',
               style: theme.textTheme.bodySmall?.copyWith(color: muted),
             ),

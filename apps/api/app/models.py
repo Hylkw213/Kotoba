@@ -395,8 +395,8 @@ class GenerationItem(BaseModel):
     # dispatching for right now), not "whatever's at queue position 0" or
     # "whatever's playing". Multiple items can read "generating"
     # simultaneously (different engines each working on their own doc);
-    # NOTHING reads "generating" while `GenerationState.paused` is true,
-    # since `active_doc_ids()` is empty outright in that case. See that
+    # While `GenerationState.paused` is true only the playing doc can read
+    # "generating", when it is read on the CPU (ADR 56). See that
     # method's docstring for the anti-flicker grace window and exactly why
     # the old queue-position/playing guess was wrong (three real bugs).
     # While `GenerationState.downloads_paused` is true a queued item that
@@ -447,12 +447,13 @@ class GenerationState(BaseModel):
     listener). Built fresh on every read, never cached -- the queue is a
     handful of documents at most."""
 
-    # Nothing is being synthesized at all (today: only `vram_pressure`).
+    # The queue is held (the graphics card is full: `Scheduler.held`). The book that is
+    # listened to may still be read, on the CPU (ADR 56): its item says so.
     paused: bool
     vram_pressure: bool
     # "Pause all downloads" (`settings.downloads_paused`): queued books are
     # not being synthesized in the background; only the playing doc is.
-    # Independent of `paused`, which stops everything.
+    # Independent of `paused`.
     downloads_paused: bool = False
     # The disk is full (#243): no audio can be saved until there is room.
     # Preparing goes on by itself then; the player and the Queue page say so
@@ -486,8 +487,8 @@ class GenerationState(BaseModel):
     # all. None whenever there's no playing doc, the playing doc IS
     # queued (it already gets its own `items` entry, marked "generating"
     # there when it's actually active), or the playing doc isn't actually
-    # being synthesized right now (paused, vram_pressure, or nothing left
-    # to generate for it).
+    # being synthesized right now (vram_pressure and a voice that needs the
+    # graphics card, or nothing left to generate for it).
     playing_item: GenerationItem | None = None
     rate_chunks_per_s: float | None
     remaining_total: int

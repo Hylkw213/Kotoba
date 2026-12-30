@@ -101,6 +101,45 @@ class EngineBackend(ABC):
         for MIOpen kernel search.
         """
 
+    def downloaded(self) -> bool | None:
+        """Whether `load()` finds all it needs on this computer. None: unknown.
+        /health asks it every time, so it must be quick."""
+        return None
+
+    # -- optional: the CPU first, then the graphics card (ADR 56) -----------
+
+    def cpu_first(self) -> bool:
+        """Whether `load()` puts (or has put) the model on the CPU while
+        `load_gpu` can still move it to the graphics card. A `load()` that
+        ends up on the card after all calls `rocm.use_standard_attention()`
+        itself, before it builds the model: the server doesn't when this is
+        True, because that imports torch."""
+        return False
+
+    def cpu_start_failed(self) -> bool:
+        """`load()` failed, or the first words after it did. Whether that was a
+        start on the CPU. If so it lets go of what was loaded, and `cpu_first`
+        must be False until after the next `load()`, which goes to the graphics
+        card (`device` says so): only when the api asks, which makes room for it
+        first. Without such a load, for want of room, `cpu_first` is True again
+        after a while: what went wrong may have passed."""
+        return False
+
+    def load_failed(self) -> None:
+        """`load()` failed, or the first words after it did, and it wasn't a
+        start on the CPU (`cpu_start_failed`): lets go of whatever was loaded,
+        or it keeps its memory while the api counts it as unloaded."""
+        self.unload()
+
+    def load_gpu(self) -> Callable[[], None]:
+        """Loads the model on the graphics card next to the one on the CPU,
+        which goes on speaking meanwhile. Returns what makes the switch:
+        `server.py` calls that between two forward passes, so it must be quick.
+        Raises when it can't; the CPU then stays in use, and `cpu_first` says
+        whether another try may help: it must be False until the next `load`
+        when it can't."""
+        raise NotImplementedError
+
     @abstractmethod
     def unload(self) -> None:
         """Free the model and any device memory (e.g. `torch.cuda.empty_cache()`)."""

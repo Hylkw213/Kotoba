@@ -249,7 +249,7 @@ def _room_for(busy: int, starting: int) -> bool:
     return free is None or free >= (starting + 2) * WORKER_MEMORY_BYTES
 
 
-def _start_worker() -> None:
+def start_worker() -> None:
     # Many books at once (a restored library) use every core: a voice model
     # that is loading or reading goes first.
     if hasattr(os, "nice"):
@@ -260,7 +260,7 @@ def _start_worker() -> None:
 def _new_pool() -> ProcessPoolExecutor:
     # It starts its processes one by one, as they are needed.
     return ProcessPoolExecutor(
-        max_workers=_workers + _spare, mp_context=multiprocessing.get_context("spawn"), initializer=_start_worker
+        max_workers=_workers + _spare, mp_context=multiprocessing.get_context("spawn"), initializer=start_worker
     )
 
 
