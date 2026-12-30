@@ -12,7 +12,7 @@ import pytest
 from app.config import EngineConfig
 from app.db import open_db
 from app.services import engines as engines_mod
-from app.services.engine_scaler import EngineScaler, next_desired
+from app.services.engine_scaler import CEILING_RETRY_S, EngineScaler, next_desired
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.scheduler import Scheduler
@@ -291,6 +291,36 @@ async def test_set_pool_sockets_adds_and_removes_and_keeps_instance_zero(tmp_pat
                 await mgr.set_pool_sockets("kokoro", bad)
         with pytest.raises(ValueError):
             await mgr.set_pool_sockets("kokoro", ["/r/engine.sock"] + [f"/r/e{i}.sock" for i in range(24)])
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_an_extra_removed_while_it_is_asked_leaves_nothing_to_the_next(tmp_path, monkeypatch):
+    """The next one gets the same number, and can hold something else."""
+    db, mgr, sched, eng, cfg = await _pool_sched(tmp_path)
+    asked, answer = asyncio.Event(), asyncio.Event()
+    fetch = mgr._fetch_instance_status
+
+    async def slow(instance, cfg):
+        status = await fetch(instance, cfg)
+        asked.set()
+        await answer.wait()
+        return {**status, "warm": True, "loaded": True, "device": "cuda", "vram_used_mb": 700.0}
+
+    monkeypatch.setattr(mgr, "_http", lambda inst: mgr._client)
+    monkeypatch.setattr(mgr, "_fetch_instance_status", slow)
+    try:
+        (extra,), _ = await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock"])
+        expected = mgr._expected_for("kokoro#1")
+        asking = asyncio.create_task(mgr._refresh_instance_and_remerge(extra, cfg))
+        await asked.wait()
+        await mgr.set_pool_sockets("kokoro", ["/r/engine.sock"])
+        answer.set()
+        await asking
+        await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock"])
+        assert mgr._expected_for("kokoro#1") == expected != 700
     finally:
         await sched.stop()
         await mgr.stop()
@@ -967,7 +997,13 @@ async def test_no_extra_engines_on_a_card_that_took_the_voice_down(tmp_path, mon
         scaler._switch_engine("kokoro")
         assert await wanted() == 1
 
-        mgr._gpu_crashed_until["kokoro"] -= engines_mod.GPU_CRASH_RETRY_S  # half an hour later
+        # Half an hour later: the first one tries the card before extras go there.
+        mgr._gpu_crashed_until["kokoro"] -= engines_mod.GPU_CRASH_RETRY_S
+        mgr._gpu_tried["kokoro"] -= engines_mod.GPU_CRASH_RETRY_S
+        assert await wanted() == 1
+        await mgr.acquire("kokoro")
+        await mgr.synthesize("kokoro", "Hello there.", "v1", 1.0)
+        await _wait_until(lambda: first.gpu_calls == 2)
         assert await wanted() > 1
     finally:
         await mgr.stop()
@@ -1010,6 +1046,209 @@ async def test_no_extra_engines_while_the_first_waits_for_room_on_the_card(tmp_p
         await mgr.fresh_status("kokoro")
         mgr.vram_pressure = True
         assert mgr.books_wait("kokoro") and scaler._no_extras() is None
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize("asked, room, fit", [(2, 2600, 1), (3, 3600, 2), (4, 4200, 2)])
+async def test_a_fixed_count_that_does_not_fit_while_it_speaks_gets_fewer_engines(tmp_path, asked, room, fit):
+    """They fit at rest. All at once, the books stopped and started without end."""
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=None, limit=asked, sockets=asked)
+    cfg = mgr.configs["kokoro"]
+    budget = 20000.0 - 4096.0
+    others = budget - room
+    holds = 1000.0
+
+    class Reader(FakeVramReader):
+        def read(self):
+            return VramUsage(used_mb=others + len(mgr._pool(cfg)) * holds, total_mb=20000.0)
+
+    mgr.vram_reader = Reader(None)
+
+    async def refresh(instance, _cfg):
+        instance.cache = {"loaded": True, "warm": True, "device": "cuda", "vram_used_mb": holds, "availability": "ready"}
+        instance.vram_mb = holds
+        return instance.cache
+
+    mgr._refresh_instance_and_remerge = refresh  # type: ignore[method-assign]
+    pauses = 0
+
+    async def run(ticks: int) -> None:
+        nonlocal holds, pauses
+        for _ in range(ticks):
+            clock["t"] += 3.0
+            speaks, was = not mgr.vram_pressure, mgr.vram_pressure
+            holds = 2400.0 if speaks else 1000.0
+            for i in mgr._pool(cfg):
+                mgr._inflight_synth[i.instance_id] = int(speaks)
+                await refresh(i, cfg)
+            await mgr._vram_tick()
+            pauses += mgr.vram_pressure and not was
+            await scaler.tick()
+            socks = [f"/r/engine{'' if n == 0 else '-%d' % (n + 1)}.sock" for n in range(scaler.desired)]
+            await mgr.set_pool_sockets("kokoro", socks)  # the desktop app
+
+    try:
+        for i in mgr._pool(cfg):
+            mgr._expected_vram_mb[i.instance_id] = 1000.0
+        await run(20)
+        assert scaler.desired == fit and scaler.snapshot()["reason"] == "low_vram"
+        assert pauses == asked - fit and not mgr.vram_pressure
+        await run(100)
+        assert pauses == asked - fit, "it stays at what fits"
+
+        await write(db, "UPDATE settings SET parallel_prepare = ?", (asked + 1,))
+        await scaler.tick()
+        assert scaler.desired == asked + 1, "another number is tried"
+        await write(db, "UPDATE settings SET parallel_prepare = ?", (asked,))
+        await run(20)
+        assert scaler.desired == fit
+        others -= 5000  # an app closed
+        clock["t"] += CEILING_RETRY_S
+        await run(5)
+        assert scaler.desired == asked and scaler.snapshot()["reason"] == "fixed"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_a_game_does_not_take_engines_from_a_fixed_count(tmp_path):
+    db, mgr, scaler, clock = await _scaler(
+        tmp_path, queued=1, usage=VramUsage(used_mb=2000, total_mb=20000), limit=3, sockets=3
+    )
+    try:
+        await mgr.acquire("kokoro")
+        mgr.vram_reader.usage = VramUsage(used_mb=19000, total_mb=20000)
+        for i in mgr._pool(mgr.configs["kokoro"]):
+            await mgr._refresh_instance(i, mgr.configs["kokoro"])
+            mgr._inflight_synth[i.instance_id] = 1
+        await mgr._vram_tick()
+        assert mgr.vram_pressure
+        await scaler.tick()
+        assert scaler.desired == 3
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+class _BusyCard:
+    """Engines that hold 1000 MB each at rest and 2400 while they speak, on a
+    card where Kotoba may use 15904, next to `others`."""
+
+    BUDGET = 20000.0 - 4096.0
+
+    def __init__(self, mgr, scaler, clock) -> None:
+        self.mgr, self.scaler, self.clock = mgr, scaler, clock
+        self.cfg, self.others, self.pauses = mgr.configs["kokoro"], 0.0, 0
+        self.off: set[str] = set()  # unloaded by the governor
+        card = self
+
+        class Reader(FakeVramReader):
+            def read(self):
+                held = sum(card.holds(i) for i in mgr._pool(card.cfg))
+                return VramUsage(used_mb=card.others + held, total_mb=20000.0)
+
+        mgr.vram_reader = Reader(None)
+
+        async def refresh(instance, _cfg):
+            held = self.holds(instance)
+            instance.cache = {
+                "loaded": bool(held), "warm": bool(held), "device": "cuda", "vram_used_mb": held,
+                "availability": "ready" if held else "idle",
+            }
+            instance.vram_mb = held
+            return instance.cache
+
+        async def unload(instance, _cfg, **_kw):
+            self.off.add(instance.instance_id)
+            await refresh(instance, _cfg)
+
+        mgr._refresh_instance_and_remerge = refresh
+        mgr._unload_instance_and_wait = unload
+
+    def holds(self, instance) -> float:
+        if instance.instance_id in self.off:
+            return 0.0
+        return 2400.0 if self.mgr._inflight_synth.get(instance.instance_id) else 1000.0
+
+    async def run(self, seconds: float, others=None, *, applied: bool = True) -> None:
+        """`others(s)`: what other apps use, `s` seconds from now."""
+        for tick in range(int(seconds / 3)):
+            self.clock["t"] += 3.0
+            if others is not None:
+                self.others = others(tick * 3.0)
+            was = self.mgr.vram_pressure
+            for i in self.mgr._pool(self.cfg):
+                self.mgr._expected_vram_mb.setdefault(i.instance_id, 1000.0)
+                if not was and self.mgr.vram_reader.read().used_mb + 1000 <= self.BUDGET:
+                    self.off.discard(i.instance_id)  # its next part loads it
+                self.mgr._inflight_synth[i.instance_id] = int(not was and i.instance_id not in self.off)
+                await self.mgr._refresh_instance_and_remerge(i, self.cfg)
+            await self.mgr._vram_tick()
+            self.pauses += self.mgr.vram_pressure and not was
+            await self.scaler.tick()
+            if applied:  # by the desktop app
+                socks = [f"/r/engine{'' if n == 0 else '-%d' % (n + 1)}.sock" for n in range(self.scaler.desired)]
+                await self.mgr.set_pool_sockets("kokoro", socks)
+
+
+@pytest.mark.parametrize("later", [0, 7200])
+async def test_a_number_chosen_now_forgets_what_did_not_fit_under_automatic(tmp_path, later):
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=None, sockets=2)
+    card = _BusyCard(mgr, scaler, clock)
+    try:
+        card.others = card.BUDGET - 2600
+        await card.run(3, applied=False)
+        assert mgr.outgrew_card and mgr.vram_pressure
+        card.others = 0.0
+        if later:
+            await card.run(9, applied=False)
+            clock["t"] += later
+        await write(db, "UPDATE settings SET parallel_prepare = 4")
+        await card.run(30)
+        assert scaler.desired == 4 and scaler.snapshot()["reason"] == "fixed"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize("engines", [2, 3])
+@pytest.mark.parametrize("ramp_s", [6, 15, 30, 60])
+async def test_a_game_that_fills_the_card_slowly_takes_an_engine_only_while_it_runs(tmp_path, engines, ramp_s):
+    """A look while it is only just over the limit can't tell it from what the
+    engines themselves take."""
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=None, limit=engines, sockets=engines)
+    card = _BusyCard(mgr, scaler, clock)
+    little = card.BUDGET - engines * 2400 - 1000
+    try:
+        await card.run(60, lambda _s: little)
+        assert scaler.desired == engines and not card.pauses
+        await card.run(300, lambda s: little + 10000 * min(s / ramp_s, 1))
+        assert mgr.vram_pressure
+        await card.run(3 + scaler.up_hold_s + 6, lambda _s: little)
+        assert scaler.desired == engines and scaler.snapshot()["reason"] == "fixed"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_an_app_that_comes_and_goes_does_not_stop_and_start_the_engines(tmp_path):
+    """They come back early once; after that the half hour counts."""
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=None, limit=3, sockets=3)
+    card = _BusyCard(mgr, scaler, clock)
+    sizes = [3]
+    try:
+        for _ in range(8):
+            for others in (card.BUDGET - 4000, card.BUDGET - 8000):
+                for _ in range(15):
+                    await card.run(6, lambda _s, o=others: o)
+                    if scaler.desired != sizes[-1]:
+                        sizes.append(scaler.desired)
+        assert sizes == [3, 2, 3, 2] and card.pauses == 2
+        clock["t"] += CEILING_RETRY_S
+        await card.run(60)
+        assert scaler.desired == 3
     finally:
         await mgr.stop()
         await db.close()

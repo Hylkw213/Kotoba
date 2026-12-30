@@ -13,8 +13,8 @@ import pytest
 
 from app.config import get_docs_dir
 from app.services import (
-    audio_retention, audio_store, book_checks, chunk_store, doc_language, export, pronunciation, shutdown, startup_repairs, text_checks,
-    voice_making,
+    audio_retention, audio_store, book_checks, chunk_store, doc_language, export, generation, pronunciation, shutdown,
+    startup_repairs, text_checks, unsettled, voice_making,
 )
 from app.services.scheduler import Scheduler
 from tests.dbwrite import write
@@ -474,7 +474,7 @@ async def test_a_books_text_is_checked_also_when_its_rows_cannot_be_corrected(cl
     app = client.app
     await _old_version_book(app, "doc-s", queued=True)
     path = get_docs_dir() / "doc-s" / "chunks.json"
-    startup_repairs._unsettled(path).touch()
+    unsettled.marker(path.parent).touch()
     settle, tries = startup_repairs.mixed_voices.settle_voices, []
 
     async def fails_once(*args):
@@ -517,7 +517,7 @@ async def test_a_changed_part_that_failed_gets_another_try_also_after_a_kill(cli
     await run_the_check(app)  # the next start
     rows = await db.execute_fetchall("SELECT chunk_id FROM chunk_audio WHERE doc_id = 'doc-e' AND status = 'failed'")
     assert [r["chunk_id"] for r in rows] == ["c2"], "only the one whose text changed"
-    assert not startup_repairs._unsettled(get_docs_dir() / "doc-e" / "chunks.json").exists()
+    assert not unsettled.marker(get_docs_dir() / "doc-e").exists()
 
 
 @pytest.mark.parametrize("meanwhile", ["it got the same text", "it is read in again"])
@@ -541,14 +541,14 @@ async def test_a_book_that_was_written_during_its_check_is_in_order(client, monk
     monkeypatch.setattr(book_checks, "run", run)
     await run_the_check(app)
     assert not text_checks.unsure("doc-w")
-    assert not startup_repairs._unsettled(path).exists()
+    assert not unsettled.marker(path.parent).exists()
 
 
 async def test_what_the_last_run_left_is_kept_when_a_book_is_written_during_its_check(client, monkeypatch):
     app = client.app
     await _old_version_book(app, "doc-x", queued=True)
     path = get_docs_dir() / "doc-x" / "chunks.json"
-    startup_repairs._unsettled(path).write_text('["c1"]')
+    unsettled.marker(path.parent).write_text('["c1"]')
 
     async def fails(*_args):
         raise OSError("database or disk is full")
@@ -561,5 +561,45 @@ async def test_what_the_last_run_left_is_kept_when_a_book_is_written_during_its_
     monkeypatch.setattr(startup_repairs.mixed_voices, "settle_voices", fails)
     monkeypatch.setattr(book_checks, "run", run)
     await run_the_check(app)
-    assert "c1" in startup_repairs._unsettled_parts(path)
+    assert "c1" in unsettled.parts(path.parent)
     assert text_checks.unsure("doc-x")
+
+
+@pytest.mark.parametrize("text", ["was right", "changes", "still can't be checked"])
+async def test_a_book_that_left_the_queue_unchecked_is_finished_by_the_next_start(client, monkeypatch, text):
+    app, doc_id = client.app, "doc-y"
+    db = app.state.db
+    await _old_version_book(app, doc_id, queued=True)
+    await _old_version_book(app, "doc-z", queued=True)
+    async with db.transaction() as tx:  # taken out by hand
+        await generation.dequeue_tx(tx, "doc-z")
+    # As a book is that was in the trash in a backup without audio.
+    await _old_version_book(app, "doc-t", queued=False)
+    await write(db, "UPDATE documents SET prepared_at = NULL WHERE id = 'doc-t'")
+    path = get_docs_dir() / doc_id / "chunks.json"
+    if text == "was right":
+        path.write_text(json.dumps([c for c in json.loads(path.read_text()) if c["id"] != "c0"]))
+
+    async def dies(*_args):
+        raise book_checks.NoAnswer("its worker process died")
+
+    async def runs(fn, *args):
+        return fn(*args)
+
+    monkeypatch.setattr(book_checks, "run", dies)
+    await run_the_check(app)
+    assert (await _doc(db, doc_id))["prepared_at"] is None
+
+    if text != "still can't be checked":
+        monkeypatch.setattr(book_checks, "run", runs)
+    await run_the_check(app)
+    old_voice = audio_store.opus_path(doc_id, "kokoro", OLD, 1.0, "c1")
+    doc = await _doc(db, doc_id)
+    if text == "was right":
+        assert doc["prepared_at"] is not None and not doc["background_synthesis"] and not old_voice.exists()
+    else:
+        # Its changed part is still to be made: it is in the queue for that.
+        assert doc["prepared_at"] is None and doc["background_synthesis"] == (text == "changes")
+        assert old_voice.exists()
+    for other in ("doc-z", "doc-t"):
+        assert not (await _doc(db, other))["background_synthesis"], "nobody asked for that"

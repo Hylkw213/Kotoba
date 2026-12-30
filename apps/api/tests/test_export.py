@@ -1039,6 +1039,7 @@ async def test_an_export_with_a_voice_too_big_for_the_graphics_card_says_so(data
     """It would wait for ever."""
     _write_doc_files(DOC_ID)
     db, bus, mgr = await _make_ctx(tmp_path, [FakeEngine("big", "http://big.test")])
+    mgr.configs["big"].expected_vram_mb = 7800
     mgr._expected_vram_mb["big"] = 7800
     mgr.vram_reserve_mb = 4096
     mgr.vram_reader = FakeVramReader(VramUsage(used_mb=500, total_mb=8192))
@@ -1253,7 +1254,36 @@ async def test_an_export_waits_for_a_stopped_voice_but_not_for_ever(data_dir, tm
         await db.close()
 
 
-async def test_an_export_does_not_wait_for_a_voice_that_was_never_there(data_dir, tmp_path):
+async def test_an_export_waits_for_a_voice_that_starts_later_than_kotoba(data_dir, tmp_path, monkeypatch):
+    """On Windows and with compose nothing says that it does."""
+    monkeypatch.delenv("KOTOBA_ENGINE_STARTS_LATER", raising=False)
+    monkeypatch.setattr(engines_mod, "ENGINE_BACK_POLL_S", 0.05)
+    _write_doc_files(DOC_ID)
+    eng = FakeEngine("kokoro", "http://kokoro.test")
+    eng.set_unreachable(True)
+    db, bus, mgr = await _make_ctx(tmp_path, [eng])
+    await _insert_doc(db, DOC_ID)
+    try:
+        job_id = await export.create_export(
+            db=db, bus=bus, engines=mgr, background_tasks=set(), doc_id=DOC_ID,
+            fmt="mp3", engine_id="kokoro", voice_id="v1", speed=1.0, include_skippable=False,
+        )
+        async with asyncio.timeout(5):
+            while (await _job(db, job_id))["message"] != "Waiting for the voice to start":
+                assert (await _job(db, job_id))["status"] != "failed"
+                await asyncio.sleep(0.01)
+        eng.set_unreachable(False)
+        row = await _wait_for_job(db, job_id)
+        assert row["status"] == "done"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize("opened", ["a while ago", "just now"])
+async def test_an_export_does_not_wait_for_a_voice_that_was_never_there(data_dir, tmp_path, monkeypatch, opened):
+    """Only as long as an engine can take to start, counted from when Kotoba did."""
+    monkeypatch.setattr(engines_mod, "STARTING_GRACE_S", 0.0 if opened == "a while ago" else 1.5)
     _write_doc_files(DOC_ID)
     eng = FakeEngine("kokoro", "http://kokoro.test")
     eng.set_unreachable(True)

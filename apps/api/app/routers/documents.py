@@ -767,14 +767,12 @@ async def update_document_details(doc_id: str, update: DocumentDetailsUpdate, re
     await book_details.apply_details(db, doc_id, fields)
     if row["library_book_id"] and "title" in fields:
         library_sync.tidy_soon(request.app)  # its file is named after it
-    if new_language != row["language_override"]:
-        changed = await doc_language.set_override(db, get_docs_dir() / doc_id, doc_id, new_language)
-        if changed:
-            # Not from the chunks it read before (#226).
-            request.app.state.scheduler.text_changed(doc_id)
-        if changed and row["audio_mode"] == "full":
-            await generation.revoice(request.app, doc_id)  # a downloaded book: make the changed parts again
-        await request.app.state.editions.language_changed(doc_id)
+    if "language" in update.model_fields_set:
+        try:
+            changed = await doc_language.set_override(db, get_docs_dir() / doc_id, doc_id, new_language)
+        except doc_language.BeingRead:  # since the check above
+            raise HTTPException(409, "the book is still being read: change its language when that is done") from None
+        await doc_language.follow_change(request.app, doc_id, changed)
     await _tell_window(request)
     row = await fetch_doc_row(db, doc_id)
     return row_to_document(row, await starts_at_body(db))

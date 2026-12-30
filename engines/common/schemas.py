@@ -50,6 +50,10 @@ class HealthResponse(BaseModel):
     # Another one after every start: tells an engine that unloaded from one that
     # died and is back.
     process: str | None = None
+    # Whether PyTorch can use the graphics card here. None: unknown, until the
+    # engine has imported PyTorch (which /health never does for this), or an
+    # older engine.
+    gpu_usable: bool | None = None
     progress: Progress | None = None
     error: str | None = None
 

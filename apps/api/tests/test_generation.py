@@ -504,9 +504,10 @@ async def test_get_generation_reads_queued_not_generating_while_paused(client):
     assert body["active_doc_id"] is None
 
 
-async def test_the_queue_and_the_banner_say_that_books_wait_for_room(client):
+async def test_the_queue_and_the_banner_say_that_books_wait_for_room(client, monkeypatch):
     """With the voice of the book whose turn it is, and only when one waits."""
     engines = client.app.state.engines
+    monkeypatch.setattr(engines, "_look_for_room", lambda _i: None)  # the app's own look at the card
     engines._no_room.add("kokoro")
 
     async def says() -> set[bool]:

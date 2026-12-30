@@ -38,6 +38,7 @@ from app.services.background import track_acquire, track_background
 from app.services.engines import (
     EngineBadResponseError,
     EngineManager,
+    EngineTooBigError,
     EngineUnreachableError,
     EngineVramWaitError,
 )
@@ -143,7 +144,7 @@ async def get_gpu(request: Request) -> dict:
     mgr: EngineManager = request.app.state.engines
     scheduler = request.app.state.scheduler
     waits = await scheduler.held() or await scheduler.playing_waits() or voice_making.waits_for_room(mgr)
-    return {**mgr.vram_status(), "pressure": waits}
+    return {**mgr.vram_status(waits=waits), "pressure": waits}
 
 
 @router.get("/api/engines/pool")
@@ -310,6 +311,8 @@ async def _on_engine(mgr: EngineManager, engine_id: str, work: Callable[[], Awai
         try:
             await mgr.acquire(engine_id)
             return await work()
+        except EngineTooBigError as exc:
+            raise HTTPException(503, f"{exc}.") from exc
         except EngineVramWaitError as exc:
             raise HTTPException(
                 503,

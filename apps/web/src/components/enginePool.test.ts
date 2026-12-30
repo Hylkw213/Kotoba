@@ -40,6 +40,12 @@ describe("RAM (#247)", () => {
     );
   });
 
+  it("says when a set number of engines doesn't fit in video memory", () => {
+    expect(poolStatusLine(pool({ running: 2, limit_setting: 3, reason: "low_vram" }))).toBe(
+      "Now: 2 engines · 2.0 GB of video memory · more won't fit in video memory",
+    );
+  });
+
   it("warns when a set number of engines won't fit in memory", () => {
     const fixed = { reason: "fixed", limit_setting: 6, limit: 6, desired: 6, running: 6 };
     expect(poolStatusLine(pool({ ...fixed, ram_fits: 3, ram_per_engine_mb: 1600 }))).toBe(

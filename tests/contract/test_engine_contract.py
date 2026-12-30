@@ -71,6 +71,8 @@ def test_health_answers_even_when_not_loaded(engine_url: str) -> None:
     assert body["status"] in {"idle", "loading", "ready", "error"}
     assert isinstance(body["loaded"], bool)
     assert isinstance(body["warm"], bool)
+    # An older engine doesn't say; null: not known yet.
+    assert body.get("gpu_usable") in (None, True, False)
 
 
 # --- /info ---------------------------------------------------------------

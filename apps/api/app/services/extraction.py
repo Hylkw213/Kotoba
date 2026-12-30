@@ -79,7 +79,7 @@ from app.db import Database, Transaction
 from app.services import (
     audio_rematch, book_details, bookmarks, chunk_store, covers, doc_language, early_text, extraction_pool,
     import_preview, koreader_sidecar, library_io, mixed_voices, pronunciation, reading_progress, shutdown,
-    text_checks,
+    text_checks, unsettled,
 )
 from app.services.background import start_task
 from app.services.events import GLOBAL_TOPIC, EventBus
@@ -509,7 +509,7 @@ async def _run_extraction_admitted(
 ) -> None:
     job_id = f"job-{uuid.uuid4().hex[:12]}"
     now = _now_iso()
-    async with db.transaction() as tx:
+    async with doc_language.lock(doc_id), db.transaction() as tx:
         await tx.execute(
             "INSERT INTO jobs (id, doc_id, kind, status, progress, message, created_at) "
             "VALUES (?, ?, 'extract', 'running', 0, 'starting', ?)",
@@ -682,6 +682,9 @@ async def _run_extraction_admitted(
                     message=f"extracted in {elapsed:.2f}s", finished_at=finished_at,
                 )
             break
+        doc_language.change_note(doc_dir).unlink(missing_ok=True)  # it was read in the language the book says
+        if unsettled.marker(doc_dir).exists():  # of the text before this one
+            await unsettled.settle(db, doc_id, doc_dir)
         try:
             await mixed_voices.settle_doc(db, doc_id)
         except Exception:

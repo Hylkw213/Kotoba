@@ -460,9 +460,9 @@ class QueueSelector:
         """
         engine_id = instance_id.split("#", 1)[0]
         # A full graphics card stops all dispatch, except what is being
-        # listened to when that can be read on the CPU (ADR 56).
+        # listened to when that can go on (ADR 56).
         only_playing = self.engines.books_wait(instance_id)
-        if only_playing and (assigned_doc_id is not None or not self.engines.reads_without_gpu(instance_id)):
+        if only_playing and (assigned_doc_id is not None or not self.engines.listener_goes_on(instance_id)):
             return None
 
         if assigned_doc_id is not None:
@@ -538,6 +538,34 @@ class QueueSelector:
                 yield from self.skipped_candidates(doc)
 
         return await self.first_eligible(engine_id, reserved, candidates())
+
+    async def misses_ahead(self, doc: aiosqlite.Row) -> bool:
+        """Whether something is to be made for who listens to `doc`: what they
+        asked for last, or part of the buffer from where they are on."""
+        chunks, block_kind = self.load_doc_data(doc["id"])
+        if not chunks:
+            return False
+        pos = self.position_index(self.effective_position_sentence(doc), chunks)
+        limit = await self.lookahead_fill_limit(doc["engine_id"], doc, pos)
+
+        def asked_last():
+            # The list keeps what was asked for before, elsewhere in the book.
+            # What is asked for at once follows on, from the first in the list.
+            asked = [chunk for _doc, chunk in self.priority_candidates([doc])]
+            ids = {c["id"] for c in asked}
+            first = bisect_left(chunks, asked[0]["index"], key=lambda c: c["index"]) if asked else len(chunks)
+            for chunk in chunks[first:]:
+                if chunk["id"] in ids:
+                    yield doc, chunk
+                elif not self.is_skipped(chunk, block_kind, doc):
+                    return
+
+        def candidates():
+            yield from asked_last()
+            if limit is not None:
+                yield from self.position_candidates([doc], limit, pos, limit)
+
+        return await self.first_eligible(doc["engine_id"], set(), candidates()) is not None
 
     async def next_job_for_claimed_doc(
         self, engine_id: str, doc_id: str, reserved: set[tuple]

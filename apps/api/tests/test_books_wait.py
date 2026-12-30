@@ -175,7 +175,19 @@ async def card_only() -> Case:
 
 
 async def card_only_that_says_cpu_until_loaded() -> Case:
+    """And doesn't know whether PyTorch can use the card: loading it tells."""
+    return Case(card_only=True, device="cpu")
+
+
+async def card_only_that_knows_it_can_use_it() -> Case:
     c = Case(card_only=True, device="cpu")
+    c.voice.gpu_usable = True
+    return c
+
+
+async def card_only_that_knows_it_cannot() -> Case:
+    c = Case(card_only=True, device="cpu")
+    c.voice.gpu_usable = False
     return c
 
 
@@ -199,6 +211,14 @@ async def card_only_holds_memory() -> Case:
 
 
 async def card_only_too_big() -> Case:
+    c = Case(card_only=True)
+    c.mgr.configs["voice"].expected_vram_mb = 16000
+    c.mgr._expected_vram_mb["voice"] = 16000.0
+    return c
+
+
+async def card_only_that_once_held_too_much() -> Case:
+    """Its number says that it fits, so that is tried again."""
     c = Case(card_only=True)
     c.mgr._expected_vram_mb["voice"] = 16000.0
     return c
@@ -251,11 +271,14 @@ TABLE = [
     (no_card, None,                                            (NO, NO, NO)),
     (set_to_the_cpu, None,                                     (NO, NO, NO)),
     (card_only, None,                                          (NO, NO, WAIT)),
-    (card_only_that_says_cpu_until_loaded, None,               (NO, NO, WAIT)),
+    (card_only_that_says_cpu_until_loaded, None,               (NO, NO, NO)),
+    (card_only_that_knows_it_can_use_it, None,                 (NO, NO, WAIT)),
+    (card_only_that_knows_it_cannot, None,                     (NO, NO, NO)),
     (card_only_loading, None,                                  (NO, NO, WAIT)),
     (card_only_loaded, None,                                   (NO, NO, WAIT)),
     (card_only_holds_memory, None,                             (NO, NO, WAIT)),
-    (card_only_too_big, None,                                  (NO, NO, WAIT)),
+    (card_only_too_big, None,                                  (NO, NO, NO)),  # says so instead
+    (card_only_that_once_held_too_much, None,                  (NO, NO, WAIT)),
     (card_only_ended_on_the_cpu, None,                         (NO, NO, NO)),
     (card_only_ended_on_the_cpu, unloaded,                     (NO, NO, NO)),
 ]
@@ -276,10 +299,8 @@ async def test_every_state_of_a_voice(monkeypatch, make, after, waits, card):
         if c.voice.on_cpu and not c.voice.unreachable:
             assert c.mgr.reads_without_gpu("voice"), "who listens doesn't wait"
         # Whatever it waited for: that ends by itself, without a part being made.
-        # Only the wait of a voice that is too big for the card doesn't: the
-        # governor wants room for the smallest voice first.
         c.others = 0.0
-        assert await c.look() is (make is card_only_too_big and waits[column])
+        assert not await c.look()
     finally:
         await c.mgr.stop()
 
@@ -346,9 +367,40 @@ async def test_a_voice_only_for_the_card_that_never_fits_is_refused():
     c = await card_only_too_big()
     try:
         c.others = OVER
-        assert await c.look()
+        assert not await c.look(), "waiting won't help"
         with pytest.raises(EngineTooBigError):
             c.mgr.check_fits("voice")
+        with pytest.raises(EngineTooBigError):
+            await c.mgr.acquire("voice")
+    finally:
+        await c.mgr.stop()
+
+
+async def test_a_voice_that_never_fits_does_not_unload_the_others():
+    c = await card_only_too_big()
+    other = FakeEngine("other", "http://other.test", vram_used_mb=1000)
+    c.mgr = EngineManager(
+        EventBus(), _configs(c.voice, other, expected_vram_mb={"voice": 16000, "other": 1000}),
+        transport=make_transport([c.voice, other]), vram_reader=FakeVramReader(VramUsage(used_mb=2000, total_mb=20000)),
+        vram_reserve_mb=4096,
+    )
+    try:
+        await c.mgr.acquire("other")
+        with pytest.raises(EngineTooBigError):
+            await c.mgr.acquire("voice")
+        assert other.loaded
+    finally:
+        await c.mgr.stop()
+
+
+async def test_a_voice_only_for_the_card_that_once_held_too_much_is_loaded_again():
+    """Only loading it corrects what was seen."""
+    c = await card_only_that_once_held_too_much()
+    try:
+        await c.look()
+        await c.mgr.acquire("voice")
+        assert c.voice.loaded
+        assert c.mgr._expected_vram_mb["voice"] == 1000
     finally:
         await c.mgr.stop()
 
@@ -425,18 +477,23 @@ async def test_a_voice_model_that_does_not_answer_holds_up_nothing(monkeypatch):
         await c.mgr.stop()
 
 
-@pytest.mark.parametrize("gpu_only", [True, False])
-async def test_a_voice_that_only_runs_on_the_card_needs_room_there_before_its_first_load(monkeypatch, gpu_only):
-    """Before that it says "cpu", like one that may turn out to run there: only
-    `gpu_only` tells them apart."""
+@pytest.mark.parametrize(
+    "gpu_only, usable, needs_room",
+    [(True, None, True), (True, True, True), (True, False, False),
+     (False, None, False), (False, True, True), (False, False, False)],
+)
+async def test_a_voice_for_the_card_needs_room_there_before_its_first_load(gpu_only, usable, needs_room):
+    """Before that it says "cpu", like one that turns out to run there. One that
+    can't use the card must not wait for it."""
     c = Case(card_only=True, device="cpu")
     c.mgr.configs["voice"].gpu_only = gpu_only
+    c.voice.gpu_usable = usable
     c.others = NEARLY
     try:
         await c.mgr.fresh_status("voice")
-        assert c.mgr.has_room_for("voice") is not gpu_only
-        assert await c.mgr.worth_trying("voice") is not gpu_only
-        if gpu_only:
+        assert c.mgr.has_room_for("voice") is not needs_room
+        assert await c.mgr.worth_trying("voice") is not needs_room
+        if needs_room:
             with pytest.raises(EngineVramWaitError):
                 await c.mgr.acquire("voice")
             assert c.voice.load_calls == 0
@@ -446,6 +503,33 @@ async def test_a_voice_that_only_runs_on_the_card_needs_room_there_before_its_fi
         assert c.voice.load_calls == 1
     finally:
         await c.mgr.stop()
+
+
+@pytest.mark.parametrize("own, others, needs_room", [
+    (None, [True], True), (None, [False], False), (None, [None], False), (None, [True, False], False),
+    (False, [True], False), (True, [False], True),
+])
+async def test_engines_tell_each_other_whether_the_card_can_be_used(own, others, needs_room):
+    """They all have the same PyTorch. What an engine says itself counts first."""
+    voice = FakeEngine("voice", "http://voice.test", coresident=True, vram_used_mb=1000, device="cpu", gpu_usable=own)
+    rest = [
+        FakeEngine(f"other{n}", f"http://other{n}.test", coresident=True, gpu_usable=u) for n, u in enumerate(others)
+    ]
+    mgr = EngineManager(
+        EventBus(), _configs(voice, *rest, expected_vram_mb={"voice": 1000}), transport=make_transport([voice, *rest]),
+        vram_reader=FakeVramReader(VramUsage(used_mb=OVER, total_mb=20000.0)), vram_reserve_mb=4096,
+    )
+    try:
+        for e in (voice, *rest):
+            await mgr.fresh_status(e.engine_id)
+        for e in rest:  # it stopped, which changes nothing about the card
+            e.set_unreachable(True)
+            await mgr.fresh_status(e.engine_id)
+        await mgr._vram_tick()
+        assert mgr.books_wait("voice") is needs_room
+        assert mgr.has_room_for("voice") is not needs_room
+    finally:
+        await mgr.stop()
 
 
 async def test_a_voice_that_only_runs_on_the_card_never_waits_without_one(monkeypatch):
@@ -489,8 +573,9 @@ async def _voice_at_rest_on_the_card(room: float) -> Case:
 def _count_changes(c: Case) -> list[bool]:
     changes: list[bool] = []
 
-    async def changed() -> None:
-        changes.append(c.mgr.vram_pressure)
+    async def changed() -> None:  # also told when only who listens can go on
+        if c.mgr.vram_pressure is not (changes[-1] if changes else False):
+            changes.append(c.mgr.vram_pressure)
 
     c.mgr.on_pressure_change = changed
     return changes
@@ -608,5 +693,45 @@ async def test_a_voice_that_is_slow_to_say_what_it_holds_keeps_nobody_waiting(mo
         _rests(c)
         await c.mgr._vram_tick()
         assert not c.mgr.books_wait("voice"), "and go on once it is quiet"
+    finally:
+        await c.mgr.stop()
+
+
+async def test_who_listens_goes_on_once_the_card_is_under_its_limit():
+    """Another app took a bit more for one look, just while the voice spoke, and
+    left too little for books to begin again: who listened got nothing more."""
+    c = Case(card_only=True)
+    told: list[bool] = []
+
+    async def tell():
+        told.append(c.mgr.listener_goes_on("voice"))
+
+    async def look(*, speaks: bool) -> tuple[bool, bool]:
+        c.mgr._inflight_synth["voice"] = int(speaks)
+        c.voice.vram_used_mb = 2400 if speaks else 1000
+        await c.mgr._vram_tick()
+        return c.mgr.books_wait("voice"), c.mgr.listener_goes_on("voice")
+
+    try:
+        c.others = 14804.0  # 1100 MB for the voice, which needs 1000
+        await c.mgr.acquire("voice")
+        assert not (await look(speaks=True))[0]
+        c.others += 200
+        assert await look(speaks=True) == (True, False)
+        c.others -= 200
+        c.mgr.on_pressure_change = tell
+        assert await look(speaks=False) == (True, True)
+        assert told == [True], "the banner hears it"
+        # What the voice takes while it speaks doesn't stop it again.
+        assert await look(speaks=True) == (True, True)
+        # Another app does, also while it already waited.
+        c.others += 200
+        assert await look(speaks=True) == (True, False)
+        assert told == [True, False]
+        await look(speaks=False)
+        assert not c.voice.loaded, "over the limit at rest: unloaded for the others"
+        assert await look(speaks=False) == (True, False)
+        c.others = FREE
+        assert not (await look(speaks=False))[0]
     finally:
         await c.mgr.stop()

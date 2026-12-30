@@ -55,7 +55,9 @@ export function poolStatusLine(pool: EnginePool | null): string {
         ? " · more wouldn't be faster"
         : pool.reason === "low_ram"
           ? " · more won't fit in memory (RAM)"
-          : "";
+          : pool.reason === "low_vram"
+            ? " · more won't fit in video memory"
+            : "";
     return `Now: ${engines(pool.running)}${vram}${enough}`;
   }
   if (pool.reason === "low_vram") return "1 engine — not enough free video memory";

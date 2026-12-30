@@ -330,6 +330,7 @@ export function QueueTab({
 }) {
   const documents = useReaderStore((s) => s.documents);
   const generation = useReaderStore((s) => s.generation);
+  const voices = useReaderStore((s) => s.engines);
   const enqueueBatch = useReaderStore((s) => s.enqueueGenerationBatch);
   const dequeue = useReaderStore((s) => s.dequeueGeneration);
   const reorder = useReaderStore((s) => s.reorderGeneration);
@@ -630,6 +631,10 @@ export function QueueTab({
     if (pausedAll) return { label: "Paused", reason: null };
     if (diskFull) return { label: diskFull.kind === "not_writable" ? "Can't save" : "Disk full", reason: diskFull.message };
     if (gpuPaused && atOnce === 0) return { label: "Paused", reason: "Waiting for another app to free up the graphics card." };
+    // Only the queue's one voice is prepared with at a time.
+    if (hero && voices.find((e) => e.id === hero.engine_id)?.availability === "unreachable") {
+      return { label: "Waiting", reason: "Waiting for the voice to start again." };
+    }
     return { label: "Preparing", reason: null };
   }
 

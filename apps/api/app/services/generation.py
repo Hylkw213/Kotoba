@@ -41,15 +41,20 @@ settings` already does after any other settings change.
 from __future__ import annotations
 
 import datetime
+import logging
+from pathlib import Path
 from typing import Literal
 
 import aiosqlite
 from fastapi import FastAPI
 
+from app.config import get_docs_dir
 from app.db import Database, Transaction
 from app.models import GenerationItem, GenerationState
-from app.services import audio_retention, audio_store, disk_space, text_checks
+from app.services import audio_retention, audio_store, disk_space, text_checks, unsettled
 from app.services.events import GLOBAL_TOPIC
+
+_log = logging.getLogger(__name__)
 
 
 async def _queued_doc_ids(tx: Transaction) -> list[str]:
@@ -459,6 +464,12 @@ async def refresh_and_publish(app: FastAPI) -> GenerationState:
     return state
 
 
+def _left_unchecked(doc_id: str) -> Path:
+    """There while a book has left the queue without being called prepared,
+    because it wasn't sure that all of it has today's text."""
+    return get_docs_dir() / doc_id / ".left-unchecked"
+
+
 async def handle_doc_complete(app: FastAPI, doc_id: str) -> None:
     """Wired to `Scheduler.add_completion_listener` in `app/startup.py`'s
     lifespan: fires when `doc_id`'s own (engine, voice, speed) has no
@@ -478,17 +489,53 @@ async def handle_doc_complete(app: FastAPI, doc_id: str) -> None:
         if not await app.state.scheduler.queued_and_finished(doc_id):
             return
         # Without the check of its text it can miss parts: it doesn't wait for
-        # that for ever, but isn't called prepared and loses no audio.
-        sure = not text_checks.unsure(doc_id)
+        # that for ever, but isn't called prepared and loses no audio. Nor when
+        # rows of an older text can still say `ready`.
+        sure = not text_checks.unsure(doc_id) and not unsettled.marker(get_docs_dir() / doc_id).exists()
+        if not sure:
+            try:
+                _left_unchecked(doc_id).touch()
+            except OSError:  # a full disk, say: then no later start finishes it
+                _log.warning("couldn't note that document %s wasn't checked", doc_id, exc_info=True)
         await dequeue_tx(tx, doc_id, keep_mode=True)
         await tx.execute(
             "UPDATE documents SET prepared_at = ? WHERE id = ?",
             (datetime.datetime.now(datetime.timezone.utc).isoformat() if sure else None, doc_id),
         )
     if sure:
+        _left_unchecked(doc_id).unlink(missing_ok=True)
         # A re-download in a new voice (`revoice`) is done: drop the old one.
         await audio_retention.prune_other_voices(app, doc_id)
     await refresh_and_publish(app)
+
+
+async def requeue_unchecked(app: FastAPI) -> list[str]:
+    """Books that left the queue without being called prepared, because the
+    check of their text had failed (`handle_doc_complete`), and that did pass
+    it now: they go back in the queue for the same part. One that is complete
+    leaves it again at once, as prepared; of the others the parts that changed
+    are made, as they would have been. `_left_unchecked` says which these are:
+    another book can be 'full' and neither queued nor prepared too, like one
+    that was in the trash in a backup without audio. Returns them."""
+    back: list[str] = []
+    async with app.state.db.transaction() as tx:
+        cur = await tx.execute(
+            "SELECT id FROM documents WHERE audio_mode = 'full' AND background_synthesis = 0 AND queue_position IS NULL "
+            "AND prepared_at IS NULL AND status = 'ready' AND deleted_at IS NULL ORDER BY rowid"
+        )
+        for row in await cur.fetchall():
+            if (
+                _left_unchecked(row["id"]).exists()
+                and not text_checks.unsure(row["id"])
+                and not unsettled.marker(get_docs_dir() / row["id"]).exists()
+            ):
+                await enqueue_tx(tx, row["id"], keep_scope=True)
+                back.append(row["id"])
+    for doc_id in back:
+        app.state.scheduler.retarget(doc_id)
+    if back:
+        await refresh_and_publish(app)
+    return back
 
 
 async def revoice(app: FastAPI, doc_id: str) -> None:

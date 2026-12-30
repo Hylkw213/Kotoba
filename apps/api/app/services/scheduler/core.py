@@ -621,7 +621,7 @@ class Scheduler:
         }
         active = {
             (d, i) for d, i in active
-            if not self.engines.books_wait(i) or (self.is_playing(d) and self.engines.reads_without_gpu(i))
+            if not self.engines.books_wait(i) or (self.is_playing(d) and self.engines.listener_goes_on(i))
         }
         return {doc_id for doc_id, _ in active}
 
@@ -640,28 +640,22 @@ class Scheduler:
         return self.engines.books_wait(book["engine_id"] or "")
 
     async def playing_waits(self) -> bool:
-        """Whether the book that is listened to gets no new audio, because its
-        voice needs room on the graphics card."""
+        """Whether who listens gets no new audio because the voice needs room on
+        the graphics card. Not when all they will hear soon is made."""
         doc_id = self.playing_doc_id()
         if doc_id is None:
             return False
         rows = await self.db.execute_fetchall(
-            "SELECT engine_id, voice_id FROM documents WHERE id = ? AND deleted_at IS NULL "
+            "SELECT * FROM documents WHERE id = ? AND deleted_at IS NULL "
             "AND engine_id IS NOT NULL AND voice_id IS NOT NULL",
             (doc_id,),
         )
         if not rows:
             return False
-        engine_id, voice_id = rows[0]["engine_id"], rows[0]["voice_id"]
-        if not self.engines.books_wait(engine_id) or self.engines.reads_without_gpu(engine_id):
+        engine_id = rows[0]["engine_id"]
+        if not self.engines.books_wait(engine_id) or self.engines.listener_goes_on(engine_id):
             return False
-        if early_text.is_open(doc_id):
-            return True  # more parts are coming
-        chunks, _kinds = self._queue.load_doc_data(doc_id)
-        return not (
-            await doc_fully_synthesized(self.db, chunks, doc_id, engine_id, voice_id)
-            or await doc_settled_with_failures(self.db, chunks, doc_id, engine_id, voice_id)
-        )
+        return await self._queue.misses_ahead(rows[0])
 
     def audio_seconds_made(self, engine_id: str) -> float:
         """Seconds of audio `engine_id` has made since start: the pool's

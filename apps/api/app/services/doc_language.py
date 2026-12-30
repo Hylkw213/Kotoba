@@ -43,16 +43,18 @@ import asyncio
 import json
 import logging
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 
-from app.atomic_write import temp_beside
+from app.atomic_write import temp_beside, write_atomic
 from app.db import Database, Transaction
 from app.models import LanguageImpact
-from app.services import audio_store, book_checks, chunk_store, mixed_voices, pronunciation, shutdown
+from app.services import audio_store, book_checks, chunk_store, mixed_voices, pronunciation, shutdown, unsettled
 
 _log = logging.getLogger(__name__)
 
@@ -214,15 +216,86 @@ async def impact(row: Any, doc_dir: Path, override: str | None) -> LanguageImpac
     return LanguageImpact(changed_chunks=len(changed), prepared_chunks=prepared)
 
 
-async def set_override(db: Database, doc_dir: Path, doc_id: str, override: str | None) -> bool:
+_locks: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Lock]] = {}
+
+
+def lock(doc_id: str) -> asyncio.Lock:
+    """Held while a book's language changes, and while an extraction begins and
+    takes the language it reads in: in between it would take the old one."""
+    loop = asyncio.get_running_loop()
+    held = _locks.get(doc_id)
+    if held is None or held[0] is not loop:
+        held = _locks[doc_id] = (loop, asyncio.Lock())
+    return held[1]
+
+
+class BeingRead(Exception):
+    """The book is being extracted, so its language can't change now."""
+
+
+def change_note(doc_dir: Path) -> Path:
+    """There from before a book's text gets another language until the book says
+    so too: from which choice to which, and whether parts are spoken differently
+    (`unsettled` can be done before this is). Kotoba can be killed in between, and then
+    the next start finishes it (`finish_changes`)."""
+    return doc_dir / ".language-change"
+
+
+def _read_note(doc_dir: Path) -> dict[str, Any]:
+    try:
+        note = json.loads(change_note(doc_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return note if isinstance(note, dict) else {}
+
+
+async def set_override(db: Database, doc_dir: Path, doc_id: str, override: str | None) -> bool | None:
     """Stores the user's choice (None = automatic) and brings the chunks in
     step. Returns whether any part is now spoken differently; its audio no
-    longer matches its `text_hash`, so it is made again when needed."""
-    cur = await db.execute("SELECT language FROM documents WHERE id = ?", (doc_id,))
+    longer matches its `text_hash`, so it is made again when needed. Also when
+    that was by an earlier try that failed halfway (`unsettled`). None when the
+    book already had this language: only known here, after any other change."""
+    async with lock(doc_id):
+        # Also when Kotoba closes, or whoever asked is gone: not halfway.
+        return await mixed_voices.finish(_set_override(db, doc_dir, doc_id, override))
+
+
+async def _set_override(db: Database, doc_dir: Path, doc_id: str, override: str | None) -> bool | None:
+    cur = await db.execute("SELECT language, language_override, status FROM documents WHERE id = ?", (doc_id,))
     row = await cur.fetchone()
     if row is None:  # deleted meanwhile
-        return False
+        return None
+    being_read = row["status"] == "extracting"
+    note = change_note(doc_dir)
+    halfway = note.exists() or unsettled.marker(doc_dir).exists()  # an earlier change
+    if row["language_override"] == override and (being_read or not halfway):
+        return None
+    if being_read:
+        raise BeingRead(doc_id)
     detected = row["language"]
+    noted = _read_note(doc_dir)
+    changed_before = bool(noted.get("changed"))
+
+    @contextmanager
+    def replacing(path: Path, before: list[int], changed: set[str]) -> Iterator[None]:
+        # The lock: not halfway through giving a part another voice.
+        with chunk_store.unless_changed(path, before, audio_store.AUDIO_DELETE_LOCK):
+            if changed:
+                unsettled.mark(doc_dir, sorted(changed))
+            yield
+
+    def put(chunks: list[dict[str, Any]], before: list[int], changed: set[str]) -> None:
+        write_atomic(note, json.dumps({
+            "from": row["language_override"], "to": override, "changed": changed_before or bool(changed),
+        }))
+        try:
+            chunk_store.write_dir_sync(doc_dir, chunks, lock=replacing(doc_dir / "chunks.json", before, changed))
+        except Exception:  # still the old text: nothing to finish, except an earlier one
+            if noted:
+                write_atomic(note, json.dumps(noted))
+            else:
+                note.unlink(missing_ok=True)
+            raise
 
     def write() -> set[str]:
         path = doc_dir / "chunks.json"
@@ -230,14 +303,14 @@ async def set_override(db: Database, doc_dir: Path, doc_id: str, override: str |
             try:
                 before = chunk_store.stamp(path)
                 chunks, changed = _retag(doc_dir, override, detected)
-                # The lock: not halfway through giving a part another voice.
-                lock = chunk_store.unless_changed(path, before, audio_store.AUDIO_DELETE_LOCK)
-                chunk_store.write_dir_sync(doc_dir, chunks, lock=lock)
-                return changed
+                put(chunks, before, changed)
+                return changed.union(unsettled.parts(doc_dir))
             except FileNotFoundError:  # not extracted yet: the extraction uses it
                 return set()
             except chunk_store.ChangedMeanwhile:
                 continue  # its text was brought up to date (`startup_repairs`): not back to the old
+
+    from app.services import generation
 
     changed = await asyncio.to_thread(write)
     async with db.transaction() as tx:
@@ -245,8 +318,68 @@ async def set_override(db: Database, doc_dir: Path, doc_id: str, override: str |
         await tx.executemany(
             "DELETE FROM chunk_audio WHERE doc_id = ? AND chunk_id = ?", [(doc_id, c) for c in sorted(changed)]
         )
-    await mixed_voices.settle_doc(db, doc_id)
-    return bool(changed)
+        if (changed or changed_before) and await _is_downloaded(tx, doc_id):
+            # Its changed parts are made again. Stored at once with the
+            # language: after a kill in between nothing would tell.
+            await generation.revoice_tx(tx, doc_id)
+    try:
+        note.unlink(missing_ok=True)
+    except OSError:  # it was stored, so the next start only removes it
+        _log.warning("couldn't remove %s", note, exc_info=True)
+    if changed:
+        await unsettled.settle(db, doc_id, doc_dir)
+    else:
+        await mixed_voices.settle_doc(db, doc_id)
+    return bool(changed) or changed_before
+
+
+async def _is_downloaded(db: Database | Transaction, doc_id: str) -> bool:
+    row = await (await db.execute("SELECT audio_mode FROM documents WHERE id = ?", (doc_id,))).fetchone()
+    return row is not None and row["audio_mode"] == "full"
+
+
+async def follow_change(app: Any, doc_id: str, changed: bool | None) -> None:
+    """What comes after `set_override`, which returned `changed`."""
+    from app.services import generation
+
+    if changed is None:
+        return
+    if changed:
+        # Not from the chunks it read before (#226).
+        app.state.scheduler.text_changed(doc_id)
+        if await _is_downloaded(app.state.db, doc_id):
+            await generation.after_revoice(app, doc_id, True)
+    await app.state.editions.language_changed(doc_id)
+
+
+async def _finish_change(db: Database, doc_dir: Path, doc_id: str) -> bool | None:
+    note = change_note(doc_dir)
+    async with lock(doc_id):
+        asked = _read_note(doc_dir)
+        if "from" not in asked or "to" not in asked:  # changed again just now, or damaged
+            note.unlink(missing_ok=True)
+            return None
+        rows = list(await db.execute_fetchall(
+            "SELECT language_override FROM documents WHERE id = ? AND deleted_at IS NULL", (doc_id,)
+        ))
+        if not rows:
+            return None  # in the trash: once it is back
+        if rows[0]["language_override"] != asked["from"]:  # stored, or chosen differently since
+            note.unlink(missing_ok=True)
+            return None
+        return await mixed_voices.finish(_set_override(db, doc_dir, doc_id, asked["to"]))
+
+
+async def finish_changes(app: Any, docs_dir: Path) -> None:
+    """Finishes the language changes that Kotoba was killed in. At the start."""
+    for note in await asyncio.to_thread(lambda: list(docs_dir.glob("*/.language-change"))):
+        doc_id = note.parent.name
+        try:
+            await follow_change(app, doc_id, await _finish_change(app.state.db, note.parent, doc_id))
+        except BeingRead:
+            pass  # the next start
+        except Exception:
+            _log.warning("finishing the language change of document %s failed", doc_id, exc_info=True)
 
 
 @dataclass(frozen=True)
