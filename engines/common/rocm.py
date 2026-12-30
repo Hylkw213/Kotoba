@@ -30,7 +30,7 @@ def use_standard_attention(torch_module=None) -> bool:
     if torch is None:
         try:
             import torch  # pyright: ignore[reportMissingImports] -- heavy; only engines that have it pay
-        except ImportError:
+        except (ImportError, OSError):  # not there, or a library of it is missing
             return False
     if not getattr(torch.version, "hip", None):
         return False

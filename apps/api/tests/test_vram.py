@@ -443,6 +443,19 @@ async def test_get_api_gpu_endpoint_shape(client):
     assert isinstance(body["pressure"], bool)
 
 
+@pytest.mark.parametrize("queue, playing", [(False, False), (True, False), (False, True)])
+async def test_api_gpu_tells_of_the_queue_and_of_the_book_that_is_listened_to(client, monkeypatch, queue, playing):
+    async def held():
+        return queue
+
+    async def playing_waits():
+        return playing
+
+    monkeypatch.setattr(client.app.state.scheduler, "held", held)
+    monkeypatch.setattr(client.app.state.scheduler, "playing_waits", playing_waits)
+    assert (await client.get("/api/gpu")).json()["pressure"] is (queue or playing)
+
+
 # -- CPU engines are never gated by the governor ------------------------------
 
 

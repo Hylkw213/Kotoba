@@ -1,6 +1,7 @@
-// Lifecycle of the two native processes the app runs while its window is
-// open (ADR 0028; replaces the compose stack): the Kokoro engine and the
-// api, each listening on a unix socket, not a TCP port (ADR 0030). The
+// Lifecycle of the native processes the app runs while its window is
+// open (ADR 0028; replaces the compose stack): the api, which the window
+// waits for, and the engines, which src/engines.js starts after it (on
+// Windows the Kokoro engine starts with the api), each listening on a unix socket, not a TCP port (ADR 0030). The
 // window reaches the api through the kotoba:// scheme handler
 // (src/scheme.js). Both are the runtime venv's python with Kotoba's source
 // on PYTHONPATH. `spawn`, `kill`, `readCmdline`, `isAlive` and `healthGet`
@@ -13,7 +14,7 @@ const childProcess = require("node:child_process");
 
 const { getOverSocket, UPSTREAM_HOST } = require("./scheme");
 const { isTcp, tcpUrl } = require("./endpoint");
-const { engineModule, engineName, startsAtLaunch } = require("./enginelist");
+const { engineModule, engineName, alwaysRuns } = require("./enginelist");
 
 const LOG_LINES = 200;
 // Each process's log is kept under this size (#244): past it, the log so
@@ -131,7 +132,7 @@ function engineSpec({ python, sock, engineId = "kokoro", name = engineName(engin
     env: {
       ...baseEnv,
       ...PYTHON_ENV,
-      PYTHONPATH: modelPackages && !startsAtLaunch(engineId) ? [pythonPath, modelPackages].join(path.delimiter) : pythonPath,
+      PYTHONPATH: modelPackages && !alwaysRuns(engineId) ? [pythonPath, modelPackages].join(path.delimiter) : pythonPath,
       HF_HOME: path.join(modelsDir, "hf"),
       // No other program uses that cache: the engine may remove what it no
       // longer needs from it.
@@ -144,11 +145,15 @@ function engineSpec({ python, sock, engineId = "kokoro", name = engineName(engin
       // The api's engine client sends `Host: kotoba` (see ENGINE_URL_KOKORO).
       ENGINE_ALLOWED_HOSTS: UPSTREAM_HOST,
       ...(DEVICE_ENV[flavor] || { ENGINE_DEVICE: "cpu" }),
+      // Speaks on the CPU until the graphics card is ready, which takes longer
+      // (ADR 0056). Not the extra ones: they are only there for the card.
+      ...(DEVICE_ENV[flavor] && name === engineName("kokoro") ? { KOTOBA_CPU_FIRST: "1" } : {}),
     },
   };
 }
 
-// The two process specs at launch: ONE engine and the api. `baseEnv` is the
+// The process specs at launch: the api, which is all the window needs (ADR
+// 0056), and on Windows ONE engine before it (below). `baseEnv` is the
 // app's own environment, so things like HSA_OVERRIDE_GFX_VERSION or HF_TOKEN
 // a user has set still reach the engine. `reload` (dev mode only) is
 // `{ apiDirs }`: the api then runs under `uvicorn --reload` watching those
@@ -156,8 +161,8 @@ function engineSpec({ python, sock, engineId = "kokoro", name = engineName(engin
 // A reload also passes `--timeout-graceful-shutdown 1`, since the window's
 // endless SSE stream would otherwise block the api restart forever.
 //
-// More engines (one per book prepared at once, GPU flavor only) are started
-// and stopped while the app runs by src/engines.js; the api
+// The engine, and more of them (one per book prepared at once, GPU flavor
+// only), are started and stopped while the app runs by src/engines.js; the api
 // learns each change through `PUT /api/engines/<id>/pool`.
 //
 // On Windows the endpoints are loopback ports, normally port 0: each
@@ -182,8 +187,9 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
     HF_HOME: path.join(modelsDir, "hf"),
     ...(token ? { ENGINE_TOKEN: token } : {}),
   };
+  const engineFirst = isTcp(engineSock);
   return [
-    engineSpec({ python, sock: engineSock, pythonPath, flavor, dataDir, modelsDir, homeDir, token, baseEnv }),
+    ...(engineFirst ? [engineSpec({ python, sock: engineSock, pythonPath, flavor, dataDir, modelsDir, homeDir, token, baseEnv })] : []),
     {
       name: "api",
       cmd: python,
@@ -198,6 +204,8 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
         // The api's engine pool tells Kotoba's own processes (this app's
         // descendants) from other programs on the graphics card (host_load.py).
         KOTOBA_DESKTOP_PID: String(process.pid),
+        // Nothing answers there yet when the window opens: "loading".
+        ...(engineFirst ? {} : { KOTOBA_ENGINE_STARTS_LATER: "1" }),
         // The pool starts as this one socket; engines.js adds/removes more.
         // On Windows (TCP) the api just gets the engine's URL below.
         ...(isTcp(engineSock) ? {} : { ENGINE_UDS: engineSock, ENGINE_UDS_KOKORO: engineSock }),
@@ -527,15 +535,18 @@ function createProcs({
     }
   }
 
-  // True once the api answers /api/health; false on timeout or as soon
-  // as either process has exited (no point waiting out the timeout then).
+  // True once the api answers /api/health; false on timeout or as soon as a
+  // process up() started has exited (no point waiting out the timeout then).
+  // That is the api, and on Windows the engine: nothing starts that one again.
+  // It isn't waited for, only seen to be gone.
   async function waitHealthy(timeoutMs, pollMs = 100) {
     const until = Date.now() + timeoutMs;
+    const allRun = () => specs.every((s) => running.has(s.name));
     while (true) {
-      if (running.size < specs.length) return false;
+      if (!allRun()) return false;
       try {
         const res = await healthGet(apiSock);
-        if (res.status === 200) return true;
+        if (res.status === 200) return allRun(); // one may have gone meanwhile
       } catch {
         // socket not there / not accepting connections yet
       }
@@ -595,7 +606,7 @@ function createProcs({
     removeSockets();
   }
 
-  // Last log lines of both processes, for the error screen's details.
+  // Last log lines of the processes started with up(), for the error screen's details.
   function logs() {
     return specs
       .map((s) => `--- ${s.name} ---\n${(tails.get(s.name) || []).join("\n")}`)

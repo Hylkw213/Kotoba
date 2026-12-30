@@ -27,7 +27,7 @@ async function setup(t) {
   const books = [book("aaaaaa01", "Kokoro"), book("aaaaaa02", "Botchan"), book("aaaaaa03", "Botchan in English")];
   const cols = [{ id: "c1", name: "Japanese", book_count: 1, document_ids: ["aaaaaa02"] }];
   const settings = { default_speed: 1, default_engine_id: "kokoro", default_voice_id: "af_heart" };
-  const generation = { downloads_paused: false, vram_pressure: false, disk_full: null, items: [{ doc_id: "aaaaaa01", title: "Kokoro", state: "queued", fraction: 0 }] };
+  const generation = { downloads_paused: false, paused: false, vram_pressure: false, disk_full: null, items: [{ doc_id: "aaaaaa01", title: "Kokoro", state: "queued", fraction: 0 }] };
   const seen = [];
   const refuse = new Set(); // urls answered with an error
   const env0 = { path: "/usr/bin", diskFull: false };
@@ -343,8 +343,19 @@ test("the queue says why it waits, and a voice in another language is told", { s
   await s.access.start(s.where);
   s.allow();
   assert.doesNotMatch((await s.kotoba("queue", "list")).out, /Nothing is being prepared/);
+  // A full card doesn't hold a voice on the CPU, and a card without room for the voice holds the queue too.
   s.generation.vram_pressure = true;
+  assert.equal(JSON.parse((await s.kotoba("queue", "list", "--json")).out).waiting, null);
+  Object.assign(s.generation, { vram_pressure: false, paused: true });
+  const states = s.generation.items.map((i) => i.state);
+  for (const i of s.generation.items) i.state = "queued";
   assert.match((await s.kotoba("queue", "list")).out, /Nothing is being prepared now. Too little video memory/);
+  // The book that is listened to goes on on the CPU.
+  s.generation.items[0].state = "generating";
+  const some = (await s.kotoba("queue", "list")).out;
+  assert.doesNotMatch(some, /Nothing is being prepared/);
+  assert.match(some, /Only the book that is listened to is being prepared now. Too little video memory/);
+  s.generation.items.forEach((i, n) => (i.state = states[n]));
   s.generation.disk_full = { kind: "full", message: "The disk is full." };
   assert.equal(JSON.parse((await s.kotoba("queue", "list", "--json")).out).waiting, "The disk is full.");
 

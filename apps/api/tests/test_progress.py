@@ -415,3 +415,21 @@ def test_repeated_terminal_set_stage_keeps_first_interrupted_stage():
     # interrupted stage with "cancelled" itself.
     tracker.set_stage("cancelled", "still cancelled")
     assert tracker.interrupted_stage == "synthesizing"
+
+
+def test_forget_rate_leaves_the_progress_but_not_the_time_left():
+    clock = FakeClock()
+    t = ProgressTracker(clock=clock)
+    t.start(6)
+    for _ in range(3):
+        clock.advance(1)
+        t.advance()
+    assert t.eta_s == 3
+    t.forget_rate()
+    assert t.eta_s is None and t.rate_label is None and t.done == 3 and t.fraction == 0.5
+    clock.advance(3600)
+    t.advance()
+    assert t.eta_s is None
+    clock.advance(1)
+    t.advance()
+    assert t.eta_s == 1

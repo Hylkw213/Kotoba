@@ -424,18 +424,21 @@ def collections_order(args: argparse.Namespace) -> None:
 def _queue(args: argparse.Namespace, state: dict) -> None:
     items = [{"id": i["doc_id"], "title": i["title"], "state": i["state"], "fraction": i["fraction"]} for i in state["items"]]
     paused = bool(state["downloads_paused"])
-    # Not paused by the user, and still nothing is being prepared.
+    # Not paused by the user, and still nothing is being prepared, or only the
+    # book that is listened to (on the CPU, while the graphics card is full).
     waiting = None
     if state.get("disk_full"):
         waiting = state["disk_full"]["message"]
-    elif state.get("vram_pressure"):
+    elif state.get("paused"):
         waiting = "Too little video memory is free. It goes on by itself when other programs use less."
     if args.json:
         return print_json({"paused": paused, "waiting": waiting, "items": items})
     if paused:
         print("The queue is paused.")
     if waiting and items:
-        print(f"Nothing is being prepared now. {plain(waiting)}")
+        some = any(i["state"] == "generating" for i in items)
+        what = "Only the book that is listened to" if some else "Nothing"
+        print(f"{what} is being prepared now. {plain(waiting)}")
     table([[i["id"], i["title"], i["state"], f"{round((i['fraction'] or 0) * 100)}%"] for i in items], ["ID", "TITLE", "STATE", "READY"])
 
 

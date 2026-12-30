@@ -69,6 +69,8 @@ export function stageLabel(snapshot: JobSnapshot, format: string | null): string
   if (stage === "pending") {
     return snapshot.message || "Starting…";
   }
+  // Held while another app fills the graphics card: the message says why.
+  if (stage === "waiting" && snapshot.message) return snapshot.message;
   if (stage === "synthesizing" && snapshot.done != null && snapshot.total != null && snapshot.done === snapshot.total) {
     return "Synthesized (cached)";
   }

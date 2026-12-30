@@ -176,3 +176,27 @@ def test_compute_export_plan_in_chapter_start(data_dir):
     assert ids() == ["c0", "c1", "c2"]
     assert ids("ch-0", "s1") == ["c1", "c2"]
     assert ids("ch-1", "s2") == ["c2"]
+
+
+async def test_closing_kotoba_during_the_backfill_stores_nothing(client, closing_pool):
+    db = client.app.state.db
+    for doc_id in ("one", "two"):
+        write_doc(doc_id)
+        await add_doc(db, doc_id, version=None)
+    calls = closing_pool()
+    assert await body_start.backfill(db, config.get_docs_dir()) == 0
+    rows = await db.execute_fetchall("SELECT id FROM documents WHERE body_start_version IS NULL")
+    assert len(rows) == 2 and len(calls) == 1
+
+
+async def test_a_worker_that_dies_says_nothing_about_the_book(client, dying_worker):
+    db = client.app.state.db
+    for doc_id in ("one", "two"):
+        write_doc(doc_id)
+        await add_doc(db, doc_id, version=None)
+    dying = dying_worker("one")
+    assert await body_start.backfill(db, config.get_docs_dir()) == 1
+    rows = await db.execute_fetchall("SELECT id FROM documents WHERE body_start_version IS NULL")
+    assert [r["id"] for r in rows] == ["one"]
+    dying.clear()
+    assert await body_start.backfill(db, config.get_docs_dir()) == 1, "the next start tries again"

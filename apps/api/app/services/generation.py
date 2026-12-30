@@ -48,7 +48,7 @@ from fastapi import FastAPI
 
 from app.db import Database, Transaction
 from app.models import GenerationItem, GenerationState
-from app.services import audio_retention, audio_store, disk_space
+from app.services import audio_retention, audio_store, disk_space, text_checks
 from app.services.events import GLOBAL_TOPIC
 
 
@@ -431,7 +431,7 @@ async def queue_state(app: FastAPI) -> GenerationState:
         active_doc_id = next((item.doc_id for item in items if item.state == "generating"), None)
 
     return GenerationState(
-        paused=engines.vram_pressure,
+        paused=await scheduler.held(),
         vram_pressure=engines.vram_pressure,
         downloads_paused=downloads_paused,
         disk_full=disk_space.current(),
@@ -477,13 +477,17 @@ async def handle_doc_complete(app: FastAPI, doc_id: str) -> None:
         # of the book, can have been asked for since it was found complete.
         if not await app.state.scheduler.queued_and_finished(doc_id):
             return
+        # Without the check of its text it can miss parts: it doesn't wait for
+        # that for ever, but isn't called prepared and loses no audio.
+        sure = not text_checks.unsure(doc_id)
         await dequeue_tx(tx, doc_id, keep_mode=True)
         await tx.execute(
             "UPDATE documents SET prepared_at = ? WHERE id = ?",
-            (datetime.datetime.now(datetime.timezone.utc).isoformat(), doc_id),
+            (datetime.datetime.now(datetime.timezone.utc).isoformat() if sure else None, doc_id),
         )
-    # A re-download in a new voice (`revoice`) is done: drop the old one.
-    await audio_retention.prune_other_voices(app, doc_id)
+    if sure:
+        # A re-download in a new voice (`revoice`) is done: drop the old one.
+        await audio_retention.prune_other_voices(app, doc_id)
     await refresh_and_publish(app)
 
 

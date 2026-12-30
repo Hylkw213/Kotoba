@@ -6,6 +6,7 @@ import 'package:kotoba_companion/app.dart';
 import 'package:kotoba_companion/logic/library_view.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/screens/book_menu.dart';
+import 'package:kotoba_companion/screens/downloads_screen.dart';
 import 'package:kotoba_companion/state/home_tab.dart'
     show homeTab, kDownloadsTab, kLibraryTab;
 import 'package:kotoba_companion/state/app_state.dart';
@@ -210,7 +211,20 @@ void main() {
         'Preparing 40%',
       );
       expect(queueStatus(queued('a'), paused: true), 'Paused');
+      // Read to a listener on the processor while the queue is held.
+      expect(
+        queueStatus(queued('a', state: 'generating'), paused: true),
+        'Preparing 40%',
+      );
       expect(queueStatus(queued('a', state: 'failed')), "Couldn't finish");
+    });
+
+    test('a held queue still shows the book that is listened to', () {
+      final read = queued('a', state: 'generating', pos: 0);
+      final held = DesktopQueue(items: [read, queued('b')], paused: true);
+      expect(held.isGenerating, isTrue);
+      expect(queueItemMeta(read, held), 'Preparing');
+      expect(queueItemMeta(held.items.last, held), 'On hold');
     });
   });
 

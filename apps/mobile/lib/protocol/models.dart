@@ -924,11 +924,14 @@ class DesktopQueue {
   });
   final List<DesktopQueueItem> items;
 
-  /// Nothing is being prepared: another app needs the graphics card.
+  /// The queue is held: another app needs the graphics card. The book that is
+  /// listened to can still be read, on the processor: its item is generating.
   final bool paused;
 
   /// "Pause all downloads" is on in the desktop's Queue.
   final bool downloadsPaused;
+
+  bool get isGenerating => items.any((i) => i.isGenerating);
 
   DesktopQueueItem? itemFor(String docId) {
     for (final i in items) {

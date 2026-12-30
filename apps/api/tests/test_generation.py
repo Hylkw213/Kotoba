@@ -504,6 +504,23 @@ async def test_get_generation_reads_queued_not_generating_while_paused(client):
     assert body["active_doc_id"] is None
 
 
+async def test_the_queue_and_the_banner_say_that_books_wait_for_room(client):
+    """With the voice of the book whose turn it is, and only when one waits."""
+    engines = client.app.state.engines
+    engines._no_room.add("kokoro")
+
+    async def says() -> set[bool]:
+        return {(await client.get("/api/generation")).json()["paused"], (await client.get("/api/gpu")).json()["pressure"]}
+
+    assert await says() == {False}
+    await _seed_doc(client.app.state.db, "doc-1")
+    await client.post("/api/generation/queue", json={"doc_id": "doc-1"})
+    engines._no_room.add("kokoro")
+    assert await says() == {True}
+    engines._no_room.clear()
+    assert await says() == {False}
+
+
 async def test_get_generation_surfaces_playing_but_unqueued_doc_as_playing_item(client):
     """Spec bug #1: a playing-but-UNQUEUED doc genuinely occupying the
     engine must be representable -- surfaced via the dedicated

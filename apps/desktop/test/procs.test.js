@@ -7,6 +7,10 @@ const os = require("node:os");
 const path = require("node:path");
 const { createProcs, processSpecs, engineSpec, ROCM_ENV } = require("../src/procs");
 
+// Two processes, for what isn't about which ones there are: the first engine
+// as src/engines.js starts it, and the api.
+const bothSpecs = (o) => [engineSpec({ ...o, sock: o.engineSock }), ...processSpecs(o)];
+
 // A ChildProcess stand-in: stdout/stderr emitters, a pid, and exit() to
 // end it. `onSignal` decides what a kill() does to it.
 let nextPid = 1000;
@@ -22,12 +26,12 @@ function fakeChild() {
   return c;
 }
 
-function setup({ healthGet = async () => ({ status: 503 }), exitOn = ["SIGTERM"], readCmdline = () => null, isAlive = () => false } = {}) {
+function setup({ healthGet = async () => ({ status: 503 }), exitOn = ["SIGTERM"], readCmdline = () => null, isAlive = () => false, specsOf = bothSpecs } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-procs-test-"));
   const children = [];
   const kills = [];
   const crashes = [];
-  const specs = processSpecs({
+  const specs = specsOf({
     python: "/rt/venv-cpu-x/bin/python",
     apiSock: path.join(dir, "api.sock"),
     engineSock: path.join(dir, "engine.sock"),
@@ -64,7 +68,7 @@ function setup({ healthGet = async () => ({ status: 503 }), exitOn = ["SIGTERM"]
 }
 
 test("procs: specs -- both on unix sockets, api pointed at the engine, both on the bundled source", () => {
-  const [engine, api] = processSpecs({
+  const [engine, api] = bothSpecs({
     python: "/py",
     apiSock: "/r/api.sock",
     engineSock: "/r/engine.sock",
@@ -100,20 +104,20 @@ test("procs: specs -- both on unix sockets, api pointed at the engine, both on t
 });
 
 test("procs: rocm flavor gives the engine the GPU env, the api doesn't need it", () => {
-  const [engine, api] = processSpecs({ python: "/py", apiSock: "/a", engineSock: "/e", pythonPath: "/s", flavor: "rocm", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h" });
+  const [engine, api] = bothSpecs({ python: "/py", apiSock: "/a", engineSock: "/e", pythonPath: "/s", flavor: "rocm", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h" });
   for (const [k, v] of Object.entries(ROCM_ENV)) assert.equal(engine.env[k], v);
   assert.equal(engine.env.ENGINE_DEVICE, "cuda");
   assert.equal(api.env.MIOPEN_FIND_MODE, undefined);
 });
 
 test("procs: cuda flavor puts the engine on the GPU without the ROCm tuning", () => {
-  const [engine] = processSpecs({ python: "/py", apiSock: "/a", engineSock: "/e", pythonPath: "/s", flavor: "cuda", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h" });
+  const [engine] = bothSpecs({ python: "/py", apiSock: "/a", engineSock: "/e", pythonPath: "/s", flavor: "cuda", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h" });
   assert.equal(engine.env.ENGINE_DEVICE, "cuda");
   assert.equal(engine.env.MIOPEN_FIND_MODE, undefined);
 });
 
 test("procs: cpu flavor runs the engine on the CPU", () => {
-  const [engine] = processSpecs({ python: "/py", apiSock: "/a", engineSock: "/e", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h" });
+  const [engine] = bothSpecs({ python: "/py", apiSock: "/a", engineSock: "/e", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h" });
   assert.equal(engine.env.ENGINE_DEVICE, "cpu");
 });
 
@@ -147,7 +151,6 @@ test("procs: an unexpected exit is reported as a crash, with its output in logs(
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(crashes, [["engine", 1]]);
   assert.match(procs.logs(), /--- engine ---\nloading\nTraceback: boom/);
-  assert.equal(await procs.waitHealthy(5000), false, "no waiting out the timeout once a process died");
 });
 
 test("procs: killStale kills only recorded pids still running our venv's python", async () => {
@@ -212,7 +215,7 @@ test("procs: logs are written to <logDir>/<name>.log", async () => {
 test("procs: a log past its size limit starts again, the output before it in <name>.log.1 (#244)", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-procs-test-"));
   const children = [];
-  const specs = processSpecs({
+  const specs = bothSpecs({
     python: "/py", apiSock: path.join(dir, "api.sock"), engineSock: path.join(dir, "engine.sock"),
     pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h",
   });
@@ -248,10 +251,10 @@ test("procs: a log past its size limit starts again, the output before it in <na
 
 test("procs: reload adds --reload and a --reload-dir per dir to the api only", () => {
   const base = { python: "/py", apiSock: "/r/api.sock", engineSock: "/r/engine.sock", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h" };
-  const [engine, api] = processSpecs({ ...base, reload: { apiDirs: ["/repo/apps/api/app", "/repo/packages/textpipe/textpipe"] } });
+  const [engine, api] = bothSpecs({ ...base, reload: { apiDirs: ["/repo/apps/api/app", "/repo/packages/textpipe/textpipe"] } });
   assert.deepEqual(api.args, ["-m", "uvicorn", "app.main:app", "--uds", "/r/api.sock", "--reload", "--reload-dir", "/repo/apps/api/app", "--reload-dir", "/repo/packages/textpipe/textpipe", "--timeout-graceful-shutdown", "1"]);
   assert.deepEqual(engine.args, ["-m", "common.run"]);
-  const [, plain] = processSpecs(base);
+  const [, plain] = bothSpecs(base);
   assert.deepEqual(plain.args, ["-m", "uvicorn", "app.main:app", "--uds", "/r/api.sock"]);
 });
 
@@ -288,11 +291,37 @@ test("procs: down gives up waiting after SIGKILL when a process never exits", as
   assert.deepEqual(kills.map(([, s]) => s), ["SIGTERM", "SIGTERM", "SIGKILL", "SIGKILL"]);
 });
 
-test("procs: launch is ONE engine; the api starts with that one socket as its pool", () => {
-  const specs = processSpecs({ python: "/py", apiSock: "/r/api.sock", engineSock: "/r/engine.sock", pythonPath: "/s", flavor: "rocm", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", token: "tok" });
-  assert.deepEqual(specs.map((s) => s.name), ["engine", "api"]);
-  assert.equal(specs[1].env.ENGINE_UDS_KOKORO, "/r/engine.sock");
+test("procs: only the api starts before the window; it knows where the engine will be", () => {
+  const base = { python: "/py", apiSock: "/r/api.sock", engineSock: "/r/engine.sock", pythonPath: "/s", flavor: "rocm", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", token: "tok" };
+  const specs = processSpecs(base);
+  assert.deepEqual(specs.map((s) => s.name), ["api"]);
+  assert.equal(specs[0].env.ENGINE_UDS_KOKORO, "/r/engine.sock");
   assert.equal(specs[0].env.ENGINE_TOKEN, "tok");
+  assert.equal(specs[0].env.KOTOBA_ENGINE_STARTS_LATER, "1");
+  // Windows: the api has to know the engine's port.
+  const win = processSpecs({ ...base, apiSock: { host: "127.0.0.1", port: 0 }, engineSock: { host: "127.0.0.1", port: 0 } });
+  assert.deepEqual(win.map((s) => s.name), ["engine", "api"]);
+  assert.equal(win[1].env.KOTOBA_ENGINE_STARTS_LATER, undefined);
+});
+
+test("procs: on a graphics card Kokoro's first process starts on the CPU, the extra ones don't", () => {
+  const o = { python: "/py", sock: "/e", pythonPath: "/s", dataDir: "/d", modelsDir: "/m", homeDir: "/h" };
+  assert.equal(engineSpec({ ...o, flavor: "rocm" }).env.KOTOBA_CPU_FIRST, "1");
+  assert.equal(engineSpec({ ...o, flavor: "rocm", name: "engine-2" }).env.KOTOBA_CPU_FIRST, undefined);
+  assert.equal(engineSpec({ ...o, flavor: "cpu" }).env.KOTOBA_CPU_FIRST, undefined);
+});
+
+test("procs: an engine that stops doesn't keep the window from opening, the api does", async () => {
+  const { procs, children, dir } = setup({ healthGet: async () => ({ status: 200 }), specsOf: processSpecs });
+  procs.up();
+  assert.equal(await procs.waitHealthy(5000, 1), true, "without any engine");
+  procs.startExtra(engineSpec({ python: "/py", sock: path.join(dir, "engine.sock"), pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", homeDir: "/h" }));
+  children[1].child.exit(1);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(await procs.waitHealthy(5000, 1), true);
+  children[0].child.exit(1);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(await procs.waitHealthy(5000, 1), false, "no waiting out the timeout once it is gone");
 });
 
 test("procs: engineSpec builds engine-K on its own socket with the GPU env", () => {
@@ -384,7 +413,7 @@ test("procs: waitEngineHealthy -- true once /health answers, false when the proc
 });
 
 test("procs: the api gets KOTOBA_LOG_DIR and KOTOBA_APP_VERSION when given", () => {
-  const [, api] = processSpecs({
+  const [, api] = bothSpecs({
     python: "/py", apiSock: "/a.sock", engineSock: "/e.sock", pythonPath: "/src", flavor: "cpu",
     dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", token: "t",
     logDir: "/logs", appVersion: "9.9.9",

@@ -744,9 +744,11 @@ async function start() {
     engines = enginesMod.createEngines({
       procs: p,
       specFor: (engineId, name, sock) => procsMod.engineSpec({ ...engineEnv, engineId, name, sock }),
-      socketFor: (engineId, k) => paths.engineSocks[engineId][k - 1],
+      // Windows: only Kokoro, one of it, on the port it reported.
+      socketFor: (engineId, k) => (WIN ? engineEp : paths.engineSocks[engineId][k - 1]),
       apiRequest: (opts) => schemeMod.requestOverSocket(apiEp, { ...opts, token: TOKEN }),
       offered,
+      launched: WIN ? ["kokoro"] : [], // by p.up(), below
       // Several processes of one engine only help on a graphics card.
       pools: !WIN && gpuMod.GPU_FLAVORS.includes(gpuInfo.flavor),
       packages: modelPackages,

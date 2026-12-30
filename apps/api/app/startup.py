@@ -184,7 +184,9 @@ async def _open_library(app: FastAPI, stop: AsyncExitStack) -> None:
 
 async def _repair_books(app: FastAPI) -> None:
     """Before anything uses the books: what earlier versions, or a run that
-    was cut off, left behind. All of it is idempotent."""
+    was cut off, left behind. All of it is idempotent. The window waits for
+    this, so only what takes no time: reading every book's text goes on in the
+    background (`_start_scheduler`, `_start_upkeep`)."""
     # One-off idempotent backfill: docs extracted before documents.title
     # started tracking the PDF's own title (see extraction.resolve_title)
     # get it applied retroactively from their already-written text.json.
@@ -203,13 +205,6 @@ async def _repair_books(app: FastAPI) -> None:
         await book_details.backfill(app.state.db, get_docs_dir())
     except Exception:
         _log.warning("author/series metadata backfill failed", exc_info=True)
-
-    # Idempotent repair of stored chunks: apostrophe lookalikes (U+02BC etc.)
-    # between letters get U+2019, regnal numerals ("Henry VIII") are spelled
-    # out, and text_hash gets the pronunciation version for chunks with names
-    # the Kokoro names layer changes; changed chunks' cached audio goes stale
-    # and is re-synthesized.
-    await startup_repairs.backfill_normalization_fixes(app.state.db, get_docs_dir())
 
     # One-off idempotent repair for chunks the synthesis guard mislabeled
     # `degraded` while it bounded duration against the source `text`
@@ -264,8 +259,6 @@ async def _start_engines(app: FastAPI, stop: AsyncExitStack) -> None:
     app.state.models = VoiceModels(app.state.engines, app.state.db, app.state.bus)
     await app.state.models.start()
 
-    # The Queue page's "waiting for another app" banner follows VRAM pressure.
-    app.state.engines.on_pressure_change = lambda: generation.refresh_and_publish(app)
     # A full disk (#243) and room again reach the player and the Queue page
     # the same way.
     disk_space.reset()
@@ -278,6 +271,13 @@ async def _start_engines(app: FastAPI, stop: AsyncExitStack) -> None:
 
 async def _start_scheduler(app: FastAPI, stop: AsyncExitStack) -> None:
     app.state.scheduler = Scheduler(app.state.db, app.state.bus, app.state.engines)
+    # The Queue page's "waiting for another app" banner follows the graphics card.
+    app.state.engines.on_pressure_change = lambda: generation.refresh_and_publish(app)
+    # How the books' text is spoken, after an update changed that. Changed
+    # parts are made again when they are next needed. Started before anything
+    # that uses the text, and stopped after it: some of it waits for this
+    # (`text_checks`), the start doesn't.
+    _run(stop, startup_repairs.run_normalization_fixes(app))
     stop.push_async_callback(app.state.scheduler.stop)
     await app.state.scheduler.start()
     # Automatic engine pool size (the desktop acts on it; see the module).

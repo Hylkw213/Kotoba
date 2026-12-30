@@ -24,9 +24,11 @@ from app.db import open_db
 from app.services import audio_store
 from app.services.engines import EngineManager
 from app.services.events import EventBus
+from app.services.vram import VramUsage
 from app.services.scheduler import MAX_ATTEMPTS, Scheduler, reclassify_stale_degraded_chunks
 from tests.fake_engine import FakeEngine, make_transport
 from tests.dbwrite import write
+from tests.test_vram import FakeVramReader
 
 
 def make_chunk(
@@ -1818,6 +1820,33 @@ async def test_active_doc_ids_empty_under_vram_pressure(data_dir, tmp_path):
         await db.close()
 
 
+async def test_under_vram_pressure_only_the_book_read_on_the_cpu_is_active(data_dir, tmp_path):
+    """The queue page follows it, while the rest of the queue is held."""
+    write_doc_files("doc-playing", [make_chunk(0, text="Hello there friend")])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, cpu_first=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-playing", "kokoro", "v1", queue_position=0)
+        await mgr.fresh_status("kokoro")
+        sched._playing["doc-playing"] = time.monotonic()
+        mgr.vram_pressure = True
+        reserved = sched._reserved.setdefault("kokoro", set())
+        reserved.add(("doc-queued", "chunk-00000", "kokoro", "v1", 1.0))
+        job = await sched._next_job("kokoro", reserved)
+        assert job is not None
+        reserved.add(job["key"])
+        assert sched.active_doc_ids() == {"doc-playing"}
+        await sched._run_job("kokoro", job, reserved)
+        assert sched.active_doc_ids() == {"doc-playing"}, "also between two parts"
+        kokoro.on_cpu = False
+        await mgr.fresh_status("kokoro")
+        assert sched.active_doc_ids() == set(), "a voice on the graphics card waits"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
 async def test_active_doc_ids_includes_a_playing_unqueued_doc_actually_dispatching(data_dir, tmp_path):
     """Spec bug #1: a playing-but-UNQUEUED doc genuinely occupying the
     engine must read as active. It's the doc `_doc_rank_key` dispatches
@@ -3435,6 +3464,135 @@ async def test_vram_pressure_still_pauses_capped_docs(data_dir, tmp_path, monkey
         await db.close()
 
 
+async def test_under_vram_pressure_only_the_playing_book_is_read_on_the_cpu(data_dir, tmp_path):
+    """The graphics card is full, but the voice can do without it (ADR 56):
+    for who listens, not to prepare books behind their back."""
+    write_doc_files("doc-queued", [make_chunk(0, block_id="q")])
+    write_doc_files("doc-playing", [make_chunk(0, block_id="p")])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, cpu_first=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-queued", "kokoro", "v1", queue_position=0)
+        await insert_doc(db, "doc-playing", "kokoro", "v1", background_synthesis=False)
+        await mgr.fresh_status("kokoro")
+        mgr.vram_pressure = True
+        assert await sched._next_job("kokoro", set()) is None, "nobody listens"
+        sched.resume("doc-playing")
+        async with asyncio.timeout(10):
+            while not kokoro.synth_calls:
+                await asyncio.sleep(0.02)
+        assert await _drain_ids(sched) in ([], ["chunk-00000"]), "nothing of the queued book"
+        assert await sched._next_job("kokoro", set(), assigned_doc_id="doc-queued") is None
+        kokoro.on_cpu = False
+        await mgr.fresh_status("kokoro")
+        assert await sched._next_job("kokoro", set()) is None, "a voice on the graphics card waits"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_the_banner_says_why_the_book_that_is_listened_to_stops(data_dir, tmp_path):
+    """The queue goes on, with a voice whose place is the CPU, but the book that
+    is listened to needs room on the graphics card."""
+    for doc_id in ("doc-queued", "doc-playing"):
+        write_doc_files(doc_id, [make_chunk(0, block_id=doc_id)])
+    on_cpu = FakeEngine("cpuk", "http://cpuk.test", coresident=True, device="cpu")
+    on_card = FakeEngine("cardk", "http://cardk.test", coresident=True, vram_used_mb=1000)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [on_cpu, on_card])
+    try:
+        await insert_doc(db, "doc-queued", "cpuk", "v1", queue_position=0)
+        await insert_doc(db, "doc-playing", "cardk", "v1", background_synthesis=False)
+        on_cpu.do_load()
+        for iid in ("cpuk", "cardk"):
+            await mgr.fresh_status(iid)
+        mgr.vram_pressure = True
+        assert mgr.books_wait("cardk") and not mgr.books_wait("cpuk")
+        assert not await sched.playing_waits(), "nobody listens"
+        sched.resume("doc-playing")
+        assert not await sched.held() and await sched.playing_waits()
+
+        mgr._primary(mgr.configs["cardk"]).cache["reads_without_gpu"] = True
+        assert not await sched.playing_waits(), "it is read on the CPU"
+        mgr._primary(mgr.configs["cardk"]).cache["reads_without_gpu"] = False
+        await write(
+            db,
+            "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status) "
+            "VALUES ('doc-playing', 'chunk-00000', 'cardk', 'v1', 1.0, 'ready')",
+        )
+        assert not await sched.playing_waits(), "its audio is all there"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_without_room_for_the_voice_only_who_listens_gets_audio_until_there_is(data_dir, tmp_path, monkeypatch):
+    """The card isn't over its limit, but the voice doesn't fit any more: from
+    a cold start the queue waits, and goes on by itself."""
+    import app.services.scheduler as scheduler_mod
+
+    monkeypatch.setattr(scheduler_mod, "IDLE_POLL_S", 0.02)
+    write_doc_files("doc-queued", [make_chunk(i, block_id="q") for i in range(3)])
+    write_doc_files("doc-playing", [make_chunk(0, block_id="p", text="For who listens.")])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, cpu_first=True, vram_used_mb=1000)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    mgr.vram_reserve_mb = 4096
+    mgr.vram_reader = FakeVramReader(VramUsage(used_mb=15400, total_mb=20000))
+    try:
+        await insert_doc(db, "doc-queued", "kokoro", "v1", queue_position=0)
+        await insert_doc(db, "doc-playing", "kokoro", "v1", background_synthesis=False)
+        await mgr.fresh_status("kokoro")
+        assert await sched.held()
+        await sched.start()
+        await asyncio.sleep(0.2)
+        assert (kokoro.load_calls, kokoro.synth_calls) == (0, [])
+        sched.resume("doc-playing")
+        async with asyncio.timeout(10):
+            while not kokoro.synth_calls:
+                await asyncio.sleep(0.02)
+        await asyncio.sleep(0.2)
+        assert [c[0] for c in kokoro.synth_calls] == ["For who listens."]
+        assert sched.active_doc_ids() == {"doc-playing"} and await sched.held()
+
+        mgr.vram_reader.usage = VramUsage(used_mb=1000, total_mb=20000)
+        await mgr._vram_tick()
+        assert not await sched.held()
+        async with asyncio.timeout(10):
+            while len(kokoro.synth_calls) < 4:
+                await asyncio.sleep(0.02)
+        assert kokoro.gpu_calls == 1
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize("prepare_from", [None, "b0:s6"])
+async def test_under_vram_pressure_a_downloaded_book_is_only_read_ahead_of_the_listener(
+    data_dir, tmp_path, monkeypatch, prepare_from
+):
+    """Preparing it to the end on the CPU would slow down the game. Also when
+    it is prepared from a later point than where the listener is."""
+    _lookahead_units(monkeypatch)  # buffer = 4 chunks
+    write_doc_files("doc-full", [_lookahead_chunk(i) for i in range(10)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, cpu_first=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-full", "kokoro", "v1", audio_mode="full", position_sentence_id="b0:s1")
+        await write(db, "UPDATE documents SET prepare_from_sentence_id = ?", (prepare_from,))
+        await mgr.fresh_status("kokoro")
+        sched._playing["doc-full"] = time.monotonic()
+        mgr.vram_pressure = True
+        assert await _drain_ids(sched) == [f"chunk-{i:05d}" for i in range(1, 5)]
+        mgr.vram_pressure = False
+        assert len(await _drain_ids(sched)) > 4, "the rest once there is room again"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
 async def test_downloads_paused_gates_queued_docs_but_not_the_playing_one(data_dir, tmp_path):
     """"Pause all downloads": a queued, non-playing doc yields no job (neither
     through the whole-queue path nor the claimed-doc path), the playing doc
@@ -3700,6 +3858,46 @@ async def test_concurrency_before_the_engine_has_loaded(data_dir, tmp_path, monk
         sched._mark_playing("doc-1")
         assert sched._dispatcher.concurrency("kokoro", "kokoro") == expected
     finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_an_engine_that_starts_on_the_cpu_gets_one_part_at_a_time(data_dir, tmp_path, monkeypatch):
+    """Also before it is loaded: the first Play is the one that waits for it."""
+    monkeypatch.setenv("KOTOBA_DEVICE", "gpu")
+    monkeypatch.setenv("KOTOBA_ENGINE_STARTS_LATER", "1")
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, cpu_first=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    speeds = {"kokoro:cpu": 5.0, "kokoro:gpu": 60.0}
+    mgr.speed = type("Speed", (), {"latest": lambda self, key: speeds[key], "record": lambda self, key, *a: made.append(key)})()  # type: ignore[assignment]
+    made: list[str] = []
+
+    async def now() -> tuple[int, float | None]:
+        await mgr.fresh_status("kokoro")
+        return sched._dispatcher.concurrency("kokoro", "kokoro"), mgr.synth_speed_x("kokoro")
+
+    try:
+        sched._mark_playing("doc-1")
+        kokoro.set_unreachable(True)
+        assert await now() == (1, 5.0), "still starting"
+        kokoro.set_unreachable(False)
+        assert await now() == (1, 5.0), "not loaded yet"
+        await mgr.acquire("kokoro")
+        assert await now() == (1, 5.0)
+        kokoro.slow_move = True
+        cfg = mgr.configs["kokoro"]
+        await mgr._move_to_gpu(cfg, mgr._primary(cfg))
+        assert await now() == (1, 5.0), "still on the CPU"
+        await mgr.synthesize("kokoro", "Hello there.", "v1", 1.0)
+        assert made == [], "made on the CPU or on the card: that says nothing"
+        kokoro.end_move()
+        assert await now() == (3, 60.0)
+        await mgr.synthesize("kokoro", "Hello there.", "v1", 1.0)
+        assert made == ["kokoro:gpu"]
+        kokoro.restart()
+        assert await now() == (1, 5.0)
+    finally:
+        await sched.stop()
         await mgr.stop()
         await db.close()
 

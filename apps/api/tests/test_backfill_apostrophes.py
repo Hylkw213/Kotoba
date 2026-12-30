@@ -1,9 +1,10 @@
 """backfill_normalization_fixes: fixes stored normalized_text, re-hashes, stales audio."""
 
+import asyncio
 import hashlib
 import json
 
-from app.services import audio_store, pronunciation, startup_repairs
+from app.services import audio_store, book_checks, chunk_store, mixed_voices, pronunciation, startup_repairs
 from tests.dbwrite import write
 
 H = lambda s: hashlib.sha256(s.encode()).hexdigest()  # noqa: E731
@@ -256,8 +257,12 @@ async def test_a_book_in_order_is_read_once(client, data_dir, monkeypatch):
         "VALUES ('doc-once', 't', 't.epub', 'ready', '2024-01-01T00:00:00Z')",
     )
     looked = []
-    real = pronunciation.chunk_hash
-    monkeypatch.setattr(pronunciation, "chunk_hash", lambda t: looked.append(t) or real(t))
+
+    async def in_this_process(fn, *args):
+        looked.append(args)
+        return fn(*args)
+
+    monkeypatch.setattr(book_checks, "run", in_this_process)
 
     async def run():
         looked.clear()
@@ -303,3 +308,179 @@ async def test_a_title_like_the_file_name_is_read_once(client, data_dir, monkeyp
     # The file was renamed: its text may have a better title than the new name.
     await write(db, "UPDATE documents SET title = 'emma-1815', filename = 'emma-1815.epub' WHERE id = 'doc-title'")
     assert await startup_repairs.backfill_titles(db, docs) == 1
+
+
+async def _one_old_book(db, docs, doc_id="doc-late", active=None):
+    path = docs / doc_id / "chunks.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps([_chunk("c0", "buy Nasserʼs body")]))
+    await write(
+        db,
+        "INSERT INTO documents (id, title, filename, status, created_at, last_active_at) "
+        "VALUES (?, 't', 't.epub', 'ready', '2024-01-01T00:00:00Z', ?)", (doc_id, active),
+    )
+    return path
+
+
+async def test_a_book_changed_while_it_was_checked_is_left_alone(client, data_dir, monkeypatch):
+    """It runs while the app is in use: the user's own change wins."""
+    db, docs = client.app.state.db, data_dir / "docs"
+    path = await _one_old_book(db, docs)
+    real = startup_repairs._repair_sync
+
+    async def changed_meanwhile(fn, *args):
+        found = real(*args)
+        path.write_text(json.dumps([_chunk("c0", "read in again meanwhile, by the user")]))
+        return found
+
+    monkeypatch.setattr(book_checks, "run", changed_meanwhile)
+    told = []
+    assert await startup_repairs.backfill_normalization_fixes(db, docs, on_changed=told.append) == 0
+    assert "read in again meanwhile" in path.read_text() and told == []
+
+
+async def test_the_book_last_read_is_checked_first(client, data_dir):
+    db, docs = client.app.state.db, data_dir / "docs"
+    await _one_old_book(db, docs, "doc-a")
+    await _one_old_book(db, docs, "doc-b", "2025-01-01T00:00:00Z")
+    await _one_old_book(db, docs, "doc-c", "2026-01-01T00:00:00Z")
+    told = []
+    await startup_repairs.backfill_normalization_fixes(db, docs, on_changed=told.append)
+    assert told == ["doc-c", "doc-b", "doc-a"]
+
+
+async def test_the_app_opens_before_the_books_are_checked(data_dir, monkeypatch):
+    """A big library's check takes half a minute after an update."""
+    from app.main import app
+
+    started = asyncio.Event()
+
+    async def never_done(*_args, **_kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(startup_repairs, "backfill_normalization_fixes", never_done)
+    async with asyncio.timeout(20), app.router.lifespan_context(app):
+        await started.wait()
+
+
+async def test_a_book_being_read_in_is_left_alone(client, data_dir):
+    db, docs = client.app.state.db, data_dir / "docs"
+    path = await _one_old_book(db, docs)
+    before = path.read_text()
+    await write(db, "UPDATE documents SET status = 'extracting'")
+    assert await startup_repairs.backfill_normalization_fixes(db, docs) == 0
+    assert path.read_text() == before
+
+
+async def test_closing_halfway_forgets_nothing(client, data_dir, closing_pool):
+    db, docs = client.app.state.db, data_dir / "docs"
+    for i in range(3):
+        path = await _one_old_book(db, docs, f"doc-{i}", f"2025-01-0{i + 1}T00:00:00Z")
+        path.write_text(json.dumps([{**_chunk("c0", "Nothing odd here."), "language": "en"}]))
+    await startup_repairs.backfill_normalization_fixes(db, docs)
+    (docs / "doc-2" / "chunks.json").write_text(json.dumps([_chunk("c0", "Changed since.")]))
+
+    closing_pool()
+    await startup_repairs.backfill_normalization_fixes(db, docs)
+    known = json.loads((docs / ".checked-chunks.json").read_text())["files"]
+    assert set(known) >= {"doc-0", "doc-1"}
+
+
+async def test_a_book_that_takes_its_worker_down_does_not_stop_the_others(client, data_dir, monkeypatch, caplog):
+    db, docs = client.app.state.db, data_dir / "docs"
+    await _one_old_book(db, docs, "doc-bad", "2026-01-01T00:00:00Z")  # checked first
+    good = await _one_old_book(db, docs, "doc-good", "2025-01-01T00:00:00Z")
+
+    async def run(fn, path, *args):
+        if path.parent.name == "doc-bad":
+            raise book_checks.NoAnswer("its worker died")
+        return fn(path, *args)
+
+    monkeypatch.setattr(book_checks, "run", run)
+    assert await startup_repairs.backfill_normalization_fixes(db, docs) == 1
+    assert "Nasser’s" in json.loads(good.read_text())[0]["normalized_text"]
+    assert "doc-bad" in caplog.text
+    # It wasn't checked, so it isn't kept as in order.
+    await startup_repairs.backfill_normalization_fixes(db, docs)
+    assert set(json.loads((docs / ".checked-chunks.json").read_text())["files"]) == {"doc-good"}
+
+
+async def test_closing_kotoba_stops_the_repair(client, data_dir, closing_pool):
+    db, docs = client.app.state.db, data_dir / "docs"
+    await _one_old_book(db, docs, "doc-a")
+    await _one_old_book(db, docs, "doc-b")
+    calls = closing_pool()
+    assert await startup_repairs.backfill_normalization_fixes(db, docs) == 0
+    assert len(calls) == 1
+    assert not (docs / ".checked-chunks.json").exists(), "neither was found in order"
+
+
+async def _with_a_mix(db, docs, doc_id):
+    """`_one_old_book` with a kept part, whose audio and row are of the text it has now."""
+    path = await _one_old_book(db, docs, doc_id)
+    [chunk] = json.loads(path.read_text())
+    folder = audio_store.chunk_audio_dir(doc_id, "kokoro", "af_heart", audio_store.BASE_SPEED)
+    folder.mkdir(parents=True)
+    (folder / "c0.opus").write_bytes(b"x")
+    (folder / "c0.json").write_text(json.dumps({"text_hash": chunk["text_hash"], "duration_s": 1.0}))
+    (path.parent / "audio" / "mix.json").write_text(json.dumps({"parts": {"c0": ["kokoro", "am_adam"]}}))
+    await mixed_voices.settle_doc(db, doc_id)
+    assert await _ready(db, doc_id) == ["c0"]
+    return path
+
+
+async def _ready(db, doc_id):
+    rows = await db.execute_fetchall("SELECT chunk_id FROM chunk_audio WHERE doc_id = ? AND status = 'ready'", (doc_id,))
+    return [r["chunk_id"] for r in rows]
+
+
+async def _in_this_process(fn, *args):
+    return fn(*args)
+
+
+async def test_a_changed_part_of_a_book_with_more_voices_is_not_ready_any_more(client, data_dir, monkeypatch):
+    """Going on with those books is done before this repair at a start."""
+    db, docs = client.app.state.db, data_dir / "docs"
+    monkeypatch.setattr(book_checks, "run", _in_this_process)
+    await _with_a_mix(db, docs, "doc-a")
+    ready_when_told = []
+
+    async def look(doc_id):
+        ready_when_told.append(await _ready(db, doc_id))
+
+    tasks = []
+    await startup_repairs.backfill_normalization_fixes(db, docs, on_changed=lambda d: tasks.append(asyncio.create_task(look(d))))
+    await asyncio.gather(*tasks)
+    assert ready_when_told == [[]], "before the scheduler looks for what to make"
+
+    # One that can't be checked doesn't stop the others.
+    await _with_a_mix(db, docs, "doc-b")
+    await _with_a_mix(db, docs, "doc-c")
+    real, told = mixed_voices.settle_doc, []
+
+    async def fails(db, doc_id):
+        if doc_id == "doc-b":
+            raise OSError("a disk error")
+        await real(db, doc_id)
+
+    monkeypatch.setattr(mixed_voices, "settle_doc", fails)
+    assert await startup_repairs.backfill_normalization_fixes(db, docs, on_changed=told.append) == 2
+    assert sorted(told) == ["doc-b", "doc-c"] and await _ready(db, "doc-c") == []
+
+
+async def test_rows_written_from_the_old_text_meanwhile_are_seen(client, data_dir):
+    """Going on with a book at a start checks its rows too, maybe just before
+    its text is repaired."""
+    db, docs = client.app.state.db, data_dir / "docs"
+    path = await _with_a_mix(db, docs, "doc-a")
+    row = tuple((await db.execute_fetchall("SELECT * FROM chunk_audio WHERE doc_id = 'doc-a'"))[0])
+    await write(db, "DELETE FROM chunk_audio WHERE doc_id = 'doc-a'")
+    async with mixed_voices._row_lock("doc-a"):  # it has read the old text
+        path.write_text(json.dumps([_chunk("c0", "other text")]))
+        chunk_store.invalidate_dir(path.parent)
+        check = asyncio.create_task(mixed_voices.settle_doc(db, "doc-a"))
+        await asyncio.sleep(0.1)
+        await write(db, f"INSERT INTO chunk_audio VALUES ({','.join('?' * len(row))})", row)
+    await check
+    assert await _ready(db, "doc-a") == []

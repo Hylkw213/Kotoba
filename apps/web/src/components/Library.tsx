@@ -199,8 +199,8 @@ function isPrepareOptIn(doc: Document, queueItem: GenerationItem | undefined): b
 
 /** What the prepare indicator shows for an opted-in book: `pct` 0-100,
  * `done` at 100%, and for an unfinished one `label` -- "Up next" while it
- * waits behind another book, "Paused" while the whole queue is held (GPU
- * mode / VRAM pressure), else "Preparing N%". `null` when there's no
+ * waits behind another book, "Paused" while the queue is held (VRAM
+ * pressure) and it isn't read on the CPU meanwhile, else "Preparing N%". `null` when there's no
  * coverage data yet (or a doc with no chunks) so nothing flickers. */
 function prepareState(
   progress: SynthesisProgress | undefined,
@@ -221,7 +221,7 @@ function prepareState(
   const label =
     queueItem?.state === "failed"
       ? "Couldn't finish"
-      : queueItem != null && paused
+      : queueItem != null && paused && queueItem.state !== "generating"
       ? "Paused"
       : queueItem?.state === "queued"
         ? `Up next · #${queueItem.position + 1}`

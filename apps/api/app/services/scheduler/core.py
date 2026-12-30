@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable
 
 
 from app.db import Database
-from app.services import audio_store, chunk_store, early_text
+from app.services import audio_store, chunk_store, early_text, text_checks
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.background import start_task
 from app.services.engines import EngineManager
@@ -102,6 +102,7 @@ class Scheduler:
         # last such chunk per doc (backs `active_doc_ids`).
         self._chunk_completions: deque[tuple[float, str]] = deque(maxlen=64)
         self._last_active: dict[str, float] = {}
+        self._last_instance: dict[str, str] = {}  # which engine made it
         # Seconds of audio each engine has made since start (backs
         # `audio_seconds_made`, the engine pool's throughput measure).
         self._audio_made: dict[str, float] = {}
@@ -241,6 +242,7 @@ class Scheduler:
         self._rearm_rounds = {k: v for k, v in self._rearm_rounds.items() if k[0] != doc_id}
         self._rearm_next_at = {k: v for k, v in self._rearm_next_at.items() if k[0] != doc_id}
         self._last_active.pop(doc_id, None)
+        self._last_instance.pop(doc_id, None)
 
     def _evict_deleted_docs(self) -> None:
         """Caps `_deleted_docs` at 256 entries by evicting the oldest ones
@@ -488,6 +490,8 @@ class Scheduler:
     async def _doc_fully_synthesized(self, doc_id: str, engine_id: str, voice_id: str) -> bool:
         if early_text.is_open(doc_id):
             return False  # more chunks are coming
+        if text_checks.waits(doc_id):
+            return False  # some may have to be made again
         chunks = await self._wanted_chunks(doc_id)
         return await doc_fully_synthesized(self.db, chunks, doc_id, engine_id, voice_id)
 
@@ -606,15 +610,58 @@ class Scheduler:
         `_last_active` grace window bridges the gap between one chunk's
         reservation being released and the next being made.
 
-        Returns an empty set outright while paused or under vram_pressure
-        (the conditions that stop dispatch), so a queue slot never reads
-        "generating" after dispatch has actually stopped."""
-        if self.engines.vram_pressure:
-            return set()
+        While the graphics card is full (`books_wait`) only what `next_job` still hands out counts, the
+        book that is listened to and read on the CPU (ADR 56), so a queue slot
+        never reads "generating" after dispatch has actually stopped."""
         now = time.monotonic()
-        active = {key[0] for reserved in self._reserved.values() for key in reserved}
-        active |= {doc_id for doc_id, at in self._last_active.items() if now - at <= tunables.ACTIVE_DOC_GRACE_S}
-        return active
+        active = {(key[0], instance_id) for instance_id, reserved in self._reserved.items() for key in reserved}
+        active |= {
+            (doc_id, self._last_instance.get(doc_id, ""))
+            for doc_id, at in self._last_active.items() if now - at <= tunables.ACTIVE_DOC_GRACE_S
+        }
+        active = {
+            (d, i) for d, i in active
+            if not self.engines.books_wait(i) or (self.is_playing(d) and self.engines.reads_without_gpu(i))
+        }
+        return {doc_id for doc_id, _ in active}
+
+    async def held(self) -> bool:
+        """Whether the queue waits for room on the graphics card: with the voice
+        of the book whose turn it is."""
+        book = await self._queue.current_book()
+        if book is None:  # nothing to prepare, or the one that is listened to
+            rows = await self.db.execute_fetchall(
+                "SELECT engine_id FROM documents WHERE queue_position IS NOT NULL AND deleted_at IS NULL "
+                "ORDER BY queue_position, rowid LIMIT 1"
+            )
+            if not rows:
+                return self.engines.vram_pressure
+            book = rows[0]
+        return self.engines.books_wait(book["engine_id"] or "")
+
+    async def playing_waits(self) -> bool:
+        """Whether the book that is listened to gets no new audio, because its
+        voice needs room on the graphics card."""
+        doc_id = self.playing_doc_id()
+        if doc_id is None:
+            return False
+        rows = await self.db.execute_fetchall(
+            "SELECT engine_id, voice_id FROM documents WHERE id = ? AND deleted_at IS NULL "
+            "AND engine_id IS NOT NULL AND voice_id IS NOT NULL",
+            (doc_id,),
+        )
+        if not rows:
+            return False
+        engine_id, voice_id = rows[0]["engine_id"], rows[0]["voice_id"]
+        if not self.engines.books_wait(engine_id) or self.engines.reads_without_gpu(engine_id):
+            return False
+        if early_text.is_open(doc_id):
+            return True  # more parts are coming
+        chunks, _kinds = self._queue.load_doc_data(doc_id)
+        return not (
+            await doc_fully_synthesized(self.db, chunks, doc_id, engine_id, voice_id)
+            or await doc_settled_with_failures(self.db, chunks, doc_id, engine_id, voice_id)
+        )
 
     def audio_seconds_made(self, engine_id: str) -> float:
         """Seconds of audio `engine_id` has made since start: the pool's

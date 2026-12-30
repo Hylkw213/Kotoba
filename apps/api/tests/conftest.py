@@ -74,6 +74,14 @@ def _no_synth_retry_backoff(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_failed_text_checks(monkeypatch):
+    """Which books couldn't be checked is kept until the next start."""
+    from app.services import text_checks
+
+    monkeypatch.setattr(text_checks, "_last", None)
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_vram_sysfs(request, monkeypatch):
     """Never read the real /sys/class/drm: a busy host GPU would make the
     VRAM governor refuse loads in unrelated tests. Pin a nonexistent card so
@@ -94,13 +102,19 @@ def data_dir(tmp_path, monkeypatch):
 
 
 @pytest_asyncio.fixture
-async def client(data_dir):
+async def client(data_dir, monkeypatch):
     """An httpx.AsyncClient wired to the app over ASGITransport, with the
     app's lifespan (DB open/migrate, process pool, engine poller) driven
     manually since ASGITransport doesn't run lifespan events on its own.
     """
     from app.main import app
+    from app.services import startup_repairs
 
+    async def nothing(_app) -> None:
+        """Tests make books with made-up hashes, which this would correct
+        while they run (test_backfill_apostrophes.py calls it itself)."""
+
+    monkeypatch.setattr(startup_repairs, "run_normalization_fixes", nothing)
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as ac:
@@ -187,3 +201,45 @@ async def read_sse(
         except (asyncio.CancelledError, Exception):
             pass
     return status, events
+
+
+@pytest.fixture
+def closing_pool(monkeypatch):
+    """Call it, and the next check of a book in the worker process ends as when Kotoba is
+    closed: the workers get the SIGTERM too, and the pool stays broken.
+    Returns the calls made after that."""
+    from app.services import book_checks, shutdown
+
+    calls: list[tuple] = []
+
+    async def run(fn, *args):
+        calls.append((fn, *args))
+        shutdown.mark_shutting_down()
+        raise book_checks.NoAnswer("a worker was stopped")
+
+    def close() -> list[tuple]:
+        monkeypatch.setattr(book_checks, "run", run)
+        return calls
+
+    yield close
+    shutdown.reset()
+
+
+@pytest.fixture
+def dying_worker(monkeypatch):
+    """Call it with document ids: a check of one of them ends as when its
+    worker process dies. The others are done in this process. Returns the ids, to change them."""
+    from app.services import book_checks
+
+    def die_for(*doc_ids: str) -> set[str]:
+        dying = set(doc_ids)
+
+        async def run(fn, *args):
+            if any(f"/{doc_id}'" in repr((fn, args)) for doc_id in dying):  # its folder
+                raise book_checks.NoAnswer("a worker died")
+            return fn(*args)
+
+        monkeypatch.setattr(book_checks, "run", run)
+        return dying
+
+    return die_for

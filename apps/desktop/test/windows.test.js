@@ -296,7 +296,7 @@ test("procs: port 0 -- each process binds its own port; the api waits for the en
   assert.deepEqual(devApi.args.slice(0, 7), ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "50001"]);
 });
 
-function windowsProcs({ apiSock, engineSock }) {
+function windowsProcs({ apiSock, engineSock, healthGet = async () => ({ status: 503 }) }) {
   const dir = tmp();
   const children = [];
   const specs = processSpecs({ python: "py.exe", apiSock, engineSock, pythonPath: "/src", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", token: "tok" });
@@ -318,7 +318,7 @@ function windowsProcs({ apiSock, engineSock }) {
     },
     apiSock,
     engineSock,
-    healthGet: async () => ({ status: 503 }),
+    healthGet,
   });
   return { procs, children };
 }
@@ -353,6 +353,29 @@ test("procs: an engine that exits without a port means no api, and up() says so"
   assert.equal(await started, false);
   assert.equal(children.length, 1);
   assert.equal(await procs.waitHealthy(50, 10), false);
+});
+
+test("procs: an engine that dies after it gave its port, before the window opens, is a failed start", async () => {
+  // Nothing starts it again there, and there is no window yet to report a crash in.
+  for (const during of [false, true]) {
+    let children;
+    const healthGet = async () => {
+      if (during) children[0].child.exit(1); // while the api answers
+      await new Promise((r) => setImmediate(r));
+      return { status: 200 };
+    };
+    const w = windowsProcs({ apiSock: { host: "127.0.0.1", port: 0 }, engineSock: { host: "127.0.0.1", port: 0 }, healthGet });
+    children = w.children;
+    const started = w.procs.up();
+    children[0].child.stdout.emit("data", Buffer.from("KOTOBA_LISTENING port=50123\n"));
+    assert.equal(await started, true);
+    if (!during) {
+      assert.equal(await w.procs.waitHealthy(5000, 1), true, "it is not waited for");
+      children[0].child.exit(1);
+      await new Promise((r) => setImmediate(r));
+    }
+    assert.equal(await w.procs.waitHealthy(5000, 1), false);
+  }
 });
 
 test("procs: down() while waiting for the engine's port starts nothing more", async () => {
@@ -484,6 +507,6 @@ test("paths: Windows keeps phone keys out of roaming %APPDATA%, moving old ones 
 test("procs: every Python process reads and writes UTF-8, whatever the system's code page", () => {
   const { processSpecs, engineSpec } = require("../src/procs");
   const o = { python: "p", pythonPath: "s", flavor: "cpu", dataDir: "d", modelsDir: "m", homeDir: "h" };
-  const specs = [...processSpecs({ ...o, apiSock: "/a", engineSock: "/e", staticDir: "st" }), engineSpec({ ...o, sock: "/k", engineId: "kitten" })];
+  const specs = [...processSpecs({ ...o, apiSock: "/a", engineSock: "/e", staticDir: "st" }), engineSpec({ ...o, sock: "/e" }), engineSpec({ ...o, sock: "/k", engineId: "kitten" })];
   assert.deepEqual(specs.map((s) => s.env.PYTHONUTF8), ["1", "1", "1"]);
 });

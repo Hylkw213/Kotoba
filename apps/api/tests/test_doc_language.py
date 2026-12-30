@@ -712,3 +712,29 @@ async def test_a_book_added_to_learning_gets_a_voice_in_its_language(client, mon
     assert await asyncio.wait_for(phone.queue.get(), timeout=5) == (event, data)
     await client.app.state.bus.unsubscribe(REMOTE_TOPIC, phone)
     await client.app.state.bus.unsubscribe("*", sub)
+
+
+async def test_closing_kotoba_during_the_backfill_stores_nothing(client, closing_pool):
+    db = client.app.state.db
+    for doc_id in ("one", "two"):
+        await _add_doc(db, doc_id)
+        _write_text_json(doc_id, language="fr")
+    await write(db, "UPDATE documents SET language_version = NULL")
+    calls = closing_pool()
+    assert await doc_language.backfill(db, config.get_docs_dir()) == 0
+    rows = await db.execute_fetchall("SELECT id FROM documents WHERE language_version IS NULL")
+    assert len(rows) == 2 and len(calls) == 1
+
+
+async def test_a_worker_that_dies_says_nothing_about_the_book(client, dying_worker):
+    db = client.app.state.db
+    for doc_id in ("one", "two"):
+        await _add_doc(db, doc_id)
+        _write_text_json(doc_id, language="fr")
+    await write(db, "UPDATE documents SET language_version = NULL")
+    dying = dying_worker("one")
+    assert await doc_language.backfill(db, config.get_docs_dir()) == 1
+    rows = await db.execute_fetchall("SELECT id, language FROM documents WHERE language_version IS NULL")
+    assert [(r["id"], r["language"]) for r in rows] == [("one", None)]
+    dying.clear()
+    assert await doc_language.backfill(db, config.get_docs_dir()) == 1, "the next start reads it"

@@ -12,6 +12,8 @@
     "device": "cpu",
     "vram_used_mb": 0.0,
     "ram_private_mb": null,
+    "cpu_first": false,
+    "reads_without_gpu": true,
     "progress": null,
     "max_chars": 300,
     "supports_speed": true,

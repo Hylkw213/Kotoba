@@ -4,7 +4,7 @@
 a handful of in-memory structures, with every dependency passed in
 explicitly so it can be exercised without a running `Scheduler`:
 
-- `db`, `engines`: the documents table and `vram_pressure`.
+- `db`, `engines`: the documents table and `books_wait`.
 - `is_playing(doc_id)`: owns the clock and the playing marks.
 - `priority`, `active_order`, `claimed_docs`, `reserved_by_instance`:
   mutable containers owned by the caller and shared by reference (explicit
@@ -459,15 +459,19 @@ class QueueSelector:
           background instance is already draining.
         """
         engine_id = instance_id.split("#", 1)[0]
-        # The VRAM governor's "another process alone exceeds the budget"
-        # flag stops all dispatch.
-        if self.engines.vram_pressure:
+        # A full graphics card stops all dispatch, except what is being
+        # listened to when that can be read on the CPU (ADR 56).
+        only_playing = self.engines.books_wait(instance_id)
+        if only_playing and (assigned_doc_id is not None or not self.engines.reads_without_gpu(instance_id)):
             return None
 
         if assigned_doc_id is not None:
             return await self.next_job_for_claimed_doc(engine_id, assigned_doc_id, reserved)
 
         docs = await self.docs_for_engine(engine_id)
+        if only_playing:
+            docs = [d for d in docs if self._is_playing(d["id"])]
+            priority_position_only = True
         if not docs:
             return None
 
@@ -489,10 +493,11 @@ class QueueSelector:
             pos_index0 = self.position_index(self.effective_position_sentence(docs[0]), chunks0)
 
         # Stream/save: forward-fill only a buffer ahead of the playhead, and
-        # only for a docs[0] that is actually being listened to.
+        # only for a docs[0] that is actually being listened to. Any book while
+        # only the CPU may read: preparing the rest waits for the card.
         fill_limit: int | None = None
         position_allowed = True
-        if self.is_capped(docs[0]):
+        if only_playing or self.is_capped(docs[0]):
             if pos_index0 is None or not self._is_playing(docs[0]["id"]):
                 position_allowed = False
             else:
@@ -508,7 +513,9 @@ class QueueSelector:
             and self._is_playing(docs[0]["id"])
             and pos_index0 < self.scope_start(docs[0], chunks0)
         ):
-            before_scope_limit = await self.lookahead_fill_limit(engine_id, docs[0], pos_index0)
+            before_scope_limit = (
+                fill_limit if only_playing else await self.lookahead_fill_limit(engine_id, docs[0], pos_index0)
+            )
 
         def candidates():
             yield from self.priority_candidates(docs)

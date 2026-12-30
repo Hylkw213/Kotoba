@@ -3,12 +3,11 @@
 // the process specs, engines.js decides from it what it may start.
 "use strict";
 
-// `atLaunch`: its first process starts together with the api and stops with
-// it (procs.js processSpecs), so there is a voice the moment the window
-// opens; without it the app can't work. The others are voice models
-// (ADR 0038): their processes come and go with what the api needs.
+// `always`: comes with the app and runs as long as it does. Reading doesn't
+// need it, so it starts once the window is open (ADR 0056). The others are
+// voice models (ADR 0038): their processes come and go with what the api needs.
 const ENGINES = {
-  kokoro: { module: "engine_kokoro.engine", atLaunch: true },
+  kokoro: { module: "engine_kokoro.engine", always: true },
   kitten: { module: "engine_kitten.engine" },
   zonos: { module: "engine_zonos.engine" },
   voxcpm: { module: "engine_voxcpm.engine" },
@@ -17,7 +16,7 @@ const ENGINES = {
 // Processes of one engine at most (the api's MAX_POOL_SIZE).
 const MAX_PER_ENGINE = 24;
 
-const startsAtLaunch = (engineId) => ENGINES[engineId]?.atLaunch === true;
+const alwaysRuns = (engineId) => ENGINES[engineId]?.always === true;
 
 function engineModule(engineId) {
   const e = ENGINES[engineId];
@@ -38,7 +37,7 @@ function engineName(engineId, k = 1) {
 // What the device can't run is the api's to say (engines.yaml `gpu_only`).
 function offeredModels({ platform = process.platform } = {}) {
   if (platform === "win32") return [];
-  return Object.keys(ENGINES).filter((id) => !startsAtLaunch(id));
+  return Object.keys(ENGINES).filter((id) => !alwaysRuns(id));
 }
 
-module.exports = { ENGINES, MAX_PER_ENGINE, engineModule, engineName, offeredModels, startsAtLaunch };
+module.exports = { ENGINES, MAX_PER_ENGINE, engineModule, engineName, offeredModels, alwaysRuns };

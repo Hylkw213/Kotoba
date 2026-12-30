@@ -26,7 +26,8 @@ import json
 import os
 import threading
 from collections import OrderedDict
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -172,17 +173,47 @@ def invalidate_dir(doc_dir: Path) -> None:
         _cache.pop(str(doc_dir / "chunks.json"), None)
 
 
+class ChangedMeanwhile(Exception):
+    """The book was written by something else since it was read."""
+
+
+def stamp(path: Path) -> list[int]:
+    """Tells whether a file was written again. Take it before reading it."""
+    st = path.stat()
+    return [st.st_mtime_ns, st.st_size]
+
+
+@contextmanager
+def unless_changed(path: Path, before: list[int], lock: AbstractContextManager[Any]) -> Iterator[None]:
+    """As the `lock` of `put_file_sync`: nobody else swaps a book's chunks while
+    it is held, and the ones about to be replaced are the ones that were read."""
+    with lock:
+        if stamp(path) != before:
+            raise ChangedMeanwhile
+        yield
+
+
 def write_dir_sync(doc_dir: Path, chunks: list[dict[str, Any]], *, lock: AbstractContextManager[Any] | None = None) -> None:
     """Rewrites a book's chunks.json in one rename and drops the cached copy.
     Blocking. `lock` is held only around the rename (the file is written
     before), e.g. `audio_store.AUDIO_DELETE_LOCK` so the swap can't land
     halfway through an audio delete."""
-    path = doc_dir / "chunks.json"
-    with temp_beside(path) as tmp:
-        tmp.write_text(json.dumps(chunks, indent=2), encoding="utf-8")
-        with lock or nullcontext():
-            os.replace(tmp, path)
-            invalidate_dir(doc_dir)
+    with temp_beside(doc_dir / "chunks.json") as tmp:
+        write_file_sync(tmp, chunks)
+        put_file_sync(doc_dir, tmp, lock=lock)
+
+
+def write_file_sync(path: Path, chunks: list[dict[str, Any]]) -> None:
+    """`write_dir_sync`'s first half, which takes long: a worker process can
+    do it."""
+    path.write_text(json.dumps(chunks, indent=2), encoding="utf-8")
+
+
+def put_file_sync(doc_dir: Path, written: Path, *, lock: AbstractContextManager[Any] | None = None) -> None:
+    """The second half: `written` becomes the book's chunks.json."""
+    with lock or nullcontext():
+        os.replace(written, doc_dir / "chunks.json")
+        invalidate_dir(doc_dir)
 
 
 def clear() -> None:

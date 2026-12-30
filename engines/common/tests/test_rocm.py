@@ -37,3 +37,19 @@ def test_the_override_keeps_the_fast_kernels(monkeypatch):
     torch = fake_torch("7.2")
     assert rocm.use_standard_attention(torch) is False
     assert torch.backends.cuda.flash is True
+
+
+def test_a_torch_that_cannot_be_loaded_is_no_torch(monkeypatch):
+    """The backend's own import then says so: the card can't be used."""
+    import builtins
+
+    real = builtins.__import__
+
+    def broken(name, *args, **kwargs):
+        if name == "torch":
+            raise OSError("libamdhip64.so: cannot open shared object file")
+        return real(name, *args, **kwargs)
+
+    monkeypatch.delenv("KOTOBA_ROCM_FAST_ATTENTION", raising=False)
+    monkeypatch.setattr(builtins, "__import__", broken)
+    assert rocm.use_standard_attention() is False

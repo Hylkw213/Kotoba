@@ -4,12 +4,12 @@ extraction; `run_backfill` does the books from before the column."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from pathlib import Path
 
 from app.db import Database
+from app.services import book_checks, shutdown
 from app.services.events import GLOBAL_TOPIC
 
 _log = logging.getLogger(__name__)
@@ -22,16 +22,23 @@ def _check_sync(doc_dir: Path) -> bool:
     return is_damaged(b.get("text") or "" for b in text["blocks"])
 
 
+@book_checks.with_worker
 async def backfill(db: Database, docs_dir: Path) -> int:
-    """Checks every ready book not checked yet. Returns how many are damaged."""
+    """Checks every ready book not checked yet. Returns how many are damaged.
+    In a worker process, and nothing is stored when that dies: see `book_checks`."""
     rows = await db.execute_fetchall("SELECT id FROM documents WHERE status = 'ready' AND text_damaged IS NULL")
     found = 0
     for doc_id in [r["id"] for r in rows]:
         if not (docs_dir / doc_id / "text.json").exists():
             continue
         try:
-            damaged = await asyncio.to_thread(_check_sync, docs_dir / doc_id)
-        except Exception:
+            damaged = await book_checks.run(_check_sync, docs_dir / doc_id)
+        except Exception as exc:
+            if shutdown.is_shutting_down():
+                break  # its worker was stopped along with us: the next start checks it
+            if isinstance(exc, book_checks.NoAnswer):
+                _log.warning("the worker checking the text of document %s is gone; the next start checks it", doc_id)
+                continue
             _log.warning("checking the text of document %s failed", doc_id, exc_info=True)
             damaged = False
         async with db.transaction() as tx:

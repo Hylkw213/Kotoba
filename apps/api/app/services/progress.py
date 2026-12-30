@@ -122,6 +122,11 @@ class ProgressTracker:
         self._done_weight += amount
         self._recent.append((self._clock(), amount))
 
+    def forget_rate(self) -> None:
+        """No rate or ETA until two more `advance()` calls: for a job that
+        stops working for a while, or that time would count as its speed."""
+        self._recent.clear()
+
     def set_stage(
         self,
         stage: str,

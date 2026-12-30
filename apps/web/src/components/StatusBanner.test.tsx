@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GpuStatus, Settings } from "../api/types";
+import type { Engine, GpuStatus, Settings } from "../api/types";
 import { StatusBanner, gpuPressureText } from "./StatusBanner";
 
 // Same `vi.hoisted` + mutable-fixture pattern `SettingsDialog.test.tsx`
@@ -105,6 +105,33 @@ describe("StatusBanner", () => {
 
     const notice = container.querySelector(".gpu-pressure-notice");
     expect(notice?.textContent).toContain("17000 MB");
+  });
+
+  it("says that the book is still read when its voice can do that on the CPU", async () => {
+    getGpuStatus.mockResolvedValue({ ...benignGpuStatus(), pressure: true, others_mb: 9000 });
+    const kokoro = { id: "kokoro", display_name: "Kokoro", availability: "ready", reads_without_gpu: true } as Engine;
+    const show = (engine: Engine) =>
+      act(async () => {
+        root.render(<StatusBanner engines={[engine]} activeEngineId="kokoro" />);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    await show(kokoro);
+    expect(container.textContent).toContain("9000 MB of VRAM. The book you listen to is read on the CPU meanwhile.");
+    await show({ ...kokoro, reads_without_gpu: false });
+    expect(container.textContent).not.toContain("on the CPU");
+  });
+
+  it("doesn't mention a voice that gets ready before anyone asked for it", async () => {
+    const show = (ahead: boolean) =>
+      act(async () => {
+        const e = { id: "kokoro", display_name: "Kokoro", availability: "loading", ahead } as Engine;
+        root.render(<StatusBanner engines={[e]} activeEngineId="kokoro" />);
+      });
+    await show(true);
+    expect(container.textContent).toBe("");
+    await show(false);
+    expect(container.textContent).toContain("Kokoro");
   });
 
   it("dismissing the VRAM-pressure notice hides it", async () => {

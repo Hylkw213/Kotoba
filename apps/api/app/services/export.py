@@ -72,8 +72,10 @@ from textpipe.language import spoken_length
 from app.config import get_docs_dir
 from app.models import ExportTimeline, TimelineChapter, TimelineSegment
 from app.db import Database
-from app.services import audio_store, chunk_pause, chunk_store, mixed_voices, part_synthesis, shutdown, voice_levels
-from app.services.engines import EngineManager
+from app.services import (
+    audio_store, chunk_pause, chunk_store, mixed_voices, part_synthesis, shutdown, text_checks, voice_levels,
+)
+from app.services.engines import EngineManager, EngineTooBigError, EngineVramWaitError, lost_engine
 from app.services.events import EventBus
 from app.services.progress import ProgressTracker
 from app.services.scheduler import GUARD_MAX_S_PER_CHAR, GUARD_MIN_S_PER_CHAR
@@ -130,6 +132,20 @@ _USER_CANCELLED: set[str] = set()
 # the last one a queued book was waiting for, and no scheduler job lands then
 # to notice (`Scheduler.complete_if_finished`).
 PartMade = Callable[[str], Awaitable[object]]
+
+# While another app fills the graphics card (`EngineManager.vram_pressure`) a
+# whole book waits, also with a voice that could be on the CPU (ADR 56).
+WAITING_MESSAGE = "Waiting for another app to free up the graphics card"
+# No other app fills it, but there is too little left for this voice.
+NO_ROOM_MESSAGE = "Waiting for enough free memory on the graphics card"
+PRESSURE_POLL_S = 5.0
+# Its process stopped, and the desktop app starts it again (ADR 56).
+ENGINE_STOPPED_MESSAGE = "Waiting for the voice to start again"
+# It gives up when that happens this often without a part made in between (the
+# part may be what stops it), or this often in all in `STOPS_WITHIN_S`.
+MAX_STOPS_PER_PART = 3
+MAX_STOPS = 5
+STOPS_WITHIN_S = 600.0
 
 INTERRUPTED_MESSAGE = "interrupted when Kotoba closed; resumes on next start"
 
@@ -709,6 +725,8 @@ async def _run_export(
         if chapters_label:
             title = f"{title} - {chapters_label}"
 
+        # Or after an update it would keep the audio of the old text next to new.
+        await text_checks.checked(doc_id)
         included, pending, _blocks_by_id, chapter_titles = compute_export_plan(
             doc_id, engine_id, voice_id, speed, include_skippable, await read_skip_credits(db),
             *await read_start(db, doc_id),
@@ -772,15 +790,68 @@ async def _run_export(
         skipped_ids: set[str] = set()
         last_refusal = ""
 
+        stops: list[float] = []  # when the engine was found to have stopped
+        stops_at_part = 0
+
+        async def show(stage: str, message: str) -> None:
+            if (tracker.stage, tracker.message) != (stage, message):
+                if stage == "waiting":
+                    tracker.forget_rate()  # the wait isn't work, and nobody knows how long it takes
+                tracker.set_stage(stage, message)
+                await publish(force=True)
+
+        async def engine_back(exc: Exception) -> None:
+            """Waits until the engine runs again after `exc`, or raises."""
+            nonlocal stops_at_part
+            logger.warning("export %s: lost the engine %r: %s", job_id, engine_id, exc)
+            now = monotonic()
+            stops[:] = [*(t for t in stops if now - t < STOPS_WITHIN_S), now]
+            stops_at_part += 1
+            if stops_at_part >= MAX_STOPS_PER_PART or len(stops) >= MAX_STOPS:
+                raise RuntimeError("the speech engine keeps stopping; try again later, or with another voice") from exc
+            await show("waiting", ENGINE_STOPPED_MESSAGE)
+            if not await engines.wait_until_back(engine_id):
+                raise RuntimeError("the speech engine isn't running") from exc
+
+        async def ready_engine() -> None:
+            """Loads the voice, and waits for the graphics card as long as that
+            takes, unless this voice can never fit on it."""
+            refused = False
+            while True:
+                if engines.books_wait(engine_id):
+                    engines.check_fits(engine_id)
+                    await show("waiting", WAITING_MESSAGE if engines.vram_pressure else NO_ROOM_MESSAGE)
+                elif refused and not await engines.worth_trying(engine_id):
+                    await show("waiting", NO_ROOM_MESSAGE)
+                else:
+                    await show("synthesizing", f"synthesizing {int(tracker.done)}/{int(tracker.total)} chunks")
+                    try:
+                        return await engines.acquire(engine_id)
+                    except EngineTooBigError:
+                        raise
+                    except EngineVramWaitError:
+                        refused = True
+                        await show("waiting", NO_ROOM_MESSAGE)
+                    except Exception as exc:
+                        if not lost_engine(exc):
+                            raise
+                        await engine_back(exc)
+                        continue
+                await asyncio.sleep(PRESSURE_POLL_S)
+
         if pending:
-            await engines.acquire(engine_id)
+            await ready_engine()
             # Export only ever runs at the base 1.0x speed (see the module
             # docstring's "export always runs at 1.0x" note), as does the
             # scheduler -- nothing derives non-1.0 speeds any more.
 
             for chunk in pending:
+                stops_at_part = 0
+                if engines.books_wait(engine_id):
+                    await ready_engine()  # it may be unloaded by then
                 try:
-                    for _ in range(3):  # taken away again before it was linked: once more
+                    tries = 3  # taken away again before it was linked: once more
+                    while tries > 0:
                         chunk = await _spoken_now(doc_id, chunk)
                         try:
                             await part_synthesis.make_part(
@@ -794,7 +865,15 @@ async def _run_export(
                                 one_voice=one_voice,
                             )
                         except audio_store.TextChanged:
+                            tries -= 1
                             continue
+                        except Exception as exc:
+                            if not lost_engine(exc):
+                                raise
+                            await engine_back(exc)
+                            await ready_engine()
+                            continue
+                        tries -= 1
                         if await asyncio.to_thread(
                             _take_parts, parts_dir, doc_id, engine_id, voice_id, speed, [chunk], one_voice
                         ):

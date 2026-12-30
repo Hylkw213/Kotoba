@@ -9,6 +9,9 @@ No onnxruntime or model needed; run like the other engine tests:
 import contextlib
 import os
 import sys
+import threading
+import time
+import types
 
 import numpy as np
 import pytest
@@ -128,12 +131,15 @@ def _failing_onnx(monkeypatch, *, torch_ready: bool, **env):
         raise OSError("offline")
 
     class FakeModel:
+        device = "cpu"
+
         def modules(self):
             return []
 
     fake_torch = type(sys)("torch")
     fake_torch.nn = type("nn", (), {"LSTM": type("LSTM", (), {})})
     fake_torch.cuda = type("cuda", (), {"is_available": staticmethod(lambda: False)})
+    fake_torch.version = type("version", (), {"hip": None})
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
     monkeypatch.setattr(eng, "_load_onnx", no_network)
     monkeypatch.setattr(eng, "_torch_model_ready", lambda: torch_ready)
@@ -253,3 +259,319 @@ def test_the_model_config_is_read_as_utf8(monkeypatch, tmp_path):
     with contextlib.suppress(Exception):
         eng._load_onnx({}, lambda *a, **k: None)
     assert encodings and set(encodings) == {"utf-8"}
+
+
+def _cpu_first(monkeypatch, *, onnx_ready: bool):
+    """A backend that starts on the CPU when the ONNX model is there, and what
+    it did to load a model on the graphics card, in order."""
+    from kokoro import engine as eng
+
+    monkeypatch.delenv("KOKORO_RUNTIME", raising=False)
+    monkeypatch.setenv("ENGINE_DEVICE", "cuda")
+    monkeypatch.setenv("KOTOBA_CPU_FIRST", "1")
+    did = []
+
+    class FakeModel:
+        device = "cuda:0"
+
+        def modules(self):
+            return []
+
+    fake_torch = type(sys)("torch")
+    fake_torch.nn = type("nn", (), {"LSTM": type("LSTM", (), {})})
+    fake_torch.cuda = type("cuda", (), {"is_available": staticmethod(lambda: True), "empty_cache": staticmethod(lambda: None)})
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setattr(eng, "_onnx_model_ready", lambda env: onnx_ready)
+    monkeypatch.setattr(eng, "_fetch_onnx_in_background", lambda env, done: None)
+    monkeypatch.setattr(eng, "_load_onnx", lambda env, cb: type("Onnx", (), {"device": "cpu"})())
+    monkeypatch.setattr(eng, "_load_model", lambda device, cb: did.append("model") or FakeModel())
+    monkeypatch.setattr(eng.rocm, "use_standard_attention", lambda: did.append("attention"))
+    monkeypatch.setattr(eng.Backend, "_load_frontend_and_voice", lambda self, cb: None)
+    return eng.Backend(), did
+
+
+def test_unloaded_it_says_cpu_only_when_it_starts_there(monkeypatch):
+    """The api makes room on the graphics card by it."""
+    b, _ = _cpu_first(monkeypatch, onnx_ready=False)
+    b.load(lambda *a: None)
+    assert b.device == "cuda"
+    b.unload()
+    assert (b.device, b.cpu_first()) == ("cuda", False)
+
+    b, _ = _cpu_first(monkeypatch, onnx_ready=True)
+    b.load(lambda *a: None)
+    b._onnx, b._kmodel, b.device = None, object(), "cuda"  # it moved to the card
+    b.unload()
+    assert (b.device, b.cpu_first()) == ("cpu", True)
+
+
+def test_a_failed_start_on_the_cpu_goes_to_the_graphics_card_next_time(monkeypatch):
+    """With standard attention: the server leaves it out for a start on the CPU."""
+    from kokoro import engine as eng
+
+    b, did = _cpu_first(monkeypatch, onnx_ready=True)
+    b.load(lambda *a: None)
+    assert did == [] and b.device == "cpu"
+    b.unload()
+
+    def broken(env, progress_cb):
+        raise OSError("a damaged file")
+
+    monkeypatch.setattr(eng, "_load_onnx", broken)
+    for _ in range(2):  # after an unload the CPU gets another chance
+        did.clear()
+        with pytest.raises(OSError):
+            b.load(lambda *a: None)
+        assert b.cpu_start_failed()
+        assert did == [] and (b.device, b.cpu_first()) == ("cuda", False), "the api makes room for it first"
+        b.load(lambda *a: None)
+        assert did == ["attention", "model"] and b.device == "cuda" and not b.cpu_first()
+        b.unload()
+
+
+def test_without_room_on_the_card_the_cpu_is_tried_again_later(monkeypatch):
+    """The api doesn't load it while the graphics card is full, unless it says
+    that it starts on the CPU."""
+    from kokoro import engine as eng
+
+    b, did = _cpu_first(monkeypatch, onnx_ready=True)
+    now, load_onnx = [1000.0], eng._load_onnx
+    monkeypatch.setattr(eng, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
+
+    def no_memory(env, progress_cb):
+        raise MemoryError("bad allocation")
+
+    def fails() -> None:
+        with pytest.raises(MemoryError):
+            b.load(lambda *a: None)
+        assert b.cpu_start_failed() and (b.device, b.cpu_first()) == ("cuda", False)
+
+    monkeypatch.setattr(eng, "_load_onnx", no_memory)
+    fails()
+    now[0] += eng.CPU_RETRY_S - 1
+    assert not b.cpu_first(), "a damaged file would fail again and again"
+    now[0] += 1
+    assert b.cpu_first() and b.device == "cpu"
+    fails()
+    assert not b.cpu_first(), "as long again"
+
+    # With room it goes to the card as before, and stays there.
+    b.load(lambda *a: None)
+    now[0] += 2 * eng.CPU_RETRY_S
+    assert did == ["attention", "model"] and (b.device, b.cpu_first()) == ("cuda", False)
+    b.unload()
+
+    # The card failed too: nothing was loaded, so the CPU gets its turn.
+    fails()
+    load_model = eng._load_model
+    monkeypatch.setattr(eng, "_load_model", no_memory)
+    with pytest.raises(MemoryError):
+        b.load(lambda *a: None)
+    now[0] += eng.CPU_RETRY_S
+    assert b.cpu_first()
+    fails()
+
+    # Not while it loads on the card.
+    def meanwhile(device, progress_cb):
+        now[0] += eng.CPU_RETRY_S
+        assert not b.cpu_first()
+        return load_model(device, progress_cb)
+
+    monkeypatch.setattr(eng, "_load_model", meanwhile)
+    b.load(lambda *a: None)
+    assert (b.device, b.cpu_first()) == ("cuda", False)
+    b.unload()
+
+    monkeypatch.setattr(eng, "_load_onnx", load_onnx)
+    b.load(lambda *a: None)
+    now[0] += eng.CPU_RETRY_S
+    assert (b.device, b.cpu_first()) == ("cpu", True)
+
+
+def _server(monkeypatch, b):
+    """The backend behind the real server, and what its /health says after a load."""
+    from fastapi.testclient import TestClient
+
+    from common.server import create_app
+
+    monkeypatch.setattr(b, "downloaded", lambda: True)  # looks for the real torch
+    c = TestClient(create_app(b), base_url="http://127.0.0.1")
+
+    def load() -> dict:
+        c.post("/load")
+        for _ in range(500):
+            if (health := c.get("/health").json())["status"] != "loading":
+                return health
+            time.sleep(0.01)
+        raise AssertionError("still loading")
+
+    return c, load
+
+
+def test_first_words_that_fail_on_the_card_free_it_and_leave_the_cpu(monkeypatch):
+    """The model was there, so it never tried the CPU again, and the graphics
+    card's memory stayed taken by a voice that didn't work."""
+    from kokoro import engine as eng
+
+    b, did = _cpu_first(monkeypatch, onnx_ready=True)
+    now, load_onnx = [1000.0], eng._load_onnx
+    monkeypatch.setattr(eng, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
+
+    def no_memory(*args, **kwargs):
+        raise MemoryError("bad allocation")
+
+    def words_fail(self, *args, **kwargs):
+        now[0] += took[0]
+        raise RuntimeError("HIP out of memory")
+
+    took = [0.0]
+    monkeypatch.setattr(eng, "_load_onnx", no_memory)
+    monkeypatch.setattr(eng.Backend, "synth", words_fail)
+    c, load = _server(monkeypatch, b)
+    health = load()
+    assert (health["status"], health["cpu_first"], health["device"]) == ("idle", False, "cuda")
+    for took[0] in (0.0, eng.CPU_RETRY_S / 2):
+        did.clear()
+        health = load()
+        assert did.count("model") == 1, "the api made room on the card, so not the CPU"
+        assert (health["status"], health["loaded"], health["error"]) == ("error", False, "HIP out of memory")
+        assert not b._loaded()
+        assert (health["cpu_first"], health["device"]) == (False, "cuda"), "a damaged file would fail again and again"
+    now[0] += eng.CPU_RETRY_S / 2
+    health = c.get("/health").json()
+    assert (health["cpu_first"], health["device"]) == (True, "cpu")
+
+    # Also when the first words end after that minute.
+    load()
+    took[0] = 2 * eng.CPU_RETRY_S
+    health = load()
+    assert (health["status"], health["cpu_first"]) == ("error", True)
+
+    monkeypatch.setattr(eng, "_load_onnx", load_onnx)
+    monkeypatch.setattr(eng.Backend, "synth", lambda self, *args, **kwargs: None)
+    health = load()
+    assert (health["status"], health["cpu_first"], health["device"]) == ("ready", True, "cpu")
+
+
+def test_the_cpu_model_fetched_while_the_first_words_fail_on_the_card_is_used(monkeypatch):
+    from kokoro import engine as eng
+
+    b, _ = _cpu_first(monkeypatch, onnx_ready=False)
+    fetched = []
+    monkeypatch.setattr(eng, "_fetch_onnx_in_background", lambda env, done: fetched.append(done))
+
+    def words_fail(self, *args, **kwargs):
+        monkeypatch.setattr(eng, "_onnx_model_ready", lambda env: True)
+        fetched[0]()
+        raise RuntimeError("HIP out of memory")
+
+    monkeypatch.setattr(eng.Backend, "synth", words_fail)
+    health = _server(monkeypatch, b)[1]()
+    assert (health["status"], health["cpu_first"], health["device"]) == ("error", True, "cpu")
+
+
+def test_once_the_cpu_model_is_fetched_it_starts_there(monkeypatch):
+    """Also when nothing loads or unloads it in between: a failed load."""
+    from kokoro import engine as eng
+
+    b, _ = _cpu_first(monkeypatch, onnx_ready=False)
+    fetched = []
+    monkeypatch.setattr(eng, "_fetch_onnx_in_background", lambda env, done: fetched.append(done))
+    load_model = eng._load_model
+
+    def broken(device, progress_cb):
+        raise RuntimeError("HIP out of memory")
+
+    monkeypatch.setattr(eng, "_load_model", broken)
+    with pytest.raises(RuntimeError):
+        b.load(lambda *a: None)
+    assert not b.cpu_first()
+    monkeypatch.setattr(eng, "_onnx_model_ready", lambda env: True)
+    assert not b.cpu_start_failed(), "that was on the graphics card, whatever is there by now"
+    fetched[0]()
+    assert (b.device, b.cpu_first()) == ("cpu", True)
+
+    # On the graphics card it says so, and after a failed start on the CPU too.
+    monkeypatch.setattr(eng, "_onnx_model_ready", lambda env: False)
+    monkeypatch.setattr(eng, "_load_model", load_model)
+    b.load(lambda *a: None)
+    monkeypatch.setattr(eng, "_onnx_model_ready", lambda env: True)
+    fetched[1]()
+    assert (b.device, b.cpu_first()) == ("cuda", False)
+    b.unload()
+    b.load(lambda *a: None)
+    assert b.device == "cpu" and b.cpu_start_failed()
+    fetched[1]()
+    assert (b.device, b.cpu_first()) == ("cuda", False)
+    b.load(lambda *a: None)
+    assert len(fetched) == 2, "nothing to fetch when it is there"
+
+
+def test_a_download_that_ends_during_a_load_waits_for_it(monkeypatch):
+    """Or the engine says that it is on the CPU while it is on the card."""
+    from kokoro import engine as eng
+
+    b, _ = _cpu_first(monkeypatch, onnx_ready=False)
+    load_model, threads = eng._load_model, []
+
+    def fetch(env, done):
+        threads.append(threading.Thread(target=done))
+
+    def meanwhile(device, progress_cb):
+        monkeypatch.setattr(eng, "_onnx_model_ready", lambda env: True)
+        threads[0].start()
+        threads[0].join(0.1)
+        assert not b.cpu_first()
+        return load_model(device, progress_cb)
+
+    monkeypatch.setattr(eng, "_fetch_onnx_in_background", fetch)
+    monkeypatch.setattr(eng, "_load_model", meanwhile)
+    b.load(lambda *a: None)
+    threads[0].join(10)
+    assert (b.device, b.cpu_first()) == ("cuda", False)
+
+
+def test_it_says_whether_loading_needs_a_download(monkeypatch):
+    from kokoro import engine as eng
+
+    monkeypatch.delenv("KOKORO_RUNTIME", raising=False)
+    monkeypatch.setenv("ENGINE_DEVICE", "cpu")
+    here = {"model": False, "pack": True}
+    monkeypatch.setattr(eng, "_onnx_model_ready", lambda env: here["model"])
+    store = type("Store", (), {"default_voice": "af_heart", "has_pack": lambda self, voice_id: here["pack"]})()
+    monkeypatch.setattr(eng.Backend, "_voice_store", lambda self: store)
+    b = eng.Backend()
+    assert b.downloaded() is False
+    here["model"] = True
+    assert b.downloaded() is True
+    here["pack"] = False
+    assert b.downloaded() is False
+
+
+def test_a_failed_move_is_tried_again_unless_that_cannot_help(monkeypatch):
+    from kokoro import engine as eng
+
+    b, did = _cpu_first(monkeypatch, onnx_ready=True)
+    error = ["HIP out of memory. Tried to allocate 20 MiB"]
+
+    def fails(device, progress_cb):
+        did.append("try")
+        raise RuntimeError(error[0])
+
+    monkeypatch.setattr(eng, "_load_model", fails)
+
+    def try_it() -> bool:
+        with contextlib.suppress(RuntimeError):
+            b.load_gpu()
+        return b.cpu_first()
+
+    b.load(lambda *a: None)
+    assert [try_it() for _ in range(5)] == [True] * 5, "a full card passes"
+    error[0] = "HIP error: invalid device function"
+    assert [try_it() for _ in range(eng.GPU_TRIES)] == [True, True, False]
+    b.load(lambda *a: None)
+    assert b.cpu_first(), "a new load starts again"
+
+    monkeypatch.setattr(sys.modules["torch"].cuda, "is_available", staticmethod(lambda: False))
+    did.clear()
+    assert not try_it() and did == [], "no card at all: at once, without loading anything"

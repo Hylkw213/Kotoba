@@ -20,6 +20,7 @@ from typing import Any
 
 
 from app.db import Database
+from app.services import book_checks, shutdown
 from app.services.events import GLOBAL_TOPIC
 
 BODY_START_VERSION = 3
@@ -70,10 +71,16 @@ def resolve(text: Any, found: Any) -> StoredBodyStart:
     return StoredBodyStart(found.chapter_id, sentence_id, found.reason)
 
 
-async def compute(doc_dir: Path) -> StoredBodyStart:
-    """Off the event loop. Errors are logged and mean "computed, none"."""
+async def compute(doc_dir: Path, *, in_worker: bool = False) -> StoredBodyStart:
+    """Off the event loop; `in_worker`: in a worker process, for many books at
+    once while the app is in use (`book_checks`). Errors are logged and mean "computed, none",
+    except `book_checks.NoAnswer`, which is raised."""
     try:
-        return await asyncio.get_running_loop().run_in_executor(None, compute_sync, doc_dir)
+        if in_worker:
+            return await book_checks.run(compute_sync, doc_dir)
+        return await asyncio.to_thread(compute_sync, doc_dir)
+    except book_checks.NoAnswer:
+        raise
     except Exception:
         _log.warning("body start detection failed for %s", doc_dir, exc_info=True)
         return StoredBodyStart(None, None, None)
@@ -88,6 +95,7 @@ async def store(db: Database, doc_id: str, result: StoredBodyStart) -> None:
         )
 
 
+@book_checks.with_worker
 async def backfill(db: Database, docs_dir: Path) -> int:
     """Computes the body start for every ready document whose version is
     NULL/older, one at a time. Returns the number processed."""
@@ -102,7 +110,15 @@ async def backfill(db: Database, docs_dir: Path) -> int:
         doc_dir = docs_dir / doc_id
         if not (doc_dir / "text.json").exists():
             continue
-        result = await compute(doc_dir)
+        try:
+            result = await compute(doc_dir, in_worker=True)
+        except book_checks.NoAnswer:
+            if shutdown.is_shutting_down():
+                break  # its worker was stopped along with us
+            _log.warning("the worker looking for the start of document %s is gone; the next start tries again", doc_id)
+            continue
+        if shutdown.is_shutting_down():
+            break  # "none" may only mean that we are being closed
         await store(db, doc_id, result)
         done += 1
         await asyncio.sleep(0)
