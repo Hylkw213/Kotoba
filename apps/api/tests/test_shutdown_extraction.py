@@ -41,13 +41,30 @@ def test_closing_while_a_book_is_read_does_not_fail_it(tmp_path, delay_s):
                     break
                 time.sleep(0.05)
             time.sleep(delay_s)
-        os.killpg(proc.pid, signal.SIGTERM)
+        _signal_group(proc.pid, signal.SIGTERM)
         proc.wait(20)
     finally:
         if proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGKILL)
+            _signal_group(proc.pid, signal.SIGKILL)
             proc.wait()
     assert _status(tmp_path) == ("extracting", None)  # read again at the next start
+
+
+def _signal_group(pgid: int, sig: int) -> None:
+    """`os.killpg`, also where a sandbox refuses that (EPERM) but allows
+    signalling one process: there the api and its workers stayed behind after
+    the test, with over 1 GB each."""
+    try:
+        os.killpg(pgid, sig)
+        return
+    except PermissionError:
+        pass
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            if int(stat.read_text().rsplit(")", 1)[1].split()[2]) == pgid:
+                os.kill(int(stat.parent.name), sig)
+        except (OSError, IndexError):
+            continue  # gone meanwhile
 
 
 def _status(tmp_path: Path) -> tuple[str, str | None]:

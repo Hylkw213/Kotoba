@@ -106,6 +106,31 @@ async def test_cancelling_a_book_in_an_extra_place():
     assert slots._free == 1
 
 
+async def test_without_room_one_book_at_a_time():
+    room = False
+    slots, order = extraction_pool._Slots(3, room=lambda busy, starting: room), []
+    async with slots.hold("x"):
+        tasks = [await _start(slots, order, d) for d in "abc"]
+        assert order == []
+        slots.open("b")  # the user doesn't wait for memory
+        await asyncio.sleep(0)
+        assert order == ["b"]
+        room = True  # the next one to come lets the line go on, in order
+        tasks.append(await _start(slots, order, "d"))
+        await asyncio.gather(*tasks)
+        assert order == ["b", "a", "c", "d"]
+    assert slots._free == 3
+
+
+async def test_the_line_moves_on_without_room():
+    slots, order = extraction_pool._Slots(2, room=lambda busy, starting: False), []
+    async with slots.hold("x"):
+        tasks = [await _start(slots, order, d) for d in "ab"]
+    await asyncio.gather(*tasks)
+    assert order == ["a", "b"]
+    assert slots._free == 2
+
+
 async def test_read_next_endpoint(client, monkeypatch):
     slots, order = extraction_pool._Slots(1), []
     monkeypatch.setattr(extraction_pool, "_slots", slots)

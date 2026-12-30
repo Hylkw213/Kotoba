@@ -94,6 +94,13 @@ def test_spare_workers_need_free_memory(monkeypatch, free_gb, workers, spare):
     assert extraction_pool._choose_spare(workers) == spare
 
 
+@pytest.mark.parametrize("free_gb, starting, room", [(3, 0, True), (2, 0, False), (3, 1, False), (4, 1, True), (None, 3, True)])
+def test_room_for_another_worker(monkeypatch, free_gb, starting, room):
+    monkeypatch.setattr(extraction_pool, "_pool", None)
+    monkeypatch.setattr(host_load, "available_memory", lambda: free_gb and free_gb * 10**9)
+    assert extraction_pool._room_for(1, starting) is room
+
+
 async def test_one_spare_worker_is_started_ahead(pool, monkeypatch):
     monkeypatch.setattr(extraction_pool, "_choose_spare", lambda workers: 1)
     monkeypatch.setattr(extraction_pool, "_load_models", os.getpid)

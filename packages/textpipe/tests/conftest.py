@@ -1,11 +1,16 @@
 import functools
 import os
+import sys
 from pathlib import Path
 
 import pytest
 
 SAMPLES_DIR = Path(__file__).resolve().parents[3] / "samples"
 GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
+
+# How many workers `-n auto` gets next to other test runs.
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+from pytest_share import pytest_configure, pytest_xdist_auto_num_workers  # noqa: E402, F401
 
 
 # Under pytest-xdist every core already runs a worker. Left alone, each

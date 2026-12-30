@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from pathlib import Path
 
 import httpx
@@ -12,6 +13,10 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SAMPLES_DIR = REPO_ROOT / "samples"
 OUTLINE_PDF = SAMPLES_DIR / "outline.pdf"
 PAPER_PDF = SAMPLES_DIR / "paper.pdf"
+
+# How many workers `-n auto` gets next to other test runs.
+sys.path.insert(0, str(REPO_ROOT / "tests"))
+from pytest_share import pytest_configure, pytest_xdist_auto_num_workers  # noqa: E402, F401
 
 
 # Under pytest-xdist every core already runs a worker, so cap the SaT

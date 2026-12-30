@@ -14,8 +14,8 @@
 set -euo pipefail
 
 declare -A AREAS=(
-    [textpipe]='^(packages/textpipe/|samples/)'
-    [api]='^(apps/api/|packages/textpipe/|engines/common/|samples/|scripts/prune\.sh$|apps/mobile/test/fixtures/api/|apps/desktop/src/phone/server\.js$)'
+    [textpipe]='^(packages/textpipe/|samples/|tests/pytest_share\.py$)'
+    [api]='^(apps/api/|packages/textpipe/|tests/pytest_share\.py$|engines/common/|samples/|scripts/prune\.sh$|apps/mobile/test/fixtures/api/|apps/desktop/src/phone/server\.js$)'
     [web]='^apps/web/'
     # scripts/release-manifest.py writes what src/updateinstall.js reads;
     # test/releasemanifest.test.js checks the two together.
