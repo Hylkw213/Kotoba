@@ -187,17 +187,6 @@ async def _repair_books(app: FastAPI) -> None:
     was cut off, left behind. All of it is idempotent. The window waits for
     this, so only what takes no time: reading every book's text goes on in the
     background (`_start_scheduler`, `_start_upkeep`)."""
-    # One-off idempotent backfill: docs extracted before documents.title
-    # started tracking the PDF's own title (see extraction.resolve_title)
-    # get it applied retroactively from their already-written text.json.
-    await startup_repairs.backfill_titles(app.state.db, get_docs_dir())
-
-    # One-off idempotent backfill: docs whose directory predates the
-    # cover-thumbnail feature get a cover.<ext> generated from their
-    # already-stored source.pdf/source.epub -- see backfill_covers'
-    # docstring for why this runs synchronously, before init_pool() below.
-    await startup_repairs.backfill_covers(app.state.db, get_docs_dir())
-
     # One-off idempotent backfill of author / series metadata for books
     # extracted before those columns existed (reads only the stored source
     # file's metadata, no extraction).
@@ -382,6 +371,7 @@ async def _start_upkeep(app: FastAPI, stop: AsyncExitStack) -> None:
         task = asyncio.create_task(one_off)
         app.state.background_tasks.add(task)
         task.add_done_callback(app.state.background_tasks.discard)
+    _run(stop, startup_repairs.run_book_backfills(app))
     _run(stop, body_start.run_backfill(app))
     fitting: set[asyncio.Task] = app.state.background_tasks
 

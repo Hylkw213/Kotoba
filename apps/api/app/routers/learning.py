@@ -26,7 +26,7 @@ from app.routers.phone import REMOTE_TOPIC
 from app.services import bookmarks, doc_language
 from app.services.documents import fetch_doc_row
 from app.services.events import GLOBAL_TOPIC
-from app.services.learning import anki, assets, brief, dictionary, in_sentence, reference, speech, tokens, vocabulary, worker
+from app.services.learning import anki, assets, brief, dictionary, reference, speech, tokens, vocabulary, worker
 from app.services.learning.editions import LearningEditions, language_of
 from app.text_input import PlainText
 
@@ -463,6 +463,8 @@ async def word_in_sentence(body: WordPlace) -> dict[str, Any] | None:
     """Which word of the translation says this one (in `before`, `word` and
     `after`, the whole translation), whether that is `sure`, and which of the
     meanings it is; null when nothing there is likely to."""
+    from app.services.learning import in_sentence  # numpy: not at every start of the api
+
     code, into, explained = _code(body.language), _code(body.translation_language), _code(body.meanings_language)
     # The meanings are in another language than the translation: that one's
     # dictionary can still confirm the match.
@@ -496,6 +498,8 @@ async def word_matches(body: SentencePair, request: Request) -> list[list[list[i
     """Which words of the sentences are which of the translation: for each
     sentence a list of [start of the word, start and end in the translation,
     1 when sure or 0 when likely]. Words are the ones of `/docs/{id}/words`."""
+    from app.services.learning import in_sentence
+
     code = _code(body.language)
     splits = await vocabulary.splits(request.app.state.db, code)
     return await asyncio.to_thread(in_sentence.match_all, body.sentences, code, body.translation, _code(body.translation_language), splits)

@@ -5,7 +5,7 @@
 #
 #   python/<pkg>      Kotoba's Python source, one PYTHONPATH entry: the
 #                     packages listed in apps/desktop/src/paths.js
-#                     (PYTHON_PACKAGES), tests and caches left out
+#                     (PYTHON_PACKAGES), tests left out, compiled
 #   python/static/    the built web app (apps/web, npm run build)
 #   runtime/*.txt     the lock files (scripts/lock-desktop-runtime.sh)
 #   bin/uv            pinned static uv, checksum-verified (bin/uv.exe with
@@ -60,6 +60,12 @@ for f in engine_kokoro/data/cmudict.dict engine_kokoro/data/CMUDICT-LICENSE \
          engine_zonos/voices.npz; do
     [ -s "$OUT/python/$f" ] || { echo "FAIL: $f is missing from the assembled python source (is it committed?)" >&2; exit 1; }
 done
+
+# The installed app can't write next to its source (/opt, /usr/lib, an AppImage),
+# so without these Python would compile all of it again at every start.
+# `unchecked-hash`: valid whatever the files' times become while packaging.
+echo "==> compiled python"
+uv run --no-project --python 3.12 python -m compileall -q -j 0 --invalidation-mode unchecked-hash "$OUT/python"
 
 echo "==> web app (apps/web)"
 (cd "$REPO_ROOT/apps/web" && npm ci && npm run build)

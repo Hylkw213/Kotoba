@@ -1,7 +1,8 @@
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { loadLaterParts } from "./lib/later";
 import { loadStoredSidebarCollapsed, storeSidebarCollapsed } from "./lib/sidebarCollapsed";
 import type { Document, GenerationState, Settings } from "./api/types";
 
@@ -260,6 +261,8 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     ...overrides,
   };
 }
+
+beforeAll(loadLaterParts);
 
 describe("App library page nav (All books / Uploads / Queue)", () => {
   let root: Root;

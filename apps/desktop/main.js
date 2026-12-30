@@ -1,10 +1,14 @@
 // Kotoba desktop launcher.
 //
-// Opening the app starts Kotoba's two native processes (the Kokoro engine
-// and the api, which also serves the web app) and shows Kotoba in a
-// window; closing the window stops them again, so nothing keeps running in
-// the background. This file only manages those processes, a splash screen
-// that reports progress/errors, and window lifecycle.
+// Opening the app starts Kotoba's native processes (the api, then the Kokoro
+// engine) and shows Kotoba in a window; closing the window stops them again,
+// so nothing keeps running in the background. This file only manages those
+// processes, a screen that reports start errors (splash.html), and window
+// lifecycle.
+//
+// Every start is a race to a readable book (ADR 0057): the api is started
+// before Electron itself is ready, and the window opens without waiting for
+// it. What the page asks the api meanwhile waits in the scheme handler.
 //
 // Since ADR 0028 there's no Docker: the processes run from a Python
 // runtime the bundled `uv` builds on first run (src/runtime.js), CPU or
@@ -29,6 +33,7 @@ for (const stream of [process.stdout, process.stderr]) stream.on("error", () => 
 
 const booksFolderMod = require("./src/booksfolder");
 const devtoolsMod = require("./src/devtools");
+const earlyApiMod = require("./src/earlyapi");
 const endpointMod = require("./src/endpoint");
 const gpuMod = require("./src/gpu");
 const gpuSetupMod = require("./src/gpusetup");
@@ -88,6 +93,9 @@ app.setPath("userData", userDataDir);
 const WIN = process.platform === "win32";
 if (WIN) app.setAppUserModelId("io.kotoba.desktop");
 
+// The api the launcher started along with this process, if it did.
+let earlyApi = earlyApiMod.fromLauncher(process.env);
+
 const REPO_DIR = path.resolve(__dirname, "..", "..");
 const APP_URL = schemeMod.APP_ORIGIN;
 // Fresh secret per launch; see ADR 0029.
@@ -122,13 +130,19 @@ let appWin = null; // shows the loaded Kotoba app; gets app-preload.js only
 let engines = null; // src/engines.js: runs the engine processes the api asks for
 let procs = null; // the object src/procs.js's createProcs() returns, once started
 let quitting = false;
+// Resolves once Electron is ready and the app window's session is set up:
+// no window before that, though start() is already on its way.
+let electronReady = Promise.resolve();
+// The api answered: from then on a process that dies is handleCrash()'s,
+// before that start() reports it.
+let apiAnswered = false;
 // "Open with > Kotoba" (src/openfiles.js): this launch's own arguments, and
 // what the window still has to be told (it fetches that: it may be loading).
 const OWN_ARGS = openFilesMod.appArgs(process.argv, { appPath: process.defaultApp ? app.getAppPath() : null });
 let openedFiles = { docId: null, changed: false };
 let overlay = null; // src/overlay.js writer for the screen-overlay file, once paths are known
 // Filled in by start() once paths are known; read by the scheme handler.
-let schemeCtx = null; // { socketPath, distDir }
+let schemeCtx = null; // { socketPath, distDir, coverCache, apiReady }
 // The phone companion service (src/phone/, ADR 0032): the desktop never
 // listens, it dials out to paired phones. Started once the api socket is
 // known and runs until the app quits.
@@ -183,8 +197,9 @@ function currentWindow() {
   return null;
 }
 
-// Status updates go to splash.html, or during first-run setup to the app
-// window's setup popup (which also asks for lastStatus when it mounts).
+// Status updates go to splash.html (showErrorWindow sends the last one when it
+// has loaded), or during first-run setup to the app window's setup popup
+// (which also asks for lastStatus when it mounts).
 function sendStatus(payload) {
   lastStatus = payload;
   if (splashWin && !splashWin.isDestroyed()) {
@@ -212,7 +227,7 @@ function progress(text, extra = {}) {
 function fail(text, detail, opts = {}) {
   const buttons = [...(opts.buttons || [{ id: "retry", label: "Retry" }]), { id: "quit", label: "Quit" }];
   console.error(`[kotoba] error: ${text}${opts.command ? ` (fix: ${opts.command})` : ""}`);
-  sendStatus({
+  const status = {
     phase: "error",
     text,
     detail: detail || "",
@@ -221,7 +236,20 @@ function fail(text, detail, opts = {}) {
     command: opts.command,
     programs: opts.programs,
     buttons,
-  });
+  };
+  sendStatus(status);
+  if (!setupMode && !splashWin) void showErrorWindow(status);
+}
+
+// The start-error screen in place of the app window, which opens before it is
+// known whether the start works out.
+async function showErrorWindow(status) {
+  await electronReady;
+  if (quitting || splashWin) return;
+  const early = appWin && !appWin.isDestroyed() ? appWin : null;
+  // Before the other one goes: no windows at all would quit the app.
+  createSplashWindow({ onLoad: () => sendStatus(lastStatus.phase === "error" ? lastStatus : status), ...(early ? { bounds: early.getBounds() } : {}) });
+  if (early) early.destroy();
 }
 
 // Best-effort distro detection for the "missing programs" screen (wording
@@ -336,10 +364,10 @@ function attachExternalLinkHandling(win) {
   });
 }
 
-// `onLoad` runs once splash.html has loaded: start() on launch, or an
-// error report after a crash (handleCrash).
-/** @param {{ onLoad?: () => unknown, bounds?: Partial<Electron.Rectangle> }} [options] */
-function createSplashWindow({ onLoad = start, bounds = { width: 1280, height: 860 } } = {}) {
+// The error screen; after Retry it shows how the start goes. `onLoad` runs
+// once splash.html has loaded.
+/** @param {{ onLoad: () => unknown, bounds?: Partial<Electron.Rectangle> }} options */
+function createSplashWindow({ onLoad, bounds = { width: 1280, height: 860 } }) {
   splashWin = new BrowserWindow({
     ...bounds,
     minWidth: 720,
@@ -364,11 +392,12 @@ function createSplashWindow({ onLoad = start, bounds = { width: 1280, height: 86
   });
 }
 
-// Created only once startup succeeds, sized to match the splash window it
-// replaces. Its preload is app-preload.js -- a different, much smaller
+// Opens at once, empty in the page's own background, unless there is a splash
+// window (Retry) or a page to load first (setup): then it is `show`n later, in
+// the same place. Its preload is app-preload.js -- a different, much smaller
 // file than splash's preload.js -- so the served web app gets the folder
 // picker and nothing else (no retry/quit/status).
-function createAppWindow() {
+function createAppWindow({ show = false } = {}) {
   const bounds = splashWin && !splashWin.isDestroyed() ? splashWin.getBounds() : { width: 1280, height: 860 };
   appWin = new BrowserWindow({
     ...bounds,
@@ -377,7 +406,7 @@ function createAppWindow() {
     title: "Kotoba",
     backgroundColor: theme.background("app"),
     autoHideMenuBar: true,
-    show: false,
+    show,
     webPreferences: {
       partition: APP_PARTITION,
       preload: path.join(__dirname, "app-preload.js"),
@@ -407,6 +436,7 @@ async function openAppForSetup(paths) {
     fail("The Vite dev server isn't answering", `Nothing answered at ${DEV_SERVER} within 30 s. Start it with \`cd apps/web && npm run dev\` (or use \`just dev-app\`).`);
     return false;
   }
+  await electronReady;
   if (quitting) return false;
   schemeCtx = { socketPath: null, distDir: paths.staticDir, coverCache: null };
   setupMode = true;
@@ -475,7 +505,25 @@ function gpuRuntime(paths, uv, flavor, signal = undefined) {
   });
 }
 
-// The whole host-deps -> runtime -> processes -> loadURL lifecycle. Re-run
+// Opens the app window on the web app, and resolves once that is loaded (null
+// when it couldn't be: quitting, or no Vite server in dev mode).
+async function openAppWindow() {
+  await electronReady;
+  if (quitting) return null;
+  const win = createAppWindow({ show: !splashWin });
+  if (DEV_SERVER && !(await waitForDevServer(DEV_SERVER, 30_000))) {
+    if (!quitting) fail("The Vite dev server isn't answering", `Nothing answered at ${DEV_SERVER} within 30 s. Start it with \`cd apps/web && npm run dev\` (or use \`just dev-app\`).`);
+    return null;
+  }
+  if (quitting || win.isDestroyed()) return null;
+  // Nothing of kotoba:// is in Chromium's HTTP cache, so there is no old page
+  // to clear out first. The launch token is added by the scheme handler
+  // (src/scheme.js), not by the page.
+  await win.loadURL(APP_URL);
+  return win.isDestroyed() ? null : win;
+}
+
+// The whole host-deps -> runtime -> processes -> window lifecycle. Re-run
 // wholesale on retry: every step is cheap to re-check and re-verifying
 // from the top avoids a matrix of "resume from step N" bugs for an
 // uncommon path.
@@ -486,6 +534,7 @@ async function start() {
     return;
   }
   starting = true;
+  apiAnswered = false;
   clearTimeout(missingTimer);
   openFiles.notReady();
   // Shutdown can land during any await below; every await is followed by
@@ -503,16 +552,24 @@ async function start() {
       if (bail()) return;
     }
 
+    // Windows' search path comes out of this check, so there it goes first; so
+    // does a first run, before it downloads anything. Any other start has its
+    // window and its api first: tesseract takes a moment to say which
+    // languages it has.
     progress("Checking required programs…");
-    const missing = await findMissingPrograms();
-    if (bail()) return;
-    if (missing.length) {
+    const programsMissing = async () => {
+      const missing = await findMissingPrograms();
+      if (bail() || !missing.length) return false;
       const report = hostdepsMod.missingReport(missing, { osRelease: osRelease() });
       fail(report.text, report.detail, { ...report, buttons: [{ id: "retry", label: "Check again" }] });
       watchMissingPrograms(missing);
-      return;
-    }
+      return true;
+    };
+    if (WIN && (await programsMissing())) return;
+    if (bail()) return;
 
+    /** @type {(value?: unknown) => void} */
+    let letRequestsThrough = () => {};
     let paths;
     try {
       paths = pathsMod.resolvePaths({
@@ -577,11 +634,22 @@ async function start() {
     // no getuid).
     // Folders Kotoba can't write to: owned by another user, read-only, or
     // a mode without write (#244). The api would start as if all were well.
+    // Every file is looked at until that was fine once: with many books it
+    // takes long, and only the Docker version left such files.
+    const allOwned = readSettings().filesOwned === paths.dataDir;
     const problem = pathsMod.folderProblem([paths.dataDir, paths.modelsDir], {
       uid: WIN ? null : process.getuid(),
       user: os.userInfo().username,
+      deep: !allOwned,
     });
     if (problem) return fail(problem.text, "", problem);
+    if (!WIN && !allOwned) {
+      try {
+        writeSettings({ filesOwned: paths.dataDir });
+      } catch (err) {
+        console.warn(`[kotoba] couldn't save the settings: ${err.message}`);
+      }
+    }
     let uv = paths.uv;
     if (DEV) {
       pathsMod.linkDevSource(paths.pythonPath, REPO_DIR);
@@ -627,7 +695,11 @@ async function start() {
     const needRuntime = !runtime.isReady();
     const needModels = !prefetchDone(paths.modelsDir);
     setupWhere = needRuntime ? { dir: paths.runtimeDir, needBytes: runtime.setupBytes } : { dir: paths.runtimeDir };
-    if ((needRuntime || needModels) && !hadLibrary) offerGpu = false; // also when setup was cut off before
+    if (needRuntime || needModels) {
+      if (!hadLibrary) offerGpu = false; // also when setup was cut off before
+      if (!WIN && (await programsMissing())) return;
+      if (bail()) return;
+    }
     if ((needRuntime || needModels) && !setupMode) {
       if (!(await openAppForSetup(paths))) return;
     }
@@ -705,6 +777,8 @@ async function start() {
       gpuInfo.flavor === "cpu" && offered.length
         ? runtimeMod.createModelPackages({ baseDir: paths.runtimeDir, lockDir: paths.lockDir, uv, run: runMod.run, python: runtime.python })
         : null;
+    const early = await earlyApiMod.connect(earlyApi);
+    earlyApi = null;
     const p = procsMod.createProcs({
       specs: procsMod.processSpecs({
         modelSocks,
@@ -731,7 +805,7 @@ async function start() {
       venvDir: runtime.venvDir,
       logDir: paths.logDir,
       pidFile: paths.pidFile,
-      spawn,
+      spawn: earlyApiMod.spawnWith(early, { spawn, isAlive: procsMod.defaultIsAlive }),
       onCrash: (name, code) => handleCrash(p, name, code),
       // Windows has no SIGTERM: ask the api to exit cleanly before the
       // taskkill. Not under uvicorn --reload, whose supervisor would stay.
@@ -766,16 +840,23 @@ async function start() {
       socketPath: apiEp,
       distDir: paths.staticDir,
       coverCache: schemeMod.createCoverCache({ dir: pathsMod.coverCacheDir({ env: process.env, homeDir: os.homedir() }) }),
+      // The page may ask for its books before there is an api to answer.
+      apiReady: new Promise((resolve) => (letRequestsThrough = resolve)),
     };
+    // Windows: resolves once the engine has reported its port and the api
+    // has been started with it (Linux: at once).
+    const up = p.up();
+    // After setup the window is there already, and after Retry it comes once
+    // the api answers: until then the splash says how it goes.
+    const opened = setupMode || splashWin ? null : openAppWindow();
+    opened?.catch(() => {}); // it is awaited below, maybe after another failure
     startPhone();
     if (agentAccess) {
       agentAccess
         .start({ base: path.dirname(paths.dataDir), sourceDir: paths.agentDir, python: runtime.python, socket: paths.agentSock })
         .catch((err) => console.error("[kotoba] the kotoba command isn't available:", err.message));
     }
-    // Windows: resolves once the engine has reported its port and the api
-    // has been started with it (Linux: at once).
-    await p.up();
+    await up;
     if (bail()) return;
 
     progress("Waiting for Kotoba to answer…", { fraction: setupMode ? 1 : null });
@@ -788,7 +869,10 @@ async function start() {
         : fail("Kotoba didn't start", logs);
     }
     if (bail()) return;
+    apiAnswered = true;
+    letRequestsThrough();
     clearForcedDowngrade();
+    if (!WIN) earlyApiMod.remember(paths.runtimeDir, runtime.python);
 
     if (setupMode && appWin && !appWin.isDestroyed()) {
       // Setup is done and the api answers: reload the page under the popup,
@@ -810,30 +894,19 @@ async function start() {
       return;
     }
 
-    if (DEV_SERVER && !(await waitForDevServer(DEV_SERVER, 30_000))) {
-      if (bail()) return;
-      return fail("The Vite dev server isn't answering", `Nothing answered at ${DEV_SERVER} within 30 s. Start it with \`cd apps/web && npm run dev\` (or use \`just dev-app\`).`);
-    }
-
-    if (bail()) return;
-    const win = createAppWindow();
-    // The HTTP cache (not storage/localStorage) can hold an index.html
-    // from an older release -- the api only started sending no-cache for
-    // it later -- and that would run the old UI against the new api.
-    await win.webContents.session.clearCache();
-    if (bail()) return;
-    // The launch token is added by the scheme handler (src/scheme.js), not
-    // by the page.
-    await win.loadURL(APP_URL);
-    if (bail() || win.isDestroyed()) return;
+    // Files to open needn't wait for the page: it asks for them when it's there.
+    openFiles.ready();
+    const win = await (opened || openAppWindow());
+    if (!win || bail()) return;
     win.show();
     if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
+    if (!WIN && !needRuntime && !needModels && (await programsMissing())) return;
+    if (bail()) return;
     engines.start();
     updateChecker().start();
     gpuSetup?.resume();
     console.log("[kotoba] ready");
     if (fallbackFrom) warnCpuFallback(win, fallbackFrom);
-    openFiles.ready();
   } catch (err) {
     if (bail()) return; // errors from a killed child / closed window on the way out
     // runtime.js and prefetch() throw with the command's own tail output
@@ -879,9 +952,10 @@ function handleCrash(p, name, code) {
   if (quitting || p !== procs) return;
   console.error(`[kotoba] ${name} exited unexpectedly (${code})`);
   openFiles.notReady();
-  // During setup start() is still waiting for the api and reports it there.
-  if (setupMode || !appWin || appWin.isDestroyed()) return;
-  const detail = `The ${name === "api" ? "Kotoba server" : "speech engine"} stopped (exit ${code}).\n\n${p.logs()}`;
+  // start() is still waiting for the api and reports it there.
+  if (!apiAnswered || setupMode || !appWin || appWin.isDestroyed()) return;
+  // One that was started early (src/earlyapi.js) can't say how it ended.
+  const detail = `The ${name === "api" ? "Kotoba server" : "speech engine"} stopped${code === null ? "" : ` (exit ${code})`}.\n\n${p.logs()}`;
   // Splash first, so closing the app window never leaves zero windows
   // (which would quit the app).
   createSplashWindow({
@@ -1436,11 +1510,12 @@ if (!app.requestSingleInstanceLock({ files: launchFiles })) {
     }
   });
 
-  app.whenReady().then(() => {
+  electronReady = app.whenReady().then(() => {
     theme.apply();
     setupAppSession();
-    createSplashWindow();
   });
+  // Not waiting for that: the api starts while Electron still does.
+  start();
 
   // Closing the window (or Ctrl/Cmd-Q, or Ctrl-C in the terminal) = stop
   // everything.

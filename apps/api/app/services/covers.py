@@ -19,8 +19,8 @@ def generate_cover(source_file_path: Path, doc_dir: Path) -> str | None:
 
     Shared by `generate_cover_in_worker` (used from the extraction process
     pool, by `run_extraction`), `import_preview` and
-    `startup_repairs.backfill_covers` (in-process, before the pool even
-    exists). `textpipe.covers`' two functions are
+    `startup_repairs.backfill_covers` (in the worker of the one-time
+    checks). `textpipe.covers`' two functions are
     already fully defensive (broad try/except, log+return `None` on any
     failure) -- nothing here needs its own try/except beyond that.
     """

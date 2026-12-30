@@ -24,14 +24,17 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from textpipe.language import is_cjk
 from textpipe.sentence_parts import split_parts
 
 from app.atomic_write import write_atomic
 from app.services import bookmarks
-from app.services.learning import align, translate
+from app.services.learning import translate
+
+if TYPE_CHECKING:  # numpy: not at every start of the api
+    from app.services.learning import align
 
 VERSION = 1
 FILE = "reference.json"
@@ -122,6 +125,8 @@ def _align(va: Any, vb: Any, len_a: Any, len_b: Any, label_a: Any, label_b: Any,
     labels between them put back."""
     import numpy as np
 
+    from app.services.learning import align
+
     ka, kb = np.flatnonzero(~label_a), np.flatnonzero(~label_b)
     # What follows a label starts something too.
     after_a, after_b = np.append(False, label_a[:-1]), np.append(False, label_b[:-1])
@@ -135,6 +140,8 @@ def breaks(book: Book) -> Any:
     """How much of a break stands before each sentence (`align.align_group`)."""
     import numpy as np
 
+    from app.services.learning import align
+
     return np.array([
         1.0 if first or align.starts_item(text) else align.CONTINUES if part else 0.0
         for first, part, text in zip(book.starts, book.continues, book.texts)
@@ -146,6 +153,7 @@ def match_editions(job: dict[str, Any], report: Callable[..., None]) -> float:
     `reference.json`. Returns the share of its sentences that got a match."""
     import numpy as np
 
+    from app.services.learning import align
     from app.services.learning.embed import Embedder
 
     doc_dir, language = Path(job["doc_dir"]), job["language"]

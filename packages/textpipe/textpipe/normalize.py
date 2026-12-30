@@ -35,10 +35,15 @@ from collections.abc import Callable
 from functools import lru_cache
 from typing import Any, cast
 
-from num2words import num2words
-
 from . import normalize_romance
 from .types import NormalizedText
+
+
+def num2words(number: Any, **how: Any) -> str:
+    """Loads num2words, with all its languages, at the first number."""
+    from num2words import num2words as say
+
+    return say(number, **how)
 
 
 @lru_cache(maxsize=1)

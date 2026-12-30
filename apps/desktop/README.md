@@ -1,7 +1,7 @@
 # `apps/desktop`
 
-The Electron app that makes Kotoba a normal Linux app: open it, the api
-starts behind a splash screen and the Kokoro engine once the window is open
+The Electron app that makes Kotoba a normal Linux app: open it, the
+window and the api start together (ADR 57) and the Kokoro engine after them
 (ADR 56), close the window and they stop. It uses no Docker (ADR 28): both run as native processes from
 a Python runtime the bundled `uv` builds on first run. See
 `docs/architecture/decisions/0025-electron-desktop-app.md` for why
@@ -16,11 +16,12 @@ Electron.
 apps/desktop/
   package.json            electron + electron-builder, scripts: start, test, dist
   electron-builder.yml    packaging: AppImage, deb, pacman, tar.gz (x64)
-  build/                  icon (icon.png 512x512) + .desktop metadata
+  build/                  icon (icon.png 512x512), the Linux launcher and its packaging hook
   main.js                 Electron main process: window, splash, lifecycle
-  splash.html             "Starting…" screen, progress, error states
+  splash.html             start errors, and progress after Retry
   preload.js              exposes a tiny status API to splash.html only
   src/run.js              spawn-and-collect helper, `which`
+  src/earlyapi.js         takes over the api that the launcher started early
   src/hostdeps.js         ffmpeg / espeak-ng / tesseract present? install command per distro
   src/gpu.js              pick flavor: cuda | rocm | cpu | rocm-no-access
   src/paths.js            data/models/runtime dirs, where the Python source lives
@@ -82,6 +83,19 @@ A new action needs its route in `ALLOWLIST`, a subcommand, and a line in the
 skill if an agent wouldn't find it with `--help`.
 
 ## How a launch goes
+
+In the Linux packages `kotoba-audiobooks` is a script (`build/launcher.sh`, put
+there by `build/after-pack.js`) that starts Electron, `kotoba-audiobooks-app`,
+and at the same moment the api's Python, which loads its code and waits for
+`src/earlyapi.js` to say what to run. `npm start` has no launcher: there, and
+whenever the early one can't be used, the app starts the api itself.
+
+The api is started before Electron is ready, and the window opens without
+waiting for it: what the page asks `/api/*` waits in the scheme handler
+(`apiReady`) until the api answers, and the page shows the library as it was
+last time (`apps/web/src/lib/lastLibrary.ts`). `splash.html` only appears when a
+start fails. The program check below comes once the books are there, except on
+Windows and in a first run, where it goes first. See ADR 57.
 
 1. **Host programs**: ffmpeg, espeak-ng and tesseract with English data
    must be on PATH. If one is missing, the app shows the install command

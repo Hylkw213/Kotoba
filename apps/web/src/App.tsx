@@ -24,10 +24,6 @@ import { StatusBanner } from "./components/StatusBanner";
 import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
 import { LibraryTab } from "./components/LibraryTab";
-import { QueueTab } from "./components/QueueTab";
-import { WordsTab } from "./components/WordsTab";
-import { OnDiskTab } from "./components/OnDiskTab";
-import { Trash } from "./components/Trash";
 import {
   IconMenu,
   IconNavBooks,
@@ -45,16 +41,12 @@ import {
 import { ShellActionsContext } from "./shellActions";
 import { Reader } from "./components/Reader";
 import { coalesce } from "./lib/coalesce";
+import { later } from "./lib/later";
 import { loadListenMode, storeListenMode, type ListenMode } from "./lib/listenMode";
 import { PlayerBar } from "./components/PlayerBar";
 import { PlayerProvider, usePlayer } from "./player/PlayerContext";
-import { SettingsDialog } from "./components/SettingsDialog";
-import { PhonePanel } from "./components/PhonePanel";
-import { SetupDialog } from "./components/SetupDialog";
-import { WelcomeDialog } from "./components/WelcomeDialog";
 import { UpdateToast } from "./components/UpdateToast";
-import { UPDATES_GROUP_ID } from "./components/UpdatesSetting";
-import { useAvailableUpdate } from "./components/useAvailableUpdate";
+import { UPDATES_GROUP_ID, useAvailableUpdate } from "./components/useAvailableUpdate";
 import { Toast } from "./components/Toast";
 import { NextBookToast } from "./components/NextBookToast";
 import { NowPlayingBar, useNowPlaying } from "./components/NowPlayingBar";
@@ -75,6 +67,16 @@ import { addAndOpen, addBooks } from "./store/uploads";
 import "./settings.css";
 import "./bookmarks.css";
 import { IconButton, NavItem, PageHeader, RowButton, SearchField } from "./ui";
+
+// Not on screen when the window opens, or only rarely.
+const QueueTab = later(() => import("./components/QueueTab").then((m) => m.QueueTab));
+const WordsTab = later(() => import("./components/WordsTab").then((m) => m.WordsTab));
+const OnDiskTab = later(() => import("./components/OnDiskTab").then((m) => m.OnDiskTab));
+const Trash = later(() => import("./components/Trash").then((m) => m.Trash));
+const SettingsDialog = later(() => import("./components/SettingsDialog").then((m) => m.SettingsDialog));
+const PhonePanel = later(() => import("./components/PhonePanel").then((m) => m.PhonePanel));
+const SetupDialog = later(() => import("./components/SetupDialog").then((m) => m.SetupDialog));
+const WelcomeDialog = later(() => import("./components/WelcomeDialog").then((m) => m.WelcomeDialog));
 
 const PARTIAL_TEXT_POLL_MS = 10_000;
 
@@ -335,11 +337,14 @@ export default function App() {
   // Hash-based routing (`#/doc/<id>`) — no router library, per the plan.
   useEffect(() => {
     function onHashChange() {
-      setHashDocId(parseDocIdFromHash(window.location.hash));
+      const docId = parseDocIdFromHash(window.location.hash);
+      // Asked for before the reader is drawn, not after.
+      if (docId) void ensureOpen(docId);
+      setHashDocId(docId);
     }
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, []);
+  }, [ensureOpen]);
 
   // The hash says which book is VISIBLE in the reader; the store's
   // `currentDocId` says which is LOADED (and playing). Leaving the reader
