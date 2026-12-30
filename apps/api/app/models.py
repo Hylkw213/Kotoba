@@ -423,6 +423,9 @@ class GenerationItem(BaseModel):
     # None (too few/stale samples to say anything honest -- see its
     # docstring), never a fabricated number.
     eta_s: float | None
+    # Its voice's engine doesn't answer (still starting, or it stopped): the
+    # book goes on by itself once it does. Never for a "failed" one.
+    waits_for_voice: bool = False
 
 
 class DiskFull(BaseModel):

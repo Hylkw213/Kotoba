@@ -51,6 +51,7 @@ function item(over: Partial<GenerationItem>): GenerationItem {
     fraction: 0,
     remaining: 100,
     eta_s: null,
+    waits_for_voice: false,
     ...over,
   };
 }

@@ -996,6 +996,7 @@ describe("generation queue (M11)", () => {
           fraction: 0.3,
           remaining: 7,
           eta_s: 60,
+          waits_for_voice: false,
         },
       ],
       playing_item: null,

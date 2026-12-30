@@ -990,3 +990,22 @@ async def test_summary_reused_while_book_unchanged(client, monkeypatch):
     await summary()
     await _mark_ready(db, "doc-sum", "chunk-00002")
     assert (await summary())["counts"]["ready"] == 2
+
+
+async def test_a_queued_book_says_that_its_voice_does_not_run(client):
+    db, engines = client.app.state.db, client.app.state.engines
+    client.app.state.scheduler.set_downloads_paused(True)  # nothing is made meanwhile
+    await _seed_doc(db, "doc-1")
+    await client.post("/api/generation/queue", json={"doc_id": "doc-1"})
+
+    async def waits() -> bool:
+        return (await client.get("/api/generation")).json()["items"][0]["waits_for_voice"]
+
+    status = await engines.get_status("kokoro")
+    engines._cache["kokoro"] = {**status, "availability": "ready"}
+    assert not await waits()
+    engines._cache["kokoro"] = {**status, "availability": "unreachable"}
+    assert await waits()
+    for i in range(3):  # what gave up waits for the user, not for the voice
+        await audio_store.set_status(db, "doc-1", f"chunk-{i:05d}", "kokoro", "af_heart", 1.0, "failed")
+    assert not await waits()

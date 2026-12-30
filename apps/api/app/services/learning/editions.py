@@ -88,6 +88,12 @@ class LearningEditions:
     async def start(self) -> None:
         async with self.db.transaction() as tx:
             await tx.execute("UPDATE book_references SET status = 'waiting' WHERE status = 'running'")
+        # Kotoba can be killed between a book's new language and `language_changed`.
+        others = await self.db.execute_fetchall(
+            "SELECT DISTINCT reference_document_id FROM book_references WHERE reference_document_id IS NOT NULL"
+        )
+        for other in others:
+            await self.language_changed(other["reference_document_id"])
         await self._queue_gaps()
         self._tasks = [asyncio.create_task(self._loop()), asyncio.create_task(self._follow_extractions())]
         self._wake.set()
@@ -188,9 +194,10 @@ class LearningEditions:
             return
         async with self.db.transaction() as tx:
             cur = await tx.execute(
-                "UPDATE book_references SET language = ? WHERE reference_document_id = ? AND language != ? "
-                "RETURNING document_id",
-                (language, doc_id, language),
+                # Waiting at once: after a kill before `again` nothing else would tell.
+                "UPDATE book_references SET language = ?, status = 'waiting', error = NULL, updated_at = ? "
+                "WHERE reference_document_id = ? AND language != ? RETURNING document_id",
+                (language, now_iso(), doc_id, language),
             )
             changed = [r["document_id"] for r in await cur.fetchall()]
         for pair in changed:

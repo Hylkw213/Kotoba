@@ -12,7 +12,7 @@ vi.mock("../api/client", () => ({
 
 const item: GenerationItem = {
   doc_id: "d1", title: "The Cauldron", position: 0, state: "failed", engine_id: "kokoro", voice_id: "af_heart",
-  total: 6112, ready: 6109, failed: 3, fraction: 0.99, remaining: 3, eta_s: null,
+  total: 6112, ready: 6109, failed: 3, fraction: 0.99, remaining: 3, eta_s: null, waits_for_voice: false,
 };
 const parts: FailedPart[] = [
   { chunk_id: "c1", index: 4, chapter_title: "Chapter 1", text: "Hello\n  world", error: "HTTPStatusError: 400 | engine said: too long", attempts: 5, updated_at: null },

@@ -467,6 +467,19 @@ async def test_the_other_book_gets_another_language(client, models):
     assert (await client.get("/api/docs/es/reference/text")).json()["language"] == "en"
 
 
+async def test_a_language_the_other_book_got_before_a_kill_is_followed_at_the_next_start(client, models):
+    await two_books(client)
+    db = client.app.state.db
+    await write(db, "UPDATE documents SET language = 'nl' WHERE id = 'en'")
+    await client.put("/api/docs/es/reference", json={"reference_document_id": "en"})
+    assert (await settled(client))["language"] == "nl"
+    await client.app.state.editions.stop()
+    await write(db, "UPDATE documents SET language_override = 'en' WHERE id = 'en'")  # killed right after
+    await client.app.state.editions.start()
+    assert (await settled(client))["language"] == "en"
+    assert (await client.get("/api/docs/es/reference/text")).json()["language"] == "en"
+
+
 async def test_a_job_stopped_while_it_starts_leaves_no_process():
     import multiprocessing
 

@@ -882,6 +882,7 @@ class DesktopQueueItem {
     required this.ready,
     this.failed = 0,
     this.etaS,
+    this.waitsForVoice = false,
   });
   final String docId;
   final String title;
@@ -898,6 +899,9 @@ class DesktopQueueItem {
   /// Seconds until the computer has prepared it; null when unknown.
   final double? etaS;
 
+  /// The computer's voice for it isn't running: still starting, or it stopped.
+  final bool waitsForVoice;
+
   bool get isGenerating => state == 'generating';
   bool get isFailed => state == 'failed';
   double get fraction => total == 0 ? 0 : (ready / total).clamp(0.0, 1.0);
@@ -911,6 +915,7 @@ class DesktopQueueItem {
     ready: (j['ready'] as num?)?.toInt() ?? 0,
     failed: (j['failed'] as num?)?.toInt() ?? 0,
     etaS: (j['eta_s'] as num?)?.toDouble(),
+    waitsForVoice: (j['waits_for_voice'] as bool?) ?? false,
   );
 }
 

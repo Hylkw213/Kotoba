@@ -328,6 +328,22 @@ test("engines: the api hears our list when it has another (it restarted, an engi
   assert.deepEqual(events, ["put kokoro 1", "start engine-2", "put kokoro 2"]);
 });
 
+test("engines: extras that keep stopping are started again after a back-off", async () => {
+  const { tick, events, alive, state } = await grown({ counts: { kokoro: 2 } });
+  alive.delete("engine-2");
+  await tick();
+  await tick();
+  assert.deepEqual(events, ["put kokoro 1", "start engine-2", "put kokoro 2"], "once: at once");
+  events.length = 0;
+  alive.delete("engine-2");
+  await tick();
+  await tick();
+  assert.deepEqual(events, ["put kokoro 1"], "again: not yet");
+  state.t += 31_000;
+  await tick();
+  assert.deepEqual(events, ["put kokoro 1", "start engine-2", "put kokoro 2"]);
+});
+
 test("engines: when the queue moves to another engine, the first one's extras go before it grows", async () => {
   const { engines, tick, events, api } = await grown({ counts: { kokoro: 3 }, wanted: ["kitten"] });
   api.counts = { kitten: 3 };

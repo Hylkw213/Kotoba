@@ -177,6 +177,7 @@ void main() {
       'ready': item.ready,
       'failed': item.failed,
       'eta_s': item.etaS,
+      'waits_for_voice': item.waitsForVoice,
     });
   });
 

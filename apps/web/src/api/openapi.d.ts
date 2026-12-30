@@ -3398,6 +3398,11 @@ export interface components {
             total: number;
             /** Voice Id */
             voice_id: string | null;
+            /**
+             * Waits For Voice
+             * @default false
+             */
+            waits_for_voice: boolean;
         };
         /**
          * GenerationState

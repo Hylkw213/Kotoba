@@ -22,7 +22,8 @@
       "failed": 209,
       "fraction": 780.25,
       "remaining": 275,
-      "eta_s": 195.25
+      "eta_s": 195.25,
+      "waits_for_voice": true
     }
   ],
   "playing_item": {
@@ -37,7 +38,8 @@
     "failed": 209,
     "fraction": 780.25,
     "remaining": 275,
-    "eta_s": 195.25
+    "eta_s": 195.25,
+    "waits_for_voice": true
   },
   "rate_chunks_per_s": 529.25,
   "remaining_total": 889,
