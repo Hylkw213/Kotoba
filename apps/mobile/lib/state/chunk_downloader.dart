@@ -1282,6 +1282,7 @@ class BookDownloader extends ChangeNotifier {
         _staged = true;
         _saved = {};
         _bytes = 0;
+        _recount(old, const {});
       }
       if (_stopped) return null;
     }
