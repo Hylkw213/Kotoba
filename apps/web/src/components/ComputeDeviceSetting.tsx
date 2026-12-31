@@ -74,6 +74,19 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
     }
   }
 
+  // Kotoba runs on the CPU, and now stays there: nothing to restart for.
+  async function cancelGpu() {
+    setError(null);
+    try {
+      await bridge.cancelGpu?.();
+      const now = await bridge.get();
+      setInfo(now);
+      setSaved(now.choice);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   async function restart() {
     setRestarting(true);
     try {
@@ -121,7 +134,7 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
           {gpu.phase !== "downloading" && (
             <ButtonRow>
               {gpu.phase === "error" && (
-                <Button variant="quiet" onClick={() => void bridge.cancelGpu?.()}>
+                <Button variant="quiet" onClick={() => void cancelGpu()}>
                   Cancel
                 </Button>
               )}
@@ -143,7 +156,7 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
             fraction={gpu.fraction ?? 0}
             label={gpu.detail || "Getting ready to download…"}
             stage="Graphics card"
-            onCancel={() => void bridge.cancelGpu?.()}
+            onCancel={() => void cancelGpu()}
           />
         </div>
       )}

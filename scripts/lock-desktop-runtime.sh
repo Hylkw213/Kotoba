@@ -5,6 +5,9 @@
 #
 #   apps/desktop/runtime/requirements-cpu.txt   the api and Kokoro on ONNX
 #                                               Runtime: no torch (ADR 43)
+#   apps/desktop/runtime/requirements-reader.txt  the api alone, enough to open
+#                                               books: installed first, the rest
+#                                               behind the open window (ADR 58)
 #   apps/desktop/runtime/requirements-cpu-models.txt  what the other voice
 #                                               models need on top of it,
 #                                               installed when one is turned on
@@ -39,7 +42,7 @@ OUT_DIR="$REPO_ROOT/apps/desktop/runtime"
 CHECK=0
 UPGRADE=0
 case "${1:-}" in
-    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check) CHECK=1 ;;
     --upgrade) UPGRADE=1 ;;
     "") ;;
@@ -119,6 +122,23 @@ tqdm
 pydantic
 faster-whisper==1.2.1'
 
+# What the api and textpipe only import when it is needed: the sentence model
+# and the language tools. Reading does without until they are there
+# (apps/api/app/services/later_packages.py).
+NOT_FOR_READING='wtpsplit-lite
+ctranslate2
+sentencepiece
+simplemma
+jieba
+pypinyin
+fugashi
+unidic-lite
+numpy
+onnxruntime
+tokenizers
+huggingface-hub
+genanki'
+
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -133,6 +153,7 @@ print("\n".join(deps("packages/textpipe/pyproject.toml")))
 print("# api (apps/api/pyproject.toml); textpipe itself is installed from source")
 print("\n".join(d for d in deps("apps/api/pyproject.toml") if d != "textpipe"))
 EOF
+grep -vE "^($(echo "$NOT_FOR_READING" | paste -sd'|'))([^a-z0-9-]|\$)" "$work/requirements.in" > "$work/reader.in"
 { cat "$work/requirements.in"; echo "# kokoro engine on ONNX Runtime"; echo "$KOKORO_ONNX_DEPS"; } > "$work/base.in"
 { echo "# kokoro engine (engines/kokoro/Dockerfile)"; echo "$KOKORO_DEPS"; } >> "$work/requirements.in"
 { echo "# kitten, zonos, voxcpm engines and the aligner"; echo "$EXTRA_ENGINE_DEPS"; } >> "$work/requirements.in"
@@ -163,6 +184,8 @@ compile requirements.in cpu-all.txt cpu
 # ... then the base at those versions, and what is left.
 python3 "$REPO_ROOT/scripts/split-lock.py" --pins < "$work/cpu-all.txt" > "$work/cpu-pins.txt"
 compile base.in requirements-cpu.txt cpu "" cpu-pins.txt
+echo "==> resolving reader"
+compile reader.in requirements-reader.txt cpu "" cpu-pins.txt
 python3 "$REPO_ROOT/scripts/split-lock.py" "$work/cpu-all.txt" "$work/requirements-cpu.txt" "$work/requirements-nodeps.txt" \
     > "$work/requirements-cpu-models.txt"
 echo "==> resolving rocm7.2"
@@ -172,7 +195,7 @@ compile requirements.in requirements-cuda.txt cu130
 echo "==> resolving cpu (windows)"
 compile base.in requirements-cpu-windows.txt cpu x86_64-pc-windows-msvc
 
-FILES=(requirements-cpu.txt requirements-cpu-models.txt requirements-rocm.txt requirements-cuda.txt requirements-cpu-windows.txt requirements-nodeps.txt)
+FILES=(requirements-reader.txt requirements-cpu.txt requirements-cpu-models.txt requirements-rocm.txt requirements-cuda.txt requirements-cpu-windows.txt requirements-nodeps.txt)
 if [ "$CHECK" -eq 1 ]; then
     stale=0
     for f in "${FILES[@]}"; do

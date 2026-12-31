@@ -31,6 +31,7 @@ import {
   type PlayerRuntime,
 } from "../playerRuntime";
 import { chunkForSentence, hasPlayableAfter, sentenceRangesForChunk } from "../textIndex";
+import { play } from "../playerActions";
 import { ensurePrefetcherForSettings, refreshChunkDurations } from "./usePrefetch";
 
 /** `MediaElementEngine`'s `mediaSourceFactory` dependency -- reads the
@@ -156,9 +157,11 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
   // --- Set up engine/highlighter once per opened, ready document. ---
   useEffect(() => {
     if (!doc || !isReadable(doc) || !text || chunkCount === 0) return;
-    if (rt.docId === doc.id && rt.engine) return;
+    // The audio store is empty when the same book came back with another text.
+    if (rt.docId === doc.id && rt.engine && useAudioStore.getState().docId === doc.id) return;
+    const goOn = rt.docId === doc.id && !!rt.engine && isActivePlaybackState(rt.engine.getState());
     rt.docId = doc.id;
-    rt.resume = { kind: "new" };
+    rt.resume = { kind: goOn ? "moved" : "new" };
     rt.readWithoutVoice = false;
     rt.playFrom = null;
     rt.lastSettingsKey = null;
@@ -368,6 +371,13 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
 
     if (doc.engine_id && doc.voice_id) {
       ensurePrefetcherForSettings(rt, doc);
+    }
+    if (goOn) {
+      // With the new text of the same book. Armed here too: the state can come
+      // back to what it was before the effect above sees another one.
+      rt.prefetcher?.arm();
+      void api.postSynthesisResume(doc.id).catch(() => {});
+      void play(rt);
     }
 
     // No cleanup here on purpose: this effect re-runs whenever `text` or the

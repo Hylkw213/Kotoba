@@ -124,7 +124,10 @@ def _finalize_images(raw: RawDocument, assets_dir: Path | None) -> None:
                     assets_path.mkdir(parents=True, exist_ok=True)
                     out_file = assets_path / f"{h}.{ext}"
                     if not out_file.exists():
-                        out_file.write_bytes(box.image_data)
+                        # Never half of one: the next run would take it for whole.
+                        part = out_file.with_suffix(".tmp")
+                        part.write_bytes(box.image_data)
+                        part.replace(out_file)
             box.image_path = path_by_hash[h]
 
 

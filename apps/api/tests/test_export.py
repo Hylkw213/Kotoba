@@ -1327,6 +1327,26 @@ async def test_startup_resumes_interrupted_export_with_same_id(data_dir, tmp_pat
     await db.close()
 
 
+async def test_an_export_waits_for_the_graphics_card_that_is_still_coming(data_dir, tmp_path, monkeypatch):
+    db, bus, mgr = await _make_ctx(tmp_path, [FakeEngine("kokoro", "http://kokoro.test", coresident=True)])
+    try:
+        await _insert_doc(db, DOC_ID)
+        params = {"format": "mp3", "engine_id": "voxcpm", "voice_id": "v", "speed": 1.0}
+        async with db.transaction() as tx:
+            await tx.execute(
+                "INSERT INTO jobs (id, doc_id, kind, status, params_json, created_at) VALUES ('j', ?, 'export', 'running', ?, '')",
+                (DOC_ID, json.dumps(params)),
+            )
+        monkeypatch.setenv("KOTOBA_CARD_LATER", "1")
+        assert await export.resume_interrupted_exports(db=db, bus=bus, engines=mgr, background_tasks=set()) == 0
+        assert (await _job(db, "j"))["status"] == "pending"
+        assert await export.cancel_waiting(db, bus, DOC_ID, "j")
+        assert (await _job(db, "j"))["status"] == "cancelled"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
 async def test_after_an_update_a_resumed_export_has_only_the_new_pronunciation(data_dir, tmp_path, monkeypatch):
     """The books' text is brought up to date in the background (ADR 56). An
     export took all the audio there was before that."""

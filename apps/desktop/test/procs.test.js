@@ -421,3 +421,11 @@ test("procs: the api gets KOTOBA_LOG_DIR and KOTOBA_APP_VERSION when given", () 
   assert.equal(api.env.KOTOBA_LOG_DIR, "/logs");
   assert.equal(api.env.KOTOBA_APP_VERSION, "9.9.9");
 });
+
+test("procs: tells the api that the voice comes later, and where its packages will be (ADR 0058)", () => {
+  const base = { python: "/py", apiSock: "/r/api.sock", engineSock: "/r/engine.sock", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h" };
+  const api = (later) => processSpecs({ ...base, later }).find((s) => s.name === "api").env;
+  assert.deepEqual([api(null).KOTOBA_SETUP_PENDING, api(null).KOTOBA_LATER_PACKAGES], [undefined, undefined]);
+  assert.deepEqual([api({ sitePackages: "/v/lib" }).KOTOBA_SETUP_PENDING, api({ sitePackages: "/v/lib" }).KOTOBA_LATER_PACKAGES], ["1", "/v/lib"]);
+  assert.equal(api({ sitePackages: null }).KOTOBA_LATER_PACKAGES, undefined);
+});

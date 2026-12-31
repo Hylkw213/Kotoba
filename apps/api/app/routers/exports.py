@@ -34,6 +34,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+from app.config import unknown_engine
 from app.models import ExportStarted, ExportTimeline, Job, VoiceId
 from app.services.documents import fetch_doc_row
 from app.services import audio_retention, chunk_store, export, mixed_voices
@@ -157,7 +158,7 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> Ex
 
     engines_mgr = request.app.state.engines
     if engine_id not in engines_mgr.configs:
-        raise HTTPException(400, f"unknown engine {engine_id!r}")
+        raise HTTPException(400, unknown_engine(engine_id))
 
     chapter_ids: list[str] | None = None
     chapters_label: str | None = None
@@ -270,6 +271,8 @@ async def cancel_export_endpoint(job_id: str, request: Request) -> dict:
         raise HTTPException(409, f"export {job_id!r} is not running (status={row['status']!r})")
 
     if not export.cancel_export(job_id):
+        if await export.cancel_waiting(db, request.app.state.bus, row["doc_id"], job_id):
+            return {"job_id": job_id, "status": "cancelling"}
         raise HTTPException(409, f"export {job_id!r} is not currently running")
     return {"job_id": job_id, "status": "cancelling"}
 

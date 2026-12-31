@@ -42,6 +42,8 @@ def test_unavailable_models_come_with_the_reason(monkeypatch):
     assert unavailable_engines() == []
     monkeypatch.setenv("KOTOBA_DEVICE", "cpu")
     assert [(c.id, r) for c, r in unavailable_engines()] == [("voxcpm", "needs_gpu")]
+    monkeypatch.setenv("KOTOBA_CARD_LATER", "1")
+    assert [(c.id, r) for c, r in unavailable_engines()] == [("voxcpm", "card_later")]
     monkeypatch.setenv("KOTOBA_ENGINES", "kokoro")  # Windows
     assert [(c.id, r) for c, r in unavailable_engines()] == [
         ("kitten", "not_offered"), ("zonos", "not_offered"), ("voxcpm", "not_offered"),

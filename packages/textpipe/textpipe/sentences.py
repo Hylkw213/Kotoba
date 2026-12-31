@@ -12,7 +12,9 @@ present, used only if wtpsplit-lite fails to import or its model can't be
 fetched (offline, etc).
 
 Set the ``TEXTPIPE_SENTENCE_BACKEND`` environment variable to ``wtpsplit``
-or ``punkt`` to force a backend (mainly for tests); default is ``auto``.
+or ``punkt`` to force a backend; default is ``auto``. ``punkt`` then uses no
+network and no data (the tokenizer below is the untrained one): the desktop app
+sets it while the model is still being downloaded.
 
 The model's time is proportional to the amount of text and nearly the same
 per call, so `split_many` runs one paragraph per thread, each with a model
@@ -125,10 +127,7 @@ class _WindowByWindow:
         return {"logits": np.concatenate(list(map(run, windows) if in_pool else _pool().map(run, windows)))}
 
 
-def _load_punkt():
-    global _punkt_tokenizer
-    if _punkt_tokenizer is not None:
-        return _punkt_tokenizer
+def _fetch_punkt_data() -> None:
     import nltk
 
     data_dir = _nltk_data_dir()
@@ -140,6 +139,14 @@ def _load_punkt():
         nltk.data.find("tokenizers/punkt_tab")
     except LookupError:
         nltk.download("punkt_tab", download_dir=nltk_path, quiet=True)
+
+
+def _load_punkt():
+    global _punkt_tokenizer
+    if _punkt_tokenizer is not None:
+        return _punkt_tokenizer
+    if os.environ.get("TEXTPIPE_SENTENCE_BACKEND") != "punkt":
+        _fetch_punkt_data()
     from nltk.tokenize.punkt import PunktSentenceTokenizer
 
     extra_abbrev = {

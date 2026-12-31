@@ -332,6 +332,7 @@ async def test_parts_wait_for_room_on_the_graphics_card(book, made, monkeypatch)
             engines._no_room.clear()
         await sleep(0)
 
+    monkeypatch.setattr(engines, "_look_for_room", lambda _instance: None)  # there is no card here
     engines._no_room.add("kokoro")
     monkeypatch.setattr(voice_making, "asyncio", SimpleNamespace(sleep=nap, to_thread=asyncio.to_thread))
     await voice_making.make_pending(book.app, DOC)

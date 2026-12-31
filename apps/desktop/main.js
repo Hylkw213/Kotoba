@@ -37,6 +37,8 @@ const earlyApiMod = require("./src/earlyapi");
 const endpointMod = require("./src/endpoint");
 const gpuMod = require("./src/gpu");
 const gpuSetupMod = require("./src/gpusetup");
+const laterSetupMod = require("./src/latersetup");
+const startPlanMod = require("./src/startplan");
 const rocmpruneMod = require("./src/rocmprune");
 const hostdepsMod = require("./src/hostdeps");
 const openFilesMod = require("./src/openfiles");
@@ -151,16 +153,23 @@ let updates = null; // src/updates.js: "Check for updates", weekly only if turne
 let updateInstaller = null; // src/updateinstall.js: "Install", only on a click (ADR 0047)
 let restartIntoInstaller = false; // Windows: "Restart to update" was pressed
 let activeFlavor = null; // the runtime flavor this launch runs on (src/gpu.js), once detected
-// First-run setup (building the Python runtime, fetching models) happens
-// with the app window already open and a progress popup over it, not on the
-// splash: setupMode is true from the moment that window opens until the api
-// answers. The popup lives in the web app (SetupDialog.tsx) and reads
-// lastStatus / "kotoba:setup:status" through app-preload.js.
+// A first run, or an update that needs other packages (ADR 0058). The window is
+// open from the start. setupMode is true until the api answers: what takes time
+// then is the small runtime for reading (on Windows: all of it). The voice and
+// the text models come after that, behind the window in use (`laterSetup`).
+// The page says how both go (SetupNotice.tsx; SetupDialog.tsx for what stops
+// it) and reads it through app-preload.js: `setupStatus`, "kotoba:setup:status".
 let setupMode = false;
-// Setup also runs after an update that needs new packages, or another device
-// picked in Settings: then there is a library already, and the popup mustn't
-// welcome anyone (`returning` in its status).
+let setupStatus = /** @type {Record<string, any>} */ ({ phase: "ready" });
+let laterSetup = null; // src/latersetup.js
+// Programs of the system that aren't there (src/hostdeps.js), for the page.
+let programsNotice = null;
+// Whether there is a library already (`library` in its status): then the page
+// mustn't ask for one. And whether Kotoba ever worked here (`returning`): the
+// first start makes the library's file before the voice is there, so one that
+// was cut off has that too.
 let hadLibrary = false;
+let returning = false;
 let lastStatus = { phase: "progress", text: "Starting…" };
 let setupAbort = null; // AbortController for the resumable downloads (src/wheels.js)
 let gpuSetup = null; // offers and installs the graphics card's runtime while this launch runs on the CPU (src/gpusetup.js)
@@ -205,15 +214,19 @@ function sendStatus(payload) {
   if (splashWin && !splashWin.isDestroyed()) {
     splashWin.webContents.send("kotoba:status", payload);
   }
-  if (setupMode && appWin && !appWin.isDestroyed()) {
-    appWin.webContents.send("kotoba:setup:status", payload);
-  }
+  if (setupMode) sendSetup({ ...payload, stage: "opening", ...(WIN ? { blocking: true } : {}) });
+}
+
+// `stage`: "opening" (no book can be opened yet) or "voice".
+function sendSetup(status) {
+  setupStatus = { ...status, ...(hadLibrary ? { library: true } : {}), ...(returning ? { returning: true } : {}), ...(programsNotice ? { programs: programsNotice } : {}) };
+  if (appWin && !appWin.isDestroyed()) appWin.webContents.send("kotoba:setup:status", setupStatus);
 }
 
 // `extra`: { fraction (0..1, or null for "no idea"), detail, resumed } for
 // the setup popup; splash.html shows only the text.
 function progress(text, extra = {}) {
-  sendStatus({ phase: "progress", text, fraction: null, detail: "", ...(hadLibrary ? { returning: true } : {}), ...extra });
+  sendStatus({ phase: "progress", text, fraction: null, detail: "", ...extra });
 }
 
 // Quit is always offered alongside whatever's retryable, so a stuck error
@@ -334,10 +347,11 @@ function prefetchDone(modelsDir) {
 
 // huggingface_hub resumes its own `.incomplete` files, so an interrupted
 // prefetch continues too.
-async function prefetch(python, modelsDir) {
+async function prefetch(python, modelsDir, signal = undefined) {
   const marker = path.join(modelsDir, PREFETCH_MARKER);
   if (fs.existsSync(marker)) return;
   const result = await runMod.run(python, ["-c", PREFETCH_PY], {
+    signal,
     // Plain HTTP: as fast for one file, and the file on disk grows steadily
     // (src/setupmodels.js reads the progress off it), which Xet's doesn't.
     env: { HF_HOME: path.join(modelsDir, "hf"), NLTK_DATA: path.join(modelsDir, "nltk_data"), HF_HUB_DISABLE_XET: "1" },
@@ -425,12 +439,10 @@ function createAppWindow({ show = false } = {}) {
 }
 
 // First run (or one that was closed halfway through setup): show the app
-// right away, with the setup popup over it, instead of the splash. The web
-// build is served from disk (schemeCtx without a socket: /api/* answers 503
-// until the api is up, src/scheme.js), so the page loads before any Python
-// exists. Returns false if the window couldn't be shown (fail() was called
+// right away. The web build is served from disk, so the page loads before any
+// Python exists. Returns false if the window couldn't be shown (fail() was called
 // or the app is quitting).
-async function openAppForSetup(paths) {
+async function openAppForSetup(ctx) {
   if (DEV_SERVER && !(await waitForDevServer(DEV_SERVER, 30_000))) {
     if (quitting) return false;
     fail("The Vite dev server isn't answering", `Nothing answered at ${DEV_SERVER} within 30 s. Start it with \`cd apps/web && npm run dev\` (or use \`just dev-app\`).`);
@@ -438,7 +450,7 @@ async function openAppForSetup(paths) {
   }
   await electronReady;
   if (quitting) return false;
-  schemeCtx = { socketPath: null, distDir: paths.staticDir, coverCache: null };
+  schemeCtx = ctx;
   setupMode = true;
   const win = createAppWindow();
   await win.webContents.session.clearCache();
@@ -481,6 +493,23 @@ async function findMissingPrograms() {
 // While the "missing programs" screen is up: start again as soon as
 // something on the list has been installed, without waiting for the button.
 let missingTimer = null;
+// The same with the window in use: only the notice changes. The api and the
+// voice look for these programs each time they need one.
+function noticeMissingPrograms(missing) {
+  clearTimeout(missingTimer);
+  const report = missing.length ? hostdepsMod.missingReport(missing, { osRelease: osRelease() }) : null;
+  const next = report && { text: report.text, detail: report.detail, command: report.command };
+  if (JSON.stringify(next) !== JSON.stringify(setupStatus.programs ?? null)) {
+    programsNotice = next;
+    const { programs: _before, ...status } = setupStatus;
+    sendSetup(status);
+  }
+  if (!missing.length) return;
+  missingTimer = setTimeout(async () => {
+    const now = await findMissingPrograms().catch(() => missing);
+    if (!quitting && !starting) noticeMissingPrograms(now);
+  }, 10_000);
+}
 function watchMissingPrograms(before) {
   clearTimeout(missingTimer);
   missingTimer = setTimeout(async () => {
@@ -527,6 +556,7 @@ async function openAppWindow() {
 // wholesale on retry: every step is cheap to re-check and re-verifying
 // from the top avoids a matrix of "resume from step N" bugs for an
 // uncommon path.
+let letWaitingThrough = () => {}; // the open page's requests, during setup
 let starting = false; // start() in flight: a second one would orphan the first's processes
 async function start() {
   if (starting) {
@@ -544,6 +574,12 @@ async function start() {
     // A hidden window left over from an earlier attempt that failed. (A
     // visible one is the setup popup's window: Retry keeps using it.)
     if (appWin && !appWin.isDestroyed() && !appWin.isVisible()) appWin.destroy();
+    if (laterSetup) {
+      await laterSetup.stop();
+      laterSetup = null;
+      setupStatus = { phase: "ready" };
+      if (bail()) return;
+    }
     if (procs) {
       // Retry after a crash or a failed start: stop whatever's left first.
       if (engines) engines.stop();
@@ -552,10 +588,9 @@ async function start() {
       if (bail()) return;
     }
 
-    // Windows' search path comes out of this check, so there it goes first; so
-    // does a first run, before it downloads anything. Any other start has its
-    // window and its api first: tesseract takes a moment to say which
-    // languages it has.
+    // Windows' search path comes out of this check, so there it goes first. Any
+    // other start has its window and its api first: tesseract takes a moment to
+    // say which languages it has, and books can be read without any of them.
     progress("Checking required programs…");
     const programsMissing = async () => {
       const missing = await findMissingPrograms();
@@ -586,7 +621,10 @@ async function start() {
       if (!problem) throw err;
       return fail(problem.text, "", problem);
     }
-    if (!setupMode) hadLibrary = fs.existsSync(path.join(paths.dataDir, "app.sqlite"));
+    if (!setupMode) {
+      hadLibrary = fs.existsSync(path.join(paths.dataDir, "app.sqlite"));
+      returning = hadLibrary && runtimeMod.hasRuntime(paths.runtimeDir);
+    }
     // A new user starts on the CPU, whatever the computer has (src/gpusetup.js).
     const onCpu = gpuSetupMod.firstStartOnCpu({
       settings: readSettings(),
@@ -605,29 +643,12 @@ async function start() {
       offerGpu = false;
     }
     const gpuInfo = gpuMod.detectHost({ choice: gpuMod.choiceFromSettings({ ...readSettings(), ...onCpu }) });
-    activeFlavor = gpuInfo.flavor;
     fallbackFrom = gpuInfo.fallbackFrom || null;
     if (fallbackFrom) console.log(`[kotoba] no ${fallbackFrom} GPU found; running on the CPU`);
-    if (gpuInfo.flavor === "rocm-no-access") {
-      const help = gpuMod.permissionHelp();
-      return fail("Kotoba can't use your AMD GPU yet", help.detail, {
-        command: help.command,
-        buttons: [
-          { id: "retry", label: "Check again" },
-          { id: "use-cpu", label: "Use CPU instead" },
-        ],
-      });
-    }
-    const cxx = gpuInfo.flavor === "rocm" ? gpuMod.missingCxxHeaders({ osRelease: osRelease() }) : null;
-    if (cxx) {
-      return fail("Your AMD GPU needs one more thing", cxx.detail, {
-        command: cxx.command,
-        buttons: [
-          { id: "retry", label: "Check again" },
-          { id: "use-cpu", label: "Use CPU instead" },
-        ],
-      });
-    }
+    // What the card needs of the user first: the CPU does the work until then,
+    // and the page says so (GpuBanner.tsx).
+    const cardHelp = (flavor) =>
+      flavor === "rocm-no-access" ? gpuMod.permissionHelp() : flavor === "rocm" ? gpuMod.missingCxxHeaders({ osRelease: osRelease() }) : null;
 
     overlay = overlayMod.createOverlay({ dir: paths.socketDir, fs });
     // Linux only: the Docker version never ran on Windows (and Windows has
@@ -667,22 +688,42 @@ async function start() {
       }
     }
 
-    const runtime = runtimeMod.createRuntime({
-      baseDir: paths.runtimeDir,
-      flavor: gpuInfo.flavor,
-      lockDir: paths.lockDir,
-      uv,
-      run: runMod.run,
-      vcRuntimeDir: bundledTools ? bundledTools.vcRuntime : null,
-      gpuTargets: gpuInfo.flavor === "rocm" ? rocmpruneMod.detectTargets() : [],
+    const makeRuntime = (flavor, signal = undefined) =>
+      runtimeMod.createRuntime({
+        baseDir: paths.runtimeDir,
+        flavor,
+        lockDir: paths.lockDir,
+        uv,
+        run: signal ? (cmd, args, options) => runMod.run(cmd, args, { ...options, signal }) : runMod.run,
+        vcRuntimeDir: bundledTools ? bundledTools.vcRuntime : null,
+        gpuTargets: flavor === "rocm" ? rocmpruneMod.detectTargets() : [],
+      });
+    const plan = startPlanMod.planStart({
+      wanted: gpuInfo.flavor,
+      blocked: !!cardHelp(gpuInfo.flavor),
+      ready: (flavor) => makeRuntime(flavor).isReady(),
+      modelsReady: prefetchDone(paths.modelsDir),
+      forced: !!process.env.KOTOBA_FLAVOR,
+      reload: !!DEV_SERVER,
     });
-    if (gpuInfo.flavor !== "cpu") gpuSetup = null;
-    if (!gpuSetup && gpuInfo.flavor === "cpu" && !process.env.KOTOBA_FLAVOR) {
+    const { flavor, needRuntime, needModels, behindWindow } = plan;
+    activeFlavor = flavor;
+    const runtime = makeRuntime(flavor);
+    // What the api runs from: the whole runtime, or until that is there the few
+    // packages that opening books takes.
+    const reader = needRuntime && behindWindow ? makeRuntime("reader") : null;
+    const apiRuntime = reader ?? runtime;
+    // The card picked in Settings, or the one that is found.
+    const cardFlavor = () => {
+      const choice = gpuMod.choiceFromSettings(readSettings());
+      return gpuMod.detectHost({ choice: choice === "cpu" ? "auto" : choice }).flavor;
+    };
+    if (flavor !== "cpu") gpuSetup = null;
+    if (!gpuSetup && flavor === "cpu" && !process.env.KOTOBA_FLAVOR) {
       gpuSetup = gpuSetupMod.createGpuSetup({
-        detect: () => gpuMod.detectHost().flavor,
-        help: (flavor) =>
-          flavor === "rocm-no-access" ? gpuMod.permissionHelp() : flavor === "rocm" ? gpuMod.missingCxxHeaders({ osRelease: osRelease() }) : null,
-        createRuntime: (flavor, signal) => gpuRuntime(paths, uv, flavor, signal),
+        detect: cardFlavor,
+        help: cardHelp,
+        createRuntime: (f, signal) => gpuRuntime(paths, uv, f, signal),
         readSettings,
         writeSettings,
         explain: (err) => setupFailMod.setupFailScreen(err, { dir: paths.runtimeDir }).advice,
@@ -692,63 +733,103 @@ async function start() {
         log: (m) => console.log(`[kotoba] ${m}`),
       });
     }
-    const needRuntime = !runtime.isReady();
-    const needModels = !prefetchDone(paths.modelsDir);
+    if (plan.cardLater) {
+      console.log(`[kotoba] the graphics card (${gpuInfo.flavor}) isn't ready to use; running on the CPU until it is`);
+      // Before gc() below, which keeps what was downloaded for it.
+      try {
+        if (!cardHelp(gpuInfo.flavor)) writeSettings({ gpuDownload: gpuInfo.flavor });
+      } catch (err) {
+        console.warn(`[kotoba] couldn't save the settings: ${err.message}`);
+      }
+    }
+    // Resolves once the api answers. The page may ask for its books before.
+    const answering = new Promise((resolve) => (letRequestsThrough = resolve));
+    const coverCache = schemeMod.createCoverCache({ dir: pathsMod.coverCacheDir({ env: process.env, homeDir: os.homedir() }) });
     setupWhere = needRuntime ? { dir: paths.runtimeDir, needBytes: runtime.setupBytes } : { dir: paths.runtimeDir };
     if (needRuntime || needModels) {
-      if (!hadLibrary) offerGpu = false; // also when setup was cut off before
-      if (!WIN && (await programsMissing())) return;
-      if (bail()) return;
-    }
-    if ((needRuntime || needModels) && !setupMode) {
-      if (!(await openAppForSetup(paths))) return;
+      if (!returning) offerGpu = false; // also when setup was cut off before
+      if (!setupMode) {
+        // On Windows the api has no address yet: /api/* answers 503 until then.
+        const ctx = WIN
+          ? { socketPath: null, distDir: paths.staticDir, coverCache: null }
+          : { socketPath: paths.apiSock, distDir: paths.staticDir, coverCache, apiReady: answering };
+        if (!(await openAppForSetup(ctx))) return;
+      } else if (!WIN) {
+        // Retry: the requests of the page that is open wait for the start before
+        // this one, which let nothing through.
+        const before = letWaitingThrough;
+        void answering.then(() => before());
+      }
+      letWaitingThrough = letRequestsThrough;
     }
     // Without any network, say so now: uv keeps trying for 45 seconds.
-    if ((needRuntime || needModels) && !net.isOnline()) {
-      throw Object.assign(new Error("This computer isn't connected to a network."), { code: "ENETUNREACH" });
-    }
-    // One bar over both, by what each downloads.
-    let runtimeShare = 0;
-    let resumed = false;
-    if (needRuntime) {
+    const online = () => {
+      if (!net.isOnline()) throw Object.assign(new Error("This computer isn't connected to a network."), { code: "ENETUNREACH" });
+    };
+    let readerIsNew = false;
+    if (reader && !reader.isReady()) {
+      setupWhere = { dir: paths.runtimeDir, needBytes: reader.setupBytes };
+      online();
       progress("Getting ready to download…", { fraction: 0 });
       setupAbort = new AbortController();
-      await runtime.install({
-        signal: setupAbort.signal,
-        afterBytes: needModels ? setupModelsMod.MODELS_BYTES : 0,
-        onProgress: ({ text, ...p }) => {
-          runtimeShare = p.fraction;
-          resumed = p.resumed;
-          progress(text, p);
-        },
-      });
+      readerIsNew = !fs.existsSync(path.join(paths.runtimeDir, "cache"));
+      await reader.install({ signal: setupAbort.signal, onProgress: ({ text, ...p }) => progress(text, p) });
+      setupAbort = null;
+      if (bail()) return;
+    }
+    // The rest of what is needed: one bar over both, by what each downloads.
+    const installRest = async ({ signal, onProgress }) => {
+      const rt = makeRuntime(flavor, signal);
+      let share = 0;
+      let resumed = false;
+      setupWhere = needRuntime ? { dir: paths.runtimeDir, needBytes: rt.setupBytes } : { dir: paths.runtimeDir };
+      online();
+      if (needRuntime && !rt.isReady()) {
+        await rt.install({
+          signal,
+          afterBytes: needModels ? setupModelsMod.MODELS_BYTES : 0,
+          afterReader: readerIsNew,
+          onProgress: (p) => {
+            share = p.fraction;
+            resumed = p.resumed;
+            onProgress(p);
+          },
+        });
+      }
+      if (signal.aborted) return;
+      if (needModels) {
+        await setupModelsMod.trackModels({
+          modelsDir: paths.modelsDir,
+          download: () => prefetch(rt.python, paths.modelsDir, signal),
+          from: share,
+          resumed,
+          onProgress,
+        });
+      }
+    };
+    if ((needRuntime || needModels) && !behindWindow) {
+      progress("Getting ready to download…", { fraction: 0 });
+      setupAbort = new AbortController();
+      await installRest({ signal: setupAbort.signal, onProgress: ({ text, ...p }) => progress(text, p) });
       setupAbort = null;
       if (bail()) return;
     }
     // Every start, not only after an install: what a locked file kept from
     // being removed last time (Windows) goes now. Never fails startup.
     // The graphics card's runtime can be half installed: see src/gpusetup.js.
-    const installing = gpuSetupMod.keptDownload({
-      installing: readSettings().gpuDownload,
-      active: gpuInfo.flavor,
-      detected: gpuMod.detectHost().flavor,
-    });
-    const leftover = runtime.gc({ installing: installing ? path.basename(gpuRuntime(paths, uv, installing).venvDir) : null });
-    if (leftover.length) console.log(`[kotoba] couldn't remove from the runtime dir yet: ${leftover.join(", ")}`);
-    // A ROCm runtime installed before it was shrunk to this computer's GPU
-    // (src/rocmprune.js): shrink it now, once (~7 GB).
-    const freed = runtime.shrink();
-    if (freed) console.log(`[kotoba] removed ${(freed / 1e9).toFixed(1)} GB of GPU code for other GPUs from the runtime`);
-
-    if (needModels) {
-      await setupModelsMod.trackModels({
-        modelsDir: paths.modelsDir,
-        download: () => prefetch(runtime.python, paths.modelsDir),
-        from: runtimeShare,
-        resumed,
-        onProgress: ({ text, ...p }) => progress(text, p),
+    // Not while something still has to be installed, which can use what is there.
+    if (!behindWindow) {
+      const installing = gpuSetupMod.keptDownload({
+        installing: readSettings().gpuDownload,
+        active: flavor,
+        detected: cardFlavor(),
       });
-      if (bail()) return;
+      const leftover = runtime.gc({ installing: installing ? path.basename(gpuRuntime(paths, uv, installing).venvDir) : null });
+      if (leftover.length) console.log(`[kotoba] couldn't remove from the runtime dir yet: ${leftover.join(", ")}`);
+      // A ROCm runtime installed before it was shrunk to this computer's GPU
+      // (src/rocmprune.js): shrink it now, once (~7 GB).
+      const freed = runtime.shrink();
+      if (freed) console.log(`[kotoba] removed ${(freed / 1e9).toFixed(1)} GB of GPU code for other GPUs from the runtime`);
     }
 
     // Where the api and the engine listen (src/endpoint.js): their unix
@@ -774,7 +855,7 @@ async function start() {
     // On a CPU they need more than the base runtime has: installed when the
     // first one is turned on (ADR 43).
     const modelPackages =
-      gpuInfo.flavor === "cpu" && offered.length
+      flavor === "cpu" && offered.length
         ? runtimeMod.createModelPackages({ baseDir: paths.runtimeDir, lockDir: paths.lockDir, uv, run: runMod.run, python: runtime.python })
         : null;
     const early = await earlyApiMod.connect(earlyApi);
@@ -782,11 +863,13 @@ async function start() {
     const p = procsMod.createProcs({
       specs: procsMod.processSpecs({
         modelSocks,
-        python: runtime.python,
+        python: apiRuntime.python,
+        cardLater: plan.cardLater,
+        later: behindWindow ? { sitePackages: reader ? runtime.sitePackages : null } : null,
         apiSock: apiEp,
         engineSock: engineEp,
         pythonPath: paths.pythonPath,
-        flavor: gpuInfo.flavor,
+        flavor,
         dataDir: paths.dataDir,
         modelsDir: paths.modelsDir,
         staticDir: paths.staticDir,
@@ -802,7 +885,9 @@ async function start() {
       apiSock: apiEp,
       engineSock: engineEp,
       engineSocks: WIN ? [engineEp] : Object.values(paths.engineSocks).flat(),
-      venvDir: runtime.venvDir,
+      // Any of them: a start that was killed can have had its api in the one
+      // for reading and its engine in another.
+      venvDir: path.join(paths.runtimeDir, "venv-"),
       logDir: paths.logDir,
       pidFile: paths.pidFile,
       spawn: earlyApiMod.spawnWith(early, { spawn, isAlive: procsMod.defaultIsAlive }),
@@ -814,7 +899,7 @@ async function start() {
           ? () => schemeMod.requestOverSocket(apiEp, { method: "POST", path: "/api/shutdown", token: TOKEN, timeoutMs: 3000 })
           : null,
     });
-    const engineEnv = { python: runtime.python, pythonPath: paths.pythonPath, flavor: gpuInfo.flavor, dataDir: paths.dataDir, modelsDir: paths.modelsDir, homeDir: os.homedir(), token: TOKEN, baseEnv: childBaseEnv(), modelPackages: modelPackages?.dir };
+    const engineEnv = { python: runtime.python, pythonPath: paths.pythonPath, flavor, dataDir: paths.dataDir, modelsDir: paths.modelsDir, homeDir: os.homedir(), token: TOKEN, baseEnv: childBaseEnv(), modelPackages: modelPackages?.dir };
     engines = enginesMod.createEngines({
       procs: p,
       specFor: (engineId, name, sock) => procsMod.engineSpec({ ...engineEnv, engineId, name, sock }),
@@ -824,7 +909,7 @@ async function start() {
       offered,
       launched: WIN ? ["kokoro"] : [], // by p.up(), below
       // Several processes of one engine only help on a graphics card.
-      pools: !WIN && gpuMod.GPU_FLAVORS.includes(gpuInfo.flavor),
+      pools: !WIN && gpuMod.GPU_FLAVORS.includes(flavor),
       packages: modelPackages,
       freemem: os.freemem,
       log: (m) => console.log(`[kotoba] ${m}`),
@@ -839,9 +924,8 @@ async function start() {
     schemeCtx = {
       socketPath: apiEp,
       distDir: paths.staticDir,
-      coverCache: schemeMod.createCoverCache({ dir: pathsMod.coverCacheDir({ env: process.env, homeDir: os.homedir() }) }),
-      // The page may ask for its books before there is an api to answer.
-      apiReady: new Promise((resolve) => (letRequestsThrough = resolve)),
+      coverCache,
+      apiReady: answering,
     };
     // Windows: resolves once the engine has reported its port and the api
     // has been started with it (Linux: at once).
@@ -853,7 +937,7 @@ async function start() {
     startPhone();
     if (agentAccess) {
       agentAccess
-        .start({ base: path.dirname(paths.dataDir), sourceDir: paths.agentDir, python: runtime.python, socket: paths.agentSock })
+        .start({ base: path.dirname(paths.dataDir), sourceDir: paths.agentDir, python: apiRuntime.python, socket: paths.agentSock })
         .catch((err) => console.error("[kotoba] the kotoba command isn't available:", err.message));
     }
     await up;
@@ -872,7 +956,50 @@ async function start() {
     apiAnswered = true;
     letRequestsThrough();
     clearForcedDowngrade();
-    if (!WIN) earlyApiMod.remember(paths.runtimeDir, runtime.python);
+    if (!WIN && !reader) earlyApiMod.remember(paths.runtimeDir, runtime.python);
+
+    // Everything but reading.
+    const startVoice = () => {
+      engines.start();
+      // An update's setup can come in the middle of it. One that the card needs
+      // help with says so, unless the CPU was picked meanwhile.
+      const wanted = gpuMod.choiceFromSettings(readSettings()) !== "cpu";
+      if (plan.cardLater && wanted && cardHelp(gpuInfo.flavor)) void gpuSetup?.start();
+      else gpuSetup?.resume();
+    };
+    const checkPrograms = async () => {
+      const missing = await findMissingPrograms();
+      if (!bail() && p === procs) noticeMissingPrograms(missing);
+    };
+    if (behindWindow) {
+      const win = appWin;
+      if (!win || win.isDestroyed()) return;
+      setupMode = false;
+      if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
+      openFiles.ready();
+      updateChecker().start();
+      const say = (status) => sendSetup({ ...status, stage: "voice" });
+      say({ phase: "progress", text: "Getting ready to download…", fraction: 0, detail: "" });
+      laterSetup = laterSetupMod.createLaterSetup({
+        install: installRest,
+        explain: (err) => setupFailMod.setupFailScreen(err, setupWhere),
+        done: async () => {
+          const r = await schemeMod.requestOverSocket(apiEp, { method: "PUT", path: "/api/setup", token: TOKEN });
+          if (r.status !== 204) throw new Error(`PUT /api/setup -> ${r.status}`);
+          if (bail()) return;
+          earlyApiMod.remember(paths.runtimeDir, runtime.python);
+          console.log("[kotoba] the voice is installed");
+          startVoice();
+        },
+        onStatus: say,
+        log: (m) => console.log(`[kotoba] ${m}`),
+      });
+      void laterSetup.start();
+      void checkPrograms();
+      console.log("[kotoba] ready to read; downloading the voice");
+      if (fallbackFrom) warnCpuFallback(win, fallbackFrom);
+      return;
+    }
 
     if (setupMode && appWin && !appWin.isDestroyed()) {
       // Setup is done and the api answers: reload the page under the popup,
@@ -880,15 +1007,14 @@ async function start() {
       // that got one never retries).
       sendStatus({ phase: "ready", text: "Kotoba is ready", fraction: 1 });
       setupMode = false;
+      setupStatus = { phase: "ready" };
       await new Promise((r) => setTimeout(r, 400));
       if (bail() || !appWin || appWin.isDestroyed()) return;
       // After the reload, or the page that is going away could take the news.
       appWin.webContents.once("did-finish-load", () => openFiles.ready());
       appWin.webContents.reloadIgnoringCache();
-      engines.start();
+      startVoice();
       updateChecker().start();
-      // An update's setup can come in the middle of it.
-      gpuSetup?.resume();
       console.log("[kotoba] ready (after first-run setup)");
       if (fallbackFrom) warnCpuFallback(appWin, fallbackFrom);
       return;
@@ -900,11 +1026,9 @@ async function start() {
     if (!win || bail()) return;
     win.show();
     if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
-    if (!WIN && !needRuntime && !needModels && (await programsMissing())) return;
-    if (bail()) return;
-    engines.start();
+    startVoice();
     updateChecker().start();
-    gpuSetup?.resume();
+    if (!WIN) void checkPrograms();
     console.log("[kotoba] ready");
     if (fallbackFrom) warnCpuFallback(win, fallbackFrom);
   } catch (err) {
@@ -1008,6 +1132,7 @@ async function shutdown() {
   // quit during first-run setup doesn't orphan uv/python, and stop the big
   // wheel downloads (their .part files stay, for the next launch to resume).
   if (setupAbort) setupAbort.abort();
+  if (laterSetup) void laterSetup.stop();
   if (gpuSetup) gpuSetup.stop();
   if (engines) engines.stop(); // also stops installing the voice models' packages
   await runMod.killAll();
@@ -1051,15 +1176,16 @@ ipcMain.on("kotoba:action", (event, id, payload) => {
   runAction(id, payload);
 });
 
-// The same actions from the setup popup in the app window, only while
-// setup is showing (app-preload.js's kotobaDesktop.setup).
+// The same actions from the app window during setup; once books can be opened
+// only "try the download again" and "copy" (app-preload.js's kotobaDesktop.setup).
 ipcMain.on("kotoba:setup:action", (event, id, payload) => {
-  if (!setupMode || !fromAppWindow(event)) return;
-  runAction(id, payload);
+  if (!fromAppWindow(event)) return;
+  if (setupMode || id === "copy") runAction(id, payload);
+  else if (id === "retry") void laterSetup?.start();
 });
 ipcMain.handle("kotoba:setup:get", (event) => {
   if (!fromAppWindow(event)) throw new Error("not allowed");
-  return setupMode ? lastStatus : { phase: "ready" };
+  return setupStatus;
 });
 
 function runAction(id, payload) {

@@ -42,8 +42,8 @@ export interface KotobaDesktopBridge {
   /** Phone-companion bridge (see docs/phone-companion-plan.md). Optional
    * so a newer web build still runs inside an older desktop shell. */
   phone?: PhoneBridge;
-  /** First-run setup (the Python runtime and models download) shown as a
-   * popup over the app (`SetupDialog`). Optional like the others. */
+  /** What is downloaded after an install or an update (`SetupNotice`, and
+   * `SetupDialog` when it stops the app). Optional like the others. */
   setup?: SetupBridge;
 }
 
@@ -61,9 +61,19 @@ export interface SetupButton {
   label: string;
 }
 
-/** Where first-run setup is, as `apps/desktop/main.js` reports it. */
+/** How far getting Kotoba ready is, as `apps/desktop/main.js` reports it (ADR 58). */
 export interface SetupStatus {
   phase: "progress" | "error" | "ready";
+  /** "opening" (also when absent): no book can be opened yet. "voice": they
+   * can, and the voice is being downloaded behind the window. */
+  stage?: "opening" | "voice";
+  /** Nothing in the app works until this is done (Windows). */
+  blocking?: boolean;
+  /** An error that is tried again without anyone asking. */
+  retrying?: boolean;
+  /** Programs Kotoba uses that aren't on this computer. Books open without
+   * them. Can come with any phase. */
+  programs?: { text: string; detail: string; command?: string };
   /** What's happening now, or the error's headline. */
   text?: string;
   /** 0..1 over the whole setup; null/absent when there's no telling. */
@@ -73,9 +83,12 @@ export interface SetupStatus {
   detail?: string;
   /** Picking up an install an earlier launch didn't finish. */
   resumed?: boolean;
-  /** There is a library already: an update needs new packages, or another
+  /** Kotoba worked here before: an update needs new packages, or another
    * device was picked in Settings. Not a new user. */
   returning?: boolean;
+  /** There is a library already, also one that a first start made which was
+   * closed halfway. */
+  library?: boolean;
   /** On an error: what happened and what to do, in plain words (shown),
    * and the technical details (folded under "Show details"). When set, they
    * take the place of `detail` (main.js's fail(), #244 and #253). */

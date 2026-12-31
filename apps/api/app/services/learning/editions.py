@@ -27,7 +27,7 @@ import aiosqlite
 
 from app.config import get_data_dir, get_docs_dir
 from app.db import Database
-from app.services import doc_language
+from app.services import doc_language, later_packages
 from app.services.documents import now_iso
 from app.services.events import GLOBAL_TOPIC, REMOTE_TOPIC, EventBus
 from app.services.learning import assets, reference, translate, worker
@@ -292,6 +292,7 @@ class LearningEditions:
     # -- the jobs ----------------------------------------------------------
 
     async def _loop(self) -> None:
+        await later_packages.wait()
         while True:
             await self._wake.wait()
             self._wake.clear()

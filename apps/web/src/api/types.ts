@@ -890,7 +890,7 @@ export interface LogsLocation {
 export type VoiceModelState = "off" | "starting" | "downloading" | "loading" | "ready" | "error" | "unavailable";
 /** Why a model can't run here: no graphics card for a GPU-only model, or
  * the app can't start it on this platform yet (Windows). */
-export type ModelUnavailable = "needs_gpu" | "not_offered";
+export type ModelUnavailable = "needs_gpu" | "card_later" | "not_offered";
 
 export interface VoiceModel {
   id: string;

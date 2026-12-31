@@ -758,8 +758,8 @@ async def test_pdf_figures_extracted_as_images_and_served(client, data_dir):
 
 async def test_reextract_clears_stale_images_directory(client, data_dir):
     """A re-extraction must not leave behind image files the new
-    extraction no longer references -- `_run_pipeline_in_worker` clears
-    `images/` before re-running the pipeline (see services/extraction.py).
+    extraction no longer references -- `_run_pipeline_in_worker` removes
+    them once the new text is there (see services/extraction.py).
     Simulated here by dropping in a fake stray file before reextracting a
     plain PDF with no figures at all (outline.pdf) and confirming it's
     gone afterward."""

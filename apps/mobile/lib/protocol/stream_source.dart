@@ -71,7 +71,8 @@ abstract class ChunkSource {
   Future<BookText?> bookText() async => null;
 
   /// Opus bytes, or null while the chunk is not synthesized. Throws
-  /// [StreamOffline] on connection problems and [ChunkFailed] on a 410.
+  /// [StreamOffline] on connection problems, [ChunkFailed] on a 410 and
+  /// [WaitsForCard] when it can't be made yet.
   Future<Uint8List?> chunkAudio(String chunkId);
   Future<void> prioritize(List<String> chunkIds);
 
@@ -155,6 +156,8 @@ class ApiChunkSource implements ChunkSource, VoicedSource {
       rethrow;
     } on ChunkFailed {
       rethrow;
+    } on WaitsForCard {
+      rethrow;
     } on StreamOffline {
       rethrow;
     } catch (e) {
@@ -213,7 +216,9 @@ class ApiChunkSource implements ChunkSource, VoicedSource {
   Future<Uint8List?> chunkAudio(String chunkId) => _guard((a) async {
     await _engine(a);
     try {
-      return await a.chunkAudio(doc.id, chunkId, _e!, _v!);
+      final bytes = await a.chunkAudio(doc.id, chunkId, _e!, _v!);
+      if (bytes == null && a.waitsForCard.contains(_e)) throw WaitsForCard();
+      return bytes;
     } on ApiException catch (e) {
       if (e.gone) throw ChunkFailed(chunkId);
       // 5xx / 401 etc.: treat like an unreachable desktop and retry.

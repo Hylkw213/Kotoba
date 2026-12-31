@@ -764,6 +764,10 @@ class KotobaApi {
         as Map<String, dynamic>,
   );
 
+  /// The voice models that can't make a part before the desktop's graphics
+  /// card is ready, as the last [chunkAudio] that found none said.
+  final waitsForCard = <String>{};
+
   /// Ogg/Opus bytes of one chunk, or null while the desktop has not
   /// synthesized it yet (404). A chunk it gave up on throws an
   /// [ApiException] with `gone` (410).
@@ -781,7 +785,12 @@ class KotobaApi {
       timeout: stall,
     );
     if (res.statusCode == 404) {
-      await res.drain<void>();
+      final body = await _readBody(res, idle: stall);
+      if (body.contains('"waiting_for":"graphics_card"')) {
+        waitsForCard.add(engineId);
+      } else {
+        waitsForCard.remove(engineId);
+      }
       return null;
     }
     if (res.statusCode != 200) {

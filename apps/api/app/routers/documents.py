@@ -18,7 +18,7 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from app.json_body import StrictJSONRoute
-from app.config import get_docs_dir, get_max_upload_bytes
+from app.config import get_docs_dir, get_max_upload_bytes, unknown_engine
 from app.db import Database
 from app.models import (
     AudioModeUpdate,
@@ -31,17 +31,18 @@ from app.models import (
     SentencePositions,
 )
 from app.services import audio_store, book_details, chunk_store, doc_language, export, generation, library_sync, mixed_voices, next_books, reading_progress, trash, voice_making
-from app.services.background import track_acquire, track_background, track_background_task
+from app.services.background import track_acquire, track_background_task
 from app.services.documents import (
     DOC_COLS,
+    AlreadyExtracting,
     create_document_from_source,
     fetch_doc_row,
     find_cover_path,
     now_iso,
-    reextract_and_resume,
     row_to_document,
     starts_at_body,
     skip_kinds,
+    start_reextract,
     with_skipped,
 )
 from app.routers.phone import REMOTE_TOPIC
@@ -321,37 +322,10 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
     except FileNotFoundError:
         raise HTTPException(404, f"document {doc_id!r} has no stored source file to re-extract") from None
 
-    scheduler = request.app.state.scheduler
-    # Stop any in-flight synthesis for this doc *before* kicking off the
-    # background task -- unlike delete, the doc is NOT actually deleted;
-    # `reextract_and_resume` clears this mark in a `finally` once the new
-    # text.json/chunks.json are safely in place (or extraction fails).
-    scheduler.stop_document(doc_id)
-
-    # Flip to 'extracting' synchronously (rather than relying on the
-    # background task, which also does this inside run_extraction, but only
-    # once it's actually scheduled to run) so a second reextract call issued
-    # immediately after this one reliably sees 409, and this response's own
-    # body already reflects the new status.
-    async with db.transaction() as tx:
-        if (await fetch_doc_row(tx, doc_id))["status"] == "extracting":
-            raise HTTPException(409, f"document {doc_id!r} is already extracting")
-        await tx.execute("UPDATE documents SET status = 'extracting' WHERE id = ?", (doc_id,))
-        # Read here: after the task has started it may be `ready` again.
-        extracting = await fetch_doc_row(tx, doc_id)
-
-    track_background(
-        request,
-        reextract_and_resume(
-            db=db,
-            bus=request.app.state.bus,
-            doc_id=doc_id,
-            doc_dir=doc_dir,
-            source_file_path=stored_source_path,
-            fallback_title=row["title"],
-            scheduler=scheduler,
-        ),
-    )
+    try:
+        extracting = await start_reextract(request.app, doc_id, stored_source_path, row["title"])
+    except AlreadyExtracting:
+        raise HTTPException(409, f"document {doc_id!r} is already extracting") from None
 
     return row_to_document(extracting, await starts_at_body(db))
 
@@ -623,7 +597,7 @@ async def update_document_settings(
     target_engine_id = update.engine_id if update.engine_id is not None else row["engine_id"]
 
     if update.engine_id is not None and update.engine_id not in engines_mgr.configs:
-        raise HTTPException(400, f"unknown engine {update.engine_id!r}")
+        raise HTTPException(400, unknown_engine(update.engine_id))
 
     if update.voice_id is not None:
         if not target_engine_id:
@@ -631,7 +605,7 @@ async def update_document_settings(
         try:
             voices = await engines_mgr.voices(target_engine_id)
         except KeyError:
-            raise HTTPException(400, f"unknown engine {target_engine_id!r}") from None
+            raise HTTPException(400, unknown_engine(target_engine_id)) from None
         if voices and not any(v["id"] == update.voice_id for v in voices):
             raise HTTPException(400, f"unknown voice {update.voice_id!r} for engine {target_engine_id!r}")
 

@@ -4134,3 +4134,21 @@ async def test_parts_that_failed_because_the_voice_was_too_big_go_on_once_it_fit
         await sched.stop()
         await mgr.stop()
         await db.close()
+
+
+async def test_parts_for_the_graphics_card_that_is_still_coming_wait(data_dir, tmp_path, monkeypatch):
+    write_doc_files("doc-1", [make_chunk(i) for i in range(2)])
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [FakeEngine("kokoro", "http://kokoro.test", coresident=True)])
+    try:
+        await insert_doc(db, "doc-1", "voxcpm", "v1")
+        monkeypatch.setenv("KOTOBA_CARD_LATER", "1")
+        sched.touch("doc-1")
+        sched.priority("doc-1", ["chunk-00000"])
+        await asyncio.sleep(0.3)
+        assert "voxcpm" not in sched._tasks
+        rows = await db.execute_fetchall("SELECT status, attempts FROM chunk_audio WHERE status = 'failed' OR attempts > 0")
+        assert not list(rows)
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()

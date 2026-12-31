@@ -273,11 +273,12 @@ NVIDIA GPU. Expect rough edges.
 ## Quick start
 
 1. Open **Kotoba** (the AppImage, your app launcher, or the Start menu on
-   Windows) and wait for the first-run setup.
-2. The setup asks where your books are. You can also drop a book onto the
+   Windows). After a few seconds you can open books. The voice is
+   downloaded meanwhile (on Windows: before you can start).
+2. Kotoba asks where your books are. You can also drop a book onto the
    window, or choose **Add book…**.
-3. Open a book and press play. A new install fetches the Kokoro voice model
-   (about 0.3 GB) while your books are being read in.
+3. Open a book and read, or press play: it starts as soon as the voice is
+   there.
 4. Follow along with the highlighted sentence; `Space` plays/pauses, the
    arrow keys move by sentence.
 5. Use the Download button to export an M4B or MP3.

@@ -414,6 +414,24 @@ void main() {
     await got.timeout(const Duration(seconds: 2));
   });
 
+  test('a part that waits for the graphics card is not only not ready', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((req) async {
+      await req.drain<void>();
+      req.response.statusCode = 404;
+      req.response.write('{"status":"pending","waiting_for":"graphics_card"}');
+      await req.response.close();
+    });
+    final client = HttpClient()
+      ..connectionFactory = (_, _, _) =>
+          Socket.startConnect(InternetAddress.loopbackIPv4, server.port);
+    final api = KotobaApi(client: client);
+    addTearDown(api.close);
+    expect(await api.chunkAudio('d', 'c', 'e', 'v'), isNull);
+    expect(api.waitsForCard, {'e'});
+  });
+
   group('sending a book', () {
     Future<(AppState, UploadManager, _UploadApi)> rig({String? version}) async {
       SharedPreferences.setMockInitialValues({});

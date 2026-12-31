@@ -69,7 +69,7 @@ import httpx
 
 from textpipe.language import spoken_length
 
-from app.config import get_docs_dir
+from app.config import card_later_engines, get_docs_dir
 from app.models import ExportTimeline, TimelineChapter, TimelineSegment
 from app.db import Database
 from app.services import (
@@ -254,6 +254,16 @@ async def cancel_document_exports(db: Database, doc_id: str) -> None:
                 db, row["id"], status="cancelled", message="cancelled: the book was moved to the Trash",
                 finished_at=_now_iso(),
             )
+
+
+async def cancel_waiting(db: Database, bus: EventBus, doc_id: str, job_id: str) -> bool:
+    """One that waits for the next start (`card_later_engines`), so that nothing runs."""
+    if not card_later_engines():
+        return False
+    message = "cancelled"
+    await _update_job(db, job_id, status="cancelled", message=message, finished_at=_now_iso())
+    await bus.publish(f"doc:{doc_id}", "export.cancelled", {"job_id": job_id, "message": message})
+    return True
 
 
 def _now_iso() -> str:
@@ -682,6 +692,9 @@ async def resume_interrupted_exports(
                 db, row["id"], status="failed",
                 message="could not resume: missing export parameters", finished_at=_now_iso(),
             )
+            continue
+        if engine_id in card_later_engines():
+            await _update_job(db, row["id"], status="pending", message="waiting for the graphics card")
             continue
         await _update_job(db, row["id"], status="running", message="resuming")
         _spawn_export(

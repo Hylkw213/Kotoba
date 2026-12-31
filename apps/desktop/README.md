@@ -27,7 +27,9 @@ apps/desktop/
   src/paths.js            data/models/runtime dirs, where the Python source lives
   src/runtime.js          build/verify/clean up the uv venv for a flavor
   src/wheels.js           resumable downloads of the giant wheels (torch, triton, nvidia-*)
-  src/progress.js         one 0..1 fraction for the first-run setup popup
+  src/progress.js         one 0..1 fraction for what is being installed
+  src/startplan.js        what a start runs on, and what it leaves for later (ADR 58)
+  src/latersetup.js       downloads the voice behind the open window
   src/setupmodels.js      the text models' part of it
   src/procs.js            start/stop the engine + api, stale-process cleanup, logs
   src/engines.js          runs the engine processes the api asks for
@@ -124,18 +126,21 @@ Windows and in a first run, where it goes first. See ADR 57.
    It's only rebuilt when the lock files change. Other venvs, uv's cache and
    `downloads/` are deleted after a successful build.
 
-   **First-run setup** (this step or the next still to do) doesn't keep
-   the splash up: the app window opens at once with a "Setting up Kotoba"
-   popup over it (`apps/web/src/components/SetupDialog.tsx`, fed through
-   `kotobaDesktop.setup` in `app-preload.js`) showing a progress bar, the
-   current step, and bytes/speed/time left. The page is served from disk
-   meanwhile; `/api/*` answers 503 until the api is up, then the page is
-   reloaded. Errors show in the popup with Retry. The popup also asks for
-   the books folder while the download runs; the answer waits in
-   localStorage (`apps/web/src/lib/firstFolder.ts`) until the api can save
-   it (`WelcomeDialog.tsx`, which also has the voice model fetched then).
-   When there is a library already (an update with new packages, another
-   device), the status says `returning` and nobody is asked anything.
+   **What is missing never keeps anyone from reading** (ADR 58,
+   `src/startplan.js`). The window opens at once. The api starts from a small
+   runtime of its own (`venv-reader-<hash>`, `requirements-reader.txt`: 44
+   packages, seconds), and books can be opened, added and read. The voice's
+   runtime and the text models are then installed behind the window
+   (`src/latersetup.js`), and the api is told when they are there (`PUT
+   /api/setup`), without a restart. A graphics card's runtime comes last
+   (`src/gpusetup.js`); until it is there the CPU does the work. The page
+   shows a line at the top (`SetupNotice.tsx`, fed through
+   `kotobaDesktop.setup`), and the library asks for the books folder
+   (`FirstBooks.tsx`). Only a failure before any book can be opened is a
+   popup (`SetupDialog.tsx`).
+
+   **On Windows** the popup covers the app until everything is installed, as
+   before: the engine starts before the api there (ADR 37).
 
    One bar covers the packages and the text models, by their bytes. uv names
    a package only once it is whole, so on Linux the CPU runtime's bar also

@@ -3,6 +3,8 @@
 // minutes. A graphics card that is there is offered from the second start on
 // (GpuBanner.tsx, and Settings > Performance): its runtime is then installed
 // next to the CPU's while Kotoba keeps working, and used from the next start.
+// The same goes for who uses the card already, after an update that needs other
+// packages (src/startplan.js): that isn't asked again.
 //
 // In settings.json: `gpuOffer: true` until the user has answered;
 // `gpuDownload: "rocm" | "cuda"` while its runtime is being installed, so a
@@ -11,6 +13,8 @@
 //
 // No electron import; everything is injected, for `node --test`.
 "use strict";
+
+const { GPU_FLAVORS } = require("./gpu");
 
 const NAMES = { rocm: "AMD", cuda: "NVIDIA" };
 
@@ -78,7 +82,7 @@ function createGpuSetup({ detect, help, createRuntime, readSettings, writeSettin
   }
 
   async function start() {
-    if (abort || now.phase === "ready") return;
+    if (quitting || abort || now.phase === "ready") return;
     const flavor = detect();
     if (flavor === "cpu") return;
     const first = help(flavor);
@@ -105,7 +109,9 @@ function createGpuSetup({ detect, help, createRuntime, readSettings, writeSettin
         });
       }
       if (mine.signal.aborted) return;
-      writeSettings({ computeDevice: "auto", preferCpu: undefined, gpuDownload: undefined });
+      // A card picked in Settings stays the one that is picked.
+      const picked = GPU_FLAVORS.includes(readSettings().computeDevice);
+      writeSettings({ ...(picked ? {} : { computeDevice: "auto" }), preferCpu: undefined, gpuDownload: undefined });
       log("graphics card: ready, used from the next start");
       tell({ phase: "ready" });
     } catch (err) {
@@ -132,10 +138,11 @@ function createGpuSetup({ detect, help, createRuntime, readSettings, writeSettin
     },
     /** The user doesn't want it after all (or picked a device in Settings). */
     cancel() {
-      if (now.phase === "idle") return;
+      if (now.phase === "idle" && !readSettings().gpuDownload) return;
       abort?.abort();
       abort = null;
-      writeSettings({ gpuDownload: undefined });
+      // On the CPU from now on, or the next start would begin again.
+      writeSettings({ gpuDownload: undefined, computeDevice: "cpu", preferCpu: undefined });
       tell({ phase: "idle" });
     },
     /** Kotoba is closing: the download stops, and carries on next time. */

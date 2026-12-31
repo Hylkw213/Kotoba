@@ -5,7 +5,7 @@ import { useGpuSetup } from "./useGpuSetup";
 
 /** On the library page: a new install runs on the CPU, so that it is there
  * quickly; this offers the graphics card once, and says how getting it ready
- * goes. Settings > Performance has the same, with more to it. */
+ * goes. That is also shown after an update that needs other packages for it. Settings > Performance has the same, with more to it. */
 export function GpuBanner({ onSettings }: { onSettings: () => void }) {
   const notice = useGpuNotice(onSettings);
   return notice && <div className="status-banner">{notice}</div>;
@@ -43,7 +43,7 @@ function useGpuNotice(onSettings: () => void): ReactNode {
   if (gpu.phase === "downloading") {
     return (
       <Notice status="busy" {...hide}>
-        Getting your {card} ready, {Math.floor((gpu.fraction ?? 0) * 100)}%
+        Getting your {card} ready, {Math.floor((gpu.fraction ?? 0) * 100)}%. Until then the voice runs on the processor.
       </Notice>
     );
   }
@@ -56,7 +56,7 @@ function useGpuNotice(onSettings: () => void): ReactNode {
   }
   return (
     <Notice role="status" status="error" action={<Button size="sm" onClick={onSettings}>Show</Button>} {...hide}>
-      Your {card} can’t be used yet
+      Your {card} can’t be used yet, so the voice runs on the processor.
     </Notice>
   );
 }

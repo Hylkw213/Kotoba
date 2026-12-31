@@ -612,7 +612,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         NoticeBanner(
           key: const Key('stream-status'),
           message: msg,
-          icon: status == StreamStatus.waiting
+          icon:
+              status == StreamStatus.waiting || status == StreamStatus.needsCard
               ? Icons.hourglass_empty_rounded
               : status == StreamStatus.notSaved ||
                     status == StreamStatus.skippedUnsaved

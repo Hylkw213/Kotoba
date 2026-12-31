@@ -5,8 +5,8 @@
 // folder picker for Settings -> "Library folder path", the speech-engine
 // device choice (Settings -> Engines), a one-way
 // setOverlay for the opt-in screen overlay (src/overlay.js), the phone
-// companion controls (src/phone/, ADR 0032), and the first-run setup
-// popup's status/actions (main.js openAppForSetup).
+// companion controls (src/phone/, ADR 0032), and what is
+// downloaded after an install or an update (main.js sendSetup).
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("kotobaDesktop", {
@@ -101,10 +101,10 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
     restore: (libraryFolder) => ipcRenderer.invoke("kotoba:backup:restore", libraryFolder),
     restart: () => ipcRenderer.invoke("kotoba:backup:restart"),
   },
-  // First-run setup: get() -> the latest status ({phase: "progress" |
-  // "error" | "ready", text, fraction, detail, ...}); onStatus(cb) returns an
-  // unsubscribe function; action(id) is retry/use-cpu/quit/copy (accepted
-  // only while setup is showing).
+  // After an install or an update (ADR 0058): get() -> the latest status
+  // ({phase: "progress" | "error" | "ready", stage: "opening" | "voice", text,
+  // fraction, detail, ...}); onStatus(cb) returns an unsubscribe function;
+  // action(id) is retry/quit/copy (while books can be read: retry and copy).
   setup: {
     get: () => ipcRenderer.invoke("kotoba:setup:get"),
     onStatus: (cb) => {

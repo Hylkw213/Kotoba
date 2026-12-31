@@ -1,55 +1,36 @@
 import { useEffect, useState } from "react";
 import { getDesktopBridge, type SetupStatus } from "../lib/desktop";
-import { firstFolder, setFirstFolder } from "../lib/firstFolder";
+import { isOpening, pickFolder, setupPercent, useSetupStore } from "../store/setup";
 import { Button, ButtonRow, ErrorText, Modal, ProgressBar, SectionTitle } from "../ui";
 import { IconFolder } from "../ui/icons";
-import { BooksFolderChoice } from "./BooksFolderChoice";
+import { BooksFolderChoice, BooksFolderHint } from "./BooksFolderChoice";
 import { CommandToCopy } from "./CommandToCopy";
+import { ErrorDetails } from "./ErrorDetails";
 import "../setup.css";
 
-/** The desktop app's first-run setup, as a popup over the app: on the first
- * launch (or one that was closed before setup finished) the window opens
- * straight into Kotoba while the Python runtime and models download, and
- * this shows how far along that is. The desktop reloads the page once the
- * api is up, so after that `get()` says "ready" and nothing renders. Outside
- * the desktop app (or in an older shell without `setup`) it renders nothing.
+/** Getting Kotoba ready, when nothing works until that is done: on Windows
+ * (`blocking`), and when it failed before a book could be opened. Everywhere
+ * else it goes on behind the app in use (`SetupNotice`, ADR 58).
  *
- * A new user is asked for the books folder here, while the download runs:
- * that is all Kotoba needs to know, and then nobody has to wait for it. It
- * can't be hidden, since no page works before the api does.
+ * On Windows the desktop reloads the page once the api is up, so after that
+ * the status is "ready" and nothing renders. A new user is asked for the
+ * books folder here, while the download runs.
  */
 export function SetupDialog() {
   const bridge = getDesktopBridge()?.setup;
-  const [status, setStatus] = useState<SetupStatus | null>(null);
+  const status = useSetupStore((s) => s.status);
   // Latched: a later status from the same run may not repeat it.
   const [resumed, setResumed] = useState(false);
-
   useEffect(() => {
-    if (!bridge) return;
-    let live = true;
-    const apply = (s: SetupStatus) => {
-      if (!live) return;
-      setStatus(s);
-      if (s.resumed) setResumed(true);
-    };
-    const off = bridge.onStatus(apply);
-    bridge
-      .get()
-      .then(apply)
-      .catch(() => undefined);
-    return () => {
-      live = false;
-      off();
-    };
-  }, [bridge]);
+    if (status?.resumed) setResumed(true);
+  }, [status?.resumed]);
 
   if (!bridge || !status) return null;
-  // "ready" from get() means there's no setup at all; "ready" pushed during
-  // setup is shown for the moment before the reload.
-  if (status.phase === "ready" && status.fraction == null) return null;
+  // "ready" pushed during setup is shown for the moment before the reload.
+  const done = status.phase === "ready" && status.blocking && status.fraction != null;
+  if (!done && !(isOpening(status) && (status.blocking || status.phase === "error"))) return null;
 
-  const fraction = typeof status.fraction === "number" ? Math.max(0, Math.min(1, status.fraction)) : null;
-  const pct = fraction == null ? null : Math.floor(fraction * 100);
+  const pct = setupPercent(status);
 
   const isError = status.phase === "error";
   const returning = status.returning === true;
@@ -77,7 +58,7 @@ export function SetupDialog() {
               You can close Kotoba at any time: it picks up from here next time.
             </p>
             <div className="setup-progress">
-              <ProgressBar size="md" value={fraction == null ? null : fraction * 100} label="Setup progress" valueText={pct == null ? undefined : `${pct}%, ${status.text ?? ""}`} />
+              <ProgressBar size="md" value={pct} label="Setup progress" valueText={pct == null ? undefined : `${pct}%, ${status.text ?? ""}`} />
               <div className="setup-step">
                 <span className="setup-step-text">{status.phase === "ready" ? "Done" : status.text}</span>
                 {pct != null && <span className="setup-pct">{pct}%</span>}
@@ -85,7 +66,7 @@ export function SetupDialog() {
               {/* Always there, so the dialog doesn't change height with every step. */}
               <div className="setup-detail">{status.phase === "progress" ? status.detail : ""}</div>
             </div>
-            {!returning && <BooksFolder />}
+            {!status.library && !returning && <BooksFolder />}
           </>
         )}
       </div>
@@ -94,9 +75,9 @@ export function SetupDialog() {
 }
 
 /** "Where are your books?" during the download. The answer is kept until the
- * api is there to save it (`WelcomeDialog`). */
+ * api is there to save it (`useFirstStart`). */
 function BooksFolder() {
-  const [folder, setFolder] = useState(firstFolder);
+  const folder = useSetupStore((s) => s.folder);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -105,17 +86,12 @@ function BooksFolder() {
     setError(null);
     try {
       const chosen = await getDesktopBridge()?.pickFolder(folder ?? undefined);
-      if (chosen) keep(chosen);
+      if (chosen) pickFolder(chosen);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
-  }
-
-  function keep(chosen: string): void {
-    setFirstFolder(chosen);
-    setFolder(chosen);
   }
 
   return (
@@ -135,7 +111,12 @@ function BooksFolder() {
           </Button>
         </div>
       ) : (
-        <BooksFolderChoice onFolder={keep} />
+        <>
+          <p className="setup-intro">
+            <BooksFolderHint />
+          </p>
+          <BooksFolderChoice onFolder={pickFolder} />
+        </>
       )}
       {error && <ErrorText>{error}</ErrorText>}
     </section>
@@ -163,12 +144,7 @@ function SetupError({ status, onAction }: { status: SetupStatus; onAction: (id: 
     <>
       {lead && <p className="setup-intro">{lead}</p>}
       {status.command && <CommandToCopy command={status.command} onCopy={() => onAction("copy", status.command)} />}
-      {rest && (
-        <details className="setup-error-details">
-          <summary>Show details</summary>
-          <pre>{rest}</pre>
-        </details>
-      )}
+      <ErrorDetails details={rest} />
       <ButtonRow align="end">
         {buttons.map((b, i) => (
           <Button

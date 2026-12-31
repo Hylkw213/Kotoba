@@ -338,7 +338,8 @@ async function serveCover(request, ctx, cache, id, v) {
 // Routes that take a file path. Only the main process calls them, with a path
 // from a native dialog (src/backup.js): a script that got into the page must
 // not be able to write to or read from a path of its choosing.
-const MAIN_ONLY = /^\/api\/backup\/(create|inspect|restore)(\/|$)/;
+// Nor say that a download is done (src/latersetup.js).
+const MAIN_ONLY = /^\/api\/(backup\/(create|inspect|restore)|setup)(\/|$)/;
 
 function isMainOnly(pathname) {
   try {
@@ -360,8 +361,8 @@ async function handleRequest(request, { socketPath, token, distDir, httpRequest,
     return new Response("Bad request", { status: 400 });
   }
   if (url.protocol !== `${SCHEME}:` || url.hostname !== "app") return new Response("Not found", { status: 404 });
-  // First-run setup (main.js openAppForSetup): the page is served from disk
-  // before the api exists, so everything that needs the api waits.
+  // Windows, while it installs (main.js openAppForSetup): the page is served
+  // from disk before there is an address for the api.
   if (!socketPath && (url.pathname === "/api" || url.pathname.startsWith("/api/"))) {
     return new Response("Kotoba is still setting up", { status: 503, headers: { "retry-after": "5" } });
   }

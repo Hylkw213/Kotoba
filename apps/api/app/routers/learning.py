@@ -23,7 +23,7 @@ from app.db import Database
 from app.json_body import StrictJSONRoute
 from app.routers.engines import _on_engine
 from app.routers.phone import REMOTE_TOPIC
-from app.services import bookmarks, doc_language
+from app.services import bookmarks, doc_language, later_packages
 from app.services.documents import fetch_doc_row
 from app.services.events import GLOBAL_TOPIC
 from app.services.learning import anki, assets, brief, dictionary, reference, speech, tokens, vocabulary, worker
@@ -706,6 +706,7 @@ def _install(request: Request, pair: tuple[str, str], quietly: bool = False) -> 
 
     async def run() -> None:
         try:
+            await later_packages.wait()  # the Chinese one is sorted with jieba
             await worker.run(dictionary.install, *pair, str(dictionary.path(*pair)), on_event=tell)
             jobs.pop(pair, None)
         except worker.JobFailed as exc:
