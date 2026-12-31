@@ -12,9 +12,10 @@ import 'download_manager.dart';
 /// and preparation queue. Its page (opened from its name in the Library) lists it; the Library uses it to
 /// keep the details of the books on the phone up to date (#344).
 ///
-/// Loaded when the computer comes in reach and whenever its library may
-/// have changed ([AppState.libraryVersion]); kept on the phone for when it
-/// is out of reach.
+/// Loaded when the computer comes in reach, whenever its library may have
+/// changed ([AppState.libraryVersion]) and again and again while its page
+/// shows ([refresh]: the computer doesn't say when something changes there);
+/// kept on the phone for when it is out of reach.
 class ComputerLibrary extends ChangeNotifier {
   ComputerLibrary({required this.app, required this.downloads}) {
     app.addListener(_onApp);
@@ -50,12 +51,7 @@ class ComputerLibrary extends ChangeNotifier {
   bool _again = false;
   bool _wasConnected = false;
   int _seenVersion = -1;
-  Timer? _queueTimer;
   bool _disposed = false;
-
-  /// Whether the queue is worth looking at again every few seconds (the
-  /// computer's page is showing).
-  bool watchQueue = false;
 
   void _onApp() {
     final c = app.isConnected;
@@ -69,9 +65,19 @@ class ComputerLibrary extends ChangeNotifier {
 
   static const unreachableText = 'Make sure Kotoba is open on your computer.';
 
+  /// Looks again whether something changed on the computer, without being
+  /// asked to: only while it is in reach, and a listing that fails says
+  /// nothing (the next one is seconds away).
+  Future<void> refresh() async {
+    if (_loading || !app.isConnected) return;
+    await _load(quiet: true);
+  }
+
   /// Lists the computer's books again. While it is out of reach, tries to
   /// reach it first (pull to refresh).
-  Future<void> load() async {
+  Future<void> load() => _load();
+
+  Future<void> _load({bool quiet = false}) async {
     if (_disposed) return;
     if (_loading) {
       _again = true;
@@ -84,18 +90,20 @@ class ComputerLibrary extends ChangeNotifier {
     _loading = true;
     try {
       final listed = await app.api!.listDocs();
-      // The books on the phone take the computer's newest details; a book
-      // saved here whose voice changed on the computer comes again.
-      unawaited(downloads.noteLibrary(listed));
       // Collections are optional: an older desktop has no such route.
       var cols = collections;
       try {
         cols = await app.api!.listCollections();
       } catch (_) {}
       await loadQueue();
-      await app.desktopStore.saveCachedLibrary(
-        encodeLibraryCache(listed, cols),
-      );
+      final kept = encodeLibraryCache(listed, cols);
+      // Looking again every few seconds mostly finds nothing new.
+      if (!quiet || kept != app.desktopStore.cachedLibrary) {
+        // The books on the phone take the computer's newest details; a book
+        // saved here whose voice changed on the computer comes again.
+        unawaited(downloads.noteLibrary(listed));
+        await app.desktopStore.saveCachedLibrary(kept);
+      }
       if (_disposed) return;
       docs = listed;
       collections = cols;
@@ -104,7 +112,7 @@ class ComputerLibrary extends ChangeNotifier {
       notifyListeners();
     } catch (e) {
       app.noteTransportError(e);
-      if (_disposed) return;
+      if (_disposed || quiet) return;
       error = e is ApiException ? computerErrorText : unreachableText;
       notifyListeners();
     } finally {
@@ -126,12 +134,8 @@ class ComputerLibrary extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Reads the computer's preparation queue; while books are in it and
-  /// [watchQueue] is on, again every 10 s (the cards' "Preparing 40%"
-  /// moves on).
+  /// Reads the computer's preparation queue.
   Future<void> loadQueue() async {
-    _queueTimer?.cancel();
-    _queueTimer = null;
     final api = app.api;
     if (api == null || _disposed) return;
     DesktopQueue? q;
@@ -143,17 +147,6 @@ class ComputerLibrary extends ChangeNotifier {
     if (_disposed) return;
     queue = q;
     notifyListeners();
-    if (q != null && q.items.isNotEmpty) {
-      _queueTimer = Timer(const Duration(seconds: 10), () {
-        if (_disposed) return;
-        if (app.isConnected && watchQueue) {
-          unawaited(loadQueue());
-        } else {
-          // Picked up again by the next library load.
-          _queueTimer = null;
-        }
-      });
-    }
   }
 
   Set<String> get queuedIds => {
@@ -163,7 +156,6 @@ class ComputerLibrary extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _queueTimer?.cancel();
     app.removeListener(_onApp);
     super.dispose();
   }

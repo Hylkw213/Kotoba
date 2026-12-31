@@ -88,18 +88,44 @@ class _ComputerBooksScreenState extends BookListState<ComputerBooksScreen> {
 
   final Set<String> _selected = {};
 
+  Timer? _refresh;
+  static const _refreshEvery = Duration(seconds: 10);
+
   @override
   void initState() {
     super.initState();
-    // This page follows the computer's queue while it shows.
-    computer.watchQueue = true;
-    if (computer.app.isConnected) unawaited(computer.loadQueue());
+    // This page follows the computer while it shows: a book or its audio
+    // deleted there goes from here too, and "Preparing 40%" moves on.
+    unawaited(computer.refresh());
+    _refresh = Timer.periodic(_refreshEvery, (_) => _lookAgain());
+    computer.addListener(_dropGone);
   }
 
   @override
   void dispose() {
-    computer.watchQueue = false;
+    _refresh?.cancel();
+    computer.removeListener(_dropGone);
     super.dispose();
+  }
+
+  /// Not while the player or a sheet is over this page, or the app is out of
+  /// sight (back in the app, the library is listed again anyway).
+  void _lookAgain() {
+    final seen = WidgetsBinding.instance.lifecycleState;
+    if (seen == AppLifecycleState.paused || seen == AppLifecycleState.hidden) {
+      return;
+    }
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    unawaited(computer.refresh());
+  }
+
+  /// A selected book that is gone from the computer isn't selected any more.
+  void _dropGone() {
+    final docs = computer.docs;
+    if (_selected.isEmpty || docs == null) return;
+    final there = {for (final d in docs) d.id};
+    if (_selected.every(there.contains)) return;
+    setState(() => _selected.retainAll(there));
   }
 
   /// Back to the shell, on Downloads, where what was asked for is followed.
