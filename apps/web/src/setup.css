@@ -1,6 +1,6 @@
-/* First-run setup popup (components/SetupDialog.tsx), on the shared modal
- * base from settings.css. Above every other modal: nothing else works until
- * setup is done. */
+/* Getting Kotoba ready: the popup when nothing works until that is done
+ * (components/SetupDialog.tsx; above every other modal), and what its notice
+ * shares with it (components/SetupNotice.tsx). */
 .setup-overlay {
   z-index: var(--z-setup);
 }
@@ -89,6 +89,7 @@
   border-radius: var(--radius-lg);
   background: var(--bg);
 }
+.setup-notice .setup-command { margin: var(--space-3) 0; }
 .setup-command code {
   flex: 1;
   font-size: var(--font-size-sm);
@@ -113,7 +114,3 @@
   border-radius: var(--radius-lg);
   background: var(--bg);
 }
-
-/* Books folder on a new install (components/WelcomeDialog.tsx). */
-/* Focused on opening for screen readers; a ring around it says nothing. */
-.modal.welcome-dialog:focus-visible { outline: none; }

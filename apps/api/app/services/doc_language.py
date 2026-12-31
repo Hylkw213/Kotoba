@@ -52,6 +52,7 @@ from typing import Any
 
 
 from app.atomic_write import temp_beside, write_atomic
+from app.config import card_later_engines
 from app.db import Database, Transaction
 from app.models import LanguageImpact
 from app.services import audio_store, book_checks, chunk_store, mixed_voices, pronunciation, shutdown, unsettled
@@ -461,6 +462,13 @@ async def choose_voice(db: Database, engines: Any, doc_id: str, language: str | 
     for engine_id in sorted(preferred_all, key=lambda e: e != row["engine_id"]):
         wanted = preferred_for(engine_id)
         if not wanted or not is_on(engine_id):
+            continue
+        if later := card_later_engines().get(engine_id):
+            # It can't be asked, but it was when this voice was chosen.
+            if _model_downloaded(later):
+                if engine_id == row["engine_id"] and wanted == row["voice_id"]:
+                    return None
+                return VoiceChoice(row["engine_id"], row["voice_id"], engine_id, wanted)
             continue
         try:
             listed = await engines.voices(engine_id)

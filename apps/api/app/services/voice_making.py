@@ -10,8 +10,8 @@ from typing import Any
 import httpx
 from fastapi import FastAPI
 
-from app.config import get_docs_dir
-from app.services import audio_store, mixed_voices, part_synthesis, text_checks
+from app.config import card_later_engines, get_docs_dir
+from app.services import audio_store, later_packages, mixed_voices, part_synthesis, text_checks
 from app.services.engines import EngineManager, EngineTooBigError, EngineUnreachableError, lost_engine
 from app.services.mixed_voices import Voice
 
@@ -96,6 +96,7 @@ async def make_pending(app: FastAPI, doc_id: str) -> None:
 async def _make_pending(app: FastAPI, doc_id: str) -> None:
     # A part that lands and gets another text after that loses its voice again.
     await text_checks.checked(doc_id)
+    await later_packages.wait()
     tries: dict[tuple[str, Voice], int] = {}
     failed_in_a_row = 0
     while True:
@@ -106,6 +107,8 @@ async def _make_pending(app: FastAPI, doc_id: str) -> None:
             return
         chunk_id = await _next_to_make(app, doc_id, pending)
         voice: Voice = (pending[chunk_id][0], pending[chunk_id][1])
+        if voice[0] in card_later_engines():
+            return  # the next start has the graphics card
         if app.state.engines.books_wait(voice[0]):
             _waiting[doc_id] = voice[0]
             await asyncio.sleep(5)

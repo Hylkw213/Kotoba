@@ -190,6 +190,27 @@ test("runtime: gc removes other venvs and uv's cache, keeps the current venv and
   assert.deepEqual(fs.readdirSync(baseDir).sort(), [path.basename(rt.venvDir), "python"].sort());
 });
 
+test("runtime: the one for reading is only the few packages, and stays for the next update", async () => {
+  const { lockDir, baseDir } = setup();
+  fs.writeFileSync(path.join(lockDir, "requirements-reader.txt"), "fastapi==1.0\n");
+  const run = recordingRun();
+  const reader = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "reader", lockDir, uv: "uv", run });
+  await reader.install();
+  assert.equal(hasRuntime(baseDir), false, "Kotoba has never worked here yet");
+  const installs = run.calls.filter((c) => c.args[0] === "pip").map((c) => path.basename(c.args.at(-1)));
+  assert.deepEqual(installs, ["requirements-reader.txt"]);
+  const cpu = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });
+  fs.mkdirSync(path.join(baseDir, "cache"), { recursive: true });
+  const seen = [];
+  await cpu.install({ onProgress: (p) => seen.push(p.resumed), afterReader: true });
+  assert.ok(seen.length > 0 && !seen.includes(true), "the reader's cache is no interrupted install");
+  cpu.gc();
+  assert.equal(reader.isReady(), true);
+  fs.writeFileSync(path.join(lockDir, "requirements-reader.txt"), "fastapi==2.0\n");
+  cpu.gc();
+  assert.equal(reader.isReady(), false);
+});
+
 test("runtime: gc keeps the last other flavor's ready runtime, so switching back downloads nothing (#201)", async () => {
   const { lockDir, baseDir } = setup();
   const cpu = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });

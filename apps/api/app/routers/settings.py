@@ -91,10 +91,11 @@ async def _validate_preferred_voices(
     engine that can't be asked right now, like the default-voice check)."""
     out: dict[str, dict[str, str]] = {}
     for engine_id, by_language in preferred.items():
-        if engine_id not in engines_mgr.configs:
+        later = engine_id in config.card_later_engines()  # the page sends back what it got
+        if engine_id not in engines_mgr.configs and not later:
             raise HTTPException(400, f"unknown engine {engine_id!r}")
         try:
-            voices = {v["id"]: v for v in await engines_mgr.voices(engine_id)}
+            voices = {} if later else {v["id"]: v for v in await engines_mgr.voices(engine_id)}
         except KeyError:
             raise HTTPException(400, f"unknown engine {engine_id!r}") from None
         clean: dict[str, str] = {}
@@ -162,7 +163,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         _check_vram_reserve(engines_mgr.vram_status(), update.vram_reserve_mb)
 
     if update.default_engine_id is not None and update.default_engine_id not in engines_mgr.configs:
-        raise HTTPException(400, f"unknown engine {update.default_engine_id!r}")
+        raise HTTPException(400, config.unknown_engine(update.default_engine_id))
 
     if update.default_voice_id is not None:
         if not target_engine_id:
@@ -170,7 +171,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         try:
             voices = await engines_mgr.voices(target_engine_id)
         except KeyError:
-            raise HTTPException(400, f"unknown engine {target_engine_id!r}") from None
+            raise HTTPException(400, config.unknown_engine(target_engine_id)) from None
         # An unreachable engine reports an empty voice list (see
         # `EngineManager._fetch_status`) -- same permissive fallback
         # `update_document_settings` uses, since we can't validate a voice

@@ -74,6 +74,7 @@ export function defaultVoice(voices: Voice[], engine: Engine | undefined, modelI
 /** Why this computer can't run a model, said once. */
 export function unavailableLine(m: VoiceModel): string {
   if (m.unavailable === "needs_gpu") return "Needs a graphics card this computer doesn't have";
+  if (m.unavailable === "card_later") return "Needs your graphics card, which isn't ready to use yet";
   return "Not available on this computer yet";
 }
 

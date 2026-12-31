@@ -22,7 +22,8 @@ from app.routers.backup import BackupJobs
 from app.security import warn_if_no_token
 from app.services import (
     audio_retention, audio_store, backup, body_start, book_details, disk_space, doc_language, export,
-    extraction_pool, generation, library_scan, library_sync, startup_repairs, text_damage, trash, voice_making,
+    extraction_pool, generation, later_packages, library_scan, library_sync, quick_sentences, startup_repairs,
+    text_damage, trash, voice_making,
 )
 from app.services import shutdown as shutdown_state
 from app.services.background import running_tasks
@@ -125,6 +126,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # every real failure is recorded as a shutdown interruption.
     shutdown_state.reset()
     warn_if_no_token(get_api_token())
+    later_packages.begin()
     async with AsyncExitStack() as stop:
         stop.callback(shutdown_state.watch_signals())
         try:
@@ -205,6 +207,8 @@ async def _repair_books(app: FastAPI) -> None:
 
 async def _start_extraction(app: FastAPI, stop: AsyncExitStack) -> None:
     extraction_pool.init_pool()
+    if later_packages.pending():  # else its processes are fine, and can be warm already
+        later_packages.when_there(extraction_pool.renew_pool)
     stop.callback(lambda: extraction_pool.shutdown_pool())
     # Stopped before the pool: they use it.
     stop.push_async_callback(_stop_background_tasks, app)
@@ -371,6 +375,7 @@ async def _start_upkeep(app: FastAPI, stop: AsyncExitStack) -> None:
         task = asyncio.create_task(one_off)
         app.state.background_tasks.add(task)
         task.add_done_callback(app.state.background_tasks.discard)
+    _run(stop, quick_sentences.run(app))
     _run(stop, startup_repairs.run_book_backfills(app))
     _run(stop, body_start.run_backfill(app))
     fitting: set[asyncio.Task] = app.state.background_tasks

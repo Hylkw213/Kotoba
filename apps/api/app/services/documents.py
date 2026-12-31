@@ -23,7 +23,7 @@ from app.models import Document, DocumentFormat
 from app.services import book_details, doc_language, early_text
 from app.services.background import track_background_task
 from app.services.export import read_skip_credits
-from app.services.extraction import run_extraction
+from app.services.extraction import QUICK_SENTENCES, run_extraction
 from app.services.source_files import source_extension, source_path, title_from_filename
 
 _FORMATS = frozenset(get_args(DocumentFormat))
@@ -273,6 +273,21 @@ async def create_document_from_source(
     return row_to_document(row, await starts_at_body(db))
 
 
+async def _keep_quick_texts(db: Database) -> None:
+    rows = await db.execute_fetchall(
+        "SELECT id FROM documents WHERE status IN ('uploaded', 'extracting') AND total_words IS NOT NULL"
+    )
+
+    def complete(folder: Path) -> bool:
+        return all((folder / name).exists() for name in (QUICK_SENTENCES, "text.json", "chunks.json"))
+
+    kept = [(r["id"],) for r in rows if complete(get_docs_dir() / r["id"])]
+    async with db.transaction() as tx:
+        await tx.executemany(
+            "UPDATE documents SET status = 'ready', extract_stage = NULL, extract_pct = NULL WHERE id = ?", kept
+        )
+
+
 async def requeue_interrupted_extractions(app: FastAPI) -> int:
     """Startup repair: every document still `uploaded`/`extracting` when
     the api last stopped (a restart mid-way through a big library import,
@@ -282,8 +297,12 @@ async def requeue_interrupted_extractions(app: FastAPI) -> int:
     (same admission gate as fresh uploads, so a restart with 50 queued
     books doesn't start 50 extractions at once). A doc whose stored source
     file is missing is marked `failed` instead. Returns how many were
-    re-queued."""
+    re-queued.
+
+    One that `quick_sentences` was reading in again has a complete text: it is
+    `ready` with that, and gets its turn there."""
     db: Database = app.state.db
+    await _keep_quick_texts(db)
     cur = await db.execute(
         "SELECT id, title FROM documents WHERE status IN ('uploaded', 'extracting') ORDER BY created_at, id"
     )
@@ -330,6 +349,46 @@ async def requeue_interrupted_extractions(app: FastAPI) -> int:
     return len(sources)
 
 
+class AlreadyExtracting(Exception):
+    pass
+
+
+async def start_reextract(app: FastAPI, doc_id: str, source_file_path: Path, title: str, *, quietly: bool = False) -> aiosqlite.Row:
+    """Reads a book in again, in the background. Returns its row, which says
+    `extracting` already: a second call right after this one raises
+    `AlreadyExtracting`, and an answer made of it is up to date.
+
+    `quietly`: nobody asked for it. The book can be opened all the while, with
+    the text it has, and keeps that when it fails."""
+    db: Database = app.state.db
+    scheduler = app.state.scheduler
+    async with db.transaction() as tx:
+        if (await fetch_doc_row(tx, doc_id))["status"] == "extracting":
+            raise AlreadyExtracting(doc_id)
+        await tx.execute("UPDATE documents SET status = 'extracting' WHERE id = ?", (doc_id,))
+        # Read here: after the task has started it may be `ready` again.
+        extracting = await fetch_doc_row(tx, doc_id)
+    if quietly:
+        early_text.opened(doc_id)
+    # No part may be made while the text is replaced. Not deleted, unlike what
+    # this is for otherwise: `reextract_and_resume` takes it back.
+    scheduler.stop_document(doc_id)
+    track_background_task(
+        app,
+        reextract_and_resume(
+            db=db,
+            bus=app.state.bus,
+            doc_id=doc_id,
+            doc_dir=get_docs_dir() / doc_id,
+            source_file_path=source_file_path,
+            fallback_title=title,
+            scheduler=scheduler,
+            keep_text=quietly,
+        ),
+    )
+    return extracting
+
+
 async def reextract_and_resume(
     *,
     db: Database,
@@ -339,15 +398,16 @@ async def reextract_and_resume(
     source_file_path: Path,
     fallback_title: str,
     scheduler,
+    keep_text: bool = False,
 ) -> None:
     """Background-task body for `POST /{id}/reextract`: runs the normal
     `run_extraction` (same worker-pool path as upload -- flips status
     `extracting -> ready`/`failed`, rewrites `text.json`/`chunks.json`
     atomically, moves `position_sentence_id` along with its sentence, see
     `services/extraction.py`), then always resumes the scheduler
-    regardless of outcome (`scheduler.stop_document(doc_id)` was called
-    synchronously in the request handler below, before this task was even
-    scheduled, so in-flight synthesis can't race the rewrite) -- a
+    regardless of outcome (`start_reextract` called
+    `scheduler.stop_document(doc_id)` before this task was even scheduled,
+    so in-flight synthesis can't race the rewrite) -- a
     `finally` rather than only the success path, so a worker crash doesn't
     leave the document's synthesis permanently stuck as "deleted"."""
     try:
@@ -358,6 +418,7 @@ async def reextract_and_resume(
             doc_dir=doc_dir,
             source_file_path=source_file_path,
             opts_dict={"fallback_title": fallback_title},
+            keep_text=keep_text,
         )
     finally:
         scheduler.resume_document(doc_id)

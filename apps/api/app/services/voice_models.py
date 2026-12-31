@@ -48,6 +48,7 @@ from typing import Any
 
 from app.config import EngineConfig, get_engine_device, unavailable_engines
 from app.db import Database
+from app.services import later_packages
 from app.services.events import GLOBAL_TOPIC
 
 logger = logging.getLogger(__name__)
@@ -259,6 +260,8 @@ class VoiceModels:
                 status = await self.engines.fresh_status(engine_id)
                 if status.get("availability") not in (None, "unreachable"):
                     return
+                if later_packages.pending():
+                    since = loop.time()  # no engine starts before they are there (ADR 58)
                 # The desktop installs the packages first (ADR 43).
                 if self._packages_pct is None and loop.time() - since > START_TIMEOUT_S:
                     logger.warning("engine %s didn't start within %.0fs", engine_id, START_TIMEOUT_S)
@@ -475,7 +478,7 @@ class VoiceModels:
                 status = await self.engines.fresh_status(engine_id)
                 avail = status.get("availability")
                 if avail in (None, "unreachable"):
-                    if self._packages_pct is not None:
+                    if self._packages_pct is not None or later_packages.pending():
                         unreachable_since = None  # it starts after the install
                         await asyncio.sleep(1.0)
                         continue

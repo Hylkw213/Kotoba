@@ -191,6 +191,9 @@ Duration pollDelay(int attempt) {
 enum StreamStatus {
   ok,
   waiting,
+
+  /// The voice needs the computer's graphics card, which isn't ready yet.
+  needsCard,
   offline,
   failed,
   notSaved,
@@ -216,6 +219,8 @@ String? streamStatusMessage(StreamStatus s) {
       return null;
     case StreamStatus.waiting:
       return 'Waiting for your computer…';
+    case StreamStatus.needsCard:
+      return "This voice waits for your computer's graphics card. Another voice can read this book now.";
     case StreamStatus.offline:
       return 'Lost the connection to your computer. Playback resumes when it is back.';
     case StreamStatus.failed:

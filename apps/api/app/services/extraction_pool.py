@@ -378,6 +378,17 @@ def _replace_broken_pool(broken: ProcessPoolExecutor) -> None:
     _pool = _new_pool()
 
 
+def renew_pool() -> None:
+    """The next book gets new processes, with the packages that are there now
+    (`later_packages`). The current ones finish what they have."""
+    global _pool, _warmed
+    old = _pool
+    if old is None:
+        return
+    _pool, _warmed = _new_pool(), None
+    old.shutdown(wait=False)
+
+
 async def run_in_pool(fn: Any, *args: Any) -> Any:
     """`loop.run_in_executor(get_pool(), fn, *args)`, but if the pool is (or
     breaks while running it) broken, replace it and try once more. The

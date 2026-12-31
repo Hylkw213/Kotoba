@@ -20,6 +20,9 @@ import type {
 } from "./api/types";
 import { BannerContext, BannerSlot } from "./components/bannerSlot";
 import { GpuBanner } from "./components/GpuBanner";
+import { SetupNotice } from "./components/SetupNotice";
+import { useFirstStart } from "./lib/useFirstStart";
+import { followSetup } from "./store/setup";
 import { StatusBanner } from "./components/StatusBanner";
 import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
@@ -76,7 +79,6 @@ const Trash = later(() => import("./components/Trash").then((m) => m.Trash));
 const SettingsDialog = later(() => import("./components/SettingsDialog").then((m) => m.SettingsDialog));
 const PhonePanel = later(() => import("./components/PhonePanel").then((m) => m.PhonePanel));
 const SetupDialog = later(() => import("./components/SetupDialog").then((m) => m.SetupDialog));
-const WelcomeDialog = later(() => import("./components/WelcomeDialog").then((m) => m.WelcomeDialog));
 
 const PARTIAL_TEXT_POLL_MS = 10_000;
 
@@ -219,6 +221,8 @@ function TabHeader({ title, children }: { title: string; children?: ReactNode })
 
 export default function App() {
   const [hashDocId, setHashDocId] = useState(() => parseDocIdFromHash(window.location.hash));
+  useEffect(followSetup, []);
+  useFirstStart();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const availableUpdate = useAvailableUpdate();
   const [settingsTarget, setSettingsTarget] = useState<{ category: "performance" | "general"; scrollTo?: string } | null>(null);
@@ -605,6 +609,7 @@ export default function App() {
 
   const banner = (
     <>
+      {fullPage && <SetupNotice />}
       <StatusBanner engines={engines} activeEngineId={activeEngineId} />
       {fullPage && (
         <GpuBanner
@@ -716,7 +721,6 @@ export default function App() {
         />
       )}
       {phoneOpen && <PhonePanel onClose={() => setPhoneOpen(false)} />}
-      <WelcomeDialog />
       <SetupDialog />
       <NextBookToast />
       <Toast toast={noticeToast} onClose={closeNotice} />

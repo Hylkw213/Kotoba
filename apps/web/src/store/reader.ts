@@ -12,6 +12,7 @@ import { create } from "zustand";
 import { loadStoredFocusMode, storeFocusMode } from "../lib/focusMode";
 import { loadStoredSidebarCollapsed, storeSidebarCollapsed } from "../lib/sidebarCollapsed";
 import * as api from "../api/client";
+import { useAudioStore } from "./audio";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import type {
   Chunk,
@@ -420,6 +421,9 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   openDocument: async (id: string) => {
     openStartedAt = Date.now();
+    // The open book, read in again. Its place moved along with its sentence:
+    // the player's own is of the old text, and must not be saved over it.
+    if (get().currentDocId === id && get().text) useAudioStore.getState().reset();
     set({ docLoading: true, error: null, openError: null, currentDocId: id, currentDoc: null, text: null, chunks: [], textPartial: false, extraction: null });
     // Asked for together when the library says the book is there. Not for one
     // that is still being read in: its text could be older than what `doc`
@@ -671,6 +675,12 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     if (doc.status !== "ready") return;
     const [text, chunksResp] = await Promise.all([api.getDocumentText(docId), api.getDocumentChunks(docId)]);
     if (get().currentDocId !== docId || !get().textPartial) return;
+    // Not the rest of what is shown, but another text: a book that was read in
+    // again (ADR 58). The player must not go on with the parts it had.
+    // Also when only its sentences are split differently: the place is one of them.
+    const says = (c: Chunk) => [c.text_hash, ...c.sentence_ids].join(" ");
+    const parts = new Map(chunksResp.chunks.map((c) => [c.id, says(c)]));
+    if (get().chunks.some((c) => parts.get(c.id) !== says(c))) return get().openDocument(docId);
     set((s) => ({
       currentDoc: doc,
       documents: s.documents.map((d) => (d.id === docId ? doc : d)),

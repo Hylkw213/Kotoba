@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import os
 from pathlib import Path
 
@@ -211,6 +212,7 @@ DEFAULT_RAM_MB = 1600
 
 # Why a catalog entry can't run on this installation (`unavailable_reason`).
 NEEDS_GPU = "needs_gpu"  # `gpu_only` on a computer without a usable GPU
+CARD_LATER = "card_later"  # `gpu_only`, and that GPU's files are still being downloaded (ADR 58)
 NOT_OFFERED = "not_offered"  # not in the desktop app's KOTOBA_ENGINES (e.g. Windows)
 
 
@@ -222,8 +224,32 @@ def unavailable_reason(cfg: EngineConfig) -> str | None:
     if offered is not None and cfg.id not in offered:
         return NOT_OFFERED
     if cfg.gpu_only and get_engine_device() == "cpu":
-        return NEEDS_GPU
+        return CARD_LATER if os.environ.get("KOTOBA_CARD_LATER") == "1" else NEEDS_GPU
     return None
+
+
+def card_later_engines() -> dict[str, EngineConfig]:
+    """By id: voice models that need the graphics card, on a start that does without it
+    only because its files are still being downloaded (ADR 58). They can't run
+    now, but what is unfinished in them waits, and what is made can be played."""
+    if os.environ.get("KOTOBA_CARD_LATER") != "1":
+        return {}
+    return _gpu_only(ENGINES_CONFIG_PATH)
+
+
+@functools.lru_cache(maxsize=1)
+def _gpu_only(path: Path) -> dict[str, EngineConfig]:
+    return {cfg.id: cfg for cfg in _catalog(path) if cfg.gpu_only}
+
+
+def unknown_engine(engine_id: str) -> str:
+    """What to say about one that isn't there."""
+    if later := card_later_engines().get(engine_id):
+        return (
+            f"{later.display_name} needs your graphics card, which isn't ready to use yet. "
+            "Pick another voice, or try again once Kotoba has restarted with it."
+        )
+    return f"unknown engine {engine_id!r}"
 
 
 def _catalog(path: Path) -> list[EngineConfig]:

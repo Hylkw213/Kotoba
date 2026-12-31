@@ -10,7 +10,7 @@ const doc = (over: Partial<Document> = {}) =>
   ({ id: "A", title: "A", status: "extracting", readable: true, position_sentence_id: null, ...over }) as Document;
 const textOf = (...chapters: string[]) =>
   ({ title: "A", blocks: [], chapters: chapters.map((id) => ({ id, title: id, block_ids: [] })) }) as unknown as DocumentText;
-const chunksOf = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `c${i}`, index: i })) as Chunk[];
+const chunksOf = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `c${i}`, index: i, text_hash: "h", sentence_ids: [`s${i}`] })) as Chunk[];
 
 function serve(d: Document, text: DocumentText, n: number) {
   vi.mocked(api.getDocument).mockResolvedValue(d);
@@ -57,6 +57,20 @@ describe("a book opened early", () => {
     expect(seen.every(Boolean)).toBe(true); // never unmounted in between
     expect(store().chunks).toHaveLength(9);
     expect(store().currentChapterId).toBe("two");
+    expect(store().textPartial).toBe(false);
+  });
+
+  it.each([{ text_hash: "new" }, { sentence_ids: ["s0", "s0b"] }])("opens it anew when it was read in again and its text is another one", async (other) => {
+    serve(doc(), textOf("one"), 2);
+    await store().openDocument("A");
+    serve(doc({ status: "ready" }), textOf("one"), 2);
+    vi.mocked(api.getDocumentChunks).mockResolvedValue({ chunks: chunksOf(2).map((c) => ({ ...c, ...other })), readiness: {} } as never);
+    let closed = false;
+    const stop = useReaderStore.subscribe((s) => void (closed ||= s.text === null));
+    await store().onExtractDone("A");
+    stop();
+    expect(closed).toBe(true);
+    expect(store().chunks[0]).toMatchObject(other);
     expect(store().textPartial).toBe(false);
   });
 

@@ -116,6 +116,23 @@ describe("ComputeDeviceSetting", () => {
     delete window.kotobaDesktop;
   });
 
+  it("shows the choice that cancelling the card's download leaves", async () => {
+    let choice: "auto" | "cpu" = "auto";
+    const gpu = { name: "AMD", gb: 9, offer: false, phase: "error", error: "no" } as GpuSetup;
+    const b = bridge({ active: "cpu", gpu });
+    const get = b.get;
+    b.get = vi.fn(async () => ({ ...(await get()), choice }));
+    b.cancelGpu = vi.fn(async () => void (choice = "cpu"));
+    b.onGpu = () => () => {};
+    window.kotobaDesktop = { pickFolder: async () => null, compute: b };
+    await mount(b);
+    const cancel = Array.from(container.querySelectorAll("button")).find((x) => x.textContent === "Cancel")!;
+    await act(async () => cancel.click());
+    expect(select().value).toBe("cpu");
+    expect(restartButton()).toBeUndefined();
+    delete window.kotobaDesktop;
+  });
+
   it("says when KOTOBA_FLAVOR overrides the setting", async () => {
     await mount(bridge({ overridden: true }));
     expect(container.textContent).toContain("overrides this setting");

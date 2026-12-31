@@ -35,7 +35,10 @@ import {
 } from "../lib/libraryGrouping";
 import { coalesce } from "../lib/coalesce";
 import { learningNote, referenceStatusText } from "../lib/referenceStatus";
-import { firstFolder } from "../lib/firstFolder";
+import { getDesktopBridge } from "../lib/desktop";
+import { saveLibraryFolder } from "../lib/libraryFolder";
+import { isOpening, isVoiceComing, pickFolder, useSetupStore } from "../store/setup";
+import { FirstBooks } from "./FirstBooks";
 import { useReferences } from "../lib/useReferences";
 import { normalizeForSearch } from "../lib/bookSearch";
 import { Button, ButtonRow, EmptyState, ErrorText, PageHeader, SearchField, SelectMenu, TextInput } from "../ui";
@@ -85,7 +88,11 @@ export function LibraryTab({
 }) {
   const settings = useReaderStore((s) => s.settings);
   const loadSettings = useReaderStore((s) => s.loadSettings);
+  const saveSettings = useReaderStore((s) => s.saveSettings);
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
+  const opening = useSetupStore((s) => isOpening(s.status));
+  const settingUpNew = useSetupStore((s) => (isOpening(s.status) || isVoiceComing(s.status)) && !s.status?.library);
+  const pickedFolder = useSetupStore((s) => s.folder);
   const documents = useReaderStore((s) => s.documents);
   /** Without a book that was only opened: that one is under Continue. */
   const added = documents.filter((d) => !d.ephemeral && (!learning || d.learning));
@@ -191,6 +198,24 @@ export function LibraryTab({
   ) : null;
 
 
+  const findingState = (
+    <>
+      {title}
+      {banner}
+      <EmptyState role="status">Looking for your books…</EmptyState>
+    </>
+  );
+  // A new user can pick the folder before Kotoba can do something with it.
+  if (settingUpNew && !learning && documents.length === 0 && (opening || !settings || !libraryLoaded)) {
+    return pickedFolder ? findingState : (
+      <>
+        {title}
+        {banner}
+        <FirstBooks onFolder={pickFolder} />
+      </>
+    );
+  }
+
   if (!settings || (documents.length === 0 && !libraryLoaded)) {
     return (
       <>
@@ -214,12 +239,20 @@ export function LibraryTab({
     );
   }
 
-  if (added.length === 0 && (findingBooks || (!settings.library_folder_path && firstFolder()))) {
+  if (added.length === 0 && (findingBooks || (!settings.library_folder_path && pickedFolder))) return findingState;
+
+  if (added.length === 0 && !settings.library_folder_path && getDesktopBridge()) {
     return (
       <>
         {title}
         {banner}
-        <EmptyState role="status">Looking for your books…</EmptyState>
+        <ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} />
+        <FirstBooks
+          onFolder={(folder) => saveLibraryFolder(folder, { saveSettings, loadLibrary })}
+          addBook={onAdd && <AddBooksButton onFiles={setChosen} onLearn={learn} />}
+        />
+        <AddBooksStatus />
+        {dialog}
       </>
     );
   }

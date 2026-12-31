@@ -72,6 +72,15 @@ test("gpu setup: closing Kotoba stops it, and the next start carries on", async 
   assert.deepEqual(quiet.seen, []);
 });
 
+test("gpu setup: nothing starts any more once Kotoba closes", async () => {
+  let installs = 0;
+  const { gpu } = setup({ settings: { gpuDownload: "rocm" }, install: async () => void installs++ });
+  gpu.stop();
+  gpu.resume();
+  await gpu.start();
+  assert.equal(installs, 0);
+});
+
 test("gpu setup: cancelled, it stays on the CPU, and can be started again", async () => {
   const ends = [];
   const { gpu, store } = setup({ settings: { computeDevice: "cpu" }, install: () => new Promise((resolve) => ends.push(resolve)) });
@@ -90,6 +99,20 @@ test("gpu setup: cancelled, it stays on the CPU, and can be started again", asyn
   ends[1]();
   await second;
   assert.deepEqual([gpu.state().phase, store.computeDevice], ["ready", "auto"]);
+});
+
+test("gpu setup: a card picked in Settings stays picked; cancelled, the CPU is", async () => {
+  const picked = setup({ settings: { computeDevice: "rocm", gpuDownload: "rocm" } });
+  await picked.gpu.start();
+  assert.equal(picked.store.computeDevice, "rocm");
+  const never = setup({ settings: { computeDevice: "rocm" }, install: () => new Promise(() => {}) });
+  void never.gpu.start();
+  never.gpu.cancel();
+  assert.deepEqual([never.store.computeDevice, never.store.gpuDownload], ["cpu", undefined], "or the next start begins again");
+  // It hadn't started yet: the voice goes first.
+  const waiting = setup({ settings: { computeDevice: "auto", gpuDownload: "rocm" } });
+  waiting.gpu.cancel();
+  assert.deepEqual([waiting.store.computeDevice, waiting.store.gpuDownload], ["cpu", undefined]);
 });
 
 test("gpu setup: says what went wrong or what is needed first, and can be tried again", async () => {

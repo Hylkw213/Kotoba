@@ -11,6 +11,8 @@
 //   cache/          uv's download cache, deleted after a successful install
 //   downloads/      the big wheels (torch, ...), resumable; deleted likewise
 //   venv-<key>/     the venv; <key> = flavor + hash of the lock files
+//   venv-reader-<key>/  the few packages that opening books takes (ADR 0058):
+//                   what the api runs from while the rest is installed
 //   venv-<key>/.kotoba-ready   written last, only after a smoke import
 //   models-<key>/   cpu: what the other voice models need on top (torch, ...),
 //                   installed when one is first needed (createModelPackages)
@@ -40,6 +42,7 @@ const TORCH_BACKEND = { cpu: "cpu", rocm: "rocm7.2", cuda: "cu130" };
 const BASE_IMPORTS =
   "import importlib.util, onnxruntime, misaki, spacy, en_core_web_sm, fastapi, uvicorn, " +
   "wtpsplit_lite, nltk, pypdfium2, pytesseract, lxml.etree";
+const READER_IMPORTS = "import fastapi, uvicorn, aiosqlite, httpx, yaml, lxml.etree, pypdfium2, PIL, nltk, pytesseract, num2words, inflect";
 const SMOKE_IMPORTS = `${BASE_IMPORTS}, torch; assert importlib.util.find_spec('kokoro'), 'kokoro is not installed'`;
 // kittenml, like kokoro, can't be imported outside its engine.
 const MODEL_SMOKE_IMPORTS =
@@ -51,6 +54,10 @@ const CPU_REST_WEIGHT = 220e6;
 // What uv writes to disk while downloading those (measured 2026-12-27; the
 // Japanese dictionary it builds after them comes on top).
 const CPU_REST_WRITTEN = 1.1e9;
+// The runtime for reading: its downloads, and what uv writes for them
+// (measured 2026-12-31).
+const READER_REST_WEIGHT = 30e6;
+const READER_REST_WRITTEN = 170e6;
 const MODELS_REST_WEIGHT = 190e6;
 // The voice models' part as a whole, for Settings' "... download".
 const MODEL_PACKAGES_MB = 380;
@@ -60,7 +67,7 @@ const MODEL_PACKAGES_MB = 380;
 // 8.9 GB; CUDA and the CPU flavor are estimates from their downloads. The
 // check before setup asks for this minus what an interrupted earlier
 // attempt already put there, plus SPACE_MARGIN.
-const SETUP_BYTES = { cpu: 1.5e9, cuda: 7e9, rocm: 9e9 };
+const SETUP_BYTES = { reader: 0.4e9, cpu: 1.5e9, cuda: 7e9, rocm: 9e9 };
 const SPACE_MARGIN = 0.5e9;
 
 const READY_MARKER = ".kotoba-ready";
@@ -205,7 +212,7 @@ function readyVenvOf(flavor, { baseDir, lockDir, platform }) {
 // or version.
 function hasRuntime(baseDir) {
   try {
-    return fs.readdirSync(baseDir).some((d) => d.startsWith("venv-") && fs.existsSync(path.join(baseDir, d, READY_MARKER)));
+    return fs.readdirSync(baseDir).some((d) => d.startsWith("venv-") && !d.startsWith("venv-reader-") && fs.existsSync(path.join(baseDir, d, READY_MARKER)));
   } catch {
     return false;
   }
@@ -282,16 +289,18 @@ function createRuntime({
   pruneImpl = rocmprune.prune,
   statfs = fs.statfsSync,
 }) {
-  if (!TORCH_BACKEND[flavor]) throw new Error(`unknown runtime flavor: ${flavor}`);
+  const reading = flavor === "reader";
+  const backend = reading ? TORCH_BACKEND.cpu : TORCH_BACKEND[flavor];
+  if (!backend) throw new Error(`unknown runtime flavor: ${flavor}`);
   const reqFile = path.join(lockDir, lockFileName(flavor, platform));
   const nodepsFile = path.join(lockDir, "requirements-nodeps.txt");
-  const small = flavor === "cpu";
+  const small = flavor === "cpu" || reading;
   const key = runtimeKey(flavor, [reqFile, ...(small ? [] : [nodepsFile])].map((f) => fs.readFileSync(f, "utf8")));
   const venvDir = path.join(baseDir, `venv-${key}`);
   const python = venvPython(venvDir, platform);
   const cacheDir = path.join(baseDir, "cache");
   const downloadsDir = path.join(baseDir, "downloads");
-  const modelsName = small ? modelPackagesName(lockDir) : null;
+  const modelsName = flavor === "cpu" ? modelPackagesName(lockDir) : null;
   const shrinkFor = flavor === "rocm" && platform === "linux" ? [...gpuTargets] : [];
 
   // UV_NO_CONFIG: ignore any uv.toml/pyproject the user has lying around.
@@ -348,14 +357,15 @@ function createRuntime({
   // onProgress({ fraction, text, detail, resumed }) is throttled; fraction
   // goes 0..1 over the whole install. `signal` aborts the downloads (uv and
   // python children are stopped by run.js's killAll). `afterBytes`: what is
-  // downloaded after this on the same bar (src/setupmodels.js).
-  /** @param {{ onProgress?: (p: { fraction: number, text: string, detail: string, resumed: boolean }) => void, signal?: AbortSignal, afterBytes?: number }} [options] */
-  async function install({ onProgress = () => {}, signal, afterBytes = 0 } = {}) {
-    const partial = hasPartialInstall();
+  // downloaded after this on the same bar (src/setupmodels.js). `afterReader`:
+  // uv's cache is of the runtime for reading, just installed, not of this one.
+  /** @param {{ onProgress?: (p: { fraction: number, text: string, detail: string, resumed: boolean }) => void, signal?: AbortSignal, afterBytes?: number, afterReader?: boolean }} [options] */
+  async function install({ onProgress = () => {}, signal, afterBytes = 0, afterReader = false } = {}) {
+    const partial = hasPartialInstall(!afterReader);
     const progress = createProgressReporter(onProgress, {
       resumed: partial,
       afterBytes,
-      ...(small ? { restWeight: CPU_REST_WEIGHT } : {}),
+      ...(small ? { restWeight: reading ? READER_REST_WEIGHT : CPU_REST_WEIGHT } : {}),
     });
     // Before anything is downloaded: a disk that can't hold the runtime is
     // said up front, not after minutes of downloading (#253).
@@ -374,8 +384,8 @@ function createRuntime({
   }
 
   // Leftovers of an earlier, interrupted install.
-  function hasPartialInstall() {
-    return fs.existsSync(venvDir) || fs.existsSync(downloadsDir) || fs.existsSync(cacheDir);
+  function hasPartialInstall(ownCache) {
+    return fs.existsSync(venvDir) || fs.existsSync(downloadsDir) || (ownCache && fs.existsSync(cacheDir));
   }
 
   async function installOnce(progress, signal, fresh, partial = true) {
@@ -389,7 +399,7 @@ function createRuntime({
     // the start; a lookup that fails leaves the package to uv.
     progress.stage("lookup", "Getting ready to download…");
     const lockText = fs.readFileSync(reqFile, "utf8");
-    const big = await locateBig(lockText, { backend: TORCH_BACKEND[flavor], platform, fetchImpl, log, signal });
+    const big = await locateBig(lockText, { backend, platform, fetchImpl, log, signal });
     progress.setBigTotal(big.reduce((n, b) => n + (b.size || 0), 0));
 
     // 2. Python itself and the venv (uv downloads CPython once).
@@ -407,12 +417,12 @@ function createRuntime({
     // 3. Everything else, through uv (its cache is the resume).
     progress.stage("rest", "Looking up Python packages…");
     await step(
-      ["pip", "sync", "--python", python, "--require-hashes", "--torch-backend", TORCH_BACKEND[flavor], syncFile],
+      ["pip", "sync", "--python", python, "--require-hashes", "--torch-backend", backend, syncFile],
       (line) => progress.uvLine(line),
       "Installing Python packages",
       reuse,
       // Not when resuming: how much is still to be written isn't known then.
-      small && !partial ? (child) => watchWritten(child, (n) => progress.written(n / CPU_REST_WRITTEN), { platform }) : undefined,
+      small && !partial ? (child) => watchWritten(child, (n) => progress.written(n / (reading ? READER_REST_WRITTEN : CPU_REST_WRITTEN)), { platform }) : undefined,
     );
     if (!small) {
       progress.stage("finish", "Installing Kokoro…");
@@ -429,7 +439,7 @@ function createRuntime({
       log(`[runtime] kept GPU kernels for ${shrinkFor.join(", ")} only; freed ${formatBytes(freed)}`);
     }
     progress.stage("finish", "Checking the installation…");
-    const smoke = await run(python, ["-c", small ? BASE_IMPORTS : SMOKE_IMPORTS], {});
+    const smoke = await run(python, ["-c", reading ? READER_IMPORTS : small ? BASE_IMPORTS : SMOKE_IMPORTS], {});
     if (smoke.code !== 0) {
       throw Object.assign(new Error(`The installed Python environment doesn't work:\n${smoke.out.slice(-2000)}`), { reusedVenv: reuse });
     }
@@ -450,6 +460,9 @@ function createRuntime({
   // "Speech engine runs on" back doesn't download it again. When that is
   // the cpu one, its voice models' packages stay with it.
   //
+  // The runtime for reading stays as well while it fits its lock file: an
+  // update that only changes the others then opens without any download.
+  //
   // `installing`: the venv of another flavor that is being installed next to
   // this one (src/gpusetup.js). It stays, with the downloads for it.
   /** @param {{ rm?: Function, installing?: string | null }} [options] */
@@ -465,7 +478,13 @@ function createRuntime({
       .map((f) => readyVenvOf(f, { baseDir, lockDir, platform }))
       .filter((v) => v !== null)
       .sort((a, b) => b.finished - a.finished)[0];
-    const keepVenvs = new Set([`venv-${key}`, ...(other ? [other.name] : []), ...(installing ? [installing] : [])]);
+    let reader = null;
+    try {
+      reader = `venv-${runtimeKey("reader", [fs.readFileSync(path.join(lockDir, lockFileName("reader", platform)), "utf8")])}`;
+    } catch {
+      // none on Windows
+    }
+    const keepVenvs = new Set([`venv-${key}`, ...(reader ? [reader] : []), ...(other ? [other.name] : []), ...(installing ? [installing] : [])]);
     let keepModels = modelsName;
     if (!keepModels && other && other.flavor === "cpu") {
       try {
@@ -488,7 +507,10 @@ function createRuntime({
     return failed;
   }
 
-  return { key, venvDir, python, isReady, install, gc, shrink, setupBytes: SETUP_BYTES[flavor] + SPACE_MARGIN };
+  // Where its packages are, for a Python that already runs without them.
+  const sitePackages = platform === "win32" ? path.join(venvDir, "Lib", "site-packages") : path.join(venvDir, "lib", "python3.12", "site-packages");
+
+  return { key, venvDir, python, sitePackages, isReady, install, gc, shrink, setupBytes: SETUP_BYTES[flavor] + SPACE_MARGIN };
 }
 
 /** Calls `cb` with what a running process has written so far, in bytes, until

@@ -18,6 +18,7 @@ voice list, `app.state.engines` is swapped for an `EngineManager` wired to
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import aiosqlite
 import pytest
@@ -558,3 +559,31 @@ async def test_put_settings_vram_reserve_unreadable_card_accepted(client, monkey
     monkeypatch.setattr(client.app.state.engines, "vram_status", lambda: gpu)
     r = await client.put("/api/settings", json={"vram_reserve_mb": 24000})
     assert r.status_code == 200
+
+
+async def test_a_voice_that_waits_for_the_graphics_card_stays_chosen(client, monkeypatch):
+    client.app.state.engines.configs.pop("voxcpm", None)
+    chosen = {"preferred_voices": {"voxcpm": {"en": "some-voice"}}}
+    assert (await client.put("/api/settings", json=chosen)).status_code == 400
+    monkeypatch.setenv("KOTOBA_CARD_LATER", "1")
+    r = await client.put("/api/settings", json=chosen)
+    assert r.status_code == 200 and r.json()["preferred_voices"] == chosen["preferred_voices"]
+
+
+async def test_a_voice_that_waits_for_the_graphics_card_says_so(client, monkeypatch, data_dir):
+    from tests.test_doc_language import _add_doc
+
+    monkeypatch.setenv("KOTOBA_CARD_LATER", "1")
+    client.app.state.engines.configs.pop("voxcpm", None)
+    await _add_doc(client.app.state.db, "d1", "voxcpm", "v")
+    from app.routers.audio import _not_ready_response
+    request = SimpleNamespace(app=client.app)
+    waiting = [
+        b"graphics_card" in (await _not_ready_response(request, "d1", "c", e, "v", 1.0)).body for e in ("voxcpm", "kokoro")
+    ]
+    assert waiting == [True, False]
+    for r in (
+        await client.patch("/api/docs/d1/settings", json={"engine_id": "voxcpm"}),
+        await client.post("/api/docs/d1/exports", json={"format": "mp3"}),
+    ):
+        assert r.status_code == 400 and "needs your graphics card" in r.json()["detail"], r.text

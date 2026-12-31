@@ -94,6 +94,7 @@ class Prepared implements ChunkSource, SavedChunks {
   Future<Uint8List?> chunkAudio(String id) async {
     final i = int.parse(id.substring(1));
     if (ready.contains(i)) return Uint8List.fromList([0x4f, i]);
+    if (needsCard) throw WaitsForCard();
     if (online) return null;
     throw ChunkNotSaved(id);
   }
@@ -106,6 +107,7 @@ class Prepared implements ChunkSource, SavedChunks {
     return null;
   }
 
+  bool needsCard = false;
   int released = 0;
   @override
   Future<void> release() async => released++;
@@ -379,6 +381,16 @@ void main() {
     await until(() => r.c.streamStatus == StreamStatus.waiting);
     expect(speaker.said, isEmpty);
     expect(inner.prioritized, isNotEmpty);
+  });
+
+  test("a voice that needs the computer's graphics card says so", () async {
+    final inner = Prepared({})
+      ..online = true
+      ..needsCard = true;
+    final r = await Rig.open(inner, FakeSpeaker());
+    await r.c.play();
+    await until(() => r.c.streamStatus == StreamStatus.needsCard);
+    expect(r.c.streamMessage, contains('graphics card'));
   });
 
   test('paused, the computer goes back to its queue: no more asking, and '

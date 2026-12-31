@@ -31,9 +31,10 @@ from app.routers import audio, bookmarks, collections, documents, engines, event
 from app.routers import backup as backup_router
 from app.routers import generation as generation_router
 from app.routers import lifecycle
+from app.routers import setup as setup_router
 from app.routers import models as models_router
 from app.security import LocalGuardMiddleware
-from app.services import disk_space
+from app.services import disk_space, later_packages
 from app.startup import lifespan
 
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", str(Path(__file__).parent.parent / "static")))
@@ -83,6 +84,7 @@ app.include_router(stats.router)
 app.include_router(generation_router.router)
 app.include_router(backup_router.router)
 app.include_router(lifecycle.router)
+app.include_router(setup_router.router)
 openapi_errors.install(app)
 
 
@@ -109,6 +111,17 @@ async def request_validation_error(_request: Request, exc: RequestValidationErro
     input back, and encoding that raised a ValueError, so the client got a
     500 and a reset connection instead of the 422 (#202)."""
     return JSONResponse(status_code=422, content={"detail": _json_safe(jsonable_encoder(exc.errors()))})
+
+
+@app.exception_handler(ModuleNotFoundError)
+async def not_there_yet(_request: Request, exc: Exception) -> JSONResponse:
+    if not later_packages.pending():
+        raise exc
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Kotoba is still downloading what this needs. Try again when that is done."},
+        headers={"Retry-After": "30"},
+    )
 
 
 def _storage_problem(exc: BaseException) -> disk_space.Kind | None:

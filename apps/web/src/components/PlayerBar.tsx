@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { useReaderStore } from "../store/reader";
+import { isVoiceComing, setupPercent, useSetupStore } from "../store/setup";
 import { useAudioStore } from "../store/audio";
 import { usePlayer } from "../player/PlayerContext";
 import { classifyStall } from "../player/stallDiagnosis";
@@ -437,6 +438,7 @@ export function PlayerBar({
   // the bar can name the reason (engine unreachable/erroring) once it's
   // been stuck a while instead of forever saying the generic "Buffering —
   // synthesizing…" (see LONG_BUFFERING_MS).
+  const setup = useSetupStore((s) => s.status);
   const [bufferingSinceMs, setBufferingSinceMs] = useState<number | null>(null);
   useEffect(() => {
     if (playbackState !== "buffering") {
@@ -627,12 +629,21 @@ export function PlayerBar({
         )
       : null;
 
+  const cardLater = models.find((m) => m.id === doc.engine_id && m.unavailable === "card_later");
   const diskFull = generation?.disk_full ?? null;
   if (diskFull && !currentChunkFailed && (playbackState === "buffering" || playbackState === "loading")) {
     // Nothing can be saved, so nothing new can play: say why rather than
     // "Waiting for audio to be made" forever (#243). Goes on by itself.
     notice = diskFull.message;
     noticeTitle = "Playback goes on by itself once there is room";
+  } else if (cardLater && !currentChunkFailed && !currentChunkAudioReady && (playbackState === "buffering" || playbackState === "loading")) {
+    notice = `${cardLater.display_name} waits for your graphics card`;
+    noticeTitle = "The card isn\u2019t ready to use yet. Another voice can read this book now.";
+  } else if (isVoiceComing(setup) && !currentChunkFailed && !currentChunkAudioReady && (playbackState === "buffering" || playbackState === "loading")) {
+    // After an install or an update (ADR 58).
+    const pct = setupPercent(setup);
+    notice = setup?.phase === "error" ? "The voice couldn\u2019t be downloaded yet" : `The voice is still downloading${pct == null ? "" : `, ${pct}%`}`;
+    noticeTitle = "Playback starts by itself once it is there";
   } else if (stall && stall.kind !== "waiting") {
     // The server already has the audio the element needs, so nothing is
     // being synthesized for it -- the player is just loading it. Say so
@@ -661,7 +672,7 @@ export function PlayerBar({
   const isBusy = playbackState === "buffering" || playbackState === "loading" || playbackState === "seeking";
   const busyLabel =
     playbackState === "buffering" && currentChunkAudioReady ? BUFFERING_READY_LABEL : STATE_LABEL[playbackState];
-  const voiceLabel = `${currentEngine ? currentEngine.display_name : "Choose engine"}${currentVoice ? ` \u00b7 ${currentVoice.name}` : ""}`;
+  const voiceLabel = `${currentEngine?.display_name ?? cardLater?.display_name ?? "Choose engine"}${currentVoice ? ` \u00b7 ${currentVoice.name}` : ""}`;
   // Lowest priority: only shown when nothing more urgent is. With a voice
   // in the book's language: offer to switch. Without one (a Dutch book, no
   // Dutch voice): say plainly it isn't supported, so poor audio doesn't

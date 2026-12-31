@@ -199,3 +199,16 @@ async def test_an_interrupted_reextraction_keeps_the_whole_text(client):
     while not any("extract.done" in s for s in seen):  # sent a moment after the book is ready
         seen.append(str(await asyncio.wait_for(sub.queue.get(), 30)))
     assert not any("extract.readable" in s for s in seen)
+
+
+async def test_a_quiet_reextraction_that_was_interrupted_leaves_the_book_open(client):
+    from app.config import get_docs_dir
+    from app.services.documents import requeue_interrupted_extractions
+    from app.services.extraction import QUICK_SENTENCES
+
+    doc = await _open_early(client)
+    await _until(client, doc["id"], lambda d: d["status"] == "ready")
+    (get_docs_dir() / doc["id"] / QUICK_SENTENCES).touch()
+    await write(client.app.state.db, "UPDATE documents SET status = 'extracting' WHERE id = ?", (doc["id"],))
+    assert await requeue_interrupted_extractions(client.app) == 0
+    assert (await client.get(f"/api/docs/{doc['id']}")).json()["status"] == "ready"

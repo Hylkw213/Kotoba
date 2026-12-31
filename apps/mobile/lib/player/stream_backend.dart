@@ -630,6 +630,10 @@ class JustAudioStreamBackend
         _pumpStatus = StreamStatus.phoneVoice;
         _emitState();
         wait = pollDelay(attempt++);
+      } on WaitsForCard {
+        _pumpStatus = StreamStatus.needsCard;
+        _emitState();
+        wait = const Duration(seconds: 5);
       } on ChunkFailed {
         _pumpStatus = StreamStatus.failed;
         _emitState();

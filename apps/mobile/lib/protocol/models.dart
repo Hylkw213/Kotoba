@@ -777,6 +777,10 @@ class Timeline {
   );
 }
 
+/// A part whose voice needs the desktop's graphics card, which isn't ready to
+/// use yet: it is made once the desktop has restarted with it.
+class WaitsForCard implements Exception {}
+
 /// Non-2xx answer from the desktop.
 class ApiException implements Exception {
   ApiException(this.status, this.body);

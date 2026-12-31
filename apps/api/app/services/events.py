@@ -68,6 +68,9 @@ class EventBus:
                 if not subs:
                     self._subscribers.pop(topic, None)
 
+    def has_subscribers(self, topic: str) -> bool:
+        return bool(self._subscribers.get(topic))
+
     async def publish(self, topic: str, event: str, data: Any) -> None:
         async with self._lock:
             subs = list(self._subscribers.get(topic, ()))

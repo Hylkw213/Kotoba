@@ -67,7 +67,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import shutil
+import os
 import time
 import uuid
 from concurrent.futures.process import BrokenProcessPool
@@ -78,7 +78,7 @@ from typing import Any
 from app.db import Database, Transaction
 from app.services import (
     audio_rematch, book_details, bookmarks, chunk_store, covers, doc_language, early_text, extraction_pool,
-    import_preview, koreader_sidecar, library_io, mixed_voices, pronunciation, reading_progress, shutdown,
+    import_preview, koreader_sidecar, later_packages, library_io, mixed_voices, pronunciation, reading_progress, shutdown,
     text_checks, unsettled,
 )
 from app.services.background import start_task
@@ -95,6 +95,11 @@ _log = logging.getLogger(__name__)
 # either the event bus or the shared sqlite connection.
 _PROGRESS_MIN_PCT_DELTA = 1.0
 _PROGRESS_MIN_INTERVAL_S = 0.5
+
+# In a book's folder: it was read in while the sentence model was still being
+# downloaded. `quick_sentences` reads it in again.
+QUICK_SENTENCES = ".quick-sentences"
+
 
 def resolve_title(current_title: str, extracted_title: str, title_override: str | None = None) -> str:
     """`documents.title` starts out as the upload filename stem (set by the
@@ -274,13 +279,6 @@ def _run_pipeline_in_worker(
     outdir = Path(doc_dir)
     images_dir = outdir / "images"
 
-    # A re-extraction must not leave behind images from the previous run
-    # that the new text.json no longer references (e.g. a figure removed
-    # between textpipe versions, or a document that just changed) --
-    # `pipeline._finalize_images` only ever adds/skips-if-present, it never
-    # removes, so the directory is cleared first. A no-op for a fresh
-    # upload (the directory doesn't exist yet).
-    shutil.rmtree(images_dir, ignore_errors=True)
     # First chapters an interrupted run never got to open.
     for left in outdir.glob(f"*{audio_rematch.EARLY_SUFFIX}"):
         left.unlink(missing_ok=True)
@@ -322,6 +320,13 @@ def _run_pipeline_in_worker(
         positions_path=positions_path,
     )
     _write_new_outputs(document_text, chunks, outdir)
+    # A re-extraction must not leave behind images that the new text no longer
+    # has. Only now: the book can be open meanwhile, and keeps its text and
+    # images when this run fails.
+    used = {Path(b.image_path).name for b in document_text.blocks if b.image_path}
+    for image in images_dir.glob("*"):
+        if image.name not in used:
+            image.unlink(missing_ok=True)
 
     total_words = sum(language.count_words(b.text) for b in document_text.blocks)
     return {
@@ -332,6 +337,7 @@ def _run_pipeline_in_worker(
         "total_words": total_words,
         "text_damaged": damage.is_damaged(b.text for b in document_text.blocks),
         "language": document_text.language,
+        "quick_sentences": os.environ.get(later_packages.SENTENCES_ENV) == "punkt",
     }
 
 
@@ -444,6 +450,7 @@ async def run_extraction(
     opts_dict: dict[str, Any],
     engines: Any = None,
     scheduler: Any = None,
+    keep_text: bool = False,
 ) -> None:
     """Drives one document's extraction end to end. Fire-and-forget from the
     upload endpoint (`asyncio.create_task`); updates `documents`/`jobs` and
@@ -460,6 +467,9 @@ async def run_extraction(
     `scheduler`, when given, lets a first extraction open a long book as
     soon as its first chapters are done (`_open_early`); re-extraction
     leaves it out, its book has a complete text already.
+
+    `keep_text`: nobody asked for this one, and the book is fine as it is.
+    When it fails, the book stays `ready` with the text it has.
     """
     with extraction_pool.in_use():  # the books waiting for a slot count too
         preview: asyncio.Task[None] | None = None
@@ -475,7 +485,7 @@ async def run_extraction(
                     await _run_extraction_admitted(
                         db=db, bus=bus, doc_id=doc_id, doc_dir=doc_dir,
                         source_file_path=source_file_path, opts_dict=opts_dict, engines=engines,
-                        scheduler=scheduler, make_cover=preview is None,
+                        scheduler=scheduler, make_cover=preview is None, keep_text=keep_text,
                     )
                 finally:
                     early_text.closed(doc_id)
@@ -506,6 +516,7 @@ async def _run_extraction_admitted(
     engines: Any = None,
     scheduler: Any = None,
     make_cover: bool = True,
+    keep_text: bool = False,
 ) -> None:
     job_id = f"job-{uuid.uuid4().hex[:12]}"
     now = _now_iso()
@@ -593,6 +604,11 @@ async def _run_extraction_admitted(
         if opening is not None:
             await opening
         installed = await asyncio.to_thread(audio_rematch.install, doc_dir)
+        quick = doc_dir / QUICK_SENTENCES
+        if result and result.get("quick_sentences"):
+            quick.touch()
+        else:
+            quick.unlink(missing_ok=True)
         text_checks.read_in(doc_id)
         if scheduler is not None:
             scheduler.invalidate_doc(doc_id)
@@ -751,6 +767,21 @@ async def _run_extraction_admitted(
                 await bus.publish(GLOBAL_TOPIC, "cover.ready", cover_payload)
         except Exception:
             _log.warning("cover generation failed for document %s", doc_id, exc_info=True)
+    elif keep_text and (doc_dir / "text.json").exists():
+        _log.warning("document %s couldn't be read in again and keeps its text: %s", doc_id, error)
+        async with db.transaction() as tx:
+            await tx.execute(
+                "UPDATE documents SET status = 'ready', extract_stage = NULL, extract_pct = NULL WHERE id = ?",
+                (doc_id,),
+            )
+            await tx.execute(
+                "UPDATE jobs SET status = 'failed', message = ?, finished_at = ? WHERE id = ?",
+                (error, finished_at, job_id),
+            )
+        early_text.closed(doc_id)
+        kept = {"doc_id": doc_id}
+        await bus.publish(f"doc:{doc_id}", "extract.done", kept)
+        await bus.publish(GLOBAL_TOPIC, "extract.done", kept)
     else:
         early_text.closed(doc_id)
         async with db.transaction() as tx:

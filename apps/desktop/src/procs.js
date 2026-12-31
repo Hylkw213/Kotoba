@@ -172,10 +172,16 @@ function engineSpec({ python, sock, engineId = "kokoro", name = engineName(engin
 // has reported its port (`waitFor`), since its ENGINE_URL_KOKORO names it.
 // Only `reload` (dev) still needs a fixed api port: uvicorn --reload.
 //
+// `later` ({ sitePackages }): the voice and the text models are still being
+// downloaded (ADR 0058); `sitePackages` is where the packages will be that
+// `python` doesn't have, or null.
+//
+// `cardLater`: on the CPU only until the graphics card's runtime is there.
+//
 // `modelSocks` ({ engineId: socket }) are the voice model engines offered
 // here (src/enginelist.js): the api gets each one's socket up front, and
 // KOTOBA_ENGINES / KOTOBA_DEVICE tell it which models to show at all.
-function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null, logDir = null, appVersion = null, modelSocks = {} }) {
+function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null, logDir = null, appVersion = null, modelSocks = {}, later = null, cardLater = false }) {
   const selfPicked = (ep) => isTcp(ep) && ep.port === 0;
   const apiArgs = !reload && (selfPicked(apiSock) || !isTcp(apiSock))
     ? ["-m", "app.serve", ...(isTcp(apiSock) ? ["--host", apiSock.host] : ["--uds", apiSock])]
@@ -206,6 +212,8 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
         KOTOBA_DESKTOP_PID: String(process.pid),
         // Nothing answers there yet when the window opens: "loading".
         ...(engineFirst ? {} : { KOTOBA_ENGINE_STARTS_LATER: "1" }),
+        // Still being downloaded (apps/api/app/services/later_packages.py).
+        ...(later ? { KOTOBA_SETUP_PENDING: "1", ...(later.sitePackages ? { KOTOBA_LATER_PACKAGES: later.sitePackages } : {}) } : {}),
         // The pool starts as this one socket; engines.js adds/removes more.
         // On Windows (TCP) the api just gets the engine's URL below.
         ...(isTcp(engineSock) ? {} : { ENGINE_UDS: engineSock, ENGINE_UDS_KOKORO: engineSock }),
@@ -227,6 +235,7 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
         HF_HUB_OFFLINE: "1",
         KOTOBA_ENGINES: ["kokoro", ...Object.keys(modelSocks)].join(","),
         KOTOBA_DEVICE: DEVICE_ENV[flavor] ? "gpu" : "cpu",
+        ...(cardLater ? { KOTOBA_CARD_LATER: "1" } : {}),
         ...Object.fromEntries(
           Object.entries(modelSocks).flatMap(([id, sock]) => [
             [`ENGINE_UDS_${id.toUpperCase()}`, sock],

@@ -113,6 +113,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import time
 from dataclasses import dataclass
@@ -133,7 +134,7 @@ from app.config import (
 from app.engine_schemas import HealthResponse, InfoResponse, SynthesizeResponse, Voice
 from app.atomic_write import write_atomic
 from app.services.events import GLOBAL_TOPIC, EventBus
-from app.services import synth_split
+from app.services import later_packages, synth_split
 from app.services.background import start_task
 from app.services.engine_speed import EngineSpeed
 from app.services.vram import NoVram, VramReader, VramUsage, default_vram_reader
@@ -510,6 +511,14 @@ class EngineManager:
             self._first_answer_until if os.environ.get("KOTOBA_ENGINE_STARTS_LATER") == "1" else 0.0
         )
         self._answered: set[str] = set()  # engine ids
+        if later_packages.pending():
+            # The voice is still being downloaded: until it is there, however long.
+            self._first_answer_until = self._starting_until = math.inf
+
+            def there() -> None:
+                self._first_answer_until = self._starting_until = time.monotonic() + STARTING_GRACE_S
+
+            later_packages.when_there(there)
         # When an instance was last to go from the CPU to the graphics card (ADR 56).
         self._gpu_tried: dict[str, float] = {}
         # Its process died of the graphics card -> until when it keeps off it.
@@ -1913,14 +1922,19 @@ class EngineManager:
         again. False when it doesn't come back. One that never answered may not
         be there at all: only waited for while Kotoba itself just started."""
         cfg = self.configs[engine_id]
-        until = time.monotonic() + ENGINE_BACK_S if engine_id in self._answered else self._first_answer_until
-        if time.monotonic() >= until:
+        back_by = time.monotonic() + ENGINE_BACK_S if engine_id in self._answered else None
+
+        def too_late() -> bool:
+            # Read each time: it only starts to count once the voice is there.
+            return time.monotonic() >= (self._first_answer_until if back_by is None else back_by)
+
+        if too_late():
             return False
         while engine_id not in self.parked:  # `acquire` starts that one
             status = await self._refresh_instance_and_remerge(self._primary(cfg), cfg)
             if status.get("availability") != "unreachable":
                 return True
-            if time.monotonic() >= until:
+            if too_late():
                 return False
             await asyncio.sleep(ENGINE_BACK_POLL_S)
         return True

@@ -354,6 +354,17 @@ async def test_a_voice_chosen_on_another_engine_moves_the_book_there_when_that_m
     assert (choice.engine_id, choice.voice_id) == ("zonos", "es_Lucia")
 
 
+async def test_a_voice_chosen_on_a_model_that_waits_for_the_graphics_card_counts(client, monkeypatch):
+    db = client.app.state.db
+    await write(db, "UPDATE settings SET preferred_voices_json = ? WHERE id = 1", (json.dumps({"voxcpm": {"es": "mine"}}),))
+    await _add_doc(db, "d1")
+    monkeypatch.setenv("KOTOBA_CARD_LATER", "1")
+    for downloaded, wanted in ((False, ("kokoro", "em_alex")), (True, ("voxcpm", "mine"))):
+        monkeypatch.setattr(doc_language, "_model_downloaded", lambda cfg, there=downloaded: there)
+        choice = await doc_language.choose_voice(db, FakeEngines(), "d1", "es")
+        assert (choice.engine_id, choice.voice_id) == wanted
+
+
 async def test_settings_preferred_voices_roundtrip_and_validation(client, monkeypatch):
     monkeypatch.setattr(client.app.state.engines, "voices", FakeEngines().voices)
     assert (await client.get("/api/settings")).json()["preferred_voices"] == {}

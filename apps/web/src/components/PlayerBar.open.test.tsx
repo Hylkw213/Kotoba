@@ -5,6 +5,7 @@ import { PlayerBar, makingAudioLabel } from "./PlayerBar";
 import { ShellActionsContext } from "../shellActions";
 import { useReaderStore } from "../store/reader";
 import { useAudioStore } from "../store/audio";
+import { useSetupStore } from "../store/setup";
 import { useModelsStore } from "../store/models";
 
 const player = {
@@ -112,6 +113,28 @@ describe("PlayerBar onOpenReader", () => {
     const toggle = container.querySelector<HTMLButtonElement>(".player-bar-toggle")!;
     expect(toggle.querySelector(".pb-spinner")).not.toBeNull();
     expect(toggle.getAttribute("aria-busy")).toBe("true");
+  });
+
+  it("says that the book's voice waits for the graphics card", () => {
+    useReaderStore.setState({ currentDoc: { ...useReaderStore.getState().currentDoc!, engine_id: "voxcpm", voice_id: "v" } as never });
+    useModelsStore.setState({ models: [{ id: "voxcpm", display_name: "VoxCPM2", state: "unavailable", unavailable: "card_later", languages: [] }] as never });
+    useAudioStore.setState({ playbackState: "buffering" });
+    act(() => root.render(<PlayerBar />));
+    expect(container.querySelector(".player-bar-status")!.textContent).toBe("VoxCPM2 waits for your graphics card");
+    act(() => useModelsStore.setState({ models: [] }));
+  });
+
+  it("says that the voice is still downloading to who presses play, also when the book is opened after the bar", () => {
+    const { currentDoc } = useReaderStore.getState();
+    useReaderStore.setState({ currentDoc: null });
+    act(() => root.render(<PlayerBar />));
+    act(() => useReaderStore.setState({ currentDoc }));
+    act(() => useSetupStore.setState({ status: { phase: "progress", stage: "voice", fraction: 0.456 } }));
+    expect(container.querySelector(".player-bar-status")).toBeNull();
+    act(() => useAudioStore.setState({ playbackState: "buffering" }));
+    expect(container.querySelector(".player-bar-status")!.textContent).toBe("The voice is still downloading, 45%");
+    act(() => useSetupStore.setState({ status: { phase: "ready" } }));
+    expect(container.querySelector(".player-bar-status")).toBeNull();
   });
 
   it("flags a book whose language its voice doesn't speak, and opens the voice picker", () => {

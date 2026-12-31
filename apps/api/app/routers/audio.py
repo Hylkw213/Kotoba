@@ -27,7 +27,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.config import get_docs_dir
+from app.config import card_later_engines, get_docs_dir, unknown_engine
 from app.db import Database
 from app.models import VoiceId, is_valid_voice_id
 from app.services.documents import fetch_doc_row, skip_kinds, with_skipped, with_skipped_sync
@@ -44,7 +44,7 @@ from app.json_body import StrictJSONRoute
 
 
 def valid_engine_opt(request: Request, e: str | None = Query(None)) -> str | None:
-    if e is not None and e not in request.app.state.engines.configs:
+    if e is not None and e not in request.app.state.engines.configs and e not in card_later_engines():
         raise HTTPException(422, "unknown engine id")
     return e
 
@@ -205,7 +205,10 @@ async def _not_ready_response(
                 )
         return JSONResponse({"status": "failed", "error": _strip_transient_tag(error)}, status_code=410)
     body_status = db_status if db_status in ("pending", "synthesizing") else "pending"
-    return JSONResponse({"status": body_status}, status_code=404, headers={"Retry-After": "2"})
+    body = {"status": body_status}
+    if engine_id in card_later_engines():
+        body["waiting_for"] = "graphics_card"  # the phone says so
+    return JSONResponse(body, status_code=404, headers={"Retry-After": "2"})
 
 
 async def _ready_durations(
@@ -379,7 +382,7 @@ async def set_voice_range(doc_id: str, body: VoiceRangeUpdate, request: Request)
     if voice is not None:
         engines_mgr = request.app.state.engines
         if voice[0] not in engines_mgr.configs:
-            raise HTTPException(400, f"unknown engine {voice[0]!r}")
+            raise HTTPException(400, unknown_engine(voice[0]))
         known = await engines_mgr.voices(voice[0])
         if known and not any(v["id"] == voice[1] for v in known):
             raise HTTPException(400, f"unknown voice {voice[1]!r} for engine {voice[0]!r}")

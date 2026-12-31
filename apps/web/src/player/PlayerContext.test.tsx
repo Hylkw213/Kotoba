@@ -6,6 +6,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlayerProvider, usePlayer, type PlayerApi } from "./PlayerContext";
+import { Prefetcher } from "./Prefetcher";
+import { MediaElementEngine } from "./MediaElementEngine";
 import { useReaderStore } from "../store/reader";
 import { useAudioStore } from "../store/audio";
 import type { Chunk, Document, DocumentText } from "../api/types";
@@ -131,6 +133,48 @@ describe("PlayerProvider context value", () => {
   it("is ready for an open, ready document", () => {
     expect(api!.isReady).toBe(true);
     expect(container.textContent).toBe("ready");
+  });
+
+  it("starts over at the saved place when the open book comes back with another text", async () => {
+    act(() => useAudioStore.getState().setPosition("c0", "b1:s1", null, 0));
+    const again = { ...doc, position_sentence_id: "b1:s0" };
+    const answers: [RegExp, unknown][] = [
+      [/\/text$/, text],
+      [/\/chunks$/, { chunks: [{ ...chunks[0], text_hash: "new" }], readiness: {} }],
+      [/\/docs\/d1$/, again],
+    ];
+    const sent: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "PUT") sent.push(url);
+      return new Response(JSON.stringify(answers.find(([path]) => path.test(url))?.[1] ?? {}), { status: 200 });
+    }) as unknown as typeof fetch;
+    await act(async () => useReaderStore.getState().openDocument("d1"));
+    expect(useReaderStore.getState().chunks[0].text_hash).toBe("new");
+    expect(useAudioStore.getState()).toMatchObject({ docId: "d1", currentSentenceId: "b1:s0" });
+    expect(sent.filter((url) => url.includes("position"))).toEqual([]);
+  });
+
+  it("goes on playing when the open book comes back with another text", async () => {
+    const play = vi.spyOn(MediaElementEngine.prototype, "play").mockImplementation(() => {});
+    const arm = vi.spyOn(Prefetcher.prototype, "arm");
+    const state = vi.spyOn(MediaElementEngine.prototype, "getState").mockReturnValue("buffering");
+    try {
+      const again = { "/text": text, "/chunks": { chunks: [{ ...chunks[0], text_hash: "new" }], readiness: {} }, "/docs/d1": doc };
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+        new Response(JSON.stringify(Object.entries(again).find(([end]) => String(input).endsWith(end))?.[1] ?? {}), { status: 200 }),
+      ) as unknown as typeof fetch;
+      await act(async () => useReaderStore.getState().openDocument("d1"));
+      expect(play).toHaveBeenCalledTimes(1);
+      expect(arm).toHaveBeenCalled(); // or nothing is fetched
+      state.mockReturnValue("paused");
+      await act(async () => useReaderStore.getState().openDocument("d1"));
+      expect(play).toHaveBeenCalledTimes(1);
+    } finally {
+      play.mockRestore();
+      arm.mockRestore();
+      state.mockRestore();
+    }
   });
 
   it("does not re-render consumers when unrelated store slices change", () => {

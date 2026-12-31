@@ -79,7 +79,7 @@ def _build_epub_bytes(*, include_mimetype: bool = True) -> bytes:
 
 
 async def _fake_run_extraction(
-    *, db, bus, doc_id, doc_dir, source_file_path, opts_dict, engines=None, scheduler=None
+    *, db, bus, doc_id, doc_dir, source_file_path, opts_dict, engines=None, scheduler=None, keep_text=False
 ) -> None:
     """Stand-in for `extraction.run_extraction` that skips the real
     (possibly-not-yet-epub-aware) textpipe pipeline entirely: writes a
