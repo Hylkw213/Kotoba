@@ -102,7 +102,7 @@ apps/desktop/         Electron app: runs the api + engines natively (no Docker),
                       starts them on open, stops them on close (see below)
 apps/mobile/          Flutter phone app; its desktop side is apps/desktop/src/phone
 tests/contract/       engine contract test, run against any engines/* container
-tests/e2e/            Playwright, against a running stack
+tests/e2e/            Playwright, on its own api with a fake voice
 docs/architecture/    Structurizr (C4) model + decision records (`just diagrams`)
 scripts/              justfile recipe bodies, CI checks, release and packaging
 samples/              public-domain PDFs used by textpipe/api tests
@@ -239,7 +239,7 @@ and cancelling the app task once enough events have been seen — use it
 
 - `just contract [url]` — engine HTTP contract, works against any
   `engines/*` container.
-- `just test` — runs the `packages/textpipe`, `apps/api` and `apps/web` tests.
+- `just test` — runs the `packages/textpipe`, `apps/api`, `engines` and `apps/web` tests.
 - `just types` — pyright, ruff and the desktop's TypeScript check; CI runs
   them in the `api`, `textpipe` and `desktop` jobs. An exception names its
   rule and says why: `# pyright: ignore[rule] -- reason`.

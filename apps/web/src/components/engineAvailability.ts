@@ -71,27 +71,6 @@ export function gpuHint(engine: Engine): string {
     : "Uses the whole GPU (switching unloads other engines)";
 }
 
-/** `engine.status`'s SSE payload for load/download progress banners — a
- * short "Loading X… downloading 45%" style label, or `null` if the engine
- * isn't in a state worth bannering (ready/idle engines disappear from the
- * banner entirely). */
-export function loadingBannerLabel(engine: Engine): string | null {
-  if (engine.waiting_for_vram) {
-    return `${engine.display_name}: ${engine.waiting_for_vram}`;
-  }
-  if (engine.availability === "loading") {
-    const reason = availabilityReason(engine);
-    return `Loading ${engine.display_name}…${reason ? ` ${reason}` : ""}`;
-  }
-  if (engine.availability === "error") {
-    return `${engine.display_name} failed to load${engine.error ? `: ${engine.error}` : ""}`;
-  }
-  if (engine.availability === "unreachable") {
-    return `${engine.display_name} is unreachable`;
-  }
-  return null;
-}
-
 /** Full `title`-tooltip text for an engine's current status: the display
  * name plus the short `availabilityReason`, with the raw underlying
  * `error_detail` (e.g. the literal `[Errno -3] Temporary failure in name

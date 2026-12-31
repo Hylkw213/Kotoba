@@ -64,7 +64,7 @@ just mobile-test
 Anything that synthesizes speech should use a sentence or two of text, not a
 whole book. `just test` runs textpipe, api and web suites together; run it
 once before opening a larger PR if you can. `just e2e` runs the browser suite
-in `tests/e2e` against a running stack.
+in `tests/e2e`, on an api with a fake voice that it starts itself.
 
 ## Rules that are easy to miss
 

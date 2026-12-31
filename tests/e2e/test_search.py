@@ -6,85 +6,11 @@ Exercises the in-book search overlay (`apps/web/src/components/BookSearch.tsx`
 Ctrl+F opens the panel, typing lists matching sentences with chapter, page
 and a quoted match, and jumping lands the reader and the playhead on the
 matched sentence (the same mechanism bookmarks use).
-
-Uploads the sample through the app's real `#upload-input` on the Uploads
-tab (same path a human would use) -- self-contained rather than through
-the shared `uploaded_doc` fixture, which still assumes the pre-rework
-default tab.
 """
 
 from __future__ import annotations
 
-import time
-import urllib.error
-
-import pytest
-
-from conftest import REPO_ROOT, _api_delete, _api_get
-from helpers import current_sentence_id, poll_until, scaled, scaled_ms
-
-SAMPLE = "samples/outline.pdf"
-
-
-@pytest.fixture
-def uploaded_doc_selfcontained(page, base_url):
-    """Uploads the sample PDF through the UI and yields the doc id.
-
-    Switches to the Uploads tab via the app's `kotoba:goto-tab` event
-    (the same mechanism the library's toast "View" button uses), uploads
-    through `#upload-input`, waits for extraction to reach READY, and
-    deletes the doc via the API at teardown.
-    """
-    created: list[str] = []
-
-    def _upload() -> str:
-        pdf_path = REPO_ROOT / SAMPLE
-        assert pdf_path.exists(), f"missing sample: {SAMPLE}"
-
-        page.goto(base_url)
-        page.wait_for_timeout(scaled_ms(1000))
-        page.evaluate(
-            "window.dispatchEvent(new CustomEvent('kotoba:goto-tab', { detail: 'documents' }))"
-        )
-        page.wait_for_selector("#upload-input", state="attached", timeout=scaled_ms(15_000))
-        page.set_input_files("#upload-input", str(pdf_path))
-
-        page.wait_for_function(
-            "() => window.location.hash.startsWith('#/doc/')", timeout=scaled_ms(15_000)
-        )
-        doc_id = page.evaluate("window.location.hash").replace("#/doc/", "")
-        created.append(doc_id)
-
-        page.wait_for_function(
-            "() => !!document.querySelector('.player-bar-toggle') || "
-            "!!document.querySelector('.reader-error')",
-            timeout=scaled_ms(120_000),
-        )
-        error_el = page.query_selector(".reader-error")
-        if error_el:
-            raise AssertionError(f"extraction failed for {SAMPLE}: {error_el.inner_text()}")
-
-        # The reader shell appears off the streaming text before the API
-        # marks the doc "ready", so wait for the authoritative status
-        # before handing the id out (a /text fetch this early is a 409).
-        deadline = time.monotonic() + scaled(120.0)
-        status = None
-        while time.monotonic() < deadline:
-            try:
-                status = _api_get(f"/api/docs/{doc_id}").get("status")
-            except urllib.error.HTTPError:
-                status = None
-            if status == "ready":
-                return doc_id
-            if status == "failed":
-                raise AssertionError(f"extraction failed for {SAMPLE}")
-            time.sleep(0.5)
-        raise TimeoutError(f"doc {doc_id} never reached ready (last: {status!r})")
-
-    yield _upload
-
-    for doc_id in created:
-        _api_delete(f"/api/docs/{doc_id}")
+from helpers import current_sentence_id, poll_until, scaled_ms
 
 
 def _late_unique_word(text: dict) -> tuple[str, str, int]:
@@ -113,8 +39,8 @@ def _late_unique_word(text: dict) -> tuple[str, str, int]:
     raise AssertionError("no suitable sentence found in sample document")
 
 
-def test_search_in_book(page, uploaded_doc_selfcontained, doc_text, console_errors):
-    doc_id = uploaded_doc_selfcontained()
+def test_search_in_book(page, uploaded_doc, doc_text, console_errors):
+    doc_id = uploaded_doc("samples/outline.pdf")
     text = doc_text(doc_id)
     word, expected_sentence, page_index = _late_unique_word(text)
 
@@ -162,8 +88,8 @@ def test_search_in_book(page, uploaded_doc_selfcontained, doc_text, console_erro
     assert not console_errors, console_errors
 
 
-def test_search_no_matches(page, uploaded_doc_selfcontained):
-    uploaded_doc_selfcontained()
+def test_search_no_matches(page, uploaded_doc):
+    uploaded_doc("samples/outline.pdf")
     page.evaluate("document.activeElement && document.activeElement.blur()")
 
     page.keyboard.press("Control+f")

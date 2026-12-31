@@ -1,285 +1,197 @@
-"""Shared fixtures for the browser E2E suite.
+"""The stack and the browser for the browser tests (`just e2e`).
 
-Run via `just e2e` (see `scripts/e2e.sh`) or directly:
-
-    uv run --python 3.12 --with pytest --with playwright \\
-        pytest tests/e2e
-
-Dependency-light like `scripts/contract-test.sh` — no project venv, just
-`uv run --with` inline deps. Talks to a stack already brought up with
-`just up` (or `just dev`) at `BASE_URL` (default `http://localhost:8000`).
-
-The whole suite is skipped cleanly at collection (see
-`pytest_collection_modifyitems` below) if the API isn't reachable or
-Chromium isn't installed for Playwright yet, rather than erroring out of
-every test individually.
+Without `BASE_URL` the tests start their own api, on an empty library, with
+the fake engine of the api's tests (`apps/api/tests/chaos/fake_engine_server.py`):
+no Docker, no model, no GPU. The web app is the build in `apps/web/dist`, which
+`scripts/e2e.sh` makes first. With `BASE_URL` they use the stack that runs
+there, and its voice.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import socket
+import subprocess
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Iterator
+from typing import TYPE_CHECKING, Callable, Iterator
 
 import pytest
 
 from helpers import scaled, scaled_ms
 
+if TYPE_CHECKING:
+    from playwright.sync_api import Browser, Page
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
-BASE_URL = os.environ.get("BASE_URL", "http://localhost:8000").rstrip("/")
-
-# Patches `window.AudioContext`/`webkitAudioContext` so every instance the
-# page creates is also pushed onto `window.__ctxs` — lets a test read
-# `ctx.currentTime` etc. directly to confirm audio is actually advancing,
-# not just that the UI *says* it's playing.
-_AUDIO_CONTEXT_INIT_SCRIPT = """
-(() => {
-  window.__ctxs = [];
-  const RealCtx = window.AudioContext || window.webkitAudioContext;
-  if (!RealCtx) return;
-  class PatchedCtx extends RealCtx {
-    constructor(...args) {
-      super(...args);
-      window.__ctxs.push(this);
-    }
-  }
-  window.AudioContext = PatchedCtx;
-  window.webkitAudioContext = PatchedCtx;
-})();
-"""
+API_DIR = REPO_ROOT / "apps" / "api"
+WEB_DIST = REPO_ROOT / "apps" / "web" / "dist"
 
 
-def _api_reachable() -> bool:
-    try:
-        with urllib.request.urlopen(f"{BASE_URL}/api/health", timeout=3) as resp:
-            return resp.status == 200
-    except (urllib.error.URLError, OSError):
-        return False
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
-def _chromium_launchable() -> tuple[bool, str]:
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError as exc:
-        return False, f"playwright not importable: {exc}"
-    try:
-        with sync_playwright() as p:
-            b = p.chromium.launch(headless=True)
-            b.close()
-        return True, ""
-    except Exception as exc:  # noqa: BLE001 - any launch failure means "skip", not "error"
-        return False, str(exc)
-
-
-def _compute_skip_reason() -> str | None:
-    if not _api_reachable():
-        return f"api not reachable at {BASE_URL} -- bring the stack up first (`just up`)"
-    ok, err = _chromium_launchable()
-    if not ok:
-        return (
-            f"chromium not available for playwright ({err}) -- run: "
-            "uv run --python 3.12 --with playwright playwright install chromium"
-        )
-    return None
-
-
-_SKIP_REASON = _compute_skip_reason()
-
-
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    if _SKIP_REASON is None:
-        return
-    marker = pytest.mark.skip(reason=_SKIP_REASON)
-    for item in items:
-        item.add_marker(marker)
+def _wait_until_up(url: str, proc: subprocess.Popen | None = None, log: Path | None = None) -> None:
+    deadline = time.monotonic() + scaled(60)
+    while time.monotonic() < deadline and (proc is None or proc.poll() is None):
+        try:
+            with urllib.request.urlopen(url, timeout=3):
+                return
+        except OSError:
+            time.sleep(0.2)
+    pytest.exit(f"nothing answers at {url}\n{log.read_text()[-3000:] if log else ''}", returncode=1)
 
 
 @pytest.fixture(scope="session")
-def base_url() -> str:
-    return BASE_URL
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _gpu_mode_full_session() -> Iterator[None]:
-    """Forces the app's live `gpu_mode` (`PUT /api/settings`, see `GpuMode`
-    in `apps/api/app/models.py`) to `"full"` for the duration of the e2e
-    session, restoring whatever value it had before at teardown.
-
-    `gpu_mode` is a global, live switch -- not a per-document setting --
-    so `"paused"` or the default `"balanced"` would silently starve or slow
-    down every test in this suite (`"paused"` disables synthesis entirely;
-    `"balanced"` only forward-fills a buffer for a playing document and
-    never touches books set to Generate). Session-scoped and autouse so it applies
-    before any test (including collection-time-skipped ones -- see
-    `pytest_collection_modifyitems` above, which means this fixture is
-    simply never instantiated when the whole session is skipped, e.g. API
-    unreachable).
-    """
-    original = "full"
-    try:
-        original = _api_get("/api/settings").get("gpu_mode", "full")
-    except (urllib.error.URLError, OSError):
-        # API unreachable -- collection-time skip already covers this; be
-        # a no-op rather than fail fixture setup.
-        yield
+def base_url(tmp_path_factory) -> Iterator[str]:
+    if url := os.environ.get("BASE_URL"):
+        url = url.rstrip("/")
+        _wait_until_up(f"{url}/api/health")
+        yield url
         return
-    if original != "full":
-        _api_put("/api/settings", {"gpu_mode": "full"})
-    yield
-    if original != "full":
-        _api_put("/api/settings", {"gpu_mode": original})
+
+    if not (WEB_DIST / "index.html").exists():
+        pytest.exit("apps/web isn't built: run this with scripts/e2e.sh", returncode=1)
+    work = tmp_path_factory.mktemp("stack")
+    (work / "data").mkdir()
+    (work / "home").mkdir()
+    api_port, engine_port = _free_port(), _free_port()
+    procs: list[subprocess.Popen] = []
+
+    def start(name: str, app: str, port: int, env: dict[str, str]) -> None:
+        log = work / f"{name}.log"
+        with log.open("w") as out:
+            procs.append(subprocess.Popen(
+                ["uv", "run", "--python", "3.12", "--no-sync", "python", "-m", "uvicorn", app,
+                 "--host", "127.0.0.1", "--port", str(port)],
+                cwd=API_DIR, env={**os.environ, **env}, stdout=out, stderr=subprocess.STDOUT,
+            ))
+        path = "/health" if name == "engine" else "/api/health"
+        _wait_until_up(f"http://127.0.0.1:{port}{path}", procs[-1], log)
+
+    try:
+        start("engine", "tests.chaos.fake_engine_server:app", engine_port, {"FAKE_SYNTH_DELAY_S": "0.1"})
+        start("api", "app.main:app", api_port, {
+            "DATA_DIR": str(work / "data"),
+            "HOST_HOME": str(work / "home"),
+            "STATIC_DIR": str(WEB_DIST),
+            "KOTOBA_ENGINES": "kokoro",
+            "KOTOBA_DEVICE": "cpu",
+            "ENGINE_URL_KOKORO": f"http://127.0.0.1:{engine_port}",
+        })
+        yield f"http://127.0.0.1:{api_port}"
+    finally:
+        for proc in reversed(procs):
+            proc.terminate()
+        for proc in reversed(procs):
+            try:
+                proc.wait(15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
 
 @pytest.fixture(scope="session")
-def browser() -> Iterator["playwright.sync_api.Browser"]:  # noqa: F821
-    from playwright.sync_api import sync_playwright
+def browser() -> Iterator[Browser]:
+    from playwright.sync_api import Error, sync_playwright
 
     with sync_playwright() as p:
-        b = p.chromium.launch(
-            headless=True,
-            args=["--autoplay-policy=no-user-gesture-required"],
-        )
+        try:
+            b = p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+        except Error as exc:
+            pytest.exit(
+                f"{exc}\nMissing? uv run --python 3.12 --with playwright==1.66.1 playwright install chromium", returncode=1
+            )
         yield b
         b.close()
 
 
 @pytest.fixture
-def page(browser) -> Iterator["playwright.sync_api.Page"]:  # noqa: F821
+def page(browser) -> Iterator[Page]:
     pg = browser.new_page(viewport={"width": 1400, "height": 900})
-    pg.add_init_script(_AUDIO_CONTEXT_INIT_SCRIPT)
     yield pg
     pg.close()
 
 
 @pytest.fixture
 def console_errors(page) -> list[str]:
-    """Populated live as the test runs -- assert on it at the end.
-
-    Filters out the one *expected* kind of console error: the reader
-    legitimately polls `GET .../audio/{chunk}.opus|.json` while a chunk is
-    still being synthesized, and the API returns 404 by design until it's
-    ready (see `apps/api/app/routers/audio.py::_not_ready_response`) --
-    Chrome logs each of those as a console error. Anything else is a real
-    console error and should fail a test that asserts on this list.
-    """
+    """What the page logs as an error, for a test to assert on at its end.
+    Leaves out the 404 of a part whose audio isn't made yet: the player asks
+    for it until it is there."""
     errors: list[str] = []
 
     def on_console(msg) -> None:
-        if msg.type != "error":
-            return
-        location = msg.location or {}
-        url = location.get("url", "") or ""
-        if "Failed to load resource" in msg.text and "/audio/" in url:
-            return
-        errors.append(msg.text)
+        url = (msg.location or {}).get("url", "")
+        if msg.type == "error" and not ("Failed to load resource" in msg.text and "/audio/" in url):
+            errors.append(msg.text)
 
     page.on("console", on_console)
     return errors
 
 
 @pytest.fixture
-def network_failures(page) -> list[str]:
-    failures: list[str] = []
-    page.on(
-        "response",
-        lambda resp: failures.append(f"{resp.status} {resp.url}") if resp.status >= 400 else None,
-    )
-    return failures
+def api(base_url) -> Callable[..., dict]:
+    """`api("/api/docs/x")`, or with `method=`."""
 
+    def call(path: str, method: str = "GET") -> dict:
+        req = urllib.request.Request(f"{base_url}{path}", method=method)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read() or b"{}")
 
-def _api_get(path: str) -> dict:
-    with urllib.request.urlopen(f"{BASE_URL}{path}", timeout=10) as resp:
-        return json.loads(resp.read())
-
-
-def _api_delete(path: str) -> None:
-    req = urllib.request.Request(f"{BASE_URL}{path}", method="DELETE")
-    try:
-        urllib.request.urlopen(req, timeout=10)
-    except urllib.error.HTTPError as exc:
-        if exc.code != 404:
-            raise
-
-
-def _api_put(path: str, body: dict) -> dict:
-    req = urllib.request.Request(
-        f"{BASE_URL}{path}",
-        data=json.dumps(body).encode("utf-8"),
-        method="PUT",
-        headers={"content-type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        return json.loads(resp.read())
+    return call
 
 
 @pytest.fixture
-def uploaded_doc(page, base_url):
-    """Factory fixture: `uploaded_doc("samples/outline.pdf")` uploads the
-    PDF through the app's real `#upload-input` file input (same path a
-    human would use), waits for extraction to reach READY (or raises if it
-    fails), and returns the new doc id.
+def choose_file(page, base_url) -> Callable[[Path], None]:
+    """Opens the app's Uploads tab and chooses a file there."""
 
-    Every doc a test creates through this fixture is deleted via the API
-    at teardown (regardless of what the test itself did to the UI/library
-    state), so the library stays clean between runs even if a test fails
-    partway through.
-    """
+    def choose(path: Path) -> None:
+        page.goto(base_url)
+        page.wait_for_selector(".app", timeout=scaled_ms(15_000))
+        page.wait_for_timeout(500)  # its listener comes after the first drawing
+        page.evaluate("window.dispatchEvent(new CustomEvent('kotoba:goto-tab', { detail: 'documents' }))")
+        page.wait_for_selector("#upload-input", state="attached", timeout=scaled_ms(15_000))
+        page.set_input_files("#upload-input", str(path))
+
+    return choose
+
+
+@pytest.fixture
+def uploaded_doc(page, choose_file, api) -> Iterator[Callable[[str], str]]:
+    """`uploaded_doc("samples/outline.pdf")` adds the book through the app,
+    waits until it is read in and open, and returns its id. Deleted afterwards."""
     created: list[str] = []
 
-    def _upload(pdf_relpath: str = "samples/outline.pdf", timeout_ms: int = 60_000) -> str:
-        pdf_path = REPO_ROOT / pdf_relpath
-        assert pdf_path.exists(), f"missing sample PDF: {pdf_path}"
-
-        page.goto(base_url)
-        page.wait_for_selector("#upload-input", state="attached", timeout=scaled_ms(15_000))
-        page.set_input_files("#upload-input", str(pdf_path))
-
-        page.wait_for_function(
-            "() => window.location.hash.startsWith('#/doc/')", timeout=scaled_ms(15_000)
-        )
+    def upload(sample: str) -> str:
+        choose_file(REPO_ROOT / sample)
+        page.wait_for_function("window.location.hash.startsWith('#/doc/')", timeout=scaled_ms(15_000))
         doc_id = page.evaluate("window.location.hash").replace("#/doc/", "")
         created.append(doc_id)
-
-        page.wait_for_function(
-            "() => !!document.querySelector('.player-bar-toggle') || "
-            "!!document.querySelector('.reader-error')",
-            timeout=scaled_ms(timeout_ms),
-        )
-        error_el = page.query_selector(".reader-error")
-        if error_el:
-            raise AssertionError(f"extraction failed for {pdf_relpath}: {error_el.inner_text()}")
+        # The reader opens before the whole book is read in.
+        deadline = time.monotonic() + scaled(120)
+        while (doc := api(f"/api/docs/{doc_id}"))["status"] != "ready":
+            assert doc["status"] != "failed", doc["error"]
+            assert time.monotonic() < deadline, f"{sample} is still {doc['status']}"
+            page.wait_for_timeout(200)
+        page.wait_for_selector(".player-bar-toggle:not([disabled])", timeout=scaled_ms(15_000))
         return doc_id
 
-    yield _upload
+    yield upload
 
     for doc_id in created:
-        _api_delete(f"/api/docs/{doc_id}")
+        try:
+            api(f"/api/docs/{doc_id}", method="DELETE")
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
 
 
 @pytest.fixture
-def doc_text(base_url):
-    """Fetch a document's `/text` payload (chapters/blocks/sentences)
-    directly from the API -- used to independently locate a target chapter
-    or block (e.g. "chapter 3", "the first footnote block") without
-    guessing the document's structure or depending on what happens to be
-    rendered in the DOM right now."""
-
-    def _get(doc_id: str) -> dict:
-        return _api_get(f"/api/docs/{doc_id}/text")
-
-    return _get
-
-
-def wait_for_job_done(job_id: str, timeout_s: float = 300.0) -> dict:
-    deadline = time.monotonic() + scaled(timeout_s)
-    job = None
-    while time.monotonic() < deadline:
-        job = _api_get(f"/api/jobs/{job_id}")
-        if job["status"] in ("done", "failed"):
-            return job
-        time.sleep(0.5)
-    raise TimeoutError(f"job {job_id} did not finish in {timeout_s}s (last: {job})")
+def doc_text(api) -> Callable[[str], dict]:
+    """A book's chapters, blocks and sentences, from the api."""
+    return lambda doc_id: api(f"/api/docs/{doc_id}/text")

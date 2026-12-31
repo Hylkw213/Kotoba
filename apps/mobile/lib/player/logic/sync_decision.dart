@@ -37,23 +37,6 @@ DateTime? parseDesktopTime(String? s) {
   return DateTime.tryParse(hasZone ? s : '${s}Z');
 }
 
-/// Offer "continue from desktop position" only if the desktop was active more
-/// recently than our last local position update AND its position differs from
-/// ours by more than [thresholdMs].
-bool shouldOfferDesktopResume({
-  required DateTime? desktopActiveAt,
-  required DateTime? localUpdatedAt,
-  required int? desktopMs,
-  required int localMs,
-  int thresholdMs = 30000,
-}) {
-  if (desktopActiveAt == null || desktopMs == null) return false;
-  if (localUpdatedAt != null && !desktopActiveAt.isAfter(localUpdatedAt)) {
-    return false;
-  }
-  return (desktopMs - localMs).abs() > thresholdMs;
-}
-
 /// "Newer wins" for a position recorded locally (maybe while offline) at
 /// [localAtMs]: push it only if the desktop has not been active since.
 /// Otherwise the desktop's position is newer and the local one is dropped.

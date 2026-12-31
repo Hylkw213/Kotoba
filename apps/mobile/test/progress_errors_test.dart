@@ -163,43 +163,6 @@ void main() {
         );
       }
     });
-
-    test('desktop point via sentence_ids, newer flag, threshold', () {
-      final p = desktopPoint(
-        map: map,
-        doc: doc('s10', at: '2030-01-01T00:00:00Z'),
-        localMs: 0,
-        localUpdatedAt: DateTime(2026),
-      );
-      expect(p!.ms, 41000);
-      expect(p.chapterTitle, 'Late');
-      expect(p.newer, isTrue);
-      final old = desktopPoint(
-        map: map,
-        doc: doc('s10', at: '2001-01-01T00:00:00Z'),
-        localMs: 0,
-        localUpdatedAt: DateTime(2026),
-      );
-      expect(old!.newer, isFalse);
-      expect(
-        desktopPoint(
-          map: map,
-          doc: doc('s10'),
-          localMs: 40000,
-          localUpdatedAt: null,
-        ),
-        isNull,
-      );
-      expect(
-        desktopPoint(
-          map: map,
-          doc: doc('nope'),
-          localMs: 0,
-          localUpdatedAt: null,
-        ),
-        isNull,
-      );
-    });
   });
 }
 

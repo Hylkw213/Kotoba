@@ -1,6 +1,5 @@
 /** Persists the sidebar's selected tab ("Documents" or "Library", see
- * `App.tsx`) to `localStorage` -- same tiny try/catch-wrapped pattern as
- * `panelResize.ts`'s `loadStoredWidth`/`storeWidth`, since storage can be
+ * `App.tsx`) to `localStorage` -- in a try/catch, since storage can be
  * unavailable (private browsing, disabled) and this is only a display
  * preference, never worth failing the app over.
  *

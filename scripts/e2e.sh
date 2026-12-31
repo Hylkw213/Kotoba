@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# Run the browser E2E suite (tests/e2e) against a running stack.
+# The browser tests (tests/e2e): the web app in a headless Chromium, on an api
+# with an empty library and a fake voice that they start themselves.
 #
-# Usage: scripts/e2e.sh [pytest args...]
-#   BASE_URL          stack to test against (default http://localhost:8000)
-#   E2E_TIMEOUT_SCALE multiplier for all timeouts (default 1; set to 8 on
-#                     CPU-only hosts, ~2.5x realtime synthesis)
+#   scripts/e2e.sh [pytest args...]
 #
-# Deliberately dependency-light: uses `uv run` with inline deps (pytest,
-# playwright) so no project venv is needed, matching
-# scripts/contract-test.sh. Chromium itself is a one-time
-# `playwright install chromium` away -- the suite skips cleanly with that
-# hint if it isn't installed yet.
+#   BASE_URL           test a stack that already runs there instead, with its
+#                      own voice (like http://localhost:8000 after `just up`)
+#   E2E_TIMEOUT_SCALE  multiplies every wait (8 for a real voice on a CPU)
+#
+# Chromium, once: uv run --python 3.12 --with playwright==1.66.1 playwright install chromium
 set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-
-exec uv run --python 3.12 --with pytest --with playwright \
-    pytest "$REPO_ROOT/tests/e2e" -v "$@"
+if [ -z "${BASE_URL:-}" ]; then
+    (cd apps/web && { [ -d node_modules ] || npm ci --silent; } && npx vite build --logLevel error)
+    (cd apps/api && uv sync --quiet --python 3.12)
+fi
+exec uv run --no-project --python 3.12 --with pytest --with playwright==1.66.1 pytest tests/e2e "$@"

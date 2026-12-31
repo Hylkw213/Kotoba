@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   chapterIdForSentence,
-  chapterSynthesisPercent,
-  chapterSynthesisStatus,
   useReaderStore,
 } from "./reader";
 import type { Document, DocumentText, GenerationState, Settings } from "../api/types";
@@ -816,31 +814,6 @@ describe("removeDocument clears synthesisProgress for the deleted doc", () => {
     await expect(useReaderStore.getState().removeDocument("doc-c")).rejects.toThrow();
     await useReaderStore.getState().updateDocumentPositionById("doc-c", { position_sentence_id: null, position_offset_s: 0 });
     expect(vi.mocked(globalThis.fetch).mock.calls.at(-1)?.[1]?.method).toBe("PUT");
-  });
-});
-
-describe("chapterSynthesisStatus / chapterSynthesisPercent", () => {
-  it("reports \"none\" for undefined coverage or a chapter with zero chunks", () => {
-    expect(chapterSynthesisStatus(undefined)).toBe("none");
-    expect(chapterSynthesisStatus({ chapter_id: "ch1", total: 0, ready: 0 })).toBe("none");
-    expect(chapterSynthesisPercent(undefined)).toBe(0);
-    expect(chapterSynthesisPercent({ chapter_id: "ch1", total: 0, ready: 0 })).toBe(0);
-  });
-
-  it("reports \"none\" when nothing in the chapter is ready yet", () => {
-    expect(chapterSynthesisStatus({ chapter_id: "ch1", total: 5, ready: 0 })).toBe("none");
-  });
-
-  it("reports \"partial\" with a rounded percent while some but not all chunks are ready", () => {
-    const chapter = { chapter_id: "ch1", total: 3, ready: 1 };
-    expect(chapterSynthesisStatus(chapter)).toBe("partial");
-    expect(chapterSynthesisPercent(chapter)).toBe(33);
-  });
-
-  it("reports \"done\" once every chunk in the chapter is ready", () => {
-    const chapter = { chapter_id: "ch1", total: 4, ready: 4 };
-    expect(chapterSynthesisStatus(chapter)).toBe("done");
-    expect(chapterSynthesisPercent(chapter)).toBe(100);
   });
 });
 

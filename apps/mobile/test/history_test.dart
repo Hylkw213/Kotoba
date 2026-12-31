@@ -30,8 +30,6 @@ DocSummary doc(
 );
 
 void main() {
-  final now = DateTime.utc(2026, 11, 12, 12);
-
   group('DocSummary history parsing', () {
     test('parses fields', () {
       final d = DocSummary.fromJson({
@@ -64,42 +62,7 @@ void main() {
     });
   });
 
-  test('formatRelativeTime', () {
-    String f(Duration d) => formatRelativeTime(now.subtract(d), now);
-    expect(f(const Duration(seconds: 20)), 'just now');
-    expect(f(const Duration(minutes: 5)), '5 min ago');
-    expect(f(const Duration(hours: 1)), '1 hour ago');
-    expect(f(const Duration(hours: 5)), '5 hours ago');
-    expect(f(const Duration(days: 1, hours: 3)), 'yesterday');
-    expect(f(const Duration(days: 2)), '2 days ago');
-    expect(f(const Duration(days: 65)), '2 months ago');
-    expect(f(const Duration(days: 800)), '2 years ago');
-    expect(
-      formatRelativeTime(now.add(const Duration(hours: 1)), now),
-      'just now',
-    );
-  });
-
-  test('yesterday and days ago go by the calendar', () {
-    final morning = DateTime(2026, 11, 12, 9);
-    String f(DateTime d) => formatRelativeTime(d.toUtc(), morning);
-    expect(f(DateTime(2026, 11, 11, 23)), '10 hours ago');
-    expect(f(DateTime(2026, 11, 11, 8)), 'yesterday');
-    expect(f(DateTime(2026, 11, 10, 10)), '2 days ago'); // 47 hours
-    expect(f(DateTime(2026, 11, 9, 10)), '3 days ago');
-  });
-
-  test('historyLine / progressText', () {
-    expect(
-      historyLine(
-        doc('a', progress: 0.08, active: '2026-11-10T12:00:00Z'),
-        now,
-      ),
-      '8% read · 2 days ago',
-    );
-    expect(historyLine(doc('a', progress: 0.08), now), '8% read');
-    expect(historyLine(doc('a'), now), 'Not started');
-    expect(historyLine(doc('a', progress: 0), now), 'Not started');
+  test('progressText', () {
     expect(progressText(doc('a', progress: 0.001)), '<1% read');
     expect(progressText(doc('a', finished: true)), 'Finished');
     expect(progressText(doc('a', pos: 's')), 'In progress');

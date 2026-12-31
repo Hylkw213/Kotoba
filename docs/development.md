@@ -136,20 +136,20 @@ cd apps/desktop && npm test                             # node --test
 
 The suites:
 
-- `just test`: `packages/textpipe` pytest, `apps/api` pytest, `apps/web`
-  `npm run test`.
+- `just test`: `packages/textpipe` pytest, `apps/api` pytest, the engines'
+  pytest, `apps/web` `npm run test`.
+- `scripts/engine-tests.sh`: only the engines' own tests (`engines/*/tests`),
+  with fakes: no model, torch or GPU.
 - `just contract [url]`: the engine HTTP contract suite against any running
   `engines/*` container. Defaults to Kokoro on `:8101`. Run it after
   touching `engines/common/schemas.py` or `apps/api/app/engine_schemas.py`
   (the two must stay identical).
-- `just e2e`: the browser E2E suite (Playwright, headless Chromium); covers
-  upload, extraction, playback, highlighting, chapter navigation, keyboard
-  shortcuts, export to MP3, EPUB format, and skip toggles. Runs against a
-  stack already brought up at `BASE_URL` (default `http://localhost:8000`).
-  Defaults skip the slow engine-switch tests (`E2E_ENGINES=1` to run them).
-  - **On CPU-only hosts**: timeouts were tuned on a GPU (~45x realtime
-    synthesis); a CPU-only host synthesizes ~2.5x realtime. On a slow CPU,
-    set `E2E_TIMEOUT_SCALE=8` to scale all waits up by 8x.
+- `just e2e`: the browser tests (Playwright, headless Chromium): adding a book,
+  playing it with the words highlighted, chapters, the keyboard, search and an
+  MP3 export. They build the web app and start their own api, on an empty
+  library with a fake voice: no Docker or model. `BASE_URL=http://localhost:8000`
+  uses a stack that already runs, and its voice; on a slow CPU add
+  `E2E_TIMEOUT_SCALE=8`, which multiplies every wait. CI runs them too.
 - `just smoke`: end-to-end: brings up `api` + `engine-kokoro`, uploads
   `samples/outline.pdf`, polls extraction, synthesizes the first chunk,
   `ffprobe`-asserts it's valid Opus audio with a word-level sidecar, then
