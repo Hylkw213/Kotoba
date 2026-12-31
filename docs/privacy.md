@@ -1,6 +1,6 @@
 # Privacy policy: Kotoba for Android
 
-Last changed: 27 December 2026
+Last changed: 31 December 2026
 
 This is about the Kotoba phone app (`app.kotoba.companion`), made by the
 [Kotoba project](https://github.com/Hylkw213/Kotoba).
@@ -31,8 +31,9 @@ computer, ends this.
 Nothing, with one exception:
 
 - **GitHub (update checks).** Only in a copy that was not installed from the
-  Play Store, and only when you tap "Check now" or turn on the weekly check:
-  the app asks GitHub for the newest version number. GitHub then sees your IP
+  Play Store, and only when you tap "Check for updates" or turn on the weekly
+  check: the app asks GitHub for the newest version number. When you tap
+  "Install", it downloads that version from GitHub. GitHub then sees your IP
   address.
 
 The phone voice only uses voices that work on the phone itself, so the text of
@@ -46,6 +47,8 @@ text-to-speech app on your phone, which has its own privacy policy.
   instead.
 - **Notifications:** the player's controls, the progress of transfers, and a
   message when a book has arrived.
+- **Installing apps:** only for an update of Kotoba itself that you asked for.
+  Android asks you before it installs.
 - **Network and running in the background:** reaching your computer, and
   going on with playing and downloading while the screen is off.
 

@@ -55,6 +55,18 @@ Future<bool> openInBrowser(String url) async {
   }
 }
 
+/// Opens Android's installer with the update at [path] (in the cache folder's
+/// `kotoba_update/`); false when that didn't work. Android asks the user, the
+/// first time also whether Kotoba may install apps.
+Future<bool> installApk(String path) async {
+  try {
+    return await _channel.invokeMethod<bool>('installApk', {'path': path}) ??
+        false;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Tells Android the app's own light or dark mode ('system', 'light' or
 /// 'dark'), so the window it shows while the app starts matches too.
 Future<void> setAppNightMode(String mode) async {

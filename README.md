@@ -16,7 +16,7 @@ works offline once those are downloaded. It's a local alternative to cloud
 readers like Speechify: no account, no subscription, and your books never
 leave your own devices. The desktop app runs on Linux (on the processor, or on
 a supported AMD graphics card) and on Windows (processor only). An
-[Android app](#on-your-phone) is on its way.
+[Android app](#on-your-phone) goes with it.
 
 **[Download for Linux or Windows](https://github.com/Hylkw213/Kotoba/releases/latest)**
 · [Install steps](#install) · [User guide](docs/user-guide.md)
@@ -135,8 +135,8 @@ you, and keeps your place in step with the computer. The two connect directly
 over your own Wi-Fi. It also reads EPUBs and PDFs by itself, with your phone's
 own voice.
 
-**There is no download for it yet**: for now you can only
-[build it yourself](apps/mobile/README.md#development).
+It is the `.apk` file in each [release](https://github.com/Hylkw213/Kotoba/releases/latest)
+after 1.1: [how to install and update it](apps/mobile/README.md#install).
 
 ## Project status
 
@@ -144,7 +144,7 @@ Stable since 1.0. Linux is the main platform. The Windows app is new and
 **still in testing**: expect rough edges, and please
 [report what breaks](https://github.com/Hylkw213/Kotoba/issues). Windows
 runs on the CPU only, with Kokoro as its only voice model. The Android app
-has [no download yet](#on-your-phone).
+comes with each release after 1.1 ([install it](apps/mobile/README.md#install)).
 
 ## Install
 

@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart' hide KeepAlive;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/app.dart';
 import 'package:kotoba_companion/app_info.dart';
 import 'package:kotoba_companion/logic/app_version.dart';
+import 'package:kotoba_companion/platform.dart';
 import 'package:kotoba_companion/state/home_tab.dart';
 import 'package:kotoba_companion/screens/about_screen.dart';
 import 'package:kotoba_companion/state/app_state.dart';
@@ -15,16 +17,63 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'widget_test.dart' show makeDeps;
 
-String release(String tag, {bool pre = false}) =>
-    jsonEncode({'tag_name': tag, 'draft': false, 'prerelease': pre});
+/// What the fake release's APK holds.
+final apkBytes = List.generate(1000, (i) => i % 251);
+
+String release(
+  String tag, {
+  bool pre = false,
+  bool apk = true,
+  String? digest,
+}) => jsonEncode({
+  'tag_name': tag,
+  'draft': false,
+  'prerelease': pre,
+  'assets': [
+    {'name': 'release.json', 'size': 5},
+    if (apk)
+      {
+        'name': 'Kotoba-${tag.substring(1)}.apk',
+        'size': apkBytes.length,
+        'digest': digest ?? 'sha256:${sha256.convert(apkBytes)}',
+      },
+  ],
+});
 
 /// GitHub, the clock, and how often it was asked.
-class FakeGitHub {
+class FakeGitHub implements KeepAlive {
   int asked = 0;
   bool offline = false;
   int status = 200;
   String body = release('v9.0.0');
   DateTime now = DateTime(2027, 1, 1, 12);
+
+  /// The APK as it comes in, what was downloaded and given to the installer.
+  Stream<List<int>> Function() apk = () =>
+      Stream.fromIterable([apkBytes.sublist(0, 400), apkBytes.sublist(400)]);
+  final downloaded = <Uri>[];
+  final installed = <String>[];
+  bool installer = true;
+  late final Directory cache = Directory.systemTemp.createTempSync('update');
+
+  Stream<List<int>> download(Uri url) {
+    downloaded.add(url);
+    return apk();
+  }
+
+  /// Asked Android to keep the app going, minus done with it.
+  int kept = 0, begun = 0;
+  @override
+  Future<void> begin(String text) async => begun += ++kept;
+  @override
+  Future<void> update(String text) async {}
+  @override
+  Future<void> end() async => kept--;
+
+  Future<bool> install(String path) async {
+    installed.add(path);
+    return installer;
+  }
 
   Future<(int, String)> fetch() async {
     asked++;
@@ -43,12 +92,21 @@ Future<(UpdateChecker, FakeGitHub)> checker({
     currentVersion: '0.3.0',
     fetch: gh.fetch,
     now: () => gh.now,
+    download: gh.download,
+    cache: () async => gh.cache,
+    openInstaller: gh.install,
+    keepAlive: gh,
   );
-  addTearDown(u.dispose);
+  addTearDown(() {
+    u.dispose();
+    gh.cache.deleteSync(recursive: true);
+  });
   return (u, gh);
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('no update check in an app from the Play Store', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -160,6 +218,7 @@ void main() {
         release('v9.0.0', pre: true),
         release('v0.3.0'),
         release('v0.2.9'),
+        release('v9.0.0', apk: false),
       ]) {
         gh.body = body;
         await u.check();
@@ -196,6 +255,140 @@ void main() {
         ),
       );
       expect(u.available, '9.0.0');
+    });
+  });
+
+  group('installing', () {
+    Future<void> fails(UpdateChecker u, String message) => expectLater(
+      u.install(),
+      throwsA(
+        isA<UpdateCheckFailed>().having((e) => e.message, 'message', message),
+      ),
+    );
+
+    test('downloads the APK, checks it and opens the installer', () async {
+      final (u, gh) = await checker();
+      await u.check();
+      expect(gh.downloaded, isEmpty); // only when asked
+      final seen = <int>[];
+      u.addListener(() {
+        if (u.progress case final p?) seen.add(p.received);
+      });
+      final first = u.install();
+      expect(u.installing, isTrue);
+      await Future.wait([first, u.install()]);
+      expect(gh.downloaded, [
+        Uri.parse(
+          'https://github.com/Hylkw213/Kotoba/releases/download/v9.0.0/Kotoba-9.0.0.apk',
+        ),
+      ]);
+      expect(gh.installed, ['${gh.cache.path}/kotoba_update/Kotoba-9.0.0.apk']);
+      expect(File(gh.installed.single).readAsBytesSync(), apkBytes);
+      expect(seen, containsAllInOrder([0, 400, 1000]));
+      expect(u.installing, isFalse);
+      expect(u.progress, isNull);
+      // Said no to Android, and tried again: not downloaded twice.
+      await u.install();
+      expect(gh.downloaded, hasLength(1));
+      expect(gh.installed, hasLength(2));
+    });
+
+    test('takes the newest version, not the one found days ago', () async {
+      final (u, gh) = await checker();
+      await u.check();
+      gh.body = release('v9.1.0');
+      await u.install();
+      expect(gh.installed.single, endsWith('Kotoba-9.1.0.apk'));
+      gh.body = release('v0.3.0'); // taken back
+      await fails(u, UpdateChecker.gone);
+      expect(gh.installed, hasLength(1));
+    });
+
+    test('a broken download is never installed, and can be retried', () async {
+      final (u, gh) = await checker();
+      final good = gh.apk;
+      for (final bad in <Stream<List<int>> Function()>[
+        () => Stream.value(apkBytes.sublist(1)), // cut off
+        () => Stream.value([...apkBytes, 0]), // too long
+        () => Stream.value(List.filled(apkBytes.length, 7)), // other bytes
+        () => Stream.error(const SocketException('gone')),
+      ]) {
+        gh.apk = bad;
+        await fails(u, UpdateChecker.downloadFailed);
+      }
+      expect(gh.installed, isEmpty);
+      expect((gh.begun, gh.kept), (4, 0));
+      // Nothing left behind.
+      expect(gh.cache.listSync(), isEmpty);
+      gh.apk = good;
+      gh.installer = false;
+      await fails(u, UpdateChecker.noInstaller);
+      gh.installer = true;
+      await u.install();
+      expect(gh.installed, hasLength(2));
+    });
+
+    test('done behind another app: the installer waits for Kotoba', () async {
+      final (u, gh) = await checker();
+      final binding = TestWidgetsFlutterBinding.instance;
+      addTearDown(binding.resetInternalState);
+      for (final s in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        binding.handleAppLifecycleStateChanged(s);
+      }
+      final done = u.install();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(gh.downloaded, hasLength(1));
+      expect(gh.installed, isEmpty);
+      for (final s in [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        binding.handleAppLifecycleStateChanged(s);
+      }
+      await done;
+      expect(gh.installed, hasLength(1));
+    });
+
+    test('over a real connection: a redirect, and an error page', () async {
+      final server = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        final res = req.response;
+        if (req.uri.path == '/a') {
+          await res.redirect(Uri.parse('/b'));
+        } else {
+          if (req.uri.path != '/b') res.statusCode = 404;
+          res.add(apkBytes);
+          await res.close();
+        }
+      });
+      Future<List<int>> get(String path) => HttpOverrides.runWithHttpOverrides(
+        () async => [
+          await for (final b in downloadUpdate(
+            Uri.parse('http://127.0.0.1:${server.port}$path'),
+          ))
+            ...b,
+        ],
+        _RealHttp(),
+      );
+      expect(await get('/a'), apkBytes);
+      await expectLater(get('/gone'), throwsA(isA<HttpException>()));
+    });
+
+    testWidgets('the file goes once the update is installed', (t) async {
+      final (u, gh) = await checker(saved: {'updates.latest': '0.3.0'});
+      final file = File('${gh.cache.path}/kotoba_update/Kotoba-0.3.0.apk');
+      await t.runAsync(() async {
+        file.createSync(recursive: true);
+        u.start();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+      expect(file.existsSync(), isFalse);
     });
   });
 
@@ -237,7 +430,7 @@ void main() {
       await t.tap(find.byKey(const Key('update-check')));
       await t.pumpAndSettle();
       expect(find.textContaining("Couldn't reach GitHub"), findsNothing);
-      expect(find.text('Kotoba 9.0.0 is available'), findsOneWidget);
+      expect(find.text('Install Kotoba 9.0.0'), findsOneWidget);
       // Settings itself says so too.
       await t.pageBack();
       await t.pumpAndSettle();
@@ -279,8 +472,10 @@ void main() {
       expect(dot(), isFalse);
     });
 
-    testWidgets('the link is the release page', (t) async {
-      final (u, _) = await checker(saved: {'updates.latest': '9.0.0'});
+    testWidgets('one row installs, the other opens the release page', (
+      t,
+    ) async {
+      final (u, gh) = await checker(saved: {'updates.latest': '9.0.0'});
       final opened = <String>[];
       await t.pumpWidget(
         MaterialApp(
@@ -295,11 +490,69 @@ void main() {
           ),
         ),
       );
+      gh.offline = true;
       await t.tap(find.byKey(const Key('update-available')));
+      await t.pumpAndSettle();
+      expect(find.text(UpdateChecker.offline), findsOneWidget);
+      expect(opened, isEmpty);
+      await t.tap(find.byKey(const Key('update-notes')));
       expect(opened, [
         'https://github.com/Hylkw213/Kotoba/releases/tag/v9.0.0',
       ]);
     });
+
+    testWidgets(
+      'the row shows how far the download is, also with big text on a '
+      'small phone',
+      (t) async {
+        t.view.physicalSize = const Size(320, 640);
+        t.view.devicePixelRatio = 1;
+        t.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(t.view.reset);
+        addTearDown(t.platformDispatcher.clearAllTestValues);
+        final (u, gh) = await checker(saved: {'updates.latest': '9.0.0'});
+        final bytes = StreamController<List<int>>();
+        gh.apk = () => bytes.stream;
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(child: UpdatesTiles(updates: u)),
+            ),
+          ),
+        );
+        Future<void> settle() async {
+          for (var i = 0; i < 10; i++) {
+            await t.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 10)),
+            );
+            await t.pump();
+          }
+        }
+
+        final row = find.byKey(const Key('update-available'));
+        await t.tap(row);
+        await settle();
+        bytes.add(apkBytes.sublist(0, 500));
+        await settle();
+        expect(find.text('Downloading, 500 B of 1000 B'), findsOneWidget);
+        expect(
+          t
+              .widget<LinearProgressIndicator>(
+                find.byType(LinearProgressIndicator),
+              )
+              .value,
+          0.5,
+        );
+        await t.tap(row); // no second download
+        bytes.add(apkBytes.sublist(500));
+        unawaited(bytes.close());
+        await settle();
+        expect(gh.downloaded, hasLength(1));
+        expect(gh.installed, hasLength(1));
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+        expect(t.takeException(), isNull);
+      },
+    );
 
     testWidgets('the version note comes and goes with the computer\'s '
         'version', (t) async {
@@ -322,3 +575,6 @@ void main() {
     });
   });
 }
+
+/// The test binding answers every request with 400; this one lets them out.
+class _RealHttp extends HttpOverrides {}

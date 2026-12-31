@@ -2,14 +2,23 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/widgets.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/widgets.dart' hide KeepAlive;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_info.dart';
 import '../logic/app_version.dart';
+import '../platform.dart';
 
 /// GitHub's answer: the HTTP status and the body.
 typedef UpdateFetch = Future<(int, String)> Function();
+
+/// The bytes at [url]; throws when they can't be had.
+typedef UpdateDownload = Stream<List<int>> Function(Uri url);
+
+/// A release's APK as GitHub lists it. [sha256] is null when it gives none.
+typedef UpdateApk = ({String version, int size, String? sha256});
 
 /// "Check for updates" (ADR 0039), as on the desktop. The phone otherwise
 /// talks to the paired computer only, so nothing here runs by itself unless
@@ -17,15 +26,21 @@ typedef UpdateFetch = Future<(int, String)> Function();
 /// once.
 ///
 /// One anonymous GET to GitHub for this repository's latest release: the
-/// User-Agent says "Kotoba" and nothing else. Nothing is downloaded or
-/// installed: the user gets a link.
+/// User-Agent says "Kotoba" and nothing else. Nothing is downloaded until the
+/// user asks for it with [install] (ADR 0059): that gets the release's APK and
+/// hands it to Android, which asks before it installs, and only takes one
+/// signed with the same key as this app.
 class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
   UpdateChecker({
     required this._prefs,
     this.currentVersion = appVersion,
     this._fetch = fetchLatestRelease,
     this._now = DateTime.now,
-  });
+    this._download = downloadUpdate,
+    this._cache = getTemporaryDirectory,
+    this._openInstaller = installApk,
+    KeepAlive? keepAlive,
+  }) : _keepAlive = keepAlive ?? NoopKeepAlive();
 
   static const _repo = 'Hylkw213/Kotoba';
 
@@ -44,8 +59,18 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
   static const firstTick = Duration(seconds: 30);
   static const timeout = Duration(seconds: 15);
 
+  /// A download that brings nothing for this long has failed.
+  static const stall = Duration(seconds: 30);
+
   static const offline =
       "Couldn't reach GitHub. Check your internet connection and try again.";
+  static const downloadFailed =
+      "The download didn't finish. Check your internet connection and try again.";
+  static const noSpace =
+      "The download couldn't be saved. Is there enough free space?";
+  static const noInstaller =
+      "Couldn't open Android's installer. Get the update from the release page.";
+  static const gone = 'That version is no longer on GitHub.';
   static const busy =
       "GitHub isn't answering properly right now. Try again later.";
 
@@ -53,6 +78,10 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
   final String currentVersion;
   final UpdateFetch _fetch;
   final DateTime Function() _now;
+  final UpdateDownload _download;
+  final Future<Directory> Function() _cache;
+  final Future<bool> Function(String path) _openInstaller;
+  final KeepAlive _keepAlive;
 
   static const _weeklyKey = 'updates.weekly';
   static const _checkedKey = 'updates.checked_at';
@@ -65,9 +94,18 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
   bool _disposed = false;
   DateTime? _failedAt;
   Future<void>? _inFlight;
+  Future<void>? _installing;
+  UpdateApk? _apk; // of the last check
+  ({int received, int total})? _progress;
 
   bool get weekly => _prefs.getBool(_weeklyKey) ?? false;
   bool get checking => _inFlight != null;
+
+  /// From the tap on the update until Android's installer opens.
+  bool get installing => _installing != null;
+
+  /// How far the download is, in bytes; null when there is none.
+  ({int received, int total})? get progress => _progress;
 
   DateTime? get checkedAt {
     final ms = _prefs.getInt(_checkedKey);
@@ -90,9 +128,16 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  /// The download page. Built here, not taken from GitHub's answer.
+  /// The release's page. Built here, not taken from GitHub's answer.
   static String releaseUrl(String version) =>
       'https://github.com/$_repo/releases/tag/v$version';
+
+  /// As .github/workflows/package.yml names the file.
+  static String apkName(String version) => 'Kotoba-$version.apk';
+
+  static Uri apkUrl(String version) => Uri.parse(
+    'https://github.com/$_repo/releases/download/v$version/${apkName(version)}',
+  );
 
   /// Checks now. Two calls share one request. Throws [UpdateCheckFailed].
   Future<void> check() => _inFlight ??= _request().whenComplete(() {
@@ -124,11 +169,138 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
         json['prerelease'] != true &&
         RegExp(r'^v\d').hasMatch(tag) &&
         parseVersion(tag) != null;
+    // A release without an APK is no update for the phone.
+    final apk = usable ? _apkIn(json['assets'], tag.substring(1)) : null;
+    _apk = apk;
     await _prefs.setInt(_checkedKey, _now().millisecondsSinceEpoch);
-    if (usable) {
-      await _prefs.setString(_latestKey, tag.substring(1));
+    if (apk != null) {
+      await _prefs.setString(_latestKey, apk.version);
     } else {
       await _prefs.remove(_latestKey);
+    }
+  }
+
+  static UpdateApk? _apkIn(Object? assets, String version) {
+    if (assets is! List) return null;
+    for (final a in assets) {
+      if (a is! Map || a['name'] != apkName(version)) continue;
+      final size = a['size'];
+      if (size is! int || size <= 0) continue;
+      final digest = a['digest'];
+      return (
+        version: version,
+        size: size,
+        sha256: digest is String && digest.startsWith('sha256:')
+            ? digest.substring(7).toLowerCase()
+            : null,
+      );
+    }
+    return null;
+  }
+
+  /// Downloads the newest version and opens Android's installer with it. Two
+  /// calls share one download. Throws [UpdateCheckFailed].
+  Future<void> install() => _installing ??= _install().whenComplete(() {
+    _installing = null;
+    _progress = null;
+    _notify();
+  });
+
+  Future<void> _install() async {
+    // What was found may be from days ago: ask again what is newest.
+    await check();
+    final apk = _apk;
+    if (apk == null || available == null) throw const UpdateCheckFailed(gone);
+    final File file;
+    try {
+      file = await _get(apk);
+    } on UpdateCheckFailed {
+      rethrow;
+    } on FileSystemException {
+      throw const UpdateCheckFailed(noSpace);
+    } catch (_) {
+      throw const UpdateCheckFailed(downloadFailed);
+    }
+    // Android ignores, without a word, what an app behind another one opens.
+    await _onScreen();
+    if (!await _openInstaller(file.path)) {
+      throw const UpdateCheckFailed(noInstaller);
+    }
+  }
+
+  static Future<void> _onScreen() async {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state == null || state == AppLifecycleState.resumed) return;
+    final back = Completer<void>();
+    final listener = AppLifecycleListener(
+      onResume: () {
+        if (!back.isCompleted) back.complete();
+      },
+    );
+    await back.future;
+    listener.dispose();
+  }
+
+  /// The APK on disk, complete and checked. One from before (the user said no
+  /// to Android's question) is used again.
+  Future<File> _get(UpdateApk apk) async {
+    final dir = await _dir();
+    final file = File('${dir.path}/${apkName(apk.version)}');
+    if (await file.exists() && await _intact(file, apk)) return file;
+    await _clear();
+    await dir.create(recursive: true);
+    final part = File('${file.path}.part');
+    // Android soon stops an app that works on behind another one.
+    unawaited(_keepAlive.begin('Downloading Kotoba ${apk.version}'));
+    try {
+      await _fetchTo(part, apk);
+      if (!await _intact(part, apk)) {
+        throw const UpdateCheckFailed(downloadFailed);
+      }
+      return await part.rename(file.path);
+    } catch (_) {
+      await _clear(); // don't leave half a file on a full phone
+      rethrow;
+    } finally {
+      unawaited(_keepAlive.end());
+    }
+  }
+
+  Future<void> _fetchTo(File part, UpdateApk apk) async {
+    final out = await part.open(mode: FileMode.write);
+    var received = 0, shown = 0;
+    try {
+      _progress = (received: 0, total: apk.size);
+      _notify();
+      await for (final bytes in _download(apkUrl(apk.version)).timeout(stall)) {
+        received += bytes.length;
+        if (received > apk.size) throw const UpdateCheckFailed(downloadFailed);
+        await out.writeFrom(bytes);
+        // A hundred steps are enough for the bar.
+        if (received - shown < apk.size / 100) continue;
+        shown = received;
+        _progress = (received: received, total: apk.size);
+        _notify();
+      }
+    } finally {
+      await out.close();
+    }
+  }
+
+  Future<bool> _intact(File f, UpdateApk apk) async =>
+      await f.length() == apk.size &&
+      (apk.sha256 == null ||
+          '${await sha256.bind(f.openRead()).first}' == apk.sha256);
+
+  /// The only folder Android's installer can read from (UpdateProvider.kt).
+  Future<Directory> _dir() async =>
+      Directory('${(await _cache()).path}/kotoba_update');
+
+  Future<void> _clear() async {
+    try {
+      await (await _dir()).delete(recursive: true);
+    } catch (_) {
+      // Not there.
     }
   }
 
@@ -148,6 +320,8 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
       WidgetsBinding.instance.addObserver(this);
     }
     _schedule(firstTick);
+    // Installed meanwhile: its file can go.
+    if (available == null && !installing) unawaited(_clear());
   }
 
   @override
@@ -210,12 +384,16 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
 ///
 /// [fromPlay] is null when Android couldn't be asked this time; the last
 /// answer counts then.
-UpdateChecker? updateCheckerFor(SharedPreferences prefs, bool? fromPlay) {
+UpdateChecker? updateCheckerFor(
+  SharedPreferences prefs,
+  bool? fromPlay, {
+  KeepAlive? keepAlive,
+}) {
   const key = 'updates.from_play';
   if (fromPlay != null) unawaited(prefs.setBool(key, fromPlay));
   return fromPlay ?? prefs.getBool(key) ?? false
       ? null
-      : UpdateChecker(prefs: prefs);
+      : UpdateChecker(prefs: prefs, keepAlive: keepAlive);
 }
 
 /// Why a check gave no answer, in words for the user.
@@ -238,6 +416,24 @@ Future<(int, String)> fetchLatestRelease() async {
       res.statusCode,
       await utf8.decodeStream(res).timeout(UpdateChecker.timeout),
     );
+  } finally {
+    client.close(force: true);
+  }
+}
+
+Stream<List<int>> downloadUpdate(Uri url) async* {
+  final client = HttpClient()
+    ..userAgent = 'Kotoba'
+    ..connectionTimeout = UpdateChecker.timeout;
+  try {
+    // Its own timeout, shorter than [UpdateChecker.stall]: a stream can't be
+    // cancelled before its first bytes.
+    final res = await client
+        .getUrl(url)
+        .then((req) => req.close())
+        .timeout(UpdateChecker.timeout);
+    if (res.statusCode != 200) throw HttpException('${res.statusCode}');
+    yield* res;
   } finally {
     client.close(force: true);
   }
