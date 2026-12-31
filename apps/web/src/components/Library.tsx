@@ -467,6 +467,15 @@ export function Library({
     }
   }, [selecting]);
 
+  // Every selected book left this page by itself (moved to the folder, deleted
+  // in another window): nothing to go on with. Books only hidden by a search
+  // stay selected.
+  const selectionGone =
+    selecting && selectedIds.size > 0 && !allDocuments.some((d) => selectedIds.has(d.id) && !(uploads && d.library_book_id != null));
+  useEffect(() => {
+    if (selectionGone) exitSelectionRef.current();
+  }, [selectionGone]);
+
   useEffect(() => {
     if (!selecting) return;
     function onKey(e: KeyboardEvent): void {
@@ -759,6 +768,8 @@ export function Library({
           </div>
         )}
         <EmptyState action={emptyAction}>{emptyMessage}</EmptyState>
+        {/* "1 book moved to Trash", when that was the last one here. */}
+        <Toast toast={toast} onClose={closeToast} />
       </>
     );
   }
@@ -1191,7 +1202,7 @@ export function Library({
                       ? " Moved to Trash. The file stays in your library folder; it's permanently deleted (and won't be reimported) after 7 days unless you restore it from the Trash tab."
                       : " Moved to Trash. Permanently deleted after 7 days unless you restore it from the Trash tab.";
                     if (confirm(`Delete "${doc.title}"?${note}`)) {
-                      void removeDocument(doc.id);
+                      removeDocument(doc.id).catch(() => setToast({ text: `Couldn't delete “${doc.title}”. Try again.` }));
                     }
                   }}
                   icon={<IconClose />}

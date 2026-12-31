@@ -69,7 +69,7 @@ import { useWindowDrop } from "./ui/hooks/useWindowDrop";
 import { addAndOpen, addBooks } from "./store/uploads";
 import "./settings.css";
 import "./bookmarks.css";
-import { IconButton, NavItem, PageHeader, RowButton, SearchField } from "./ui";
+import { Button, IconButton, NavItem, PageHeader, RowButton, SearchField } from "./ui";
 
 // Not on screen when the window opens, or only rarely.
 const QueueTab = later(() => import("./components/QueueTab").then((m) => m.QueueTab));
@@ -470,11 +470,15 @@ export default function App() {
 
   useLearningBook();
   const hasLearning = useHasLearning();
-  // Only while there are both: books in the library folder and books that
-  // aren't. (One being read in gets there by itself.)
-  const hasUploads = useReaderStore(
-    (s) => s.documents.some((d) => d.library_book_id != null) && s.documents.some((d) => d.library_book_id == null && !d.ephemeral && d.status === "ready"),
-  );
+  const libraryLoaded = useReaderStore((s) => s.libraryLoaded);
+  const libraryFailed = useReaderStore((s) => s.libraryFailed);
+  const uploadsEmpty = !libraryLoaded
+    ? "Loading…"
+    : libraryFailed
+      ? "Couldn't load your books."
+      : uploadsQuery.trim()
+        ? "No books match your search."
+        : "No uploads. Books that aren't in your library folder show up here.";
   const phoneAvailable = phoneBridge() != null;
 
   /** The body of whichever tab is selected (the library page). */
@@ -492,7 +496,8 @@ export default function App() {
                 currentDocId={hashDocId}
                 onSelect={(docId) => navigateToDoc(docId)}
                 filter={uploadsFilter}
-                emptyMessage={uploadsQuery.trim() ? "No books match your search." : undefined}
+                emptyMessage={uploadsEmpty}
+                emptyAction={libraryFailed ? <Button onClick={() => void loadLibrary()}>Try again</Button> : undefined}
                 uploads
               />
             </div>
@@ -559,7 +564,9 @@ export default function App() {
 
   const tabs: { tab: SidebarTab; label: string; icon: ReactNode }[] = [
     { tab: "library", label: "All books", icon: <IconNavBooks /> },
-    ...(hasUploads || sidebarTab === "documents" ? [{ tab: "documents" as const, label: "Uploads", icon: <IconNavUploads /> }] : []),
+    // Always there, also when empty: a page that goes away with its last book
+    // looks like something broke.
+    { tab: "documents", label: "Uploads", icon: <IconNavUploads /> },
     { tab: "queue", label: "Queue", icon: <IconNavQueue /> },
     { tab: "disk", label: "Storage", icon: <IconNavDisk /> },
   ];

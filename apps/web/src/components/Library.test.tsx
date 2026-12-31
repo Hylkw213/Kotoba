@@ -1535,6 +1535,42 @@ describe("Library selection mode", () => {
     expect(check("b02").checked).toBe(false);
   });
 
+  it("says what was deleted when that was the last book here", async () => {
+    setDocs(1);
+    render();
+    enter();
+    click(card("b00"));
+    removeDocument.mockImplementationOnce(async () => void (documents = []));
+    click(btn("Delete"));
+    await act(async () => btn("Delete").click());
+    render();
+    expect(container.querySelector(".library-card")).toBeNull();
+    expect(container.querySelector(".toast")!.textContent).toContain("1 book moved to Trash");
+  });
+
+  it("says so when a book's menu couldn't delete it", async () => {
+    setDocs(1);
+    render();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    removeDocument.mockRejectedValueOnce(new Error("disk"));
+    const item = openMenu(container, "b00").querySelector<HTMLElement>('[data-action="delete"]')!;
+    await act(async () => item.click());
+    expect(container.querySelector(".toast")!.textContent).toContain("Couldn't delete “Book 0”");
+  });
+
+  it("stops selecting when every selected book left the page, not when a search hides them", () => {
+    setDocs(3);
+    render({ uploads: true, filter: (d) => d.library_book_id == null });
+    enter();
+    click(card("b00"));
+    render({ uploads: true, filter: () => false });
+    render({ uploads: true, filter: (d) => d.library_book_id == null });
+    expect(check("b00").checked).toBe(true);
+    setDocs(3, (i) => ({ library_book_id: i === 0 ? "b00.epub" : null }));
+    render({ uploads: true, filter: (d) => d.library_book_id == null });
+    expect(bar()).toBeNull();
+  });
+
   it("shift-click selects the range from the last click", () => {
     setDocs(6);
     render();

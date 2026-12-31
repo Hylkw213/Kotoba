@@ -220,3 +220,25 @@ async def test_a_trashed_book_with_the_same_path_lets_go_of_it(client, monkeypat
     (trashed,) = (await client.get("/api/docs/trash")).json()
     assert (live["id"], live["library_book_id"]) == (new["id"], "Postwar.epub")
     assert (trashed["id"], trashed["library_book_id"]) == (old["id"], None)
+
+
+async def test_deleted_for_good_during_the_copy_does_not_come_back(client, monkeypatch, folder, tmp_path):
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    real, copied, go_on = library_io.run, asyncio.Event(), asyncio.Event()
+
+    async def slow(where, fn, *args, **kw):
+        out = await real(where, fn, *args, **kw)
+        if fn is library_add._put:
+            copied.set()
+            await go_on.wait()
+        return out
+
+    monkeypatch.setattr(library_io, "run", slow)
+    doc = await add(client)
+    await asyncio.wait_for(copied.wait(), 10)
+    assert names(folder) == ["Postwar.epub"]
+    await client.delete(f"/api/docs/{doc['id']}")
+    assert (await client.delete(f"/api/docs/trash/{doc['id']}")).status_code == 200
+    go_on.set()
+    assert (await client.post("/api/library/sync")).json()["imported"] == 0
+    assert names(folder) == [] and (await client.get("/api/docs")).json() == []

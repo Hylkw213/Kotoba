@@ -1,10 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import type { Document } from "../api/types";
 import { CoverThumb } from "./CoverThumb";
 import { TRASH_RETENTION_DAYS } from "../lib/trash";
-import { Button, EmptyState } from "../ui";
+import { Button, ButtonRow, EmptyState, ErrorText, InlineConfirm } from "../ui";
 
 /** "N days left" (never negative -- a document the purge hasn't gotten to
  * yet the moment it crosses the deadline still reads "0 days left" rather
@@ -21,13 +21,41 @@ function daysLeft(deletedAt: string): number {
  * `documents.deleted_at` set, not yet purged by `app/services/trash.py`.
  * Restorable here for `TRASH_RETENTION_DAYS`; after that the source file
  * (for a library import) and every trace of the document are gone for
- * good. Deliberately simpler than `Library.tsx`'s grid -- no open-on-click,
- * no generate/re-extract, just enough to see what's there and undo. */
+ * good, or right away with "Delete forever". Deliberately simpler than `Library.tsx`'s grid -- no open-on-click,
+ * no generate/re-extract, just enough to see what's there, undo, or be done with it. */
 export function Trash() {
   const trash = useReaderStore((s) => s.trash);
   const trashLoading = useReaderStore((s) => s.trashLoading);
   const loadTrash = useReaderStore((s) => s.loadTrash);
   const restoreDocument = useReaderStore((s) => s.restoreDocument);
+  const deleteForever = useReaderStore((s) => s.deleteForever);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  // "Delete" comes up where "Delete forever" was: the second click of a double
+  // click must not answer it.
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    setArmed(false);
+    if (confirmId == null) return;
+    const timer = setTimeout(() => setArmed(true), 500);
+    return () => clearTimeout(timer);
+  }, [confirmId]);
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
+
+  /** One at a time per book: a second click does nothing. */
+  async function run(id: string, action: (id: string) => Promise<void>, message: string): Promise<void> {
+    if (busy.has(id)) return;
+    setConfirmId(null);
+    setFailed(null);
+    setBusy((b) => new Set(b).add(id));
+    try {
+      await action(id);
+    } catch {
+      setFailed({ id, message });
+    } finally {
+      setBusy((b) => new Set([...b].filter((x) => x !== id)));
+    }
+  }
 
   useEffect(() => {
     void loadTrash();
@@ -53,13 +81,42 @@ export function Trash() {
             <span className="library-item-meta">
               {doc.deleted_at ? `${daysLeft(doc.deleted_at)} day${daysLeft(doc.deleted_at) === 1 ? "" : "s"} left` : ""}
             </span>
-            <Button
-              size="sm"
-              className="trash-item-restore"
-              onClick={() => void restoreDocument(doc.id)}
-            >
-              Restore
-            </Button>
+            {confirmId === doc.id ? (
+              <InlineConfirm
+                className="trash-item-actions"
+                focusCancel
+                label={`Delete ${doc.title} forever`}
+                confirmLabel="Delete"
+                disabled={!armed}
+                onConfirm={() => void run(doc.id, deleteForever, "Couldn't delete it. Try again.")}
+                onCancel={() => setConfirmId(null)}
+              >
+                {doc.library_book_id
+                  ? "Delete forever? Its file in your library folder is deleted too."
+                  : "Delete forever? This can't be undone."}
+              </InlineConfirm>
+            ) : (
+              <ButtonRow className="trash-item-actions">
+                <Button
+                  size="sm"
+                  disabled={busy.has(doc.id)}
+                  aria-label={`Restore ${doc.title}`}
+                  onClick={() => void run(doc.id, restoreDocument, "Couldn't restore it. Try again.")}
+                >
+                  Restore
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={busy.has(doc.id)}
+                  aria-label={`Delete ${doc.title} forever`}
+                  onClick={() => setConfirmId(doc.id)}
+                >
+                  Delete forever
+                </Button>
+              </ButtonRow>
+            )}
+            {failed?.id === doc.id && <ErrorText as="span">{failed.message}</ErrorText>}
           </div>
         </div>
       ))}

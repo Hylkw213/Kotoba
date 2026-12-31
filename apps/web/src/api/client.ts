@@ -181,6 +181,12 @@ export function listTrash(): Promise<Document[]> {
   return request<Document[]>("/api/docs/trash");
 }
 
+/** For good, from the Trash: also its file in the library folder. Answers
+ * that file's name when it couldn't be deleted. */
+export async function deleteForever(id: string): Promise<string | null> {
+  return (await request<{ file_left: string | null }>(`/api/docs/trash/${id}`, { method: "DELETE" })).file_left;
+}
+
 export function restoreDocument(id: string): Promise<Document> {
   return request<Document>(`/api/docs/${id}/restore`, { method: "POST" });
 }

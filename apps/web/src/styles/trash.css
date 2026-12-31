@@ -4,7 +4,6 @@
   cursor: default;
 }
 
-.trash-item-restore {
-  align-self: flex-start;
+.trash-item-actions {
   margin-top: var(--space-3);
 }

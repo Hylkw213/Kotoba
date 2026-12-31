@@ -27,6 +27,7 @@ import type { Document, GenerationState, Settings } from "./api/types";
 
 let mockDocuments: Document[] = [];
 let mockLibraryLoaded = true;
+let mockLibraryFailed = false;
 let mockFindingBooks = false;
 let mockSettings: Settings | null = { ...baseSettings(), library_folder_path: null };
 let mockGeneration: GenerationState | null = null;
@@ -100,6 +101,7 @@ vi.mock("./store/reader", () => ({
     selector({
       documents: mockDocuments,
       libraryLoaded: mockLibraryLoaded,
+      libraryFailed: mockLibraryFailed,
       findingBooks: mockFindingBooks,
       settings: mockSettings,
       loadLibrary: mockLoadLibrary,
@@ -512,16 +514,18 @@ describe("App library page nav (All books / Uploads / Queue)", () => {
     expect(window.localStorage.getItem("panels.sidebarTab")).toBe("queue");
   });
 
-  it("has Uploads only while there are books in the folder and books that aren't", async () => {
-    const has = async (...docs: ReturnType<typeof testDoc>[]) => {
+  it("keeps Uploads in the nav when its last book is deleted, also from another page", async () => {
+    const inFolder = testDoc({ id: "a", library_book_id: "a.epub" });
+    const upload = testDoc({ id: "b", library_book_id: null, status: "ready" });
+    for (const docs of [[inFolder, upload], [inFolder], []]) {
       mockDocuments = docs;
       await act(async () => root.render(<App key={docs.length} />));
-      return navItem("Uploads") !== undefined;
-    };
-    const inFolder = testDoc({ id: "a", library_book_id: "a.epub" });
-    expect(await has()).toBe(false);
-    expect(await has(inFolder)).toBe(false);
-    expect(await has(inFolder, testDoc({ id: "b", library_book_id: null, status: "ready" }))).toBe(true);
+      expect(pageTitle()).toBe("Library");
+      expect(navItem("Uploads")).toBeTruthy();
+    }
+    await act(async () => click(navItem("Uploads")));
+    expect(pageTitle()).toBe("Uploads");
+    expect(container.querySelector('[data-testid="upload"]')).toBeTruthy();
   });
 
   it('switching back to "Uploads" restores upload + the Library grid', async () => {
@@ -558,6 +562,27 @@ describe("App library page nav (All books / Uploads / Queue)", () => {
     expect(capturedLibraryProps?.filter?.(testDoc({ library_book_id: "Fiction/Foundation.epub" }))).toBe(
       false,
     );
+  });
+
+  it("doesn't call Uploads empty while the books load, or when they couldn't be loaded", async () => {
+    window.localStorage.setItem("panels.sidebarTab", "documents");
+    const message = async () => {
+      await act(async () => root.render(<App key={Math.random()} />));
+      return (capturedLibraryProps as { emptyMessage?: string } | null)?.emptyMessage;
+    };
+    const loaded = mockLibraryLoaded;
+    try {
+      mockLibraryLoaded = false;
+      expect(await message()).toBe("Loading…");
+      mockLibraryLoaded = true;
+      mockLibraryFailed = true;
+      expect(await message()).toBe("Couldn't load your books.");
+      mockLibraryFailed = false;
+      expect(await message()).toContain("No uploads.");
+    } finally {
+      mockLibraryLoaded = loaded;
+      mockLibraryFailed = false;
+    }
   });
 
   it("the Uploads search field narrows the grid by title", async () => {

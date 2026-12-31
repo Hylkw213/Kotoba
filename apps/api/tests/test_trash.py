@@ -15,7 +15,7 @@ import shutil
 import pytest
 
 from app.config import get_docs_dir
-from app.services import doc_files, trash
+from app.services import doc_files, extraction_pool, trash
 from tests.conftest import OUTLINE_PDF, PAPER_PDF
 from tests.test_documents import _poll_status
 from tests.test_library import fake_extraction  # noqa: F401 -- pytest fixture
@@ -482,3 +482,69 @@ async def test_an_entry_left_by_an_old_purge_frees_the_name(client, monkeypatch,
     assert r.status_code == 200, r.text
     r = await client.post("/api/library/sync")
     assert r.json()["imported"] == 1, r.text
+
+
+# -- "Delete forever" in the Trash -------------------------------------------
+
+
+async def test_delete_forever_removes_a_trashed_book_now(client):
+    doc_id = await _upload_and_delete(client)
+    other = await _upload_and_delete(client)
+    assert (await client.delete(f"/api/docs/trash/{doc_id}")).json() == {"file_left": None}
+    assert await _row(client, doc_id) is None and not (get_docs_dir() / doc_id).exists()
+    assert [d["id"] for d in (await client.get("/api/docs/trash")).json()] == [other]
+    assert (await client.delete(f"/api/docs/trash/{doc_id}")).status_code == 404
+    assert (await client.post(f"/api/docs/{doc_id}/restore")).status_code == 404
+
+
+async def test_delete_forever_only_takes_books_in_the_trash(client):
+    doc_id = await _upload_and_delete(client)
+    await client.post(f"/api/docs/{doc_id}/restore")
+    assert (await client.delete(f"/api/docs/trash/{doc_id}")).status_code == 409
+    assert (await client.get(f"/api/docs/{doc_id}")).status_code == 200
+    assert (get_docs_dir() / doc_id / "text.json").exists()
+
+
+async def test_delete_forever_takes_the_library_file_and_frees_its_name(client, monkeypatch, tmp_path, fake_extraction):
+    book, doc_id = await _import_and_trash(client, monkeypatch, tmp_path)
+    assert (await client.delete(f"/api/docs/trash/{doc_id}")).json() == {"file_left": None}
+    assert not book.exists()
+    shutil.copy(OUTLINE_PDF, book)
+    assert (await client.post("/api/library/sync")).json()["imported"] == 1
+
+
+async def test_delete_forever_at_once_and_against_restore(client):
+    """Many at the same moment: gone or restored, never half of each."""
+    for _ in range(5):
+        doc_id = await _upload_and_delete(client)
+        answers = await asyncio.gather(
+            client.delete(f"/api/docs/trash/{doc_id}"),
+            client.post(f"/api/docs/{doc_id}/restore"),
+            client.delete(f"/api/docs/trash/{doc_id}"),
+        )
+        assert all(r.status_code < 500 for r in answers)
+        kept = answers[1].status_code == 200
+        assert (await client.get(f"/api/docs/{doc_id}")).status_code == (200 if kept else 404)
+        assert (get_docs_dir() / doc_id / "text.json").exists() == kept
+
+
+async def test_delete_forever_while_it_is_still_read_in_leaves_nothing(client):
+    with PAPER_PDF.open("rb") as f:
+        doc_id = (await client.post("/api/docs", files={"file": ("paper.pdf", f, "application/pdf")})).json()["id"]
+    await client.delete(f"/api/docs/{doc_id}")
+    assert (await client.delete(f"/api/docs/trash/{doc_id}")).json() == {"file_left": None}
+    for _ in range(600):
+        if not extraction_pool._usage.users:
+            break
+        await asyncio.sleep(0.1)
+    await asyncio.sleep(0.2)
+    assert not (get_docs_dir() / doc_id).exists()
+
+
+async def test_delete_forever_says_when_the_library_file_stays(client, monkeypatch, tmp_path, fake_extraction):
+    book, doc_id = await _import_and_trash(client, monkeypatch, tmp_path)
+    await client.put("/api/settings", json={"library_folder_path": ""})
+    assert (await client.delete(f"/api/docs/trash/{doc_id}")).json() == {"file_left": "book.pdf"}
+    assert book.exists() and await _row(client, doc_id) is None
+    await client.put("/api/settings", json={"library_folder_path": str(book.parent)})
+    assert (await client.post("/api/library/sync")).json()["imported"] == 0

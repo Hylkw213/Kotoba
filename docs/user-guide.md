@@ -13,9 +13,9 @@ overwritten, and a book you have already isn't added twice. If the folder can't
 be reached the book is in Kotoba at once and in the folder later. Right
 after choosing the files you can put them in a collection, or in a new one; the
 collection that is open is picked for you. **Add another book…** there takes
-more files before you add them. You stay in the library afterwards. **Uploads** is only in the sidebar
-while some of your books aren't in the folder; to put such a book there, add its
-file again.
+more files before you add them. You stay in the library afterwards. **Uploads** in the
+sidebar shows the books that aren't in the folder, and is empty when they all
+are; to put such a book there, add its file again.
 
 **Only reading something once?** Open the file with **Open with > Kotoba** in
 your file manager, or choose **Open without adding** in the Add book dialog. It
@@ -137,7 +137,8 @@ days; after that a background purge (checked hourly) removes it for good:
 the DB rows, `data/docs/<id>/`, and, for a Library book, the source file
 itself off disk. A deleted Library book stays out of future syncs
 (`library_ignored`) whether or not it has been purged yet, and Restore
-un-ignores it too.
+un-ignores it too. **Delete forever** under a book in the Trash does right away
+what the purge does after 7 days, its file in the library folder included.
 
 ### Author, series and Edit details
 
