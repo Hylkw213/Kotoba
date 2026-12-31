@@ -195,10 +195,6 @@ void main() {
     expect(streamStatusMessage(StreamStatus.ok), isNull);
     expect(streamStatusMessage(StreamStatus.waiting), contains('Waiting'));
     expect(streamStatusMessage(StreamStatus.offline), contains('connection'));
-    expect(readyOnComputerText(0.234), '23% ready on your computer');
-    expect(readyOnComputerText(0.001), '1% ready on your computer');
-    expect(readyOnComputerText(0), '0% ready on your computer');
-    expect(readyOnComputerText(1), 'Fully ready on your computer');
   });
 
   group('ApiChunkSource', () {

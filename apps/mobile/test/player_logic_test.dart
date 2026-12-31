@@ -177,62 +177,6 @@ void main() {
   });
 
   group('sync decision', () {
-    final localAt = DateTime.utc(2026, 1, 1, 10);
-    test('newer desktop + far apart -> offer', () {
-      expect(
-        shouldOfferDesktopResume(
-          desktopActiveAt: localAt.add(const Duration(hours: 1)),
-          localUpdatedAt: localAt,
-          desktopMs: 400000,
-          localMs: 100000,
-        ),
-        isTrue,
-      );
-    });
-    test('older desktop -> no offer', () {
-      expect(
-        shouldOfferDesktopResume(
-          desktopActiveAt: localAt.subtract(const Duration(minutes: 1)),
-          localUpdatedAt: localAt,
-          desktopMs: 400000,
-          localMs: 100000,
-        ),
-        isFalse,
-      );
-    });
-    test('within 30 s -> no offer', () {
-      expect(
-        shouldOfferDesktopResume(
-          desktopActiveAt: localAt.add(const Duration(hours: 1)),
-          localUpdatedAt: localAt,
-          desktopMs: 120000,
-          localMs: 100000,
-        ),
-        isFalse,
-      );
-    });
-    test('never played locally counts as older', () {
-      expect(
-        shouldOfferDesktopResume(
-          desktopActiveAt: localAt,
-          localUpdatedAt: null,
-          desktopMs: 500000,
-          localMs: 0,
-        ),
-        isTrue,
-      );
-    });
-    test('missing desktop data -> no offer', () {
-      expect(
-        shouldOfferDesktopResume(
-          desktopActiveAt: null,
-          localUpdatedAt: null,
-          desktopMs: 5,
-          localMs: 999999,
-        ),
-        isFalse,
-      );
-    });
     test('parseDesktopTime treats zone-less as UTC', () {
       expect(
         parseDesktopTime('2026-01-01T10:00:00'),

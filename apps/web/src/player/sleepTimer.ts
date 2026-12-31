@@ -30,9 +30,6 @@ export const CHAPTER_END_SLACK_MS = 250;
 /** extendOnInteraction resets a duration timer with at most this much left. */
 export const EXTEND_THRESHOLD_MS = 60_000;
 
-/** Preset timer durations, minutes. */
-export const SLEEP_PRESET_MINUTES: readonly number[] = [5, 10, 15, 30, 45, 60, 90];
-
 /** No timer. */
 export const offSleepTimer = (): SleepTimerState => ({
   mode: "off",

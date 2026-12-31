@@ -40,7 +40,7 @@ types:
     cd apps/api && uv run ruff check ../..
     cd apps/desktop && npm run types
 
-# The textpipe, api and web suites: under a minute on the laptop. While
+# The textpipe, api, engine and web suites: under a minute on the laptop. While
 # iterating, run just the file or test you touched instead (see CLAUDE.md
 # "Running things").
 test:
@@ -59,6 +59,7 @@ test:
     if [ -d apps/api/tests ]; then
         (cd apps/api && uv run pytest -n "$n" tests)
     fi
+    scripts/engine-tests.sh -q
     if [ -f apps/web/package.json ]; then
         (cd apps/web && npm run test)
     fi
@@ -125,9 +126,8 @@ contract url="http://localhost:8101":
     set -euo pipefail
     exec ./scripts/contract-test.sh {{url}}
 
-# Browser E2E suite (tests/e2e) against a running stack (BASE_URL, default
-# http://localhost:8000). Skips cleanly if the api isn't up or chromium
-# isn't installed.
+# Browser tests (tests/e2e): the web app in a headless Chromium, on an api with
+# a fake voice that they start themselves. BASE_URL=... uses a running stack.
 e2e *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail

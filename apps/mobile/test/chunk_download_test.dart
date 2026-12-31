@@ -429,13 +429,6 @@ void main() {
       expect(t, isNot(contains('left')));
     });
 
-    test('hint drops "keeps going" unless it does', () {
-      expect(bookDownloadHint(keepsGoing: true), contains('keeps going'));
-      final h = bookDownloadHint(keepsGoing: false);
-      expect(h, isNot(contains('keeps going')));
-      expect(h, contains('plays without a connection'));
-    });
-
     test('notification text says how much is saved', () {
       const p = ChunkProgress(saved: 1773, total: 9394, bytes: 0, preparing: 0);
       expect(keepAliveText('Native Nations', p), 'Saving Native Nations · 18%');

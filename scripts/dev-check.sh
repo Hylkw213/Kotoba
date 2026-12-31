@@ -7,7 +7,8 @@
 #   scripts/dev-check.sh --all       every job (as a push to main does)
 #
 # Leaves out what can't run locally or is cheap enough to leave to the
-# dev->main PR: dependency-review, zizmor. Exits non-zero on the first
+# dev->main PR: dependency-review, zizmor. And e2e, which needs Playwright's
+# Chromium: the PR runs it, `just e2e` does here. Exits non-zero on the first
 # failing job.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -31,6 +32,9 @@ if want textpipe; then
 fi
 if want api; then
     run api bash -c 'cd apps/api && uv run --python 3.12 ruff check . ../../engines/common && uv run --python 3.12 pyright && uv run --python 3.12 pytest -q -n auto tests'
+fi
+if want engines; then
+    run engines scripts/engine-tests.sh -q
 fi
 if want web; then
     run web bash -c 'cd apps/web && { [ -d node_modules ] || npm ci --silent; } && npx tsc --noEmit && npm test --silent'

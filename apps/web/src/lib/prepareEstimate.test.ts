@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatEstimate, formatSize, prepareSeconds, remainingAudioSeconds, speedLabel } from "./prepareEstimate";
+import { formatEstimate, formatSize, prepareSeconds, remainingAudioSeconds } from "./prepareEstimate";
 
 describe("prepareEstimate", () => {
   it("turns words into audio seconds, minus what's done, at the book's speed", () => {
@@ -27,10 +27,7 @@ describe("prepareEstimate", () => {
     expect(formatEstimate(null)).toBeNull();
   });
 
-  it("labels speed and size", () => {
-    expect(speedLabel({ speed_x: 4, speed_measured: false })).toBe("1 h of audio in about 15 min");
-    expect(speedLabel({ speed_x: 2, speed_measured: true })).toBe("1 h of audio in 30 min");
-    expect(speedLabel({ speed_x: 0.5, speed_measured: false })).toBe("1 h of audio in about 2 h");
+  it("labels size", () => {
     expect(formatSize(2545)).toBe("2.5 GB");
     expect(formatSize(300)).toBe("300 MB");
   });

@@ -6,7 +6,6 @@ import {
   detailedReason,
   gpuHint,
   isEngineSelectable,
-  loadingBannerLabel,
   notableEngines,
   shortReason,
 } from "./engineAvailability";
@@ -80,30 +79,6 @@ describe("gpuHint", () => {
   it("distinguishes coresident from exclusive engines", () => {
     expect(gpuHint(engine({ coresident: true }))).toMatch(/shares/i);
     expect(gpuHint(engine({ coresident: false }))).toMatch(/whole gpu/i);
-  });
-});
-
-describe("loadingBannerLabel", () => {
-  it("is null for ready/idle engines", () => {
-    expect(loadingBannerLabel(engine({ availability: "ready" }))).toBeNull();
-    expect(loadingBannerLabel(engine({ availability: "idle" }))).toBeNull();
-  });
-
-  it("includes the display name and progress while loading", () => {
-    const label = loadingBannerLabel(
-      engine({ availability: "loading", display_name: "Fake A", progress: { stage: "downloading", pct: 45 } }),
-    );
-    expect(label).toContain("Fake A");
-    expect(label).toContain("downloading 45%");
-  });
-
-  it("reports unreachable/error engines", () => {
-    expect(loadingBannerLabel(engine({ availability: "unreachable", display_name: "Fake A" }))).toContain(
-      "unreachable",
-    );
-    expect(
-      loadingBannerLabel(engine({ availability: "error", display_name: "Fake A", error: "boom" })),
-    ).toContain("boom");
   });
 });
 

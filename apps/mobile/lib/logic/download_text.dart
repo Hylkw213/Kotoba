@@ -147,12 +147,6 @@ String chunkProgressText(ChunkProgress p, {bool lastKnown = false}) {
   return parts.join(' · ');
 }
 
-/// The hint under a book's download progress. "It keeps going" only while
-/// that is true (not paused, not waiting for the computer to be in reach).
-String bookDownloadHint({required bool keepsGoing}) => keepsGoing
-    ? 'You can leave this screen; it keeps going. What you have saved plays without a connection.'
-    : 'What you have saved plays without a connection.';
-
 /// Under a book that is coming to the phone in another voice.
 const newVoiceHint =
     'The voice you have keeps playing until the new one is complete. '

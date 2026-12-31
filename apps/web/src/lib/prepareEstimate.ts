@@ -44,18 +44,6 @@ export function formatEstimate(seconds: number | null): string | null {
   return `about ${Math.round(hours / 24)} days`;
 }
 
-/** How fast a model is, in words a person can picture: "1 h of audio in
- * about 15 min" (measured here) or "about 15 min" while it's still the
- * catalog's guess. */
-export function speedLabel(model: Pick<VoiceModel, "speed_x" | "speed_measured">): string | null {
-  const x = model.speed_x;
-  if (!x || x <= 0) return null;
-  const span = formatEstimate(3600 / x);
-  if (!span) return null;
-  const bare = span.replace(/^about /, "");
-  return `1 h of audio in ${model.speed_measured ? bare : `about ${bare}`}`;
-}
-
 export function formatSize(mb: number | null | undefined): string | null {
   if (mb == null || mb <= 0) return null;
   return formatBytes(mb * 1e6);

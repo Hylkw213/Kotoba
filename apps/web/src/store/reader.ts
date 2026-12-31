@@ -14,7 +14,6 @@ import { loadStoredSidebarCollapsed, storeSidebarCollapsed } from "../lib/sideba
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import type {
-  ChapterSynthesisProgress,
   Chunk,
   ChunkAudioStatus,
   AudioMode,
@@ -38,32 +37,6 @@ import type {
 export interface ExtractionProgress {
   stage: string;
   pct: number | null;
-}
-
-/** Three-state UI signal for a chapter's synthesis coverage, driving the
- * chapter list's per-chapter indicator: a check mark for "done", a
- * percentage for "partial", nothing for "none". `undefined` (no coverage
- * data yet for this chapter, or it's absent from `per_chapter` because it
- * has zero chunks) is treated the same as "none". Pure so it's testable
- * without touching the store or SSE. */
-export type ChapterSynthesisStatus = "done" | "partial" | "none";
-
-export function chapterSynthesisStatus(
-  chapter: ChapterSynthesisProgress | undefined,
-): ChapterSynthesisStatus {
-  if (!chapter || chapter.total === 0) return "none";
-  if (chapter.ready >= chapter.total) return "done";
-  if (chapter.ready > 0) return "partial";
-  return "none";
-}
-
-/** Whole-percent coverage for one chapter, for the "partial" badge's label
- * (e.g. "42%") -- 0 for a chapter with no chunks or no coverage data. */
-export function chapterSynthesisPercent(
-  chapter: ChapterSynthesisProgress | undefined,
-): number {
-  if (!chapter || chapter.total === 0) return 0;
-  return Math.round((chapter.ready / chapter.total) * 100);
 }
 
 /** The chapter a saved `position_sentence_id` belongs to (via the sentence's

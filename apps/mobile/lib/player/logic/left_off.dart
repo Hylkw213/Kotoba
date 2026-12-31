@@ -21,46 +21,6 @@ String listeningSubtitle(int? ms, TimelineMap? map) => ms == null || ms <= 0
     ? 'Not started'
     : 'Listening: ${whereLabel(ms, map)} left off';
 
-/// The desktop's reading position mapped onto this export's timeline.
-class DesktopPoint {
-  const DesktopPoint({
-    required this.ms,
-    required this.chapterTitle,
-    required this.newer,
-  });
-  final int ms;
-  final String? chapterTitle;
-
-  /// Desktop was active after the phone's last saved position.
-  final bool newer;
-}
-
-/// Maps the desktop doc position to a [DesktopPoint] when it differs from
-/// [localMs] by more than [thresholdMs]; null otherwise (or if unmappable).
-DesktopPoint? desktopPoint({
-  required TimelineMap? map,
-  required DocSummary? doc,
-  required int localMs,
-  required DateTime? localUpdatedAt,
-  int thresholdMs = 30000,
-}) {
-  if (map == null || doc == null || doc.positionSentenceId == null) return null;
-  final ms = map.msForSentenceOrNext(
-    doc.positionSentenceId!,
-    doc.positionOffsetS,
-  );
-  if (ms == null || (ms - localMs).abs() <= thresholdMs) return null;
-  final active = parseDesktopTime(doc.lastActiveAt);
-  final newer =
-      active != null &&
-      (localUpdatedAt == null || active.isAfter(localUpdatedAt));
-  return DesktopPoint(
-    ms: ms,
-    chapterTitle: map.chapterTitleAt(ms),
-    newer: newer,
-  );
-}
-
 /// The phone and the desktop stopped far apart in a book: the player asks
 /// which one to continue from instead of picking silently.
 class PositionChoice {

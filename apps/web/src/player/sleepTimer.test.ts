@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  SLEEP_PRESET_MINUTES,
   afterSleepTimer,
   endOfChapterTimer,
   extendOnInteraction,
@@ -10,12 +9,6 @@ import {
 } from "./sleepTimer";
 
 const t0 = Date.UTC(2026, 0, 1, 12);
-
-describe("sleep timer presets", () => {
-  it("are [5, 10, 15, 30, 45, 60, 90] minutes", () => {
-    expect(SLEEP_PRESET_MINUTES).toEqual([5, 10, 15, 30, 45, 60, 90]);
-  });
-});
 
 describe("tickSleepTimer", () => {
   it("off does nothing", () => {

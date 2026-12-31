@@ -228,16 +228,3 @@ String? streamStatusMessage(StreamStatus s) {
       return "The phone's voice can't read this book.";
   }
 }
-
-/// "23% ready on your computer" for the book screen.
-String readyOnComputerText(double fraction) {
-  final pct = (fraction.clamp(0.0, 1.0) * 100);
-  final shown = pct >= 100
-      ? 100
-      : (pct > 0 && pct < 1)
-      ? 1
-      : pct.floor();
-  return shown >= 100
-      ? 'Fully ready on your computer'
-      : '$shown% ready on your computer';
-}
