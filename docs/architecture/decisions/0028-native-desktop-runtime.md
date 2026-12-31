@@ -42,6 +42,8 @@ child processes. There's no Docker and there are no GHCR images.
   file hash. An app update that doesn't touch the lock files therefore
   downloads nothing. Kotoba's own Python source ships inside the app and
   goes on `PYTHONPATH`; it isn't installed into the venv.
+  One that does starts from a hard-linked copy of the previous venv, so only
+  the packages that changed are downloaded (`seed()` in `src/runtime.js`).
 - **AMD GPUs are first-class.** `rocm` is chosen when `/dev/kfd` and a
   render node are both openable by the user. When the GPU exists but
   isn't accessible, the app shows the `usermod -aG render,video` fix with

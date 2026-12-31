@@ -61,7 +61,14 @@ test("install kind: AppImage, NSIS, AUR, deb, pacman, tar.gz, dev", () => {
     },
   });
   const linux = { platform: "linux", env: {}, resourcesPath: "/opt/Kotoba/resources" };
-  assert.equal(installKind({ ...linux, env: { APPIMAGE: "/home/u/Kotoba.AppImage" }, fs: fakeFs() }), "appimage");
+  const mounted = { APPIMAGE: "/home/u/Kotoba.AppImage", APPDIR: "/tmp/.mount_Kotoba" };
+  assert.equal(installKind({ ...linux, env: mounted, execPath: "/tmp/.mount_Kotoba/kotoba-audiobooks", fs: fakeFs() }), "appimage");
+  // Opened from another AppImage (a terminal, an editor): those are its
+  // variables, and it must never be replaced with Kotoba.
+  const other = { env: { APPIMAGE: "/home/u/Editor.AppImage", APPDIR: "/tmp/.mount_Editor" }, execPath: "/opt/Kotoba/kotoba-audiobooks" };
+  assert.equal(installKind({ ...linux, ...other, fs: fakeFs(["/opt/Kotoba/resources/package-type"]) }), "aur");
+  assert.equal(installKind({ ...linux, ...other, fs: fakeFs() }), "tar.gz");
+  assert.equal(installKind({ ...linux, ...other, env: { APPIMAGE: "/home/u/Editor.AppImage" }, fs: fakeFs() }), "tar.gz");
   assert.equal(installKind({ ...linux, fs: fakeFs(["/opt/Kotoba/resources/package-type"]) }), "aur");
   assert.equal(installKind({ ...linux, fs: fakeFs(["/var/lib/dpkg/info/kotoba-audiobooks.list"]) }), "deb");
   assert.equal(installKind({ ...linux, fs: fakeFs([], { "/var/lib/pacman/local": ["glibc-2.40-1", "kotoba-audiobooks-1.2.0-1"] }) }), "pacman");
@@ -144,6 +151,25 @@ test("AppImage: downloads next to itself, checks it, and replaces itself", async
     assert.equal(opts.headers["User-Agent"], "Kotoba");
     assert.equal(opts.credentials, "omit");
   }
+});
+
+test("AppImage: the new file is on the disk before it takes the old one's place", async () => {
+  const { file } = appImage();
+  const did = [];
+  const real = fs.promises;
+  const spy = {
+    ...real,
+    open: async (...args) => {
+      const fh = await real.open(.../** @type {[string]} */ (args));
+      const sync = fh.sync.bind(fh);
+      fh.sync = async () => (did.push("sync"), sync());
+      return fh;
+    },
+    rename: async (from, to) => (did.push("rename"), real.rename(from, to)),
+  };
+  const inst = createInstaller({ fetch: github().fetch, kind: "appimage", appImagePath: file, tempDir: tmp(), fs: spy });
+  assert.equal((await inst.install("1.2.0")).phase, "ready");
+  assert.deepEqual(did, ["sync", "rename"]);
 });
 
 test("a download that doesn't match release.json is deleted, and the AppImage is left alone", async () => {
@@ -318,6 +344,7 @@ test("a stalled or dropped download, and a full disk, say so; the old version st
   const manifest = { version: "1.2.0", schema: 44, files: [{ name: "K.AppImage", kind: "appimage", size: 100, sha256: "a".repeat(64) }] };
   const withBody = (body) => async (url, { signal }) =>
     url.endsWith("release.json") ? { ok: true, status: 200, json: async () => manifest } : { ok: true, status: 200, body: body(signal) };
+  const quick = { setTimer: (fn, ms) => setTimeout(fn, ms === 30_000 ? ms : 0) };
   const run = async (body, extra = {}) => {
     const { file, dir } = appImage();
     const st = await createInstaller({ fetch: withBody(body), kind: "appimage", appImagePath: file, tempDir: tmp(), ...extra }).install("1.2.0");
@@ -335,13 +362,14 @@ test("a stalled or dropped download, and a full disk, say so; the old version st
       await new Promise((r) => signal.addEventListener("abort", r));
       throw new Error("net::ERR_ABORTED");
     },
-    { setTimer: (fn) => (stall = fn), clearTimer: () => {} },
+    // The stall is 30 s; the waits before going on are over at once.
+    { setTimer: (fn, ms) => (ms === 30_000 ? (stall = fn) : setTimeout(fn, 0)), clearTimer: () => {} },
   );
   assert.match((await stalled).error, /download stopped/);
   const dropped = await run(async function* () {
     yield new Uint8Array(4);
     throw new Error("net::ERR_CONNECTION_RESET");
-  });
+  }, quick);
   assert.match(dropped.error, /Check your internet connection/);
   const full = await run(
     async function* () {
@@ -370,4 +398,127 @@ test("a version that is ready already is ready again after another step (#358)",
   inst.report({ phase: "backup", version: "1.2.0", error: null, code: null, received: 0, total: 0 });
   assert.equal((await inst.install("1.2.0")).phase, "ready");
   assert.equal(g.requests.length, asked); // not downloaded again
+});
+
+// A server that sends `cut` bytes a time and then breaks off.
+function flaky({ cut, ranges = true, forget = false }) {
+  const payload = Buffer.from("0123456789".repeat(10));
+  const sha256 = require("node:crypto").createHash("sha256").update(payload).digest("hex");
+  const manifest = { version: "1.2.0", schema: 44, files: [{ name: "K.AppImage", kind: "appimage", size: payload.length, sha256 }] };
+  const g = { asked: [], waits: [], payload };
+  g.fetch = async (url, opts) => {
+    if (url.endsWith("release.json")) return { ok: true, status: 200, json: async () => manifest };
+    const range = opts.headers.Range;
+    g.asked.push(range || "all");
+    const from = range && ranges ? Number(/^bytes=(\d+)-$/.exec(range)[1]) : 0;
+    const headers = new Headers(from ? { "content-range": `bytes ${from}-${payload.length - 1}/${payload.length}` } : {});
+    const to = from + cut(g.asked.length);
+    return {
+      ok: true,
+      status: from ? 206 : 200,
+      headers,
+      body: (async function* () {
+        for (let i = from; i < Math.min(to, payload.length); i += 7) yield new Uint8Array(payload.subarray(i, Math.min(i + 7, to, payload.length)));
+        if (to < payload.length && !forget) throw new Error("net::ERR_CONNECTION_RESET");
+      })(),
+    };
+  };
+  g.setTimer = (fn, ms) => (ms === 30_000 ? setTimeout(fn, ms) : (g.waits.push(ms), setTimeout(fn, 0)));
+  return g;
+}
+
+test("a download that breaks off goes on where it was", async () => {
+  for (const forget of [false, true]) {
+    const g = flaky({ cut: () => 30, forget }); // forget: closed early, without an error
+    const { file, dir } = appImage();
+    const st = await createInstaller({ fetch: g.fetch, kind: "appimage", appImagePath: file, tempDir: tmp(), setTimer: g.setTimer }).install("1.2.0");
+    assert.equal(st.phase, "ready", String(st.error));
+    assert.deepEqual(g.asked, ["all", "bytes=30-", "bytes=60-", "bytes=90-"]);
+    assert.deepEqual(fs.readFileSync(file), g.payload);
+    assert.deepEqual(fs.readdirSync(dir), ["Kotoba.AppImage"]);
+  }
+});
+
+test("a server that can't go on halfway starts over; one that never gets further is given up on", async () => {
+  const over = flaky({ cut: (n) => (n === 1 ? 30 : 100), ranges: false });
+  const a = appImage();
+  const opts = (g, file) => ({ fetch: g.fetch, kind: "appimage", appImagePath: file, tempDir: tmp(), setTimer: g.setTimer });
+  assert.equal((await createInstaller(opts(over, a.file)).install("1.2.0")).phase, "ready");
+  assert.deepEqual(fs.readFileSync(a.file), over.payload);
+
+  // 40 bytes, then 30, then 40...: never more than the first time.
+  const never = flaky({ cut: (n) => (n % 2 ? 40 : 30), ranges: false });
+  const b = appImage();
+  const st = await createInstaller(opts(never, b.file)).install("1.2.0");
+  assert.equal(st.code, "stopped");
+  assert.deepEqual(never.waits, [1000, 3000, 10_000, 25_000]);
+  assert.equal(fs.readFileSync(b.file, "utf8"), "old version");
+  assert.deepEqual(fs.readdirSync(b.dir), ["Kotoba.AppImage"]);
+});
+
+test("cancelling another version leaves the one that was ready before it ready", async () => {
+  const { file } = appImage();
+  let hang = false;
+  const g = github();
+  const inst = createInstaller({
+    fetch: (url, opts) => (hang ? new Promise((_, no) => opts.signal.addEventListener("abort", () => no(opts.signal.reason))) : g.fetch(url, opts)),
+    kind: "appimage",
+    appImagePath: file,
+    tempDir: tmp(),
+  });
+  await inst.install("1.2.0");
+  hang = true;
+  const other = inst.install("1.3.0");
+  await new Promise((r) => setTimeout(r, 10));
+  inst.cancel();
+  await other;
+  assert.deepEqual([inst.state().phase, inst.state().version, inst.pending()], ["ready", "1.2.0", "1.2.0"]);
+  inst.report({ phase: "backup", version: "1.3.0" });
+  inst.report({ phase: "idle", version: null });
+  assert.deepEqual([inst.state().phase, inst.state().version], ["ready", "1.2.0"]);
+});
+
+test("cancelling between two tries stops at once", async () => {
+  const g = flaky({ cut: () => 30 });
+  const { file, dir } = appImage();
+  let inst = /** @type {any} */ (null);
+  // The wait never ends by itself.
+  const setTimer = (fn, ms) => (ms === 30_000 ? setTimeout(fn, ms) : (setImmediate(() => inst.cancel()), undefined));
+  inst = createInstaller({ ...{ fetch: g.fetch, kind: "appimage", appImagePath: file, tempDir: tmp() }, setTimer });
+  assert.equal((await inst.install("1.2.0")).phase, "idle");
+  assert.equal(g.asked.length, 1);
+  assert.deepEqual(fs.readdirSync(dir), ["Kotoba.AppImage"]);
+});
+
+test("an AppImage that was moved while Kotoba is open isn't installed in its old place", async () => {
+  const { file, dir } = appImage();
+  const g = github();
+  fs.renameSync(file, path.join(dir, "Moved.AppImage"));
+  const st = await createInstaller({ fetch: g.fetch, kind: "appimage", appImagePath: file, tempDir: tmp() }).install("1.2.0");
+  assert.equal(st.code, "moved");
+  assert.match(st.error, /moved or renamed/);
+  assert.equal(g.requests.length, 1); // release.json only
+  assert.deepEqual(fs.readdirSync(dir), ["Moved.AppImage"]);
+});
+
+test("one 5xx from GitHub is asked again; two are an error", async () => {
+  for (const what of ["release.json", ".AppImage"]) {
+    for (const [times, phase] of /** @type {[number, string][]} */ ([[1, "ready"], [2, "error"]])) {
+      const g = github();
+      const { file } = appImage();
+      let left = times;
+      const fetch = async (url, opts) => (url.endsWith(what) && left-- > 0 ? { ok: false, status: 502 } : g.fetch(url, opts));
+      const st = await createInstaller({ fetch, kind: "appimage", appImagePath: file, tempDir: tmp(), setTimer: (fn, ms) => setTimeout(fn, ms === 30_000 ? ms : 0) }).install("1.2.0");
+      assert.equal(st.phase, phase, `${what} x${times}`);
+    }
+  }
+});
+
+test("Windows: an installer that is gone or can't run is told, not a crash", async () => {
+  const inst = createInstaller({ fetch: github().fetch, kind: "nsis", tempDir: tmp(), execPath: "/x/Kotoba.exe", spawn: () => require("node:child_process").spawn("/nowhere/setup.exe") });
+  await inst.install("1.2.0");
+  assert.equal(await new Promise((r) => inst.runInstaller({ restart: true, onStarted: r })), false);
+  const throws = createInstaller({ fetch: github().fetch, kind: "nsis", tempDir: tmp(), execPath: "/x/Kotoba.exe", spawn: () => { throw new Error("EACCES"); } });
+  await throws.install("1.2.0");
+  assert.equal(await new Promise((r) => throws.runInstaller({ restart: true, onStarted: r })), false);
 });

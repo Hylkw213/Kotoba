@@ -4,7 +4,9 @@
 // apps/desktop/runtime/ (scripts/lock-desktop-runtime.sh). Kotoba's own
 // Python source isn't installed into it -- main.js puts it on PYTHONPATH
 // -- so the venv only changes when the lock files do, and an app update
-// that leaves them alone starts without downloading anything.
+// that leaves them alone starts without downloading anything. One that
+// changes them starts from a copy of the venv there is (seed()), so only the
+// packages that changed are downloaded, not torch and all the rest again.
 //
 // Layout under `baseDir` (~/.local/share/kotoba/runtime):
 //   python/         uv-managed CPython 3.12 (UV_PYTHON_INSTALL_DIR)
@@ -27,6 +29,7 @@ const path = require("node:path");
 
 const wheels = require("./wheels");
 const rocmprune = require("./rocmprune");
+const { classifySetupError } = require("./setupfailure");
 const { createProgressReporter, formatBytes } = require("./progress");
 
 // uv's --torch-backend value per flavor: picks the download.pytorch.org
@@ -64,6 +67,7 @@ const SETUP_BYTES = { cpu: 1.5e9, cuda: 7e9, rocm: 9e9 };
 const SPACE_MARGIN = 0.5e9;
 
 const READY_MARKER = ".kotoba-ready";
+const SEED_PREFIX = "seed-";
 const MODELS_LOCK = "requirements-cpu-models.txt";
 
 function runtimeKey(flavor, lockTexts) {
@@ -133,11 +137,24 @@ function venvPython(venvDir, platform = process.platform) {
   return platform === "win32" ? path.join(venvDir, "Scripts", "python.exe") : path.join(venvDir, "bin", "python");
 }
 
-// The big wheels of a lock file, found on the PyTorch index, with sizes.
-async function locateBig(lockText, { backend, platform, fetchImpl, log, signal }) {
+// What is installed in a venv, as "name==version".
+function installedPackages(venvDir, platform) {
+  const lib = path.join(venvDir, platform === "win32" ? "Lib" : "lib");
+  if (!fs.existsSync(lib)) return new Set();
+  const site = platform === "win32" ? path.join(lib, "site-packages") : path.join(lib, fs.readdirSync(lib).find((d) => d.startsWith("python3")) || "", "site-packages");
+  const out = new Set();
+  for (const name of fs.existsSync(site) ? fs.readdirSync(site) : []) {
+    const m = /^(.+)-([^-]+)\.dist-info$/.exec(name);
+    if (m) out.add(`${wheels.normalizeName(m[1])}==${m[2]}`);
+  }
+  return out;
+}
+
+// The big wheels of a lock file (without the ones in `have`), found on the PyTorch index, with sizes.
+async function locateBig(lockText, { have = new Set(), backend, platform, fetchImpl, log, signal }) {
   const out = [];
   await Promise.all(
-    wheels.bigEntries(lockText).map(async (entry) => {
+    wheels.bigEntries(lockText).filter((e) => !have.has(`${e.name}==${e.version}`)).map(async (entry) => {
       try {
         const hit = await wheels.locate(entry, { backend, platform, fetchImpl, signal });
         if (!hit) return;
@@ -352,6 +369,9 @@ function createRuntime({
   /** @param {{ onProgress?: (p: { fraction: number, text: string, detail: string, resumed: boolean }) => void, signal?: AbortSignal, afterBytes?: number }} [options] */
   async function install({ onProgress = () => {}, signal, afterBytes = 0 } = {}) {
     const partial = hasPartialInstall();
+    // Also after an interrupted try with a shrunk venv, which can't be told
+    // from one that lacks files (see installOnce).
+    const seeded = (!fs.existsSync(python) || !!rocmprune.prunedInfo(venvDir)) && seed();
     const progress = createProgressReporter(onProgress, {
       resumed: partial,
       afterBytes,
@@ -364,13 +384,73 @@ function createRuntime({
     const stopped = stopLeftovers ? stopLeftovers(baseDir) : [];
     if (stopped.length) log(`[runtime] stopped processes an earlier Kotoba left running: ${stopped.join(", ")}`);
     try {
-      await installOnce(progress, signal, false, partial);
+      await installOnce(progress, signal, false, partial || seeded, seeded);
     } catch (err) {
-      if (!err.reusedVenv || signal?.aborted) throw err;
+      // No connection, a full disk, ...: building it all again wouldn't help,
+      // and would throw away what is there.
+      if (!err.reusedVenv || signal?.aborted || classifySetupError(err) !== "other") throw err;
       progress.note("Repairing the half-finished install…");
       await installOnce(progress, signal, true);
     }
     progress.flush();
+  }
+
+  // The newest finished venv of this flavor, from other lock files.
+  function previousVenv() {
+    const found = [];
+    for (const name of fs.existsSync(baseDir) ? fs.readdirSync(baseDir) : []) {
+      if (!name.startsWith(`venv-${flavor}-`) || name === `venv-${key}`) continue;
+      try {
+        const dir = path.join(baseDir, name);
+        const marker = path.join(dir, READY_MARKER);
+        if (fs.readFileSync(marker, "utf8").trim() !== name.slice("venv-".length)) continue;
+        // Shrunk for other GPUs than the ones here now: it lacks their files.
+        const info = rocmprune.prunedInfo(dir);
+        if (info && !rocmprune.servesTargets(info, shrinkFor)) continue;
+        found.push({ dir, finished: fs.statSync(marker).mtimeMs });
+      } catch {
+        // never finished
+      }
+    }
+    return found.sort((a, b) => b.finished - a.finished)[0]?.dir ?? null;
+  }
+
+  // Makes the venv out of the previous version's: hard links, so it takes no
+  // time or space, and the old one stays as it is (uv replaces files, it
+  // doesn't write into them; what Kotoba itself writes to is copied). Put
+  // together under another name first, so half a copy is never used. False
+  // when there is none or it can't be done: then everything is downloaded.
+  function seed() {
+    const from = previousVenv();
+    if (!from) return false;
+    const half = path.join(baseDir, `${SEED_PREFIX}${key}`);
+    const link = (src, dest) => {
+      const st = fs.lstatSync(src);
+      if (st.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(src), dest);
+      else if (st.isDirectory()) {
+        fs.mkdirSync(dest);
+        for (const name of fs.readdirSync(src)) link(path.join(src, name), path.join(dest, name));
+      } else fs.linkSync(src, dest);
+    };
+    try {
+      fs.rmSync(half, { recursive: true, force: true });
+      fs.mkdirSync(half);
+      for (const name of fs.readdirSync(from)) {
+        if (name === READY_MARKER) continue;
+        const src = path.join(from, name);
+        if (fs.lstatSync(src).isFile()) fs.copyFileSync(src, path.join(half, name));
+        else link(src, path.join(half, name));
+      }
+      if (!fs.existsSync(venvPython(half, platform))) throw new Error("its Python is gone");
+      fs.rmSync(venvDir, { recursive: true, force: true });
+      fs.renameSync(half, venvDir);
+      log(`[runtime] starting from ${path.basename(from)}: only what changed is downloaded`);
+      return true;
+    } catch (err) {
+      fs.rmSync(half, { recursive: true, force: true });
+      log(`[runtime] can't start from ${path.basename(from)}: ${err.message}`);
+      return false;
+    }
   }
 
   // Leftovers of an earlier, interrupted install.
@@ -378,18 +458,21 @@ function createRuntime({
     return fs.existsSync(venvDir) || fs.existsSync(downloadsDir) || fs.existsSync(cacheDir);
   }
 
-  async function installOnce(progress, signal, fresh, partial = true) {
+  async function installOnce(progress, signal, fresh, partial = true, seeded = false) {
     fs.mkdirSync(baseDir, { recursive: true });
     // A shrunk venv is never reused: uv's metadata still lists the files
-    // that were deleted, so syncing wouldn't bring them back.
-    const reuse = !fresh && fs.existsSync(python) && !rocmprune.prunedInfo(venvDir);
+    // that were deleted, so syncing wouldn't bring them back. Except one
+    // just made from the previous venv, shrunk for this very GPU.
+    const reuse = !fresh && fs.existsSync(python) && (seeded || !rocmprune.prunedInfo(venvDir));
     if (!reuse) fs.rmSync(venvDir, { recursive: true, force: true });
 
     // 1. The big wheels, resumable. Sizes first, so the bar is right from
     // the start; a lookup that fails leaves the package to uv.
     progress.stage("lookup", "Getting ready to download…");
     const lockText = fs.readFileSync(reqFile, "utf8");
-    const big = await locateBig(lockText, { backend: TORCH_BACKEND[flavor], platform, fetchImpl, log, signal });
+    // Also on the next try after a sync that failed (no connection).
+    const have = reuse ? installedPackages(venvDir, platform) : new Set();
+    const big = await locateBig(lockText, { have, backend: TORCH_BACKEND[flavor], platform, fetchImpl, log, signal });
     progress.setBigTotal(big.reduce((n, b) => n + (b.size || 0), 0));
 
     // 2. Python itself and the venv (uv downloads CPython once).
@@ -477,7 +560,7 @@ function createRuntime({
     const failed = [];
     for (const name of entries) {
       const oldModels = name.startsWith("models-") && !(keepModels && name.startsWith(keepModels));
-      if ((name.startsWith("venv-") && !keepVenvs.has(name)) || oldModels || (!installing && (name === "cache" || name === "downloads"))) {
+      if (name.startsWith(SEED_PREFIX) || (name.startsWith("venv-") && !keepVenvs.has(name)) || oldModels || (!installing && (name === "cache" || name === "downloads"))) {
         try {
           rm(path.join(baseDir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
         } catch (e) {

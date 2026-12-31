@@ -36,9 +36,17 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
 
   static const week = Duration(days: 7);
 
-  /// How often the open app looks whether a week has passed (no network), and
-  /// so also how soon a check that found no connection is tried again.
+  /// How often the open app looks whether a week has passed (no network).
   static const tickEvery = Duration(hours: 6);
+
+  /// How soon a weekly check that failed is tried again, twice as long each
+  /// time up to [tickEvery], as on the desktop: a phone that was just picked
+  /// up often has no connection yet, and the app is closed long before six
+  /// hours.
+  static const retryAfter = Duration(minutes: 2);
+
+  /// A server of GitHub's that was out for a moment is asked once more.
+  static const againAfter = Duration(seconds: 1);
 
   /// Out of the way of startup.
   static const firstTick = Duration(seconds: 30);
@@ -48,6 +56,12 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
       "Couldn't reach GitHub. Check your internet connection and try again.";
   static const busy =
       "GitHub isn't answering properly right now. Try again later.";
+
+  /// GitHub answers only so many anonymous questions an hour for one internet
+  /// address, which a mobile network or a VPN shares.
+  static const limited =
+      'GitHub gets too many requests from your internet connection (mobile '
+      'networks and VPNs share one with others). Try again in an hour.';
 
   final SharedPreferences _prefs;
   final String currentVersion;
@@ -64,6 +78,7 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
   bool _observing = false;
   bool _disposed = false;
   DateTime? _failedAt;
+  int _failures = 0; // weekly checks in a row
   Future<void>? _inFlight;
 
   bool get weekly => _prefs.getBool(_weeklyKey) ?? false;
@@ -102,10 +117,14 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _request() async {
     scheduleMicrotask(_notify); // "Checking…"
-    final int status;
-    final String body;
+    int status;
+    String body;
     try {
       (status, body) = await _fetch().timeout(timeout);
+      if (status >= 500) {
+        await Future<void>.delayed(againAfter);
+        (status, body) = await _fetch().timeout(timeout);
+      }
     } catch (_) {
       throw const UpdateCheckFailed(offline);
     }
@@ -116,7 +135,7 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
       // Not GitHub (a hotel's sign-in page, say).
     }
     if (json is! Map || json['tag_name'] is! String) {
-      throw const UpdateCheckFailed(busy);
+      throw UpdateCheckFailed(status == 403 || status == 429 ? limited : busy);
     }
     final tag = json['tag_name'] as String;
     final usable =
@@ -135,6 +154,7 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setWeekly(bool on) async {
     await _prefs.setBool(_weeklyKey, on);
     _failedAt = null;
+    _failures = 0;
     _schedule(Duration.zero);
     _notify();
   }
@@ -167,14 +187,19 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
     _timer = _running && weekly && !_disposed ? Timer(d, _tick) : null;
   }
 
-  bool get _due {
-    final now = _now();
+  /// How long to leave GitHub alone after a check that failed.
+  Duration get _pause {
     final failed = _failedAt;
-    if (failed != null &&
-        !failed.isAfter(now) &&
-        now.difference(failed) < tickEvery) {
-      return false;
-    }
+    final now = _now();
+    if (failed == null || failed.isAfter(now)) return Duration.zero;
+    final wait = retryAfter * (1 << (_failures - 1).clamp(0, 10));
+    final left = (wait < tickEvery ? wait : tickEvery) - now.difference(failed);
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  bool get _due {
+    if (_pause > Duration.zero) return false;
+    final now = _now();
     final at = checkedAt;
     // A time in the future means the clock was wrong then.
     return at == null || at.isAfter(now) || now.difference(at) >= week;
@@ -185,11 +210,14 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
       try {
         await check();
         _failedAt = null;
+        _failures = 0;
       } on UpdateCheckFailed {
         _failedAt = _now(); // No connection: quietly try again later.
+        _failures++;
       }
     }
-    _schedule(tickEvery);
+    final pause = _pause;
+    _schedule(pause > Duration.zero ? pause : tickEvery);
   }
 
   void _notify() {

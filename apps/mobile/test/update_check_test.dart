@@ -153,6 +153,63 @@ void main() {
       expect(u.available, '9.0.0');
     });
 
+    testWidgets('a missed weekly check is tried again after two minutes, then '
+        'less and less often', (t) async {
+      final (u, gh) = await checker(saved: {'updates.weekly': true});
+      Future<void> pass(Duration d) async {
+        gh.now = gh.now.add(d);
+        await t.pump(d);
+      }
+
+      gh.offline = true;
+      u.start();
+      await pass(UpdateChecker.firstTick);
+      expect(gh.asked, 1);
+      // Looked at again halfway: what is left of the two minutes stays.
+      await pass(const Duration(seconds: 60));
+      u.didChangeAppLifecycleState(AppLifecycleState.paused);
+      u.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await pass(UpdateChecker.firstTick);
+      expect(gh.asked, 1);
+      await pass(const Duration(seconds: 30));
+      expect(gh.asked, 2);
+      await pass(const Duration(minutes: 3));
+      expect(gh.asked, 2);
+      gh.offline = false;
+      await pass(const Duration(minutes: 1));
+      expect(gh.asked, 3);
+      expect(u.available, '9.0.0');
+      await pass(const Duration(days: 1));
+      expect(gh.asked, 3);
+    });
+
+    testWidgets('one 5xx is asked again; too many requests are said', (
+      t,
+    ) async {
+      final (u, gh) = await checker();
+      gh.status = 502;
+      final check = u.check();
+      await t.pump();
+      gh.status = 200;
+      await t.pump(UpdateChecker.againAfter);
+      await check;
+      expect(gh.asked, 2);
+      expect(u.available, '9.0.0');
+      gh
+        ..status = 403
+        ..body = '{"message":"API rate limit exceeded"}';
+      await expectLater(
+        u.check(),
+        throwsA(
+          isA<UpdateCheckFailed>().having(
+            (e) => e.message,
+            'message',
+            UpdateChecker.limited,
+          ),
+        ),
+      );
+    });
+
     test('pre-releases, odd tags and the same version are no update', () async {
       final (u, gh) = await checker();
       for (final body in [

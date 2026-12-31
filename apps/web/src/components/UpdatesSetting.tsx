@@ -51,6 +51,9 @@ export function InstallUpdate({
         <Hint className="settings-desc" role="status">
           Backing up your library before installing Kotoba {available.version}…
         </Hint>
+        <Button className="settings-voice-button" onClick={() => void bridge.cancelInstall?.()}>
+          Cancel
+        </Button>
       </div>
     );
 

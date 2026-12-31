@@ -29,6 +29,21 @@ test("an AppImage is opened again once this process is gone, with its arguments"
   assert.equal(fs.readFileSync(out, "utf8"), `--a b\n$HOME\nPATH=${process.env.PATH}\nAPPDIR=\n`);
 });
 
+test("a launcher that never collects its ended children doesn't hold the restart up", { skip }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-relaunch-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const appImage = path.join(dir, "Kotoba.AppImage");
+  const out = path.join(dir, "out");
+  fs.writeFileSync(appImage, `#!/bin/sh\ntouch '${out}'\n`, { mode: 0o755 });
+  // The inner shell ends at once; its parent became `sleep`, which never waits for it.
+  const launcher = spawn("/bin/sh", ["-c", "sh -c 'echo $$' & exec sleep 30"], { stdio: ["ignore", "pipe", "ignore"] });
+  t.after(() => launcher.kill());
+  const pid = Number(await new Promise((r) => launcher.stdout.once("data", (d) => r(String(d)))));
+  relaunch({ app: { relaunch: () => {} }, args: [], env: { ...process.env, APPIMAGE: appImage }, pid });
+  for (let i = 0; i < 60 && !fs.existsSync(out); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(fs.existsSync(out));
+});
+
 test("open files the child would inherit become /dev/null", { skip }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-relaunch-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

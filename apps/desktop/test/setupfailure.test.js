@@ -139,3 +139,12 @@ test("setup failure screen: headline, advice and details for fail(), both apart 
   // no runtime need known (only the models were missing): no number
   assert.equal(setupFailScreen(uvFailure("disk-full.txt"), { dir: "/rt" }).advice, "There's no free space left in /rt. Free up space, then Retry: what's already downloaded is kept.");
 });
+
+test("setupfailure: ONNX Runtime's graphics card warning isn't taken for the cause", () => {
+  const warning =
+    '2026-12-31 09:29:19.34 [W:onnxruntime:Default, device_discovery.cc:484 DiscoverDevicesForPlatform] GPU device discovery failed: message: Permission denied, filesystem path: "/sys/bus/pci/devices"';
+  const failed = (cause) => new Error(`Downloading the text-processing models failed (exit 1):\n${warning}\n${cause}`);
+  assert.equal(classifySetupError(failed("ValueError: Error loading punkt_tab")), "other");
+  assert.equal(classifySetupError(failed("[Errno 111] Connection refused")), "network");
+  assert.equal(classifySetupError(failed("PermissionError: [Errno 13] Permission denied: '/x'")), "permission");
+});

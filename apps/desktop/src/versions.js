@@ -7,7 +7,8 @@
 //   release.json gives.
 // - The library's format comes from the api (/api/health `library.schema`).
 //   A release with the same format installs normally; a newer format is fine
-//   too (it migrates upward). An older format, or none given, can only be
+//   too (it migrates upward), and so is a newer version whose format isn't
+//   known. Going back to an older format, or to one not given, can only be
 //   forced: the caller must pass the version number typed by the user.
 // - Every install from here makes a library backup first (src/backup.js
 //   autoBackup), then downloads and checks the version (src/updateinstall.js).
@@ -77,7 +78,7 @@ function shouldClearForced(settings, health) {
  * @param {string} deps.currentVersion
  * @param {() => Promise<number | null>} deps.librarySchema  from /api/health
  * @param {any} deps.installer  src/updateinstall.js
- * @param {(version: string, opts: { forced: boolean }) => Promise<string>} deps.backup  makes a backup, resolves to its path
+ * @param {(version: string, opts: { forced: boolean, signal: AbortSignal }) => Promise<string>} deps.backup  makes a backup, resolves to its path
  * @param {(file: string) => Promise<void>} [deps.discardBackup]  after one that didn't
  * @param {() => Promise<void>} [deps.pruneBackups]  after an install that worked
  * @param {(patch: object) => void} deps.writeSettings
@@ -86,6 +87,7 @@ function shouldClearForced(settings, health) {
  * @param {(message: string) => void} [deps.log]
  */
 function createVersions({ fetch, currentVersion, librarySchema, installer, backup, pruneBackups = async () => {}, discardBackup = async () => {}, writeSettings, testBuilds = () => false, now = Date.now, log = () => {} }) {
+  let stopBackup = null; // AbortController while a backup runs
   let listed = new Map(); // version -> entry, from the last list()
   const getJson = (url, accept) => getGithubJson(fetch, url, accept, { log, label: "versions" });
 
@@ -97,12 +99,15 @@ function createVersions({ fetch, currentVersion, librarySchema, installer, backu
     ]);
     const entries = await Promise.all(
       releases.map(async (r) => {
-        const manifest = await getJson(`${downloadBase(r.version)}/release.json`, "application/json")
-          .then((j) => parseManifest(j, r.version))
-          .catch(() => null);
+        const read = () => getJson(`${downloadBase(r.version)}/release.json`, "application/json").then((j) => parseManifest(j, r.version));
+        const manifest = await read().catch(read).catch(() => null);
         const schema = manifest ? manifest.schema : null;
         const fit = schemaFit(schema, lib);
-        return { ...r, schema, fit, needsForce: needsForce(fit), installed: r.version === currentVersion };
+        // An unknown format is only a reason to hold back for going back: a
+        // newer version reads what this one wrote. Otherwise one answer that
+        // GitHub (or a busy library) didn't give would block the update.
+        const force = needsForce(fit) && !(fit === "unknown" && isNewer(r.version, currentVersion));
+        return { ...r, schema, fit, needsForce: force, installed: r.version === currentVersion };
       }),
     );
     listed = new Map(entries.map((e) => [e.version, e]));
@@ -123,12 +128,21 @@ function createVersions({ fetch, currentVersion, librarySchema, installer, backu
 
     installer.report({ phase: "backup", version, error: null, code: null, received: 0, total: 0 });
     let backupFile;
+    const stop = (stopBackup = new AbortController());
     try {
-      backupFile = await backup(version, { forced });
+      backupFile = await backup(version, { forced, signal: stop.signal });
+      if (stop.signal.aborted) await discardBackup(backupFile).catch(() => {});
+      stop.signal.throwIfAborted();
     } catch (err) {
+      if (stop.signal.aborted) {
+        installer.report({ phase: "idle", version: null, error: null, code: null });
+        return installer.state();
+      }
       log(`backup before installing ${version} failed: ${err && err.message}`);
       installer.report({ phase: "error", error: `The backup before installing failed, so nothing was installed: ${err && err.message}`, code: "backup" });
       return installer.state();
+    } finally {
+      stopBackup = null;
     }
     const st = await installer.install(version);
     if (st.phase !== "ready") {
@@ -154,7 +168,13 @@ function createVersions({ fetch, currentVersion, librarySchema, installer, backu
     return { ...st, backup: backupFile };
   }
 
-  return { list, install };
+  // Stops the backup or the download of the install that is running.
+  function cancel() {
+    if (stopBackup) stopBackup.abort(new Error("cancelled"));
+    return installer.cancel();
+  }
+
+  return { list, install, cancel };
 }
 
 module.exports = { createVersions, parseReleaseList, schemaFit, needsForce, shouldClearForced, RELEASES_URL };

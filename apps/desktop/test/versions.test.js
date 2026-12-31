@@ -56,13 +56,14 @@ test("the forced-downgrade flag goes once a version that knows the format runs",
 
 // GitHub with releases 1.0.0 (format 40), 1.1.0 (44), 1.2.0 (44), 1.3.0
 // (46); this copy is 1.2.0 on a format-44 library.
-function setup({ current = "1.2.0", library = 44, backupFails = false, installFails = false } = {}) {
+function setup({ current = "1.2.0", library = 44, backupFails = false, installFails = false, manifestFails = 0 } = {}) {
   const s = { requests: [], steps: [], settings: {} };
   const formats = { "1.0.0": 40, "1.1.0": 44, "1.2.0": 44, "1.3.0": 46 };
   const fetch = async (url) => {
     s.requests.push(url);
     if (url === RELEASES_URL) return { ok: true, status: 200, json: async () => Object.keys(formats).map((v) => rel(`v${v}`)) };
     const v = Object.keys(formats).find((k) => url === `${downloadBase(k)}/release.json`);
+    if (v && s.requests.filter((u) => u === url).length <= manifestFails) return { ok: false, status: 503 };
     if (v) return { ok: true, status: 200, json: async () => manifest(v, formats[v]) };
     return { ok: false, status: 404 };
   };
@@ -181,10 +182,13 @@ test("a failed backup installs nothing", async () => {
   assert.equal(s.settings.allowNewerLibrary, undefined);
 });
 
-test("a library whose format isn't known counts as older", async () => {
+test("a library whose format isn't known: going back counts as older, a newer version is fine", async () => {
   const { versions } = setup({ library: null });
   const { versions: list } = await versions.list();
-  assert.ok(list.filter((v) => !v.installed).every((v) => v.needsForce));
+  assert.deepEqual(
+    list.map((v) => [v.version, v.needsForce]),
+    [["1.3.0", false], ["1.2.0", true], ["1.1.0", true], ["1.0.0", true]],
+  );
 });
 
 test("the automatic backup waits until the api is done, and reports a failure", async () => {
@@ -240,4 +244,58 @@ test("old automatic backups go; the last one from a release, forced ones and the
   await pruneAutoBackups({ dir, keep: [path.join(dir, "kotoba-before-1.0.5-2027-01-01-0905.zip")] });
   assert.deepEqual(fs.readdirSync(dir).sort(), kept.sort());
   await pruneAutoBackups({ dir: path.join(dir, "missing") }); // never throws
+});
+
+test("one answer GitHub didn't give is asked for again, and never blocks a newer version", async () => {
+  for (const [fails, library, fit] of /** @type {[number, number | null, string][]} */ ([[1, 44, "newer"], [9, 44, "unknown"], [0, null, "unknown"]])) {
+    const { s, versions } = setup({ library, manifestFails: fails });
+    const { versions: list } = await versions.list();
+    const [newer, , older] = list;
+    assert.deepEqual([newer.version, newer.fit, newer.needsForce], ["1.3.0", fit, false]);
+    assert.equal((await versions.install("1.3.0")).phase, "ready");
+    assert.equal(s.settings.allowNewerLibrary, undefined);
+    // Going back without knowing the format still needs the confirmation.
+    if (fit === "unknown") {
+      assert.equal(older.needsForce, true);
+      await assert.rejects(versions.install(older.version), /Type 1\.1\.0/);
+    }
+  }
+});
+
+test("the automatic backup keeps waiting for an api that is too busy to answer, not for one that is gone", async () => {
+  const run = (get) => autoBackup({ request: async () => ({ status: 202, body: {} }), get, dir: "/d", name: "b.zip", sleep: async () => {}, fs: { mkdir: async () => {} } });
+  let n = 0;
+  const busy = async () => {
+    if (++n % 4) throw new Error("timeout");
+    return { status: 200, body: { state: n < 30 ? "running" : "done" } };
+  };
+  assert.equal(await run(busy), "/d/b.zip");
+  await assert.rejects(run(async () => { throw new Error("timeout"); }), /timeout/);
+});
+
+test("cancelling during the backup stops it and installs nothing", async () => {
+  const asked = [];
+  const removed = [];
+  let st = /** @type {any} */ ({ phase: "idle" });
+  let versions = /** @type {any} */ (null);
+  versions = createVersions({
+    fetch: async () => assert.fail("nothing is downloaded"),
+    currentVersion: "1.0.0",
+    librarySchema: async () => 1,
+    installer: { state: () => st, report: (p) => (st = { ...st, ...p }), cancel: () => st, install: async () => assert.fail("not installed") },
+    backup: (_v, { signal }) =>
+      autoBackup({
+        signal,
+        request: async (p) => (asked.push(p), { status: 202, body: {} }),
+        get: async () => (versions.cancel(), { status: 200, body: { state: "running" } }),
+        dir: "/d",
+        name: "b.zip",
+        sleep: async () => {},
+        fs: { mkdir: async () => {}, rm: async (f) => removed.push(f) },
+      }),
+    writeSettings: () => {},
+  });
+  assert.equal((await versions.install("1.1.0")).phase, "idle");
+  assert.deepEqual(asked, ["/api/backup/create", "/api/backup/cancel"]);
+  assert.deepEqual(removed, ["/d/b.zip"]);
 });

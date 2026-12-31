@@ -12,7 +12,9 @@
 const fs = require("node:fs");
 const os = require("node:os");
 
-const WAIT = 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; shift; exec "$@"';
+// Until the process is gone, or only its entry is left: a launcher that never
+// collects its children would otherwise keep the new Kotoba from starting.
+const WAIT = 'while kill -0 "$1" 2>/dev/null && ! grep -q "^State:.*Z" "/proc/$1/status" 2>/dev/null; do sleep 0.2; done; shift; exec "$@"';
 
 // The environment without what the AppImage's own start added: entries in
 // its mount, which is gone by then, and the variables naming it.
@@ -77,6 +79,7 @@ function relaunch({ app, args, env = process.env, pid = process.pid, fds = undef
     cwd: os.homedir(), // not in the mount
     env: cleanEnv(env),
   });
+  child.on("error", (err) => console.error("[kotoba] starting again failed:", err.message));
   child.unref();
   fs.closeSync(nothing);
 }

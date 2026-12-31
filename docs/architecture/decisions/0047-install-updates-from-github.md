@@ -28,11 +28,16 @@ conventions.
   release's `release.json` from GitHub Releases over TLS (the same anonymous
   request as the check: no cookies, User-Agent "Kotoba"), picks the file for
   this kind of install, downloads it and checks its size and SHA-256 against
-  `release.json`. A mismatch deletes it and says so.
+  `release.json`. A connection that breaks off or stalls goes on where it was;
+  a mismatch deletes the file and says so. Cancel and quitting stop the backup
+  or the download.
 - **AppImage**: the download goes next to the running AppImage, is made
   executable and renamed over it in one step. "Restart to update" starts the
   new file; "Later" leaves it for the next start. A folder Kotoba can't write
-  to gets the release link instead.
+  to gets the release link instead. `$APPIMAGE` only counts when Kotoba runs
+  from that AppImage's mount: a copy opened from another AppImage (a terminal,
+  an editor) inherits the variable. An AppImage that was moved while Kotoba is
+  open isn't replaced; the message says to open it from its new place.
 - **Windows**: the installer goes to the temp folder and runs silently, per
   user, into the folder Kotoba is installed in (`/S --updated /D=<folder>`),
   once Kotoba has stopped its processes: at "Restart to update" (with
@@ -48,7 +53,8 @@ conventions.
   `vX.Y.Z` releases from 1.0 on that carry a `release.json`, newest first,
   with their notes; the installed one is marked. Each release's `schema` is
   compared with the open library's (`/api/health` `library.schema`). The same
-  or a newer format installs normally. An older one (or none given) is greyed
+  or a newer format installs normally, and so does a newer version whose
+  format couldn't be read. An older one (or, going back, none given) is greyed
   out; **Force install** shows what it may break and needs the version number
   typed, which the main process checks too. Every install from Settings makes
   a library backup first (Documents/Kotoba backups, without audio). A forced

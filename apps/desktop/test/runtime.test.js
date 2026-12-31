@@ -429,3 +429,83 @@ test("runtime: watchWritten reads what a process wrote, until it exits", async (
   await new Promise((r) => setTimeout(r, 15));
   assert.equal(reads, after, "nothing to read there");
 });
+
+// A finished venv from an earlier lock file, with torch in it.
+function finishedVenv(baseDir, key, { torch = "2.14.1+rocm7.2" } = {}) {
+  const dir = path.join(baseDir, `venv-${key}`);
+  const site = path.join(dir, "lib", "python3.12", "site-packages");
+  fs.mkdirSync(path.join(site, `torch-${torch}.dist-info`), { recursive: true });
+  fs.mkdirSync(path.join(dir, "bin"));
+  fs.writeFileSync(path.join(dir, "bin", "python"), "");
+  fs.writeFileSync(path.join(site, "torch.so"), "big");
+  fs.writeFileSync(path.join(dir, ".kotoba-ready"), `${key}\n`);
+  return dir;
+}
+const TORCH_LOCK = `torch==2.14.1+rocm7.2 --hash=sha256:${"a".repeat(64)}\npypdfium2==2\n`;
+
+test("runtime: an update that changes packages starts from the venv there is, and leaves that one alone", { skip: process.platform === "win32" }, async () => {
+  const { lockDir, baseDir } = setup({ rocm: TORCH_LOCK });
+  const old = finishedVenv(baseDir, "rocm-000000000000");
+  const asked = [];
+  const run = recordingRun();
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "rocm", lockDir, uv: "uv", run, log: () => {}, fetchImpl: async (u) => (asked.push(u), { ok: false }) });
+  await rt.install();
+  assert.equal(rt.isReady(), true);
+  assert.deepEqual(asked, []); // torch is there already
+  assert.deepEqual(run.calls.map((c) => c.args.slice(0, 2).join(" ")).slice(0, 2), ["pip sync", "pip install"]); // no new venv
+  const so = "lib/python3.12/site-packages/torch.so";
+  assert.equal(fs.statSync(path.join(rt.venvDir, so)).ino, fs.statSync(path.join(old, so)).ino);
+  assert.equal(fs.readFileSync(path.join(old, ".kotoba-ready"), "utf8"), "rocm-000000000000\n");
+  rt.gc();
+  assert.deepEqual(fs.readdirSync(baseDir), [path.basename(rt.venvDir)]);
+});
+
+test("runtime: the previous venv isn't used when it is of another flavor, unfinished, or shrunk for another GPU", { skip: process.platform === "win32" }, async () => {
+  for (const [name, change, gpuTargets, seeded] of /** @type {[string, (dir: string) => void, string[], boolean][]} */ ([
+    ["cpu-000000000000", () => {}, [], false],
+    ["rocm-000000000000", (d) => fs.rmSync(path.join(d, ".kotoba-ready")), [], false],
+    ["rocm-000000000000", (d) => fs.writeFileSync(path.join(d, ".kotoba-gpu-targets"), JSON.stringify({ kept: ["gfx1030"], available: ["gfx1030", "gfx1100"] })), ["gfx1100"], false],
+    ["rocm-000000000000", (d) => fs.writeFileSync(path.join(d, ".kotoba-gpu-targets"), JSON.stringify({ kept: ["gfx1100"], available: ["gfx1030", "gfx1100"] })), ["gfx1100"], true],
+  ])) {
+    const { lockDir, baseDir } = setup({ rocm: TORCH_LOCK });
+    change(finishedVenv(baseDir, name));
+    const run = recordingRun();
+    const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "rocm", lockDir, uv: "uv", run, log: () => {}, gpuTargets, pruneImpl: () => 0, fetchImpl: async () => ({ ok: false }) });
+    await rt.install();
+    assert.equal(run.calls[0].args[0] !== "venv", seeded, `${name} ${gpuTargets}`);
+  }
+});
+
+test("runtime: a venv made from the previous one that doesn't work is built from scratch", { skip: process.platform === "win32" }, async () => {
+  const { lockDir, baseDir } = setup({ rocm: TORCH_LOCK });
+  finishedVenv(baseDir, "rocm-000000000000");
+  const run = recordingRun(({ args, calls }) => args[0] === "-c" && calls.filter((c) => c.args[0] === "-c").length === 1);
+  const rt = createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "rocm", lockDir, uv: "uv", run, log: () => {}, fetchImpl: async () => ({ ok: false }) });
+  await rt.install();
+  assert.equal(rt.isReady(), true);
+  assert.equal(run.calls.filter((c) => c.args[0] === "venv").length, 1);
+  assert.ok(!fs.existsSync(path.join(rt.venvDir, "lib")));
+});
+
+test("runtime: without a connection the copied venv stays, and the next try still only gets what changed", { skip: process.platform === "win32" }, async () => {
+  for (const pruned of [false, true]) {
+    const { lockDir, baseDir } = setup({ rocm: TORCH_LOCK });
+    const old = finishedVenv(baseDir, "rocm-000000000000");
+    const gpuTargets = pruned ? ["gfx1100"] : [];
+    if (pruned) fs.writeFileSync(path.join(old, ".kotoba-gpu-targets"), JSON.stringify({ kept: gpuTargets, available: gpuTargets }));
+    const asked = [];
+    let offline = true;
+    const record = recordingRun();
+    const run = Object.assign(async (cmd, args, opts) => {
+      const r = await record(cmd, args, opts);
+      return offline && args[1] === "sync" ? { code: 2, out: "error: Request failed after 3 retries\n  Caused by: dns error" } : r;
+    }, { calls: record.calls });
+    const make = () => createRuntime({ statfs: plentyOfSpace, baseDir, flavor: "rocm", lockDir, uv: "uv", run, log: () => {}, gpuTargets, pruneImpl: () => 0, fetchImpl: async (u) => (asked.push(u), { ok: false }) });
+    await assert.rejects(make().install(), /Installing Python packages failed/);
+    offline = false;
+    await make().install();
+    assert.deepEqual(asked, []);
+    assert.equal(run.calls.filter((c) => c.args[0] === "venv").length, 0, `pruned: ${pruned}`);
+    assert.ok(fs.existsSync(old));
+  }
+});

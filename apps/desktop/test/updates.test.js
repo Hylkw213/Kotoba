@@ -317,3 +317,66 @@ test("a skipped version gives no notice, until a newer one is found", async () =
   updates.skip("0.4.0");
   assert.equal(updates.skip(null).available.skipped, false);
 });
+
+test("an automatic check that failed is tried again soon, then less and less often", async () => {
+  const { s, updates } = setup({ settings: { updates: { weekly: true } }, answer: new Error("net::ERR_INTERNET_DISCONNECTED") });
+  updates.start();
+  await s.advance(30_000);
+  assert.equal(s.requests.length, 1);
+  await s.advance(2 * 60_000);
+  assert.equal(s.requests.length, 2);
+  s.answer = release("v0.3.0"); // the connection is back
+  await s.advance(4 * 60_000);
+  assert.deepEqual(s.found, ["0.3.0"]);
+  await s.advance(DAY_MS);
+  assert.equal(s.requests.length, 3);
+
+  const off = setup({ settings: { updates: { weekly: true } }, answer: new Error("offline") });
+  off.updates.start();
+  await off.s.advance(DAY_MS);
+  assert.ok(off.s.requests.length <= 12, `${off.s.requests.length} tries in a day without a connection`);
+});
+
+test("too many requests from one address: says until when", async () => {
+  const ask = (status, headers) =>
+    createUpdates({ fetch: async () => ({ ok: false, status, headers: new Headers(headers) }), readSettings: () => ({}), writeSettings: () => {}, currentVersion: "1.0.0" }).check();
+  const reset = String(Math.floor(Date.now() / 1000) + 25 * 60 - 5);
+  await assert.rejects(ask(403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset }), /too many requests.*in 25 minutes/);
+  await assert.rejects(ask(429, { "retry-after": "30" }), /in a minute/);
+  await assert.rejects(ask(403, { "x-ratelimit-remaining": "12", "x-ratelimit-reset": reset }), /isn't answering properly/);
+});
+
+test("skipping a test build still offers the release that came out as well", () => {
+  const updates = { testBuilds: true, skipped: "0.4.0-dev.2", latest: { version: "0.3.0" }, latestTest: { version: "0.4.0-dev.2", testBuild: true } };
+  const { updates: u } = setup({ settings: { updates } });
+  assert.deepEqual(u.state().available, { version: "0.3.0", skipped: false });
+  assert.equal(u.skip(null).available.version, "0.4.0-dev.2");
+  // Without a release there, the skipped one stays, to take it back.
+  const only = setup({ settings: { updates: { ...updates, latest: { version: "0.2.0" } } } });
+  assert.deepEqual([only.updates.state().available.version, only.updates.state().available.skipped], ["0.4.0-dev.2", true]);
+});
+
+test("a version that is installed and waits for the next start isn't announced again", async () => {
+  let pending = null;
+  const found = [];
+  const run = async () => {
+    /** @type {any} */ let timer;
+    let settings = { updates: { weekly: true } };
+    const u = createUpdates({
+      fetch: async () => ({ ok: true, status: 200, json: async () => release("v0.3.0") }),
+      readSettings: () => settings,
+      writeSettings: (patch) => (settings = { ...settings, ...patch }),
+      currentVersion: "0.2.0",
+      installer: { state: () => ({}), pending: () => pending },
+      onFound: (r) => found.push(r.version),
+      setTimer: (fn) => (timer = fn),
+      clearTimer: () => {},
+    });
+    u.start();
+    await timer();
+  };
+  await run();
+  pending = "0.3.0";
+  await run();
+  assert.deepEqual(found, ["0.3.0"]);
+});

@@ -26,9 +26,18 @@ const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
 const LIST_URL = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
 const DAY_MS = 24 * 3600 * 1000;
 const WEEK_MS = 7 * DAY_MS;
-// How often an open app looks whether a week has passed (no network), and so
-// also how soon a weekly check that found no connection is tried again.
-const TICK_MS = 6 * 3600 * 1000;
+// How often an open app looks whether a week has passed (no network). Timers
+// stand still while the computer sleeps, so not much longer than this: on a
+// laptop six hours of being awake can be days.
+const TICK_MS = 3600 * 1000;
+const RETRY_MAX_MS = 6 * 3600 * 1000;
+// How soon an automatic check that failed is tried again, twice as long each
+// time up to RETRY_MAX_MS: right after the computer woke up there is often no
+// connection yet, and Kotoba may be closed again long before six hours.
+const RETRY_MS = 2 * 60 * 1000;
+// A daily check counts as due a bit early, or opening Kotoba at the same time
+// every day would skip every other day.
+const DAILY_MS = 20 * 3600 * 1000;
 // Out of the way of startup.
 const FIRST_TICK_MS = 30 * 1000;
 
@@ -169,7 +178,7 @@ function createUpdates({
   currentVersion,
   packageManager = null,
   // src/updateinstall.js's installer, when this install can update itself.
-  installer = /** @type {{ state: () => any } | null} */ (null),
+  installer = /** @type {{ state: () => any, pending?: () => string | null } | null} */ (null),
   onFound = /** @type {(release: any) => void} */ (() => {}),
   log = /** @type {(message: string) => void} */ (() => {}),
   now = Date.now,
@@ -179,6 +188,7 @@ function createUpdates({
   let timer = null;
   let running = false;
   let inFlight = null;
+  let failed = 0; // automatic checks in a row
 
   function saved() {
     const u = readSettings().updates;
@@ -195,6 +205,8 @@ function createUpdates({
     let available = latest && isNewer(latest.version, currentVersion) ? latest : null;
     if (testBuilds() && latestTest && isNewer(latestTest.version, currentVersion) && (!available || isNewer(latestTest.version, available.version)))
       available = latestTest;
+    // A skipped test build doesn't hide the release that came out as well.
+    if (available && available === latestTest && available.version === skipped && latest && isNewer(latest.version, currentVersion)) available = latest;
     return {
       currentVersion,
       isTestBuild: isTestVersion(currentVersion),
@@ -236,7 +248,7 @@ function createUpdates({
   function due() {
     const { checkedAt } = saved();
     // A time in the future means the clock was wrong then.
-    return typeof checkedAt !== "number" || checkedAt > now() || now() - checkedAt >= (testBuilds() ? DAY_MS : WEEK_MS);
+    return typeof checkedAt !== "number" || checkedAt > now() || now() - checkedAt >= (testBuilds() ? DAILY_MS : WEEK_MS);
   }
 
   function schedule(ms) {
@@ -251,14 +263,19 @@ function createUpdates({
     if (due()) {
       try {
         const { available } = await check();
+        failed = 0;
         // The daily check says each version once; the weekly one repeats itself.
         const again = testBuilds() && !!available && saved().notified === available.version;
-        if (available && running && !again && !available.skipped) {
+        // Installed already, or it will be when Kotoba closes ("Later").
+        const waiting = !!available && !!installer && !!installer.pending && installer.pending() === available.version;
+        if (available && running && !again && !waiting && !available.skipped) {
           save({ notified: available.version });
           onFound(available);
         }
       } catch {
-        // No connection: quietly try again at the next tick.
+        // No connection: quietly try again.
+        schedule(Math.min(RETRY_MS * 2 ** failed++, RETRY_MAX_MS));
+        return;
       }
     }
     schedule(TICK_MS);

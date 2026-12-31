@@ -48,6 +48,7 @@ const enginesMod = require("./src/engines");
 const { offeredModels } = require("./src/enginelist");
 const runMod = require("./src/run");
 const runtimeMod = require("./src/runtime");
+const onlineMod = require("./src/online");
 const setupFailMod = require("./src/setupfailure");
 const setupModelsMod = require("./src/setupmodels");
 const startFailMod = require("./src/startfailure");
@@ -149,7 +150,6 @@ let schemeCtx = null; // { socketPath, distDir, coverCache, apiReady }
 let phone = null;
 let updates = null; // src/updates.js: "Check for updates", weekly only if turned on (ADR 0039)
 let updateInstaller = null; // src/updateinstall.js: "Install", only on a click (ADR 0047)
-let restartIntoInstaller = false; // Windows: "Restart to update" was pressed
 let activeFlavor = null; // the runtime flavor this launch runs on (src/gpu.js), once detected
 // First-run setup (building the Python runtime, fetching models) happens
 // with the app window already open and a progress popup over it, not on the
@@ -704,9 +704,11 @@ async function start() {
       if (!(await openAppForSetup(paths))) return;
     }
     // Without any network, say so now: uv keeps trying for 45 seconds.
-    if ((needRuntime || needModels) && !net.isOnline()) {
+    const fetches = [fetch, (url, opts) => net.fetch(url, opts)];
+    if ((needRuntime || needModels) && !(await onlineMod.reallyOnline({ isOnline: () => net.isOnline(), fetches }))) {
       throw Object.assign(new Error("This computer isn't connected to a network."), { code: "ENETUNREACH" });
     }
+    if (bail()) return;
     // One bar over both, by what each downloads.
     let runtimeShare = 0;
     let resumed = false;
@@ -1002,6 +1004,9 @@ async function shutdown() {
   console.log("[kotoba] shutting down…");
   if (overlay) overlay.hide();
   if (updates) updates.stop();
+  // Quitting halfway a download doesn't install it after all. A version that
+  // is downloaded already stays (Windows runs its installer below).
+  if (versionList) versionList.cancel();
   if (phone) await phone.stop().catch(() => {});
   if (agentAccess) await agentAccess.stop().catch(() => {});
   // Kill in-flight runtime installs / model downloads (src/run.js) so a
@@ -1026,7 +1031,12 @@ async function shutdown() {
   // after "Later" (src/updateinstall.js).
   if (updateInstaller) {
     try {
-      updateInstaller.runInstaller({ restart: restartIntoInstaller });
+      const inst = updateInstaller;
+      const restart = !!openAgain;
+      const started = await new Promise((resolve) => {
+        if (!inst.runInstaller({ restart, onStarted: resolve })) resolve(null);
+      });
+      if (started) openAgain = null; // it opens the new version
     } catch (err) {
       console.error("[kotoba] running the update installer failed:", err);
     }
@@ -1036,7 +1046,24 @@ async function shutdown() {
   // the before-quit we cancelled, and Electron then closes the windows but
   // drops this quit -- the process stayed alive with no window.
   await new Promise((r) => setTimeout(r, 0));
+  stopped = true;
+  if (openAgain) startAgain(openAgain);
   app.quit();
+}
+
+// What Kotoba opens again with once it has stopped, or null: "Restart" (to
+// update, or for another speech engine) was pressed, or Kotoba was opened
+// while it was still stopping (that can take seconds): that new start ended at
+// once, since this one still held the lock, and left its files here. One way
+// for all of them, so a Windows installer that waits always goes first and
+// opens the new version itself, never next to a restarted old one.
+let openAgain = /** @type {string[] | null} */ (null);
+let startedAgain = false;
+let stopped = false; // nothing left to wait for but the exit itself
+function startAgain(files) {
+  if (startedAgain) return;
+  startedAgain = true;
+  relaunchMod.relaunch({ app, args: [...process.argv.slice(1, process.argv.length - OWN_ARGS.length), ...openFilesMod.argsWithoutFiles(OWN_ARGS, process.cwd()), ...files] });
 }
 
 // Splash-only actions (preload.js). Only the splash window's own main
@@ -1324,8 +1351,9 @@ function versions() {
         return body && body.library && Number.isSafeInteger(body.library.schema) ? body.library.schema : null;
       },
       installer: installer(),
-      backup: (version, { forced }) =>
+      backup: (version, { forced, signal }) =>
         backupMod.autoBackup({
+          signal,
           request: apiPost,
           get: apiGet,
           dir: backupDir(),
@@ -1371,15 +1399,13 @@ const UPDATE_HANDLERS = {
       .install(version, { confirm: typeof confirm === "string" ? confirm : null })
       .catch((err) => ({ error: err.message }));
   },
-  cancelInstall: () => installer().cancel(),
+  cancelInstall: () => versions().cancel(),
   // AppImage: the new file is already in place, so start it. Windows: run
   // the installer once Kotoba has stopped; it starts the new version.
   restart: () => {
     const inst = installer();
     if (!inst.pending()) return false;
-    const args = [...process.argv.slice(1, process.argv.length - OWN_ARGS.length), ...openFilesMod.argsWithoutFiles(OWN_ARGS, process.cwd())];
-    if (inst.state().kind === "appimage") relaunchMod.relaunch({ app, args });
-    else restartIntoInstaller = true;
+    openAgain ??= [];
     shutdown();
     return true;
   },
@@ -1445,7 +1471,7 @@ const COMPUTE_HANDLERS = {
     return true;
   },
   restart: () => {
-    relaunchMod.relaunch({ app, args: [...process.argv.slice(1, process.argv.length - OWN_ARGS.length), ...openFilesMod.argsWithoutFiles(OWN_ARGS, process.cwd())] });
+    openAgain ??= [];
     shutdown();
     return true;
   },
@@ -1502,6 +1528,11 @@ if (!app.requestSingleInstanceLock({ files: launchFiles })) {
   openFiles.add(launchFiles);
   app.on("second-instance", (_event, _argv, _cwd, /** @type {any} */ data) => {
     const files = data && Array.isArray(data.files) ? data.files.filter((f) => typeof f === "string") : [];
+    if (quitting) {
+      openAgain = [...(openAgain ?? []), ...files];
+      if (stopped) startAgain(openAgain);
+      return;
+    }
     openFiles.add(files);
     const win = currentWindow();
     if (win) {
