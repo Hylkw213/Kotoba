@@ -282,6 +282,7 @@ describe("position persistence across document switches", () => {
     // opened, i.e. runs the exact cleanup that used to corrupt the row.
     for (let i = 0; i < 100; i++) {
       await open(i % 2 === 0 ? "doc-a" : "doc-b");
+      act(() => playerApi!.seekToSentence(i % 2 === 0 ? "a-b1:s2" : "b-b1:s1"));
     }
 
     expect(writes.length).toBeGreaterThan(0);
@@ -291,17 +292,14 @@ describe("position persistence across document switches", () => {
     expect(leaked).toEqual([]);
   });
 
-  it("keeps each document's own saved position intact across 100 switches", async () => {
+  it("writes nothing for books that were only opened, over 100 switches", async () => {
     for (let i = 0; i < 100; i++) {
       await open(i % 2 === 0 ? "doc-a" : "doc-b");
     }
 
-    // Whatever was written for a document must be the position that
-    // document was primed at -- not a neighbour's, and not the start of
-    // the book.
-    for (const w of writes) {
-      expect(w.sentenceId).toBe(fixtures[w.docId].doc.position_sentence_id);
-    }
+    // A save would make this computer the last one read on, and the phone
+    // would drop what was read on it meanwhile.
+    expect(writes).toEqual([]);
   });
 
   it("saves the sentence you clicked, not the one you left", async () => {
@@ -320,6 +318,23 @@ describe("position persistence across document switches", () => {
     const forA = writes.filter((w) => w.docId === "doc-a");
     expect(forA.length).toBeGreaterThan(0);
     expect(forA[forA.length - 1].sentenceId).toBe("a-b1:s2");
+  });
+
+  it("names a place in the rest of a split sentence the same as the book closes", async () => {
+    const a = fixtures["doc-a"];
+    const [c0, c1, c2] = a.chunks;
+    a.chunks = [
+      { ...c0, sentence_ids: ["a-b1:s0"] },
+      { ...c1, sentence_ids: ["a-b1:s0", "a-b1:s1"] },
+      { ...c2, sentence_ids: ["a-b1:s2"] },
+    ];
+    await open("doc-a");
+    act(() => {
+      playerApi!.seekToSentence("a-b1:s1"); // the second part...
+      useAudioStore.setState({ currentSentenceId: "a-b1:s0" }); // ...where s0 is still being read
+    });
+    await open("doc-b");
+    expect(writes.filter((w) => w.docId === "doc-a").at(-1)?.sentenceId).toBe("a-b1:s1");
   });
 
   it("survives switches fired faster than they settle", async () => {

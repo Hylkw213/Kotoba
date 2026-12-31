@@ -33,6 +33,31 @@ describe("createReadingPlace", () => {
     expect(read([[50_000, 30], [49_000, 30], [49_500, 30]], 50_000)).toBe(50_000);
   });
 
+  it("doesn't take back a place that came from the phone", () => {
+    const place = createReadingPlace();
+    let now = 0;
+    const look = (top: number, saved: number) => place.look(top, saved, (now += 1000));
+    for (let i = 0; i < 20; i++) look(0, 0);
+    let saved = 0;
+    for (let i = 0; i < 20; i++) saved = look(1400, saved) ?? saved;
+    expect(saved).toBe(1400);
+    for (let i = 0; i < 60; i++) expect(look(1400, 200)).toBeNull(); // read again from 200 there
+    // Reading on here from then on counts.
+    saved = 200;
+    for (let top = 1500; top < 8000; top += 1400) for (let i = 0; i < 60; i++) saved = look(top, saved) ?? saved;
+    expect(saved).toBe(7100);
+  });
+
+  it("goes on when the place it said wasn't taken (a skipped caption)", () => {
+    const place = createReadingPlace();
+    let now = 0;
+    const look = (top: number) => place.look(top, 50_000, (now += 1000));
+    for (let top = 0; top <= 4000; top += 1000) for (let i = 0; i < 60; i++) look(top);
+    look(4100);
+    look(4100);
+    expect(look(4100)).toBe(4100);
+  });
+
   it("goes along with someone who really reads on somewhere else", () => {
     expect(read([[0, 5], [90_000, 60], [91_500, 60], [93_000, 70], [94_000, 30]])).toBe(94_000);
     expect(read([[50_000, 5], [0, 60], [1500, 60], [3000, 70]], 50_000)).toBe(3000);

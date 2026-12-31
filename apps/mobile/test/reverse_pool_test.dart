@@ -266,6 +266,36 @@ void main() {
   );
 
   test(
+    'a request that was given up on takes no socket; a hello goes first',
+    () async {
+      final pool = ReversePool(fingerprint: cert.fingerprint, ports: const [0]);
+      addTearDown(pool.close);
+      await pool.start();
+      final uri = Uri.parse('http://kotoba/x');
+      final gone = pool.createHttpClient(maxConnections: 1, first: true);
+      gone.getUrl(uri).ignore();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      gone.close(force: true);
+      final order = <String>[];
+      final other = pool.take().then((s) {
+        order.add('other');
+        s.destroy();
+      });
+      final hello = pool.take(first: true).then((s) {
+        order.add('hello');
+        s.destroy();
+      });
+      await desk.dial(pool.port!);
+      await hello;
+      expect(order, ['hello']);
+      await desk.dial(pool.port!);
+      await other;
+      expect(order, ['hello', 'other']);
+    },
+    skip: hasSsl ? false : opensslSkip,
+  );
+
+  test(
     'an abandoned request does not leak an uncaught SocketException',
     () async {
       final pool = ReversePool(

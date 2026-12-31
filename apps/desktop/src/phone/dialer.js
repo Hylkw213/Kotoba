@@ -14,12 +14,21 @@
 // is dropped too, every socket of it (src/phone/liveness.js, #257): keepalive
 // never probes a socket that is busy sending, like the remote stream's pings.
 //
+// A connected phone that says nothing for `quietMs` while its app is on screen
+// (it says hello every 5 s then; otherwise `quietAwayMs`) can be back from a dropped link with none of its sockets left, while
+// ours still look fine: nobody told us. It can't dial, so without a new
+// connection it waits until ours are given up (up to 70 s). So a quiet phone
+// is dialed anew (a "probe"), also with idle sockets left. When it says hello
+// on that one it has started over: its other quiet sockets are closed, or they
+// keep taking up `maxPerEndpoint`.
+//
 // Discovery, while Kotoba runs and a phone is paired or pairing is on. Every
 // dial hands our long-lived cert to whoever answers, so we only dial networks
 // we have a reason to (privacy: no tracking across cafe/hotel Wi-Fi):
-//   - every `knownMs` (3 s): per paired device, dial its last ip:port if not
-//     connected, but only while that ip is inside a local interface network
-//     we are on right now (and top the pool of connected ones up);
+//   - every `knownMs` (3 s): per paired device, dial its last ip:port on each
+//     network we are on right now if not connected (and top the pool of
+//     connected ones up), and the other ports there: the phone takes the next
+//     one when its usual port is taken;
 //   - subnet sweep (enumerate(allowedNets) hosts x ports, <= 64 connects in
 //     flight, 400 ms connect timeout). While pairing is active it covers every
 //     private subnet (allowedNets = null), on pairing and then every 2 s.
@@ -57,6 +66,11 @@ const DEFAULTS = {
   maxPerEndpoint: 8,
   keepAliveMs: 15000,
   liveCheckMs: 10000, // how often connected phones are checked for signs of life
+  quietMs: 6000, // nothing received for this long: see if a new connection works
+  quietAwayMs: 32000, // the same for an app that isn't on screen: its inbox poll takes 25 s
+  quietAgainMs: 3000, // it did, but the phone didn't use it: when to try again, twice as long each time
+  quietAgainMaxMs: 30000,
+  oldMs: 60000, // a request from before the phone started over that gets no further for this long: gone
   silentMs: 60000, // nothing received or acknowledged for this long: gone
 };
 
@@ -142,6 +156,7 @@ function createDialer({
     if (conn.closed) return;
     conn.closed = true;
     for (const h of Object.values(conn.timers)) T.clearTimeout(h);
+    conn.before = null; // it names the ones before it, and those theirs
     if (conn.tls) connByTls.delete(conn.tls);
     allConns.delete(conn);
     const ep = conn.ep;
@@ -164,16 +179,16 @@ function createDialer({
 
   // Opens one connection. Resolves once the TCP connect has settled (true =
   // connected); the TLS handshake carries on in the background.
-  function dial(host, port, deviceId, connectMs) {
+  function dial(host, port, deviceId, connectMs, probe = false) {
     return new Promise((resolve) => {
       if (stopped) return resolve(false);
       const key = keyOf(host, port);
       let ep = endpoints.get(key);
       if (!ep) {
-        ep = { key, host, port, deviceId: deviceId || null, authed: false, conns: new Set() };
+        ep = { key, host, port, deviceId: deviceId || null, authed: false, conns: new Set(), probeAt: 0, probeWait: 0, helloAt: 0 };
         endpoints.set(key, ep);
       }
-      const conn = { ep, state: "connecting", raw: null, tls: null, timers: {}, closed: false };
+      const conn = { ep, state: "connecting", raw: null, tls: null, timers: {}, closed: false, busy: false, old: false, url: "", probe, before: reads(ep) };
       ep.conns.add(conn);
       allConns.add(conn);
       let settled = false;
@@ -232,13 +247,71 @@ function createDialer({
     // A phone that finished the handshake pinned our cert; but until a request
     // authenticates it is only a candidate, and candidates don't wait forever.
     if (!ep.authed) conn.timers.wait = T.setTimeout(() => destroyConn(conn), o.candidateWaitMs);
+    if (conn.probe) {
+      // Not left at one: a request the phone had given up on can have taken it.
+      ep.probeWait = Math.min(o.quietAgainMaxMs, ep.probeWait ? ep.probeWait * 2 : o.quietAgainMs);
+      ep.probeAt = now() + ep.probeWait;
+      // The phone takes the newest socket: the oldest is the one to miss least.
+      const idle = [...ep.conns].filter((c) => c.state === "idle");
+      if (idle.length > o.idleTarget) destroyConn(idle[0]);
+    }
     feed(conn.tls);
   }
+
+  // Dials a quiet phone anew (see the top).
+  function probe(ep, onScreen) {
+    if (now() < ep.probeAt || [...ep.conns].some((c) => c.probe && (c.state === "connecting" || c.state === "handshaking"))) return;
+    const conns = counted(ep);
+    if (conns.length >= o.maxPerEndpoint) {
+      // Not one with a request under way, unless the phone should have said something by now.
+      const spare = conns.find((c) => c.state === "idle") || conns.find((c) => !c.busy) || (onScreen || liveness.quietMs(ep.deviceId) >= o.quietAwayMs ? conns[0] : null);
+      if (!spare) return;
+      destroyConn(spare);
+      if (endpoints.get(ep.key) !== ep) return;
+    }
+    dial(ep.host, ep.port, ep.deviceId, o.knownConnectMs, true);
+  }
+
+  // What each socket has brought in so far; not those dialed just now.
+  const reads = (ep) => new Map([...ep.conns].filter((c) => c.state !== "connecting").map((c) => [c, c.raw.bytesRead]));
+
+  // The phone starts over, on this socket: those from before it that stayed
+  // quiet since are gone. The idle ones too: as long as they count, nothing
+  // new is dialed. A request under way can still be fine (one other request
+  // that failed makes the phone say this): it gets `oldMs` to get further, and
+  // no longer counts. Not the two streams the phone opens again by itself.
+  function startedOver(conn) {
+    const { ep, before } = conn;
+    conn.probe = false;
+    conn.before = null;
+    for (const [c, read] of before) {
+      if (c.closed || c.raw.bytesRead > read) continue;
+      if (!livenessMod.backlogged(c.raw, c.tls) && (!c.busy || /^\/(api\/phone\/remote|phone\/v1\/inbox)(\?|$)/.test(c.url))) destroyConn(c);
+      else if (!c.old) {
+        c.old = true;
+        giveTime(c);
+      }
+    }
+    topUp(ep);
+  }
+
+  // Closes an old one once it gets no further.
+  function giveTime(conn) {
+    const at = () => conn.raw.bytesRead + livenessMod.accepted(conn.raw);
+    const before = at();
+    conn.timers.old = T.setTimeout(() => (conn.busy && at() > before ? giveTime(conn) : destroyConn(conn)), o.oldMs);
+  }
+
+  const counted = (ep) => [...ep.conns].filter((c) => !c.old);
 
   // The http server saw a request on this socket: it is no longer idle.
   function noteUsed(socket) {
     const conn = connByTls.get(socket);
-    if (conn && conn.ep.authed && conn.ep.deviceId) liveness.touch(conn.ep.deviceId);
+    if (conn && conn.ep.authed && conn.ep.deviceId) {
+      liveness.touch(conn.ep.deviceId);
+      conn.ep.probeAt = 0;
+      conn.ep.probeWait = 0;
+    }
     if (!conn || conn.state !== "idle") return;
     conn.state = "used";
     T.clearTimeout(conn.timers.wait);
@@ -271,7 +344,7 @@ function createDialer({
   function topUp(ep) {
     if (stopped || !ep.authed || endpoints.get(ep.key) !== ep) return;
     const idle = () => [...ep.conns].filter((c) => c.state === "idle" || c.state === "connecting" || c.state === "handshaking").length;
-    while (idle() < o.idleTarget && ep.conns.size < o.maxPerEndpoint) dial(ep.host, ep.port, ep.deviceId, o.knownConnectMs);
+    while (idle() < o.idleTarget && counted(ep).length < o.maxPerEndpoint) dial(ep.host, ep.port, ep.deviceId, o.knownConnectMs);
   }
 
   // Is `ip` in a local interface network we are on right now (or a dev extra host)?
@@ -296,11 +369,21 @@ function createDialer({
   function tick() {
     if (stopped) return;
     for (const d of devices.list()) {
-      if (!d.last_ip || !d.last_port) continue;
-      if (!onLocalNet(d.last_ip)) continue;
-      const ep = endpoints.get(keyOf(d.last_ip, d.last_port));
-      if (!ep) dial(d.last_ip, d.last_port, d.id, o.knownConnectMs);
-      else if (ep.authed) topUp(ep);
+      for (const { ip, port } of d.addresses || (d.last_ip && d.last_port ? [{ ip: d.last_ip, port: d.last_port }] : [])) {
+        if (!onLocalNet(ip)) continue;
+        // Another one's now: the same phone, paired again.
+        if ([...endpoints.values()].some((e) => e.host === ip && e.authed && e.deviceId !== d.id && o.ports.includes(e.port))) continue;
+        const ep = endpoints.get(keyOf(ip, port));
+        if (ep && ep.authed) {
+          topUp(ep);
+          observe(d.id);
+          const quiet = liveness.quietMs(d.id);
+          const onScreen = now() - quiet - ep.helloAt < o.quietMs;
+          if (quiet >= (onScreen ? o.quietMs : o.quietAwayMs)) probe(ep, onScreen);
+        }
+        if (connected.has(d.id)) continue;
+        for (const p of new Set([port, ...o.ports])) if (!endpoints.has(keyOf(ip, p))) dial(ip, p, d.id, o.knownConnectMs);
+      }
     }
     updateSearching();
   }
@@ -348,15 +431,19 @@ function createDialer({
     sweep();
   }
 
+  function observe(id) {
+    const conns = [];
+    for (const ep of endpoints.values()) if (ep.deviceId === id && ep.authed) for (const c of ep.conns) if (c.raw && c.tls && !c.closed) conns.push(c);
+    liveness.observe(id, conns);
+  }
+
   // Every `liveCheckMs`: a connected phone that has shown no sign of life
   // (liveness.js) for `silentMs` is gone; its sockets go too, the remote
   // stream's included, and the known loop redials it as usual.
   function checkAlive() {
     if (stopped) return;
     for (const id of [...connected]) {
-      const conns = [];
-      for (const ep of endpoints.values()) if (ep.deviceId === id && ep.authed) for (const c of ep.conns) if (c.raw && c.tls && !c.closed) conns.push(c);
-      liveness.observe(id, conns);
+      observe(id);
       if (!liveness.silent(id)) continue;
       for (const ep of [...endpoints.values()]) {
         if (ep.deviceId !== id) continue;
@@ -410,8 +497,20 @@ function createDialer({
     updateSearching();
   }
 
-  function onRequest(req) {
+  function onRequest(req, res) {
     noteUsed(req.socket);
+    const conn = connByTls.get(req.socket);
+    if (!conn) return;
+    conn.busy = true;
+    conn.url = req.url;
+    if (res) res.once("close", () => (conn.busy = false));
+    const isHello = /^\/phone\/v1\/hello(\?|$)/.test(req.url);
+    if (isHello) conn.ep.helloAt = now();
+    if (!conn.before || !conn.ep.authed) return;
+    // `fresh`: it says so itself. An app from before that only gets here by a probe.
+    const hello = req.url === "/phone/v1/hello?fresh=1" || (conn.probe && req.url === "/phone/v1/hello");
+    if (hello) startedOver(conn);
+    else conn.before = null; // its first request
   }
 
   // Revoked: drop every socket to that phone and forget it (the known loop no

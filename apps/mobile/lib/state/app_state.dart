@@ -311,10 +311,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (v) unawaited(_refreshNetwork());
     unawaited(
       _syncListening().then((_) {
+        // Android can have dropped the connection while the app was away.
+        if (v) unawaited(_liveness());
         // Back on screen and not connected: poll for the desktop again.
         if (v && !_disposed && isPaired && !isConnected && !_pairing) {
           _startHelloTimer();
-          if ((pool?.idleCount ?? 0) > 0) unawaited(_tryHello());
+          if (pool?.isListening ?? false) unawaited(_tryHello());
         }
       }),
     );
@@ -400,17 +402,27 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       }
     } else if (isPaired && status != ConnStatus.revoked) {
       if (status != ConnStatus.connected) _startHelloTimer();
-      if ((pool?.idleCount ?? 0) > 0) unawaited(_tryHello());
+      if (pool?.isListening ?? false) unawaited(_tryHello());
+    }
+  }
+
+  /// A short request failed. Out of time it can also have waited behind
+  /// others that wait for the desktop to make audio: a hello tells.
+  void noteSlowRequest(Object e) {
+    if (e is TimeoutException) {
+      unawaited(_liveness(always: true));
+    } else {
+      noteTransportError(e);
     }
   }
 
   /// Short hello over the pooled link while connected: a link that went
   /// silent (no RST, e.g. Wi-Fi dropped) is found in seconds, not minutes.
-  Future<void> _liveness() async {
+  Future<void> _liveness({bool always = false}) async {
     final a = api;
     if (a == null ||
         status != ConnStatus.connected ||
-        !_foreground ||
+        !(_foreground || always) ||
         _pairing ||
         _helloInFlight ||
         _livenessInFlight) {
@@ -513,7 +525,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       status != ConnStatus.revoked &&
       (_foreground || _holds > 0);
 
-  Future<void> _syncListening() async {
+  Future<void> _syncing = Future<void>.value();
+
+  /// One at a time. Two at once (back on screen with a book loaded) each
+  /// opened a port, and the first was never closed again; one that came while
+  /// the listener was closing took the next port, where the desktop doesn't
+  /// look first.
+  Future<void> _syncListening() => _syncing = _syncing
+      .then((_) => _syncListeningNow())
+      .catchError((Object _) {});
+
+  Future<void> _syncListeningNow() async {
     if (_disposed || _pairing) return;
     final p = pool;
     if (p == null) return;
@@ -577,7 +599,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (status == ConnStatus.connected || !(pool?.isListening ?? false)) {
         return;
       }
-      if (pool!.idleCount > 0) unawaited(_tryHello());
+      // Also without a socket yet: the hello then waits for one in front of
+      // the requests that would take it first. In the background only when
+      // there is one.
+      if (_foreground || pool!.idleCount > 0) unawaited(_tryHello());
     });
   }
 
@@ -589,8 +614,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (status == ConnStatus.revoked || !networkUp) return;
     _helloInFlight = true;
+    // Over a new socket: the last one can be dead without knowing it.
+    final fresh = status != ConnStatus.connected;
+    if (fresh) a.freshControl();
     try {
-      final h = await a.hello(timeout: const Duration(seconds: 8));
+      final h = await a.hello(
+        timeout: const Duration(seconds: 8),
+        fresh: fresh,
+      );
       if (!identical(api, a)) return; // re-bound meanwhile
       if (h.desktopId != rec.id) {
         return; // not our desktop (can't happen when pinned)

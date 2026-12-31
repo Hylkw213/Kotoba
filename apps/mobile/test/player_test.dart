@@ -82,8 +82,11 @@ class FakeApi extends KotobaApi {
   Future<void> putPosition(
     String docId,
     String sentenceId,
-    double offsetS,
-  ) async {
+    double offsetS, {
+    Duration Function()? age,
+    int? atMs,
+    CancelToken? cancel,
+  }) async {
     puts.add([docId, sentenceId, offsetS]);
   }
 }
@@ -123,12 +126,14 @@ Future<PlayerController> makeController(
   Map<String, Object> prefsInit = const {},
   int Function()? skipBackSeconds,
   int Function()? skipForwardSeconds,
+  DateTime Function()? now,
 }) async {
   SharedPreferences.setMockInitialValues(prefsInit);
   final store = PlayerStore(await SharedPreferences.getInstance());
   final c = PlayerController(
     skipBackSeconds: skipBackSeconds,
     skipForwardSeconds: skipForwardSeconds,
+    now: now,
     download: download,
     backend: b,
     store: store,

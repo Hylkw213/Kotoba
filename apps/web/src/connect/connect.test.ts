@@ -194,6 +194,15 @@ describe("executeDesktopCommand", () => {
     expect(savePos).toHaveBeenCalledWith("d1", { position_sentence_id: "b1:s1", position_offset_s: 2 });
     expect(applyEngine.seekToChunk).toHaveBeenCalledWith("c2", 2);
     expect(actions.play).toHaveBeenCalled();
+    expect(rt.settled).toMatchObject({ chunkId: "c2", offsetS: 2 });
+  });
+
+  it("open: a spot that couldn't be saved is still to be saved", async () => {
+    useReaderStore.setState({ updateDocumentPositionById: vi.fn().mockRejectedValue(new Error("away")) as never });
+    rt.engine = { seekToChunk: vi.fn(), currentPosition: () => ({ chunkId: "c1", offsetS: 0 }) } as never;
+    await executeDesktopCommand(rt, { action: "open", doc_id: "d1", sentence_id: "b1:s1", offset_s: 2, autoplay: false });
+    expect(rt.settled).toBeNull();
+    expect(rt.unsaved).toMatchObject({ chunkId: "c2", offsetS: 2 });
   });
 });
 

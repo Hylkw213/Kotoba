@@ -95,6 +95,7 @@ async function fakeApi() {
         });
         return;
       }
+      if (req.url.startsWith("/api/docs/d1/audio/chunk-00009.opus")) return; // still being made
       if (req.url.startsWith("/api/docs/d1/audio/chunk-00002.opus")) return json(res, 404, { status: "pending" });
       if (req.url.endsWith("/download")) {
         const data = Buffer.from("0123456789");
@@ -705,6 +706,183 @@ test("dead idle sockets are dropped and redialed", async (t) => {
   await until(() => s.phone.idle.length === 2, 3000, "2 idle");
   s.phone.idle[0].destroy();
   await until(() => s.phone.idle.length === 2, 3000, "redialed");
+});
+
+test("a phone back from a dropped link, with none of its sockets left, is dialed anew", async (t) => {
+  const { phone, svc, pair } = await setup(t, { serviceOpts: { extraHosts: ["127.0.0.1"], options: { quietMs: 400, quietAgainMs: 60000 } } });
+  const { res } = await pair();
+  const headers = authOf(res.json);
+  assert.equal((await phone.request({ path: "/phone/v1/hello", headers })).status, 200); // on screen
+  // The remote stream, and a request the phone never got an answer to.
+  const stream = await until(() => phone.idle.shift(), 3000, "a socket");
+  stream.write(`GET /api/phone/remote HTTP/1.1\r\nhost: kotoba-desktop\r\nauthorization: ${headers.authorization}\r\n\r\n`);
+  await until(() => phone.idle.length === 2, 3000, "two idle ones");
+  await sleep(100);
+  // Android drops the phone's sockets with the Wi-Fi; the desktop isn't told.
+  phone.idle.splice(0);
+  stream.resume();
+  let streamClosed = false;
+  stream.on("close", () => (streamClosed = true));
+  const socket = await until(() => phone.idle.shift(), 3000, "a new socket though two look idle");
+  assert.equal(streamClosed, false, "a quiet phone keeps what it has");
+  assert.equal((await phone.request({ path: "/phone/v1/hello", headers, socket })).status, 200);
+  await until(() => streamClosed, 1000, "the stream from before to be closed");
+  assert.ok(svc.dialer.isConnected(res.json.device_id));
+});
+
+test("a phone that says it starts over gets its old sockets closed, and those it uses now kept", async (t) => {
+  const { phone, pair } = await setup(t);
+  const { res } = await pair();
+  const headers = authOf(res.json);
+  const remote = async () => {
+    const socket = await until(() => phone.idle.shift(), 3000, "a socket");
+    socket.write(`GET /api/phone/remote HTTP/1.1\r\nhost: kotoba-desktop\r\nauthorization: ${headers.authorization}\r\n\r\n`);
+    socket.resume();
+    const s = { closed: false };
+    socket.on("close", () => (s.closed = true));
+    return s;
+  };
+  // As many as it may have: nothing new could be dialed for it.
+  const old = [];
+  for (let i = 0; i < 6; i++) old.push(await remote());
+  await until(() => phone.idle.length === 2, 3000, "the last two");
+  await sleep(100);
+  const now = await remote();
+  const socket = phone.idle.pop();
+  assert.equal((await phone.request({ path: "/phone/v1/hello?fresh=1", headers, socket })).status, 200);
+  await until(() => old.slice(0, 5).every((s) => s.closed), 1000, "the old ones to be closed");
+  await until(() => phone.idle.length === 2, 3000, "new ones");
+  assert.equal(now.closed, false);
+});
+
+test("a quiet phone that has no use for a new socket isn't dialed over and over", async (t) => {
+  const { phone, svc, pair } = await setup(t, { serviceOpts: { extraHosts: ["127.0.0.1"], options: { quietMs: 200, quietAgainMs: 60000, quietAgainMaxMs: 60000 } } });
+  const { res } = await pair();
+  assert.equal((await phone.request({ path: "/phone/v1/hello", headers: authOf(res.json) })).status, 200);
+  await until(() => phone.idle.length === 2, 3000, "two idle ones");
+  const before = phone.accepted();
+  await sleep(1500);
+  assert.equal(phone.accepted(), before + 1);
+  assert.equal(phone.idle.length, 2);
+  assert.ok(svc.dialer.isConnected(res.json.device_id));
+});
+
+test("a request that waits for its answer survives the phone starting over, for a while", async (t) => {
+  const { phone, pair, api } = await setup(t, { serviceOpts: { options: { oldMs: 700 } } });
+  const { res } = await pair();
+  const headers = authOf(res.json);
+  // Never answered by the api: as while audio is being made.
+  const socket = await until(() => phone.idle.shift(), 3000, "a socket");
+  let closed = false;
+  socket.on("close", () => (closed = true));
+  socket.write(`GET /api/docs/d1/audio/chunk-00009.opus HTTP/1.1\r\nhost: kotoba-desktop\r\nauthorization: ${headers.authorization}\r\n\r\n`);
+  socket.resume();
+  await until(() => api.seen.some((r) => r.url === "/api/docs/d1/audio/chunk-00009.opus"), 2000, "the request");
+  await until(() => phone.idle.length === 2, 3000, "two idle ones");
+  phone.idle.shift().destroy();
+  await until(() => phone.idle.length === 2, 3000, "a newer one");
+  assert.equal((await phone.request({ path: "/phone/v1/hello?fresh=1", headers, socket: phone.idle.pop() })).status, 200);
+  await sleep(300);
+  assert.equal(closed, false);
+  await until(() => closed, 2000, "it to be given up");
+});
+
+test("a phone whose app isn't on screen is left alone, and so is what it has open", async (t) => {
+  const { phone, svc, pair } = await setup(t, { serviceOpts: { extraHosts: ["127.0.0.1"], options: { quietMs: 200, quietAwayMs: 60000 } } });
+  const { res } = await pair();
+  const headers = authOf(res.json);
+  await phone.request({ path: "/phone/v1/hello?fresh=1", headers });
+  await sleep(500);
+  await phone.request({ path: "/phone/v1/exports/running", headers }); // no hello for a while
+  await until(() => phone.idle.length === 2, 3000, "two idle ones");
+  await sleep(100);
+  const before = phone.accepted();
+  await sleep(1000);
+  assert.equal(phone.accepted(), before);
+  assert.ok(svc.dialer.isConnected(res.json.device_id));
+});
+
+test("a hello from a phone that lost nothing closes nothing", async (t) => {
+  const { phone, pair } = await setup(t, { serviceOpts: { extraHosts: ["127.0.0.1"], options: { quietMs: 300, quietAgainMs: 60000 } } });
+  const { res } = await pair();
+  const headers = authOf(res.json);
+  await phone.request({ path: "/phone/v1/hello?fresh=1", headers });
+  const stream = await until(() => phone.idle.shift(), 3000, "a socket");
+  stream.write(`GET /api/phone/remote HTTP/1.1\r\nhost: kotoba-desktop\r\nauthorization: ${headers.authorization}\r\n\r\n`);
+  stream.resume();
+  let closed = false;
+  stream.on("close", () => (closed = true));
+  await until(() => phone.idle.length === 2, 3000, "two idle ones");
+  const before = phone.accepted();
+  await until(() => phone.accepted() > before, 3000, "a probe");
+  await sleep(100);
+  assert.equal((await phone.request({ path: "/phone/v1/hello?fresh=0", headers, socket: phone.idle.pop() })).status, 200);
+  await sleep(200);
+  assert.equal(closed, false);
+});
+
+test("a phone that was paired again isn't dialed for its old pairing too", async (t) => {
+  const { phone, svc, pair } = await setup(t, { serviceOpts: { extraHosts: ["127.0.0.1"], options: { quietMs: 200, quietAwayMs: 400 } } });
+  const old = await pair();
+  const again = await pair();
+  assert.notEqual(old.res.json.device_id, again.res.json.device_id);
+  const headers = authOf(again.res.json);
+  await phone.request({ path: "/phone/v1/hello?fresh=0", headers });
+  await until(() => phone.idle.length === 2, 3000, "two idle ones");
+  const before = phone.accepted();
+  for (let i = 0; i < 10; i++) {
+    const socket = phone.idle.pop();
+    await phone.request({ path: "/phone/v1/hello?fresh=0", headers, socket });
+    await sleep(100);
+  }
+  // One for each it took, none for the old pairing.
+  assert.ok(phone.accepted() - before <= 10, `${phone.accepted() - before} dialed`);
+  assert.ok(svc.dialer.isConnected(again.res.json.device_id));
+});
+
+test("a phone that took another port is found on it without a sweep", async (t) => {
+  const { phone, svc, pair, identity } = await setup(t);
+  const { res } = await pair();
+  await svc.stop();
+  await phone.close();
+  const moved = await fakePhone({ fingerprint: identity.fingerprint });
+  const again = makeService({ dataDir: path.dirname(svc.phoneDir), api: { sock: svc.apiSocket }, phonePort: moved.port, hosts: [], options: { ports: [phone.port, moved.port] } });
+  again.dialerOpts.extraHosts = ["127.0.0.1"]; // known, but not swept
+  t.after(async () => {
+    await again.stop();
+    await moved.close();
+  });
+  await again.start();
+  assert.equal((await moved.request({ path: "/phone/v1/hello", headers: authOf(res.json) })).status, 200);
+});
+
+test("a phone is looked for at the address it had on the network we are on", () => {
+  const { createDevices } = require("../src/phone/devices");
+  const { createDialer } = require("../src/phone/dialer");
+  const phoneDir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-phone-nets-"));
+  const devices = createDevices({ phoneDir });
+  const { id } = devices.pair("Pixel");
+  devices.setAddress(id, "192.168.1.20", 47800, "192.168.1.0/24");
+  devices.setAddress(id, "10.0.0.7", 47801, "10.0.0.0/24"); // at work, last
+  const dialed = [];
+  const { EventEmitter } = require("node:events");
+  const dialer = createDialer({
+    identity: {},
+    devices: createDevices({ phoneDir }), // as after a restart
+    httpServer: new EventEmitter(),
+    feed: () => {},
+    enumerate: () => [],
+    interfaces: () => ({ wlan0: [{ family: "IPv4", address: "192.168.1.5", netmask: "255.255.255.0", internal: false }] }), // home
+    net: {
+      connect: (to) => {
+        dialed.push(`${to.host}:${to.port}`);
+        return Object.assign(new EventEmitter(), { destroy() {} });
+      },
+    },
+  });
+  dialer.start();
+  dialer.stop();
+  assert.deepEqual(dialed, ["192.168.1.20:47800", "192.168.1.20:47801", "192.168.1.20:47802", "192.168.1.20:47803"]);
 });
 
 test("last_ip is recorded and dialed first after a restart (no sweep needed)", async (t) => {

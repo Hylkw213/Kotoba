@@ -94,6 +94,26 @@ void main() {
   );
 
   test(
+    'a request out of time is only a lost desktop when a hello fails too',
+    () async {
+      app.setForeground(true);
+      final release = app.holdListening();
+      addTearDown(release);
+      app.setForeground(false); // no ping by itself there
+      app.noteSlowRequest(TimeoutException('busy'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(app.isConnected, isTrue);
+      desk.helloHang = true;
+      app.noteSlowRequest(TimeoutException('gone'));
+      await waitFor(
+        () => app.status == ConnStatus.searching,
+        timeout: const Duration(seconds: 5),
+      );
+    },
+    skip: hasSsl ? false : opensslSkip,
+  );
+
+  test(
     'a link that went silent is noticed by the liveness ping within seconds',
     () async {
       desk.helloHang = true;

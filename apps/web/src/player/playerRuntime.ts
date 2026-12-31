@@ -66,6 +66,28 @@ export interface PlayerRuntime {
   playFrom: string | null;
   /** Goes up with every seek, by hand or by a listening mode. */
   moves: number;
+  /** When the last of those was, if the voice was off and still is. */
+  movedAt: number | null;
+  /** The place the api already has: the one the book was opened at, followed
+   * from another device, or saved last. Closing the book there says nothing
+   * new, so it isn't saved again (see `isSettled`). */
+  settled: SavedPlace | null;
+  /** A place that couldn't be saved, and since when (`Date.now()`): sent
+   * later it must not beat what was read on the phone after it. */
+  unsaved: (SavedPlace & { at: number }) | null;
+  /** The settled place while the api hasn't answered yet. */
+  sending: SavedPlace | null;
+}
+
+export interface SavedPlace {
+  docId: string;
+  chunkId: string;
+  offsetS: number;
+  moves: number;
+  /** How it was saved, and since when they were there. The highlight comes a
+   * moment after the voice, so the sentence can still change; and this can
+   * say less than where the player is. */
+  saved?: { sentenceId: string; offsetS: number; at: number };
 }
 
 export function createPlayerRuntime(): PlayerRuntime {
@@ -86,6 +108,10 @@ export function createPlayerRuntime(): PlayerRuntime {
     readWithoutVoice: false,
     playFrom: null,
     moves: 0,
+    movedAt: null,
+    sending: null,
+    settled: null,
+    unsaved: null,
   };
 }
 

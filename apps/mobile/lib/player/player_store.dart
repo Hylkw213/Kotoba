@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../logic/coalescing_runner.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
+import 'logic/phone_clock.dart';
 import 'logic/sync_decision.dart';
 import 'logic/timeline_map.dart';
 
@@ -15,6 +17,7 @@ class SavedPosition {
     this.updatedAt, {
     this.sentenceId,
     this.offsetS = 0,
+    this.said,
   });
   final int ms;
   final DateTime updatedAt;
@@ -26,6 +29,10 @@ class SavedPosition {
 
   /// Seconds into [sentenceId]'s chunk, as the desktop stores positions.
   final double offsetS;
+
+  /// The sentence being read there, when that isn't [sentenceId]: the rest of
+  /// one that began in an earlier chunk.
+  final String? said;
 
   /// [ms] mapped onto [map] through [sentenceId] when known (what follows it
   /// when that part is skipped now); [ms] otherwise.
@@ -51,6 +58,7 @@ class PlayerStore {
         DateTime.fromMillisecondsSinceEpoch((j['at'] as num).toInt()),
         sentenceId: j['sid'] as String?,
         offsetS: (j['off'] as num?)?.toDouble() ?? 0,
+        said: j['said'] as String?,
       );
     } catch (_) {
       return null;
@@ -63,6 +71,7 @@ class PlayerStore {
     DateTime now, {
     String? sentenceId,
     double offsetS = 0,
+    String? said,
   }) => _prefs.setString(
     'player.pos.$exportId',
     jsonEncode({
@@ -70,6 +79,7 @@ class PlayerStore {
       'at': now.millisecondsSinceEpoch,
       'sid': ?sentenceId,
       if (sentenceId != null) 'off': offsetS,
+      if (said != sentenceId) 'said': ?said,
     }),
   );
 
@@ -81,7 +91,7 @@ class PlayerStore {
   /// sentence.
   Future<void> toSentenceStart(String exportId) async {
     final p = position(exportId);
-    final sid = p?.sentenceId;
+    final sid = p?.said ?? p?.sentenceId;
     if (p == null || sid == null || p.offsetS == 0) return;
     await savePosition(exportId, p.ms, p.updatedAt, sentenceId: sid);
   }
@@ -131,19 +141,38 @@ class PlayerStore {
   /// Latest wins per doc.
   Future<void> savePending(PendingPosition p) {
     final m = _pending();
+    // One picked earlier but only sent now (a clock set back aside). Not one
+    // from before the app started: the clock can have been corrected since.
+    final cur = m[p.docId];
+    if (cur != null &&
+        _savedNow.contains(p.docId) &&
+        cur.atMs > p.atMs &&
+        cur.atMs <= DateTime.now().millisecondsSinceEpoch + 90000) {
+      return Future.value();
+    }
     m[p.docId] = p;
+    _savedNow.add(p.docId);
     return _savePending(m);
   }
+
+  /// The books with a pending place saved since the app started.
+  final _savedNow = <String>{};
 
   /// Drops every pending sync (the pairing they belonged to is gone).
   Future<void> clearAllPending() => _prefs.remove('player.pending');
 
-  /// Clears the doc's entry unless a newer one replaced it meanwhile.
-  Future<void> clearPending(String docId, int atMs) {
+  /// Clears [p] unless another one of its book replaced it meanwhile, which
+  /// can have the same time (one pause) or an older one (a clock set back).
+  Future<void> clearPending(PendingPosition p) {
     final m = _pending();
-    final cur = m[docId];
-    if (cur == null || cur.atMs > atMs) return Future.value();
-    m.remove(docId);
+    final cur = m[p.docId];
+    if (cur == null ||
+        cur.atMs != p.atMs ||
+        cur.sentenceId != p.sentenceId ||
+        cur.offsetS != p.offsetS) {
+      return Future.value();
+    }
+    m.remove(p.docId);
     return _savePending(m);
   }
 }
@@ -155,9 +184,12 @@ class PositionSyncer {
     required this.api,
     this.onTransportError,
     this.onPushed,
+    this.hold,
     this.staleAfter = const Duration(seconds: 30),
+    this.retryMin = const Duration(seconds: 2),
+    this.retryMax = const Duration(seconds: 30),
     DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+  }) : _now = now ?? phoneNow;
   final DateTime Function() _now;
 
   /// Entries recorded longer ago than this (e.g. while offline, last night)
@@ -176,44 +208,127 @@ class PositionSyncer {
   /// Called after a position reached the desktop (the library refreshes).
   final void Function()? onPushed;
 
-  Future<void> push(PendingPosition p) async {
-    await store.savePending(p);
-    await flush();
+  /// Keeps the connection open in the background; returns its release. A
+  /// place is often sent as the app is left, which closes it.
+  final void Function() Function()? hold;
+
+  /// How soon a place that couldn't be sent is tried again while the desktop
+  /// is connected (doubling). Without a connection the next one does it.
+  final Duration retryMin;
+  final Duration retryMax;
+  Timer? _retry;
+  Duration? _retryIn;
+
+  /// The request that is running.
+  CancelToken? _request;
+
+  /// The last place sent per book, answered or not.
+  final _sent = <String, PendingPosition>{};
+
+  /// Whether the desktop's place is one from here: it can have arrived late
+  /// and look newer than what was read here after it.
+  bool _isOurs(DocSummary doc) {
+    final s = _sent[doc.id];
+    return s != null &&
+        s.sentenceId == doc.positionSentenceId &&
+        (s.offsetS - doc.positionOffsetS).abs() < 0.001;
   }
 
-  /// Sends the pending positions, oldest first. Calls made while one runs
-  /// fold into it.
-  Future<void> flush() => _flush.run();
+  Future<void> push(PendingPosition p) async {
+    final release = online ? hold?.call() : null;
+    try {
+      await store.savePending(p);
+      await flush();
+    } finally {
+      release?.call();
+    }
+  }
 
-  late final _flush = CoalescingRunner(_flushPass);
+  /// Keeps [p] to be sent with the next [flush]: Android can end the app
+  /// while it plays, before there was anything to [push].
+  Future<void> remember(PendingPosition p) => store.savePending(p);
+
+  /// Sends the pending positions, oldest first. Calls made while one runs
+  /// fold into it. With [reconnected] the request it waits for is given up
+  /// first: it went over the old connection and may never be answered.
+  Future<void> flush({bool reconnected = false}) {
+    if (reconnected) _request?.cancel();
+    return _flush.run();
+  }
+
+  void dispose() => _retry?.cancel();
+
+  late final _flush = CoalescingRunner(() async {
+    _retry?.cancel();
+    final done = await _flushPass();
+    if (done || !online) {
+      _retryIn = null;
+    } else {
+      final d = _retryIn ?? retryMin;
+      _retryIn = Duration(
+        milliseconds: math.min(d.inMilliseconds * 2, retryMax.inMilliseconds),
+      );
+      _retry = Timer(d, () => unawaited(flush()));
+    }
+    return done;
+  });
+
+  /// [work], or [TransferCancelled] as soon as [cancel] says so: a request
+  /// that still waits for a socket doesn't end by itself then.
+  static Future<T> _unless<T>(CancelToken cancel, Future<T> work) {
+    final given = Completer<T>();
+    final off = cancel.listen(() {
+      if (!given.isCompleted) given.completeError(TransferCancelled());
+    });
+    return Future.any([work, given.future]).whenComplete(off);
+  }
 
   /// False when it should stop (offline or the desktop refused us).
   Future<bool> _flushPass() async {
     for (final p in store.pending()) {
       final a = api();
       if (a == null) return false;
+      final request = _request = CancelToken();
       try {
         final age = _now().millisecondsSinceEpoch - p.atMs;
         if (age > staleAfter.inMilliseconds) {
-          final doc = await a.getDoc(p.docId);
-          if (!shouldPushPending(
-            localAtMs: p.atMs,
-            desktopActiveAt: parseDesktopTime(doc.lastActiveAt),
-          )) {
+          final doc = await _unless(request, a.getDoc(p.docId));
+          if (!_isOurs(doc) &&
+              !shouldPushPending(
+                localAtMs: p.atMs,
+                desktopActiveAt: parseDesktopTime(doc.lastActiveAt),
+              )) {
             // The desktop is newer: drop ours, the library refresh
             // (and the player's resume offer) adopts the desktop's.
-            await store.clearPending(p.docId, p.atMs);
+            await store.clearPending(p);
             onPushed?.call();
             continue;
           }
         }
-        await a.putPosition(p.docId, p.sentenceId, p.offsetS);
-        await store.clearPending(p.docId, p.atMs);
+        _sent[p.docId] = p;
+        await _unless(
+          request,
+          a.putPosition(
+            p.docId,
+            p.sentenceId,
+            p.offsetS,
+            // A year at most: a clock that was set can make it any number.
+            age: () => Duration(
+              milliseconds: (_now().millisecondsSinceEpoch - p.atMs).clamp(
+                0,
+                31536000000,
+              ),
+            ),
+            atMs: p.atMs,
+            cancel: request,
+          ),
+        );
+        await store.clearPending(p);
         onPushed?.call();
       } on ApiException catch (e) {
         // Doc gone (404) or rejected (400): retrying will not help.
         if (e.notFound || e.status == 400 || e.status == 422) {
-          await store.clearPending(p.docId, p.atMs);
+          await store.clearPending(p);
         } else {
           // 401 (this phone was removed on the desktop) or a server
           // error: stop retrying but keep the entry pending; it is
@@ -221,6 +336,8 @@ class PositionSyncer {
           if (e.unauthorized) onTransportError?.call(e);
           return false;
         }
+      } on TransferCancelled {
+        return true; // [flush] goes round again, on the new connection
       } catch (e) {
         onTransportError?.call(e);
         return false;

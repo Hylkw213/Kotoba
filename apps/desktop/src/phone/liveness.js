@@ -74,11 +74,17 @@ function createLiveness({ silentMs, now = Date.now }) {
     return t !== undefined && now() - t > silentMs;
   }
 
+  // How long ago the device last showed a sign of life.
+  function quietMs(deviceId) {
+    const t = lastAlive.get(deviceId);
+    return t === undefined ? 0 : now() - t;
+  }
+
   function forget(deviceId) {
     lastAlive.delete(deviceId);
   }
 
-  return { touch, observe, silent, forget };
+  return { touch, observe, silent, quietMs, forget };
 }
 
 module.exports = { createLiveness, accepted, backlogged };

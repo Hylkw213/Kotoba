@@ -2,6 +2,7 @@
  * (`desktop_command` SSE events, docs/kotoba-connect.md), and the "open this
  * book at this spot" step transfers are built on. */
 
+import { risingNow } from "../lib/risingNow";
 import type { ConnectCommand } from "../api/types";
 import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
@@ -55,6 +56,7 @@ export async function openAt(
   // Pause first: it saves the CURRENT spot, which must not overwrite the one
   // we are about to write.
   if (sameDoc) pause(rt);
+  let failedAt: number | null = null;
   if (p.sentenceId) {
     await useReaderStore
       .getState()
@@ -62,12 +64,19 @@ export async function openAt(
         position_sentence_id: p.sentenceId,
         position_offset_s: p.offsetS ?? 0,
       })
-      .catch(() => {});
+      .catch(() => {
+        failedAt = risingNow();
+      });
   }
   if (!sameDoc) navigateToDoc(p.docId);
   if (!(await waitForDocReady(rt, p.docId))) return false;
   if (sameDoc && p.sentenceId) {
     applyPositionToRuntime(rt, { position_sentence_id: p.sentenceId, position_offset_s: p.offsetS ?? 0 });
+    // The api doesn't have it: the next save tells it.
+    if (failedAt !== null && rt.settled) {
+      rt.unsaved = { ...rt.settled, at: failedAt };
+      rt.settled = null;
+    }
   }
   // The caller picked this exact spot (a handover): resume there, no rewind.
   if (p.sentenceId) rt.resume = { kind: "moved" };

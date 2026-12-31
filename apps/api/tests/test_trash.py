@@ -216,8 +216,9 @@ async def test_a_kept_document_cannot_be_made_an_opened_one(client):
 
 
 async def test_purge_sweeps_opened_documents_left_idle(client):
-    """Kept until no position has been written for EPHEMERAL_IDLE_DAYS."""
+    """Kept until it wasn't opened or read for EPHEMERAL_IDLE_DAYS."""
     idle_id = await _only_open(client)
+    opened_id = await _only_open(client)
     active_id = await _only_open(client)
     with OUTLINE_PDF.open("rb") as f:
         r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
@@ -227,7 +228,9 @@ async def test_purge_sweeps_opened_documents_left_idle(client):
     long_ago = _iso(-datetime.timedelta(days=trash.EPHEMERAL_IDLE_DAYS, hours=1))
     db = client.app.state.db
     # Idle: created long ago, never played.
-    await write(db, "UPDATE documents SET created_at = ? WHERE id IN (?, ?, ?)", (long_ago, idle_id, active_id, kept_id))
+    await write(db, "UPDATE documents SET created_at = ? WHERE id IN (?, ?, ?, ?)", (long_ago, idle_id, opened_id, active_id, kept_id))
+    # Opened just now, without going on from where they were.
+    assert (await client.get(f"/api/docs/{opened_id}/text")).status_code == 200
     # Active: also created long ago, but a position was written just now.
     r = await client.put(f"/api/docs/{active_id}/position", json={"position_sentence_id": None, "position_offset_s": 0})
     assert r.status_code == 200
@@ -237,6 +240,8 @@ async def test_purge_sweeps_opened_documents_left_idle(client):
     assert await _row(client, idle_id) is None
     assert not (get_docs_dir() / idle_id).exists()
     assert await _row(client, active_id) is not None
+    assert await _row(client, opened_id) is not None
+    assert (await _row(client, opened_id))["last_active_at"] is None  # its place is as old as it was
     assert await _row(client, kept_id) is not None
 
 
@@ -548,3 +553,11 @@ async def test_delete_forever_says_when_the_library_file_stays(client, monkeypat
     assert book.exists() and await _row(client, doc_id) is None
     await client.put("/api/settings", json={"library_folder_path": str(book.parent)})
     assert (await client.post("/api/library/sync")).json()["imported"] == 0
+
+
+async def test_a_book_only_opened_opens_also_when_nothing_can_be_written(client):
+    doc_id = await _only_open(client)
+    db = client.app.state.db
+    await write(db, "CREATE TRIGGER full BEFORE UPDATE ON documents BEGIN SELECT RAISE(ABORT, 'full'); END")
+    assert (await client.get(f"/api/docs/{doc_id}/text")).status_code == 200
+    await write(db, "DROP TRIGGER full")

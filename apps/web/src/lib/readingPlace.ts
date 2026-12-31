@@ -36,6 +36,10 @@ export function createReadingPlace(): ReadingPlace {
   let readMs = 0;
   let settledMs = 0;
   let allowance = 0;
+  /** The saved place at the last look, and the one said then: it only goes
+   * there when the caller takes it (not in a part that is skipped). */
+  let was = NaN;
+  let said = NaN;
 
   function begin(top: number, saved: number): void {
     start = top;
@@ -47,7 +51,12 @@ export function createReadingPlace(): ReadingPlace {
 
   return {
     look(top, saved, now, end = null) {
-      if (!last) {
+      // Moved from elsewhere (the phone, a click): what was read here before
+      // that says nothing about it, and must not take it back.
+      const moved = saved !== was && saved !== said;
+      if (saved === said && saved !== was) near = true; // this is where they read now
+      was = saved;
+      if (!last || moved) {
         last = { top, at: now };
         begin(top, saved);
         return null;
@@ -64,12 +73,11 @@ export function createReadingPlace(): ReadingPlace {
       readMs += ms;
       settledMs = step === 0 ? settledMs + ms : 0;
       // The last screen can't scroll on: it is read after as long as that takes.
-      if (near && end !== null && saved < end && settledMs >= Math.max(HERE_MS, ((end - top) / READING_CHARS_PER_S) * 1000)) return end;
+      if (near && end !== null && saved < end && settledMs >= Math.max(HERE_MS, ((end - top) / READING_CHARS_PER_S) * 1000)) return (said = end);
       if (settledMs < SETTLED_MS || top <= start || top === saved) return null;
-      if (near) return readMs >= HERE_MS && top > saved ? top : null;
+      if (near) return readMs >= HERE_MS && top > saved ? (said = top) : null;
       if (readMs < ELSEWHERE_MS || top - start < SCREEN_CHARS) return null;
-      near = true; // this is where they read now
-      return top;
+      return (said = top);
     },
     reset() {
       last = null;

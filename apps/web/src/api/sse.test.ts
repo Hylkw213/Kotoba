@@ -8,6 +8,7 @@ class FakeEventSource {
 
   url: string;
   closed = false;
+  readyState = 1;
   listeners = new Map<string, Set<(ev: any) => void>>();
 
   constructor(url: string) {
@@ -130,6 +131,41 @@ describe("subscribeToEvents", () => {
     sub.close();
     source.emit("open", "{}");
     expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so too when it opens first after a failed try", () => {
+    const back = vi.fn();
+    subscribeToEvents("/api/events", {}, undefined, back);
+    const source = FakeEventSource.instances[0];
+    source.emit("error", "{}");
+    source.emit("open", "{}");
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a new one when the browser gave up on it", () => {
+    const back = vi.fn();
+    const foo = vi.fn();
+    const sub = subscribeToEvents("/api/events", { foo }, undefined, back);
+    const [first] = FakeEventSource.instances;
+    first.emit("open", "{}");
+    first.emit("error", "{}"); // dropped: the browser tries again itself
+    vi.advanceTimersByTime(5000);
+    expect(FakeEventSource.instances).toHaveLength(1);
+    first.readyState = 2;
+    first.emit("error", "{}"); // answered with a 502
+    vi.advanceTimersByTime(5000);
+    expect(FakeEventSource.instances).toHaveLength(2);
+    const second = FakeEventSource.instances[1];
+    second.emit("open", "{}");
+    second.emit("foo", { n: 1 });
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(foo).toHaveBeenCalledWith({ n: 1 });
+    // Closed while it waits to try again: no third.
+    second.readyState = 2;
+    second.emit("error", "{}");
+    sub.close();
+    vi.advanceTimersByTime(5000);
+    expect(FakeEventSource.instances).toHaveLength(2);
   });
 
   it("double close is a no-op", () => {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useReaderStore } from "./store/reader";
+import { eventsBack, useReaderStore } from "./store/reader";
 import { useModelsStore } from "./store/models";
 import { useAudioStore } from "./store/audio";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "./api/sse";
@@ -411,7 +411,7 @@ export default function App() {
       "doc.learning": (data: DocLearningEvent) => onDocLearning(data),
       // Another client moved a reading position: patch the library card.
       "doc.position": (data: DocPositionEvent) => onDocPosition(data),
-    });
+    }, undefined, eventsBack);
     return () => sub.close();
   }, [
     applyEngineStatus,

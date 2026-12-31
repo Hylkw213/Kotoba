@@ -92,8 +92,9 @@ class PlayerHost extends ChangeNotifier
        syncer = PositionSyncer(
          store: store,
          api: () => app.isConnected ? app.api : null,
-         onTransportError: app.noteTransportError,
+         onTransportError: app.noteSlowRequest,
          onPushed: app.bumpLibrary,
+         hold: app.holdListening,
        ),
        nowPlaying = NowPlayingReporter(
          api: () => app.isConnected ? app.api : null,
@@ -255,6 +256,7 @@ class PlayerHost extends ChangeNotifier
     if (state == AppLifecycleState.resumed) {
       _foreground = true;
       if (app.isConnected) {
+        unawaited(syncer.flush());
         unawaited(bookmarks?.sync());
         refreshLearning();
       }
@@ -264,16 +266,19 @@ class PlayerHost extends ChangeNotifier
       _foreground = false;
       _onPlayState();
     }
-    if (state == AppLifecycleState.paused ||
+    // From hidden on: that is when [AppState] lets the connection go.
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       current?.onBackground();
+      preview?.onBackground();
     }
   }
 
   void _onAppChanged() {
     final c = app.isConnected;
     if (c && !_wasConnected) {
-      unawaited(syncer.flush());
+      unawaited(syncer.flush(reconnected: true));
       unawaited(bookmarks?.sync() ?? Future<void>.value());
       unawaited(listening?.sync() ?? Future<void>.value());
       nowPlaying.onConnected();
@@ -742,6 +747,7 @@ class PlayerHost extends ChangeNotifier
     _releaseListen?.call();
     _releaseListen = null;
     nowPlaying.dispose();
+    syncer.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

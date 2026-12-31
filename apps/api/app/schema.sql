@@ -165,14 +165,17 @@ CREATE TABLE IF NOT EXISTS documents (
     -- From the upload's `once`/`opened` (library imports never are).
     -- `DELETE /api/docs/{id}` on one removes it for good instead of moving it
     -- to the trash, and app/services/trash.py's purge removes it once
-    -- `last_active_at` is EPHEMERAL_IDLE_DAYS old. PATCH `ephemeral: false`
+    -- `last_active_at` and `opened_at` are EPHEMERAL_IDLE_DAYS old. PATCH `ephemeral: false`
     -- ("Add to library") turns it into a normal document. See db.py's
     -- SCHEMA_VERSION 14 migration.
     ephemeral INTEGER NOT NULL DEFAULT 0,
     -- Last time a reading position was written for this document (UTC
     -- isoformat), NULL = never -- the purge above falls back to
-    -- `created_at`. Only read for ephemeral documents.
+    -- `created_at`.
     last_active_at TEXT,
+    -- When an ephemeral document was last opened (its text asked for), also
+    -- without its place moving. NULL for others.
+    opened_at TEXT,
     -- Latest extraction progress while `status = 'extracting'` -- mirrors
     -- the `extract.progress` SSE payload (`{stage, pct}`, see
     -- app/services/extraction.py's `on_progress`/textpipe.pipeline.run's

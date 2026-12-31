@@ -117,6 +117,10 @@ async def sse_stream(bus: EventBus, topic: str) -> AsyncIterator[str]:
         sub.queue.put_nowait(None)
 
     try:
+        # The answer's headers only leave with its first bytes: without these a
+        # window that reconnects doesn't know it is back, and so doesn't ask
+        # for what it missed, before the next event or keepalive.
+        yield ": connected\n\n"
         with shutdown.on_shutdown(lambda: loop.call_soon_threadsafe(end)):
             while True:
                 try:

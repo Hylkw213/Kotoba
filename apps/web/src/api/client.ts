@@ -1,6 +1,7 @@
 /** Typed fetch wrappers for the M2 `/api/docs` endpoints, plus the M3
  * audio/engine/synthesis endpoints (see the pinned M3 API contract). */
 
+import { risingNow } from "../lib/risingNow";
 import { textInUnits } from "../lib/codePoints";
 import type {
   AudioMode,
@@ -243,6 +244,8 @@ export function setAudioMode(id: string, mode: AudioMode): Promise<Document> {
   });
 }
 
+const WINDOW_ID = Math.random().toString(36).slice(2);
+
 /** `keepalive` is for the save fired from `beforeunload` (see
  * `PlayerContext.persistPositionNow`): without it the browser is free to
  * cancel the request as the page unloads, losing the last position. */
@@ -254,7 +257,8 @@ export function updateDocumentPosition(
   return request<Document>(`/api/docs/${id}/position`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(update),
+    // Which of two places from this window is the newer, however long each was on its way.
+    body: JSON.stringify({ ...update, client: WINDOW_ID, at_ms: update.at_ms ?? risingNow() }),
     keepalive: opts?.keepalive,
   });
 }

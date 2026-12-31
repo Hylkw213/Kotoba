@@ -97,6 +97,7 @@ function baseSettings(): Settings {
 }
 
 vi.mock("./store/reader", () => ({
+  eventsBack: vi.fn(),
   useReaderStore: (selector: (s: Record<string, unknown>) => unknown) =>
     selector({
       documents: mockDocuments,

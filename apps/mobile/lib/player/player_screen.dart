@@ -173,6 +173,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (h != null && h.preview == c) {
       final preview = c;
       scheduleMicrotask(() => unawaited(h.dropPreview(preview)));
+    } else {
+      final shown = c;
+      scheduleMicrotask(shown.onBackground);
     }
     super.dispose();
   }
