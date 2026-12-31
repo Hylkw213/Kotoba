@@ -31,8 +31,9 @@
 # CI then builds the Linux packages, the Windows installer and the APK and
 # creates a DRAFT GitHub release with the CHANGELOG section as its notes.
 # Download the AppImage and the Windows installer from the draft, check
-# they start, then press Publish. The AUR is a separate step afterwards
-# (scripts/release-aur.sh).
+# they start, install the APK over the last release's on a phone, then press
+# Publish (a published release can't be changed any more). The AUR is a
+# separate step afterwards (scripts/release-aur.sh).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -160,7 +161,7 @@ tag_release() {  # tag the merged "Release <version>" commit on origin/main and 
 }
 
 case "${1:-}" in
-    -h|--help|"") sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help|"") sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check-versions) check_versions; exit 0 ;;
     --notes) [ -n "${2:-}" ] || die "--notes needs a version"; notes "$2"; exit 0 ;;
     --tag) [ -n "${2:-}" ] || die "--tag needs a version"; tag_release "$2"; exit 0 ;;

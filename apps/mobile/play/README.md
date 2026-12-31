@@ -1,5 +1,9 @@
 # Google Play
 
+**On hold:** the app goes out as an APK on GitHub Releases only (#329). Before a
+Play release, take `REQUEST_INSTALL_PACKAGES` and `UpdateProvider` out of that
+build's manifest: Play only allows apps that update through Play.
+
 What the Play Console asks for, ready to paste. The store texts are in
 [listing.md](listing.md); the icon and feature graphic here come from
 `generate.sh`. The phone screenshots are in `screenshots/`, in the order to
@@ -14,8 +18,7 @@ are CC0. Check that no computer's or person's name is in them.
 ## Order
 
 1. Make the release key (`scripts/mobile-keystore.sh`) and back it up.
-2. `just mobile-bundle` builds the signed `.aab` (CI does too, as the
-   artifact `play-bundle-*`, once its `android` job is on).
+2. `just mobile-bundle` builds the signed `.aab`.
 3. In the Play Console, create the app: Kotoba, English, app, free.
 4. Play App Signing: choose to **use your own key** and upload the release
    key, before the first release. Then the Play Store's Kotoba and the APK on

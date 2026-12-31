@@ -141,7 +141,11 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     onPositionChanged: app.bumpLibrary,
   )..start();
   player.onStartedPlaying = connect.phoneStartedPlaying;
-  final updates = updateCheckerFor(prefs, fromPlay);
+  final updates = updateCheckerFor(
+    prefs,
+    fromPlay,
+    keepAlive: ForegroundKeepAlive(),
+  );
   final deps = Deps(
     app: app,
     downloads: downloads,

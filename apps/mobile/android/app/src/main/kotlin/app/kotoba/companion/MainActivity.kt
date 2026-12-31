@@ -142,6 +142,9 @@ class MainActivity : AudioServiceActivity() {
                     )
                     "openAppSettings" -> result.success(openAppDetails())
                     "fromPlayStore" -> result.success(fromPlayStore())
+                    "installApk" -> result.success(
+                        installApk(File(call.argument<String>("path") ?: ""))
+                    )
                     "openUrl" -> {
                         val url = Uri.parse(call.argument<String>("url") ?: "")
                         result.success(
@@ -411,6 +414,19 @@ class MainActivity : AudioServiceActivity() {
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.fromParts("package", packageName, null)
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    // Android's own installer, with the update the app downloaded. It asks the
+    // user, and refuses a file signed with another key than this app's.
+    private fun installApk(apk: File): Boolean = try {
+        startActivity(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(UpdateProvider.uriFor(this, apk), UpdateProvider.APK)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         )
         true
     } catch (_: Exception) {

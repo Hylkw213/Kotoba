@@ -822,8 +822,11 @@ the 15 minutes over), so a phone left playing overnight still goes dark.
 Pause, hide the text (**Text**) or close the player and the screen turns off
 as usual.
 
-There is no download of the app yet. Once there is, `Kotoba-<version>.apk` will be
-in the same GitHub Release as the desktop packages; [apps/mobile/README.md](../apps/mobile/README.md)
-walks through sideloading, pairing and building it yourself. The design is in
+The app is `Kotoba-<version>.apk` in the same GitHub Release as the desktop
+packages, in every release after 1.1. After that it updates from inside:
+**Settings > About > Check for updates**, then **Install**. **Check once a week**
+puts a dot on Settings when there is a new version.
+[apps/mobile/README.md](../apps/mobile/README.md) walks through installing,
+pairing and building it yourself. The design is in
 [phone-companion-plan.md](phone-companion-plan.md) and
 [ADR 32](architecture/decisions/0032-phone-companion-lan-listener.md).

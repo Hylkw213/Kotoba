@@ -18,9 +18,8 @@ Wi-Fi. With it you can:
 
 Android 10 or newer.
 
-**There is no download yet**: no release has an APK so far, and there is no
-Play Store listing. Until then, [build it yourself](#development). The steps
-below are for when a release has one.
+It comes as an APK with each Kotoba release after 1.1, and updates itself from
+there when you ask it to. It is not in the Play Store.
 
 ## Install
 
@@ -29,9 +28,13 @@ below are for when a release has one.
    desktop packages; use the same version on both).
 2. Open the downloaded file. Android asks you to allow your browser (or file
    manager) to install unknown apps the first time; allow it, then install.
-3. To update later, install the newer APK over the old one. Your downloads,
-   bookmarks and pairing are kept. **Settings > Updates** can check for a new
-   version, when you ask or once a week.
+
+**To update:** **Settings > About > Check for updates**, then **Install Kotoba
+x.y.z**. Kotoba downloads the APK from GitHub and opens Android's installer; the
+first time, Android asks whether Kotoba may install apps. Your downloads,
+bookmarks and pairing are kept. Turn on **Check once a week** there to get a dot
+on Settings when there is a new version. Installing a newer APK by hand over
+the old one does the same.
 
 Every release APK is signed with the same Kotoba key, which is what lets an
 update install over the previous version. An APK from anywhere else (or one
@@ -117,9 +120,12 @@ The phone app has the same version as the desktop app: `version:` in
 two equal) match `apps/desktop/package.json`. The build number after the `+`
 is `x*10000 + y*100 + z` (0.1.0 is 100), so it grows with every release.
 
-`.github/workflows/package.yml` builds the signed APK on every push to
-`main` (a workflow artifact) and, for a `v*` tag, attaches it as
-`Kotoba-<version>.apk` to the GitHub Release alongside the desktop packages.
+For a `v*` tag, `.github/workflows/package.yml` builds the signed APK and
+attaches it as `Kotoba-<version>.apk` to the GitHub Release alongside the
+desktop packages. The app's own update looks for exactly that name
+([ADR 59](../../docs/architecture/decisions/0059-the-phone-app-updates-itself.md)).
+A manual run on `main` builds one too, as an artifact of that run, to try the
+key and the app out before a release. The nightly test builds have no APK.
 The tag must match both versions, or the run fails before publishing
 anything. The run's "Show signer" step prints the signing certificate's
 SHA-256, which should always be the same.

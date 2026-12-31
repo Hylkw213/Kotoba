@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 
 import '../deps.dart';
 import '../app_info.dart';
+import '../logic/download_text.dart';
 import '../platform.dart';
 import '../state/update_checker.dart';
+import '../theme/tokens.dart';
 import '../ui/ui.dart';
 import '../widgets/settings_page.dart';
 
@@ -50,7 +52,8 @@ class AboutScreen extends StatelessWidget {
 }
 
 /// "Check for updates" and "Check once a week", worded as on the desktop
-/// (UpdatesSetting.tsx). Only these two use the internet.
+/// (UpdatesSetting.tsx), and the new version once there is one. Only these use
+/// the internet.
 class UpdatesTiles extends StatefulWidget {
   const UpdatesTiles({super.key, required this.updates, this.open});
   final UpdateChecker updates;
@@ -64,6 +67,7 @@ class UpdatesTiles extends StatefulWidget {
 
 class _UpdatesTilesState extends State<UpdatesTiles> {
   String? _error;
+  String? _installError;
 
   Future<void> _check() async {
     setState(() => _error = null);
@@ -71,6 +75,15 @@ class _UpdatesTilesState extends State<UpdatesTiles> {
       await widget.updates.check();
     } on UpdateCheckFailed catch (e) {
       if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  Future<void> _install() async {
+    setState(() => _installError = null);
+    try {
+      await widget.updates.install();
+    } on UpdateCheckFailed catch (e) {
+      if (mounted) setState(() => _installError = e.message);
     }
   }
 
@@ -90,6 +103,28 @@ class _UpdatesTilesState extends State<UpdatesTiles> {
     return '$have No newer version on $day.';
   }
 
+  Widget _installState(UpdateChecker u) {
+    final p = u.progress;
+    if (p == null) {
+      return Text(
+        u.installing
+            ? 'Starting…'
+            : _installError ?? 'From GitHub; update your computer too',
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Downloading, ${sizeText(p.received)} of ${sizeText(p.total)}'),
+        const SizedBox(height: Space.s3),
+        ProgressLine(
+          value: p.received / p.total,
+          label: 'Downloading the update',
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final u = widget.updates;
@@ -99,14 +134,21 @@ class _UpdatesTilesState extends State<UpdatesTiles> {
         final available = u.available;
         return Column(
           children: [
-            if (available != null)
+            if (available != null) ...[
               ListTile(
                 key: const Key('update-available'),
-                title: Text('Kotoba $available is available'),
-                subtitle: const Text('From GitHub; update your computer too'),
+                title: Text('Install Kotoba $available'),
+                subtitle: _installState(u),
+                trailing: const Icon(Icons.download_rounded),
+                onTap: u.installing ? null : _install,
+              ),
+              ListTile(
+                key: const Key('update-notes'),
+                title: Text("What's new in $available"),
                 trailing: const Icon(Icons.open_in_new_rounded),
                 onTap: () => _open(UpdateChecker.releaseUrl(available)),
               ),
+            ],
             ListTile(
               key: const Key('update-check'),
               title: const Text('Check for updates'),
