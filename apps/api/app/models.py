@@ -207,6 +207,14 @@ class DocumentDetailsUpdate(BaseModel):
     language: str | None = Field(default=None, max_length=35)
 
 
+class DeletedForGood(BaseModel):
+    """`DELETE /api/docs/trash/{id}`."""
+
+    # The book's file in the library folder, when it is still there: the
+    # folder can't be reached, isn't set any more, or refuses the delete.
+    file_left: str | None = None
+
+
 class LanguageImpact(BaseModel):
     """`GET /api/docs/{id}/language-impact`: what choosing a language would
     do to the book's audio."""

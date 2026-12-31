@@ -6,7 +6,8 @@ were only opened, not added (`documents.ephemeral`), once nobody has read
 them for `EPHEMERAL_IDLE_DAYS`.
 
 Run on a periodic loop from `app/startup.py`'s lifespan (`_trash_purge_loop`),
-not triggered by any request -- like `library_sync`'s startup sync, a
+not triggered by any request (`DELETE /api/docs/trash/{id}` removes one book
+through `purge_document` right away) -- like `library_sync`'s startup sync, a
 single bad row must never abort the batch or crash the loop, so every
 per-row failure is logged and skipped rather than raised.
 """
@@ -100,13 +101,14 @@ async def purge_document(db: Database, row: aiosqlite.Row) -> bool:
     """Permanently removes one document -- its rows, its `docs/{id}` dir
     and, for a library import, its source file. The caller must already
     have stopped its synthesis (`scheduler.stop_document`). False when it
-    was restored or kept since `row` was read: then nothing is removed."""
+    was restored, kept or put in the library folder since `row` was read:
+    then nothing is removed."""
     doc_id = row["id"]
     doc_files.mark_for_removal(doc_id, row["library_book_id"])
     async with db.transaction() as tx:
         cur = await tx.execute(
-            "SELECT 1 FROM documents WHERE id = ? AND deleted_at IS ? AND ephemeral = ?",
-            (doc_id, row["deleted_at"], row["ephemeral"]),
+            "SELECT 1 FROM documents WHERE id = ? AND deleted_at IS ? AND ephemeral = ? AND library_book_id IS ?",
+            (doc_id, row["deleted_at"], row["ephemeral"], row["library_book_id"]),
         )
         still_there = await cur.fetchone() is not None
         if still_there:

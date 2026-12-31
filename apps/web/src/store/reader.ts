@@ -139,6 +139,8 @@ export interface ReaderState {
   /** `documents` was asked for and answered (or failed) at least once: until
    * then an empty list says nothing. */
   libraryLoaded: boolean;
+  /** The last `loadLibrary` failed: `documents` may be out of date, or empty. */
+  libraryFailed: boolean;
   docLoading: boolean;
   /** Why opening `currentDocId` failed (timeout, server error); null otherwise.
    * Reader shows the "Couldn't open this book" panel while it's set. */
@@ -180,6 +182,8 @@ export interface ReaderState {
    * either the Documents or Library tab depending on `library_book_id`,
    * so the simplest correct thing is to just reload both lists. */
   restoreDocument: (id: string) => Promise<void>;
+  /** Removes a book that is in the Trash for good. */
+  deleteForever: (id: string) => Promise<void>;
   /** PATCH one document's settings by id (the library grid's per-card
    * "Generate" toggle) -- unlike `updateSettings` this doesn't require the
    * doc to be the open one. Keeps `currentDoc` in step if it is. */
@@ -351,6 +355,7 @@ export interface ReaderState {
 /** A load older than this is treated as stuck (matches the client's request timeout). */
 const OPEN_TIMEOUT_MS = 30_000;
 let openStartedAt = 0;
+let trashLoads = 0;
 
 function openErrorMessage(err: unknown): string {
   // Not the api's raw "document 'doc-…' not found".
@@ -384,6 +389,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   engines: [],
   libraryLoading: false,
   libraryLoaded: false,
+  libraryFailed: false,
   docLoading: false,
   openError: null,
   error: null,
@@ -397,19 +403,21 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     try {
       const documents = await api.listDocuments();
       for (const d of documents) if (!ownDeletes.has(d.id)) trashedIds.delete(d.id); // restored elsewhere
-      set({ documents, libraryLoading: false, libraryLoaded: true });
+      set({ documents, libraryLoading: false, libraryLoaded: true, libraryFailed: false });
     } catch (err) {
-      set({ error: String(err), libraryLoading: false, libraryLoaded: true });
+      set({ error: String(err), libraryLoading: false, libraryLoaded: true, libraryFailed: true });
     }
   },
 
   loadTrash: async () => {
+    const load = ++trashLoads;
     set({ trashLoading: true, error: null });
     try {
       const trash = await api.listTrash();
-      set({ trash, trashLoading: false });
+      // A later one is on its way: this answer can still have a deleted book.
+      if (load === trashLoads) set({ trash, trashLoading: false });
     } catch (err) {
-      set({ error: String(err), trashLoading: false });
+      if (load === trashLoads) set({ error: String(err), trashLoading: false });
     }
   },
 
@@ -532,6 +540,21 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     // Keeps the Trash tab from showing stale data if it's opened right
     // after this delete -- same cost as the loadLibrary() round trip
     // elsewhere in this file.
+    void get().loadTrash();
+  },
+
+  deleteForever: async (id: string) => {
+    try {
+      const left = await api.deleteForever(id);
+      if (left) get().setNotice(`The book is deleted, but Kotoba couldn't delete its file “${left}” from your library folder.`);
+    } catch (err) {
+      // 404: gone already, which is what was asked for.
+      if (!(err instanceof api.ApiError && err.status === 404)) {
+        void get().loadTrash(); // restored elsewhere, perhaps
+        throw err;
+      }
+    }
+    set((s) => ({ trash: s.trash.filter((d) => d.id !== id) }));
     void get().loadTrash();
   },
 

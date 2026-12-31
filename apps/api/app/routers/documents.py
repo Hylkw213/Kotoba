@@ -26,6 +26,7 @@ from app.models import (
     Document,
     DocumentDetailsUpdate,
     DocumentSettingsUpdate,
+    DeletedForGood,
     LanguageImpact,
     PositionUpdate,
     SentencePositions,
@@ -463,6 +464,28 @@ async def restore_document(doc_id: str, request: Request) -> Document:
     doc = row_to_document(await fetch_doc_row(db, doc_id), await starts_at_body(db))
     await _publish_doc_removed(request, "doc.restored", doc_id)
     return doc
+
+
+@router.delete("/trash/{doc_id}", response_model=DeletedForGood)
+async def delete_document_for_good(doc_id: str, request: Request) -> DeletedForGood:
+    """"Delete forever" in the Trash: what the purge does `TRASH_RETENTION_DAYS`
+    after a delete (`app/services/trash.py`), now. Only for a book that is in
+    the trash; 404 when it is gone already, 409 when it isn't in the trash
+    (restored in another window). Can't be undone."""
+    db: Database = request.app.state.db
+    while True:
+        row = await fetch_doc_row(db, doc_id, include_deleted=True)
+        if row["deleted_at"] is None:
+            raise HTTPException(409, "This book isn't in the Trash any more.")
+        if await trash.purge_document(db, row):
+            break
+        # It changed since it was read: look again.
+    await _publish_doc_removed(request, "doc.deleted", doc_id)
+    # Its entry only stays when the file couldn't be dealt with.
+    left = row["library_book_id"] and await (
+        await db.execute("SELECT 1 FROM library_ignored WHERE library_book_id = ?", (row["library_book_id"],))
+    ).fetchone()
+    return DeletedForGood(file_left=row["library_book_id"] if left else None)
 
 
 @router.get("/{doc_id}/text")

@@ -273,7 +273,12 @@ async def test_the_uncompressed_book_isnt_put_in_the_systems_temp_folder(data_di
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "not-there"))
     job = await _wait_for_status(client, await _submit_export(client, DOC), "done", "failed")
     assert job["status"] == "done", job
-    assert sorted(p.suffix for p in Path(job["result_path"]).parent.iterdir()) == [".json", ".m4b"]  # nothing left
+    folder = Path(job["result_path"]).parent
+    for _ in range(100):  # the work folder goes just after "done"
+        if not any(p.is_dir() for p in folder.iterdir()):
+            break
+        await asyncio.sleep(0.05)
+    assert sorted(p.suffix for p in folder.iterdir()) == [".json", ".m4b"]  # nothing left
 
 
 async def test_deleting_an_export_that_is_being_made_stops_it(data_dir, tmp_path, client):

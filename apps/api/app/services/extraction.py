@@ -77,7 +77,7 @@ from typing import Any
 
 from app.db import Database, Transaction
 from app.services import (
-    audio_rematch, book_details, bookmarks, chunk_store, covers, doc_language, early_text, extraction_pool,
+    audio_rematch, book_details, bookmarks, chunk_store, covers, doc_files, doc_language, early_text, extraction_pool,
     import_preview, koreader_sidecar, later_packages, library_io, mixed_voices, pronunciation, reading_progress, shutdown,
     text_checks, unsettled,
 )
@@ -495,6 +495,9 @@ async def run_extraction(
             if preview is not None and not preview.done():
                 preview.cancel()
                 await asyncio.gather(preview, return_exceptions=True)
+            # Deleted for good meanwhile: what was still written goes too.
+            if doc_dir.exists() and await (await db.execute("SELECT 1 FROM documents WHERE id = ?", (doc_id,))).fetchone() is None:
+                await asyncio.to_thread(doc_files.remove_doc_dir, doc_id)
 
 
 async def _was_complete(db: Database, doc_id: str) -> bool:
