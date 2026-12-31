@@ -38,10 +38,12 @@ jobs:
       api: ${{ steps.filter.outputs.api }}
       web: ${{ steps.filter.outputs.web }}
       desktop: ${{ steps.filter.outputs.desktop }}
+      engines: ${{ steps.filter.outputs.engines }}
       mobile: ${{ steps.filter.outputs.mobile }}
       schema_mirror: ${{ steps.filter.outputs.schema_mirror }}
       api_types: ${{ steps.filter.outputs.api_types }}
       runtime_locks: ${{ steps.filter.outputs.runtime_locks }}
+      e2e: ${{ steps.filter.outputs.e2e }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,6 +103,24 @@ jobs:
       - run: uv run --python 3.12 pyright
       - run: uv run --python 3.12 pytest -n auto tests
 
+  # The engines' own code, without a model, torch or a GPU.
+  engines:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.engines == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/desktop/runtime/requirements-cpu.txt
+      - name: Host programs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends espeak-ng
+      - run: scripts/engine-tests.sh
+
   web:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
@@ -123,6 +143,32 @@ jobs:
       # run.test.js) fail on Node 22.
       - run: npm run build # tsc --noEmit && vite build
       - run: npm test
+
+  # The web app in a real browser, on the api with a fake voice.
+  e2e:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.e2e == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Host programs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-eng
+      - run: uv run --no-project --python 3.12 --with playwright==1.66.1 playwright install --with-deps chromium
+      - run: scripts/e2e.sh
+        env:
+          E2E_TIMEOUT_SCALE: 3
 
   desktop:
     needs: changes
