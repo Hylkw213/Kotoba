@@ -59,7 +59,14 @@ class _Api extends FakeApi {
   final calls = <String>[];
 
   @override
-  Future<List<DocSummary>> listDocs() async => docs;
+  Future<List<DocSummary>> listDocs() async {
+    lists++;
+    if (failLists) throw ApiException(500, 'x');
+    return docs;
+  }
+
+  int lists = 0;
+  bool failLists = false;
   @override
   Future<List<PhoneCollection>> listCollections() async => collections;
   @override
@@ -278,6 +285,64 @@ void main() {
       expect(api.calls, ['finished a true', 'finished a false']);
     });
 
+    testWidgets('what is deleted on the computer goes from its open page', (
+      t,
+    ) async {
+      DocSummary prepared(String id) =>
+          book(id, audioMode: 'full', preparedAt: '2026-12-01T10:00');
+      final (_, api) = await open(
+        t,
+        _Api([prepared('a'), prepared('b'), prepared('c')]),
+      );
+      await t.drag(find.byKey(const Key('shelf-chips')), const Offset(-300, 0));
+      await t.pumpAndSettle();
+      expect(find.text('Prepared  3'), findsOneWidget);
+      await t.longPress(find.text('Book b'));
+      await t.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      // On the computer: a's audio deleted, b moved to the Trash.
+      api.docs = [book('a'), prepared('c')];
+      await t.pump(const Duration(seconds: 10));
+      await t.pumpAndSettle();
+      expect(find.text('Prepared  1'), findsOneWidget);
+      expect(find.text('Book a'), findsOneWidget);
+      expect(find.text('Book b'), findsNothing);
+      expect(find.text('Select books'), findsOneWidget);
+    });
+
+    testWidgets('opening the page lists the computer\'s books again', (
+      t,
+    ) async {
+      final (_, api) = await open(t, _Api([book('a'), book('b')]));
+      await t.tap(find.byKey(const Key('computer-close')));
+      await t.pumpAndSettle();
+      api.docs = [book('a')];
+      // Closed, it isn't followed.
+      final lists = api.lists;
+      await t.pump(const Duration(seconds: 30));
+      expect(api.lists, lists);
+      await showComputer(t);
+      expect(find.text('Book a'), findsOneWidget);
+      expect(find.text('Book b'), findsNothing);
+    });
+
+    testWidgets('looking again that fails says nothing and keeps the books', (
+      t,
+    ) async {
+      final (_, api) = await open(t, _Api([book('a')]));
+      api.failLists = true;
+      await t.pump(const Duration(seconds: 10));
+      await t.pumpAndSettle();
+      expect(find.text('Book a'), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+      api
+        ..failLists = false
+        ..docs = [book('c')];
+      await t.pump(const Duration(seconds: 10));
+      await t.pumpAndSettle();
+      expect(find.text('Book c'), findsOneWidget);
+    });
+
     testWidgets('a queued book says so and can go first', (t) async {
       final (_, api) = await open(
         t,
@@ -293,8 +358,6 @@ void main() {
       await t.tap(find.byKey(const Key('book-menu-prepareNext')));
       await t.pumpAndSettle();
       expect(api.calls, ['enqueue a @0']);
-      // Leave the 10 s queue refresh behind.
-      await t.pumpWidget(const SizedBox());
     });
 
     testWidgets('Delete asks first, then the book leaves the grid', (t) async {
