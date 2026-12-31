@@ -86,6 +86,9 @@ jobs:
   # What to build: `kind` is release (a version tag), test (a test build),
   # build (packages only) or skip (nothing new tonight).
   plan:
+    # The agents' bot may start test builds, of dev only: on main it would
+    # publish older code under a newer number. Without `plan` no other job runs.
+    if: github.actor != 'cl-sandbox-bot[bot]' || github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
