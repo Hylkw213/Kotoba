@@ -6,6 +6,10 @@
  * re-attach listeners once, which `EventSource` preserves across
  * reconnects since it's the same object.
  *
+ * It gives up for good, though, when the answer is an error instead of a
+ * stream, as the desktop app's 502 while the api restarts is: then we open
+ * a new one (`RETRY_MS`).
+ *
  * Callers (App.tsx, PlayerContext, ExportDialog, ExportsPanel, ...) each
  * subscribe to the same per-doc URL independently, which used to mean one
  * `EventSource` (one HTTP connection) per subscriber — 2-3 long-lived
@@ -27,11 +31,17 @@ export interface SSESubscription {
 }
 
 const CLOSE_GRACE_MS = 250;
+const RETRY_MS = 2000;
+/** `EventSource.CLOSED`. */
+const CLOSED = 2;
 
 interface SharedConnection {
   source: EventSource;
   refCount: number;
   closeTimer: ReturnType<typeof setTimeout> | null;
+  retryTimer: ReturnType<typeof setTimeout> | null;
+  /** Something may have been sent that didn't reach us. */
+  missed: boolean;
   /** Per-subscriber listeners, keyed by event name, so a subscriber only
    * ever sees the events it registered for and one subscriber's throwing
    * handler can't stop another's from running. */
@@ -52,23 +62,43 @@ function getOrCreateConnection(url: string): SharedConnection {
     return existing;
   }
 
-  const source = new EventSource(url);
   const conn: SharedConnection = {
-    source,
+    source: new EventSource(url),
     refCount: 0,
     closeTimer: null,
+    retryTimer: null,
+    missed: false,
     listenersByEvent: new Map(),
     errorHandlers: new Set(),
     reconnectHandlers: new Set(),
   };
 
-  let opened = false;
+  listenTo(conn, url);
+  connections.set(url, conn);
+  return conn;
+}
+
+/** Hooks `conn` up to its (new) `source`. */
+function listenTo(conn: SharedConnection, url: string): void {
+  const { source } = conn;
+  for (const eventName of conn.listenersByEvent.keys()) dispatchFrom(conn, eventName);
+
   source.addEventListener("open", () => {
-    if (opened) for (const handler of conn.reconnectHandlers) handler();
-    opened = true;
+    if (conn.missed) for (const handler of conn.reconnectHandlers) handler();
+    conn.missed = true;
   });
 
   source.addEventListener("error", (ev) => {
+    // Also when it is the first try (the api was still starting): what is on
+    // screen was loaded before the events came through.
+    conn.missed = true;
+    if (source.readyState === CLOSED && conn.retryTimer === null) {
+      conn.retryTimer = setTimeout(() => {
+        conn.retryTimer = null;
+        conn.source = new EventSource(url);
+        listenTo(conn, url);
+      }, RETRY_MS);
+    }
     for (const handler of conn.errorHandlers) {
       try {
         handler(ev);
@@ -78,16 +108,16 @@ function getOrCreateConnection(url: string): SharedConnection {
       }
     }
   });
-
-  connections.set(url, conn);
-  return conn;
 }
 
 function addEventDispatcher(conn: SharedConnection, eventName: string) {
   if (conn.listenersByEvent.has(eventName)) return;
-  const handlers = new Set<SSEHandler<any>>();
-  conn.listenersByEvent.set(eventName, handlers);
+  conn.listenersByEvent.set(eventName, new Set());
+  dispatchFrom(conn, eventName);
+}
 
+function dispatchFrom(conn: SharedConnection, eventName: string) {
+  const handlers = conn.listenersByEvent.get(eventName)!;
   conn.source.addEventListener(eventName, (ev) => {
     const raw = (ev as MessageEvent<string>).data;
     let parsed: unknown;
@@ -116,7 +146,8 @@ export function subscribeToEvents(
   url: string,
   handlers: Record<string, SSEHandler<any>>,
   onError?: (ev: Event) => void,
-  /** The connection is back after a drop: what was sent meanwhile is lost. */
+  /** The connection is back after a drop, or came late: what was sent
+   * meanwhile is lost. */
   onReconnect?: () => void,
 ): SSESubscription {
   const conn = getOrCreateConnection(url);
@@ -154,6 +185,7 @@ export function subscribeToEvents(
       if (conn.refCount <= 0 && conn.closeTimer === null) {
         conn.closeTimer = setTimeout(() => {
           if (conn.refCount <= 0) {
+            if (conn.retryTimer !== null) clearTimeout(conn.retryTimer);
             conn.source.close();
             connections.delete(url);
           }

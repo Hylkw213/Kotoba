@@ -46,7 +46,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 56
+SCHEMA_VERSION = 57
 
 # Zonos voices renamed in schema 46: languages without a Zonos preset of their
 # own were read with the English presets, which read them with an English
@@ -1138,6 +1138,12 @@ async def _migrate(conn: aiosqlite.Connection, *, allow_newer: bool = False) -> 
             "sort_order INTEGER NOT NULL DEFAULT 0, added_at TEXT NOT NULL, again INTEGER NOT NULL DEFAULT 0)"
         )
         await conn.execute("PRAGMA user_version = 56")
+        await conn.commit()
+
+    if version < 57:
+        # When a book that was only opened was last opened (services/trash.py).
+        await _add_column(conn, "documents", "opened_at", "TEXT")
+        await conn.execute("PRAGMA user_version = 57")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

@@ -208,7 +208,7 @@ Listener-owned:
   "app_version"}`;
   401 on a bad/expired/used code. The desktop emits a "paired" status event
   so the panel can show "Pixel 8 connected" and leave pairing mode.
-- `GET /phone/v1/hello` (auth) → 200 `{"desktop_id", "desktop_name",
+- `GET /phone/v1/hello` (auth; `?fresh=1` from a phone that lost the desktop: its older quiet sockets are closed) → 200 `{"desktop_id", "desktop_name",
   "api_version": 1, "app_version": "0.3.0"}`. This is what the reconnect sweep
   probes. Updates `last_seen_at`. `app_version` is Kotoba's own version, for
   the note in the phone's Settings when the two differ; 0.2.0 and older leave

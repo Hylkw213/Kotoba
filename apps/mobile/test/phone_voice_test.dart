@@ -134,6 +134,45 @@ class _Long extends Prepared {
   Future<StreamBook> open() async => StreamBook(chunks, List.filled(n, null));
 }
 
+/// The last sentence of part 0 ends in part 1, where another one begins.
+class _Split extends Prepared {
+  _Split() : super({});
+  static final texts = [
+    TextChunk(
+      id: 'c0',
+      index: 0,
+      text: textOf(0).substring(0, 55),
+      sentenceIds: const ['b0:s0', 'b0:s1', 'b0:s2'],
+      charStart: 0,
+      charEnd: 55,
+    ),
+    TextChunk(
+      id: 'c1',
+      index: 1,
+      text:
+          '${'the rest,'.padRight(44, 'z')} ${'Another sentence'.padRight(18, 'y')}.',
+      sentenceIds: const ['b0:s2', 'b1:s0'],
+      charStart: 55,
+      charEnd: 119,
+    ),
+    part(2),
+  ];
+  @override
+  List<StreamChunk> get chunks => [
+    for (final t in texts)
+      StreamChunk(
+        id: t.id,
+        index: t.index,
+        sentenceIds: t.sentenceIds,
+        textLength: t.text.length,
+      ),
+  ];
+  @override
+  Future<StreamBook> open() async => StreamBook(chunks, List.filled(3, null));
+  @override
+  Future<List<double?>> durations() async => List.filled(3, null);
+}
+
 class _Text implements TextSource {
   _Text(this.chunks, this.source);
   final List<TextChunk> chunks;
@@ -428,6 +467,26 @@ void main() {
       expect(r.player.list.first.tag, 1);
       // The second sentence, after the 19 characters of the first.
       expect(r.player.position, const Duration(milliseconds: 1900));
+    });
+
+    test('in the rest of a split sentence reads that rest', () async {
+      Future<(int, Duration)> at(double off) async {
+        final r = await Rig.open(
+          _Split(),
+          FakeSpeaker(),
+          chunks: _Split.texts,
+          doc: docAt('b1:s0', off),
+        );
+        await until(() => r.tags.isNotEmpty);
+        await settle();
+        return (r.player.list.first.tag as int, r.player.position);
+      }
+
+      // Named by the sentence that begins further on in this part.
+      expect(await at(1), (1, Duration.zero));
+      final (tag, position) = await at(30);
+      expect(tag, 1);
+      expect(position, greaterThan(Duration.zero));
     });
 
     test('is saved as the sentence, and found again in any voice', () async {

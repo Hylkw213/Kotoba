@@ -3188,6 +3188,43 @@
       },
       "PositionUpdate": {
         "properties": {
+          "age_s": {
+            "anyOf": [
+              {
+                "maximum": 315360000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age S"
+          },
+          "at_ms": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At Ms"
+          },
+          "client": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client"
+          },
           "position_offset_s": {
             "default": 0.0,
             "minimum": 0.0,

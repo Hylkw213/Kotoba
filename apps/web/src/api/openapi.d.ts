@@ -3805,6 +3805,12 @@ export interface components {
         };
         /** PositionUpdate */
         PositionUpdate: {
+            /** Age S */
+            age_s?: number | null;
+            /** At Ms */
+            at_ms?: number | null;
+            /** Client */
+            client?: string | null;
             /**
              * Position Offset S
              * @default 0

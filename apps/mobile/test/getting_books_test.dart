@@ -1,6 +1,7 @@
 // Getting books onto the phone: the text before the audio, one disk flush
 // for many parts, and what happens when something goes wrong on the way.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -388,6 +389,34 @@ void main() {
       expect(l.contains('new'), isTrue);
     },
   );
+
+  test("last_active_at is told by the phone's own clock", () async {
+    // The desktop's clock is an hour ahead: it read on ten minutes ago.
+    final desktopNow = DateTime.now().toUtc().add(const Duration(hours: 1));
+    final active = desktopNow.subtract(const Duration(minutes: 10));
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((req) async {
+      await req.drain<void>();
+      req.response.headers.date = desktopNow;
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(
+        jsonEncode({
+          ..._doc('a').toJson(),
+          'last_active_at': active.toIso8601String(),
+        }),
+      );
+      await req.response.close();
+    });
+    final client = HttpClient()
+      ..connectionFactory = (_, _, _) =>
+          Socket.startConnect(InternetAddress.loopbackIPv4, server.port);
+    final api = KotobaApi(client: client);
+    addTearDown(api.close);
+    final at = DateTime.parse((await api.getDoc('a')).lastActiveAt!);
+    final ago = DateTime.now().difference(at);
+    expect((ago - const Duration(minutes: 10)).abs().inSeconds, lessThan(5));
+  });
 
   test('a stalled transfer is dropped once the desktop is back', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

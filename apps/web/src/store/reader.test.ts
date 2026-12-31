@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   chapterIdForSentence,
+  eventsBack,
+  resetOwnPositionWrite,
   useReaderStore,
 } from "./reader";
 import type { Document, DocumentText, GenerationState, Settings } from "../api/types";
@@ -1170,6 +1172,7 @@ describe("setSidebarCollapsed", () => {
 // `doc.position` -- another client (the phone) pushed a reading position.
 describe("onDocPosition", () => {
   beforeEach(resetStore);
+  beforeEach(resetOwnPositionWrite);
 
   it("patches the position fields on the matching document only and leaves the open reader alone", () => {
     const a = { ...baseDoc, id: "doc-a", status: "ready" as const, reading_progress: 0.1 };
@@ -1216,6 +1219,154 @@ describe("onDocPosition", () => {
     expect(st.currentDoc?.position_sentence_id).toBe("b4:s2");
     expect(st.currentDoc?.position_offset_s).toBe(3.5);
     expect(st.lastDocPositionEvent).toBe(evt);
+  });
+
+  it("takes the echo of its own save also with no book open: the phone is followed after it", async () => {
+    const put = vi.spyOn(await import("../api/client"), "updateDocumentPosition").mockImplementation(async (id, u) => ({ id, ...u }) as never);
+    useReaderStore.setState({ currentDoc: null, currentDocId: null, lastDocPositionEvent: null });
+    const evt = (sid: string) => ({
+      doc_id: "doc-a", position_sentence_id: sid, position_offset_s: 1, reading_progress: 0.5, finished: false, last_active_at: null,
+    });
+    // Saved as the book closes; its echo comes when no player is there.
+    await useReaderStore.getState().updateDocumentPositionById("doc-a", { position_sentence_id: "s1", position_offset_s: 1 });
+    useReaderStore.getState().onDocPosition(evt("s1"));
+    expect(useReaderStore.getState().lastDocPositionEvent).toBeNull();
+    // Opened again at once, and the phone reads on.
+    const phones = evt("s2");
+    useReaderStore.getState().onDocPosition(phones);
+    expect(useReaderStore.getState().lastDocPositionEvent).toBe(phones);
+    put.mockRestore();
+  });
+
+  it("doesn't wait for an echo when the api kept the phone's newer place", async () => {
+    const put = vi.spyOn(await import("../api/client"), "updateDocumentPosition").mockResolvedValue({ id: "doc-a", position_sentence_id: "s5", position_offset_s: 0 } as never);
+    useReaderStore.setState({ currentDoc: null, currentDocId: null, lastDocPositionEvent: null });
+    await useReaderStore.getState().updateDocumentPositionById("doc-a", { position_sentence_id: "s1", position_offset_s: 1, age_s: 60 });
+    const phones = { doc_id: "doc-a", position_sentence_id: "s6", position_offset_s: 1, reading_progress: 0.5, finished: false, last_active_at: null };
+    useReaderStore.getState().onDocPosition(phones);
+    expect(useReaderStore.getState().lastDocPositionEvent).toBe(phones);
+    put.mockRestore();
+  });
+
+  it("doesn't wait for an echo that was lost with the events connection, also with no book open", async () => {
+    const client = await import("../api/client");
+    const put = vi.spyOn(client, "updateDocumentPosition").mockImplementation(async (id, u) => ({ id, ...u }) as never);
+    const list = vi.spyOn(client, "listDocuments").mockResolvedValue([]);
+    useReaderStore.setState({ currentDoc: null, currentDocId: null, lastDocPositionEvent: null });
+    await useReaderStore.getState().updateDocumentPositionById("doc-a", { position_sentence_id: "s1", position_offset_s: 1 });
+    eventsBack();
+    expect(list).toHaveBeenCalled(); // the cards catch up
+    const phones = { doc_id: "doc-a", position_sentence_id: "s2", position_offset_s: 1, reading_progress: 0.5, finished: false, last_active_at: null };
+    useReaderStore.getState().onDocPosition(phones);
+    expect(useReaderStore.getState().lastDocPositionEvent).toBe(phones);
+    put.mockRestore();
+    list.mockRestore();
+  });
+
+  it("takes the api's word again, also after its clock was set back", async () => {
+    const client = await import("../api/client");
+    const at = (last_active_at: string, s: string) => ({ position_sentence_id: s, position_offset_s: 1, reading_progress: 0.5, finished: false, last_active_at });
+    useReaderStore.getState().onDocPosition({ doc_id: "doc-a", ...at("2026-12-30T11:00:00+00:00", "s1") });
+    const newest = { ...baseDoc, id: "doc-a", ...at("2026-12-30T10:10:00+00:00", "s2") };
+    const list = vi.spyOn(client, "listDocuments").mockResolvedValue([newest]);
+    eventsBack();
+    await vi.waitFor(() => expect(useReaderStore.getState().documents[0]?.position_sentence_id).toBe("s2"));
+    list.mockRestore();
+  });
+
+  it("still knows the echo of a save that was under way when the connection came back", async () => {
+    const client = await import("../api/client");
+    let answer!: (d: Document) => void;
+    const put = vi.spyOn(client, "updateDocumentPosition").mockReturnValue(new Promise((r) => (answer = r)));
+    const list = vi.spyOn(client, "listDocuments").mockResolvedValue([]);
+    useReaderStore.setState({ currentDoc: null, currentDocId: null, lastDocPositionEvent: null });
+    const own = { position_sentence_id: "s1", position_offset_s: 1 };
+    const saving = useReaderStore.getState().updateDocumentPositionById("doc-a", own);
+    eventsBack();
+    useReaderStore.getState().onDocPosition({ doc_id: "doc-a", ...own, reading_progress: 0.5, finished: false, last_active_at: null });
+    expect(useReaderStore.getState().lastDocPositionEvent).toBeNull();
+    answer({ ...baseDoc, id: "doc-a", ...own });
+    await saving;
+    put.mockRestore();
+    list.mockRestore();
+  });
+
+  it("knows the echo of a save that took the api longer than ten seconds", async () => {
+    vi.useFakeTimers();
+    const client = await import("../api/client");
+    let answer!: (d: Document) => void;
+    const put = vi.spyOn(client, "updateDocumentPosition").mockReturnValue(new Promise((r) => (answer = r)));
+    useReaderStore.setState({ currentDoc: null, currentDocId: null, lastDocPositionEvent: null });
+    const own = { position_sentence_id: "s1", position_offset_s: 1 };
+    const saving = useReaderStore.getState().updateDocumentPositionById("doc-a", own);
+    vi.advanceTimersByTime(12_000);
+    useReaderStore.getState().onDocPosition({ doc_id: "doc-a", ...own, reading_progress: 0.5, finished: false, last_active_at: null });
+    expect(useReaderStore.getState().lastDocPositionEvent).toBeNull();
+    answer({ ...baseDoc, id: "doc-a", ...own });
+    await saving;
+    vi.useRealTimers();
+    put.mockRestore();
+  });
+
+  it("does not wait long for the echo of such a save when it was lost", async () => {
+    vi.useFakeTimers();
+    const client = await import("../api/client");
+    let answer!: (d: Document) => void;
+    const put = vi.spyOn(client, "updateDocumentPosition").mockReturnValue(new Promise((r) => (answer = r)));
+    const list = vi.spyOn(client, "listDocuments").mockResolvedValue([]);
+    useReaderStore.setState({ currentDoc: null, currentDocId: null, lastDocPositionEvent: null });
+    const own = { position_sentence_id: "s1", position_offset_s: 1 };
+    const saving = useReaderStore.getState().updateDocumentPositionById("doc-a", own);
+    eventsBack();
+    answer({ ...baseDoc, id: "doc-a", ...own });
+    await saving;
+    vi.advanceTimersByTime(2100);
+    const phones = { doc_id: "doc-a", position_sentence_id: "s2", position_offset_s: 1, reading_progress: 0.5, finished: false, last_active_at: null };
+    useReaderStore.getState().onDocPosition(phones);
+    expect(useReaderStore.getState().lastDocPositionEvent).toBe(phones);
+    vi.useRealTimers();
+    put.mockRestore();
+    list.mockRestore();
+  });
+});
+
+// The phone's place comes in while an answer from before it is on its way.
+describe("a place heard of while the api's answer was on its way", () => {
+  beforeEach(resetStore);
+  beforeEach(resetOwnPositionWrite);
+  afterEach(() => vi.restoreAllMocks());
+  const old = { ...baseDoc, id: "doc-a", status: "ready" as const, position_sentence_id: "s1", last_active_at: "2026-12-30T10:00:00+00:00" };
+  const phones = {
+    doc_id: "doc-a", position_sentence_id: "s9", position_offset_s: 2, reading_progress: 0.6, finished: false,
+    last_active_at: "2026-12-30T11:00:00+00:00",
+  };
+
+  it("stays on the library card", async () => {
+    const client = await import("../api/client");
+    let answer!: (docs: Document[]) => void;
+    vi.spyOn(client, "listDocuments").mockReturnValue(new Promise((r) => (answer = r)));
+    const loading = useReaderStore.getState().loadLibrary();
+    useReaderStore.getState().onDocPosition(phones);
+    answer([old]);
+    await loading;
+    expect(useReaderStore.getState().documents[0]).toMatchObject({ position_sentence_id: "s9", reading_progress: 0.6 });
+  });
+
+  it("is where the book opens, unless the answer is newer", async () => {
+    const client = await import("../api/client");
+    let answer!: (doc: Document) => void;
+    vi.spyOn(client, "getDocument").mockImplementation(() => new Promise((r) => (answer = r)));
+    vi.spyOn(client, "getDocumentText").mockResolvedValue({ chapters: [] } as unknown as DocumentText);
+    vi.spyOn(client, "getDocumentChunks").mockResolvedValue({ chunks: [], readiness: {} } as never);
+    let opening = useReaderStore.getState().openDocument("doc-a");
+    useReaderStore.getState().onDocPosition(phones);
+    answer(old);
+    await opening;
+    expect(useReaderStore.getState().currentDoc?.position_sentence_id).toBe("s9");
+    opening = useReaderStore.getState().openDocument("doc-a");
+    answer({ ...old, position_sentence_id: "s12", last_active_at: "2026-12-30T12:00:00+00:00" });
+    await opening;
+    expect(useReaderStore.getState().currentDoc?.position_sentence_id).toBe("s12");
   });
 });
 

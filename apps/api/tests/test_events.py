@@ -82,13 +82,18 @@ async def test_a_stream_ends_when_the_api_shuts_down():
     bus = EventBus()
     try:
         stream = sse_stream(bus, "*")
+        # Something at once: the headers leave with it, so a window that
+        # reconnects knows it is back.
+        assert await asyncio.wait_for(anext(stream), 1) == ": connected\n\n"
         waiting = asyncio.ensure_future(anext(stream))
         await asyncio.sleep(0.05)
         shutdown.mark_shutting_down()
         with pytest.raises(StopAsyncIteration):
             await asyncio.wait_for(waiting, 1)
         with pytest.raises(StopAsyncIteration):  # one opened after it
-            await asyncio.wait_for(anext(sse_stream(bus, "*")), 1)
+            late = sse_stream(bus, "*")
+            await asyncio.wait_for(anext(late), 1)
+            await asyncio.wait_for(anext(late), 1)
         assert not bus._subscribers and not shutdown._on_shutdown
     finally:
         shutdown.reset()

@@ -1041,3 +1041,105 @@ async def test_the_last_sentence_that_is_read_is_the_end_of_the_book(client):
     await client.patch(f"/api/docs/{doc_id}/settings", json={"skip_references": False})
     assert await progress(read[-1]["sentences"][-1]["id"]) < 0.99
     assert await progress(everything) == 1
+
+
+async def test_quick_position_saves_are_stored_and_announced_in_order(client, monkeypatch):
+    """The first of two takes longer to work out: it must not land last, nor
+    be announced with the place of the second."""
+    from app.services import reading_progress
+    from app.services.events import GLOBAL_TOPIC
+
+    await write(
+        client.app.state.db,
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES ('doc-quick', 't', 't.pdf', 'ready', '2024-01-01T00:00:00Z')",
+    )
+    monkeypatch.setattr(reading_progress, "fraction_for_sentence", lambda _dir, _sid: 0.5)
+
+    def slow(_dir, sentence_id, _kinds):
+        time.sleep(0.3 if sentence_id == "b1:s0" else 0)
+        return False
+
+    monkeypatch.setattr(reading_progress, "is_last_read", slow)
+    sub = await client.app.state.bus.subscribe(GLOBAL_TOPIC)
+
+    async def save(sentence_id):
+        body = {"position_sentence_id": sentence_id, "position_offset_s": 0}
+        return await client.put("/api/docs/doc-quick/position", json=body)
+
+    first = asyncio.create_task(save("b1:s0"))
+    await asyncio.sleep(0.1)
+    second = await save("b1:s1")
+    assert (await first).json()["position_sentence_id"] == "b1:s0"
+    assert second.json()["position_sentence_id"] == "b1:s1"
+    assert (await client.get("/api/docs/doc-quick")).json()["position_sentence_id"] == "b1:s1"
+    told = []
+    while not sub.queue.empty():
+        event, data = sub.queue.get_nowait()
+        if event == "doc.position":
+            told.append(data["position_sentence_id"])
+    assert told == ["b1:s0", "b1:s1"]
+
+
+async def test_a_place_sent_late_only_counts_when_nothing_is_newer(client):
+    await write(
+        client.app.state.db,
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES ('doc-late', 't', 't.pdf', 'ready', '2024-01-01T00:00:00Z')",
+    )
+
+    async def save(sentence_id, **more):
+        body = {"position_sentence_id": sentence_id, "position_offset_s": 0, **more}
+        r = await client.put("/api/docs/doc-late/position", json=body)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    first = await save("b1:s0", age_s=600)
+    assert first["position_sentence_id"] == "b1:s0"
+    newer = await save("b1:s1", age_s=300)  # picked after it: it counts, as of then
+    assert newer["position_sentence_id"] == "b1:s1"
+    assert newer["last_active_at"] > first["last_active_at"]
+    late = await save("b1:s2", age_s=450)  # picked before that one
+    assert late["position_sentence_id"] == "b1:s1"
+    assert late["last_active_at"] == newer["last_active_at"]
+    assert (await save("b1:s2"))["position_sentence_id"] == "b1:s2"
+
+
+async def test_places_from_one_phone_count_in_the_order_they_were_read(client):
+    """However long each was on its way: a place can sit in a connection that
+    stalled, come in seconds later, and then look newer than the next one."""
+    await write(
+        client.app.state.db,
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES ('doc-order', 't', 't.pdf', 'ready', '2024-01-01T00:00:00Z')",
+    )
+
+    async def save(sentence_id, device="phone-1", **more):
+        headers = {"X-Kotoba-Device-Id": device} if device else {}
+        body = {"position_sentence_id": sentence_id, "position_offset_s": 0, **more}
+        r = await client.put("/api/docs/doc-order/position", json=body, headers=headers)
+        assert r.status_code == 200, r.text
+        return r.json()["position_sentence_id"]
+
+    t = 1_800_000_000_000
+    assert await save("b1:s0", at_ms=t, age_s=0) == "b1:s0"  # sent 8 s ago, by the phone's clock
+    assert await save("b1:s1", at_ms=t + 3000, age_s=5) == "b1:s1"  # read 3 s after it
+    assert await save("b1:s0", at_ms=t, age_s=0) == "b1:s1"  # the first one again, held up
+    assert await save("b1:s0", at_ms=t - 41_000, age_s=0) == "b1:s1"  # held up for most of a minute
+    assert await save("b1:s0", at_ms=t - 1_200_000, age_s=1200) == "b1:s1"  # really read 20 min before
+    assert await save("b1:s2", at_ms=t - 240_000, age_s=0) == "b1:s2"  # the clock was set back 4 min
+    assert await save("b1:s0", at_ms=t - 3_600_000, age_s=60) == "b1:s2"  # and back more, but old anyway
+    assert await save("b1:s2", at_ms=t - 3_600_000, age_s=0) == "b1:s2"
+    # Its clock was corrected a little back, and the app started again.
+    assert await save("b1:s4", client="start-1", at_ms=t + 60_000, age_s=0) == "b1:s4"
+    assert await save("b1:s3", client="start-2", at_ms=t + 30_000, age_s=0) == "b1:s3"
+    assert await save("b1:s2", at_ms=t - 3_600_000, age_s=0) == "b1:s2"
+    # Another phone, or the computer, goes by how old the place is.
+    assert await save("b1:s3", device="phone-2", at_ms=t + 9000, age_s=60) == "b1:s2"
+    assert await save("b1:s4", device=None) == "b1:s4"
+    # A window's own saves too: the first took 3 s to get here.
+    assert await save("b1:s1", device=None, client="w1", at_ms=t) == "b1:s1"
+    assert await save("b1:s6", device=None, client="w1", at_ms=t + 1000, age_s=9) == "b1:s6"
+    assert await save("b1:s0", device=None, client="w2", at_ms=t + 2000, age_s=9) == "b1:s6"
+    assert await save("b1:s4", device=None) == "b1:s4"
+    assert await save("b1:s5", at_ms=t + 9000, age_s=60) == "b1:s4"

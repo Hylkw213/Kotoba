@@ -61,6 +61,37 @@ void main() {
     expect(app.listenBackoff, isNull);
   });
 
+  test('back on screen with a book loaded opens one port, not two', () async {
+    final other = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
+    final ports = [blocker.port, other.port];
+    await blocker.close();
+    await other.close();
+    app = await make(ports);
+    await app.init();
+    app.setForeground(false);
+    await waitFor(() => !app.isListening);
+    // The player and the app itself both ask for it.
+    app.holdListening();
+    app.setForeground(true);
+    await waitFor(() => app.isListening);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(app.listenPort, ports.first);
+    final free = await ServerSocket.bind(InternetAddress.anyIPv4, ports.last);
+    await free.close();
+  });
+
+  test('left and opened again at once it is on the same port', () async {
+    final port = blocker.port;
+    await blocker.close();
+    app = await make([port, 0]);
+    await app.init();
+    app.setForeground(false);
+    app.setForeground(true);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(app.isListening, isTrue);
+    expect(app.listenPort, port);
+  });
+
   test('a hold keeps the listener up in the background', () async {
     await blocker.close();
     app = await make([0]);

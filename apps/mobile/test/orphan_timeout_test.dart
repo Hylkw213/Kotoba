@@ -12,7 +12,11 @@ class _LatePool extends ReversePool {
   int takes = 0;
 
   @override
-  Future<SecureSocket> take({Duration timeout = const Duration(seconds: 10)}) {
+  Future<SecureSocket> take({
+    Duration timeout = const Duration(seconds: 10),
+    bool first = false,
+    Completer<SecureSocket>? waiter,
+  }) {
     takes++;
     return Future<SecureSocket>.delayed(
       const Duration(milliseconds: 300),

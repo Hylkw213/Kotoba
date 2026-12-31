@@ -2,7 +2,7 @@
 trash (`documents.deleted_at` set by `DELETE /api/docs/{id}`, see
 `routers/documents.py`) for longer than `TRASH_RETENTION_DAYS`, unless
 `POST /api/docs/{id}/restore` cleared `deleted_at` first -- and books that
-were only opened, not added (`documents.ephemeral`), once nobody has read
+were only opened, not added (`documents.ephemeral`), once nobody has opened
 them for `EPHEMERAL_IDLE_DAYS`.
 
 Run on a periodic loop from `app/startup.py`'s lifespan (`_trash_purge_loop`),
@@ -31,7 +31,7 @@ from app.services.source_files import same_content, source_path, stored_identity
 _log = logging.getLogger(__name__)
 
 TRASH_RETENTION_DAYS = 7
-# An ephemeral document with no position write for this long is taken to
+# An ephemeral document that wasn't opened or read for this long is taken to
 # be abandoned. Long enough for someone who reads now and then to come back to
 # it. The web app says "30 days" (Reader.tsx NotAddedBanner).
 EPHEMERAL_IDLE_DAYS = 30
@@ -60,7 +60,7 @@ async def purge_expired(app: FastAPI) -> PurgeResult:
     result = PurgeResult()
     cur = await db.execute(
         "SELECT * FROM documents WHERE (deleted_at IS NOT NULL AND deleted_at <= ?)"
-        " OR (ephemeral = 1 AND COALESCE(last_active_at, created_at) <= ?)"
+        " OR (ephemeral = 1 AND MAX(COALESCE(last_active_at, created_at), COALESCE(opened_at, '')) <= ?)"
         " OR (ephemeral = 1 AND status = 'failed' AND created_at <= ?)",
         (
             _ago_iso(datetime.timedelta(days=TRASH_RETENTION_DAYS)),

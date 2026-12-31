@@ -58,6 +58,15 @@ export function chunkForSentence(chunks: Chunk[], sentenceId: string): Chunk | u
   return index.get(sentenceId);
 }
 
+/** The sentence that names a place in `chunk`. A long sentence is split over
+ * several chunks, and `chunkForSentence` finds the first of them: a place in a
+ * later one is named by the first sentence that begins there. When none does
+ * (the middle of a very long sentence), `sentenceId` itself. */
+export function anchorSentence(chunks: Chunk[], chunk: Chunk, sentenceId: string): string {
+  if (!chunk.sentence_ids.includes(sentenceId) || chunkForSentence(chunks, sentenceId)?.id === chunk.id) return sentenceId;
+  return chunk.sentence_ids.find((id) => chunkForSentence(chunks, id)?.id === chunk.id) ?? sentenceId;
+}
+
 /** The chapter a chunk belongs to (via its `block_id`), or `null` if the
  * chunk/block isn't known. Used to keep `TextView`'s rendered chapter in
  * sync with whatever chunk is actually playing — see

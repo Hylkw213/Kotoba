@@ -13,6 +13,7 @@ import 'logic/bookmark_anchor.dart';
 import 'logic/stream_plan.dart';
 import 'stream_backend.dart';
 import 'logic/left_off.dart';
+import 'logic/phone_clock.dart';
 import 'logic/position_guard.dart';
 import 'logic/shake_detector.dart';
 import 'logic/sleep_timer.dart';
@@ -52,7 +53,7 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     DateTime Function()? now,
     this.saveEvery = const Duration(seconds: 5),
     this.pushEvery = const Duration(minutes: 1),
-  }) : _now = now ?? DateTime.now {
+  }) : _now = now ?? phoneNow {
     listening?.attach(this);
     final t = timeline;
     map = t == null ? null : _mapOf(t);
@@ -237,6 +238,10 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
   /// desktop (opening a book must never overwrite the real position).
   bool _userMoved = false;
 
+  /// When they paused at or picked the place they are at, while the voice is
+  /// off: sent later, it must not beat what was read on the computer since.
+  DateTime? _movedAt;
+
   /// The place this controller saved / pushed last. The same place again is
   /// not news: saving it with a fresh time would make the phone look newer
   /// than the computer, and pushing it again would undo a place set on the
@@ -286,8 +291,21 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     final i = idx.entries[entry].indexOfSentence(sentenceId);
     if (i == null) return null;
     final ms = idx.seekMs(m, entry, i, words: readAlong!.wordsFor(seg.chunkId));
-    return ms == null ? null : ms - seg.startMs;
+    if (ms == null) return null;
+    final start = ms - seg.startMs;
+    // Named by the first sentence that begins here, it can be in the rest of
+    // the one before: read that again rather than leave it out.
+    final inRest =
+        phone &&
+        offsetS > 0 &&
+        m.anchorSentence(seg, seg.sentenceIds.first) == sentenceId &&
+        sentenceId != seg.sentenceIds.first &&
+        offsetS * 1000 < start * _voiceSpread;
+    return inRest ? 0 : start;
   }
+
+  /// How much longer another voice can take for the same text.
+  static const _voiceSpread = 1.25;
 
   Future<void>? _textLoaded;
 
@@ -310,8 +328,10 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
 
   /// Where [ms] is in the book, the way every device understands it: the
   /// sentence, and the seconds into its part. The phone voice saves no
-  /// seconds, which means the start of the sentence.
-  ({String sentenceId, double offsetS})? _spotAt(int ms) {
+  /// seconds, which means the start of the sentence. [said]: the sentence
+  /// being read, also where another one names the place
+  /// ([TimelineMap.anchorSentence]).
+  ({String sentenceId, double offsetS, String said})? _spotAt(int ms) {
     final m = map;
     final hit = m?.locate(ms);
     if (m == null || hit == null) return null;
@@ -322,9 +342,16 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     final sentence = at == null
         ? null
         : idx!.entries[at.entry].sentenceId(at.sentence);
+    final said = sentence ?? hit.segment.sentenceId;
+    if (_leavingVoice || readsWithPhone(id)) {
+      return (sentenceId: said, offsetS: 0.0, said: said);
+    }
+    final anchor = m.anchorSentence(hit.segment, said);
     return (
-      sentenceId: sentence ?? hit.segment.sentenceId,
-      offsetS: _leavingVoice || readsWithPhone(id) ? 0 : offsetS,
+      sentenceId: anchor,
+      // 0 would mean the start of that sentence, further on.
+      offsetS: anchor == said ? offsetS : math.max(offsetS, 0.001),
+      said: said,
     );
   }
 
@@ -340,7 +367,10 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     _useTimeline(sb.timeline);
     final ms = spot == null
         ? null
-        : map!.msForSentence(spot.sentenceId, spot.offsetS);
+        : map!.msForSentence(
+            spot.said,
+            spot.said == spot.sentenceId ? spot.offsetS : 0,
+          );
     positionMs = (ms ?? positionMs).clamp(0, durationMs);
     _resetSavable();
     await backend.seek(Duration(milliseconds: positionMs));
@@ -577,6 +607,7 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     if (p) {
       hasPlayed = true;
       _userMoved = true;
+      _movedAt = null;
       _resume.playing();
       onStartedPlaying?.call();
       _saveTimer ??= Timer.periodic(saveEvery, (_) => _savePosition());
@@ -584,6 +615,7 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
         if (syncer?.online ?? false) _pushPosition();
       });
     } else {
+      _movedAt = _now(); // however late it is sent, that was when
       _resume.paused(_now());
       _saveTimer?.cancel();
       _saveTimer = null;
@@ -715,6 +747,9 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     positionMs = ms.clamp(0, max);
     _resetSavable();
     _userMoved = true;
+    _movedAt = playing ? null : _now();
+    // Picked again, a place counts as new: the desktop can have moved since.
+    _lastSaved = _lastPushed = null;
     _resume.moved(); // the user picked a spot: no rewind on the next play
     await backend.seek(Duration(milliseconds: positionMs));
     if (goOn) await backend.play();
@@ -883,29 +918,37 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
       store.savePosition(
         download.exportId,
         _savableMs,
-        _now(),
+        _movedAt ?? _now(),
         sentenceId: spot?.sentenceId,
         offsetS: spot?.offsetS ?? 0,
+        said: spot?.said,
       ),
+    );
+    final p = _unsent();
+    if (p != null) unawaited(syncer!.remember(p));
+  }
+
+  /// The place, when the desktop wasn't told it yet.
+  PendingPosition? _unsent() {
+    if (syncer == null || !_userMoved) return null;
+    final spot = _spotAt(_savableMs);
+    if (spot == null ||
+        (sentenceId: spot.sentenceId, offsetS: spot.offsetS) == _lastPushed) {
+      return null;
+    }
+    return PendingPosition(
+      docId: download.docId,
+      sentenceId: spot.sentenceId,
+      offsetS: spot.offsetS,
+      atMs: (_movedAt ?? _now()).millisecondsSinceEpoch,
     );
   }
 
   void _pushPosition() {
-    final s = syncer;
-    if (s == null || !_userMoved) return;
-    final spot = _spotAt(_savableMs);
-    if (spot == null || spot == _lastPushed) return;
-    _lastPushed = spot;
-    unawaited(
-      s.push(
-        PendingPosition(
-          docId: download.docId,
-          sentenceId: spot.sentenceId,
-          offsetS: spot.offsetS,
-          atMs: _now().millisecondsSinceEpoch,
-        ),
-      ),
-    );
+    final p = _unsent();
+    if (p == null) return;
+    _lastPushed = (sentenceId: p.sentenceId, offsetS: p.offsetS);
+    unawaited(syncer!.push(p));
   }
 
   /// Where a bookmark made right now would anchor in the book (null when the
@@ -952,8 +995,10 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     );
   }
 
-  /// App went to the background: persist and push now.
+  /// App went to the background, or the player's screen closed: persist and
+  /// push now (a sentence tapped while paused is not sent before this).
   void onBackground() {
+    if (_closed) return; // [close] did
     _savePosition();
     _pushPosition();
   }

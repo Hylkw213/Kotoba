@@ -9,13 +9,16 @@ the extraction itself is `app/services/extraction.py`.
 from __future__ import annotations
 
 import asyncio
+import datetime
 import filecmp
+import logging
 import uuid
 import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
+from starlette.background import BackgroundTask
 
 from app.json_body import StrictJSONRoute
 from app.config import get_docs_dir, get_max_upload_bytes, unknown_engine
@@ -59,6 +62,7 @@ from app.services.source_files import (
     source_path,
 )
 
+_log = logging.getLogger(__name__)
 router = APIRouter(route_class=StrictJSONRoute, prefix="/api/docs", tags=["documents"])
 
 UPLOAD_CHUNK_BYTES = 1024 * 1024
@@ -117,6 +121,24 @@ def _is_valid_epub(path: Path) -> bool:
             return "META-INF/container.xml" in names
     except zipfile.BadZipFile:
         return False
+
+
+# A place sent within this many seconds is one of now: two devices at once (a
+# book handed over) go by which save comes in last.
+LATE_S = 2.0
+# A request can be held up this long (the desktop gives an old connection 60 s).
+# A place whose age and time by the phone's clock are further apart than that:
+# the clock was set in between. The senders' clocks don't go back by less than
+# this: `phone_clock.dart`, `risingNow.ts`.
+HELD_UP_S = 90
+
+
+def _position_lock(app) -> asyncio.Lock:
+    """Held from reading a book's row to announcing its new place: saves are
+    stored in the order they came in, and each is announced with its own."""
+    if not hasattr(app.state, "position_lock"):
+        app.state.position_lock = asyncio.Lock()
+    return app.state.position_lock
 
 
 def _reuse_lock(app) -> asyncio.Lock:
@@ -495,7 +517,19 @@ async def get_document_text(doc_id: str, request: Request) -> Response:
     text_path = get_docs_dir() / doc_id / "text.json"
     if not text_path.exists():
         raise HTTPException(409, f"document {doc_id!r} is not ready yet (status={row['status']!r})")
-    return Response(content=text_path.read_bytes(), media_type="application/json")
+    # After the answer: the book must open also when nothing can be written.
+    after = BackgroundTask(_note_opened, db, doc_id) if row["ephemeral"] else None
+    return Response(content=text_path.read_bytes(), media_type="application/json", background=after)
+
+
+async def _note_opened(db: Database, doc_id: str) -> None:
+    """A book that was only opened isn't abandoned while it still is now and
+    then, also when they stay where they were (`services/trash.py`)."""
+    try:
+        async with db.transaction() as tx:
+            await tx.execute("UPDATE documents SET opened_at = ? WHERE id = ?", (now_iso(), doc_id))
+    except Exception:
+        _log.warning("could not note that %r was opened", doc_id, exc_info=True)
 
 
 _SOURCE_MEDIA_TYPES = {
@@ -819,20 +853,66 @@ async def set_audio_mode(doc_id: str, body: AudioModeUpdate, request: Request) -
 async def update_document_position(
     doc_id: str, update: PositionUpdate, request: Request
 ) -> Document:
-    db: Database = request.app.state.db
-    before = await fetch_doc_row(db, doc_id)
-    await _write_position(db, doc_id, before, update.position_sentence_id, update.position_offset_s)
-    row = await fetch_doc_row(db, doc_id)
-    doc = row_to_document(row, await starts_at_body(db))
-    payload = {
-        "doc_id": doc_id,
+    async with _position_lock(request.app):
+        return await _update_position(doc_id, update, request)
+
+
+def _position_payload(doc: Document) -> dict:
+    return {
+        "doc_id": doc.id,
         "position_sentence_id": doc.position_sentence_id,
         "position_offset_s": doc.position_offset_s,
         "reading_progress": doc.reading_progress,
         "finished": doc.finished,
         "last_active_at": doc.last_active_at,
     }
+
+
+async def _update_position(doc_id: str, update: PositionUpdate, request: Request) -> Document:
+    db: Database = request.app.state.db
+    before = await fetch_doc_row(db, doc_id)
+    active = before["last_active_at"]
+    at = now_iso()
+    then = datetime.datetime.fromisoformat(at) - datetime.timedelta(seconds=update.age_s or 0)
+    device_id = request.headers.get("x-kotoba-device-id") or None
+    # A phone app that was started again counts as another sender: its clock
+    # can have been corrected in between.
+    sender = f"{device_id}/{update.client or ''}" if device_id else update.client
+    # Who set the place there is, and when by their clock: {doc id: (sender, at_ms, last_active_at)}.
+    setters: dict[str, tuple[str, int, str]] = request.app.state.__dict__.setdefault("position_setters", {})
+    by, at_ms, since = setters.get(doc_id, (None, 0, None))
+    late = (update.age_s or 0) > LATE_S
+    last = datetime.datetime.fromisoformat(active) if active else None
+    older = late and last is not None and last > then
+    if sender and update.at_ms is not None and by == sender and since == active and last:
+        # Both from this phone or window. One of them can have been on its way for so
+        # long that it looks the newer one: go by its own clock, unless
+        # that was set back.
+        before_last_s = (at_ms - update.at_ms) / 1000
+        if before_last_s <= 0:
+            older = False
+        elif (then - last).total_seconds() + before_last_s < HELD_UP_S:
+            older = True
+        if late:
+            at = max(then, last).isoformat()
+    elif late:
+        at = then.isoformat()
     bus = request.app.state.bus
+    if older:
+        doc = row_to_document(before, await starts_at_body(db))
+        if not device_id and (doc.position_sentence_id, doc.position_offset_s) == (update.position_sentence_id, update.position_offset_s):
+            # Saved before, but its answer got lost: the window waits for this
+            # echo before it listens to the phone again.
+            await bus.publish(GLOBAL_TOPIC, "doc.position", _position_payload(doc))
+        return doc
+    if sender and update.at_ms is not None:
+        setters[doc_id] = (sender, update.at_ms, at)
+    else:
+        setters.pop(doc_id, None)
+    await _write_position(db, doc_id, before, update.position_sentence_id, update.position_offset_s, at)
+    row = await fetch_doc_row(db, doc_id)
+    doc = row_to_document(row, await starts_at_body(db))
+    payload = _position_payload(doc)
     # Lets every other client (the desktop library card's "N% read" when the
     # phone companion pushes a position) patch this doc without a refetch.
     await bus.publish(GLOBAL_TOPIC, "doc.position", payload)
@@ -840,13 +920,12 @@ async def update_document_position(
     # phone's Continue card follows the computer's place (#246). `device_id`
     # (set by the desktop proxy, null from the desktop itself) lets a phone
     # skip its own pushes.
-    device_id = request.headers.get("x-kotoba-device-id") or None
     await bus.publish(REMOTE_TOPIC, "doc.position", {**payload, "device_id": device_id})
     return doc
 
 
 async def _write_position(
-    db: Database, doc_id: str, row, sentence_id: str | None, offset_s: float
+    db: Database, doc_id: str, row, sentence_id: str | None, offset_s: float, at: str
 ) -> None:
     """The one place a position is written from a request: keeps
     `reading_progress` in step with `position_sentence_id` (see
@@ -860,5 +939,5 @@ async def _write_position(
         await tx.execute(
             "UPDATE documents SET position_sentence_id = ?, position_offset_s = ?, "
             "reading_progress = COALESCE(?, reading_progress), last_active_at = ? WHERE id = ?",
-            (sentence_id, offset_s, fraction, now_iso(), doc_id),
+            (sentence_id, offset_s, fraction, at, doc_id),
         )

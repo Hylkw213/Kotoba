@@ -145,8 +145,14 @@ class _Computer extends FakeApi {
   /// Where the phone said it is: (sentence, seconds into its part).
   final places = <(String, double)>[];
   @override
-  Future<void> putPosition(String d, String sentence, double offset) async =>
-      places.add((sentence, offset));
+  Future<void> putPosition(
+    String d,
+    String sentence,
+    double offset, {
+    Duration Function()? age,
+    int? atMs,
+    CancelToken? cancel,
+  }) async => places.add((sentence, offset));
   @override
   Future<void> putNowPlaying(Map<String, Object?> body) async {}
   @override

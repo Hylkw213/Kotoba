@@ -388,7 +388,14 @@ class ReversePool {
   /// can be half-open, never seen to close, and a request over one only
   /// times out, while the desktop drops the fresh ones it dialled meanwhile
   /// for want of a request (#345). The old ones age out through [maxIdle].
-  Future<SecureSocket> take({Duration timeout = const Duration(seconds: 10)}) {
+  ///
+  /// [first] waits in front of the others. [waiter] is what waits, for
+  /// [giveUp].
+  Future<SecureSocket> take({
+    Duration timeout = const Duration(seconds: 10),
+    bool first = false,
+    Completer<SecureSocket>? waiter,
+  }) {
     while (_idle.isNotEmpty) {
       final s = _idle.removeLast();
       // Skip sockets already known to be dead.
@@ -402,8 +409,12 @@ class ReversePool {
       _emit();
       return Future.value(s);
     }
-    final w = Completer<SecureSocket>();
-    _waiters.addLast(w);
+    final w = waiter ?? Completer<SecureSocket>();
+    if (first) {
+      _waiters.addFirst(w);
+    } else {
+      _waiters.addLast(w);
+    }
     return w.future.timeout(
       timeout,
       onTimeout: () {
@@ -415,6 +426,14 @@ class ReversePool {
     );
   }
 
+  /// Nobody wants the socket [waiter] waits for any more. It would otherwise
+  /// take the next one the desktop dials away from a request that does.
+  void giveUp(Completer<SecureSocket> waiter) {
+    if (_waiters.remove(waiter)) {
+      waiter.completeError(const SocketException('No longer needed'));
+    }
+  }
+
   /// An [HttpClient] whose connections are pool sockets. The pool sockets are
   /// already TLS, so the URLs are plain `http://`.
   ///
@@ -424,18 +443,27 @@ class ReversePool {
   /// for a socket beyond that waits for one that never comes and fails after
   /// [takeTimeout] (seen with several books downloading at once). Past the
   /// cap, requests wait inside the client for one of its own connections.
-  HttpClient createHttpClient({int maxConnections = maxClientConnections}) {
+  ///
+  /// With [first] its requests get the next socket before those of other
+  /// clients: until a hello is answered, nothing else is of use.
+  HttpClient createHttpClient({
+    int maxConnections = maxClientConnections,
+    bool first = false,
+  }) {
     final c = HttpClient();
     c.maxConnectionsPerHost = maxConnections;
     c.findProxy = (_) => 'DIRECT';
     c.autoUncompress = false;
     c.connectionFactory = (uri, proxyHost, proxyPort) {
-      final socket = take(timeout: takeTimeout);
+      final waiter = Completer<SecureSocket>();
+      final socket = take(timeout: takeTimeout, first: first, waiter: waiter);
       // A request that gave up (its own timeout, a cancel) never listens to
       // this future; without this its "No connection from the desktop"
       // error would escape as an uncaught exception.
       socket.ignore();
-      return Future.value(ConnectionTask.fromSocket(socket, () {}));
+      return Future.value(
+        ConnectionTask.fromSocket(socket, () => giveUp(waiter)),
+      );
     };
     return c;
   }

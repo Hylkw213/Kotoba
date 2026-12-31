@@ -3,7 +3,7 @@
 // timingSafeEqual. Also remembers where each phone was reached: last_ip/
 // last_port and `known_nets` (<= 8 most recent network keys such as
 // "192.168.1.0/24", newest last; the dialer only sweeps/dials those outside
-// pairing). Entries from before known_nets existed get the /24 of last_ip on
+// pairing) and `net_addrs`, the address it had on each of them. Entries from before known_nets existed get the /24 of last_ip on
 // load. No `electron` import.
 "use strict";
 
@@ -17,6 +17,13 @@ const { legacyNetKey } = require("./hosts");
 const MAX_NETS = 8;
 
 const sha256 = (s) => crypto.createHash("sha256").update(s).digest();
+
+// Where to look for a phone: [{ ip, port }], the last place first.
+function addresses(ip, port, netAddrs) {
+  const out = ip && port ? [{ ip, port }] : [];
+  for (const a of Object.values(netAddrs || {})) if (a && a.ip && a.port && !out.some((x) => x.ip === a.ip)) out.push({ ip: a.ip, port: a.port });
+  return out;
+}
 
 /** @param {{ phoneDir: string, fs?: typeof nodeFs, now?: () => number }} options */
 function createDevices({ phoneDir, fs = nodeFs, now = () => Date.now() }) {
@@ -87,7 +94,16 @@ function createDevices({ phoneDir, fs = nodeFs, now = () => Date.now() }) {
   }
 
   function list() {
-    return read().map(({ id, name, paired_at, last_seen_at, last_ip, last_port, known_nets }) => ({ id, name, paired_at, last_seen_at, last_ip: last_ip ?? null, last_port: last_port ?? null, known_nets: known_nets || [] }));
+    return read().map(({ id, name, paired_at, last_seen_at, last_ip, last_port, known_nets, net_addrs }) => ({
+      id,
+      name,
+      paired_at,
+      last_seen_at,
+      last_ip: last_ip ?? null,
+      last_port: last_port ?? null,
+      known_nets: known_nets || [],
+      addresses: addresses(last_ip, last_port, net_addrs),
+    }));
   }
 
   function touch(id) {
@@ -108,10 +124,13 @@ function createDevices({ phoneDir, fs = nodeFs, now = () => Date.now() }) {
     const nets = (d.known_nets || []).filter((k) => k !== netKey);
     if (netKey) nets.push(netKey);
     const known_nets = nets.slice(-MAX_NETS);
-    if (d.last_ip === ip && d.last_port === port && JSON.stringify(known_nets) === JSON.stringify(d.known_nets || [])) return false;
+    const net_addrs = Object.fromEntries(Object.entries({ ...d.net_addrs, ...(netKey && { [netKey]: { ip, port } }) }).filter(([k]) => known_nets.includes(k)));
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    if (d.last_ip === ip && d.last_port === port && same(known_nets, d.known_nets || []) && same(net_addrs, d.net_addrs || {})) return false;
     d.last_ip = ip;
     d.last_port = port;
     d.known_nets = known_nets;
+    d.net_addrs = net_addrs;
     write(all);
     return true;
   }

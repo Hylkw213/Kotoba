@@ -4,6 +4,7 @@
  * Session handlers and the cross-tab lock without closing over render
  * state. */
 
+import { risingNow } from "../lib/risingNow";
 import { useReaderStore } from "../store/reader";
 import { useLearningStore } from "../store/learning";
 import { decodedChunks, useAudioStore } from "../store/audio";
@@ -44,6 +45,7 @@ import { applyRewind, rewindForResume, snapToSentenceStart } from "./autoRewind"
  * records its own time. */
 function markMoved(rt: PlayerRuntime): void {
   rt.moves += 1;
+  rt.movedAt = isActivePlaybackState(useAudioStore.getState().playbackState) ? null : risingNow();
   rt.readWithoutVoice = false;
   rt.playFrom = null;
   if (rt.resume?.kind !== "playing") rt.resume = { kind: "moved" };

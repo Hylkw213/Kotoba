@@ -365,6 +365,14 @@ class PositionUpdate(BaseModel):
     position_sentence_id: str | None = None
     # A NaN made the write fail, an Infinity was saved and read back as null (#262).
     position_offset_s: float = Field(default=0.0, ge=0, allow_inf_nan=False)
+    # How long ago this was the place, for one that couldn't be sent then: it
+    # is dropped when the book was read on elsewhere since. Left out = now.
+    age_s: float | None = Field(default=None, ge=0, le=10 * 365 * 86400, allow_inf_nan=False)
+    # The same by the sender's own clock (epoch ms): which of two places from
+    # one phone or window is the newer, however long each was on its way.
+    at_ms: int | None = Field(default=None, ge=0)
+    # Which window sent it, or which start of the phone app (with its device id).
+    client: str | None = Field(default=None, max_length=64)
 
 
 class Job(BaseModel):

@@ -80,19 +80,65 @@ export function goneElsewhereMessage(title: string | null | undefined): string {
 export const BOOK_GONE_MESSAGE =
   "This book isn't in the library any more. It may have been moved to the Trash on another device.";
 
-/** The last position THIS client wrote. The api broadcasts `doc.position`
- * for every save including ours, so an event equal to this is our own echo
- * and must never move the playhead. */
-let lastOwnPositionWrite: { docId: string; sentenceId: string | null; offsetS: number } | null = null;
+/** Positions THIS client wrote whose echo is still to come. The api
+ * broadcasts `doc.position` for every save including ours, and our own echo
+ * must never move the playhead. Several, as quick saves (reading on without
+ * the voice) overtake the echo of the first; each counts once, as the phone
+ * can come back to the same place later. */
+let ownPositionWrites: { docId: string; sentenceId: string | null; offsetS: number; at: number; answered?: boolean; kept?: boolean }[] = [];
+/** An echo that isn't here this long after the api's answer got lost with the
+ * events connection. */
+const OWN_ECHO_MS = 10_000;
+/** Sent before the events connection came back and answered after it: the echo
+ * comes with the answer, or was lost. */
+const KEPT_ECHO_MS = 2_000;
 
-export function isOwnPositionWrite(docId: string, sentenceId: string | null, offsetS: number): boolean {
-  const w = lastOwnPositionWrite;
-  return !!w && w.docId === docId && w.sentenceId === sentenceId && Math.abs(w.offsetS - offsetS) < 1e-6;
+/** The api's place for `docId` was just asked for: echoes still to come say
+ * nothing newer, and those that got lost must not be waited for. */
+export function forgetOwnPositionWrites(docId: string): void {
+  ownPositionWrites = ownPositionWrites.filter((w) => w.docId !== docId);
 }
 
-/** Test hook: forget the last own write. */
+/** The events connection is back after a drop: echoes sent meanwhile are lost,
+ * also those of books that have closed since (no player asks for their place),
+ * and the cards may have missed changes. A save without an answer can still
+ * have its echo to come. */
+export function eventsBack(): void {
+  ownPositionWrites = ownPositionWrites.filter((w) => !w.answered);
+  for (const w of ownPositionWrites) w.kept = true;
+  heardPlaces.clear(); // what is asked for from now on is newer
+  void useReaderStore.getState().loadLibrary();
+}
+
+/** Whether a `doc.position` event is no news: the echo of an own write, or
+ * a place from before one (events come in the order the api saved them, so
+ * while our echo is still to come, this one is older). Asked once per event. */
+function takeOwnPositionWrite(docId: string, sentenceId: string | null, offsetS: number): boolean {
+  const since = Date.now() - OWN_ECHO_MS;
+  ownPositionWrites = ownPositionWrites.filter((w) => !w.answered || w.at >= since);
+  const i = ownPositionWrites.findIndex(
+    (w) => w.docId === docId && w.sentenceId === sentenceId && Math.abs(w.offsetS - offsetS) < 1e-6,
+  );
+  if (i >= 0) ownPositionWrites.splice(i, 1);
+  return i >= 0 || ownPositionWrites.some((w) => w.docId === docId);
+}
+
+/** The last place heard of per book. An answer the api gave before it can
+ * come in after it, and must not put the older place back. */
+const heardPlaces = new Map<string, DocPositionEvent>();
+
+const placeOf = ({ doc_id: _, ...place }: DocPositionEvent) => place;
+
+export function withHeardPlace(doc: Document): Document {
+  const heard = heardPlaces.get(doc.id);
+  if (!heard?.last_active_at || Date.parse(heard.last_active_at) <= Date.parse(doc.last_active_at ?? "1970-01-01")) return doc;
+  return { ...doc, ...placeOf(heard) };
+}
+
+/** Test hook: forget the own writes and the places heard of. */
 export function resetOwnPositionWrite(): void {
-  lastOwnPositionWrite = null;
+  ownPositionWrites = [];
+  heardPlaces.clear();
 }
 
 export interface ReaderState {
@@ -213,7 +259,8 @@ export interface ReaderState {
   updatePosition: (update: PositionUpdate) => Promise<void>;
   /** PUT one document's position BY ID -- the form the player saves
    * through, and the only safe one from a `useEffect` cleanup or an
-   * unmount.
+   * unmount. Resolves to what the api has now: a newer place, when this one
+   * was sent too late.
    *
    * Those run *after* `openDocument` has already pointed `currentDocId`
    * at the next document, so a save routed through `currentDocId` wrote
@@ -228,7 +275,7 @@ export interface ReaderState {
     id: string,
     update: PositionUpdate,
     opts?: { keepalive?: boolean },
-  ) => Promise<void>;
+  ) => Promise<Document | undefined>;
 
   /** `text`/`chunks` are only the start of a long book; the rest is still
    * being prepared and `completeText` adds it. */
@@ -280,7 +327,7 @@ export interface ReaderState {
    * bar's idle "resume" display), and publishes the event as
    * `lastDocPositionEvent`; `usePositionPersistence` re-primes the paused
    * engine from that (skipping this client's own echoes, see
-   * `isOwnPositionWrite`). */
+   * `takeOwnPositionWrite`). */
   onDocPosition: (evt: DocPositionEvent) => void;
   /** `doc.deleted` -- a book went to the Trash, here or on another client
    * (the phone). Drops its card and, if it is the open document, closes it
@@ -295,7 +342,8 @@ export interface ReaderState {
    * another device"); `null` once shown. */
   notice: string | null;
   setNotice: (notice: string | null) => void;
-  /** The latest `doc.position` event (identity changes per event). */
+  /** The latest `doc.position` event that is news (`takeOwnPositionWrite`);
+   * identity changes per event. */
   lastDocPositionEvent: DocPositionEvent | null;
   loadEngines: () => Promise<void>;
   applyEngineStatus: (evt: EngineStatusEvent) => void;
@@ -403,7 +451,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     try {
       const documents = await api.listDocuments();
       for (const d of documents) if (!ownDeletes.has(d.id)) trashedIds.delete(d.id); // restored elsewhere
-      set({ documents, libraryLoading: false, libraryLoaded: true, libraryFailed: false });
+      set({ documents: documents.map(withHeardPlace), libraryLoading: false, libraryLoaded: true, libraryFailed: false });
     } catch (err) {
       set({ error: String(err), libraryLoading: false, libraryLoaded: true, libraryFailed: true });
     }
@@ -440,7 +488,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     const early = get().documents.find((d) => d.id === id)?.status === "ready" ? bookText() : null;
     early?.catch(() => {}); // it counts where it is awaited
     try {
-      const doc = await api.getDocument(id);
+      const doc = withHeardPlace(await api.getDocument(id));
       // Stale-response guard: the user may have clicked another document (or
       // closed this one) while we awaited; a late reply must not overwrite
       // the store that now belongs to the newer `currentDocId`.
@@ -450,6 +498,8 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       if (isReadable(doc)) {
         const [text, chunksResp] = await (early ?? bookText());
         if (get().currentDocId !== id) return; // superseded while fetching text/chunks
+        // The phone can have moved it since.
+        const at = get().currentDoc?.position_sentence_id ?? null;
         set({
           text,
           chunks: chunksInUnits(chunksResp.chunks, text),
@@ -463,8 +513,8 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
           // reset to the start, even though `MediaElementEngine.primeAt()` (see
           // `PlayerContext`) correctly primed the *audio* position.
           currentChapterId:
-            chapterIdForSentence(text, doc.position_sentence_id ?? null) ??
-            (!doc.position_sentence_id && doc.start_chapter_id &&
+            chapterIdForSentence(text, at) ??
+            (!at && doc.start_chapter_id &&
             text.chapters.some((c) => c.id === doc.start_chapter_id)
               ? doc.start_chapter_id
               : null) ??
@@ -670,13 +720,26 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     update: PositionUpdate,
     opts?: { keepalive?: boolean },
   ) => {
-    if (trashedIds.has(id)) return;
-    lastOwnPositionWrite = {
+    if (trashedIds.has(id)) return undefined;
+    const own: (typeof ownPositionWrites)[number] = {
       docId: id,
       sentenceId: update.position_sentence_id ?? null,
       offsetS: update.position_offset_s,
+      at: Date.now(),
     };
-    const doc = await api.updateDocumentPosition(id, update, opts);
+    ownPositionWrites = [...ownPositionWrites.filter((w) => !w.answered || w.at >= own.at - OWN_ECHO_MS), own];
+    let kept: Document;
+    try {
+      kept = await api.updateDocumentPosition(id, update, opts);
+      own.answered = true;
+      own.at = Date.now() - (own.kept ? OWN_ECHO_MS - KEPT_ECHO_MS : 0);
+      // The api had a newer place and kept it: no echo will come either.
+      if (kept.position_sentence_id !== own.sentenceId || Math.abs(kept.position_offset_s - own.offsetS) > 1e-3) ownPositionWrites = ownPositionWrites.filter((w) => w !== own);
+    } catch (err) {
+      ownPositionWrites = ownPositionWrites.filter((w) => w !== own); // no echo will come
+      throw err;
+    }
+    const doc = withHeardPlace(kept);
     set((s) => ({
       // Same guard `updateDocumentSettingsById` uses: a save for a document
       // that is no longer the open one must update the library row without
@@ -684,6 +747,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       currentDoc: s.currentDocId === id ? doc : s.currentDoc,
       documents: s.documents.map((d) => (d.id === id ? doc : d)),
     }));
+    return kept;
   },
 
   onExtractProgress: (docId: string, stage: string, pct: number | null) => {
@@ -884,31 +948,14 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     })),
 
   onDocPosition: (evt: DocPositionEvent) => {
+    // Here and not in the player: the echo of a save made as the book closed
+    // comes when there is none, and must not be waited for once it is open again.
+    const own = takeOwnPositionWrite(evt.doc_id, evt.position_sentence_id, evt.position_offset_s);
+    heardPlaces.set(evt.doc_id, evt);
     set((s) => ({
-      lastDocPositionEvent: evt,
-      currentDoc:
-        s.currentDoc && s.currentDoc.id === evt.doc_id
-          ? {
-              ...s.currentDoc,
-              position_sentence_id: evt.position_sentence_id,
-              position_offset_s: evt.position_offset_s,
-              reading_progress: evt.reading_progress,
-              finished: evt.finished,
-              last_active_at: evt.last_active_at,
-            }
-          : s.currentDoc,
-      documents: s.documents.map((d) =>
-        d.id === evt.doc_id
-          ? {
-              ...d,
-              position_sentence_id: evt.position_sentence_id,
-              position_offset_s: evt.position_offset_s,
-              reading_progress: evt.reading_progress,
-              finished: evt.finished,
-              last_active_at: evt.last_active_at,
-            }
-          : d,
-      ),
+      lastDocPositionEvent: own ? s.lastDocPositionEvent : evt,
+      currentDoc: s.currentDoc?.id === evt.doc_id ? { ...s.currentDoc, ...placeOf(evt) } : s.currentDoc,
+      documents: s.documents.map((d) => (d.id === evt.doc_id ? { ...d, ...placeOf(evt) } : d)),
     }));
   },
 

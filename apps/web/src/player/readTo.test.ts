@@ -44,9 +44,9 @@ describe("readTo", () => {
   it("saves a sentence whose audio isn't made yet, without scrolling or a sound", () => {
     const { rt, save } = setup("idle");
     readTo(rt, "s2"); // in the same part as the saved one
-    expect(save).toHaveBeenLastCalledWith("d1", { position_sentence_id: "s2", position_offset_s: 0 }, undefined);
+    expect(save).toHaveBeenLastCalledWith("d1", { position_sentence_id: "s2", position_offset_s: 0, at_ms: expect.any(Number) }, undefined);
     readTo(rt, "s3");
-    expect(save).toHaveBeenLastCalledWith("d1", { position_sentence_id: "s3", position_offset_s: 0 }, undefined);
+    expect(save).toHaveBeenLastCalledWith("d1", { position_sentence_id: "s3", position_offset_s: 0, at_ms: expect.any(Number) }, undefined);
     expect(useReaderStore.getState().followingPlayback).toBe(false);
     expect(rt.engine!.play).not.toHaveBeenCalled();
   });
@@ -64,7 +64,7 @@ describe("readTo", () => {
   it("at the end of the book, plays from the place before it and not just the last sentence", async () => {
     const { rt, save } = setup("paused");
     readTo(rt, "s3", true);
-    expect(save).toHaveBeenLastCalledWith("d1", { position_sentence_id: "s3", position_offset_s: 0 }, undefined);
+    expect(save).toHaveBeenLastCalledWith("d1", { position_sentence_id: "s3", position_offset_s: 0, at_ms: expect.any(Number) }, undefined);
     await play(rt);
     expect(useAudioStore.getState().currentSentenceId).toBe("s1");
     expect(rt.engine!.seekToChunk).toHaveBeenLastCalledWith("c0", 0);

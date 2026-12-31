@@ -23,7 +23,7 @@ export function sentenceBookmark(items: readonly Bookmark[], sentenceId: string 
 export async function toggleBookmarkAtCurrentSpot(rt: PlayerRuntime): Promise<"added" | "removed" | null> {
   const doc = getDoc();
   if (!doc) return null;
-  const spot = currentSpot(rt, doc.id);
+  const spot = currentSpot(rt, doc.id, { anchored: false });
   if (!spot) return null;
   const store = useBookmarksStore.getState();
   const existing = store.docId === doc.id ? sentenceBookmark(store.items, spot.sentenceId) : null;

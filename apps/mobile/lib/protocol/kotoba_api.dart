@@ -16,6 +16,26 @@ import 'text_models.dart';
 
 typedef ProgressCallback = void Function(int done, int? total);
 
+/// This start of the app. The desktop orders places by the phone's clock only
+/// within one: a restart forgets how far `phoneNow` was.
+final _started = '${DateTime.now().microsecondsSinceEpoch}-$pid';
+
+/// How far the desktop's clock is ahead: [known], moved no further than an
+/// answer stamped [desktop], asked for at [sent] and here at [came], proves. It
+/// was written somewhere in between: one held up on the way says little.
+Duration clockAhead(
+  Duration known,
+  DateTime desktop,
+  DateTime sent,
+  DateTime came,
+) {
+  final least = desktop.difference(came);
+  // The stamp leaves out the part of a second.
+  final most = desktop.difference(sent) + const Duration(seconds: 1);
+  if (known < least || most < least) return least;
+  return known > most ? most : known;
+}
+
 /// HTTP client for the desktop's phone listener (wire contract v1 + v2
 /// transport). The desktop dials the phone, so there is no host or port: every
 /// request takes an already-TLS-secured, fingerprint-pinned socket from the
@@ -80,14 +100,14 @@ class KotobaApi {
     if (c != null) return c;
     final p = pool;
     if (p == null) throw StateError('KotobaApi has no pool');
-    return _controlClient = p.createHttpClient(maxConnections: 1);
+    return _controlClient = p.createHttpClient(maxConnections: 1, first: true);
   }
 
   /// The next [hello] gets a client of its own. An aborted request on a
   /// connection that died with the Wi-Fi doesn't always give its place in
   /// the client back, and with one connection every later hello then waited
   /// behind it: the app kept looking for a desktop that was there.
-  void _dropControl() {
+  void freshControl() {
     if (_controlClient == null) return;
     _controlClient!.close(force: true);
     _controlClient = null;
@@ -121,7 +141,8 @@ class KotobaApi {
 
   /// Sends a request. A pooled socket the desktop closed while it sat idle
   /// only shows up as an I/O error on first use, so idempotent requests
-  /// ([retry]) are re-sent on a fresh socket (up to three times).
+  /// ([retry]) are re-sent on a fresh socket (up to three times). A function
+  /// as [jsonBody] is asked each time, once there is a socket.
   Future<HttpClientResponse> _send(
     String method,
     String path, {
@@ -155,15 +176,19 @@ class KotobaApi {
         );
       }
       headers?.forEach(req!.headers.set);
-      if (jsonBody != null) {
-        final bytes = utf8.encode(jsonEncode(jsonBody));
+      final body = jsonBody is Object? Function() ? jsonBody() : jsonBody;
+      if (body != null) {
+        final bytes = utf8.encode(jsonEncode(body));
         req!.headers.contentType = ContentType.json;
         req!.contentLength = bytes.length;
         req!.add(bytes);
       } else if (method != 'GET' && method != 'HEAD') {
         req!.contentLength = 0; // not an empty chunked body
       }
-      return req!.close();
+      final sent = DateTime.now();
+      final res = await req!.close();
+      _noteClock(res.headers.date, sent);
+      return res;
     }
 
     Future<HttpClientResponse> go() async {
@@ -197,13 +222,38 @@ class KotobaApi {
               onTimeout: () {
                 abandoned = true;
                 req?.abort();
-                if (control) _dropControl();
+                if (control) freshControl();
                 throw TimeoutException('Desktop did not answer', timeout);
               },
             ));
     } finally {
       off?.call();
     }
+  }
+
+  /// How far the desktop's clock is ahead of this phone's, by the `Date` of
+  /// its answers.
+  Duration _clockAhead = Duration.zero;
+
+  void _noteClock(DateTime? desktop, DateTime sent) {
+    if (desktop == null) return;
+    _clockAhead = clockAhead(_clockAhead, desktop, sent, DateTime.now());
+  }
+
+  /// A book from the desktop, with `last_active_at` by this phone's clock:
+  /// it is compared with when this phone saved its own place, and with a
+  /// phone that is minutes off the older of the two would win.
+  DocSummary _doc(Map<String, dynamic> j) {
+    final at = DateTime.tryParse(j['last_active_at'] as String? ?? '');
+    if (at == null ||
+        !at.isUtc ||
+        _clockAhead.abs() < const Duration(seconds: 5)) {
+      return DocSummary.fromJson(j);
+    }
+    return DocSummary.fromJson({
+      ...j,
+      'last_active_at': at.subtract(_clockAhead).toIso8601String(),
+    });
   }
 
   /// Asks the desktop for a compressed answer, where it has one (a book's
@@ -230,10 +280,12 @@ class KotobaApi {
     Map<String, String>? query,
     Set<int> ok = const {200, 201, 202, 204},
     bool control = false,
+    CancelToken? cancel,
   }) async {
     final res = await _send(
       method,
       path,
+      cancel: cancel,
       jsonBody: jsonBody,
       headers: method == 'GET' ? _acceptGzip : null,
       timeout: timeout,
@@ -261,10 +313,14 @@ class KotobaApi {
     return PairResult.fromJson(j as Map<String, dynamic>);
   }
 
-  Future<Hello> hello({Duration? timeout}) async {
+  /// [fresh]: this phone lost the desktop and starts over. The desktop then
+  /// closes the sockets from before, which it can't see are dead and which
+  /// keep it from dialing new ones (it has at most 8 per phone).
+  Future<Hello> hello({Duration? timeout, bool fresh = false}) async {
     final j = await _json(
       'GET',
       '/phone/v1/hello',
+      query: {'fresh': fresh ? '1' : '0'},
       timeout: timeout,
       control: true,
     );
@@ -304,7 +360,7 @@ class KotobaApi {
 
   Future<List<DocSummary>> listDocs() async {
     final j = await _json('GET', '/api/docs') as List;
-    return [for (final d in j) DocSummary.fromJson(d as Map<String, dynamic>)];
+    return [for (final d in j) _doc(d as Map<String, dynamic>)];
   }
 
   /// The desktop's collections, in its order (read-only on the phone).
@@ -346,24 +402,23 @@ class KotobaApi {
   // --- the Library's book menu (the desktop card's ⋯ menu) ---
 
   /// "Mark as finished" / "Mark as unfinished".
-  Future<DocSummary> setFinished(String docId, bool finished) async =>
-      DocSummary.fromJson(
-        await _json(
-              'PATCH',
-              '/api/docs/$docId/settings',
-              jsonBody: {'finished': finished},
-              retry: true,
-              timeout: const Duration(seconds: 20),
-            )
-            as Map<String, dynamic>,
-      );
+  Future<DocSummary> setFinished(String docId, bool finished) async => _doc(
+    await _json(
+          'PATCH',
+          '/api/docs/$docId/settings',
+          jsonBody: {'finished': finished},
+          retry: true,
+          timeout: const Duration(seconds: 20),
+        )
+        as Map<String, dynamic>,
+  );
 
   /// "Edit details": only the fields given are sent; an empty author or
   /// series (or a null [seriesIndex] in [update]) clears it on the computer.
   Future<DocSummary> updateDetails(
     String docId,
     Map<String, Object?> update,
-  ) async => DocSummary.fromJson(
+  ) async => _doc(
     await _json(
           'PATCH',
           '/api/docs/$docId/details',
@@ -479,7 +534,7 @@ class KotobaApi {
   /// Timed out like every request a download makes: a request on a
   /// connection that died silently would otherwise wait forever, and the
   /// download with it (it starts every round of a phone download).
-  Future<DocSummary> getDoc(String id) async => DocSummary.fromJson(
+  Future<DocSummary> getDoc(String id) async => _doc(
     await _json('GET', '/api/docs/$id', timeout: const Duration(seconds: 20))
         as Map<String, dynamic>,
   );
@@ -506,7 +561,7 @@ class KotobaApi {
     String docId,
     String engineId,
     String voiceId,
-  ) async => DocSummary.fromJson(
+  ) async => _doc(
     await _json(
           'PATCH',
           '/api/docs/$docId/settings',
@@ -891,17 +946,30 @@ class KotobaApi {
     );
   }
 
+  /// [age]: how long ago this was the place, asked as it is sent: a request
+  /// can wait seconds for a socket. The desktop drops it when the book was
+  /// read on there since (an older one saves it as it comes). [atMs]: the same
+  /// by this phone's clock, which tells two places from here apart.
   Future<void> putPosition(
     String docId,
     String sentenceId,
-    double offsetS,
-  ) async {
+    double offsetS, {
+    Duration Function()? age,
+    int? atMs,
+    CancelToken? cancel,
+  }) async {
     await _json(
       'PUT',
       '/api/docs/$docId/position',
-      jsonBody: {
+      // Every later place waits for this one.
+      timeout: const Duration(seconds: 10),
+      cancel: cancel,
+      jsonBody: () => {
         'position_sentence_id': sentenceId,
         'position_offset_s': offsetS,
+        if (age != null) 'age_s': age().inMilliseconds / 1000,
+        'at_ms': ?atMs,
+        'client': _started,
       },
     );
   }
@@ -1444,7 +1512,7 @@ class KotobaApi {
       if (res.statusCode != 200 && res.statusCode != 201) {
         throw ApiException(res.statusCode, body);
       }
-      return DocSummary.fromJson(jsonDecode(body) as Map<String, dynamic>);
+      return _doc(jsonDecode(body) as Map<String, dynamic>);
     } catch (e) {
       // An abort surfaces as an arbitrary I/O error; the caller cares that it
       // was a cancel.

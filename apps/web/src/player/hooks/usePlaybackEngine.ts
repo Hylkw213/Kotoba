@@ -32,6 +32,7 @@ import {
 } from "../playerRuntime";
 import { chunkForSentence, hasPlayableAfter, sentenceRangesForChunk } from "../textIndex";
 import { play } from "../playerActions";
+import { settleAt } from "./usePositionPersistence";
 import { ensurePrefetcherForSettings, refreshChunkDurations } from "./usePrefetch";
 
 /** `MediaElementEngine`'s `mediaSourceFactory` dependency -- reads the
@@ -350,6 +351,7 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
       defaultStartChunk(chunks, blockMap, { ...(getSkipPrefs() ?? doc), start_sentence_id: doc.start_sentence_id });
     if (startChunk) {
       engine.primeAt(startChunk.id, doc.position_sentence_id ? doc.position_offset_s : 0);
+      settleAt(rt, doc.id, { chunkId: startChunk.id, offsetS: doc.position_sentence_id ? doc.position_offset_s : 0 });
       if (doc.position_sentence_id && doc.reading_progress === 1) rt.playFrom = "start";
       // Seed the store's highlight directly: the Highlighter's rAF loop is
       // already running but nothing has been appended yet, so

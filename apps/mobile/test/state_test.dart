@@ -405,6 +405,98 @@ void main() {
       expect(await run('2026-11-13T01:00:00Z'), (1, false));
     });
 
+    test('a late push says how old the place is', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = PlayerStore(await SharedPreferences.getInstance());
+      final api = _PutApi(() {});
+      final s = PositionSyncer(store: store, api: () => api, now: () => now);
+      await store.savePending(old);
+      await s.flush();
+      expect(
+        api.lastAge!.inMilliseconds,
+        now.millisecondsSinceEpoch - old.atMs,
+      );
+    });
+
+    test('a request on a connection that died is given up once there is a new '
+        'one', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = PlayerStore(await SharedPreferences.getInstance());
+      final api = _HangingApi();
+      final s = PositionSyncer(store: store, api: () => api);
+      PendingPosition at(String sentence) => PendingPosition(
+        docId: 'a',
+        sentenceId: sentence,
+        offsetS: 1,
+        atMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      final first = s.push(at('s1')); // never answered
+      await pumpEventQueue();
+      final second = s.push(at('s2')); // waits for it
+      await pumpEventQueue();
+      expect(api.sent, ['s1']);
+      await s.flush(reconnected: true);
+      await (first, second).wait;
+      expect(api.sent, ['s1', 's2']);
+      expect(store.pending(), isEmpty);
+    });
+
+    test('a place the desktop could not save is tried again by itself', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = PlayerStore(await SharedPreferences.getInstance());
+      var puts = 0;
+      final api = _PutApi(() {
+        if (++puts < 3) throw ApiException(502, 'the api restarts');
+      });
+      final s = PositionSyncer(
+        store: store,
+        api: () => api,
+        retryMin: const Duration(milliseconds: 5),
+        now: () => now,
+      );
+      addTearDown(s.dispose);
+      await s.push(
+        PendingPosition(
+          docId: 'a',
+          sentenceId: 's',
+          offsetS: 1,
+          atMs: now.millisecondsSinceEpoch,
+        ),
+      );
+      expect(store.pending(), hasLength(1));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(puts, 3);
+      expect(store.pending(), isEmpty);
+    });
+
+    test('the connection is held while a place is sent', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = PlayerStore(await SharedPreferences.getInstance());
+      var holds = 0, heldAtPut = 0;
+      final api = _PutApi(() => heldAtPut = holds);
+      final s = PositionSyncer(
+        store: store,
+        api: () => api,
+        hold: () {
+          holds++;
+          return () => holds--;
+        },
+        now: () => now,
+      );
+      final sent = s.push(
+        PendingPosition(
+          docId: 'a',
+          sentenceId: 's',
+          offsetS: 1,
+          atMs: now.millisecondsSinceEpoch,
+        ),
+      );
+      expect(holds, 1); // at once: the app is being left
+      await sent;
+      expect(heldAtPut, 1);
+      expect(holds, 0);
+    });
+
     test('desktop time without a zone is read as UTC', () {
       expect(
         shouldPushPending(
@@ -429,6 +521,7 @@ class _PutApi extends KotobaApi {
   _PutApi(this.onPut) : super();
   final void Function() onPut;
   String? lastActiveAt;
+  Duration? lastAge;
   @override
   Future<DocSummary> getDoc(String id) async => DocSummary(
     id: id,
@@ -443,6 +536,29 @@ class _PutApi extends KotobaApi {
   Future<void> putPosition(
     String docId,
     String sentenceId,
-    double offsetS,
-  ) async => onPut();
+    double offsetS, {
+    Duration Function()? age,
+    int? atMs,
+    CancelToken? cancel,
+  }) async {
+    lastAge = age?.call();
+    onPut();
+  }
+}
+
+/// Never answers the first place.
+class _HangingApi extends KotobaApi {
+  final sent = <String>[];
+  @override
+  Future<void> putPosition(
+    String docId,
+    String sentenceId,
+    double offsetS, {
+    Duration Function()? age,
+    int? atMs,
+    CancelToken? cancel,
+  }) {
+    sent.add(sentenceId);
+    return sent.length == 1 ? Completer<void>().future : Future.value();
+  }
 }

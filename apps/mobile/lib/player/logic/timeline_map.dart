@@ -64,6 +64,25 @@ class TimelineMap {
     return SegmentHit(s, ms - s.startMs); // after the last segment
   }
 
+  /// The sentence that names a place in [segment]. A long sentence is split
+  /// over several segments, and [msForSentence] (like the desktop) finds the
+  /// first of them: a place in a later one is named by the first sentence
+  /// that begins there. When none does (the middle of a very long sentence),
+  /// or that is the last one (the api takes it for the end of the book),
+  /// [sentenceId] itself.
+  String anchorSentence(TimelineSegment segment, String sentenceId) {
+    final i = segments.indexOf(segment);
+    if (i < 1) return sentenceId;
+    final before = segments[i - 1].sentenceIds;
+    if (!before.contains(sentenceId)) return sentenceId;
+    for (final id in segment.sentenceIds) {
+      if (before.contains(id)) continue;
+      final end = i == segments.length - 1 && id == segment.sentenceIds.last;
+      return end ? sentenceId : id;
+    }
+    return sentenceId;
+  }
+
   /// Reverse: time for a sentence id + offset, clamped into the segment.
   /// Null when the sentence is not in the timeline.
   int? msForSentence(String sentenceId, double offsetS) {
