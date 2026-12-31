@@ -492,6 +492,12 @@ class GenerationState(BaseModel):
     # it outranks the queue (see Scheduler._doc_rank_key), so the panel
     # says so explicitly rather than leaving the user to infer it.
     playing_doc_id: str | None
+    # The queued book that goes first because it is listened to, wherever it is
+    # in the queue. Also for a moment after a pause, unlike `playing_doc_id`.
+    listened_doc_id: str | None = None
+    # Whether "Prepare now" can put another book first at this moment. Not
+    # while a queued book is listened to on the CPU: that one is prepared alone.
+    can_prepare_now: bool = True
     items: list[GenerationItem]  # queue order; items[i].position == i
     # The playing-but-UNQUEUED doc's own progress, when the scheduler is
     # actively synthesizing it purely because the user is listening right

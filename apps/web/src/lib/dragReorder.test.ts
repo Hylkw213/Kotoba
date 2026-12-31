@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropPlace, placeOf, type CardBox } from "./dragReorder";
+import { dropIndex, dropPlace, placeOf, type CardBox } from "./dragReorder";
 import { reordered } from "./ownOrder";
 
 /** Two lines of three cards, 100 x 150, 20 apart. */
@@ -11,6 +11,15 @@ describe("dragging cards into order", () => {
     expect(dropPlace(cards, 0, 70, 0)).toBe(1);
     expect(dropPlace(cards, 0, 120, 170)).toBe(4);
     expect(dropPlace(cards, 5, -9000, -9000)).toBe(0);
+  });
+
+  it("passes a row at its middle, and a taller one (the Queue's banner) sooner", () => {
+    const rows = [{ top: 0, height: 170 }, { top: 200, height: 80 }, { top: 280, height: 80 }];
+    expect(dropIndex(rows, 1, -65)).toBe(1);
+    expect(dropIndex(rows, 1, -75)).toBe(0);
+    expect(dropIndex(rows, 2, -39)).toBe(2);
+    expect(dropIndex(rows, 2, -41)).toBe(1);
+    expect(dropIndex(rows, 1, 41)).toBe(2);
   });
 
   it("makes the cards in between move up one place", () => {

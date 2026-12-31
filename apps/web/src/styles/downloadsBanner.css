@@ -16,6 +16,12 @@
   isolation: isolate;
 }
 
+/* A row dragged up from Up next would be prepared first if dropped now. */
+.dl-hero-place[data-drop-here] > .dl-hero {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 /* Steam's download banner: the cover, blurred, fills the band from the left
  * and fades into a dark panel on the right where the stats sit. The band is
  * dark in both themes, like Steam's, so the text on it is light. */
@@ -75,94 +81,6 @@
   display: flex;
   align-items: flex-start;
   gap: var(--space-8);
-}
-
-/* Several books at once: a one-line header, then each book on the shared
- * row grid. The card's 8px inset plus the rows' 8px puts covers, titles and
- * the menu column exactly where the Up next rows below have them, and keeps
- * a row's hover inside the card with an even margin. */
-.dl-hero-group {
-  gap: var(--space-2);
-  min-height: 0;
-  padding: var(--space-4);
-}
-
-.dl-group-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4) var(--space-9);
-  min-height: 48px;
-  /* Content edge on the rows' 16px; the pause button lines up with the
-   * menu column's 32px. */
-  padding: var(--space-4) var(--space-4) 0;
-}
-
-.dl-group-heading {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-6);
-}
-
-/* Same level as the "Up next" and "Completed" headings below the card. */
-.dl-hero-title.dl-hero-group-title {
-  margin: 0;
-  font-size: var(--font-size-xl);
-  line-height: var(--leading-tight);
-  letter-spacing: -0.01em;
-}
-
-.dl-group-head .dl-stats {
-  padding-top: 0;
-}
-
-.dl-group-head .dl-stat {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-3);
-}
-
-.dl-group-head .dl-stat-label {
-  font-size: var(--font-size-sm);
-  font-weight: var(--weight-regular);
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.dl-group-head .dl-stat-value {
-  margin-top: 0;
-  font-size: var(--font-size-md);
-}
-
-.dl-group-head .dl-hero-pause {
-  flex: none;
-}
-
-.dl-hero-reason.dl-group-held {
-  flex-basis: 100%;
-  margin-top: 0;
-}
-
-.dl-hero-list .dl-row {
-  padding-inline: var(--space-4);
-}/* Row menus open downward inside the banner (the single-book banner's open
- * upward from its bottom corner). */
-.dl-hero.dl-hero-group .dl-menu {
-  top: 100%;
-  bottom: auto;
-}
-
-@media (max-width: 720px) {
-  .dl-group-head {
-    flex-wrap: wrap;
-  }
-
-  .dl-group-head .dl-stats {
-    order: 3;
-    flex-basis: 100%;
-  }
 }
 
 .dl-hero-text {

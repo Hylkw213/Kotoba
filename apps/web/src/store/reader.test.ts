@@ -955,6 +955,8 @@ describe("generation queue (M11)", () => {
           paused: false,
       vram_pressure: false,
       downloads_paused: false,
+      can_prepare_now: true,
+      listened_doc_id: null,
       active_doc_id: "doc-a",
       playing_doc_id: null,
       items: [

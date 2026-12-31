@@ -100,3 +100,45 @@ The pool prepares one queued book at a time, and every engine works on it.
   until other apps leave room for what they held then: kept at that
   number, they stopped and started without end. A value stored before now means that many
   engines, where it used to mean "up to".
+
+## Amendment (2026-12-31): the queued book being listened to goes first
+
+"The playing book is unchanged" above meant that listening to a queued book
+made it slower: replica 0 alone went on with it, from the reading position,
+and every other engine left for the next book in the queue. What lay before
+the position waited until nothing else was queued.
+
+Now a queued book that is being listened to is the current book, wherever it
+is in the queue (`QueueSelector.listened_book`). Every engine works on it,
+from the reading position on and then what lies before it, and the other
+books, also those of another voice model, wait until it is done. Replica 0
+still tries what the listener asked for first. When the listener pauses, queue
+order counts again. Unchanged: a stream/save book only gets its buffer (ADR
+33), and "Pause all downloads" keeps the pool off the playing book too.
+
+The same goes for a book moved to the top of the queue: an instance lets go of
+its claim as soon as its book isn't the current one (`QueueSelector.may_claim`),
+where it used to finish that book first.
+
+## Amendment (2026-12-31): "Prepare now"
+
+Someone hours ahead in what they listen to wants the next book made, not the
+rest of this one. "Prepare now" (`POST /api/generation/now/{doc_id}`,
+`QueueSelector.forced_book`) puts a book first, also before the one being
+listened to. That one then gets the same buffer as a stream/save book (ADR 33):
+replica 0 refills it to 15 minutes when it falls below 5, before anything else,
+and the other engines stay on the book asked for. So the buffer doesn't run out
+and needs no warning; with one engine that engine does both, the listener first.
+
+On the CPU the book listened to is prepared alone: a second one would take the
+processor from what is heard next. The button is off there while listening, and
+a book asked for earlier waits for a pause. Putting another book at the top of
+the queue takes "Prepare now" back. "Prepare next" doesn't: it puts a book right after the
+one being prepared. "On the CPU" means a voice that stays there, not one that
+only starts there before it moves to the graphics card (ADR 56). It isn't stored: after a restart the book is
+still at the top of the queue.
+
+Two things keep the engines from changing books for nothing: a queued book still
+goes first for a minute after a pause, while nothing else is played
+(`LISTENING_GRACE_S`), and a voice that hasn't answered for half a minute
+(`ENGINE_DOWN_S`) is passed over, so the books of another voice go on.

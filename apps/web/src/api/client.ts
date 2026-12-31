@@ -741,6 +741,12 @@ export function setDownloadsPaused(paused: boolean): Promise<GenerationState> {
   });
 }
 
+/** "Prepare now": first in the queue, also before the book being listened to
+ * (that one keeps its buffer). */
+export function prepareGenerationNow(docId: string): Promise<GenerationState> {
+  return request<GenerationState>(`/api/generation/now/${encodeURIComponent(docId)}`, { method: "POST" });
+}
+
 export function dequeueGeneration(docId: string): Promise<GenerationState> {
   return request<GenerationState>(`/api/generation/queue/${encodeURIComponent(docId)}`, {
     method: "DELETE",

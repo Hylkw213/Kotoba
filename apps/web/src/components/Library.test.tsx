@@ -80,6 +80,8 @@ function generationWith(
     paused: false,
     vram_pressure: false,
     downloads_paused: false,
+    can_prepare_now: true,
+    listened_doc_id: null,
     active_doc_id: item ? item.doc_id : null,
     playing_doc_id: null,
     items: item

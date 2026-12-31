@@ -21,15 +21,16 @@ export interface CardBox extends RowBox {
 export type ReorderLayout = "list" | "row" | "grid";
 
 /** Where row `from` lands after being dragged `dy` px: it passes a
- * neighbour once its leading edge is over that neighbour's middle. */
+ * neighbour once its leading edge is over that neighbour's middle, or its own
+ * middle is over a neighbour that is taller (the Queue's banner). */
 export function dropIndex(rows: RowBox[], from: number, dy: number): number {
   const top = rows[from].top + dy;
   const bottom = top + rows[from].height;
-  const middle = (r: RowBox) => r.top + r.height / 2;
+  const half = (r: RowBox) => Math.min(r.height, rows[from].height) / 2;
   if (dy < 0) {
-    for (let i = 0; i < from; i++) if (top < middle(rows[i])) return i;
+    for (let i = 0; i < from; i++) if (top < rows[i].top + rows[i].height - half(rows[i])) return i;
   } else {
-    for (let i = rows.length - 1; i > from; i--) if (bottom > middle(rows[i])) return i;
+    for (let i = rows.length - 1; i > from; i--) if (bottom > rows[i].top + half(rows[i])) return i;
   }
   return from;
 }
@@ -217,5 +218,7 @@ export function useDragReorder(
     };
   };
 
-  return { rowProps, dragging: drag != null };
+  // The row whose place the dragged one would take if dropped now.
+  const overId = drag && drag.to !== drag.from ? ids[drag.to] : null;
+  return { rowProps, dragging: drag != null, overId };
 }

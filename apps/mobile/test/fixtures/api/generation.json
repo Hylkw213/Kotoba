@@ -9,6 +9,8 @@
   },
   "active_doc_id": "active_doc_id-389",
   "playing_doc_id": "playing_doc_id-843",
+  "listened_doc_id": "listened_doc_id-32",
+  "can_prepare_now": false,
   "items": [
     {
       "doc_id": "doc_id-438",

@@ -200,9 +200,13 @@ async def enqueue(
     doesn't say) is the whole book too, but leaves a book already in the
     queue as it was asked for."""
     db: Database = app.state.db
+    if position == 0:
+        position = await _next_place(app, [doc_id])
     async with db.transaction() as tx:
         added = await enqueue_tx(tx, doc_id, position, from_position=from_position)
 
+    if position == 0:
+        _first_is(app, [doc_id])
     if added or position is not None or from_position is not None:
         app.state.scheduler.retarget(doc_id)
         # Every part may be there already (made before, or by listening
@@ -229,11 +233,15 @@ async def enqueue_many(
     `enqueue`, each book from its own position. Returns the ids taken, in
     the order given."""
     db: Database = app.state.db
+    if position == 0:
+        position = await _next_place(app, doc_ids)
     async with db.transaction() as tx:
         valid = await _enqueue_many(tx, doc_ids, position, from_position)
     if not valid:
         return []
 
+    if position == 0:
+        _first_is(app, valid[:1])
     for doc_id in valid:
         app.state.scheduler.retarget(doc_id)
         await app.state.scheduler.complete_if_finished(doc_id)  # see `enqueue`
@@ -303,7 +311,48 @@ async def reorder(app: FastAPI, doc_ids: list[str]) -> None:
         unnamed = [d for d in currently_queued if d not in named_set]
 
         await _renormalize(tx, named + unnamed)
+    _first_is(app, (named + unnamed)[:1])
     app.state.scheduler.wake_all_engines()
+
+
+async def _next_place(app: FastAPI, doc_ids: list[str]) -> int:
+    """Where "Prepare next" (position 0) puts books: right after the one being
+    prepared, which it doesn't interrupt ("Prepare now" does). At the top when
+    nothing is, or when that one goes first because it is listened to, from
+    further down the queue."""
+    scheduler = app.state.scheduler
+    queue = scheduler._queue
+    async with app.state.db.transaction() as tx:
+        rest = [d for d in await _queued_doc_ids(tx) if d not in doc_ids]
+    # Never before a "Prepare now", also while that waits: for a pause, say.
+    first = int(bool(rest) and rest[0] == scheduler.forced_doc_id)
+    book = await queue.current_book()
+    if book is None or book["id"] not in rest or book["id"] not in scheduler.active_doc_ids():
+        return first
+    at = rest.index(book["id"])
+    listened = await queue.listened_book()
+    return first if at > 0 and listened is not None and listened["id"] == book["id"] else at + 1
+
+
+def _first_is(app: FastAPI, first: list[str]) -> None:
+    """Another book was put at the top of the queue: that takes back an
+    earlier "Prepare now"."""
+    forced = app.state.scheduler.forced_doc_id
+    if forced is not None and first and first[0] != forced:
+        app.state.scheduler.prepare_now(None)
+
+
+async def prepare_now(app: FastAPI, doc_id: str) -> None:
+    """"Prepare now": to the top of the queue, and before a book that is being
+    listened to (`Scheduler.prepare_now`). Only a book in the queue: the page
+    can be behind, and one that just finished must not be made again."""
+    async with app.state.db.transaction() as tx:
+        queued = await _queued_doc_ids(tx)
+        if doc_id not in queued:
+            return
+        await _renormalize(tx, [doc_id, *(d for d in queued if d != doc_id)])
+    app.state.scheduler.prepare_now(doc_id)
+    app.state.scheduler.retarget(doc_id)
 
 
 async def _generation_item(
@@ -390,14 +439,32 @@ async def queue_state(app: FastAPI) -> GenerationState:
     def voice_down(engine_id: str) -> bool:
         return (engines.get_cached(engine_id) or {}).get("availability") == "unreachable"
 
+    # One book at a time (ADR 36): the one asked for with "Prepare now", else
+    # the one listened to, else the first in the queue. The last parts of the
+    # book it took over from can still be under way; that one reads "queued"
+    # again at once. While downloads are paused
+    # only the playing doc may read "generating" (it is still synthesized for
+    # live playback); a queued book never does, grace window or not.
+    active_queued = [
+        row["id"] for row in rows if row["id"] in active_ids and (not downloads_paused or row["id"] == playing_doc_id)
+    ]
+    listened = await scheduler._queue.listened_book()
+    forced = await scheduler._queue.forced_book()
+    if forced is not None:
+        # Not the listener's book while its buffer is topped up. Unless
+        # nothing can be made for the other one now.
+        waits = voice_down(forced["engine_id"]) or engines.books_wait(forced["engine_id"])
+        between = playing_doc_id in active_queued and not waits
+        generating_id = forced["id"] if forced["id"] in active_queued or between else None
+    elif listened is not None and listened["id"] in active_queued:
+        generating_id = listened["id"]
+    else:
+        generating_id = playing_doc_id if playing_doc_id in active_queued else next(iter(active_queued), None)
+
     items: list[GenerationItem] = []
     remaining_total = 0
     for position, row in enumerate(rows):
-        # While downloads are paused only the playing doc may read
-        # "generating" (it is still synthesized for live playback); a
-        # queued book never does, grace window or not.
-        generating = row["id"] in active_ids and (not downloads_paused or row["id"] == playing_doc_id)
-        state = "generating" if generating else "queued"
+        state = "generating" if row["id"] == generating_id else "queued"
         item = await _generation_item(db, row, position, state, rate, voice_down(row["engine_id"]))
         if item.state != "failed":
             remaining_total += item.remaining
@@ -435,7 +502,7 @@ async def queue_state(app: FastAPI) -> GenerationState:
     # the queue, `Scheduler._doc_rank_key`), else the lowest-position
     # queued item that's active, else None when nothing is being
     # synthesized right now at all.
-    if playing_doc_id is not None and playing_doc_id in active_ids:
+    if playing_doc_id is not None and playing_doc_id in active_ids and (forced is None or generating_id is None):
         active_doc_id: str | None = playing_doc_id
     else:
         active_doc_id = next((item.doc_id for item in items if item.state == "generating"), None)
@@ -447,6 +514,8 @@ async def queue_state(app: FastAPI) -> GenerationState:
         disk_full=disk_space.current(),
         active_doc_id=active_doc_id,
         playing_doc_id=playing_doc_id,
+        listened_doc_id=listened["id"] if listened is not None else None,
+        can_prepare_now=listened is None or not scheduler._queue.one_at_a_time(listened),
         items=items,
         playing_item=playing_item,
         rate_chunks_per_s=rate,
