@@ -173,6 +173,7 @@ class VoiceModels:
         self._packages_pct: float | None = None
         self._packages_error: str | None = None
         engines.on_demand = self.need
+        engines.being_started = self._starting
 
     async def start(self) -> None:
         """At startup nothing needs a voice model yet: every one is parked

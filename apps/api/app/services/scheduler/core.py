@@ -46,6 +46,8 @@ class Scheduler:
         # doc_id -> time.monotonic() of the last priority()/resume(): the
         # "currently playing" mark (see PLAYING_TTL_S).
         self._playing: dict[str, float] = {}
+        # doc_id -> time.monotonic() of its last pause (see `is_listening`).
+        self._paused_at: dict[str, float] = {}
         # Called with a doc id when it newly becomes the playing doc (see
         # `add_activation_listener`).
         self._activation_listeners: list[Callable[[str], None]] = []
@@ -68,6 +70,7 @@ class Scheduler:
         self._queue = QueueSelector(
             db, engines,
             is_playing=self.is_playing,
+            is_listening=self.is_listening,
             priority=self._priority,
             active_order=self._active_order,
             claimed_docs=self._claimed_docs,
@@ -201,6 +204,8 @@ class Scheduler:
     def pause(self, doc_id: str) -> None:
         """The client stopped playing `doc_id`: drop its playing mark. A doc
         opted into background synthesis keeps going regardless."""
+        if self.is_playing(doc_id):
+            self._paused_at = {doc_id: time.monotonic()}  # only the last one counts
         self._playing.pop(doc_id, None)
 
     def resume(self, doc_id: str) -> None:
@@ -219,6 +224,18 @@ class Scheduler:
             self._playing.pop(doc_id, None)
             return False
         return True
+
+    def is_listening(self, doc_id: str) -> bool:
+        """Playing, or paused less than `LISTENING_GRACE_S` ago with nothing
+        else playing since."""
+        if self.is_playing(doc_id):
+            return True
+        at = self._paused_at.get(doc_id)
+        return (
+            at is not None
+            and time.monotonic() - at <= tunables.LISTENING_GRACE_S
+            and self.playing_doc_id() is None
+        )
 
     def playing_doc_id(self) -> str | None:
         """The doc being listened to right now, if any -- a *global* notion
@@ -267,6 +284,7 @@ class Scheduler:
         self._deleted_docs.pop(doc_id, None)
         self._deleted_docs[doc_id] = None
         self._playing.pop(doc_id, None)
+        self._paused_at.pop(doc_id, None)
         self._evict_deleted_docs()
         self.invalidate_doc(doc_id)
         for reserved in self._reserved.values():
@@ -412,6 +430,18 @@ class Scheduler:
         """Whether "Pause all downloads" is on (cached `settings.downloads_
         paused`); read by `services/generation.py::queue_state`."""
         return self._queue.downloads_paused
+
+    def prepare_now(self, doc_id: str | None) -> None:
+        """Puts a queued book before everything, also before the one being
+        listened to, which then only keeps its buffer
+        (`QueueSelector.forced_book`). None: the usual order again. In memory
+        only: after a restart its place at the top of the queue is left."""
+        self._queue.forced_doc_id = doc_id
+        self._dispatcher.wake_all()
+
+    @property
+    def forced_doc_id(self) -> str | None:
+        return self._queue.forced_doc_id
 
     def set_downloads_paused(self, value: bool) -> None:
         """Updates the cached global `downloads_paused` setting and wakes

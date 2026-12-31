@@ -46,21 +46,22 @@
 /* ---------- left: cover + title + sub + status ---------- */
 
 .player-bar-left {
-  position: relative;
   min-width: 0;
-  display: flex;
+  display: grid;
+  /* The book and its status line share the first column, which is as wide as
+   * the longer of the two: the bookmark button sits right after them. */
+  grid-template-columns: minmax(0, max-content) auto;
   align-items: center;
-  gap: var(--space-4);
+  column-gap: var(--space-4);
 }
 
 .player-bar-left > .player-bar-now {
-  flex: 0 1 auto;
+  grid-area: 1 / 1;
 }
 
-/* Bookmark this sentence: at the end of the book zone. */
+/* Bookmark this sentence: right after the book. */
 .player-bar-left > .player-bar-icon {
-  flex: none;
-  margin-left: auto;
+  grid-area: 1 / 2;
 }
 
 .player-bar-now {
@@ -109,10 +110,10 @@
 }
 
 .player-bar-status {
-  position: absolute;
-  left: 68px;
-  right: 40px; /* clear of the bookmark button */
-  top: 50%;
+  grid-area: 1 / 1;
+  position: relative;
+  top: 8px;
+  margin-left: 68px; /* past the cover */
   display: flex;
   align-items: center;
   gap: var(--space-4);
@@ -122,7 +123,7 @@
 }
 
 .player-bar-left.has-sub .player-bar-status {
-  top: calc(50% + 8px);
+  top: 16px;
 }
 
 .player-bar-status > span,
@@ -497,7 +498,7 @@
   }
   /* a failure must stay reachable, so its Retry line survives */
   .player-bar-left.has-sub .player-bar-status {
-    top: 50%;
+    top: 8px;
   }
   .player-bar-left.has-status .player-bar-meta {
     padding-bottom: 0;

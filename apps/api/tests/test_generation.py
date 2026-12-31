@@ -17,6 +17,7 @@ queue, not extraction.
 
 from __future__ import annotations
 
+import time
 import re
 
 import asyncio
@@ -186,7 +187,10 @@ async def test_enqueue_appends_and_position_zero_generates_next(client):
     r = await client.post("/api/generation/queue", json={"doc_id": "doc-2"})
     assert [i["doc_id"] for i in r.json()["items"]] == ["doc-1", "doc-2"]
 
-    # position=0 -- "Generate next" -- puts doc-3 first, shifting the rest down.
+    # position=0 -- "Generate next" -- puts doc-3 first, shifting the rest
+    # down, while nothing is being made (after that book otherwise:
+    # `test_prepare_next_comes_after_the_book_being_prepared`).
+    client.app.state.scheduler.active_doc_ids = lambda: set()
     r = await client.post("/api/generation/queue", json={"doc_id": "doc-3", "position": 0})
     body = r.json()
     assert [i["doc_id"] for i in body["items"]] == ["doc-3", "doc-1", "doc-2"]
@@ -470,6 +474,129 @@ async def test_get_generation_marks_item_generating_from_observed_active_doc_ids
     assert body["active_doc_id"] == "doc-2"
 
 
+async def test_get_generation_never_shows_two_books_being_prepared(client):
+    """The last parts of the book another one took over from are still under
+    way: only the one listened to, else the first in the queue, reads
+    "generating"."""
+    db = client.app.state.db
+    for doc_id in ("doc-1", "doc-2"):
+        await _seed_doc(db, doc_id)
+        await client.post("/api/generation/queue", json={"doc_id": doc_id})
+    client.app.state.scheduler.active_doc_ids = lambda: {"doc-1", "doc-2"}
+
+    async def generating() -> list[str]:
+        body = (await client.get("/api/generation")).json()
+        return [i["doc_id"] for i in body["items"] if i["state"] == "generating"]
+
+    assert await generating() == ["doc-1"]
+    client.app.state.scheduler.playing_doc_id = lambda: "doc-2"
+    assert await generating() == ["doc-2"]
+
+
+async def test_a_book_that_was_just_paused_still_reads_as_the_one_listened_to(client):
+    """The page leaves it in its place in the queue: it goes first from there."""
+    db = client.app.state.db
+    for doc_id in ("doc-1", "doc-2"):
+        await _seed_doc(db, doc_id)
+        await client.post("/api/generation/queue", json={"doc_id": doc_id})
+    scheduler = client.app.state.scheduler
+    assert (await client.get("/api/generation")).json()["listened_doc_id"] is None
+    scheduler._playing["doc-2"] = time.monotonic()
+    assert (await client.get("/api/generation")).json()["listened_doc_id"] == "doc-2"
+    scheduler.pause("doc-2")
+    body = (await client.get("/api/generation")).json()
+    assert body["playing_doc_id"] is None and body["listened_doc_id"] == "doc-2"
+
+
+async def test_prepare_now_puts_a_book_before_the_one_being_listened_to(client, monkeypatch):
+    app = client.app
+    db = app.state.db
+    for doc_id in ("doc-1", "doc-2", "doc-3"):
+        await _seed_doc(db, doc_id)
+        await client.post("/api/generation/queue", json={"doc_id": doc_id})
+    sched = app.state.scheduler
+    on_cpu = False
+    monkeypatch.setattr(app.state.engines, "stays_on_cpu", lambda _instance_id: on_cpu)
+    monkeypatch.setattr(sched, "active_doc_ids", lambda: {"doc-1", "doc-2"})
+    sched._playing["doc-1"] = time.monotonic()
+
+    body = (await client.post("/api/generation/now/doc-2")).json()
+    assert [(i["doc_id"], i["state"]) for i in body["items"]] == [
+        ("doc-2", "generating"), ("doc-1", "queued"), ("doc-3", "queued"),
+    ]
+    assert body["active_doc_id"] == "doc-2" and body["can_prepare_now"] is True
+
+    # On the CPU only the book that is listened to.
+    on_cpu = True
+    body = (await client.get("/api/generation")).json()
+    assert body["can_prepare_now"] is False and body["active_doc_id"] == "doc-1"
+    on_cpu = False
+
+    # Another order of the others keeps it; another book on top takes it back.
+    await client.post("/api/generation/order", json={"doc_ids": ["doc-2", "doc-3", "doc-1"]})
+    assert sched.forced_doc_id == "doc-2"
+    body = (await client.post("/api/generation/order", json={"doc_ids": ["doc-3", "doc-2", "doc-1"]})).json()
+    assert sched.forced_doc_id is None and body["active_doc_id"] == "doc-1"
+
+    assert (await client.post("/api/generation/now/nope")).status_code == 404
+
+
+async def test_prepare_now_leaves_a_book_that_just_finished_alone(client):
+    """The page can be behind: it went back in the queue, as a whole book."""
+    await _seed_doc(client.app.state.db, "doc-1")
+    body = (await client.post("/api/generation/now/doc-1")).json()
+    assert body["items"] == [] and client.app.state.scheduler.forced_doc_id is None
+
+
+async def test_prepare_next_comes_after_the_book_being_prepared(client, monkeypatch):
+    """It used to go before it, which stops that book halfway."""
+    app = client.app
+    for doc_id in ("doc-1", "doc-2", "doc-3"):
+        await _seed_doc(app.state.db, doc_id)
+        await client.post("/api/generation/queue", json={"doc_id": doc_id})
+    monkeypatch.setattr(app.state.scheduler, "active_doc_ids", lambda: {"doc-1"})
+    await client.post("/api/generation/queue", json={"doc_id": "doc-3", "position": 0})
+    assert await _queue_ids(client) == ["doc-1", "doc-3", "doc-2"]
+    await client.post("/api/generation/queue/batch", json={"doc_ids": ["doc-2"], "position": 0})
+    assert await _queue_ids(client) == ["doc-1", "doc-2", "doc-3"]
+    # Also when a book that couldn't be finished is at the top.
+    monkeypatch.setattr(app.state.scheduler, "active_doc_ids", lambda: {"doc-2"})
+    real = app.state.scheduler._queue.is_stuck
+
+    async def stuck(doc) -> bool:
+        return doc["id"] == "doc-1" or await real(doc)
+
+    monkeypatch.setattr(app.state.scheduler._queue, "is_stuck", stuck)
+    await client.post("/api/generation/queue", json={"doc_id": "doc-3", "position": 0})
+    assert await _queue_ids(client) == ["doc-1", "doc-2", "doc-3"]
+    # And "Prepare now" had been asked for that one.
+    app.state.scheduler.prepare_now("doc-1")
+    await client.post("/api/generation/queue", json={"doc_id": "doc-3", "position": 0})
+    assert await _queue_ids(client) == ["doc-1", "doc-2", "doc-3"]
+    # Nor does it take back "Prepare now", also not while downloads are paused.
+    await client.put("/api/generation/paused", json={"paused": True})
+    await client.post("/api/generation/now/doc-2")
+    monkeypatch.setattr(app.state.scheduler, "active_doc_ids", lambda: set())
+    await client.post("/api/generation/queue", json={"doc_id": "doc-3", "position": 0})
+    assert await _queue_ids(client) == ["doc-2", "doc-3", "doc-1"]
+    assert app.state.scheduler.forced_doc_id == "doc-2"
+
+
+async def test_a_book_whose_voice_is_down_isnt_shown_as_being_prepared(client, monkeypatch):
+    app = client.app
+    for doc_id in ("doc-1", "doc-2"):
+        await _seed_doc(app.state.db, doc_id)
+        await client.post("/api/generation/queue", json={"doc_id": doc_id})
+    sched = app.state.scheduler
+    monkeypatch.setattr(app.state.engines, "stays_on_cpu", lambda _engine_id: False)
+    monkeypatch.setattr(app.state.engines, "books_wait", lambda _instance_id: True)
+    monkeypatch.setattr(sched, "active_doc_ids", lambda: {"doc-1"})
+    sched._playing["doc-1"] = time.monotonic()
+    body = (await client.post("/api/generation/now/doc-2")).json()
+    assert [i["state"] for i in body["items"]] == ["queued", "queued"]
+    assert body["active_doc_id"] == "doc-1"
+
+
 async def test_get_generation_position_zero_alone_does_not_imply_generating(client):
     """Spec bug #2: position 0 alone must NOT read "generating" once
     nothing is actually dispatching (e.g. paused/vram_pressure, or simply
@@ -689,6 +816,7 @@ async def test_batch_enqueue_position_zero_goes_first_and_moves_queued(client):
     for d in ("a", "b"):
         await client.post("/api/generation/queue", json={"doc_id": d})
 
+    client.app.state.scheduler.active_doc_ids = lambda: set()  # nothing is being made
     r = await client.post("/api/generation/queue/batch", json={"doc_ids": ["c", "b", "d"], "position": 0})
     body = r.json()
     assert [i["doc_id"] for i in body["items"]] == ["c", "b", "d", "a"]

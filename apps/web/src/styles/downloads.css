@@ -92,27 +92,6 @@
   flex: 0 0 32px;
 }
 
-.dl-preparing-progress {
-  flex: 0 0 220px;
-  display: flex;
-  align-items: center;
-  gap: var(--space-6);
-}
-
-.dl-preparing-pct {
-  flex: 0 0 4ch;
-  text-align: right;
-  font-size: var(--font-size-md);
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-@media (max-width: 640px) {
-  .dl-preparing-progress {
-    flex-basis: 128px;
-  }
-}
-
 .dl-position,
 .dl-prepared {
   flex: none;

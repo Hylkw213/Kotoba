@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   enqueueBatch: vi.fn(),
   dequeue: vi.fn(),
   reorder: vi.fn(),
+  prepareNow: vi.fn(),
   setPaused: vi.fn(),
   retry: vi.fn(),
   durations: vi.fn(),
@@ -81,7 +82,7 @@ describe("QueueTab", () => {
 
   beforeEach(() => {
     h.pool = null;
-    for (const f of [h.enqueueBatch, h.dequeue, h.reorder, h.setPaused, h.retry]) f.mockReset().mockResolvedValue(undefined);
+    for (const f of [h.enqueueBatch, h.dequeue, h.reorder, h.prepareNow, h.setPaused, h.retry]) f.mockReset().mockResolvedValue(undefined);
     h.state = {
       engines: [],
       documents: [
@@ -92,6 +93,7 @@ describe("QueueTab", () => {
       enqueueGenerationBatch: h.enqueueBatch,
       dequeueGeneration: h.dequeue,
       reorderGeneration: h.reorder,
+      prepareGenerationNow: h.prepareNow,
       setDownloadsPaused: h.setPaused,
       retryGeneration: h.retry,
       loadLibrary: vi.fn().mockResolvedValue(undefined),
@@ -182,53 +184,13 @@ describe("QueueTab", () => {
     expect(container.textContent).not.toContain("Needs attention");
   });
 
-  it("puts several books being prepared in one banner, totals on top and a row per book", async () => {
-    setGen(
-      gen([
-        item({ doc_id: "g1", title: "First", position: 0, state: "generating", fraction: 0.5, eta_s: 600, ready: 50, total: 100 }),
-        item({ doc_id: "g2", title: "Second", position: 1, state: "generating", fraction: 0.25, eta_s: 1800, ready: 25, total: 100 }),
-        item({ doc_id: "g3", title: "Third", position: 2, state: "generating", fraction: 0.1, eta_s: null, ready: 10, total: 100 }),
-        item({ doc_id: "w1", title: "Waiting", position: 3 }),
-      ]),
-    );
+  it("never shows two books being prepared, whatever the api says", async () => {
+    const two = [1, 2].map((n) => item({ doc_id: `g${n}`, title: `G${n}`, state: "generating", position: n - 1 }));
+    setGen(gen(two));
     await mount();
-    // No one book owns the banner: it sums up all three and holds their rows.
-    const hero = container.querySelector(".dl-hero")!;
-    expect(hero.getAttribute("data-doc-id")).toBeNull();
-    expect(hero.querySelector(".dl-hero-title")!.textContent).toBe("Preparing 3");
-    // No combined bar or group total: the set of books changes as each one
-    // finishes, so a total over it would jump backwards. Rows carry the bars.
-    const head = hero.querySelector(".dl-group-head")!;
-    expect(head.querySelector('[role="progressbar"]')).toBeNull();
-    expect(head.textContent).not.toMatch(/parts|Time left|Prepared|done in|%/);
-    expect(hero.querySelectorAll('[role="progressbar"]')).toHaveLength(3);
+    expect(container.querySelector(".dl-hero")!.getAttribute("data-doc-id")).toBe("g1");
+    expect(container.querySelector(".dl-summary")!.textContent).toBe("2 in the queue");
     expect(sections()).toEqual(["Up next 1"]);
-    const rows = [...hero.querySelectorAll(".dl-hero-list .dl-row")];
-    expect(rows.map((r) => r.querySelector(".ui-item-title button")!.textContent)).toEqual(["First", "Second", "Third"]);
-    expect(rows[1].querySelector('[role="progressbar"]')!.getAttribute("aria-valuenow")).toBe("25");
-    expect(rows[1].textContent).toContain("25%");
-    expect(rows[1].textContent).toContain("30 min left");
-    expect(rows[2].textContent).toContain("10%");
-    expect(rows[2].textContent).not.toContain("left");
-    expect(rows.every((r) => r.querySelector('[aria-label^="More actions"]'))).toBe(true);
-    const upNext = container.querySelector('section[aria-label="Up next"]')!;
-    expect([...upNext.querySelectorAll(".ui-item-title button")].map((e) => e.textContent)).toEqual(["Waiting"]);
-  });
-
-  it("says when a group of books is held, without a combined bar", async () => {
-    setGen(
-      gen(
-        [
-          item({ doc_id: "g1", title: "A", position: 0, state: "generating" }),
-          item({ doc_id: "g2", title: "B", position: 1, state: "generating" }),
-        ],
-        { downloads_paused: true },
-      ),
-    );
-    await mount();
-    const head = container.querySelector(".dl-group-head")!;
-    expect(head.querySelector(".dl-hero-title")!.textContent).toBe("Paused 2");
-    expect(head.querySelector('[role="progressbar"]')).toBeNull();
   });
 
   it("says that it waits while the book's voice isn't running", async () => {
@@ -264,40 +226,13 @@ describe("QueueTab", () => {
     }
   });
 
-  it("shows '3 at once' in the toolbar only when several books are prepared", async () => {
-    const three = [1, 2, 3].map((n) => item({ doc_id: `g${n}`, title: `G${n}`, state: "generating", position: n }));
-    setGen(gen(three));
-    await mount();
-    expect(container.querySelector(".dl-summary")!.textContent).toContain("3 at once");
-    setGen(gen([three[0]]));
-    await rerender();
-    expect(container.querySelector(".dl-summary")!.textContent).not.toContain("at once");
-  });
-
-  it("doesn't count the book open in the player as a second book at once (#335)", async () => {
+  it("says which program holds the number of engines down", async () => {
     h.pool = { running: 1, desired: 1, auto_available: false, reason: "busy", busy_with: "another program" };
-    setGen(
-      gen(
-        [
-          item({ doc_id: "big", title: "Big Short", position: 0, state: "generating", fraction: 0.99, ready: 99, total: 100 }),
-          item({ doc_id: "open", title: "Shattered Lands", position: 1, state: "generating" }),
-          item({ doc_id: "w1", title: "W", position: 2 }),
-        ],
-        { playing_doc_id: "open" },
-      ),
-    );
+    setGen(gen([item({ doc_id: "g1", state: "generating" }), item({ doc_id: "w1" })]));
     await mount();
     expect(container.querySelector(".dl-summary")!.textContent).toBe(
-      "3 in the queue · 1 engine while another program uses the graphics card",
+      "2 in the queue · 1 engine while another program uses the graphics card",
     );
-    expect(container.querySelector(".dl-group-head")).toBeNull();
-    expect(container.querySelector(".dl-hero")!.getAttribute("data-doc-id")).toBe("big");
-    const upNext = container.querySelector('section[aria-label="Up next"]')!;
-    expect([...upNext.querySelectorAll(".ui-item-title button")].map((e) => e.textContent)).toEqual(["Shattered Lands", "W"]);
-    // Alone, the open book is what's being prepared.
-    setGen(gen([item({ doc_id: "open", title: "Shattered Lands", state: "generating" })], { playing_doc_id: "open" }));
-    await rerender();
-    expect(container.querySelector(".dl-hero")!.getAttribute("data-doc-id")).toBe("open");
   });
 
   it("shows how many engines are running while a book is being prepared, live from engines.pool", async () => {
@@ -426,13 +361,16 @@ describe("QueueTab", () => {
     const order = () => [...container.querySelectorAll(".dl-row")].map((r) => r.getAttribute("data-doc-id"));
     const fire = (el: EventTarget, type: string, y: number) =>
       act(async () => void el.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientY: y })));
-    const setup = async () => {
-      setGen(gen(["g", "a", "b", "c"].map((id) => item({ doc_id: id, title: id.toUpperCase(), state: id === "g" ? "generating" : "queued" }))));
+    const place = () => container.querySelector<HTMLElement>(".dl-hero-place")!;
+    const setup = async (more: Partial<GenerationState> = {}) => {
+      setGen(gen(["g", "a", "b", "c"].map((id) => item({ doc_id: id, title: id.toUpperCase(), state: id === "g" ? "generating" : "queued" })), more));
       await mount();
       // jsdom has no layout: 80px rows from the top.
       ["a", "b", "c"].forEach((id, i) => {
         row(id).getBoundingClientRect = () => ({ top: i * 80, bottom: i * 80 + 80, height: 80, left: 0, right: 0, width: 0 }) as DOMRect;
       });
+      // The banner above them.
+      place().getBoundingClientRect = () => ({ top: -240, bottom: -40, height: 200, left: 0, right: 0, width: 0 }) as DOMRect;
     };
 
     it("up past the others sends the new order, shows it at once and doesn't open the book", async () => {
@@ -452,6 +390,27 @@ describe("QueueTab", () => {
       expect(order()).toEqual(["c", "a", "b"]);
       expect(onSelect).not.toHaveBeenCalled();
       await act(async () => answer());
+    });
+
+    it("onto the banner puts the book first, before the one being prepared", async () => {
+      await setup();
+      await fire(row("b"), "pointerdown", 100);
+      await fire(window, "pointermove", 30);
+      expect(place().hasAttribute("data-drop-here")).toBe(false);
+      await fire(window, "pointermove", -140);
+      expect(place().hasAttribute("data-drop-here")).toBe(true);
+      await fire(window, "pointerup", -140);
+      expect(h.prepareNow).toHaveBeenCalledWith("b");
+      expect(h.reorder).not.toHaveBeenCalled();
+    });
+
+    it("not before a book that is listened to on the CPU, which is prepared alone", async () => {
+      await setup({ playing_doc_id: "g", can_prepare_now: false });
+      await fire(row("b"), "pointerdown", 100);
+      await fire(window, "pointermove", -140);
+      expect(place().hasAttribute("data-drop-here")).toBe(false);
+      await fire(window, "pointerup", -140);
+      expect(h.reorder).toHaveBeenCalledWith(["g", "b", "a", "c"]);
     });
 
     it("a refused order goes back and says why", async () => {
@@ -480,6 +439,75 @@ describe("QueueTab", () => {
       expect(h.reorder).not.toHaveBeenCalled();
       expect(container.querySelector("[data-dragging]")).toBeNull();
     });
+  });
+
+  it("Prepare now puts a book before the one being prepared, which goes back to Up next", async () => {
+    const books = (now: string) =>
+      ["g", "a", "b"].map((id) => item({ doc_id: id, title: id.toUpperCase(), state: id === now ? "generating" : "queued" }));
+    const now = (id: string) => container.querySelector<HTMLButtonElement>(`[aria-label="Prepare ${id} now"]`)!;
+    setGen(gen(books("g"), { playing_doc_id: "g" }));
+    await mount();
+    await act(async () => now("B").click());
+    expect(h.prepareNow).toHaveBeenCalledWith("b");
+    setGen(gen(books("b"), { playing_doc_id: "g" }));
+    await rerender();
+    expect(container.querySelector(".dl-hero")!.getAttribute("data-doc-id")).toBe("b");
+    expect(container.querySelector('.dl-row[data-doc-id="g"]')!.textContent).toContain("Listening, kept up to 15 min ahead");
+    // On the CPU the book that is listened to is prepared alone.
+    setGen(gen(books("g"), { playing_doc_id: "g", can_prepare_now: false }));
+    await rerender();
+    expect(now("B").disabled).toBe(true);
+    expect(now("B").title).toContain("Pause it");
+  });
+
+  it("row menus follow the page when the book being prepared isn't first in the queue", async () => {
+    setGen(gen(["a", "b", "g", "c"].map((id) => item({ doc_id: id, title: id.toUpperCase(), state: id === "g" ? "generating" : "queued" })), { playing_doc_id: "g" }));
+    await mount();
+    await openMenu("C");
+    expect(menuItem("Prepare next").disabled).toBe(false);
+    await act(async () => menuItem("Move up").click());
+    expect(h.reorder).toHaveBeenLastCalledWith(["a", "c", "g", "b"]);
+    await openMenu("B");
+    await act(async () => menuItem("Move down").click());
+    expect(h.reorder).toHaveBeenLastCalledWith(["a", "c", "g", "b"]);
+    await openMenu("A");
+    expect(menuItem("Move up").disabled).toBe(true);
+  });
+
+  it("Move up never puts a book before the one being prepared, also when another is above it in the queue", async () => {
+    // X is passed over: its voice doesn't answer.
+    setGen(gen(["x", "g", "b"].map((id) => item({ doc_id: id, title: id.toUpperCase(), state: id === "g" ? "generating" : "queued" }))));
+    await mount();
+    await openMenu("B");
+    await act(async () => menuItem("Move up").click());
+    expect(h.reorder).toHaveBeenLastCalledWith(["g", "b", "x"]);
+  });
+
+  it("Move up leaves the book being prepared where it is when no other gets before it", async () => {
+    // F waits for "Prepare now": it stays first.
+    setGen(gen(["f", "x", "a", "b"].map((id) => item({ doc_id: id, title: id.toUpperCase(), state: id === "x" ? "generating" : "queued" }))));
+    await mount();
+    await openMenu("B");
+    await act(async () => menuItem("Move up").click());
+    expect(h.reorder).toHaveBeenLastCalledWith(["f", "x", "b", "a"]);
+  });
+
+  it("reordering keeps a book that couldn't finish in its place, before the others", async () => {
+    const state = { f: "failed", x: "queued", g: "generating", b: "queued" } as const;
+    setGen(gen((["f", "x", "g", "b"] as const).map((id) => item({ doc_id: id, title: id.toUpperCase(), state: state[id] }))));
+    await mount();
+    await openMenu("B");
+    await act(async () => menuItem("Move up").click());
+    // Nor does B get before G, the one being prepared.
+    expect(h.reorder).toHaveBeenLastCalledWith(["f", "g", "b", "x"]);
+  });
+
+  it("Move up leaves a book that was just paused in its place", async () => {
+    setGen(gen(["a", "b", "g", "c"].map((id) => item({ doc_id: id, title: id.toUpperCase(), state: id === "g" ? "generating" : "queued" })), { playing_doc_id: null, listened_doc_id: "g" }));
+    await mount();
+    await openMenu("C");
+    await act(async () => menuItem("Move up").click());
+    expect(h.reorder).toHaveBeenLastCalledWith(["a", "c", "g", "b"]);
   });
 
   it("up next row menu: prepare next, move up/down, open book, remove from queue", async () => {

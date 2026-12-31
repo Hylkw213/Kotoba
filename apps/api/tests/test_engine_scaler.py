@@ -100,6 +100,9 @@ class FakeSched:
     def playing_doc_id(self):
         return "p" if self.playing else None
 
+    async def front_book(self):
+        return None
+
     async def current_book(self):
         return None  # these docs aren't in the db: the scaler stays on Kokoro
 
@@ -417,10 +420,13 @@ async def test_pool_shrinking_to_one_hands_the_reserved_claim_back(tmp_path, dat
         await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock"])
         await sched.start()
         await mgr.set_pool_sockets("kokoro", ["/r/engine.sock"])
+        await sched.sync_pool("kokoro", ["kokoro#1"])  # as the endpoint does: its loop ends
         # whole-queue path (pool of 1) must be able to see the doc again
-        sched._claimed_docs.pop("doc-a")
+        sched._claimed_docs.pop("doc-a", None)
+        # (its running loop can take the part before this does)
         job = await sched._next_job("kokoro", set())
-        assert job is not None and job["doc"]["id"] == "doc-a"
+        taken = {key[0] for keys in sched._reserved.values() for key in keys}
+        assert "doc-a" in taken or (job is not None and job["doc"]["id"] == "doc-a")
     finally:
         await sched.stop()
         await mgr.stop()

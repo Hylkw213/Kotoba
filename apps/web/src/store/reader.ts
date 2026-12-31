@@ -385,6 +385,8 @@ export interface ReaderState {
   setAudioMode: (docId: string, mode: AudioMode) => Promise<void>;
   /** POST /api/generation/order -- the panel's ↑/↓ reorder controls. */
   reorderGeneration: (docIds: string[]) => Promise<void>;
+  /** The Queue page's "Prepare now", for a queued book. */
+  prepareGenerationNow: (docId: string) => Promise<void>;
 
   loadSettings: () => Promise<void>;
   /** Adds or removes a favourite voice (shown at once, undone if saving
@@ -1058,6 +1060,11 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       }
       throw err;
     }
+  },
+
+  prepareGenerationNow: async (docId: string) => {
+    const generation = await api.prepareGenerationNow(docId);
+    set({ generation });
   },
 
   reorderGeneration: async (docIds: string[]) => {

@@ -11,8 +11,7 @@ import { useSettingsSaver } from "../lib/useSettingsSaver";
 import { busyName, engines } from "./enginePool";
 import { EnginesButton } from "./EnginesButton";
 import { FailedPartsDialog } from "./FailedPartsDialog";
-import { IconEllipsis, IconNavSettings, PauseGlyph, PlayGlyph } from "../ui/icons";
-import { formatTimeLeft } from "../lib/format";
+import { IconDownload, IconEllipsis, IconNavSettings, PauseGlyph, PlayGlyph } from "../ui/icons";
 import {
   Button,
   ButtonRow,
@@ -334,6 +333,7 @@ export function QueueTab({
   const enqueueBatch = useReaderStore((s) => s.enqueueGenerationBatch);
   const dequeue = useReaderStore((s) => s.dequeueGeneration);
   const reorder = useReaderStore((s) => s.reorderGeneration);
+  const prepareNow = useReaderStore((s) => s.prepareGenerationNow);
   const retry = useReaderStore((s) => s.retryGeneration);
   const setPaused = useReaderStore((s) => s.setDownloadsPaused);
   const refreshGeneration = useReaderStore((s) => s.refreshGeneration);
@@ -413,23 +413,50 @@ export function QueueTab({
     }
   }
 
-  function move(index: number, delta: number): Promise<void> {
-    const ids = items.map((i) => i.doc_id);
-    const to = index + delta;
-    if (to < 0 || to >= ids.length) return Promise.resolve();
-    [ids[index], ids[to]] = [ids[to], ids[index]];
-    return reorder(ids);
+  /** The whole queue with `ids` in this order; books it doesn't name keep
+   * their places, also the ones that couldn't finish. But when that puts another book before the one being
+   * prepared (by trading with one that is passed over because its voice is
+   * down, say), the one being prepared goes before that one, as the page shows
+   * it: it would be interrupted otherwise. Not the one that is listened to, which
+   * goes first from anywhere. */
+  function queueWith(ids: string[]): string[] {
+    const all = allItems.map((i) => i.doc_id);
+    const rest = [...ids];
+    const order = all.map((id) => (ids.includes(id) ? rest.shift()! : id));
+    const top = preparing?.doc_id;
+    if (!top || ids.includes(top) || top === generation?.listened_doc_id || top === generation?.playing_doc_id) return order;
+    const before = all.slice(0, all.indexOf(top));
+    const overtaker = order.slice(0, order.indexOf(top)).find((id) => !before.includes(id));
+    return overtaker ? order.filter((id) => id !== top).flatMap((id) => (id === overtaker ? [top, id] : [id])) : order;
   }
 
-  /** Up next in its new order; the books being prepared keep their places. */
+  /** Trades places with the row above or below it on the page. */
+  function swap(docId: string, otherId: string | undefined): Promise<void> {
+    if (!otherId) return Promise.resolve();
+    const other: Record<string, string> = { [docId]: otherId, [otherId]: docId };
+    return reorder(queueWith((preparing ? upNext : items).map((i) => other[i.doc_id] ?? i.doc_id)));
+  }
+
+  /** To the top, also before the book being listened to. */
+  async function putFirst(docId: string): Promise<void> {
+    const order = [docId, ...items.map((i) => i.doc_id).filter((id) => id !== docId)];
+    setAskedOrder(order);
+    try {
+      await prepareNow(docId);
+      setAnnouncement(`${items.find((i) => i.doc_id === docId)?.title} is prepared now`);
+    } finally {
+      setAskedOrder((now) => (now === order ? null : now));
+    }
+  }
+
+  /** Up next (`ids`) in its new order. */
   async function dropUpNext(ids: string[], movedId: string): Promise<void> {
-    const rest = [...ids];
-    const order = items.map((i) => (ids.includes(i.doc_id) ? rest.shift()! : i.doc_id));
+    const order = queueWith(ids);
     setAskedOrder(order);
     try {
       await reorder(order);
       const title = items.find((i) => i.doc_id === movedId)?.title;
-      setAnnouncement(`${title} is now number ${order.indexOf(movedId) + 1} in the queue`);
+      setAnnouncement(`${title} is now number ${order.filter((id) => items.some((i) => i.doc_id === id)).indexOf(movedId) + 1} in the queue`);
     } finally {
       setAskedOrder((now) => (now === order ? null : now));
     }
@@ -444,32 +471,34 @@ export function QueueTab({
   const docInfo = (id: string) => documents.find((d) => d.id === id);
 
   // The banner shows the book being prepared; when none is, the first one up
-  // next (held by a pause). With several books being
-  // prepared at once (one per engine) no one book is special: the banner
-  // sums them all up and holds every one of them as a row.
-  // The book open in the player has its next parts made right away, beside
-  // whatever the queue is preparing: one engine runs several parts at a
-  // time. That isn't the queue preparing a second book at once (#335), so
-  // the open book counts as preparing only when nothing else is.
-  const generating = items.filter((i) => i.state === "generating");
-  const queueWork = generating.filter((i) => i.doc_id !== generation?.playing_doc_id);
-  const preparing = queueWork.length > 0 ? queueWork : generating;
-  const atOnce = preparing.length;
+  // next (held by a pause). There is never more than one (ADR 36), and the
+  // api says which: "Prepare now", else the one listened to, else the first.
+  const preparing = items.find((i) => i.state === "generating") ?? null;
   // How many engines the automatic pool is running right now (it grows and
   // shrinks with free video memory; every one works on the book being
   // prepared). Shown only while something is being prepared.
   const pool = useEnginePool();
   const saver = useSettingsSaver();
-  const engineCount = atOnce > 0 && pool && pool.running > 0 ? pool.running : null;
-  const group = atOnce > 1;
-  const hero = preparing[0] ?? items[0] ?? null;
-  const upNext = items.filter((i) => i !== hero && !preparing.includes(i));
+  const engineCount = preparing && pool && pool.running > 0 ? pool.running : null;
+  const hero = preparing ?? items[0] ?? null;
+  const upNext = items.filter((i) => i !== hero);
+  // Like Steam's "download now": a row's button, or dropping the row on the
+  // banner, makes it the book being prepared; the one that was goes back to Up
+  // next. Not while a book is listened to on the CPU, which is prepared alone.
+  const canPrepareNow = generation?.can_prepare_now ?? true;
+  const topId = hero && canPrepareNow ? hero.doc_id : null;
+  const upNextIds = upNext.map((i) => i.doc_id);
   const upNextDrag = useDragReorder(
-    upNext.map((i) => i.doc_id),
-    (ids, movedId) => void run(movedId, () => dropUpNext(ids, movedId)),
-    { ignore: ".dl-menu-wrap, .dl-link" },
+    topId ? [topId, ...upNextIds] : upNextIds,
+    (ids, movedId) =>
+      void run(movedId, () => {
+        if (topId && ids[0] === movedId) return putFirst(movedId);
+        // The banner's book is still on top: only Up next changed.
+        return dropUpNext(topId ? ids.slice(1) : ids, movedId);
+      }),
+    { ignore: ".dl-menu-wrap, .dl-link, .dl-now" },
   );
-  const heroActive = hero ? preparing.includes(hero) : false;
+  const heroActive = preparing !== null;
   const made = useMade(hero);
 
   const inQueue = new Set(allItems.map((i) => i.doc_id));
@@ -493,24 +522,28 @@ export function QueueTab({
     return s ? `about ${s}` : null;
   }
 
-  function menuFor(item: GenerationItem, index: number) {
-    const isActive = preparing.includes(item);
+  function menuFor(item: GenerationItem) {
+    const isActive = item === preparing;
     const actions: MenuAction[] = [];
     if (!isActive) {
+      // As the page shows them: a book that is being prepared is on top,
+      // wherever it is in the queue, and only a row's own button goes before it.
+      const shown = (preparing ? upNext : items).map((i) => i.doc_id);
+      const place = shown.indexOf(item.doc_id);
       actions.push({
         label: "Prepare next",
-        disabled: index === 0,
+        disabled: place === 0,
         onSelect: () => void run(item.doc_id, () => enqueueBatch([item.doc_id], 0)),
       });
       actions.push({
         label: "Move up",
-        disabled: index === 0,
-        onSelect: () => void run(item.doc_id, () => move(index, -1)),
+        disabled: place === 0,
+        onSelect: () => void run(item.doc_id, () => swap(item.doc_id, shown[place - 1])),
       });
       actions.push({
         label: "Move down",
-        disabled: index === items.length - 1,
-        onSelect: () => void run(item.doc_id, () => move(index, 1)),
+        disabled: place === shown.length - 1,
+        onSelect: () => void run(item.doc_id, () => swap(item.doc_id, shown[place + 1])),
       });
     }
     actions.push({ label: "Open book", onSelect: () => onSelect(item.doc_id) });
@@ -529,7 +562,10 @@ export function QueueTab({
     const info = docInfo(item.doc_id);
     const pct = percent(item);
     const second = pct > 0 ? `${pct}% prepared` : lengthText(item.doc_id);
-    const meta = [info?.author, second].filter(Boolean).join(" · ");
+    // Another book goes first: this one only keeps its buffer (the api's
+    // LOOKAHEAD_BUFFER_S), so playing goes on.
+    const listening = preparing !== null && item.doc_id === generation?.playing_doc_id;
+    const meta = [info?.author, second, listening ? "Listening, kept up to 15 min ahead" : null].filter(Boolean).join(" · ");
     return (
       <Row
         key={item.doc_id}
@@ -542,9 +578,26 @@ export function QueueTab({
         failedText={item.failed > 0 ? partsText(item.failed) : null}
         onRetry={() => void run(item.doc_id, () => retry(item.doc_id))}
         error={rowError?.id === item.doc_id ? rowError.message : null}
-        trailing={<span className="dl-position">#{index + 1}</span>}
-        menu={menuFor(item, index)}
-        drag={upNext.length > 1 ? upNextDrag.rowProps(item.doc_id) : undefined}
+        trailing={
+          <>
+            <span className="dl-position">#{index + 1}</span>
+            <IconButton
+              className="dl-now"
+              label={`Prepare ${item.title} now`}
+              title={
+                canPrepareNow
+                  ? "Prepare now"
+                  : "Without a graphics card only the book you listen to is prepared. Pause it to prepare this one."
+              }
+              disabled={!canPrepareNow}
+              onClick={() => void run(item.doc_id, () => putFirst(item.doc_id))}
+            >
+              <IconDownload />
+            </IconButton>
+          </>
+        }
+        menu={menuFor(item)}
+        drag={topId || upNext.length > 1 ? upNextDrag.rowProps(item.doc_id) : undefined}
       />
     );
   }
@@ -592,45 +645,11 @@ export function QueueTab({
     );
   }
 
-  function preparingRow(item: GenerationItem) {
-    const info = docInfo(item.doc_id);
-    const pct = percent(item);
-    const eta = formatTimeLeft(item.eta_s);
-    return (
-      <Row
-        key={item.doc_id}
-        docId={item.doc_id}
-        title={item.title}
-        meta={[info?.author, eta].filter(Boolean).join(" · ")}
-        hasCover={info?.has_cover ?? false}
-        current={item.doc_id === currentDocId}
-        onOpen={() => onSelect(item.doc_id)}
-        failedText={item.failed > 0 ? partsText(item.failed) : null}
-        onRetry={() => void run(item.doc_id, () => retry(item.doc_id))}
-        error={rowError?.id === item.doc_id ? rowError.message : null}
-        trailing={
-          // Time left reads in the meta line (like Up next's "% prepared");
-          // the trailing column holds the bar and its percent on one line,
-          // ending on the same edge as Up next's "#n".
-          <div className="dl-preparing-progress">
-            <ProgressBar
-              value={pct}
-              label={`Preparing progress for ${item.title}`}
-              valueText={`${pct} percent${eta ? `, ${eta}` : ""}`}
-            />
-            <span className="dl-preparing-pct">{pct}%</span>
-          </div>
-        }
-        menu={menuFor(item, items.indexOf(item))}
-      />
-    );
-  }
-
   /** "Preparing" or why the queue is held, plus the reason line under the bar. */
   function heldState(): { label: string; reason: string | null } {
     if (pausedAll) return { label: "Paused", reason: null };
     if (diskFull) return { label: diskFull.kind === "not_writable" ? "Can't save" : "Disk full", reason: diskFull.message };
-    if (gpuPaused && atOnce === 0) return { label: "Paused", reason: "Waiting for another app to free up the graphics card." };
+    if (gpuPaused && !preparing) return { label: "Paused", reason: "Waiting for another app to free up the graphics card." };
     // Only the queue's one voice is prepared with at a time.
     if (hero && voices.find((e) => e.id === hero.engine_id)?.availability === "unreachable") {
       return { label: "Waiting", reason: "Waiting for the voice to start again." };
@@ -689,49 +708,6 @@ export function QueueTab({
     );
   }
 
-
-  /** Several books at once: one banner holding all of them. A one-line
-   * header (name, held state, optional speed, pause-all), then every book's
-   * own row (progress, time left, retry, menu) on the page's row grid. */
-  function groupBanner(books: GenerationItem[]) {
-    const { label, reason } = heldState();
-    const held = label !== "Preparing";
-
-    // No combined bar or "all done in" here: the set of books being prepared
-    // changes as each one finishes and the next starts at 0%, so any total
-    // over it jumps backwards. Each row's own bar is the stable measure; the
-    // header only names the group and says when it's held.
-    const n = books.length;
-    const stats: { label: string; value: string }[] = [];
-    const speed = held ? null : speedStatFor(generation?.rate_chunks_per_s);
-    if (speed) stats.push(speed);
-
-    return (
-      <section className="dl-hero dl-hero-group" aria-label="Preparing now">
-        <div className="dl-group-head">
-          <div className="dl-group-heading">
-            {/* Reads like the sections below it ("Up next 7"): the banner is
-                the Preparing section, raised. */}
-            <h2 className="dl-hero-title dl-hero-group-title" aria-label={`${held ? label : "Preparing"}, ${n} books`}>
-              {held ? label : "Preparing"} <span className="dl-count">{n}</span>
-            </h2>
-            {reason && <div className="dl-hero-reason dl-group-held">{reason}</div>}
-          </div>
-          {stats.length > 0 && (
-            <div className="dl-stats">
-              {stats.map((st) => (
-                <Stat key={st.label} label={st.label} value={st.value} />
-              ))}
-            </div>
-          )}
-          {pauseButton()}
-        </div>
-        <ul className="dl-list dl-hero-list" aria-label="Books being prepared">
-          {books.map(preparingRow)}
-        </ul>
-      </section>
-    );
-  }
 
   function banner(item: GenerationItem) {
     const info = docInfo(item.doc_id);
@@ -807,7 +783,7 @@ export function QueueTab({
         </div>
         {bannerBar(pct, eta, label, reason, item.title)}
         <div className="dl-hero-actions">
-          {menuFor(item, items.indexOf(item))}
+          {menuFor(item)}
           {pauseButton()}
         </div>
       </Surface>
@@ -848,7 +824,7 @@ export function QueueTab({
           {`${items.length} in the queue${
             pausedAll
               ? " · Paused"
-              : `${atOnce > 1 ? ` · ${atOnce} at once` : ""}${engineCount ? ` · ${engines(engineCount)}` : ""}${
+              : `${engineCount ? ` · ${engines(engineCount)}` : ""}${
                   engineCount && pool?.reason === "busy" ? ` while ${busyName(pool)} uses the graphics card` : ""
                 }`
           }`}
@@ -867,7 +843,17 @@ export function QueueTab({
 
       {!loaded && <EmptyState role="status">Loading…</EmptyState>}
 
-      {group ? groupBanner(preparing) : hero && banner(hero)}
+      {hero && (
+        // The first place of the list the rows below are dragged in. It stays
+        // where it is and lights up when a row would land on it.
+        <div
+          ref={topId ? upNextDrag.rowProps(topId).ref : undefined}
+          className="dl-hero-place"
+          data-drop-here={(topId && upNextDrag.overId === topId) || undefined}
+        >
+          {banner(hero)}
+        </div>
+      )}
 
       {busy && (
         <section className="dl-section" aria-label="Up next">

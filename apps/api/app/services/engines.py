@@ -118,7 +118,7 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Container
 
 import httpx
 
@@ -461,6 +461,9 @@ class EngineManager:
         # Called before an engine is loaded (`_acquire_instance`): waits for
         # a parked voice model's process to start. Set by VoiceModels.
         self.on_demand: Callable[[str], Awaitable[None]] | None = None
+        # The voice models whose process is being started (`VoiceModels`):
+        # these read "unreachable" until they answer.
+        self.being_started: Container[str] = ()
         self._cache_lock = asyncio.Lock()  # guards _cache + change-detection
         self._poll_task: asyncio.Task | None = None
         # See `add_recovery_listener` — fired when an engine's merged
@@ -884,6 +887,15 @@ class EngineManager:
                 or self._too_big(instance)
             )
         return self._needs_no_room(instance)
+
+    def stays_on_cpu(self, engine_id: str) -> bool:
+        """Whether this voice is read on the CPU here, and not only until it
+        has moved to the graphics card (`instance_on_cpu` says that too)."""
+        try:
+            _cfg, instance = self._resolve_instance(engine_id)
+        except KeyError:
+            return False
+        return self._belongs_on_cpu(instance)
 
     def _all_cpu(self) -> bool:
         """Whether nothing here uses the graphics card, or will soon."""

@@ -73,6 +73,15 @@ async def enqueue_generation_batch(body: EnqueueBatchRequest, request: Request) 
     return await generation.refresh_and_publish(request.app)
 
 
+@router.post("/now/{doc_id}", response_model=GenerationState)
+async def prepare_generation_now(doc_id: str, request: Request) -> GenerationState:
+    """The Queue page's "Prepare now": first in the queue, also before the
+    book being listened to, which keeps its buffer."""
+    await fetch_doc_row(request.app.state.db, doc_id)
+    await generation.prepare_now(request.app, doc_id)
+    return await generation.refresh_and_publish(request.app)
+
+
 @router.put("/paused", response_model=GenerationState)
 async def set_generation_paused(body: PausedRequest, request: Request) -> GenerationState:
     """"Pause all downloads" / resume. Persisted as `settings.downloads_
