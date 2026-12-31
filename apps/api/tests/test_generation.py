@@ -470,6 +470,25 @@ async def test_get_generation_marks_item_generating_from_observed_active_doc_ids
     assert body["active_doc_id"] == "doc-2"
 
 
+async def test_get_generation_never_shows_two_books_being_prepared(client):
+    """The last parts of the book another one took over from are still under
+    way: only the one listened to, else the first in the queue, reads
+    "generating"."""
+    db = client.app.state.db
+    for doc_id in ("doc-1", "doc-2"):
+        await _seed_doc(db, doc_id)
+        await client.post("/api/generation/queue", json={"doc_id": doc_id})
+    client.app.state.scheduler.active_doc_ids = lambda: {"doc-1", "doc-2"}
+
+    async def generating() -> list[str]:
+        body = (await client.get("/api/generation")).json()
+        return [i["doc_id"] for i in body["items"] if i["state"] == "generating"]
+
+    assert await generating() == ["doc-1"]
+    client.app.state.scheduler.playing_doc_id = lambda: "doc-2"
+    assert await generating() == ["doc-2"]
+
+
 async def test_get_generation_position_zero_alone_does_not_imply_generating(client):
     """Spec bug #2: position 0 alone must NOT read "generating" once
     nothing is actually dispatching (e.g. paused/vram_pressure, or simply

@@ -100,6 +100,9 @@ class FakeSched:
     def playing_doc_id(self):
         return "p" if self.playing else None
 
+    async def listened_book(self):
+        return None
+
     async def current_book(self):
         return None  # these docs aren't in the db: the scaler stays on Kokoro
 

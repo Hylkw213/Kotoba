@@ -724,7 +724,7 @@ export function PlayerBar({
       })()}
 
       {/* Bookmarking is about what's being read, so it sits with the book
-          (at the end of this zone), not among the playback controls. */}
+          (right after it), not among the playback controls. */}
       <BookmarkButton />
 
       {/* Status line: lives beside (not inside) the open-in-reader button so

@@ -217,5 +217,7 @@ export function useDragReorder(
     };
   };
 
-  return { rowProps, dragging: drag != null };
+  // The row whose place the dragged one would take if dropped now.
+  const overId = drag && drag.to !== drag.from ? ids[drag.to] : null;
+  return { rowProps, dragging: drag != null, overId };
 }

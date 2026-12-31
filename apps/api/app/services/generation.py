@@ -390,14 +390,20 @@ async def queue_state(app: FastAPI) -> GenerationState:
     def voice_down(engine_id: str) -> bool:
         return (engines.get_cached(engine_id) or {}).get("availability") == "unreachable"
 
+    # One book at a time (ADR 36): the one listened to, else the first in the
+    # queue. The last parts of the book it took over from can still be under
+    # way; that one reads "queued" again at once. While downloads are paused
+    # only the playing doc may read "generating" (it is still synthesized for
+    # live playback); a queued book never does, grace window or not.
+    active_queued = [
+        row["id"] for row in rows if row["id"] in active_ids and (not downloads_paused or row["id"] == playing_doc_id)
+    ]
+    generating_id = playing_doc_id if playing_doc_id in active_queued else next(iter(active_queued), None)
+
     items: list[GenerationItem] = []
     remaining_total = 0
     for position, row in enumerate(rows):
-        # While downloads are paused only the playing doc may read
-        # "generating" (it is still synthesized for live playback); a
-        # queued book never does, grace window or not.
-        generating = row["id"] in active_ids and (not downloads_paused or row["id"] == playing_doc_id)
-        state = "generating" if generating else "queued"
+        state = "generating" if row["id"] == generating_id else "queued"
         item = await _generation_item(db, row, position, state, rate, voice_down(row["engine_id"]))
         if item.state != "failed":
             remaining_total += item.remaining

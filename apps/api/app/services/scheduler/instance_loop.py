@@ -166,9 +166,10 @@ class InstanceDispatcher:
 
     async def claim_next_document(self, engine_id: str, instance_id: str) -> str | None:
         """Assigns `instance_id` to the top-ranked queued document
-        (`background_synthesis=1` and NOT currently playing: a playing doc
-        belongs to the reserved instance's priority/position handling), in
-        `doc_rank_key` order, WHETHER OR NOT other instances already work on
+        (`background_synthesis=1`): the one being listened to first
+        (`QueueSelector.listened_book`), else in `doc_rank_key` order the
+        ones not playing (a playing stream/save book belongs to the reserved
+        instance's priority/position handling), WHETHER OR NOT other instances already work on
         it: the pool prepares one book at a time with every engine on it,
         which is what gets a single book done fastest (one Kokoro process
         at batch 1 leaves most of the GPU idle; ADR 36). Different instances
@@ -177,6 +178,14 @@ class InstanceDispatcher:
         all failed are passed over. Returns `None`, leaving the instance
         idle, when there is nothing queued."""
         s = self._s
+        listened = await s._queue.listened_book()
+        if listened is not None:
+            doc_id = listened["id"]
+            if listened["engine_id"] != engine_id or doc_id in s._deleted_docs:
+                return None  # the other books wait for it
+            s._claimed_docs.setdefault(doc_id, set()).add(instance_id)
+            logger.debug("instance %r claimed %r, which is listened to", instance_id, doc_id)
+            return doc_id
         docs = await s._queue.docs_for_engine(engine_id)
         queued = [d for d in docs if d["background_synthesis"] and not s.is_playing(d["id"])]
         queued.sort(key=s._queue.doc_rank_key)
@@ -306,21 +315,26 @@ class InstanceDispatcher:
                         release()
                         await _wait_for_wake(wake, tunables.IDLE_POLL_S)
                         continue
-                    if assigned_doc_id is not None and s.is_playing(assigned_doc_id):
-                        # The user started listening to the claimed doc: hand
-                        # it back to the reserved instance's priority/position
-                        # handling instead of racing it.
+                    if assigned_doc_id is not None and not await s._queue.may_claim(assigned_doc_id):
+                        # Another book goes first now: the user moved it to
+                        # the top of the queue or started listening to it. Or
+                        # this one is listened to and only gets a buffer,
+                        # which the reserved instance fills.
                         release()
                     if assigned_doc_id is None:
                         assigned_doc_id = await s._claim_next_document(engine_id, instance_id)
                 elif assigned_doc_id is not None:
                     # The reserved instance's own claimed fallback: hand back
-                    # a doc that started playing, and release on a
+                    # a doc it may no longer work on (as above), and release on a
                     # pressure change rather than hold a claim that
                     # dispatch refuses to touch anyway.
                     # (A pool that shrank back to 1 never claims: hand the
                     # claim back so the whole-queue path sees the doc.)
-                    if self.pool_size(engine_id) <= 1 or s.is_playing(assigned_doc_id) or dispatch_gated():
+                    if (
+                        self.pool_size(engine_id) <= 1
+                        or dispatch_gated()
+                        or not await s._queue.may_claim(assigned_doc_id)
+                    ):
                         release()
 
                 while (
@@ -344,16 +358,11 @@ class InstanceDispatcher:
                             if assigned_doc_id is None:
                                 assigned_doc_id = await s._claim_next_document(engine_id, instance_id)
                             if assigned_doc_id is not None:
-                                # Re-check `is_playing` on EVERY slot: this
-                                # inner loop can dispatch up to `concurrency`
-                                # chunks without returning to the checks
-                                # above, and a priority request landing
-                                # mid-batch would otherwise let this instance
-                                # keep serving position-unaware backlog chunks
-                                # of a doc the reserved instance's position
-                                # pass is now serving, with neither `reserved`
-                                # set aware of the other.
-                                if s.is_playing(assigned_doc_id):
+                                # Re-check on EVERY slot: this inner loop can
+                                # dispatch up to `concurrency` chunks without
+                                # returning to the checks above, while the
+                                # user starts listening mid-batch.
+                                if not await s._queue.may_claim(assigned_doc_id):
                                     release()
                                 else:
                                     job = await s._next_job(
@@ -362,7 +371,7 @@ class InstanceDispatcher:
                     else:
                         if assigned_doc_id is None:
                             break  # nothing claimed -- nothing to dispatch this tick
-                        if s.is_playing(assigned_doc_id):
+                        if not await s._queue.may_claim(assigned_doc_id):
                             # Same mid-batch hand-back as above. `break`:
                             # only the outer loop advances the claim, so
                             # nothing more can be dispatched this batch.
@@ -373,7 +382,7 @@ class InstanceDispatcher:
                         break
                     inflight.add(self._start_job(instance_id, job, reserved))
 
-                if assigned_doc_id is not None and s.is_playing(assigned_doc_id):
+                if assigned_doc_id is not None and not await s._queue.may_claim(assigned_doc_id):
                     # Same hand-back once more: a book that starts playing
                     # also lowers `concurrency` on a CPU, which ends the loop
                     # above before its own check.

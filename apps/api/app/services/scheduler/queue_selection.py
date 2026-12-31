@@ -278,27 +278,61 @@ class QueueSelector:
             and (self._is_playing(r["id"]) or (r["background_synthesis"] and offer_queued))
         ]
 
+    def _engine_runs(self, engine_id: str) -> bool:
+        configs = getattr(self.engines, "configs", None)
+        if configs is None:
+            return True
+        cfg = configs.get(engine_id)
+        return cfg is not None and bool(self.engines._pool(cfg))
+
+    async def listened_book(self) -> aiosqlite.Row | None:
+        """The queued book that is being listened to, when it still has work
+        to offer: it goes before every other queued book, wherever it is in
+        the queue, with every engine on it (ADR 36). Not a stream/save book
+        (`is_capped`): that only gets its buffer. None when downloads are
+        paused."""
+        if self.downloads_paused:
+            return None
+        cur = await self.db.execute(
+            "SELECT * FROM documents WHERE background_synthesis = 1 AND voice_id IS NOT NULL AND deleted_at IS NULL"
+        )
+        playing = [d for d in await cur.fetchall() if self._is_playing(d["id"])]
+        for d in sorted(playing, key=self.doc_rank_key):
+            if self._is_deleted(d["id"]) or self.is_capped(d) or not self._engine_runs(d["engine_id"]):
+                continue
+            if not await self.is_stuck(d) and self._is_playing(d["id"]):
+                return d
+        return None
+
+    async def may_claim(self, doc_id: str) -> bool:
+        """Whether the pool may work on `doc_id` now: only on `current_book`.
+        So a book put first in the queue, or one the user starts listening
+        to, gets the engines at once and not after the book they were on."""
+        book = await self.current_book()
+        return book is not None and book["id"] == doc_id
+
     async def current_book(self) -> aiosqlite.Row | None:
         """The one queued book being prepared right now, whatever its engine:
-        the first in queue order that is not playing (the playing book is
-        served on its own), has work left (not stuck on failed parts), and
-        whose engine is running. None when downloads are paused or nothing
+        the one being listened to (`listened_book`), else the first in queue
+        order that is not playing (a playing stream/save book is served on
+        its own), has work left (not stuck on failed parts), and whose
+        engine is running. None when downloads are paused or nothing
         is waiting. `docs_for_engine` offers queued books only to this book's
         engine, and the engine scaler grows that engine's pool."""
         if self.downloads_paused:
             return None
+        listened = await self.listened_book()
+        if listened is not None:
+            return listened
         cur = await self.db.execute(
             "SELECT * FROM documents WHERE background_synthesis = 1 AND voice_id IS NOT NULL "
             "AND deleted_at IS NULL ORDER BY queue_position IS NULL, queue_position, rowid"
         )
-        configs = getattr(self.engines, "configs", None)
         for d in await cur.fetchall():
             if self._is_deleted(d["id"]) or self._is_playing(d["id"]):
                 continue
-            if configs is not None:
-                cfg = configs.get(d["engine_id"])
-                if cfg is None or not self.engines._pool(cfg):
-                    continue
+            if not self._engine_runs(d["engine_id"]):
+                continue
             if await self.is_stuck(d):
                 continue
             return d
@@ -449,7 +483,7 @@ class QueueSelector:
 
         - `assigned_doc_id` given (a background instance, or the reserved
           instance's claimed fallback): drain only that document, via
-          `next_job_for_claimed_doc`. No position forward-fill.
+          `next_job_for_claimed_doc`.
         - `assigned_doc_id=None`: the whole-eligible-queue algorithm, with
           documents claimed by other instances excluded before ranking. With nothing claimed (a pool of 1) this is the plain
           single-stream algorithm. `priority_position_only=True` (the
@@ -477,9 +511,9 @@ class QueueSelector:
 
         # A queued doc claimed by other instances is theirs to drain (this
         # path is the reserved instance's; its own background help claims
-        # the doc too and comes through `next_job_for_claimed_doc`). A
-        # claimed doc is never playing, so this can't exclude what the user
-        # is listening to.
+        # the doc too and comes through `next_job_for_claimed_doc`). What
+        # the user is listening to stays, claimed or not: `first_eligible`
+        # keeps two instances off the same chunk.
         docs = [d for d in docs if self._is_playing(d["id"]) or not self._claimed_docs.get(d["id"])]
         if not docs:
             return None
@@ -523,8 +557,8 @@ class QueueSelector:
             # or merely top of the queue). With `priority_position_only`
             # docs[0] may be a queued, not-playing doc that a background
             # instance could claim at the same time, so the pass is gated
-            # on that doc actually playing (a playing doc is never
-            # claimable). A merely-queued docs[0] goes through claiming.
+            # on that doc actually playing. A merely-queued docs[0] goes
+            # through claiming.
             if position_allowed and (not priority_position_only or self._is_playing(docs[0]["id"])):
                 yield from self.position_candidates(docs, fill_limit, pos_index0, before_scope_limit)
             if priority_position_only:
@@ -571,9 +605,9 @@ class QueueSelector:
         self, engine_id: str, doc_id: str, reserved: set[tuple]
     ) -> dict[str, Any] | None:
         """Drains ONLY `doc_id`, the document an instance has claimed: its
-        priority-tagged chunks, then backlog, then skipped chunks. No
-        position forward-fill (that needs the live reading position and
-        belongs to the reserved instance).
+        priority-tagged chunks, then backlog, then skipped chunks. While it
+        is listened to, the backlog starts with what comes after the reading
+        position.
 
         The priority list is served here too, on purpose. `priority` is
         only cleared by `invalidate_doc`, not when the playing mark expires,
@@ -598,9 +632,15 @@ class QueueSelector:
         if self.downloads_paused and not self._is_playing(doc_id):
             return None  # releases the claim; resuming re-claims
 
+        pos_index0: int | None = None
+        if self._is_playing(doc_id):
+            chunks, _block_kind = self.load_doc_data(doc_id)
+            pos_index0 = self.position_index(self.effective_position_sentence(doc), chunks)
+
         def candidates():
             yield from self.priority_candidates([doc])
-            yield from self.backlog_candidates(doc, None)
+            yield from self.position_candidates([doc], None, pos_index0)  # nothing without a position
+            yield from self.backlog_candidates(doc, pos_index0)
             yield from self.skipped_candidates(doc)
 
         return await self.first_eligible(engine_id, reserved, candidates())

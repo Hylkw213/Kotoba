@@ -23,8 +23,8 @@ Algorithm (`next_desired`, pure, unit-tested):
   a row (`HOST_SAMPLE_S` apart) show other programs over `HOST_GPU_BUSY`
   of its time, until `HOST_QUIET_S` without that. Nor while the voice keeps
   off the card because it died there (`crashed`, ADR 56).
-- `want` = `cap` while a queued book (background synthesis, not playing,
-  not stuck on failed parts) is waiting, else 1. The pool prepares one book
+- `want` = `cap` while a queued book (background synthesis, not stuck
+  on failed parts) is waiting or listened to, else 1. The pool prepares one book
   at a time with every engine on it (ADR 36): one Kokoro process runs
   batch-1 forwards that leave most of the GPU idle, so a single book gets
   much faster with several engines. How many is left to the rules below
@@ -296,8 +296,8 @@ class EngineScaler:
 
     async def _choose_engine(self) -> str | None:
         """The engine of the book being prepared (`QueueSelector.
-        current_book`: the first waiting book that has work left, not
-        playing, on a running engine), or None when no book is waiting."""
+        current_book`: the queued book being listened to, else the first
+        waiting book that has work left, on a running engine), or None when no book is waiting."""
         if getattr(self.scheduler, "downloads_paused", False):
             return None
         book = await self.scheduler._queue.current_book()
@@ -504,6 +504,9 @@ class EngineScaler:
         """`cap` engines while there is a queued book to prepare (they all
         work on it together), else 1: replica 0 alone serves playback."""
         sched = self.scheduler
+        listened = await sched._queue.listened_book()
+        if listened is not None:
+            return cap if listened["engine_id"] == self.engine_id else 1
         docs = await sched._queue.docs_for_engine(self.engine_id)
         for d in docs:
             if not d["background_synthesis"] or sched.is_playing(d["id"]):

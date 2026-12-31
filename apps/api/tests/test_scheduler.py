@@ -2307,21 +2307,90 @@ async def test_next_job_skips_a_chunk_in_flight_on_another_instance(data_dir, tm
         await db.close()
 
 
-async def test_claim_next_document_never_claims_a_playing_doc(data_dir, tmp_path):
-    """A queued doc that's also currently PLAYING is never claimable --
-    its priority/position handling belongs to the reserved instance alone
-    (module docstring), even though it would otherwise be the top-ranked
-    queued candidate."""
-    write_doc_files("doc-a", [make_chunk(0)])
+async def test_claim_next_document_leaves_a_playing_save_book_alone(data_dir, tmp_path):
+    """A stream/save book only gets its buffer, from the reserved instance:
+    playing it never makes it claimable, and the queue goes on."""
+    for doc_id in ("doc-a", "doc-b"):
+        write_doc_files(doc_id, [make_chunk(0)])
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0, audio_mode="save")
+        sched._playing["doc-a"] = time.monotonic()
+        assert await sched._claim_next_document("kokoro", "kokoro#1") is None
+        assert sched._claimed_docs == {}
+
+        await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
+        assert await sched._claim_next_document("kokoro", "kokoro#1") == "doc-b"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_the_queued_book_being_listened_to_goes_first_with_every_instance(data_dir, tmp_path):
+    """Listening to a queued book used to send every other instance to the
+    next book in the queue. Now they all work on the one listened to, from the
+    reading position on and then what lies before it."""
+    for doc_id in ("doc-a", "doc-b"):
+        write_doc_files(doc_id, [make_chunk(i) for i in range(4)])
     r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
     r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
     db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
     try:
         await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
-        sched._playing["doc-a"] = time.monotonic()
+        await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1, position_sentence_id="b0:s2")
+        assert (await sched._queue.current_book())["id"] == "doc-a"
+        assert await sched._queue.may_claim("doc-a")
 
+        sched._playing["doc-b"] = time.monotonic()
+        assert (await sched._queue.current_book())["id"] == "doc-b"
+        assert not await sched._queue.may_claim("doc-a")  # its instances switch over
+        assert await sched._claim_next_document("kokoro", "kokoro") == "doc-b"
+        assert await sched._claim_next_document("kokoro", "kokoro#1") == "doc-b"
+
+        order = []
+        reserved = sched._reserved.setdefault("kokoro#1", set())
+        while (job := await sched._next_job("kokoro#1", reserved, assigned_doc_id="doc-b")) is not None:
+            order.append(job["chunk"]["index"])
+            reserved.add(job["key"])
+        assert order == [2, 3, 0, 1]
+        # What a peer is making isn't handed out again.
+        assert await sched._next_job("kokoro", set(), priority_position_only=True) is None
+
+        # Paused downloads: only what the listener hears next, no pool on it.
+        sched._queue.downloads_paused = True
         assert await sched._claim_next_document("kokoro", "kokoro#1") is None
-        assert sched._claimed_docs == {}
+        sched._queue.downloads_paused = False
+
+        sched.pause("doc-b")
+        assert await sched._claim_next_document("kokoro", "kokoro#1") == "doc-a"
+
+        # Moved to the top of the queue: the same, at once.
+        assert not await sched._queue.may_claim("doc-b")
+        await write(db, "UPDATE documents SET queue_position = 2 WHERE id = 'doc-a'", ())
+        assert await sched._queue.may_claim("doc-b") and not await sched._queue.may_claim("doc-a")
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_other_voice_models_wait_for_the_queued_book_being_listened_to(data_dir, tmp_path):
+    for doc_id in ("doc-a", "doc-b"):
+        write_doc_files(doc_id, [make_chunk(0)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    kitten = FakeEngine("kitten", "http://kitten.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro, kitten])
+    try:
+        await insert_doc(db, "doc-a", "kitten", "v1", queue_position=0)
+        await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
+        assert await sched._next_job("kitten", set()) is not None
+        sched._playing["doc-b"] = time.monotonic()
+        assert await sched._next_job("kitten", set()) is None
+        assert await sched._claim_next_document("kitten", "kitten") is None
+        assert (await sched._next_job("kokoro", set()))["doc"]["id"] == "doc-b"
     finally:
         await sched.stop()
         await mgr.stop()
@@ -2990,20 +3059,21 @@ async def test_background_instance_rechecks_is_playing_inside_dispatch_batch(dat
     within a single inner-loop batch, by wrapping `_next_job` to flip the
     playing mark itself right after the batch's 2nd dispatch decision is
     made (before the 3rd would be) -- exercising the actual fixed code
-    path (the inner while loop's per-slot `is_playing` re-check, not just
-    a unit check that `is_playing()` returns the right boolean).
+    path (the inner while loop's per-slot `may_claim` re-check, not just
+    a unit check that `may_claim()` returns the right boolean).
 
     The reserved instance's own loop is parked in a (never-expiring)
     backoff for this test so it can't independently claim/dispatch
     doc-1 too and turn this into an unrelated cross-instance race --
     isolating the ONE thing this test is actually about: whether
     `kokoro#1`'s own inner batch stops dispatching MORE of doc-1 the
-    instant it notices doc-1 started playing, rather than only noticing
+    instant it notices that another queued book, doc-2, started playing, rather than only noticing
     on its next outer-loop pass."""
     import app.services.scheduler as scheduler_mod
 
     chunks = [make_chunk(i) for i in range(5)]
     write_doc_files("doc-1", chunks)
+    write_doc_files("doc-2", chunks)
     r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
     r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
     db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
@@ -3011,6 +3081,7 @@ async def test_background_instance_rechecks_is_playing_inside_dispatch_batch(dat
     monkeypatch.setattr(mgr, "instance_on_cpu", lambda _instance_id: device == "cpu")
     try:
         await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
+        await insert_doc(db, "doc-2", "kokoro", "v1", queue_position=1)
         # Park the reserved instance in backoff for the whole test so only
         # kokoro#1 (the background instance) ever claims/dispatches
         # anything -- isolates the per-slot re-check this test targets
@@ -3030,7 +3101,7 @@ async def test_background_instance_rechecks_is_playing_inside_dispatch_batch(dat
                     # between this batch's 2nd and what-would-be-3rd
                     # dispatch decision, well before `_instance_loop`'s
                     # outer loop would next come around on its own.
-                    sched._playing["doc-1"] = time.monotonic()
+                    sched._playing["doc-2"] = time.monotonic()
             return job
 
         monkeypatch.setattr(sched, "_next_job", spying_next_job)
@@ -3055,11 +3126,11 @@ async def test_background_instance_rechecks_is_playing_inside_dispatch_batch(dat
         await asyncio.sleep(0.2)
 
         # The fix: no 3rd `assigned_doc_id="doc-1"` dispatch was ever
-        # attempted once doc-1 was observed playing after the 2nd -- the
+        # attempted once doc-2 was observed playing after the 2nd -- the
         # per-slot check inside the SAME batch caught it, rather than only
         # the next outer iteration.
         assert len(assigned_doc_id_calls) == 2, (
-            f"a background instance dispatched more of a claimed doc's backlog after it started "
+            f"a background instance dispatched more of a claimed doc's backlog after another started "
             f"playing, within the same batch: {assigned_doc_id_calls!r}"
         )
         # And the claim was actually released as part of that same

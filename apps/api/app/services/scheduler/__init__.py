@@ -43,9 +43,10 @@ The pool has two roles:
   pool of 1 its fallback is the whole-queue drain; in a larger pool it
   joins the queued book being prepared, like a background instance.
 - Every other instance is a BACKGROUND instance: it claims the top-ranked
-  queued, not-currently-playing document (`claim_next_document` /
-  `_claimed_docs`) and drains only that document's chunks. No position
-  forward-fill, never a second document at once.
+  queued document (`claim_next_document` / `_claimed_docs`) and drains only
+  that document's chunks, never a second document at once. A queued book
+  that is being listened to goes first, from the reading position on
+  (`QueueSelector.listened_book`); the other books wait until it is done.
 
 One book at a time, every engine on it (ADR 36): all instances claim the
 SAME top-ranked book, so a single book is prepared by the whole pool (one
@@ -55,8 +56,8 @@ never dispatch the same chunk because `QueueSelector.first_eligible` skips
 a key in flight on ANY instance (`_reserved`), checked after its last
 await. A claim is released when its instance finds nothing left to
 dispatch (the rest is in flight elsewhere, done, or permanently failed),
-the document is deleted or dequeued, starts being played (the reserved
-instance takes over), or its instance backs off. A shrinking pool slows the
+the document is deleted or dequeued, another queued book starts being
+played (that one goes first), or its instance backs off. A shrinking pool slows the
 queue down but never stalls it.
 
 How far ahead a playing document is filled is its own `audio_mode` (ADR

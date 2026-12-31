@@ -100,3 +100,22 @@ The pool prepares one queued book at a time, and every engine works on it.
   until other apps leave room for what they held then: kept at that
   number, they stopped and started without end. A value stored before now means that many
   engines, where it used to mean "up to".
+
+## Amendment (2026-12-31): the queued book being listened to goes first
+
+"The playing book is unchanged" above meant that listening to a queued book
+made it slower: replica 0 alone went on with it, from the reading position,
+and every other engine left for the next book in the queue. What lay before
+the position waited until nothing else was queued.
+
+Now a queued book that is being listened to is the current book, wherever it
+is in the queue (`QueueSelector.listened_book`). Every engine works on it,
+from the reading position on and then what lies before it, and the other
+books, also those of another voice model, wait until it is done. Replica 0
+still tries what the listener asked for first. When the listener pauses, queue
+order counts again. Unchanged: a stream/save book only gets its buffer (ADR
+33), and "Pause all downloads" keeps the pool off the playing book too.
+
+The same goes for a book moved to the top of the queue: an instance lets go of
+its claim as soon as its book isn't the current one (`QueueSelector.may_claim`),
+where it used to finish that book first.
