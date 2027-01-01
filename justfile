@@ -228,9 +228,9 @@ release-aur *ARGS:
 install-overlay *ARGS:
     ./scripts/install-omarchy-overlay.sh {{ARGS}}
 
-# Phone companion app tests (apps/mobile; pub/gradle caches under ~/aldea/.scratch).
+# Phone companion app tests (apps/mobile; pub/gradle caches in .scratch/: scripts/mobile-env.sh).
 mobile-test:
-    export PUB_CACHE="$HOME/aldea/.scratch/pub-cache" GRADLE_USER_HOME="$HOME/aldea/.scratch/gradle"; \
+    . ./scripts/mobile-env.sh && \
     cd apps/mobile && flutter test
 
 # Phone app as a Linux Flutter app, always paired with the Kotoba running
@@ -241,13 +241,12 @@ mobile-linux *ARGS:
 # The phone app as an offline player, end to end (integration_test/ on the
 # Linux build, no computer in reach, a throwaway data folder). Needs ffmpeg.
 mobile-offline-e2e *ARGS:
-    export PUB_CACHE="$HOME/aldea/.scratch/pub-cache"; \
     ./scripts/mobile-offline-e2e.sh {{ARGS}}
 
 # The Play Store's bundle (apps/mobile/play/README.md), signed with the
 # release key; refuses to build without one.
 mobile-bundle:
-    export PUB_CACHE="$HOME/aldea/.scratch/pub-cache" GRADLE_USER_HOME="$HOME/aldea/.scratch/gradle" KOTOBA_REQUIRE_RELEASE_KEY=1; \
+    . ./scripts/mobile-env.sh && export KOTOBA_REQUIRE_RELEASE_KEY=1 && \
     cd apps/mobile && flutter build appbundle --release && \
     echo "AAB: $(pwd)/build/app/outputs/bundle/release/app-release.aab"
 
@@ -255,6 +254,6 @@ mobile-bundle:
 # apps/mobile/android/key.properties (scripts/mobile-keystore.sh makes it);
 # without one it is debug-signed and must not be given to anyone.
 mobile-apk:
-    export PUB_CACHE="$HOME/aldea/.scratch/pub-cache" GRADLE_USER_HOME="$HOME/aldea/.scratch/gradle"; \
+    . ./scripts/mobile-env.sh && \
     cd apps/mobile && flutter build apk --release && \
     echo "APK: $(pwd)/build/app/outputs/flutter-apk/app-release.apk"

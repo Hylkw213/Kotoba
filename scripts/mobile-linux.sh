@@ -19,11 +19,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SOCK=${KOTOBA_API_SOCKET:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/kotoba/api.sock}
 DATA=${KOTOBA_PHONE_DEV_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/kotoba/phone-linux-dev}
 
-if ! command -v flutter >/dev/null; then
-  for d in "${FLUTTER_ROOT:-}" "$HOME/aldea/.scratch/phone-e2e/flutter"; do
-    [ -n "$d" ] && [ -x "$d/bin/flutter" ] && export PATH="$d/bin:$PATH" && break
-  done
-fi
+cd "$ROOT"
+. scripts/mobile-env.sh
 command -v flutter >/dev/null || { echo "flutter not found (set FLUTTER_ROOT)" >&2; exit 1; }
 
 [ -S "$SOCK" ] || { echo "No Kotoba api at $SOCK: start Kotoba (just dev-app) first." >&2; exit 1; }
