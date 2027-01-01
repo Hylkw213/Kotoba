@@ -39,7 +39,7 @@ open, and otherwise when it is opened next. Changes in the app are written back.
    book can be in several collections.
 4. Keep everything you don't want to change. A collection or a book in one that
    you leave out is taken out. That never deletes the book.
-5. Write valid JSON, in one go.
+5. Write valid JSON, in one go. `written_by` is Kotoba's: leave it as it is.
 6. Wait about five seconds and read `status.json`. If there are `problems`,
    nothing of that file was applied: correct it. If `last_read` didn't change,
    Kotoba isn't open, and it will read the file when it is.
@@ -51,6 +51,9 @@ open, and otherwise when it is opened next. Changes in the app are written back.
 - To undo the last edit, copy the file from `previous/` back.
 - A new book in the folder that `books.json` doesn't have yet: name it in
   `collections.json`, and Kotoba reads it in first.
+- Another `default_engine_id` needs a `default_voice_id` of that voice model with it.
+- If another computer uses this folder too, `books.json` and `settings.json` are
+  what Kotoba on one of them has. Collections are the same on both.
 - Books the user added without putting them in this folder aren't in these
   files. They stay in their collections.
 - Leave the book files where they are, unless the user asks you to move them.
