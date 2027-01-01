@@ -163,8 +163,6 @@ class FakeApi extends KotobaApi {
   int listed = 0;
   Completer<void>? listHold;
   @override
-  Future<List<PhoneCollection>> listCollections() async => const [];
-  @override
   Future<DesktopQueue> desktopQueue() async => const DesktopQueue();
   @override
   Future<List<ExportItem>> listExports(

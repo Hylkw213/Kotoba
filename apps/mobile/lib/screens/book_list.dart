@@ -89,7 +89,9 @@ abstract class BookListState<T extends StatefulWidget> extends State<T> {
   LibrarySort sort = LibrarySort.recent;
   String? shelf;
 
-  List<PhoneCollection> get collections => computer.collections;
+  /// The phone's own collections, the same on both pages.
+  List<PhoneCollection> get collections =>
+      Deps.of(context).downloads.collections.all;
 
   /// The last filtered and sorted lists, and what they were made from.
   ({int key, List<DocSummary> inView, List<DocSummary> shown})? _memo;
@@ -288,6 +290,18 @@ abstract class BookListState<T extends StatefulWidget> extends State<T> {
 
   void say(String text, {String? actionLabel, VoidCallback? onAction}) =>
       showMessage(context, text, actionLabel: actionLabel, onAction: onAction);
+
+  // ---- collections ---------------------------------------------------------
+
+  /// "Add to collection…" for [docs]; the collection several books went to.
+  Future<String?> addToCollection(Deps deps, List<DocSummary> docs) =>
+      showAddToCollectionSheet(context, deps.downloads.collections, docs: docs);
+
+  Future<void> manageCollections(Deps deps) => showManageCollectionsSheet(
+    context,
+    deps.downloads.collections,
+    readComputer: deps.app.isPaired ? computer.readCollections : null,
+  );
 
   // ---- learning and adding -------------------------------------------------
 
@@ -500,8 +514,8 @@ abstract class BookListState<T extends StatefulWidget> extends State<T> {
 
   // ---- the books in view ---------------------------------------------------
 
-  /// The selected shelf, or null when it is gone (a collection deleted on
-  /// the desktop, "On this phone" in the Library, where every book is).
+  /// The selected shelf, or null when it is gone (a collection that was
+  /// removed, "On this phone" in the Library, where every book is).
   String? activeShelf(Deps deps) {
     final s = shelf;
     if (s != null && !hasShelf(s)) return null;
@@ -532,10 +546,17 @@ abstract class BookListState<T extends StatefulWidget> extends State<T> {
       sort,
       Object.hashAllUnordered(queued),
       Object.hashAllUnordered(onPhone),
+      identityHashCode(collections),
     ]);
     var memo = _memo;
     if (memo == null || memo.key != all) {
-      final inView = filterShelf(docs, shelf, onPhone: onPhone, queued: queued);
+      final inView = filterShelf(
+        docs,
+        shelf,
+        onPhone: onPhone,
+        queued: queued,
+        collections: collections,
+      );
       memo = _memo = (
         key: all,
         inView: inView,
@@ -673,6 +694,7 @@ abstract class BookListState<T extends StatefulWidget> extends State<T> {
         deps.uploads,
         deps.downloads.phoneBooks,
         deps.downloads.library,
+        deps.downloads.collections,
         deps.downloads.local,
         deps.downloads.local.importing,
         deps.downloads.texts,

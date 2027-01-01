@@ -7,7 +7,6 @@ DocSummary d(
   double? progress,
   String? pos,
   bool finished = false,
-  List<String> cols = const [],
   String? author,
 }) => DocSummary(
   id: id,
@@ -19,24 +18,22 @@ DocSummary d(
   readingProgress: progress,
   positionSentenceId: pos,
   finished: finished,
-  collectionIds: cols,
   author: author,
 );
 
 void main() {
-  test('parses collection_ids, tolerating old desktops', () {
-    final a = DocSummary.fromJson({
-      'id': 'a',
-      'filename': 'a.pdf',
-      'collection_ids': ['k1', 'k2'],
+  test('a collection of the computer\'s, with or without its books', () {
+    final c = PhoneCollection.fromJson({
+      'id': 'k',
+      'name': 'Sci-fi',
+      'document_ids': ['b', 'a'],
     });
-    expect(a.collectionIds, ['k1', 'k2']);
+    expect((c.id, c.name), ('k', 'Sci-fi'));
+    expect(c.bookIds, ['b', 'a']);
     expect(
-      DocSummary.fromJson({'id': 'b', 'filename': 'b.pdf'}).collectionIds,
+      PhoneCollection.fromJson({'id': 'k', 'name': 'Sci-fi'}).bookIds,
       isEmpty,
     );
-    final c = PhoneCollection.fromJson({'id': 'k', 'name': 'Sci-fi'});
-    expect((c.id, c.name), ('k', 'Sci-fi'));
   });
 
   test('smart shelves split books three ways', () {
@@ -57,15 +54,22 @@ void main() {
 
   test('collection shelf filters and composes with grouping', () {
     final docs = [
-      d('a', cols: ['k'], author: 'X'),
+      d('a', author: 'X'),
       d('b', author: 'Y'),
-      d('c', cols: ['k', 'm'], author: 'X'),
+      d('c', author: 'X'),
     ];
-    final inK = filterShelf(docs, collectionShelf('k'));
+    const collections = [
+      PhoneCollection(id: 'm', name: 'M', bookIds: {'c'}),
+      // 'gone' is on no list now: not shown.
+      PhoneCollection(id: 'k', name: 'K', bookIds: {'c', 'a', 'gone'}),
+    ];
+    List<DocSummary> shelf(String id) =>
+        filterShelf(docs, collectionShelf(id), collections: collections);
+    final inK = shelf('k');
     expect(inK.map((e) => e.id), ['a', 'c']);
     final g = groupDocs(inK, LibrarySort.author);
     expect(g.map((x) => x.heading), ['X']);
-    expect(filterShelf(docs, collectionShelf('zzz')), isEmpty);
+    expect(shelf('zzz'), isEmpty);
   });
 
   test('"On this phone" holds the books that play without the computer', () {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show SocketException;
 
 import 'package:flutter/foundation.dart';
 
@@ -8,9 +9,9 @@ import '../protocol/models.dart';
 import 'app_state.dart';
 import 'download_manager.dart';
 
-/// The computer's library as the phone last saw it: its books, collections
-/// and preparation queue. Its page (opened from its name in the Library) lists it; the Library uses it to
-/// keep the details of the books on the phone up to date (#344).
+/// The computer's library as the phone last saw it: its books and
+/// preparation queue. Its page (opened from its name in the Library) lists
+/// it; the Library uses it to keep the details of the books on the phone up to date (#344).
 ///
 /// Loaded when the computer comes in reach, whenever its library may have
 /// changed ([AppState.libraryVersion]) and again and again while its page
@@ -19,11 +20,7 @@ import 'download_manager.dart';
 class ComputerLibrary extends ChangeNotifier {
   ComputerLibrary({required this.app, required this.downloads}) {
     app.addListener(_onApp);
-    final cached = decodeLibraryCache(app.desktopStore.cachedLibrary);
-    if (cached != null) {
-      docs = cached.docs;
-      collections = cached.collections;
-    }
+    docs = decodeLibraryCache(app.desktopStore.cachedLibrary);
     _onApp();
   }
 
@@ -32,7 +29,6 @@ class ComputerLibrary extends ChangeNotifier {
 
   /// Null until the computer has listed them (or a listing was kept).
   List<DocSummary>? docs;
-  List<PhoneCollection> collections = const [];
 
   /// The computer's preparation queue; null until read, or on a desktop too
   /// old to share it.
@@ -90,13 +86,8 @@ class ComputerLibrary extends ChangeNotifier {
     _loading = true;
     try {
       final listed = await app.api!.listDocs();
-      // Collections are optional: an older desktop has no such route.
-      var cols = collections;
-      try {
-        cols = await app.api!.listCollections();
-      } catch (_) {}
       await loadQueue();
-      final kept = encodeLibraryCache(listed, cols);
+      final kept = encodeLibraryCache(listed);
       // Looking again every few seconds mostly finds nothing new.
       if (!quiet || kept != app.desktopStore.cachedLibrary) {
         // The books on the phone take the computer's newest details; a book
@@ -106,7 +97,6 @@ class ComputerLibrary extends ChangeNotifier {
       }
       if (_disposed) return;
       docs = listed;
-      collections = cols;
       error = null;
       fresh = true;
       notifyListeners();
@@ -120,6 +110,20 @@ class ComputerLibrary extends ChangeNotifier {
       final again = _again;
       _again = false;
       if (again && !_disposed && app.isConnected) scheduleMicrotask(load);
+    }
+  }
+
+  /// The computer's collections now, for an import: never kept or followed
+  /// (the phone has its own). Tries to reach the computer first; throws when
+  /// it can't be read.
+  Future<List<PhoneCollection>> readCollections() async {
+    if (!app.isConnected) await app.reconnect();
+    if (!app.isConnected) throw const SocketException('no computer in reach');
+    try {
+      return await app.api!.listCollections();
+    } catch (e) {
+      app.noteTransportError(e);
+      rethrow;
     }
   }
 

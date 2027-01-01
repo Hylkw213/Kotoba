@@ -6,7 +6,9 @@ import '../logic/history.dart' show progressText;
 import '../logic/labels.dart' show quoted;
 import '../logic/library_view.dart' show seriesLabel;
 import '../protocol/kotoba_api.dart';
+import '../protocol/friendly_error.dart' show requestErrorText;
 import '../protocol/models.dart';
+import '../state/phone_collections.dart';
 import '../widgets/cover.dart';
 import '../ui/ui.dart';
 import '../theme/tokens.dart';
@@ -158,6 +160,7 @@ enum PhoneBookAction {
   stopFile('Stop making the file', Icons.stop_circle_outlined),
   retryFile('Try again', Icons.refresh_rounded),
   dismissFile('Forget the failed file', Icons.close_rounded),
+  collections('Add to collection…', Icons.playlist_add_rounded),
   send('Send to computer', Icons.upload_file_rounded),
   remove('Remove from this phone', Icons.delete_outline_rounded);
 
@@ -829,296 +832,168 @@ class _EditDetailsState extends State<_EditDetails> {
   }
 }
 
+/// The change couldn't be written to the phone's storage.
+const collectionsNotSavedText =
+    "Couldn't save your collections. Is this phone full?";
+
+/// What an import did, in words.
+String importedText(CollectionsImport r) {
+  String n(int n, String one, String more) => n == 1 ? '1 $one' : '$n $more';
+  final made = n(r.created, 'collection', 'collections');
+  final added =
+      '${n(r.books, 'book', 'books')} to '
+      '${n(r.extended, 'collection', 'collections')} you had';
+  if (r.created > 0 && r.extended > 0) {
+    return 'Imported $made and added $added';
+  }
+  if (r.created > 0) return 'Imported $made';
+  if (r.extended > 0) return 'Added $added';
+  return 'Nothing new: you have all of them already';
+}
+
 /// "Add to collection…": with one book, a switch per collection (on = the
-/// book is on it), applied at once; with several, tapping a collection adds
+/// book is in it), applied at once; with several, tapping a collection adds
 /// them all to it. Either way a field at the bottom starts a new collection
-/// that the book(s) go straight into. Returns whether anything changed;
-/// [onAdded] hears the collection a multi-book add went to.
-Future<bool> showAddToCollectionSheet(
+/// that the book(s) go straight into. Returns the collection several books
+/// went to.
+Future<String?> showAddToCollectionSheet(
   BuildContext context,
-  KotobaApi api, {
+  PhoneCollections collections, {
   required List<DocSummary> docs,
-  required List<PhoneCollection> collections,
-  void Function(String name)? onAdded,
-}) async {
-  final changed = await _formSheet<bool>(
+}) {
+  final ids = [for (final d in docs) d.id];
+  final single = ids.length == 1;
+  return _formSheet<String>(
     context,
-    _AddToCollection(
-      api: api,
-      docs: docs,
+    _CollectionsSheet(
+      key: const Key('add-to-collection'),
+      title: single
+          ? 'Add to collection'
+          : 'Add ${ids.length} books to a collection',
+      empty: 'No collections yet. Start one below.',
       collections: collections,
-      onAdded: onAdded,
+      create: (context, name) {
+        collections.create(name, books: ids);
+        if (!single) Navigator.pop(context, name);
+      },
+      row: (context, c, change) => single
+          ? SwitchListTile(
+              key: Key('collection-${c.id}'),
+              contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
+              title: Text(c.name),
+              value: c.bookIds.contains(ids.single),
+              onChanged: (on) =>
+                  change(() => collections.setBooks(c.id, ids, on)),
+            )
+          : ListTile(
+              key: Key('collection-${c.id}'),
+              contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
+              leading: const Icon(Icons.collections_bookmark_outlined),
+              title: Text(c.name),
+              onTap: () => change(() {
+                collections.setBooks(c.id, ids, true);
+                Navigator.pop(context, c.name);
+              }),
+            ),
     ),
   );
-  return changed == true;
 }
 
-/// Why a change to the collections failed: a name that is taken (409), else
-/// most likely the connection.
-String _collectionError(Object error, String name) =>
-    error is ApiException && error.status == 409
-    ? 'You already have a collection called “$name”.'
-    : "Couldn't change the collections. Check the connection to "
-          'your computer.';
-
-class _AddToCollection extends StatefulWidget {
-  const _AddToCollection({
-    required this.api,
-    required this.docs,
-    required this.collections,
-    this.onAdded,
-  });
-  final KotobaApi api;
-  final List<DocSummary> docs;
-  final List<PhoneCollection> collections;
-  final void Function(String name)? onAdded;
-  @override
-  State<_AddToCollection> createState() => _AddToCollectionState();
-}
-
-class _AddToCollectionState extends State<_AddToCollection> {
-  late final List<PhoneCollection> _collections = [...widget.collections];
-  late final Set<String> _member = widget.docs.length == 1
-      ? {...widget.docs.single.collectionIds}
-      : {};
-  final _pending = <String>{};
-  final _name = TextEditingController();
-  bool _changed = false;
-  bool _busy = false;
-  String? _error;
-
-  bool get _single => widget.docs.length == 1;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  void _failed() {
-    if (!mounted) return;
-    setState(() {
-      _error =
-          "Couldn't change the collection. Check the connection to your "
-          'computer.';
-    });
-  }
-
-  Future<void> _toggle(PhoneCollection c, bool on) async {
-    if (_pending.contains(c.id)) return;
-    setState(() {
-      _pending.add(c.id);
-      _error = null;
-      on ? _member.add(c.id) : _member.remove(c.id);
-    });
-    try {
-      await widget.api.setInCollection(c.id, widget.docs.single.id, on);
-      _changed = true;
-    } catch (_) {
-      on ? _member.remove(c.id) : _member.add(c.id);
-      _failed();
-    } finally {
-      if (mounted) setState(() => _pending.remove(c.id));
-    }
-  }
-
-  Future<void> _addAll(PhoneCollection c) async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      for (final d in widget.docs) {
-        await widget.api.setInCollection(c.id, d.id, true);
-      }
-      widget.onAdded?.call(c.name);
-      if (mounted) Navigator.pop(context, true);
-    } catch (_) {
-      _changed = true;
-      if (mounted) setState(() => _busy = false);
-      _failed();
-    }
-  }
-
-  Future<void> _create() async {
-    final name = _name.text.trim();
-    if (name.isEmpty || _busy) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final c = await widget.api.createCollection(name);
-      _changed = true;
-      _name.clear();
-      if (_single) {
-        setState(() {
-          _collections.add(c);
-          _busy = false;
-        });
-        await _toggle(c, true);
-      } else {
-        await _addAll(c);
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _error = _collectionError(e, name);
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final n = widget.docs.length;
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) Navigator.pop(context, _changed);
-      },
-      child: Column(
-        key: const Key('add-to-collection'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+/// "Manage collections": rename or remove the phone's collections, start a
+/// new one, or import the computer's with [readComputer] (null: no computer
+/// paired).
+Future<void> showManageCollectionsSheet(
+  BuildContext context,
+  PhoneCollections collections, {
+  Future<List<PhoneCollection>> Function()? readComputer,
+}) => _formSheet<void>(
+  context,
+  _CollectionsSheet(
+    key: const Key('manage-collections'),
+    title: 'Collections',
+    empty:
+        'Group books into collections of your own; they show up as shelves '
+        'above the library.',
+    collections: collections,
+    readComputer: readComputer,
+    create: (_, name) => collections.create(name),
+    row: (context, c, change) => ListTile(
+      key: Key('manage-${c.id}'),
+      contentPadding: const EdgeInsets.only(left: Space.s9, right: Space.s4),
+      title: Text(c.name),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Space.s9, 0, Space.s9, Space.s4),
-            child: Text(
-              _single ? 'Add to collection' : 'Add $n books to a collection',
-              style: theme.textTheme.titleLarge,
-            ),
+          IconButton(
+            tooltip: 'Rename ${c.name}',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: () async {
+              final name = await showTextInputDialog(
+                context,
+                title: 'Rename collection',
+                label: 'Name',
+                confirmLabel: 'Rename',
+                initial: c.name,
+                fieldKey: const Key('rename-collection'),
+              );
+              if (name == null || name.trim().isEmpty || name == c.name) return;
+              change(() => collections.rename(c.id, name), name: name);
+            },
           ),
-          if (_collections.isEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Space.s9,
-                Space.s4,
-                Space.s9,
-                Space.s4,
-              ),
-              child: Text(
-                'No collections yet. Start one below.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          for (final c in _collections)
-            _single
-                ? SwitchListTile(
-                    key: Key('collection-${c.id}'),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: Space.s9,
-                    ),
-                    title: Text(c.name),
-                    value: _member.contains(c.id),
-                    onChanged: _pending.contains(c.id)
-                        ? null
-                        : (on) => _toggle(c, on),
-                  )
-                : ListTile(
-                    key: Key('collection-${c.id}'),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: Space.s9,
-                    ),
-                    leading: const Icon(Icons.collections_bookmark_outlined),
-                    title: Text(c.name),
-                    enabled: !_busy,
-                    onTap: () => _addAll(c),
-                  ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Space.s9, Space.s6, Space.s9, 0),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    key: const Key('new-collection-name'),
-                    controller: _name,
-                    decoration: const InputDecoration(
-                      labelText: 'New collection',
-                      border: OutlineInputBorder(),
-                    ),
-                    textCapitalization: TextCapitalization.sentences,
-                    textInputAction: TextInputAction.done,
-                    onChanged: (_) => setState(() {}),
-                    onSubmitted: (_) => _create(),
-                  ),
-                ),
-                const SizedBox(width: Space.s6),
-                FilledButton.tonal(
-                  key: const Key('create-collection'),
-                  onPressed: _busy || _name.text.trim().isEmpty
-                      ? null
-                      : _create,
-                  child: const Text('Add'),
-                ),
-              ],
-            ),
-          ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Space.s9,
-                Space.s6,
-                Space.s9,
-                0,
-              ),
-              child: Text(
-                _error!,
-                style: TextStyle(color: theme.colorScheme.error),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Space.s7,
-              Space.s4,
-              Space.s7,
-              Space.s4,
-            ),
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                key: const Key('collections-done'),
-                onPressed: () => Navigator.pop(context, _changed),
-                child: const Text('Done'),
-              ),
-            ),
+          IconButton(
+            tooltip: 'Remove ${c.name}',
+            icon: const Icon(Icons.delete_outline_rounded),
+            onPressed: () async {
+              final ok = await showConfirmDialog(
+                context,
+                key: const Key('confirm-delete-collection'),
+                title: 'Remove “${c.name}”?',
+                message:
+                    'Only the collection goes; its books stay in your library.',
+                confirmLabel: 'Remove',
+                confirmKey: const Key('confirm-delete-collection-go'),
+              );
+              if (ok) change(() => collections.delete(c.id));
+            },
           ),
         ],
       ),
-    );
-  }
-}
+    ),
+  ),
+);
 
-/// "Manage collections": rename or remove the computer's collections, or
-/// start a new one. Returns whether anything changed.
-Future<bool> showManageCollectionsSheet(
-  BuildContext context,
-  KotobaApi api,
-  List<PhoneCollection> collections,
-) async {
-  final changed = await _formSheet<bool>(
-    context,
-    _ManageCollections(api: api, collections: collections),
-  );
-  return changed == true;
-}
+/// Runs a change to the collections; the sheet says when it fails. [name] is
+/// the one asked for.
+typedef _Change = void Function(VoidCallback change, {String name});
 
-class _ManageCollections extends StatefulWidget {
-  const _ManageCollections({required this.api, required this.collections});
-  final KotobaApi api;
-  final List<PhoneCollection> collections;
+/// What both collection sheets are: a [row] for each, a field to [create]
+/// one, and with [readComputer] the import.
+class _CollectionsSheet extends StatefulWidget {
+  const _CollectionsSheet({
+    super.key,
+    required this.title,
+    required this.empty,
+    required this.collections,
+    required this.row,
+    required this.create,
+    this.readComputer,
+  });
+  final String title;
+  final String empty;
+  final PhoneCollections collections;
+  final Widget Function(BuildContext context, PhoneCollection c, _Change change)
+  row;
+  final void Function(BuildContext context, String name) create;
+  final Future<List<PhoneCollection>> Function()? readComputer;
+
   @override
-  State<_ManageCollections> createState() => _ManageCollectionsState();
+  State<_CollectionsSheet> createState() => _CollectionsSheetState();
 }
 
-class _ManageCollectionsState extends State<_ManageCollections> {
-  late List<PhoneCollection> _collections = [...widget.collections];
+class _CollectionsSheetState extends State<_CollectionsSheet> {
   final _name = TextEditingController();
-  bool _changed = false;
-  bool _busy = false;
-  String? _error;
+  bool _importing = false;
+  ({String text, bool failed})? _said;
 
   @override
   void dispose() {
@@ -1126,122 +1001,81 @@ class _ManageCollectionsState extends State<_ManageCollections> {
     super.dispose();
   }
 
-  Future<void> _run(Future<void> Function() fn, {String name = ''}) async {
+  void _say(String text, {bool failed = false}) {
+    if (mounted) setState(() => _said = (text: text, failed: failed));
+  }
+
+  bool _change(VoidCallback change, {String name = ''}) {
+    if (!mounted) return false;
+    setState(() => _said = null);
+    try {
+      change();
+      return true;
+    } on CollectionNameTaken {
+      _say('You already have a collection called “$name”.', failed: true);
+    } catch (_) {
+      _say(collectionsNotSavedText, failed: true);
+    }
+    return false;
+  }
+
+  void _create() {
+    final name = _name.text.trim();
+    if (name.isEmpty) return;
+    if (_change(() => widget.create(context, name), name: name)) _name.clear();
+  }
+
+  Future<void> _import() async {
     setState(() {
-      _busy = true;
-      _error = null;
+      _importing = true;
+      _said = null;
     });
     try {
-      await fn();
-      _changed = true;
+      final theirs = await widget.readComputer!();
+      if (!mounted) return;
+      _change(
+        () => _say(
+          theirs.isEmpty
+              ? 'Your computer has no collections'
+              : importedText(widget.collections.import(theirs)),
+        ),
+      );
     } catch (e) {
-      _error = _collectionError(e, name);
+      _say(requestErrorText(e), failed: true);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _importing = false);
     }
-  }
-
-  Future<void> _create() async {
-    final name = _name.text.trim();
-    if (name.isEmpty || _busy) return;
-    await _run(() async {
-      final c = await widget.api.createCollection(name);
-      _name.clear();
-      _collections = [..._collections, c];
-    }, name: name);
-  }
-
-  Future<void> _rename(PhoneCollection c) async {
-    final name = await showTextInputDialog(
-      context,
-      title: 'Rename collection',
-      label: 'Name',
-      confirmLabel: 'Rename',
-      initial: c.name,
-      fieldKey: const Key('rename-collection'),
-    );
-    if (name == null || name == c.name || !mounted) return;
-    await _run(() async {
-      final renamed = await widget.api.renameCollection(c.id, name);
-      _collections = [for (final x in _collections) x.id == c.id ? renamed : x];
-    }, name: name);
-  }
-
-  Future<void> _delete(PhoneCollection c) async {
-    final ok = await showConfirmDialog(
-      context,
-      key: const Key('confirm-delete-collection'),
-      title: 'Remove “${c.name}”?',
-      message: 'Only the collection goes; its books stay in your library.',
-      confirmLabel: 'Remove',
-      confirmKey: const Key('confirm-delete-collection-go'),
-    );
-    if (ok != true || !mounted) return;
-    await _run(() async {
-      await widget.api.deleteCollection(c.id);
-      _collections = [
-        for (final x in _collections)
-          if (x.id != c.id) x,
-      ];
-    });
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) Navigator.pop(context, _changed);
-      },
-      child: Column(
-        key: const Key('manage-collections'),
+    final cs = theme.colorScheme;
+    final said = _said;
+    return ListenableBuilder(
+      listenable: widget.collections,
+      builder: (context, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(Space.s9, 0, Space.s9, Space.s4),
-            child: Text('Collections', style: theme.textTheme.titleLarge),
+            child: Text(widget.title, style: theme.textTheme.titleLarge),
           ),
-          if (_collections.isEmpty)
+          if (widget.collections.all.isEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Space.s9,
-                Space.s4,
-                Space.s9,
-                Space.s4,
+              padding: const EdgeInsets.symmetric(
+                horizontal: Space.s9,
+                vertical: Space.s4,
               ),
               child: Text(
-                'Group books into collections of your own; they show up as '
-                'shelves above the library.',
+                widget.empty,
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: cs.onSurfaceVariant,
                 ),
               ),
             ),
-          for (final c in _collections)
-            ListTile(
-              key: Key('manage-${c.id}'),
-              contentPadding: const EdgeInsets.only(
-                left: Space.s9,
-                right: Space.s4,
-              ),
-              title: Text(c.name),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    tooltip: 'Rename ${c.name}',
-                    icon: const Icon(Icons.edit_outlined),
-                    onPressed: _busy ? null : () => _rename(c),
-                  ),
-                  IconButton(
-                    tooltip: 'Remove ${c.name}',
-                    icon: const Icon(Icons.delete_outline_rounded),
-                    onPressed: _busy ? null : () => _delete(c),
-                  ),
-                ],
-              ),
-            ),
+          for (final c in widget.collections.all)
+            widget.row(context, c, _change),
           Padding(
             padding: const EdgeInsets.fromLTRB(Space.s9, Space.s6, Space.s9, 0),
             child: Row(
@@ -1256,22 +1090,42 @@ class _ManageCollectionsState extends State<_ManageCollections> {
                     ),
                     textCapitalization: TextCapitalization.sentences,
                     textInputAction: TextInputAction.done,
-                    onChanged: (_) => setState(() {}),
                     onSubmitted: (_) => _create(),
                   ),
                 ),
                 const SizedBox(width: Space.s6),
-                FilledButton.tonal(
-                  key: const Key('create-collection'),
-                  onPressed: _busy || _name.text.trim().isEmpty
-                      ? null
-                      : _create,
-                  child: const Text('Add'),
+                ValueListenableBuilder(
+                  valueListenable: _name,
+                  builder: (_, v, _) => FilledButton.tonal(
+                    key: const Key('create-collection'),
+                    onPressed: v.text.trim().isEmpty ? null : _create,
+                    child: const Text('Add'),
+                  ),
                 ),
               ],
             ),
           ),
-          if (_error != null)
+          if (widget.readComputer != null)
+            Padding(
+              padding: const EdgeInsets.only(top: Space.s4),
+              child: ListTile(
+                key: const Key('import-collections'),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: Space.s9,
+                ),
+                enabled: !_importing,
+                leading: const Icon(Icons.download_rounded),
+                title: const Text('Import collections from your computer'),
+                subtitle: Text(
+                  _importing
+                      ? 'Asking your computer…'
+                      : 'Adds to yours, and removes nothing. Books show up in '
+                            'them once they are on this phone.',
+                ),
+                onTap: _import,
+              ),
+            ),
+          if (said != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 Space.s9,
@@ -1279,23 +1133,25 @@ class _ManageCollectionsState extends State<_ManageCollections> {
                 Space.s9,
                 0,
               ),
-              child: Text(
-                _error!,
-                style: TextStyle(color: theme.colorScheme.error),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  said.text,
+                  key: const Key('collections-said'),
+                  style: said.failed ? TextStyle(color: cs.error) : null,
+                ),
               ),
             ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Space.s7,
-              Space.s4,
-              Space.s7,
-              Space.s4,
+            padding: const EdgeInsets.symmetric(
+              horizontal: Space.s7,
+              vertical: Space.s4,
             ),
             child: Align(
               alignment: Alignment.centerRight,
               child: TextButton(
                 key: const Key('collections-done'),
-                onPressed: () => Navigator.pop(context, _changed),
+                onPressed: () => Navigator.pop(context),
                 child: const Text('Done'),
               ),
             ),

@@ -38,6 +38,9 @@ dependencies:
   media_kit_libs_linux: ^1.2.1
   html: ^0.15.8
   xml: ^7.2.0
+  # Dart has no Unicode normalization: names of collections compare as on
+  # the computer.
+  unorm_dart: ^0.3.4
 
 dev_dependencies:
   flutter_test:

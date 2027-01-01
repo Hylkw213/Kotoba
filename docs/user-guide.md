@@ -180,8 +180,24 @@ rename, move or delete one from its **...** menu.
 Deleting a collection never deletes the books in it. A book you move to the
 Trash drops out of its collections and returns to them if you restore it.
 
-The phone shows them as chips on its library screen. Collections are edited
-on the desktop only.
+**On the phone** collections are separate: you make them there, they work
+without your computer, and nothing you do with them changes the ones on your
+computer, or the other way round.
+
+- They are chips above the phone's Library and above your computer's books
+  (tap its name). **New collection** at the end of the row, or **Manage** once
+  you have some, is where you make, rename and remove them. To put a book in
+  one, hold it or tap ⋮ and choose **Add to collection…**.
+- **Manage > Import collections from your computer** copies the computer's
+  collections to the phone. One with the same name gets the books it lacks, the
+  others are added; nothing on the phone is removed or renamed. Later changes on
+  the computer come only when you import again. Books that aren't on the phone
+  show up in the Library's collections once you send them there.
+- When you send every book on your computer to the phone at once (**Select
+  books**, **Select all**, **Send**), Kotoba asks whether to import the
+  collections too.
+- If your phone already showed your computer's collections, it keeps them as its
+  own after the update.
 
 ### Re-extract
 

@@ -156,7 +156,7 @@ Future<void> seed() async {
       doc(full, 'Full Book'),
       doc(gap, 'Gap Book'),
       doc('doc-e2e-elsewhere', 'Not On The Phone'),
-    ], const []),
+    ]),
   );
   await prefs.setString(
     'chunk_books',

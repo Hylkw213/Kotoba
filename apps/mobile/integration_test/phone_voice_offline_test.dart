@@ -46,9 +46,7 @@ Future<void> seed() async {
     language: 'en',
     textVersion: 1,
   );
-  await DesktopStore(
-    prefs,
-  ).saveCachedLibrary(encodeLibraryCache([doc], const []));
+  await DesktopStore(prefs).saveCachedLibrary(encodeLibraryCache([doc]));
   final chunks = <TextChunk>[];
   final sentences = <String, SentenceRange>{};
   var at = 0;
