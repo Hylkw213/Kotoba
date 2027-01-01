@@ -20,7 +20,6 @@ export function buildDesktopState(rt: PlayerRuntime): DesktopPlaybackState | nul
   const idx = audio.currentChunkId ? chunks.findIndex((c) => c.id === audio.currentChunkId) : -1;
   const clock = computeClock(
     doc.total_words ?? 0,
-    1,
     idx,
     chunks.length,
     audio.positionOffsetS,

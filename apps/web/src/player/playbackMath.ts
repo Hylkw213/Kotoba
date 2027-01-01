@@ -14,11 +14,8 @@
  * `oldRate/newRate`") disappear outright rather than move here: a speed
  * change no longer touches position at all (see
  * `PlayerContext.tsx`'s `ensurePrefetcherForSettings`), so there is no
- * offset left to rescale. `wholeDocumentPositionState`/
- * `mediaPositionStateFor` below are the two functions that DO still care
- * about speed -- they convert this media-time position into WALL-CLOCK
- * time for the Media Session, which is the one place that distinction
- * still matters. */
+ * offset left to rescale. Times shown to the listener, in the app and on the
+ * lock screen, are media time too. */
 
 export interface SeekWalkResult {
   chunkId: string;
@@ -65,9 +62,9 @@ export function walkSeekOffset(
 }
 
 export interface WholeDocumentPosition {
-  /** Whole-document duration estimate, wall-clock (post-speed) seconds. */
+  /** Whole-document duration estimate, seconds at normal speed. */
   durationS: number;
-  /** Elapsed wall-clock seconds from the start of the document to the
+  /** Elapsed seconds, at normal speed, from the start of the document to the
    * current chunk + intra-chunk offset. */
   positionS: number;
 }
@@ -118,24 +115,16 @@ export interface WholeDocumentPosition {
  * `PlayerBar.tsx` call it instead of defining its own -- not available
  * under this change's file-ownership constraints.
  *
- * M10.3: `offsetS` is now MEDIA time (unscaled -- see the module docstring),
- * the same units `chunkDurationsBaseSpeedS` was always in, rather than
- * already-wall-clock as it was pre-M10.3 (when `AudioEngine`'s scheduling
- * offsets came from buffers `Prefetcher` had already stretched to the real
- * target rate). So the current chunk's offset is now summed into
- * `elapsedBaseS` BEFORE dividing by speed, not added to an
- * already-divided `elapsedBaseS / effectiveSpeed` afterward -- and it's
- * clamped against the chunk's own BASE duration, not a wall-clock one.
+ * Both numbers, like `offsetS`, are media time at normal (1x) speed. The OS
+ * gets the playback speed separately (`mediaPositionStateFor`).
  */
 export function wholeDocumentPositionState(
   chunkDurationsBaseSpeedS: readonly (number | null)[] | null | undefined,
   chunkIndex: number,
   offsetS: number,
-  speed: number,
 ): WholeDocumentPosition | null {
   if (!chunkDurationsBaseSpeedS || chunkDurationsBaseSpeedS.length === 0) return null;
   if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= chunkDurationsBaseSpeedS.length) return null;
-  const effectiveSpeed = speed > 0 && Number.isFinite(speed) ? speed : 1;
 
   const isKnown = (d: number | null | undefined): d is number =>
     d !== null && d !== undefined && Number.isFinite(d) && d >= 0;
@@ -160,13 +149,12 @@ export function wholeDocumentPositionState(
     if (i < chunkIndex) elapsedBaseS += durS;
   }
 
-  const totalS = totalBaseS / effectiveSpeed;
   const currentD = chunkDurationsBaseSpeedS[chunkIndex];
   const currentBaseS = isKnown(currentD) ? currentD : avgKnownS;
   const clampedOffsetBaseS = Math.min(Math.max(offsetS, 0), currentBaseS);
-  const positionS = Math.min((elapsedBaseS + clampedOffsetBaseS) / effectiveSpeed, totalS);
+  const positionS = Math.min(elapsedBaseS + clampedOffsetBaseS, totalBaseS);
 
-  return { durationS: totalS, positionS };
+  return { durationS: totalBaseS, positionS };
 }
 
 export interface MediaPositionState {
@@ -186,7 +174,7 @@ export interface MediaPositionState {
  * the OS extrapolate position faster than it actually moved. Now the
  * opposite is true: nothing is stretched, `element.playbackRate` is the
  * real rate, and `duration`/`position` (from `wholeDocumentPositionState`
- * above) are already-converted wall-clock numbers -- so the OS needs the
+ * above) are media time, which advances at that rate -- so the OS needs the
  * real rate to extrapolate correctly BETWEEN `setPositionState` calls
  * (which don't fire every frame). Falls back to `1x` for a non-finite or
  * non-positive rate, same tolerance every other speed-aware function in

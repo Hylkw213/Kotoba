@@ -9,16 +9,11 @@ import '../protocol/models.dart';
 /// The speaking rate the player's clock uses.
 const wordsPerMinute = 155;
 
-/// Seconds of audio still to make, or null without a word count.
-double? remainingAudioSeconds(
-  int? totalWords, {
-  double speed = 1,
-  double fractionDone = 0,
-}) {
+/// Seconds of audio still to make, at normal speed, or null without a word count.
+double? remainingAudioSeconds(int? totalWords, {double fractionDone = 0}) {
   if (totalWords == null || totalWords <= 0) return null;
-  final s = speed > 0 ? speed : 1;
   final left = (1 - fractionDone).clamp(0.0, 1.0);
-  return totalWords / wordsPerMinute * 60 * left / s;
+  return totalWords / wordsPerMinute * 60 * left;
 }
 
 /// Seconds [model] would take to make [audioSeconds] of audio, or null when

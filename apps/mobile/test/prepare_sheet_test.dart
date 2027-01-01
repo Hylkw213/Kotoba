@@ -156,9 +156,8 @@ class _Downloads extends DownloadManager {
 
 void main() {
   group('estimates', () {
-    test('audio left from words, speed and what is done', () {
+    test('audio left from words and what is done', () {
       expect(remainingAudioSeconds(15500), 6000);
-      expect(remainingAudioSeconds(15500, speed: 2), 3000);
       expect(remainingAudioSeconds(15500, fractionDone: .5), 3000);
       expect(remainingAudioSeconds(null), isNull);
       expect(remainingAudioSeconds(0), isNull);

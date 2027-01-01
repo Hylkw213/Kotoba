@@ -146,6 +146,7 @@ describe("PrepareDialog", () => {
   it("takes as long for a book that is played faster: audio is made at normal speed", () => {
     act(() => root.render(<PrepareDialog doc={doc({ speed: 2 })} onClose={() => {}} />));
     expect(container.querySelector('[data-model="kitten"]')!.textContent).toContain("Ready in about 30 min");
+    expect(container.querySelector(".prepare-summary")!.textContent).toContain("about 2 h of audio");
   });
 
   it("shows each model's time for this book and greys out the ones that can't read it", () => {

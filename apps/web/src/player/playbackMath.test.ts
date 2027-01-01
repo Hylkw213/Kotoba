@@ -87,72 +87,40 @@ describe("mediaPositionStateFor (Media Session position state)", () => {
 describe("wholeDocumentPositionState (M9: whole-document duration/position for Media Session)", () => {
   it("sums real per-chunk durations for the elapsed prefix, current-chunk offset, and total", () => {
     const durations = [10, 10, 10, 10];
-    const r = wholeDocumentPositionState(durations, 1, 3, 1);
+    const r = wholeDocumentPositionState(durations, 1, 3);
     // 1 full chunk (10s) elapsed before chunk index 1, plus 3s into it.
     expect(r).toEqual({ durationS: 40, positionS: 13 });
   });
 
-  it("divides both duration and position by speed -- offsetS is base-speed (media time) too, as of M10.3", () => {
-    const durations = [10, 10, 10, 10];
-    const r = wholeDocumentPositionState(durations, 1, 3, 2);
-    // Base-speed elapsed prefix (10s) + base-speed 3s offset into the
-    // current chunk = 13s of base audio, / 2x = 6.5s wall-clock. Total 40s
-    // of base audio becomes 20s wall-clock at 2x. (Pre-M10.3 `offsetS` was
-    // already wall-clock and added AFTER dividing the prefix -- that
-    // assumption no longer holds now that nothing is stretched
-    // client-side; see the module docstring.)
-    expect(r).toEqual({ durationS: 20, positionS: 6.5 });
-  });
-
   it("fills unknown (null) chunks with the average of the known ones, both for the total and the elapsed prefix", () => {
-    const r = wholeDocumentPositionState([10, null, 10], 2, 1, 1);
+    const r = wholeDocumentPositionState([10, null, 10], 2, 1);
     // Unknown chunk (index 1) estimated at the known average (10s), so
     // total = 10+10+10 = 30 and the elapsed prefix (chunks 0-1) = 10+10 = 20.
     expect(r).toEqual({ durationS: 30, positionS: 21 });
   });
 
   it("returns null (not a guessed number) when NO chunk duration is known yet", () => {
-    expect(wholeDocumentPositionState([null, null], 0, 0, 1)).toBeNull();
+    expect(wholeDocumentPositionState([null, null], 0, 0)).toBeNull();
   });
 
   it("returns null when durations are missing/empty entirely", () => {
-    expect(wholeDocumentPositionState(null, 0, 0, 1)).toBeNull();
-    expect(wholeDocumentPositionState(undefined, 0, 0, 1)).toBeNull();
-    expect(wholeDocumentPositionState([], 0, 0, 1)).toBeNull();
+    expect(wholeDocumentPositionState(null, 0, 0)).toBeNull();
+    expect(wholeDocumentPositionState(undefined, 0, 0)).toBeNull();
+    expect(wholeDocumentPositionState([], 0, 0)).toBeNull();
   });
 
   it("returns null for a chunk index outside the durations array, rather than guessing", () => {
-    expect(wholeDocumentPositionState([10], 5, 0, 1)).toBeNull();
-    expect(wholeDocumentPositionState([10], -1, 0, 1)).toBeNull();
+    expect(wholeDocumentPositionState([10], 5, 0)).toBeNull();
+    expect(wholeDocumentPositionState([10], -1, 0)).toBeNull();
   });
 
   it("clamps an over-large offset to the current chunk's own (base/media-time) duration", () => {
-    const r = wholeDocumentPositionState([5], 0, 100, 1);
+    const r = wholeDocumentPositionState([5], 0, 100);
     expect(r).toEqual({ durationS: 5, positionS: 5 });
   });
 
   it("clamps a negative offset to 0 rather than reporting a position before the chunk started", () => {
-    const r = wholeDocumentPositionState([10], 0, -5, 1);
+    const r = wholeDocumentPositionState([10], 0, -5);
     expect(r).toEqual({ durationS: 10, positionS: 0 });
-  });
-
-  it("treats a non-finite or non-positive speed as 1x, same tolerance as the rest of this module", () => {
-    const r = wholeDocumentPositionState([10], 0, 2, 0);
-    expect(r).toEqual({ durationS: 10, positionS: 2 });
-    expect(wholeDocumentPositionState([10], 0, 2, NaN)).toEqual({ durationS: 10, positionS: 2 });
-  });
-
-  it("clamps the offset against the chunk's BASE duration at 2x, not a wall-clock one (M10.3)", () => {
-    // Single chunk, 10s of base audio. An offset of 9 is well within the
-    // base duration (10), so at 2x it must NOT be clamped at all -- it
-    // simply becomes 4.5s of wall-clock position (9 / 2).
-    const notClamped = wholeDocumentPositionState([10], 0, 9, 2);
-    expect(notClamped).toEqual({ durationS: 5, positionS: 4.5 });
-
-    // An offset of 15 DOES exceed the 10s base duration, so it clamps to
-    // 10 (the whole chunk) -- 10 / 2 = 5s wall-clock, which is also the
-    // document's total, since this is its only chunk.
-    const clamped = wholeDocumentPositionState([10], 0, 15, 2);
-    expect(clamped).toEqual({ durationS: 5, positionS: 5 });
   });
 });

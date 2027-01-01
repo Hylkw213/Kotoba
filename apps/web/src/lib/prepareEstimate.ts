@@ -1,7 +1,7 @@
 /** "About how long will preparing this book take with this voice model?"
  * (ADR 0038). The book's audio length comes from its word count at the
- * 155 words a minute the player's clock uses, divided by the book's
- * speed; the model's speed (`VoiceModel.speed_x`, times faster than real
+ * 155 words a minute the player's clock uses, at normal speed
+ * however fast the book is played; the model's speed (`VoiceModel.speed_x`, times faster than real
  * time) is measured on this computer once it has made some audio, a
  * first guess before that. Audio already prepared is left out. */
 import type { VoiceModel } from "../api/types";
@@ -12,13 +12,11 @@ export const WORDS_PER_MINUTE = 155;
 /** Seconds of audio still to make, or null without a word count. */
 export function remainingAudioSeconds(
   totalWords: number | null | undefined,
-  playbackSpeed = 1,
   fractionDone = 0,
 ): number | null {
   if (!totalWords || totalWords <= 0) return null;
-  const speed = playbackSpeed > 0 ? playbackSpeed : 1;
   const left = Math.min(1, Math.max(0, 1 - fractionDone));
-  return ((totalWords / WORDS_PER_MINUTE) * 60 * left) / speed;
+  return (totalWords / WORDS_PER_MINUTE) * 60 * left;
 }
 
 /** Seconds it would take `model` to make `audioSeconds` of audio here,
