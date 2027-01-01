@@ -81,7 +81,7 @@ class StartAtBodyTile extends StatelessWidget {
   }
 }
 
-/// "Shake to extend": while a sleep timer runs, shaking the phone resets it.
+/// "Shake to extend": in a sleep timer's last minutes, shaking the phone resets it.
 /// Phone-only (local prefs, never synced to the desktop), so it works offline.
 class ShakeToExtendTile extends StatelessWidget {
   const ShakeToExtendTile({super.key, required this.app});
@@ -94,7 +94,9 @@ class ShakeToExtendTile extends StatelessWidget {
       builder: (context, _) => SwitchListTile(
         key: const Key('shake-to-extend'),
         title: const Text('Shake to extend'),
-        subtitle: const Text('Shake to restart a running sleep timer'),
+        subtitle: const Text(
+          'Shake in the last 2 minutes to restart the sleep timer',
+        ),
         value: app.shakeToExtend,
         onChanged: (v) => unawaited(app.setShakeToExtend(v)),
       ),
