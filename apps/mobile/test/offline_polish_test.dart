@@ -68,9 +68,7 @@ void main() {
         status: ConnStatus.searching,
         withPlayer: true,
       );
-      await d.app.desktopStore.saveCachedLibrary(
-        encodeLibraryCache([_book], const []),
-      );
+      await d.app.desktopStore.saveCachedLibrary(encodeLibraryCache([_book]));
       d.downloads.downloads.add(dl('a', 'm4b'));
       await t.runAsync(() => d.downloads.library.add(_book));
       await d.player!.store.savePosition('a-m4b', 277000, DateTime.now());
@@ -89,9 +87,7 @@ void main() {
       status: ConnStatus.searching,
       withPlayer: true,
     );
-    await d.app.desktopStore.saveCachedLibrary(
-      encodeLibraryCache([_book], const []),
-    );
+    await d.app.desktopStore.saveCachedLibrary(encodeLibraryCache([_book]));
     final dir = await t.runAsync(() => Directory.systemTemp.createTemp('tl'));
     addTearDown(() => dir!.delete(recursive: true));
     // A 100 s book listened to 25 s in.

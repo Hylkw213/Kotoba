@@ -363,7 +363,8 @@ class KotobaApi {
     return [for (final d in j) _doc(d as Map<String, dynamic>)];
   }
 
-  /// The desktop's collections, in its order (read-only on the phone).
+  /// The desktop's collections, in its order, for an import. The phone has
+  /// its own and never changes these.
   Future<List<PhoneCollection>> listCollections() async {
     final j = await _json('GET', '/api/collections') as List;
     return [
@@ -480,50 +481,6 @@ class KotobaApi {
         )
         as Map<String, dynamic>,
   );
-
-  // --- collections ---
-
-  Future<PhoneCollection> createCollection(String name) async =>
-      PhoneCollection.fromJson(
-        await _json(
-              'POST',
-              '/api/collections',
-              jsonBody: {'name': name},
-              timeout: const Duration(seconds: 20),
-            )
-            as Map<String, dynamic>,
-      );
-
-  Future<PhoneCollection> renameCollection(String id, String name) async =>
-      PhoneCollection.fromJson(
-        await _json(
-              'PATCH',
-              '/api/collections/$id',
-              jsonBody: {'name': name},
-              retry: true,
-              timeout: const Duration(seconds: 20),
-            )
-            as Map<String, dynamic>,
-      );
-
-  Future<void> deleteCollection(String id) async {
-    await _json(
-      'DELETE',
-      '/api/collections/$id',
-      retry: true,
-      timeout: const Duration(seconds: 20),
-    );
-  }
-
-  /// Puts a book on a collection (idempotent) or takes it off.
-  Future<void> setInCollection(String id, String docId, bool inIt) async {
-    await _json(
-      inIt ? 'PUT' : 'DELETE',
-      '/api/collections/$id/items/$docId',
-      retry: true,
-      timeout: const Duration(seconds: 20),
-    );
-  }
 
   /// The desktop's preparation queue (read-only on the phone). Throws
   /// [ApiException] 404 on a desktop too old to share it.

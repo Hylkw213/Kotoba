@@ -7,7 +7,7 @@ import '../theme/tokens.dart';
 import '../widgets/cover.dart';
 import '../ui/ui.dart';
 
-/// Horizontal chip row: All, the built-in smart shelves, the desktop's
+/// Horizontal chip row: All, the built-in smart shelves, the phone's
 /// collections. Tapping the selected chip clears it.
 class ShelfChips extends StatelessWidget {
   const ShelfChips({
@@ -20,7 +20,7 @@ class ShelfChips extends StatelessWidget {
     this.queued = const {},
     this.audio,
     this.learning,
-    this.onManage,
+    required this.onManage,
   });
 
   /// How many books the Learning shelf has, when that isn't counted in
@@ -45,8 +45,8 @@ class ShelfChips extends StatelessWidget {
   /// Books in the computer's preparation queue (not Prepared yet).
   final Set<String> queued;
 
-  /// "Manage" / "New collection" (online only).
-  final VoidCallback? onManage;
+  /// "Manage" / "New collection".
+  final VoidCallback onManage;
 
   /// Books that play without the computer ("On this phone" when any).
   final Set<String> onPhone;
@@ -55,12 +55,17 @@ class ShelfChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Every count in one pass over the books (not one filter per chip).
-    final counts = <String?, int>{null: docs.length};
+    // Every shelf in one pass over the books (not one filter per chip).
+    final counts = <String?, int>{
+      null: docs.length,
+      for (final c in collections)
+        collectionShelf(c.id): docs
+            .where((d) => c.bookIds.contains(d.id))
+            .length,
+    };
     final keys = [
       if (onPhone.isNotEmpty) shelfOnPhone,
       for (final (k, _) in _smart) k,
-      for (final c in collections) collectionShelf(c.id),
     ];
     for (final d in docs) {
       for (final k in keys) {
@@ -105,19 +110,18 @@ class ShelfChips extends StatelessWidget {
           for (final (key, label) in _smart)
             if ((counts[key] ?? 0) > 0 || value == key) chip(key, label),
           for (final c in collections) chip(collectionShelf(c.id), c.name),
-          if (onManage != null)
-            Padding(
-              padding: const EdgeInsets.only(right: Space.s4),
-              child: ActionChip(
-                key: const Key('manage-collections-chip'),
-                avatar: Icon(
-                  collections.isEmpty ? Icons.add_rounded : Icons.edit_outlined,
-                  size: 18,
-                ),
-                label: Text(collections.isEmpty ? 'New collection' : 'Manage'),
-                onPressed: onManage,
+          Padding(
+            padding: const EdgeInsets.only(right: Space.s4),
+            child: ActionChip(
+              key: const Key('manage-collections-chip'),
+              avatar: Icon(
+                collections.isEmpty ? Icons.add_rounded : Icons.edit_outlined,
+                size: 18,
               ),
+              label: Text(collections.isEmpty ? 'New collection' : 'Manage'),
+              onPressed: onManage,
             ),
+          ),
         ],
       ),
     );

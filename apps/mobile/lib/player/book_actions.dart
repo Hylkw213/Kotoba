@@ -36,7 +36,7 @@ enum BookAction {
 /// as finished; null when it doesn't know the book.
 bool? _markedFinished(Deps deps, String docId) {
   final cached = decodeLibraryCache(deps.app.desktopStore.cachedLibrary);
-  for (final d in cached?.docs ?? const <DocSummary>[]) {
+  for (final d in cached ?? const <DocSummary>[]) {
     if (d.id == docId) return d.finished;
   }
   return null;

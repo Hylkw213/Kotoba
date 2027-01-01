@@ -70,6 +70,8 @@ String? queueStatus(DesktopQueueItem? q, {bool paused = false}) {
       : 'Up next · #${q.position + 1}';
 }
 
+/// Whether [d] is on the smart shelf [shelf] (for a collection's, see
+/// [filterShelf]).
 bool inShelf(
   DocSummary d,
   String? shelf, {
@@ -92,8 +94,7 @@ bool inShelf(
     case shelfNotStarted:
       return !started && !isFinished(d);
     default:
-      return shelf.startsWith('c:') &&
-          d.collectionIds.contains(shelf.substring(2));
+      return false;
   }
 }
 
@@ -102,12 +103,21 @@ List<DocSummary> filterShelf(
   String? shelf, {
   Set<String> onPhone = const {},
   Set<String> queued = const {},
-}) => shelf == null
-    ? docs
-    : [
-        for (final d in docs)
-          if (inShelf(d, shelf, onPhone: onPhone, queued: queued)) d,
-      ];
+  List<PhoneCollection> collections = const [],
+}) {
+  if (shelf == null) return docs;
+  for (final c in collections) {
+    if (collectionShelf(c.id) != shelf) continue;
+    return [
+      for (final d in docs)
+        if (c.bookIds.contains(d.id)) d,
+    ];
+  }
+  return [
+    for (final d in docs)
+      if (inShelf(d, shelf, onPhone: onPhone, queued: queued)) d,
+  ];
+}
 
 /// Books whose title, file name, author or series contains every word of
 /// [query], ignoring case and accents: "cafe" finds "Café" (#276).

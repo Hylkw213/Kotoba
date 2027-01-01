@@ -20,6 +20,7 @@ import '../storage/chunk_store.dart';
 import '../storage/download.dart';
 import 'app_state.dart';
 import 'local_books.dart';
+import 'phone_collections.dart';
 import 'phone_library.dart';
 import 'text_library.dart';
 import 'transfer_slots.dart';
@@ -84,10 +85,20 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
        chunkStore = ChunkStore(baseDir) {
     _load();
     _loadBooks();
-    library = PhoneLibrary(
-      file: File(p.join(baseDir.path, 'phone_library.json')),
-      seed: _onPhoneBefore,
+    final phoneLibrary = File(p.join(baseDir.path, 'phone_library.json'));
+    // Before [library], which writes that file without the computer's
+    // collections.
+    collections = PhoneCollections(
+      file: File(p.join(baseDir.path, 'phone_collections.json')),
+      takeOver: () {
+        String? library;
+        try {
+          library = phoneLibrary.readAsStringSync();
+        } catch (_) {} // the computer's listing alone, then
+        return collectionsInCache(app.desktopStore.cachedLibrary, library);
+      },
     );
+    library = PhoneLibrary(file: phoneLibrary, seed: _onPhoneBefore);
     unawaited(refreshBackgroundAllowed());
     unawaited(_sweepFiles());
     app.addListener(_onApp);
@@ -186,11 +197,14 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   /// Library (#344).
   late final PhoneLibrary library;
 
+  /// The phone's own collections of any of those books.
+  late final PhoneCollections collections;
+
   /// The computer's books that were on this phone before it had a Library
   /// of its own: downloaded, partly saved, or listened to here.
   List<DocSummary> _onPhoneBefore() {
     final cached = decodeLibraryCache(app.desktopStore.cachedLibrary);
-    final known = {for (final d in cached?.docs ?? const []) d.id: d};
+    final known = {for (final d in cached ?? const <DocSummary>[]) d.id: d};
     final titles = <String, String>{
       for (final d in downloads) d.docId: d.docTitle,
       for (final b in books.values) b.docId: b.title,

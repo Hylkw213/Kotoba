@@ -234,6 +234,7 @@ class _LibraryScreenState extends BookListState<LibraryScreen> {
           PhoneBookAction.unlearn,
         ] else if (d.isReady)
           PhoneBookAction.learn,
+      PhoneBookAction.collections,
       if (local && deps.app.isPaired) PhoneBookAction.send,
       PhoneBookAction.remove,
     ];
@@ -288,6 +289,8 @@ class _LibraryScreenState extends BookListState<LibraryScreen> {
         return learnWith(deps, book: d);
       case PhoneBookAction.unlearn:
         return unlearn(deps, d);
+      case PhoneBookAction.collections:
+        await addToCollection(deps, [d]);
       case PhoneBookAction.stopFile:
         final e = export!;
         final stop = await confirmStopExport(
@@ -336,6 +339,9 @@ class _LibraryScreenState extends BookListState<LibraryScreen> {
           host?.bookmarks?.removeBook(d.id);
           await host?.store.removePosition(PlayerHost.streamId(d.id));
           await dm.local.remove(d.id);
+          try {
+            dm.collections.forgetBook(d.id);
+          } catch (_) {} // stays in them unseen
         } else {
           await dm.removeFromPhone(d.id);
         }
@@ -490,6 +496,7 @@ class _LibraryScreenState extends BookListState<LibraryScreen> {
               : docs.where((d) => d.learning).length,
           collections: collections,
           queued: computer.queuedIds,
+          onManage: () => unawaited(manageCollections(deps)),
           audio: DropdownChip<AudioFilter>(
             key: const Key('audio-filter'),
             options: [

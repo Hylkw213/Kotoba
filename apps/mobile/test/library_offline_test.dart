@@ -24,7 +24,6 @@ const _alpha = DocSummary(
   readingProgress: .4,
   positionSentenceId: 'b3:s1',
   positionOffsetS: 1.5,
-  collectionIds: ['c1'],
 );
 const _beta = DocSummary(
   id: 'b',
@@ -58,21 +57,14 @@ Future<void> openLibrary(
 void main() {
   group('library cache', () {
     test('round trip keeps what the Library shows', () {
-      final c = decodeLibraryCache(
-        encodeLibraryCache(
-          [_alpha, _beta],
-          [const PhoneCollection(id: 'c1', name: 'Shelf')],
-        ),
-      )!;
-      final a = c.docs.first;
-      expect(c.docs.map((d) => d.id), ['a', 'b']);
+      final c = decodeLibraryCache(encodeLibraryCache([_alpha, _beta]))!;
+      final a = c.first;
+      expect(c.map((d) => d.id), ['a', 'b']);
       expect(
         (a.title, a.author, a.readingProgress, a.positionSentenceId),
         ('Alpha', 'Ann Author', .4, 'b3:s1'),
       );
       expect(a.positionOffsetS, 1.5);
-      expect(a.collectionIds, ['c1']);
-      expect(c.collections.single.name, 'Shelf');
     });
 
     test('nothing stored or unreadable: null', () {
@@ -85,7 +77,7 @@ void main() {
       'online (#344)', (t) async {
     final d = await makeDeps(ConnStatus.searching);
     await d.app.desktopStore.saveCachedLibrary(
-      encodeLibraryCache([_alpha, _beta], const []),
+      encodeLibraryCache([_alpha, _beta]),
     );
     await d.downloads.library.add(_alpha);
     await openLibrary(t, d);
@@ -209,7 +201,7 @@ void main() {
   testWidgets('with nothing on the phone it says how to get books', (t) async {
     final d = await makeDeps(ConnStatus.searching);
     await d.app.desktopStore.saveCachedLibrary(
-      encodeLibraryCache([_alpha, _beta], const []),
+      encodeLibraryCache([_alpha, _beta]),
     );
     await openLibrary(t, d);
     expect(find.byKey(const Key('library-empty')), findsOneWidget);
@@ -238,7 +230,7 @@ void main() {
       'of reach (#344)', (t) async {
     final d = await makeDeps(ConnStatus.searching);
     await d.app.desktopStore.saveCachedLibrary(
-      encodeLibraryCache([_alpha, _beta], const []),
+      encodeLibraryCache([_alpha, _beta]),
     );
     await openLibrary(t, d);
     expect(find.bySemanticsLabel(RegExp('^Not connected to ')), findsOneWidget);
@@ -251,6 +243,6 @@ void main() {
     await openLibrary(t, d);
     final c = decodeLibraryCache(d.app.desktopStore.cachedLibrary);
     expect(c, isNotNull);
-    expect(c!.docs, isNotEmpty);
+    expect(c, isNotEmpty);
   });
 }

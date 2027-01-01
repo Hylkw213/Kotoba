@@ -92,8 +92,8 @@ class DesktopStore {
       ? _prefs.remove(_pendingKey)
       : _prefs.setStringList(_pendingKey, keys.toList()..sort());
 
-  /// The desktop's library as last seen (`{"docs": [...], "collections":
-  /// [...]}`, the api's own JSON), so the Library shows offline too.
+  /// The desktop's library as last seen (`{"docs": [...]}`, the api's own
+  /// JSON), so the Library shows offline too.
   static const _libraryKey = 'library_cache.v1';
   String? get cachedLibrary => _prefs.getString(_libraryKey);
   Future<void> saveCachedLibrary(String json) =>

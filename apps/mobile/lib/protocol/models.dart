@@ -78,7 +78,6 @@ class DocSummary {
     this.author,
     this.series,
     this.seriesIndex,
-    this.collectionIds = const [],
     this.startedOnPhone = false,
     this.totalWords,
     this.speed = 1,
@@ -129,10 +128,6 @@ class DocSummary {
   final String? author;
   final String? series;
   final double? seriesIndex;
-
-  /// Ids of the desktop collections this book is in (empty on an older
-  /// desktop).
-  final List<String> collectionIds;
 
   /// Listened to on this phone (a saved position), whatever the desktop
   /// last said. Set by the Library from the phone's own positions, never
@@ -190,7 +185,6 @@ class DocSummary {
     author: author,
     series: series,
     seriesIndex: seriesIndex,
-    collectionIds: collectionIds,
     startedOnPhone: true,
     totalWords: totalWords,
     speed: speed,
@@ -224,9 +218,6 @@ class DocSummary {
     author: j['author'] as String?,
     series: j['series'] as String?,
     seriesIndex: (j['series_index'] as num?)?.toDouble(),
-    collectionIds: [
-      for (final c in (j['collection_ids'] as List?) ?? const []) c as String,
-    ],
     totalWords: (j['total_words'] as num?)?.toInt(),
     speed: (j['speed'] as num?)?.toDouble() ?? 1,
     language: j['language'] as String?,
@@ -265,7 +256,6 @@ class DocSummary {
     'author': ?author,
     'series': ?series,
     'series_index': ?seriesIndex,
-    'collection_ids': collectionIds,
     'total_words': ?totalWords,
     'speed': speed,
     'language': ?language,
@@ -393,16 +383,41 @@ class EngineInfo {
   );
 }
 
-/// A desktop collection (shelf); the phone only reads them.
+/// A collection of books: one of the phone's own (`PhoneCollections`), or
+/// one of the computer's as an import reads it.
 class PhoneCollection {
-  const PhoneCollection({required this.id, required this.name});
+  const PhoneCollection({
+    required this.id,
+    required this.name,
+    this.bookIds = const {},
+  });
   final String id;
   final String name;
 
-  factory PhoneCollection.fromJson(Map<String, dynamic> j) =>
-      PhoneCollection(id: j['id'] as String, name: j['name'] as String);
+  /// The books in it ([DocSummary.id]), in the order they were added.
+  final Set<String> bookIds;
 
-  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+  PhoneCollection copyWith({String? name, Set<String>? bookIds}) =>
+      PhoneCollection(
+        id: id,
+        name: name ?? this.name,
+        bookIds: bookIds ?? this.bookIds,
+      );
+
+  /// The api's field names, also in the phone's own file.
+  factory PhoneCollection.fromJson(Map<String, dynamic> j) => PhoneCollection(
+    id: j['id'] as String,
+    name: j['name'] as String,
+    bookIds: {
+      for (final d in (j['document_ids'] as List?) ?? const []) d as String,
+    },
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'document_ids': [...bookIds],
+  };
 }
 
 /// One entry of `GET /api/docs/{id}/chunks` -- what streaming playback needs.

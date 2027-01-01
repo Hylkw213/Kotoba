@@ -219,8 +219,46 @@ class _ComputerBooksScreenState extends BookListState<ComputerBooksScreen> {
       say('None of these books is ready yet');
       return;
     }
+    final everyBook =
+        ready.length > 1 &&
+        ready.length == computer.docs!.where((d) => d.isReady).length;
     _exitSelecting();
     await _send(deps, ready);
+    if (everyBook) await _offerCollections(deps);
+  }
+
+  /// The whole library was sent to this phone: its collections can come too.
+  /// Says nothing when they can't be read now or have nothing new; Manage
+  /// collections has the same import.
+  Future<void> _offerCollections(Deps deps) async {
+    final own = deps.downloads.collections;
+    final List<PhoneCollection> theirs;
+    try {
+      theirs = await computer.readCollections();
+    } catch (_) {
+      return;
+    }
+    final brings = own.preview(theirs);
+    if (brings.created + brings.extended == 0) return;
+    // Not over something else that was opened meanwhile.
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final ok = await showConfirmDialog(
+      context,
+      key: const Key('offer-collections'),
+      title: 'Import the collections too?',
+      message:
+          'You sent every book on your computer. Its collections can come to '
+          'this phone as well. Your own collections stay.',
+      confirmLabel: 'Import',
+      confirmKey: const Key('offer-collections-go'),
+      cancelLabel: 'No',
+    );
+    if (!ok || !mounted) return;
+    try {
+      say(importedText(own.import(theirs)));
+    } catch (_) {
+      say(collectionsNotSavedText);
+    }
   }
 
   /// Sends [docs] to this phone: their text and the audio made so far.
@@ -304,6 +342,11 @@ class _ComputerBooksScreenState extends BookListState<ComputerBooksScreen> {
       audioOnPhone: _audioComing(deps, d.id),
     );
     if (a == null || !mounted) return;
+    // The phone's own: the computer has no part in it.
+    if (a == BookMenuAction.collections) {
+      await addToCollection(deps, [d]);
+      return;
+    }
     final api = deps.app.api;
     if (api == null) return;
     Future<bool> attempt(Future<void> Function() fn) async {
@@ -359,13 +402,7 @@ class _ComputerBooksScreenState extends BookListState<ComputerBooksScreen> {
       case BookMenuAction.unlearn:
         return unlearn(deps, d);
       case BookMenuAction.collections:
-        final changed = await showAddToCollectionSheet(
-          context,
-          api,
-          docs: [d],
-          collections: collections,
-        );
-        if (!changed) return;
+        return; // above
       case BookMenuAction.edit:
         final saved = await showEditDetailsSheet(context, api, d);
         if (saved == null || !mounted) return;
@@ -459,29 +496,11 @@ class _ComputerBooksScreenState extends BookListState<ComputerBooksScreen> {
         if (_selected.contains(d.id)) d,
     ];
     if (docs.isEmpty) return;
-    String? to;
-    final changed = await showAddToCollectionSheet(
-      context,
-      deps.app.api!,
-      docs: docs,
-      collections: collections,
-      onAdded: (name) => to = name,
-    );
-    if (!mounted) return;
-    if (to != null) {
-      _exitSelecting();
-      final n = docs.length;
-      say('${n == 1 ? '1 book' : '$n books'} added to $to');
-    }
-    if (changed) unawaited(load());
-  }
-
-  Future<void> _manageCollections(Deps deps) async {
-    final api = deps.app.api;
-    if (api == null) return;
-    if (await showManageCollectionsSheet(context, api, collections)) {
-      if (mounted) unawaited(load());
-    }
+    final to = await addToCollection(deps, docs);
+    if (!mounted || to == null) return;
+    _exitSelecting();
+    final n = docs.length;
+    say('${n == 1 ? '1 book' : '$n books'} added to $to');
   }
 
   /// Few of the computer's books are on their way: only those follow it.
@@ -537,7 +556,7 @@ class _ComputerBooksScreenState extends BookListState<ComputerBooksScreen> {
           queued: computer.queuedIds,
           value: shelf,
           onChanged: (v) => setState(() => this.shelf = v),
-          onManage: offline ? null : () => _manageCollections(deps),
+          onManage: () => unawaited(manageCollections(deps)),
         ),
       ),
       if (shelf == shelfLearning && !offline) addLearningBook(deps),

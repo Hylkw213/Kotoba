@@ -113,9 +113,7 @@ void main() {
     final (d, voices) = await _deps(
       FakeSpeaker(found: const AndroidVoices(hasEngine: true, voices: [dutch])),
     );
-    await d.app.desktopStore.saveCachedLibrary(
-      encodeLibraryCache([_doc], const []),
-    );
+    await d.app.desktopStore.saveCachedLibrary(encodeLibraryCache([_doc]));
     await t.runAsync(() => d.downloads.library.add(_doc));
     await openLibrary(t, d);
     expect(find.text('Alpha'), findsWidgets);
@@ -131,9 +129,7 @@ void main() {
   ) async {
     final speaker = FakeSpeaker(); // English only
     final (d, _) = await _deps(speaker);
-    await d.app.desktopStore.saveCachedLibrary(
-      encodeLibraryCache([_doc], const []),
-    );
+    await d.app.desktopStore.saveCachedLibrary(encodeLibraryCache([_doc]));
     await t.runAsync(() => d.downloads.library.add(_doc));
     await openLibrary(t, d);
     await t.tap(find.text('Alpha').last);
@@ -152,9 +148,7 @@ void main() {
       'is off', (t) async {
     final (d, voices) = await _deps(FakeSpeaker());
     await voices.setMode(PhoneVoiceMode.off);
-    await d.app.desktopStore.saveCachedLibrary(
-      encodeLibraryCache([_doc], const []),
-    );
+    await d.app.desktopStore.saveCachedLibrary(encodeLibraryCache([_doc]));
     await t.runAsync(() => d.downloads.library.add(_doc));
     await openLibrary(t, d);
     await t.tap(find.text('Alpha').last);

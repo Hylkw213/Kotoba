@@ -51,8 +51,6 @@ class _Api extends FakeApi {
   @override
   Future<List<DocSummary>> listDocs() async => docs;
   @override
-  Future<List<PhoneCollection>> listCollections() async => const [];
-  @override
   Future<DesktopQueue> desktopQueue() async => const DesktopQueue();
   @override
   Future<List<VoiceModel>> listModels() async => const [

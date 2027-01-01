@@ -20,7 +20,6 @@ DocSummary book(
   String status = 'ready',
   String? audioMode,
   String? preparedAt,
-  List<String> collections = const [],
 }) => DocSummary(
   id: id,
   title: title ?? 'Book $id',
@@ -31,7 +30,6 @@ DocSummary book(
   finished: finished,
   audioMode: audioMode,
   preparedAt: preparedAt,
-  collectionIds: collections,
 );
 
 DesktopQueueItem queued(
@@ -53,9 +51,6 @@ class _Api extends FakeApi {
   _Api(this.docs, {this.queue = const DesktopQueue()});
   List<DocSummary> docs;
   DesktopQueue queue;
-  List<PhoneCollection> collections = const [
-    PhoneCollection(id: 'k1', name: 'Holiday'),
-  ];
   final calls = <String>[];
 
   @override
@@ -67,8 +62,15 @@ class _Api extends FakeApi {
 
   int lists = 0;
   bool failLists = false;
+
+  /// Only an import may ask: the phone has collections of its own.
+  List<PhoneCollection>? collections;
   @override
-  Future<List<PhoneCollection>> listCollections() async => collections;
+  Future<List<PhoneCollection>> listCollections() async {
+    calls.add('read collections');
+    return collections ?? (throw ApiException(500, 'x'));
+  }
+
   @override
   Future<DesktopQueue> desktopQueue() async => queue;
   @override
@@ -101,16 +103,6 @@ class _Api extends FakeApi {
     calls.add('dequeue $docId');
     return queue;
   }
-
-  @override
-  Future<void> setInCollection(String id, String docId, bool inIt) async {
-    calls.add('collection $id $docId $inIt');
-  }
-
-  /// As the computer answers: no two collections with one name.
-  @override
-  Future<PhoneCollection> createCollection(String name) async =>
-      throw ApiException(409, '{"detail":"taken"}');
 }
 
 void main() {
@@ -374,14 +366,24 @@ void main() {
     });
 
     testWidgets('Add to collection toggles the book on a shelf', (t) async {
-      final (_, api) = await open(t, _Api([book('a')]));
+      final (d, api) = await open(t, _Api([book('a')]));
+      final own = d.downloads.collections..create('Holiday');
+      await t.pumpAndSettle();
+      final lists = api.lists;
       await t.tap(find.byKey(const Key('book-more-a')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('book-menu-collections')));
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('collection-k1')));
+      final holiday = find.byKey(Key('collection-${own.all.single.id}'));
+      await t.tap(holiday);
       await t.pumpAndSettle();
-      expect(api.calls, ['collection k1 a true']);
+      expect(own.all.single.bookIds, {'a'});
+      await t.tap(holiday);
+      await t.pumpAndSettle();
+      expect(own.all.single.bookIds, isEmpty);
+      // The phone's own: the computer hears nothing of it.
+      expect(api.calls, isEmpty);
+      expect(api.lists, lists);
     });
 
     testWidgets('selection: Mark as finished for every selected book', (
@@ -429,6 +431,43 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('One'), findsOneWidget);
       expect(find.text('Two'), findsOneWidget);
+    });
+
+    testWidgets('sending every book offers the computer\'s collections', (
+      t,
+    ) async {
+      final (d, _) = await open(
+        t,
+        _Api([book('a', title: 'One'), book('b', title: 'Two')])
+          ..collections = const [
+            PhoneCollection(id: 'k1', name: 'Holiday', bookIds: {'b'}),
+          ],
+      );
+      Future<void> sendAll() async {
+        await t.tap(find.byKey(const Key('select-button')));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('select-all')));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('send-selected')));
+        await t.pumpAndSettle();
+      }
+
+      final own = d.downloads.collections;
+      final offer = find.byKey(const Key('offer-collections'));
+      await sendAll();
+      expect(offer, findsOneWidget);
+      await t.tap(find.text('No'));
+      await t.pumpAndSettle();
+      expect(own.all, isEmpty);
+      await sendAll();
+      await t.tap(find.byKey(const Key('offer-collections-go')));
+      await t.pumpAndSettle();
+      expect(own.all.single.name, 'Holiday');
+      expect(own.all.single.bookIds, {'b'});
+      expect(find.text('Imported 1 collection'), findsOneWidget);
+      // Nothing new to import: not asked again.
+      await sendAll();
+      expect(offer, findsNothing);
     });
 
     testWidgets('after sending, the message leads to Downloads (#344)', (
@@ -514,13 +553,15 @@ void main() {
     });
 
     testWidgets('the shelves include Prepared and a Manage chip', (t) async {
-      await open(
+      final (d, api) = await open(
         t,
         _Api([
           book('a', audioMode: 'full', preparedAt: '2026-12-01T10:00'),
           book('b'),
         ]),
       );
+      d.downloads.collections.create('Holiday');
+      await t.pumpAndSettle();
       // The chip row is a horizontal list: chips past the edge aren't built.
       final chips = find
           .descendant(
@@ -555,17 +596,19 @@ void main() {
         find.text('You already have a collection called “holiday”.'),
         findsOneWidget,
       );
-      expect(find.textContaining('Check the connection'), findsNothing);
+      expect(api.calls, isEmpty);
     });
 
     testWidgets("the computer's books: search, a shelf, and Back", (t) async {
-      await open(
+      final (d, _) = await open(
         t,
         _Api([
-          book('a', title: 'Alpha', collections: ['k1']),
+          book('a', title: 'Alpha'),
           book('b', title: 'Beta', finished: true),
         ]),
       );
+      final own = d.downloads.collections..create('Holiday', books: ['a']);
+      await t.pumpAndSettle();
       Finder field() => find.byKey(const Key('search-field'));
 
       await t.tap(find.byKey(const Key('search-button')).last);
@@ -587,7 +630,9 @@ void main() {
       expect(find.text('Alpha'), findsWidgets);
 
       // A collection's shelf; the same chip again shows all books.
-      final shelf = find.byKey(const Key('shelf-c:k1'));
+      final shelf = find.byKey(
+        Key('shelf-${collectionShelf(own.all.single.id)}'),
+      );
       await t.drag(find.byKey(const Key('shelf-chips')), const Offset(-600, 0));
       await t.pumpAndSettle();
       await t.tap(shelf);

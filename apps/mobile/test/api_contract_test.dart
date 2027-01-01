@@ -61,7 +61,6 @@ void main() {
       'author': d.author,
       'series': d.series,
       'series_index': d.seriesIndex,
-      'collection_ids': d.collectionIds,
       'total_words': d.totalWords,
       'speed': d.speed,
       'language': d.language,
@@ -78,7 +77,11 @@ void main() {
   test('a collection', () {
     final j = _first('collections');
     final c = PhoneCollection.fromJson(j);
-    _same(j, {'id': c.id, 'name': c.name});
+    _same(j, {
+      'id': c.id,
+      'name': c.name,
+      'document_ids': [...c.bookIds],
+    });
   });
 
   test('a bookmark', () {

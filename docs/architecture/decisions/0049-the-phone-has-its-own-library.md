@@ -4,7 +4,8 @@ Date: 2026-12-23
 
 ## Status
 
-Accepted. Amends 0045 (the phone reads PDFs as well as EPUBs).
+Accepted. Amends 0045 (the phone reads PDFs as well as EPUBs). ADR 62 replaces
+the computer's collections on the phone with the phone's own.
 
 ## Summary
 
