@@ -645,7 +645,7 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
       if (_closed) return;
     }
     if (state == BackendState.completed) {
-      await seekTo(0);
+      await seekTo(0, picked: false);
     } else {
       await _applyAutoRewind();
     }
@@ -673,7 +673,7 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
       chapterStartMs: m != null && ci >= 0 ? m.chapters[ci].startMs : null,
       snap: _snapToSentenceStart,
     );
-    if (target != null) await seekTo(target);
+    if (target != null) await seekTo(target, picked: false);
   }
 
   /// The start of the sentence containing [ms], from the read-along word
@@ -724,10 +724,16 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
 
   Future<void> togglePlay() => playing ? pause() : play();
 
+  /// How often someone went to a place themselves (a chapter, a bookmark, the
+  /// bar, a skip), for the text to go there too.
+  int picks = 0;
+
+  /// [picked]: not by the player itself, as it starts to play.
   @override
-  Future<void> seekTo(int ms) async {
+  Future<void> seekTo(int ms, {bool picked = true}) async {
     // The player screen can still take a tap while the player shuts down.
     if (_closed) return;
+    if (picked) picks++;
     final goOn = listening?.inGap ?? false;
     listening
       ?..cancel()

@@ -427,6 +427,47 @@ void main() {
       expect(find.byKey(const Key('back-to-current')), findsOneWidget);
     });
 
+    testWidgets('only reading: the text goes to a chapter that is picked', (
+      tester,
+    ) async {
+      final (c, _, _) = await open(tester, heightPx: 1500);
+      final list = find.byKey(const Key('read-along-list'));
+      double at() => tester
+          .state<ScrollableState>(
+            find.descendant(of: list, matching: find.byType(Scrollable)).first,
+          )
+          .position
+          .pixels;
+      await tester.drag(list, const Offset(0, -2000));
+      await tester.pumpAndSettle();
+      final away = at();
+      expect(away, greaterThan(0));
+      await c.seekTo(0);
+      await tester.pumpAndSettle();
+      expect(at(), lessThan(away));
+      expect(find.byKey(const Key('back-to-current')), findsNothing);
+    });
+
+    testWidgets('Back to current fits a narrow phone with large text', (
+      tester,
+    ) async {
+      final (c, _, _) = await open(tester, heightPx: 2400);
+      tester.view.physicalSize = const Size(900, 2000); // 320 wide
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await c.play();
+      await c.pause();
+      await tester.pumpAndSettle();
+      tester.takeException(); // only what the button's row does counts
+      await tester.drag(
+        find.byKey(const Key('read-along-list')),
+        const Offset(0, -40),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('back-to-current')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('Back to current can be put away, and is still there, small', (
       tester,
     ) async {
