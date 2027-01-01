@@ -84,6 +84,8 @@ You can start after about a minute, and go on while Kotoba listens to the rest:
 about 10 to 20 minutes for a book of 4 hours with its ebook, and two or three times
 that without. The first time it downloads what it needs for that (145 MB, or
 490 MB for a book without an ebook). Everything happens on your computer.
+With more audiobooks at once, Kotoba first listens to the start of each, and then to
+the rest of the one you read last.
 
 The recording is in the **voice panel** of the book, above the other voices: go
 back to one of Kotoba's voices there whenever you like, or remove or replace the
