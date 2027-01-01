@@ -139,7 +139,6 @@ async def _import_one(app: FastAPI, library_path: Path, rel_id: str) -> None:
     await create_document_from_source(
         app,
         doc_id=doc_id,
-        doc_dir=doc_dir,
         stored_source_path=stored_source_path,
         filename=filename,
         library_book_id=rel_id,

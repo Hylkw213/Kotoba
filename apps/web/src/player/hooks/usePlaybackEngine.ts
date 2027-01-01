@@ -14,6 +14,7 @@ import { walkOnNeedChunk, type NeedChunkDeps } from "../needChunk";
 import { mediaPositionStateFor, wholeDocumentPositionState } from "../playbackMath";
 import { syncChapterForChunk } from "../chapterSync";
 import { StallWatchdog } from "../stallWatchdog";
+import { RECORDING } from "../../lib/recording";
 import { classifyStall, isAudioReady } from "../stallDiagnosis";
 import { startsInCjk } from "../../lib/language";
 import { HOLD_LOOKAHEAD, startHoldS, type UpcomingPart } from "../startHold";
@@ -394,23 +395,29 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc?.id, doc?.status, text, chunkCount]);
 
-  // --- The rest of a book that was opened early has arrived. ---
-  // Playback may be waiting at the end of what there was: look ahead again.
+  // --- More of the book can be played. ---
+  // The rest of a book that was opened early has arrived, or a recording was
+  // listened to further. Playback may be waiting at the end of what there was:
+  // look ahead again.
   const textPartial = useReaderStore((s) => s.textPartial);
-  const wasPartial = useRef(false);
+  const readiness = useReaderStore((s) => s.readiness);
+  const seen = useRef({ partial: false, readiness, docId: doc?.id });
   useEffect(() => {
-    const completed = wasPartial.current && !textPartial && rt.docId === doc?.id && chunkCount > 0;
-    wasPartial.current = textPartial;
-    if (!completed) return;
+    const before = seen.current;
+    seen.current = { partial: textPartial, readiness, docId: doc?.id };
+    const more =
+      (before.partial && !textPartial) || (doc?.engine_id === RECORDING && before.docId === doc.id && before.readiness !== readiness);
+    if (!more || rt.docId !== doc?.id || chunkCount === 0) return;
     const audio = useAudioStore.getState();
     // Audio that landed while the list was being fetched stays `ready`.
     const landed = Object.entries(audio.readiness).filter(([, status]) => isAudioReady(status));
-    audio.setReadiness({ ...useReaderStore.getState().readiness, ...Object.fromEntries(landed) });
+    audio.setReadiness({ ...readiness, ...Object.fromEntries(landed) });
     const playhead = audio.currentChunkId ?? rt.lastPlayheadChunk;
     if (playhead) rt.prefetcher?.setPlayhead(playhead);
+    rt.prefetcher?.retryFailed();
     if (doc) refreshChunkDurations(doc);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [textPartial, chunkCount, doc?.id]);
+  }, [textPartial, readiness, chunkCount, doc?.id]);
 
   // --- React to engine/voice/speed settings changes (cold-open with
   // settings already set, or a live switch via setSpeed/setEngineVoice).

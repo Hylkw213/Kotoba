@@ -126,6 +126,7 @@ faster-whisper==1.2.1'
 # and the language tools. Reading does without until they are there
 # (apps/api/app/services/later_packages.py).
 NOT_FOR_READING='wtpsplit-lite
+faster-whisper
 ctranslate2
 sentencepiece
 simplemma

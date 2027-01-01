@@ -33,6 +33,7 @@ from app.routers import generation as generation_router
 from app.routers import lifecycle
 from app.routers import setup as setup_router
 from app.routers import models as models_router
+from app.routers import recordings as recordings_router
 from app.security import LocalGuardMiddleware
 from app.services import audio_locations, disk_space, later_packages
 from app.startup import lifespan
@@ -69,6 +70,7 @@ app.include_router(engines.router)
 app.include_router(models_router.router)
 app.include_router(documents.router)
 app.include_router(audio.router)
+app.include_router(recordings_router.router)
 app.include_router(events.router)
 app.include_router(phone.router)
 app.include_router(phone.desktop_router)

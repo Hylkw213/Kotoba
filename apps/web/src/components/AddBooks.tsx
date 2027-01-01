@@ -23,14 +23,22 @@ import {
   TextInput,
   useDropdown,
 } from "../ui";
-import { IconClose, IconNavBooks, IconTranslation } from "../ui/icons";
+import { IconClose, IconNavBooks, IconTranslation, IconVoices } from "../ui/icons";
+import { AUDIO_ACCEPT } from "./AddAudiobookDialog";
 
 const ACCEPT = [...MIME_TYPES, ...EXTENSIONS].join(",");
 
 /** "Add book…" in the library's title row: files to listen to, one or many
  * (the file dialog opens at once), or a book to learn a language with. */
-export function AddBooksButton({ onFiles, onLearn, primary = false }: { onFiles: (files: File[]) => void; onLearn: () => void; primary?: boolean }) {
+export function AddBooksButton({ onFiles, onAudio, onLearn, primary = false }: {
+  onFiles: (files: File[]) => void;
+  /** The files of one audiobook. */
+  onAudio: (files: File[]) => void;
+  onLearn: () => void;
+  primary?: boolean;
+}) {
   const input = useRef<HTMLInputElement>(null);
+  const audio = useRef<HTMLInputElement>(null);
   const menu = useDropdown();
   const pick = (then?: () => void) => () => {
     menu.close(true);
@@ -51,10 +59,23 @@ export function AddBooksButton({ onFiles, onLearn, primary = false }: { onFiles:
           if (files.length > 0) onFiles(files);
         }}
       />
+      <HiddenFileInput
+        ref={audio}
+        multiple
+        accept={AUDIO_ACCEPT}
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          if (audio.current) audio.current.value = "";
+          if (files.length > 0) onAudio(files);
+        }}
+      />
       {menu.open && (
         <Menu label="Add book" anchor={menu.triggerRef} className="add-book-menu" onClose={menu.close}>
           <MenuItem icon={<IconNavBooks />} description="Choose one or more files" onSelect={pick(() => input.current?.click())}>
             Books to listen to
+          </MenuItem>
+          <MenuItem icon={<IconVoices />} description="Read by a person: MP3, M4B and more" onSelect={pick(() => audio.current?.click())}>
+            Audiobook
           </MenuItem>
           <MenuItem icon={<IconTranslation />} description="Read it with its translation beside it" onSelect={pick(onLearn)}>
             Language book

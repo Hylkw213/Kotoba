@@ -118,6 +118,11 @@ export type ChunksResponse = Omit<
   "chunks"
 > & { chunks: Chunk[] };
 
+/** An audiobook read by a person, as the voice of a book
+ * (`/api/docs/{id}/recording`). `pct` counts the stage it is in; `own_text`:
+ * the book's text was made from what is said. */
+export type Recording = components["schemas"]["Recording"];
+
 /** `GET /api/docs/{id}/positions`: where the sentences of a PDF stand on its
  * pages. Empty when that isn't known. */
 export type SentencePositions = components["schemas"]["SentencePositions"];
@@ -417,9 +422,22 @@ export interface Chunk {
   text_hash: string;
   gap_before_ms: number;
   is_heading: boolean;
+  /** The api's own answer, for the voice the book has. Only used for a
+   * recording: its narrator left this part out. */
+  skipped?: boolean;
 }
 
 export type ChunkAudioStatus = "pending" | "synthesizing" | "ready" | "failed" | "degraded";
+
+/** On the global topic and the book's. `recording` null: it was taken away.
+ * `parts_changed`: other parts can be played now, or are left out.
+ * `voice_changed`: the book got the recording as its voice, or lost it. */
+export interface RecordingChangedEvent {
+  doc_id: string;
+  recording: Recording | null;
+  parts_changed: boolean;
+  voice_changed: boolean;
+}
 
 // SSE event payloads (see apps/api/app/services/extraction.py,
 // app/services/engine_status.py).

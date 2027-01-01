@@ -153,6 +153,9 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
   /// from the Library starts paused; the mini player only appears once it
   /// has actually played.
   bool hasPlayed = false;
+
+  /// The computer has more of this book than was opened here.
+  final moreText = ValueNotifier(false);
   BackendState state = BackendState.idle;
   @override
   double speed = 1.0;

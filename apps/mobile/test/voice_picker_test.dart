@@ -1,5 +1,6 @@
 // The voice list in the player (#99): what plays without the computer, and
 // asking for another voice ahead of time.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -32,7 +33,12 @@ import 'support/fake_speaker.dart';
 import 'widget_test.dart' show FakeApi, makeDeps;
 
 /// Seconds of audio a part takes in each voice.
-const lengths = {'af_heart': 4.0, 'af_bella': 6.0, 'bf_emma': 5.0};
+const lengths = {
+  'af_heart': 4.0,
+  'af_bella': 6.0,
+  'bf_emma': 5.0,
+  'rec-1': 7.0,
+};
 
 Uint8List audio(String voice, int i) =>
     Uint8List.fromList([0x4f, lengths.keys.toList().indexOf(voice), i]);
@@ -40,6 +46,12 @@ Uint8List audio(String voice, int i) =>
 /// A computer with one book of four parts.
 class _Computer extends FakeApi {
   String voice = 'af_heart';
+
+  /// The audiobook added to the book, if any.
+  String? recording;
+
+  /// Parts of the book there are so far.
+  int parts = 4;
   final asked = <String>[];
   final samples = <String>[];
   int queued = 0;
@@ -60,11 +72,12 @@ class _Computer extends FakeApi {
     status: 'ready',
     hasCover: false,
     language: language,
-    engineId: 'kokoro',
+    engineId: voice == recording ? 'recording' : 'kokoro',
     voiceId: voice,
+    recordingVoiceId: recording,
   );
   List<StreamChunk> get chunks => [
-    for (var i = 0; i < 4; i++)
+    for (var i = 0; i < parts; i++)
       StreamChunk(
         id: 'c$i',
         index: i,
@@ -85,7 +98,7 @@ class _Computer extends FakeApi {
   }) async => chunks;
   @override
   Future<List<double?>> getDurations(String d, String e, String v) async => [
-    for (var i = 0; i < 4; i++) i < ready ? lengths[v] : null,
+    for (var i = 0; i < parts; i++) i < ready ? lengths[v] : null,
   ];
   @override
   Future<Uint8List?> chunkAudio(
@@ -666,6 +679,89 @@ void main() {
     double y(String k) => t.getTopLeft(find.byKey(Key(k))).dy;
     expect(y('voice-kokoro/af_blend_1'), lessThan(y('voice-kokoro/af_bella')));
     expect(find.textContaining('Your voice'), findsOneWidget);
+    await t.runAsync(r.host.close);
+  });
+
+  testWidgets('a book read by a person: named so, without a sample, and '
+      'there to go back to', (t) async {
+    final r = await t.runAsync(_rig) as _Rig;
+    r.pc
+      ..recording = 'rec-1'
+      ..voice = 'rec-1';
+    r.connect();
+    await t.runAsync(r.choices.refresh);
+    await _open(t, r);
+    await t.runAsync(r.c.play);
+    await _until(t, 'sound', () => r.players.last.list.isNotEmpty);
+    expect(find.text('Human narrator'), findsOneWidget); // the voice button
+    await _sheet(t);
+    const now = Key('voice-saved-recording/rec-1');
+    expect(find.byKey(now), findsOneWidget);
+    expect(
+      find.byKey(const Key('voice-saved-recording/rec-1-play')),
+      findsNothing,
+    );
+    await _computerVoices(t);
+    var old = r.c;
+    await t.ensureVisible(find.byKey(const Key('voice-kokoro/bf_emma')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('voice-kokoro/bf_emma')));
+    bool switched() =>
+        r.host.current != null && r.c != old && r.players.last.list.isNotEmpty;
+    await _until(t, 'switched', switched);
+    await t.pumpAndSettle();
+
+    await _sheet(t);
+    await _computerVoices(t);
+    const back = Key('voice-recording/rec-1');
+    expect(find.text('The audiobook added to this book'), findsOneWidget);
+    double y(Key k) => t.getTopLeft(find.byKey(k)).dy;
+    expect(y(back), lessThan(y(const Key('voice-kokoro/af_blend_1'))));
+    old = r.c;
+    await t.ensureVisible(find.byKey(back));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(back));
+    await _until(t, 'back', switched);
+    expect(r.pc.asked, ['d1 kokoro/bf_emma', 'd1 recording/rec-1']);
+    expect(r.playing, {'rec-1'});
+
+    // Taken off the book on the computer: not offered any more.
+    await t.pumpAndSettle();
+    r.pc
+      ..recording = null
+      ..voice = 'af_heart';
+    await _sheet(t);
+    await _computerVoices(t);
+    expect(find.byKey(back), findsNothing);
+    await t.runAsync(r.host.close);
+  });
+
+  testWidgets('a book that got longer since it was opened says so', (t) async {
+    final r = await t.runAsync(_rig) as _Rig;
+    r.pc.parts = 2;
+    r.connect();
+    await _open(t, r);
+    unawaited(r.c.play()); // its timer on the test's clock
+    await _until(t, 'sound', () => r.players.last.list.isNotEmpty);
+    expect(find.byKey(const Key('more-text')), findsNothing);
+    final short = r.c.map!.timeline.durationMs;
+    r.pc.parts = 4;
+    await t.pump(const Duration(seconds: 31)); // the next look at the lengths
+    await _until(
+      t,
+      'notice',
+      () => find.byKey(const Key('more-text')).evaluate().isNotEmpty,
+    );
+    final old = r.c;
+    await t.tap(find.text('Load'));
+    await _until(t, 'opened', () => r.host.current != null && r.c != old);
+    await _until(
+      t,
+      'longer',
+      () => (r.c.map?.timeline.durationMs ?? 0) > short,
+    );
+    await _settle(t);
+    expect(find.byKey(const Key('more-text')), findsNothing);
     await t.runAsync(r.host.close);
   });
 

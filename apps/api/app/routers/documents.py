@@ -53,6 +53,7 @@ from app.routers.phone import REMOTE_TOPIC
 from app.services.events import GLOBAL_TOPIC
 from app.services.doc_files import delete_doc_dir
 from app.services.extraction_pool import read_next
+from app.services.recording_parts import ENGINE_ID as RECORDING
 from app.services.source_files import (
     SNIFF_BYTES,
     filename_name,
@@ -283,7 +284,6 @@ async def upload_document(
         return await create_document_from_source(
             request.app,
             doc_id=doc_id,
-            doc_dir=doc_dir,
             stored_source_path=stored_source_path,
             filename=filename,
             to_library=to_library,
@@ -653,10 +653,14 @@ async def update_document_settings(
             update = update.model_copy(update={"engine_id": choice.engine_id, "voice_id": choice.voice_id})
     target_engine_id = update.engine_id if update.engine_id is not None else row["engine_id"]
 
-    if update.engine_id is not None and update.engine_id not in engines_mgr.configs:
+    if update.engine_id is not None and update.engine_id not in (*engines_mgr.configs, RECORDING):
         raise HTTPException(400, unknown_engine(update.engine_id))
 
-    if update.voice_id is not None:
+    if target_engine_id == RECORDING and (update.engine_id or update.voice_id):
+        recording = await request.app.state.recordings.state(doc_id)
+        if recording is None or recording["voice_id"] != (update.voice_id or row["voice_id"]):
+            raise HTTPException(400, "this book has no such recording")
+    elif update.voice_id is not None:
         if not target_engine_id:
             raise HTTPException(400, "cannot set voice_id without an engine_id")
         try:

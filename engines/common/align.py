@@ -115,7 +115,7 @@ def _load():
     global _model
     with _lock:
         if _model is None:
-            from faster_whisper import WhisperModel  # pyright: ignore[reportMissingImports] -- only engines without their own timings install it
+            from faster_whisper import WhisperModel
 
             from common.hf_download import snapshot
 
@@ -173,8 +173,8 @@ def _piece_times(text: str, audio: np.ndarray, sr: int, language: str | None) ->
     """(first character, last + 1, start in seconds) of each piece Whisper
     cuts `text` in, taking for granted that it is what was said. Empty when it
     can't: too long, or a language Whisper doesn't have."""
-    from faster_whisper.audio import pad_or_trim  # pyright: ignore[reportMissingImports] -- as in `_load`
-    from faster_whisper.tokenizer import Tokenizer  # pyright: ignore[reportMissingImports] -- as in `_load`
+    from faster_whisper.audio import pad_or_trim
+    from faster_whisper.tokenizer import Tokenizer
 
     model = _load()
     lang = (language or "").split("-")[0].lower()

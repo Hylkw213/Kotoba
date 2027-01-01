@@ -14,6 +14,7 @@ import {
   useDropdown,
 } from "../ui";
 import { useReaderStore } from "../store/reader";
+import { voiceNames } from "../store/recordings";
 import * as api from "../api/client";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "../api/sse";
 import { useJobProgress, type JobSnapshot } from "../player/useJobProgress";
@@ -512,9 +513,8 @@ function ExportItemRow({
   onDeleteCancel: () => void;
   onDeleteConfirm: () => void;
 }) {
-  const engine = engines.find((e) => e.id === item.engine_id);
-  const voice = engine?.voices.find((v) => v.id === item.voice_id);
-  const settingsLabel = [engine?.display_name ?? item.engine_id, item.mix_id ? "Several voices" : voice?.name, playbackSpeedLabel(item.speed)]
+  const { engine, voice } = voiceNames(item, engines);
+  const settingsLabel = [engine, item.mix_id ? "Several voices" : voice, playbackSpeedLabel(item.speed)]
     .filter(Boolean)
     .join(" · ");
 

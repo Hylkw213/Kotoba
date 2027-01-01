@@ -13,6 +13,7 @@ import { CloneForm } from "./CloneForm";
 import { DesignForm } from "./DesignForm";
 import { MixedVoices } from "./MixedVoices";
 import { PaceForm } from "./PaceForm";
+import { RecordingVoice } from "./RecordingVoice";
 import {
   Button,
   Chip,
@@ -31,6 +32,8 @@ import { formatSize } from "../lib/prepareEstimate";
 import { useFavouriteVoices } from "../lib/useFavouriteVoices";
 import { useVoicePreview } from "../lib/useVoicePreview";
 import { previewUrls, resolveVoiceRef, type ResolvedVoice } from "../lib/voiceRefs";
+import { RECORDING } from "../lib/recording";
+import { voiceNames } from "../store/recordings";
 import { loadSampleIndex, type SampleIndex, type Voice } from "../lib/voiceSamples";
 import { languageMismatch, languageName, sameLanguage, voiceLanguage } from "../lib/language";
 
@@ -278,6 +281,7 @@ export function EngineVoicePicker({
 
   function voiceName(eId: string | null, voiceId: string | null): string {
     if (!eId || !voiceId) return "";
+    if (eId === RECORDING) return voiceNames({ engine_id: eId, voice_id: voiceId }, allEngines).voice ?? "";
     return resolveVoiceRef({ engine_id: eId, voice_id: voiceId }, allEngines, models, index).voice.name;
   }
 
@@ -292,14 +296,14 @@ export function EngineVoicePicker({
     if (!ok) return;
     if (!panel) onClose();
     setConfirm(null);
-    setEngineId(eId);
+    if (eId !== RECORDING) setEngineId(eId);
   }
 
   /** A downloaded book changing voice is a re-download: ask first. */
   function choose(eId: string, voiceId: string): void {
     const changed = !isCurrent(eId, voiceId);
     if (!changed && panel) return;
-    if (changed && !onSelect && doc?.audio_mode === "full") {
+    if (changed && !onSelect && doc?.audio_mode === "full" && eId !== RECORDING) {
       setConfirm({ engineId: eId, voiceId });
       return;
     }
@@ -451,7 +455,10 @@ export function EngineVoicePicker({
                   ` No ${languageName(mismatch.docLanguage)} voice is installed yet.`}
             </p>
           )}
-          {docId && !blend && (
+          {docId && !blend && !making && (
+            <RecordingVoice docId={docId} selected={currentEngineId === RECORDING} onChoose={choose} />
+          )}
+          {docId && !blend && currentEngineId !== RECORDING && (
             <MixedVoices
               docId={docId}
               voiceKey={`${currentEngineId}|${currentVoiceId}`}
@@ -506,7 +513,7 @@ export function EngineVoicePicker({
               )}
             </div>
           )}
-          {docId && engine && currentEngineId && engine.id !== currentEngineId && (
+          {docId && engine && currentEngineId && engine.id !== currentEngineId && currentEngineId !== RECORDING && (
             <p className="settings-note voice-picker-language-note" role="note">
               One book can't mix voice models. Pick a voice here and it reads the whole book, also the parts you've
               already heard once you go back to them.
@@ -561,7 +568,12 @@ export function EngineVoicePicker({
             <p>
               {doc?.prepared_at ? "This book is downloaded" : "This book is being downloaded"} in{" "}
               <strong>{voiceName(currentEngineId, currentVoiceId)}</strong>.{" "}
-              {keepEarlier && confirm.engineId === currentEngineId ? (
+              {currentEngineId === RECORDING ? (
+                <>
+                  Switching has Kotoba make it in <strong>{voiceName(confirm.engineId, confirm.voiceId)}</strong>. The audiobook stays: you
+                  can go back to it.
+                </>
+              ) : keepEarlier && confirm.engineId === currentEngineId ? (
                 <>
                   What you've already heard stays as it is; the rest is downloaded again in{" "}
                   <strong>{voiceName(confirm.engineId, confirm.voiceId)}</strong>. Audio you no longer hear is removed once
@@ -743,8 +755,9 @@ export function VoiceRow({
   hasPreview: boolean;
   previewing: boolean;
   onTogglePreview: () => void;
-  favourite: boolean;
-  onToggleFavourite: () => void;
+  favourite?: boolean;
+  /** Left out: no star (a voice of this book alone). */
+  onToggleFavourite?: () => void;
   onChoose: () => void;
   /** Only the user's own voices can be deleted. */
   onDelete?: () => void;
@@ -813,17 +826,19 @@ export function VoiceRow({
           <IconTrash />
         </IconButton>
       )}
-      <IconButton
-        size="sm"
-        round
-        className="voice-row-icon voice-row-favourite"
-        label={`Favourite ${voice.name}`}
-        aria-pressed={favourite}
-        title={favourite ? "Remove from favourites" : "Add to favourites"}
-        onClick={onToggleFavourite}
-      >
-        <IconStar on={favourite} />
-      </IconButton>
+      {onToggleFavourite && (
+        <IconButton
+          size="sm"
+          round
+          className="voice-row-icon voice-row-favourite"
+          label={`Favourite ${voice.name}`}
+          aria-pressed={favourite}
+          title={favourite ? "Remove from favourites" : "Add to favourites"}
+          onClick={onToggleFavourite}
+        >
+          <IconStar on={!!favourite} />
+        </IconButton>
+      )}
     </div>
   );
 }

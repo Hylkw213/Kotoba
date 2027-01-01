@@ -198,6 +198,20 @@ void main() {
     });
   });
 
+  test('what a book skips: its settings, or what the narrator left out', () {
+    Map<String, dynamic> j(String engine) => {
+      'id': 'a',
+      'engine_id': engine,
+      'skip_tables': true,
+      'recording_voice_id': 'rec-1',
+    };
+    expect(DocSummary.fromJson(j('kokoro')).skips, 'skip_tables');
+    final d = DocSummary.fromJson(j('recording'));
+    expect(d.skips, 'recording');
+    expect(DocSummary.fromJson(d.toJson()).skips, 'recording');
+    expect(d.withPhoneListening().recordingVoiceId, 'rec-1');
+  });
+
   group('Prepare on computer', () {
     late FakeBackend sample;
     setUp(() {
@@ -410,6 +424,43 @@ void main() {
       expect(api.voiceSet, isEmpty);
       expect(api.queued, ['a']);
       expect(find.text('Preparing 1 book on your computer'), findsOneWidget);
+    });
+
+    testWidgets('read by a person: that stays, unless another is chosen', (
+      t,
+    ) async {
+      final (_, api) = await open(t, [
+        book('a', title: 'Alpha', engine: 'recording', voice: 'rec-1'),
+      ]);
+      api.fraction = 1;
+      await selectAndPrepare(t, ['Alpha']);
+      expect(subtitleOf(t, 'recording'), 'Already prepared');
+      expect(find.byKey(const Key('prepare-redo-warning')), findsNothing);
+      await t.tap(find.byKey(const Key('prepare-model-kokoro')));
+      await t.pumpAndSettle();
+      expect(find.textContaining('instead of the human'), findsOneWidget);
+      await t.tap(find.byKey(const Key('prepare-model-recording')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('prepare-confirm')));
+      await t.pumpAndSettle();
+      expect(api.voiceSet, isEmpty);
+      expect(api.queued, ['a']);
+    });
+
+    testWidgets('among others, it keeps its narrator', (t) async {
+      final (_, api) = await open(t, [
+        book('a', title: 'Alpha', engine: 'recording', voice: 'rec-1'),
+        book('b', title: 'Beta'),
+      ]);
+      await selectAndPrepare(t, ['Alpha', 'Beta']);
+      expect(find.byKey(const Key('prepare-narrated')), findsOneWidget);
+      expect(find.byKey(const Key('prepare-model-recording')), findsNothing);
+      await t.tap(find.byKey(const Key('prepare-model-kitten')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('prepare-confirm')));
+      await t.pumpAndSettle();
+      expect(api.voiceSet, [('b', 'kitten', 'en_iris')]);
+      expect(api.queued, unorderedEquals(['a', 'b']));
     });
 
     testWidgets('Prepare first puts the books at the front of the queue', (

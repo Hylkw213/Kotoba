@@ -78,6 +78,7 @@ from app.services import (
 from app.services.engines import EngineManager, EngineTooBigError, EngineVramWaitError, lost_engine
 from app.services.events import GLOBAL_TOPIC, EventBus
 from app.services.progress import ProgressTracker
+from app.services.recording_parts import ENGINE_ID as RECORDING, unread_parts
 from app.services.scheduler import GUARD_MAX_S_PER_CHAR, GUARD_MIN_S_PER_CHAR
 from app.services.scheduler.job_runner import describe_exc
 
@@ -514,7 +515,11 @@ def compute_export_plan(
     blocks_by_id = {b["id"]: b for b in text_doc.get("blocks", [])}
     chapter_titles = {c["id"]: c["title"] for c in text_doc.get("chapters", [])}
 
+    unread = unread_parts(get_docs_dir() / doc_id) if engine_id == RECORDING else {}
+
     def _wanted(c: dict[str, Any]) -> bool:
+        if engine_id == RECORDING:  # all that is read, and no more
+            return c["id"] not in unread
         block = blocks_by_id.get(c["block_id"], {})
         if block.get("kind") == "credit":
             # Follows the global setting, not the per-export flag alone.
@@ -1436,7 +1441,11 @@ async def _assemble(
 
     # Pre-calculate total audio duration for decoding stage (for accurate
     # progress rate tracking in audio-seconds per compute-second).
-    pauses = chunk_pause.tail_pauses_ms(chunks, skip_audio_ids)
+    # A recording has its own pauses.
+    pauses = (
+        dict.fromkeys((c["id"] for c in chunks), 0) if engine_id == RECORDING
+        else chunk_pause.tail_pauses_ms(chunks, skip_audio_ids)
+    )
     parts = parts_dir or audio_store.chunk_audio_dir(doc_id, engine_id, voice_id, speed)
     decoding_total_s = 0.0
     for chunk in chunks:

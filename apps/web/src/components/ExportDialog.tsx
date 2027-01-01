@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useAudioStore } from "../store/audio";
+import { RECORDING } from "../lib/recording";
 import { useReaderStore } from "../store/reader";
+import { voiceNames } from "../store/recordings";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import { exportChapters } from "../lib/exportChapters";
@@ -124,8 +126,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     setForceNew(false);
   }, [format, includeSkippable, deselected, oneVoice]);
 
-  const engine = engines.find((e) => e.id === doc?.engine_id);
-  const voice = engine?.voices.find((v) => v.id === doc?.voice_id);
+  const { engine, voice } = voiceNames(doc ?? {}, engines);
+  const readAloud = doc?.engine_id === RECORDING; // by a person
   const chapters = useMemo(
     () => (doc && text ? exportChapters(text, chunks, durations, doc, { includeSkippable, skipCredits }) : []),
     [doc, text, chunks, durations, includeSkippable, skipCredits],
@@ -273,25 +275,27 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               value={oneVoice ? "one" : "all"}
               options={[
                 ["all", "As you hear it"],
-                ["one", `Only ${voice?.name ?? "one voice"}`],
+                ["one", `Only ${voice ?? "one voice"}`],
               ]}
               onChange={(v) => setOneVoice(v === "one")}
             />
           ) : (
             <span className="export-option-value">
-              {engine?.display_name ?? doc.engine_id ?? "Default engine"}
-              {voice ? ` · ${voice.name}` : ""}
+              {engine ?? "Default engine"}
+              {voice ? ` · ${voice}` : ""}
             </span>
           )}
         </div>
 
-        <label className="export-option export-skippable">
-          <div className="export-option-text">
-            <span className="export-option-label">Captions, footnotes and tables</span>
-            <span className="export-option-desc">Read them aloud as part of the audio</span>
-          </div>
-          <Checkbox checked={includeSkippable} disabled={!!job} onChange={setIncludeSkippable} />
-        </label>
+        {!readAloud && (
+          <label className="export-option export-skippable">
+            <div className="export-option-text">
+              <span className="export-option-label">Captions, footnotes and tables</span>
+              <span className="export-option-desc">Read them aloud as part of the audio</span>
+            </div>
+            <Checkbox checked={includeSkippable} disabled={!!job} onChange={setIncludeSkippable} />
+          </label>
+        )}
 
         {chapters.length > 1 && (
           <details className="export-chapters">

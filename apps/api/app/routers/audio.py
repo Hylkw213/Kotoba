@@ -34,6 +34,7 @@ from app.services.documents import fetch_doc_row, skip_kinds, with_skipped, with
 from app.services import audio_locations, audio_store, chunk_pause, chunk_store, generation, mixed_voices, voice_making
 from app.services.background import track_acquire
 from app.services.engines import EngineManager
+from app.services.recording_parts import ENGINE_ID as RECORDING
 from app.services.scheduler import TRANSIENT_ERROR_PREFIX
 from app.json_body import StrictJSONRoute
 
@@ -44,7 +45,7 @@ from app.json_body import StrictJSONRoute
 
 
 def valid_engine_opt(request: Request, e: str | None = Query(None)) -> str | None:
-    if e is not None and e not in request.app.state.engines.configs and e not in card_later_engines():
+    if e not in (None, RECORDING) and e not in request.app.state.engines.configs and e not in card_later_engines():
         raise HTTPException(422, "unknown engine id")
     return e
 
@@ -140,8 +141,9 @@ def _compute_tail_pauses(doc_id: str, by_kind: dict[str, bool], chunks: list[dic
     return chunk_pause.tail_pauses_ms(flagged, {c["id"] for c in flagged if c["skipped"]})
 
 
-async def _tail_pauses(request: Request, doc_id: str) -> dict[str, int]:
-    """`chunk_pause.tail_pauses_ms` for the document, with chunks the reader
+async def _tail_pauses(request: Request, doc_id: str, engine_id: str) -> dict[str, int]:
+    """`chunk_pause.tail_pauses_ms` for the document in a voice of this
+    engine (none for a recording: its pauses are in it), with chunks the reader
     skips (same rule as `GET /chunks`) left out as "the next chunk". Cached
     (see `_tail_pause_cache`); the returned dict is shared, read-only."""
     db = request.app.state.db
@@ -150,7 +152,9 @@ async def _tail_pauses(request: Request, doc_id: str) -> dict[str, int]:
         chunks = await chunk_store.load_chunks(doc_id)
     except FileNotFoundError:
         raise HTTPException(404, f"document {doc_id!r} has no chunks yet") from None
-    by_kind = await skip_kinds(db, row)
+    if engine_id == RECORDING:
+        return dict.fromkeys((c["id"] for c in chunks), 0)
+    by_kind = {**await skip_kinds(db, row), "unread": False}
     doc_dir = get_docs_dir() / doc_id
     sig = (
         _file_sig(doc_dir / "chunks.json"),
@@ -280,7 +284,7 @@ async def get_chunk_durations(
 
     # Continuous playback serves each chunk with trailing silence, so its
     # playable length is the audio plus that pause.
-    pauses = await _tail_pauses(request, doc_id)
+    pauses = await _tail_pauses(request, doc_id, e)
 
     durations: list[float | None] = []
     for chunk in chunks_by_index:
@@ -536,7 +540,7 @@ async def get_chunk_opus(
     await fetch_doc_row(request.app.state.db, doc_id)
     chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
-        pad_ms = (await _tail_pauses(request, doc_id))[chunk_id]
+        pad_ms = (await _tail_pauses(request, doc_id, e))[chunk_id]
         try:
             audio = await audio_store.padded_opus_bytes(doc_id, e, v, s, chunk_id, pad_ms)
         except FileNotFoundError:  # got another voice this very moment (#161)
@@ -561,7 +565,7 @@ async def get_chunk_webm(
     await fetch_doc_row(request.app.state.db, doc_id)
     chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
-        pad_ms = (await _tail_pauses(request, doc_id))[chunk_id]
+        pad_ms = (await _tail_pauses(request, doc_id, e))[chunk_id]
         for _ in range(2):  # it can get another voice this very moment (#161)
             try:
                 path = await audio_store.ensure_padded(doc_id, e, v, s, chunk_id, "webm", pad_ms)
@@ -592,7 +596,7 @@ async def get_chunk_timings(
         # Additive: the length of the audio the `.opus`/`.webm` routes serve
         # (audio + trailing pause), for players' seek/clock math. The words
         # and `duration_s` stay the unpadded audio.
-        pad_ms = (await _tail_pauses(request, doc_id))[chunk_id]
+        pad_ms = (await _tail_pauses(request, doc_id, e))[chunk_id]
         meta["playback_duration_s"] = float(meta.get("duration_s") or 0.0) + pad_ms / 1000.0
         return JSONResponse(meta, headers=_PADDED_CACHE_HEADERS)
     return await _not_ready_response(request, doc_id, chunk_id, e, v, s)
@@ -664,7 +668,7 @@ async def get_chunk_bundle(
     statuses = await asyncio.to_thread(
         lambda: {cid: audio_store.status(c, doc_id, e, v, s) for cid, c in wanted if c is not None}
     )
-    pauses = await _tail_pauses(request, doc_id)
+    pauses = await _tail_pauses(request, doc_id, e)
     any_ready = any(st == "ready" for st in statuses.values())
     silence = await audio_store.opus_silence() if any_ready else None
 

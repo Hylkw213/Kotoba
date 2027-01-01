@@ -236,6 +236,8 @@ button:focus-visible {
 .voice-row-icon svg { width: 15px; height: 15px; }
 .voice-row-state { flex: none; font-size: var(--font-size-sm); color: var(--text-muted); }
 .voice-picker-group { padding-bottom: var(--space-5); margin-bottom: var(--space-4); border-bottom: 1px solid var(--border); }
+/* Of the audiobook of the open book. */
+.recording-actions { margin-top: var(--space-4); }
 .voice-picker-group .voice-picker-section-name { margin-top: 0; }
 
 /* The picker docked beside the page (the player bar's voice button). The

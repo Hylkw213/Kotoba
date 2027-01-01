@@ -94,6 +94,7 @@ from typing import Any
 
 from app.db import SCHEMA_VERSION, open_db
 from app.services import audio_locations, bookmarks, library_scan, own_voices
+from app.services.recording_parts import FOLDER as RECORDING
 
 _log = logging.getLogger(__name__)
 
@@ -124,7 +125,7 @@ _SOURCE_RE = re.compile(r"docs/[^/]+/source\.[a-z0-9]+")
 _LIBRARY_RE = re.compile(r"library/\d+\.\w+")
 # Written while a book is translated or its words are counted, every few
 # seconds: not part of what must match the database, and good at any moment.
-_LEARNING_RE = re.compile(r"docs/[^/]+/(?:translation-[^/]+\.jsonl|reference\.json|words\.json)")
+_LEARNING_RE = re.compile(r"docs/[^/]+/(?:translation-[^/]+\.jsonl|reference\.json|words\.json|recording/placed\.json)")
 _LOG = "extract.log"
 _MIX = "mix.json"
 
@@ -206,6 +207,8 @@ def _list_files(top: Path, prefix: str, doc_id: str) -> Iterator[_File]:
         except FileNotFoundError:
             continue
         rel = Path(e.path).relative_to(top).as_posix()
+        if ".tmp" in rel:  # a folder for the moment
+            continue
         yield _File(Path(e.path), f"{prefix}/{rel}", st.st_size, st.st_mtime_ns, doc_id)
 
 
@@ -219,7 +222,7 @@ def _core_files(docs: Path) -> dict[str, list[_File]]:
             continue
         files: list[_File] = []
         for sub in os.scandir(d.path):
-            if sub.is_dir(follow_symlinks=False):
+            if sub.is_dir(follow_symlinks=False) and ".tmp" not in sub.name:
                 if sub.name not in ("audio", "exports"):
                     files.extend(_list_files(Path(sub.path), f"docs/{d.name}/{sub.name}", d.name))
         for f in os.scandir(d.path):
@@ -240,8 +243,11 @@ def _needed(files: list[_File], with_text: bool) -> list[_File]:
     """The files of one document that go in: its source, and what is made
     from that only `with_text` (or when there is no source to make it from)."""
     sources = [f for f in files if _SOURCE_RE.fullmatch(f.name)]
-    if sources and not with_text:
-        return sources
+    if not with_text:
+        # An audiobook read by a person can't be made again either.
+        read = [f for f in files if f.name.split("/")[2] == RECORDING]
+        if sources or read:
+            return [*sources, *read]
     return [f for f in files if not f.name.endswith(f"/{_LOG}")]
 
 
@@ -986,6 +992,15 @@ def _fix_database(staging: Path, data_dir: Path, info: BackupInfo, library: Path
 
         for reference, language in db.execute("SELECT reference_document_id, language FROM book_references"):
             if (reference is not None and reference not in ids) or not re.fullmatch(r"[a-z]{1,3}", str(language)):
+                raise BackupError(_DAMAGED)
+
+        for doc_id, voice_id, files in db.execute("SELECT document_id, voice_id, files_json FROM recordings"):
+            try:
+                names = [f["stored"] for f in json.loads(files)]
+                ok = all(re.fullmatch(r"\d{4,6}\.[a-z0-9]{1,5}", n) for n in names)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise BackupError(_DAMAGED) from exc
+            if not ok or doc_id not in ids or not re.fullmatch(r"rec-[0-9a-f]{8}", str(voice_id)):
                 raise BackupError(_DAMAGED)
 
         # Books that came without their text are read again from their file, by

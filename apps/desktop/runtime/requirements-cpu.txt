@@ -33,6 +33,29 @@ anyio==4.16.0 \
     #   httpx2
     #   starlette
     #   watchfiles
+av==19.1.0 \
+    --hash=sha256:021cf07707dc46d9ca5ad5827b9aaecb790e7ed700ac7d93e5bf29940569605c \
+    --hash=sha256:08f65c244f6101d295d0562d7fccec842322c6835559054408d5a07a47b85bd7 \
+    --hash=sha256:10cef4b8049bf7d77942e8c16e0a3aec8fd31c38df6c1eb9eee3756d9f05ace5 \
+    --hash=sha256:11b038fd6a842030fb7d2bc9bb43c1fe3fe57009f98fe7c9ac9a5c26e1c4c190 \
+    --hash=sha256:13cc54108dbbc010a15d94692319dd4184ec21cba46616f0517bf589dbdf8143 \
+    --hash=sha256:319f41e81f0675dd3bdfe18074e07469fa9a8a85cbdb255a0abd27738f5bc02e \
+    --hash=sha256:488f6867ac51c1adc273fa239879156976a04d708591bb34efae399247685d8f \
+    --hash=sha256:5e3f2e87b4ece592a9df80081a97ec0baf549474d55011a287ea113420e2e10a \
+    --hash=sha256:7a0a7e9260bcae6d8691db2234f7dda2384cdcc03181b0601b9be0522c0a5112 \
+    --hash=sha256:7ea3e6954b0231e8cc1f968c31d6b236f6b0ff0b7f21705e6122f23828ec8558 \
+    --hash=sha256:ad3b5d28670c1fe1ea8d4754f723ed9a05748fc882ff1af41455c9c76e6262b8 \
+    --hash=sha256:af06f019cb7522588f6373ca8597bb0ac08e17b89cb1967fb408195414f22f8a \
+    --hash=sha256:b12898d1d6179ebd544e9b10b857396f9656cb654c3c2ae0056772c06c10ddf0 \
+    --hash=sha256:bd8847508982111a83213089410682c4bd787c72ad0661a9fb29077d87d7f17e \
+    --hash=sha256:d3015d48cbd51c52c5b861a8c58209e854a3dd8f619e9635cc7fc61916b63c04 \
+    --hash=sha256:d448f2f669d56cf205495429484bdd4ce6c4e838f7efee74695691e5de1700ff \
+    --hash=sha256:dbd2f029659b1fa64ca56f4b6202829d344e9fd30714c6f1006013ae45f46685 \
+    --hash=sha256:e4fb20a760c25339253716d4b5e726bbd5a6d0738116a97cc944378f42086940 \
+    --hash=sha256:e92c78db0059ae11956c4f54c9e6109e382c848c3989eec648988a36159881c5
+    # via
+    #   -c cpu-pins.txt
+    #   faster-whisper
 blis==1.3.4 \
     --hash=sha256:076ecaec90bb180bec5eaed3a61ca22de289cb812c8560feaa10d3f7b74606ca \
     --hash=sha256:0a1ddfc6908d4f33a6c67c88d3046099298ea239910da184830b5142d1a56d3a \
@@ -503,6 +526,7 @@ ctranslate2==4.9.4 \
     # via
     #   -c cpu-pins.txt
     #   -r base.in
+    #   faster-whisper
 cymem==2.0.16 \
     --hash=sha256:019cf10bcb650adb9f80f90f8ab55f06fc201dfcc2e8df3d73195035dd76cf35 \
     --hash=sha256:02d86c6528cb55ed205d4a77abbd47d166cdf3a474d19a10b68dadc13a5ff46e \
@@ -601,6 +625,11 @@ en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_
 fastapi==0.165.2 \
     --hash=sha256:152bb705f68001b485d84082cd542b33629515ec6c17038e4bc868581de8a8c1 \
     --hash=sha256:ffafd88c235d7b710f37f4192ad1cb66ec893ca58dc4af7df7d40914ea703f16
+    # via
+    #   -c cpu-pins.txt
+    #   -r base.in
+faster-whisper==1.2.1 \
+    --hash=sha256:79a66ad50688c0b794dd501dc340a736992a6342f7f95e5811be60b5224a26a7
     # via
     #   -c cpu-pins.txt
     #   -r base.in
@@ -911,6 +940,7 @@ huggingface-hub==2.6.0 \
     # via
     #   -c cpu-pins.txt
     #   -r base.in
+    #   faster-whisper
     #   tokenizers
     #   wtpsplit-lite
 idna==3.21 \
@@ -1542,6 +1572,7 @@ onnxruntime==1.32.0 \
     # via
     #   -c cpu-pins.txt
     #   -r base.in
+    #   faster-whisper
     #   wtpsplit-lite
 opentelemetry-api==1.46.1 \
     --hash=sha256:070965952c8c5c5fe4784b19c1a413aaa9d4f9e0651bc3cbac4aa8a74888acd9 \
@@ -2495,12 +2526,14 @@ tokenizers==0.23.3 \
     # via
     #   -c cpu-pins.txt
     #   -r base.in
+    #   faster-whisper
     #   wtpsplit-lite
 tqdm==4.70.1 \
     --hash=sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73 \
     --hash=sha256:cefd0eca11b2a37a3aee776544d4f4ae913f02688135b5556b8788dfa474afc4
     # via
     #   -c cpu-pins.txt
+    #   faster-whisper
     #   huggingface-hub
     #   nltk
     #   spacy

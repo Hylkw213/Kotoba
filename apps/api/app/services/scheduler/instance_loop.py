@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from app.config import card_later_engines
 from app.services import disk_space
+from app.services.recording_parts import ENGINE_ID as RECORDING
 from app.services import scheduler as tunables  # tunables are read at call time
 
 if TYPE_CHECKING:
@@ -77,7 +78,7 @@ class InstanceDispatcher:
         static config; which instances are currently usable is each loop's
         own business (backoff + claim release)."""
         s = self._s
-        if s._stopping or engine_id in card_later_engines():
+        if s._stopping or engine_id == RECORDING or engine_id in card_later_engines():
             return  # its parts wait for the next start, which has the graphics card
         task = s._tasks.get(engine_id)
         if task is None or task.done():

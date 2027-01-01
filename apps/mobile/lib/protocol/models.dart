@@ -56,6 +56,10 @@ class Hello {
   );
 }
 
+/// The engine id of a book read by a person: an audiobook added on the
+/// computer. No voice model makes its parts, and only that book has the voice.
+const recordingEngine = 'recording';
+
 class DocSummary {
   const DocSummary({
     required this.id,
@@ -87,6 +91,7 @@ class DocSummary {
     this.preparedAt,
     this.textVersion,
     this.skips = '',
+    this.recordingVoiceId,
   });
   final String id;
   final String title;
@@ -159,7 +164,12 @@ class DocSummary {
   /// What the book is set to skip when read aloud (the names of the
   /// computer's `skip_*` settings that are on): tells a saved copy of its
   /// parts apart from one made before a change.
+  /// Read by a person, a book skips what they left out, and nothing else.
   final String skips;
+
+  /// The voice of the audiobook added to this book on the computer, also while
+  /// another voice is chosen; null without one (or on an older desktop).
+  final String? recordingVoiceId;
 
   /// This book as listened to on this phone: marked [startedOnPhone], and
   /// with [progress] (how far, 0-1, from the phone's own position and
@@ -193,6 +203,7 @@ class DocSummary {
     preparedAt: preparedAt,
     textVersion: textVersion,
     skips: skips,
+    recordingVoiceId: recordingVoiceId,
   );
 
   bool get isReady => status == 'ready';
@@ -227,10 +238,13 @@ class DocSummary {
     textVersion: (j['text_version'] as num?)?.toInt(),
     skips:
         j['skips'] as String? ??
-        ([
-          for (final k in j.keys)
-            if (k.startsWith('skip_') && j[k] == true) k,
-        ]..sort()).join(','),
+        (j['engine_id'] == recordingEngine
+            ? recordingEngine
+            : ([
+                for (final k in j.keys)
+                  if (k.startsWith('skip_') && j[k] == true) k,
+              ]..sort()).join(',')),
+    recordingVoiceId: j['recording_voice_id'] as String?,
   );
 
   /// The api's field names, so [DocSummary.fromJson] reads it back (the
@@ -264,6 +278,7 @@ class DocSummary {
     'prepared_at': ?preparedAt,
     'text_version': ?textVersion,
     if (skips.isNotEmpty) 'skips': skips,
+    'recording_voice_id': ?recordingVoiceId,
   };
 }
 

@@ -69,8 +69,8 @@ describe("adding books in the library", () => {
     expect(button.className).not.toContain("primary");
     act(() => button.click());
     const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
-    expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining("Books to listen to"), expect.stringContaining("Language book")]);
-    await act(async () => items[1].click());
+    expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining("Books to listen to"), expect.stringContaining("Audiobook"), expect.stringContaining("Language book")]);
+    await act(async () => items[2].click());
     expect(box.textContent).toContain("learn");
     await choose();
     await add();

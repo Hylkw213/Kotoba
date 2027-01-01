@@ -54,7 +54,30 @@ TRANSLATOR = Model(
     size_mb=2960,
     license="Apache-2.0",
 )
-MODELS = {m.id: m for m in (MATCHER, TRANSLATOR)}
+# For audiobooks read by a person (`services/recordings`).
+LISTENER = Model(
+    id="listener",
+    name="Audiobook listener",
+    description="Writes down what is said in an audiobook, to find each sentence in it.",
+    repo="Systran/faster-whisper-base",
+    revision="ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+    files=("config.json", "model.bin", "tokenizer.json", "vocabulary.txt"),
+    size_mb=145,
+    license="MIT",
+)
+# Half the mistakes of the small one, for three times the work: for a book whose
+# text is made from the audio.
+WRITER = Model(
+    id="writer",
+    name="Audiobook writer",
+    description="Writes the text of an audiobook that you don't have the ebook of.",
+    repo="Systran/faster-whisper-small",
+    revision="536b0662742c02347bc0e980a01041f333bce120",
+    files=("config.json", "model.bin", "tokenizer.json", "vocabulary.txt"),
+    size_mb=486,
+    license="MIT",
+)
+MODELS = {m.id: m for m in (MATCHER, TRANSLATOR, LISTENER, WRITER)}
 
 
 def folder(model: Model) -> Path:

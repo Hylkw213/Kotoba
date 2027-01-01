@@ -53,6 +53,7 @@ from app.db import Database, Transaction
 from app.models import DiskFull, GenerationItem, GenerationState
 from app.services import audio_locations, audio_retention, audio_store, disk_space, text_checks, unsettled
 from app.services.events import GLOBAL_TOPIC
+from app.services.recording_parts import ENGINE_ID as RECORDING
 
 _log = logging.getLogger(__name__)
 
@@ -95,6 +96,17 @@ async def _set_scope(tx: Transaction, doc_id: str, from_position: bool) -> None:
     )
 
 
+async def _still_listened_to(tx: Transaction, doc_id: str) -> bool:
+    """A book read by a person, of which the recording isn't cut into parts
+    yet: nothing in the queue could make those."""
+    cur = await tx.execute(
+        "SELECT 1 FROM documents d JOIN recordings r ON r.document_id = d.id "
+        "WHERE d.id = ? AND d.engine_id = ? AND r.fitted = 0",
+        (doc_id, RECORDING),
+    )
+    return await cur.fetchone() is not None
+
+
 async def enqueue_tx(
     tx: Transaction,
     doc_id: str,
@@ -105,6 +117,8 @@ async def enqueue_tx(
 ) -> bool:
     """`enqueue`'s writes. The caller wakes the scheduler after the commit.
     `keep_scope`: the book is queued again for the same part of it as before."""
+    if await _still_listened_to(tx, doc_id):
+        return False
     queued = await _queued_doc_ids(tx)
     added = doc_id not in queued
     if from_position is not None or (added and not keep_scope):
@@ -158,7 +172,7 @@ async def _enqueue_many(
         unique,
     )
     ok = {row["id"] for row in await cur.fetchall()}
-    valid = [d for d in unique if d in ok]
+    valid = [d for d in unique if d in ok and not await _still_listened_to(tx, d)]
     if not valid:
         return []
 

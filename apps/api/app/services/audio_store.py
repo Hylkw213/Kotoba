@@ -79,7 +79,7 @@ from app.db import Database, Reads, Transaction
 from app.services.audio_parts import (
     AUDIO_DELETE_LOCK, Part, load_sidecar as load_sidecar, pack_sidecar, read_part, unpack_sidecar as unpack_sidecar,
 )
-from app.services import audio_locations, chunk_store, disk_space, ogg_opus, shutdown, voice_levels
+from app.services import audio_locations, chunk_store, disk_space, ogg_opus, recording_parts, shutdown, voice_levels
 from app.engine_schemas import SynthesizeMeta, SynthesizeResponse
 
 _log = logging.getLogger(__name__)
@@ -320,7 +320,8 @@ async def voice_clip_wav(path: Path) -> bytes:
 async def pad_opus_to_file(opus_bytes: bytes, out_path: Path, pad_ms: int, container: Literal["webm", "ogg"]) -> None:
     """Re-encodes Ogg/Opus bytes to Opus in `container` at `out_path` with
     `pad_ms` of silence appended (`apad`), at the same bitrate/format
-    `encode_wav_to_opus` produces. (A re-encode, not a `-c:a copy` remux, since
+    `encode_wav_to_opus` produces. Without a pause (a recording) at a higher
+    bitrate: that is encoded for the second time here. (A re-encode, not a `-c:a copy` remux, since
     the silence has to be part of the stream.)
 
     Writes to a real (seekable) file rather than returning bytes through
@@ -337,11 +338,11 @@ async def pad_opus_to_file(opus_bytes: bytes, out_path: Path, pad_ms: int, conta
         "error",
         "-y",
         "-i", "pipe:0",
-        "-af", f"apad=pad_dur={pad_ms / 1000:.3f}",
+        *(["-af", f"apad=pad_dur={pad_ms / 1000:.3f}"] if pad_ms else []),
         "-c:a", "libopus",
-        "-b:a", current_opus_bitrate(),
+        "-b:a", current_opus_bitrate() if pad_ms else RECORDING_BITRATE,
         "-ac", "1",
-        "-ar", "24000",
+        "-ar", "24000" if pad_ms else "48000",
         "-f", container,
         str(out_path),
         stdin=asyncio.subprocess.PIPE,
@@ -400,6 +401,7 @@ async def _silence_for(bitrate: str) -> list[bytes]:
 # -- silent chunks ---------------------------------------------------------
 
 SILENT_CHUNK_S = 0.4
+RECORDING_BITRATE = "64k"
 _SILENT_SAMPLE_RATE = 24000
 
 
@@ -897,6 +899,24 @@ def _remove_pair_locked(opath: Path, jpath: Path, derived: Iterable[str] | None 
     _unlink_derived(opath, derived, mtime_before_own_unlinks=before)
 
 
+def _same_recording(chunk: dict[str, Any], jpath: Path) -> bool:
+    """A part read by a person (`recordings/`) whose words are only
+    pronounced differently by now: it stays what it was, with the new hash."""
+    try:
+        sidecar = json.loads(jpath.read_text(encoding="utf-8"))
+        if not recording_parts.still_fits(sidecar, chunk):
+            return False
+        tmp = jpath.with_name(f"{jpath.name}.{uuid.uuid4().hex}.tmp")
+        tmp.write_text(
+            json.dumps({**sidecar, "text_hash": chunk.get("text_hash")}, separators=(",", ":"), ensure_ascii=False),
+            encoding="utf-8",
+        )
+        tmp.replace(jpath)
+    except (OSError, ValueError, AttributeError):
+        return False
+    return True
+
+
 def _remove_stale_pair(
     chunk: dict[str, Any], speed: float, opath: Path, jpath: Path, derived: Iterable[str] | None
 ) -> bool:
@@ -920,6 +940,8 @@ def _remove_stale_pair(
             current = None
         if current is not None and current.get("text_hash") != chunk.get("text_hash"):
             return False  # the caller's chunk list is outdated
+        if _same_recording(current or chunk, jpath):
+            return opath.exists()
         _remove_pair_locked(opath, jpath, derived)
         return False
 

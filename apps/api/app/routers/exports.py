@@ -38,6 +38,7 @@ from app.config import unknown_engine
 from app.models import ExportStarted, ExportTimeline, Job, VoiceId
 from app.services.documents import fetch_doc_row
 from app.services import audio_locations, audio_retention, chunk_store, export, mixed_voices
+from app.services.recording_parts import ENGINE_ID as RECORDING
 from app.json_body import StrictJSONRoute
 
 logger = logging.getLogger(__name__)
@@ -159,7 +160,13 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> Ex
         )
 
     engines_mgr = request.app.state.engines
-    if engine_id not in engines_mgr.configs:
+    if engine_id == RECORDING:
+        recording = await request.app.state.recordings.state(doc_id)
+        if recording is None or recording["voice_id"] != voice_id:
+            raise HTTPException(400, "this book has no such recording")
+        if recording["status"] != "ready":
+            raise HTTPException(409, "Kotoba is still listening to this recording. Make the file when that is done.")
+    elif engine_id not in engines_mgr.configs:
         raise HTTPException(400, unknown_engine(engine_id))
 
     chapter_ids: list[str] | None = None

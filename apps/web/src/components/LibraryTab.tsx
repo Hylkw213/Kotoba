@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import * as api from "../api/client";
+import { AddAudiobookDialog } from "./AddAudiobookDialog";
 import { AddBooksButton, AddBooksDialog, AddBooksStatus } from "./AddBooks";
+import { isAudioFile } from "../lib/recording";
 import { AddToLearningDialog } from "./AddToLearningDialog";
 import type { Document, LibraryStatus } from "../api/types";
 import { useReaderStore } from "../store/reader";
@@ -123,12 +125,15 @@ export function LibraryTab({
     setQuery("");
     onAdd?.(files, into);
   };
+  /** The files of an audiobook, maybe with its ebook, not added yet. */
+  const [audiobook, setAudiobook] = useState<File[] | null>(null);
   /** The open dialog: which one it is, and the files it started with. */
   const [adding, setAdding] = useState<{ id: number; files?: File[] } | null>(null);
   useEffect(() => {
     if (!dropped) return;
     onDropped?.();
-    if (learning) setAdding((a) => ({ id: (a?.id ?? 0) + 1, files: dropped }));
+    if (dropped.some(isAudioFile)) setAudiobook(dropped);
+    else if (learning) setAdding((a) => ({ id: (a?.id ?? 0) + 1, files: dropped }));
     else addHere(dropped);
   }, [dropped]); // eslint-disable-line react-hooks/exhaustive-deps
   // Set while the library folder doesn't answer (a network share that hangs
@@ -187,6 +192,18 @@ export function LibraryTab({
     <>
       {adding && <AddToLearningDialog key={adding.id} files={adding.files} onClose={() => setAdding(null)} />}
       {chosen && <AddBooksDialog chosen={chosen} shown={shownCollection} onAdd={addHere} onOpen={onSelect} onClose={() => setChosen(null)} />}
+      {audiobook && (
+        <AddAudiobookDialog
+          chosen={audiobook}
+          book={audiobook.find((f) => !isAudioFile(f))}
+          onAdded={(doc) => {
+            show([]);
+            setQuery("");
+            useReaderStore.getState().setNotice(`Kotoba is listening to “${doc.title}”. You can start in a minute or so.`);
+          }}
+          onClose={() => setAudiobook(null)}
+        />
+      )}
     </>
   );
   const pageTitle = learning ? "Language books" : "Library";
@@ -249,7 +266,7 @@ export function LibraryTab({
         <ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} />
         <FirstBooks
           onFolder={(folder) => saveLibraryFolder(folder, { saveSettings, loadLibrary })}
-          addBook={onAdd && <AddBooksButton onFiles={setChosen} onLearn={learn} />}
+          addBook={onAdd && <AddBooksButton onFiles={setChosen} onAudio={setAudiobook} onLearn={learn} />}
         />
         <AddBooksStatus />
         {dialog}
@@ -267,7 +284,7 @@ export function LibraryTab({
         title="No books yet"
         action={
           <ButtonRow>
-            {onAdd && <AddBooksButton primary onFiles={setChosen} onLearn={learn} />}
+            {onAdd && <AddBooksButton primary onFiles={setChosen} onAudio={setAudiobook} onLearn={learn} />}
             {settings.library_folder_path ? (
               <Button disabled={looking} onClick={() => void lookAgain()}>
                 {looking ? "Looking…" : "Look again"}
@@ -296,7 +313,7 @@ export function LibraryTab({
     progress: synthesisProgress,
   };
 
-  const add = learning ? <Button onClick={learn}>Add book…</Button> : onAdd && <AddBooksButton onFiles={setChosen} onLearn={learn} />;
+  const add = learning ? <Button onClick={learn}>Add book…</Button> : onAdd && <AddBooksButton onFiles={setChosen} onAudio={setAudiobook} onLearn={learn} />;
   const libraryFolderPath = settings.library_folder_path;
   const ql = normalizeForSearch(query.trim());
   const matches = (d: Document) => matchesShelves(d, shownShelves, shelfContext) && (!ql || matchesLibraryQuery(d, ql));

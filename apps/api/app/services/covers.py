@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app.services.recording_parts import COVER
 from app.services.source_files import SOURCE_EXTENSIONS
 
 
@@ -39,6 +40,8 @@ def generate_cover(source_file_path: Path, doc_dir: Path) -> str | None:
         result = _covers.extract_epub_cover(source_file_path)
     else:
         result = None
+    if result is None and (own := doc_dir / COVER).exists():
+        result = own.read_bytes(), "jpg"  # the audiobook's picture
     if result is None:
         return None
 

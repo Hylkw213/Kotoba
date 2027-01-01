@@ -37,6 +37,7 @@ from app.services.events import EventBus
 from app.services.host_load import HostLoad, available_memory
 from app.services.learning import dictionary
 from app.services.learning.editions import LearningEditions
+from app.services.recordings.jobs import Recordings
 from app.services.scheduler import Scheduler, reclassify_stale_degraded_chunks, reconcile_stale_synthesizing
 from app.services.voice_models import VoiceModels
 
@@ -354,6 +355,11 @@ async def _go_on_with_work(app: FastAPI, stop: AsyncExitStack) -> None:
     app.state.editions = LearningEditions(app.state.db, app.state.bus)
     stop.push_async_callback(app.state.editions.stop)
     await app.state.editions.start()
+
+    # Audiobooks read by a person: listened to and cut from where that was.
+    app.state.recordings = Recordings(app)
+    stop.push_async_callback(app.state.recordings.stop)
+    await app.state.recordings.start()
 
     # Exports interrupted by the previous process (shutdown or crash) resume
     # under their original job ids.
