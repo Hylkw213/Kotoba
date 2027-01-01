@@ -92,8 +92,11 @@ class ComputerLibrary extends ChangeNotifier {
       if (!quiet || kept != app.desktopStore.cachedLibrary) {
         // The books on the phone take the computer's newest details; a book
         // saved here whose voice changed on the computer comes again.
+        // An older version's listing holds the collections the phone took
+        // over: it stays until they are saved.
+        final saved = downloads.collections.save();
         unawaited(downloads.noteLibrary(listed));
-        await app.desktopStore.saveCachedLibrary(kept);
+        if (saved) await app.desktopStore.saveCachedLibrary(kept);
       }
       if (_disposed) return;
       docs = listed;

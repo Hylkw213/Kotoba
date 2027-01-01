@@ -43,6 +43,7 @@ class PhoneCollections extends ChangeNotifier {
   /// In the user's order. Another list after every change.
   List<PhoneCollection> get all => _all;
   List<PhoneCollection> _all = const [];
+  bool _saved = false;
 
   void _load(List<PhoneCollection> Function()? takeOver) {
     var first = const <PhoneCollection>[];
@@ -52,6 +53,7 @@ class PhoneCollections extends ChangeNotifier {
           for (final j in jsonDecode(file.readAsStringSync()) as List)
             PhoneCollection.fromJson(j as Map<String, dynamic>),
         ]);
+        _saved = true;
         return;
       }
       first = _merged(const [], takeOver?.call() ?? const []).all;
@@ -63,11 +65,17 @@ class PhoneCollections extends ChangeNotifier {
       } catch (_) {}
     }
     _all = List.unmodifiable(first);
+    save();
+  }
+
+  /// Whether the file has what is shown; writes it if a full phone kept it
+  /// from being written at the first start. Until it is, what was taken over
+  /// is nowhere else, and its source must stay.
+  bool save() {
     try {
-      _write(_all);
-    } catch (_) {
-      // Written again with the next change.
-    }
+      if (!_saved) _write(_all);
+    } catch (_) {} // tried again later, or written with the next change
+    return _saved;
   }
 
   /// Written at once, not in the background: it is small, and a change is
@@ -80,6 +88,7 @@ class PhoneCollections extends ChangeNotifier {
       flush: true,
     );
     tmp.renameSync(file.path);
+    _saved = true;
   }
 
   /// Saves, then shows: a change that can't be written throws and is none.
