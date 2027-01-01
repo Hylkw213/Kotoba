@@ -51,7 +51,7 @@ that each have their own audio and word times.
 
 - An audiobook takes its own size twice: the files, and the parts cut from them.
 - Listening takes time: on a 4-core computer about 20 to 40 times faster than
-  the audio is long, and for a book without text about 10 times. The start can
+  the audio is long, and for a book without text about 6 to 10 times. The start can
   be played after about a minute.
 - In the text made from audio, names and rare words can be wrong, and chapters
   come from the files (chapter marks, or one file per chapter).
