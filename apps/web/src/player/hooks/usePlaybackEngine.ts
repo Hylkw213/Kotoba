@@ -291,7 +291,7 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
     const updateMediaPositionState = (chunkId: string, offsetS: number) => {
       const chunkIndex = getChunks().findIndex((c) => c.id === chunkId);
       const speed = getDoc()?.speed ?? 1;
-      const whole = wholeDocumentPositionState(useAudioStore.getState().chunkDurationsS, chunkIndex, offsetS, speed);
+      const whole = wholeDocumentPositionState(useAudioStore.getState().chunkDurationsS, chunkIndex, offsetS);
       rt.mediaSession?.setPositionState(mediaPositionStateFor(whole?.durationS, whole?.positionS ?? 0, speed));
     };
     const throttledOnUpdate = (chunkId: string, result: any, offsetS: number) => {

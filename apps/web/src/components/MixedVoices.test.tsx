@@ -102,9 +102,9 @@ it("shows the same times as the player bar", () => {
   const known = [3, null, 5, ...Array.from({ length: 25 }, (_, i) => 2 + i / 10), null];
   for (const durations of [known, known.slice(0, 5), undefined]) {
     const n = durations?.length ?? 12;
-    const starts = partStarts(900, 1.25, n, durations);
-    for (let i = 0; i < n; i++) expect(starts[i]).toBeCloseTo(computeClock(900, 1.25, i, n, 0, durations).elapsedEstimateS, 6);
-    expect(starts[n]).toBeCloseTo(computeClock(900, 1.25, 0, n, 0, durations).totalEstimateS, 6);
+    const starts = partStarts(900, n, durations);
+    for (let i = 0; i < n; i++) expect(starts[i]).toBeCloseTo(computeClock(900, i, n, 0, durations).elapsedEstimateS, 6);
+    expect(starts[n]).toBeCloseTo(computeClock(900, 0, n, 0, durations).totalEstimateS, 6);
   }
 });
 

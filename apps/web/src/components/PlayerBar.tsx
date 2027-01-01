@@ -254,7 +254,6 @@ const BufferLayers = memo(function BufferLayers({
   getBufferedChunkIds,
   currentChunkIndex,
   offsetS,
-  speed,
 }: {
   chunks: Chunk[];
   durations: (number | null)[] | null;
@@ -265,7 +264,6 @@ const BufferLayers = memo(function BufferLayers({
   getBufferedChunkIds: (() => string[]) | undefined;
   currentChunkIndex: number;
   offsetS: number;
-  speed: number;
 }) {
   const [bufferedKey, setBufferedKey] = useState("");
   useEffect(() => {
@@ -312,9 +310,8 @@ const BufferLayers = memo(function BufferLayers({
     [memoryRuns, n, durations],
   );
 
-  const sp = speed > 0 ? speed : 1;
-  const memAhead = aheadSeconds(memoryRuns, currentChunkIndex, durations ?? undefined, offsetS) / sp;
-  const genAhead = aheadSeconds(generatedRuns, currentChunkIndex, durations ?? undefined, offsetS) / sp;
+  const memAhead = aheadSeconds(memoryRuns, currentChunkIndex, durations ?? undefined, offsetS);
+  const genAhead = aheadSeconds(generatedRuns, currentChunkIndex, durations ?? undefined, offsetS);
   const tip = `In memory: ${formatClock(memAhead)} ahead · Prepared: ${formatClock(genAhead)} ahead`;
 
   const seg = (cls: string) => ([a, b]: [number, number], i: number) => (
@@ -589,7 +586,6 @@ export function PlayerBar({
   // Calculate elapsed time using real chunk durations where available
   const { elapsedEstimateS, totalEstimateS, hasUnknownDurations } = computeClock(
     doc.total_words ?? 0,
-    doc.speed,
     currentChunkIndex,
     chunks.length,
     positionOffsetS,
@@ -861,7 +857,6 @@ export function PlayerBar({
               getBufferedChunkIds={player.getBufferedChunkIds}
               currentChunkIndex={currentChunkIndex}
               offsetS={positionOffsetS}
-              speed={doc.speed}
             />
           }
         />

@@ -188,10 +188,8 @@ class _PrepareSheetState extends State<PrepareSheet> {
     return n > 0 ? n : null;
   }
 
-  double get _fullS => _docs.fold(
-    0.0,
-    (n, d) => n + (remainingAudioSeconds(d.totalWords, speed: d.speed) ?? 0),
-  );
+  double get _fullS =>
+      _docs.fold(0.0, (n, d) => n + (remainingAudioSeconds(d.totalWords) ?? 0));
 
   double get _fractionDone {
     final full = _fullS;
@@ -200,11 +198,7 @@ class _PrepareSheetState extends State<PrepareSheet> {
       0.0,
       (n, d) =>
           n +
-          (remainingAudioSeconds(
-                d.totalWords,
-                speed: d.speed,
-                fractionDone: _fraction(d),
-              ) ??
+          (remainingAudioSeconds(d.totalWords, fractionDone: _fraction(d)) ??
               0),
     );
     return 1 - left / full;

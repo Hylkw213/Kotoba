@@ -421,18 +421,17 @@ export function PrepareDialog({
   const restOnly = (d: Document) => scope === "rest" && canPrepareRest(d);
   /** The part of the book (0-1) that isn't asked for. */
   const leftOut = (d: Document) => (restOnly(d) ? (d.reading_progress ?? 0) : 0);
-  const fullS = all.reduce((n, d) => n + (remainingAudioSeconds(d.total_words, d.speed || 1, leftOut(d)) ?? 0), 0);
+  const fullS = all.reduce((n, d) => n + (remainingAudioSeconds(d.total_words, leftOut(d)) ?? 0), 0);
   /** How much of the book needs no making with its own voice. Which parts
    * are made isn't known here: in a book in progress they are taken to be
    * the ones already heard. */
   const doneOf = (d: Document) => Math.max(leftOut(d), fractionOf(d));
-  const leftS = all.reduce((n, d) => n + (remainingAudioSeconds(d.total_words, d.speed || 1, doneOf(d)) ?? 0), 0);
+  const leftS = all.reduce((n, d) => n + (remainingAudioSeconds(d.total_words, doneOf(d)) ?? 0), 0);
   /** Audio a model would still have to make: what's left for books already
-   * on it, all that was asked for for the others (switching starts over). Always
-   * made at normal speed, however fast the book is played. */
+   * on it, all that was asked for for the others (switching starts over). */
   const audioFor = (id: string): number | null => {
     const n = all.reduce(
-      (sum, d) => sum + (remainingAudioSeconds(d.total_words, 1, d.engine_id === id ? doneOf(d) : leftOut(d)) ?? 0),
+      (sum, d) => sum + (remainingAudioSeconds(d.total_words, d.engine_id === id ? doneOf(d) : leftOut(d)) ?? 0),
       0,
     );
     return n > 0 ? n : null;

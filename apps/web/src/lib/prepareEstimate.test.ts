@@ -2,10 +2,9 @@ import { describe, expect, it } from "vitest";
 import { formatEstimate, formatSize, prepareSeconds, remainingAudioSeconds } from "./prepareEstimate";
 
 describe("prepareEstimate", () => {
-  it("turns words into audio seconds, minus what's done, at the book's speed", () => {
+  it("turns words into audio seconds, minus what's done", () => {
     expect(remainingAudioSeconds(155 * 60)).toBe(3600);
-    expect(remainingAudioSeconds(155 * 60, 1, 0.25)).toBe(2700);
-    expect(remainingAudioSeconds(155 * 60, 1.5)).toBe(2400);
+    expect(remainingAudioSeconds(155 * 60, 0.25)).toBe(2700);
     expect(remainingAudioSeconds(null)).toBeNull();
     expect(remainingAudioSeconds(0)).toBeNull();
   });

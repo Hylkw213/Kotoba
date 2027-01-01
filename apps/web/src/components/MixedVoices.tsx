@@ -74,12 +74,12 @@ function playingIndex(): number {
   return id === null ? -1 : useReaderStore.getState().chunks.findIndex((c) => c.id === id);
 }
 
-/** Where each part starts, in seconds of listening, and last the total: what
+/** Where each part starts, in seconds at normal speed, and last the total: what
  * the player bar's clock says (`computeClock`), worked out once for all. */
-export function partStarts(totalWords: number, speed: number, parts: number, durations?: (number | null)[]): number[] {
+export function partStarts(totalWords: number, parts: number, durations?: (number | null)[]): number[] {
   const unknown = unknownChunkEstimateS(totalWords, parts, durations);
   const starts = [0];
-  for (let i = 0; i < parts; i++) starts.push(starts[i] + (durations?.[i] ?? unknown) / (speed > 0 ? speed : 1));
+  for (let i = 0; i < parts; i++) starts.push(starts[i] + (durations?.[i] ?? unknown));
   return starts;
 }
 
@@ -145,7 +145,7 @@ export function MixedVoices({
 
   const { segments } = mix;
   const isBookVoice = (s: api.VoiceSegment) => `${s.engine_id}|${s.voice_id}` === voiceKey;
-  const starts = partStarts(doc?.total_words ?? 0, doc?.speed ?? 1, mix.total_parts, durations ?? undefined);
+  const starts = partStarts(doc?.total_words ?? 0, mix.total_parts, durations ?? undefined);
   /** Up to the next stretch, so skipped parts leave no holes. */
   const span = (i: number): [number, number] => [
     i === 0 ? 0 : starts[segments[i].first_index],
