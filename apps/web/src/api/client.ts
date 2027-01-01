@@ -11,6 +11,7 @@ import type {
   BookmarkCreate,
   Collection,
   ReadNext,
+  Recording,
   Document,
   NowPlaying,
   ConnectCommand,
@@ -115,6 +116,37 @@ export async function uploadDocument(file: File, once = false): Promise<Document
   const form = new FormData();
   form.append("file", file);
   return request<Document>(`/api/docs?${once ? "once" : "library"}=true&reuse=true`, { method: "POST", body: form });
+}
+
+/** An audiobook, in one file or many, as the voice of `docId`; without one
+ * it becomes a book of its own. Answers that book. */
+export function addRecording(files: File[], docId: string | null): Promise<Document> {
+  const form = new FormData();
+  for (const file of files) form.append("files", file);
+  if (docId) form.append("document_id", docId);
+  return request<Document>("/api/recordings", { method: "POST", body: form });
+}
+
+export function listRecordings(): Promise<Recording[]> {
+  return request<Recording[]>("/api/recordings");
+}
+
+export function removeRecording(docId: string): Promise<void> {
+  return request<void>(`/api/docs/${docId}/recording`, { method: "DELETE" });
+}
+
+export function retryRecording(docId: string): Promise<Recording> {
+  return request<Recording>(`/api/docs/${docId}/recording/retry`, { method: "POST" });
+}
+
+/** Gives the recording of `docId` to another book, or (null) makes it a book
+ * of its own. Answers the book that has it now. */
+export function moveRecording(docId: string, to: string | null): Promise<Document> {
+  return request<Document>(`/api/docs/${docId}/recording/move`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ document_id: to }),
+  });
 }
 
 export function listDocuments(): Promise<Document[]> {

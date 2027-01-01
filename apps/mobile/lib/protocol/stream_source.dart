@@ -124,6 +124,7 @@ class ApiChunkSource implements ChunkSource, VoicedSource {
     required this.api,
     required this.doc,
     this.onTransportError,
+    this.onMoreText,
     this.book,
   });
 
@@ -133,6 +134,10 @@ class ApiChunkSource implements ChunkSource, VoicedSource {
   final KotobaApi? Function() api;
   final DocSummary doc;
   final void Function(Object error)? onTransportError;
+
+  /// The book got longer on the computer since it was opened: one without an
+  /// ebook is written down while its audiobook is listened to.
+  final void Function()? onMoreText;
   String? _e, _v;
 
   @override
@@ -209,6 +214,7 @@ class ApiChunkSource implements ChunkSource, VoicedSource {
     await _engine(a);
     final d = await a.getDurations(doc.id, _e!, _v!);
     final all = _all;
+    if (all != null && d.length > all.length) onMoreText?.call();
     return all == null ? d : StreamBook.skipDurations(all, d);
   });
 
@@ -384,7 +390,12 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
         final v = r is VoicedSource ? (r as VoicedSource).voice : null;
         final otherVoice = v != null && v != _voiceOf(m);
         final other = _otherText(m, b.chunks);
-        if (otherVoice || other.isNotEmpty) {
+        // Not when the book only got longer: then the rest is streamed.
+        final now = {for (final c in b.chunks) c.id};
+        final changed =
+            m.playable.any((c) => !now.contains(c.id)) ||
+            m.chunks.any((c) => other.contains(c.id));
+        if (otherVoice || changed) {
           final have = (await store.savedIndex(docId)).ids;
           if (m.playable.isNotEmpty &&
               m.playable.every((c) => have.contains(c.id))) {

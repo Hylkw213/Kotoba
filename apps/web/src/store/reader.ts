@@ -8,6 +8,7 @@
 import { chunksInUnits } from "../lib/codePoints";
 import { DAMAGED_TEXT } from "../lib/damagedText";
 import { isReadable } from "../lib/readable";
+import { RECORDING } from "../lib/recording";
 import { create } from "zustand";
 import { loadStoredFocusMode, storeFocusMode } from "../lib/focusMode";
 import { loadStoredSidebarCollapsed, storeSidebarCollapsed } from "../lib/sidebarCollapsed";
@@ -284,6 +285,10 @@ export interface ReaderState {
    * rest is there now. What was loaded is exactly how the full text begins,
    * so playback, the chapter and the highlight carry on undisturbed. */
   completeText: (docId: string) => Promise<void>;
+  /** The book got another voice than it was given here (a recording). */
+  refreshVoice: (docId: string) => Promise<void>;
+  /** Which parts of the open book can be played, and which are left out. */
+  refreshParts: (docId: string) => Promise<void>;
   onExtractProgress: (docId: string, stage: string, pct: number | null) => void;
   /** `extract.readable`: opens the book if it is the one being waited for. */
   onExtractReadable: (docId: string) => Promise<void>;
@@ -669,12 +674,15 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   updateSettings: async (update: DocumentSettingsUpdate) => {
     const id = get().currentDocId;
     if (!id) return;
+    const before = get().currentDoc?.engine_id;
     const doc = await api.updateDocumentSettings(id, update);
     set((s) => ({
       // The user may have switched books while we awaited.
       currentDoc: s.currentDocId === id ? doc : s.currentDoc,
       documents: s.documents.map((d) => (d.id === id ? doc : d)),
     }));
+    // What a person leaves out is something else than what is skipped.
+    if (update.engine_id && [update.engine_id, before].includes(RECORDING)) await get().refreshParts(id);
   },
 
   updateDocumentSettingsById: async (id: string, update: DocumentSettingsUpdate) => {
@@ -758,12 +766,13 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   },
 
   completeText: async (docId: string) => {
-    if (get().currentDocId !== docId || !get().textPartial) return;
+    const growing = () => get().currentDocId === docId && (get().textPartial || get().currentDoc?.engine_id === RECORDING);
+    if (!growing()) return;
     const doc = await api.getDocument(docId);
     if (doc.status === "failed") get().onExtractFailed(docId, doc.error ?? null);
     if (doc.status !== "ready") return;
     const [text, chunksResp] = await Promise.all([api.getDocumentText(docId), api.getDocumentChunks(docId)]);
-    if (get().currentDocId !== docId || !get().textPartial) return;
+    if (!growing()) return;
     // Not the rest of what is shown, but another text: a book that was read in
     // again (ADR 58). The player must not go on with the parts it had.
     // Also when only its sentences are split differently: the place is one of them.
@@ -782,6 +791,30 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     void get().refreshSynthesisProgress(docId);
   },
 
+  refreshVoice: async (docId: string) => {
+    const { engine_id, voice_id, audio_mode, prepared_at } = await api.getDocument(docId);
+    const now = { engine_id, voice_id, audio_mode, prepared_at };
+    set((s) => ({
+      currentDoc: s.currentDoc?.id === docId ? { ...s.currentDoc, ...now } : s.currentDoc,
+      documents: s.documents.map((d) => (d.id === docId ? { ...d, ...now } : d)),
+    }));
+  },
+
+  refreshParts: async (docId: string) => {
+    if (get().currentDocId !== docId || !get().text) return;
+    const { chunks, readiness } = await api.getDocumentChunks(docId);
+    set((s) => {
+      if (s.currentDocId !== docId) return s;
+      const skipped = new Map(chunks.map((c) => [c.id, c.skipped ?? false]));
+      const changed = s.chunks.some((c) => skipped.has(c.id) && skipped.get(c.id) !== (c.skipped ?? false));
+      return {
+        readiness,
+        chunks: changed ? s.chunks.map((c) => ({ ...c, skipped: skipped.get(c.id) ?? c.skipped })) : s.chunks,
+      };
+    });
+    void get().refreshSynthesisProgress(docId);
+  },
+
   onExtractReadable: async (docId: string) => {
     try {
       const doc = await api.getDocument(docId);
@@ -793,7 +826,10 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   },
 
   onExtractDone: async (docId: string) => {
-    if (get().currentDocId === docId && get().textPartial) {
+    // A book that is read by a person: its text can be made from the audio,
+    // and grows while that is listened to.
+    const open = get().currentDocId === docId;
+    if (open && (get().textPartial || (get().text && get().currentDoc?.engine_id === RECORDING))) {
       try {
         await get().completeText(docId);
       } catch {

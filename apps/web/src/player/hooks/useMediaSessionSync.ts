@@ -5,6 +5,7 @@
 
 import { useEffect } from "react";
 import { useAudioStore } from "../../store/audio";
+import { voiceNames } from "../../store/recordings";
 import { useReaderStore } from "../../store/reader";
 import { MediaSessionController } from "../mediaSession";
 import { chapterNav, pause, play, seekByOffset } from "../playerActions";
@@ -57,9 +58,8 @@ export function useMediaSessionSync(rt: PlayerRuntime): void {
     const chunk = currentChunkId ? chunks.find((c) => c.id === currentChunkId) : undefined;
     const chapterId = chapterIdForChunk(chunk, blockMapFor(text));
     const chapterTitle = (chapterId && text?.chapters.find((c) => c.id === chapterId)?.title) || doc.title;
-    const engine = engines.find((e) => e.id === doc.engine_id);
-    const voiceName = engine?.voices.find((v) => v.id === doc.voice_id)?.name;
-    const album = engine ? [engine.display_name, voiceName].filter(Boolean).join(" · ") : "";
+    const { engine, voice } = voiceNames(doc, engines);
+    const album = engine !== doc.engine_id ? [engine, voice].filter(Boolean).join(" · ") : "";
     controller.setMetadata({ title: chapterTitle, artist: doc.title, album });
   }, [doc, currentChunkId, chunks, text, engines]);
 }

@@ -21,6 +21,7 @@ import json
 import logging
 import time
 from collections import deque
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import aiosqlite
@@ -480,12 +481,16 @@ class LearningEditions:
     # -- downloads ---------------------------------------------------------
 
     async def _need(self, model: assets.Model, doc_id: str) -> None:
+        await self.need(model, lambda pct: self._report(doc_id, "downloading", pct))
+
+    async def need(self, model: assets.Model, report: Callable[[float], Awaitable[None]]) -> None:
+        """Downloads the model unless it is there. Raises when that fails."""
         if assets.is_downloaded(model):
             return
         self.download(model)
         task = self._downloads[model.id]
         while not task.done():
-            await self._report(doc_id, "downloading", self._download_pct.get(model.id, 0.0))
+            await report(self._download_pct.get(model.id, 0.0))
             await asyncio.wait([task], timeout=1.0)
         if error := self._download_error.get(model.id):
             raise RuntimeError(f"The {model.name.lower()} couldn't be downloaded: {error}")

@@ -7,6 +7,7 @@ import { useReaderStore } from "../store/reader";
 import { useAudioStore } from "../store/audio";
 import { useSetupStore } from "../store/setup";
 import { useModelsStore } from "../store/models";
+import { useRecordingsStore } from "../store/recordings";
 
 const player = {
   isReady: true,
@@ -288,6 +289,16 @@ describe("PlayerBar onOpenReader", () => {
       const text = container.querySelector(".player-bar-status")?.textContent ?? "";
       expect(text).not.toContain("Stalled");
       expect(text).toContain("Waiting for audio to be made");
+    });
+
+    it("says that Kotoba listens when an audiobook isn't heard that far yet", () => {
+      const before = useReaderStore.getState().currentDoc!;
+      useReaderStore.setState({ currentDocId: before.id, currentDoc: { ...before, engine_id: "recording", voice_id: "rec-1" } });
+      useRecordingsStore.setState({ byDoc: { [before.id]: { voice_id: "rec-1", status: "listening" } as never } });
+      bufferLong({ k1: "ready" }, ["k1"]);
+      const text = container.querySelector(".player-bar-status")?.textContent ?? "";
+      expect(text).toContain("hasn\u2019t listened to this part yet");
+      useRecordingsStore.setState({ byDoc: {} });
     });
 
     it("says the disk is full instead of waiting without a word (#243)", () => {

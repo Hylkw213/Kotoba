@@ -28,6 +28,7 @@ import * as api from "../api/client";
 import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import type { Document, Engine, StorageAudio, StorageDoc, StorageVoice } from "../api/types";
 import { useReaderStore } from "../store/reader";
+import { voiceNames } from "../store/recordings";
 import { CoverThumb } from "./CoverThumb";
 import { IconNavTrash } from "../ui/icons";
 import { MoveAudioDialog, StorageLocations, useStorageLocations } from "./StorageLocations";
@@ -91,9 +92,8 @@ export function classify(docs: StorageDoc[], queuedIds: Set<string>): DiskBook[]
 
 /** "Kokoro · Heart" from the engines list, falling back to the ids. */
 export function voiceLabel(v: StorageVoice, engines: Engine[]): string {
-  const engine = engines.find((e) => e.id === v.engine_id);
-  const voice = engine?.voices.find((x) => x.id === v.voice_id);
-  return `${engine?.display_name ?? v.engine_id} · ${voice?.name ?? v.voice_id}`;
+  const { engine, voice } = voiceNames(v, engines);
+  return `${engine} · ${voice ?? v.voice_id}`;
 }
 
 /** "Nova 33%, Alloy 33%, Heart 33%": how much of the book plays in which

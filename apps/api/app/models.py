@@ -62,6 +62,9 @@ class Document(BaseModel):
     created_at: str
     engine_id: str | None = None
     voice_id: str | None = None
+    # The voice (of engine "recording") of the person who reads this book, also
+    # while another one is chosen; null until it can be used.
+    recording_voice_id: str | None = None
     speed: float = 1.0
     skip_captions: bool = False
     skip_footnotes: bool = False

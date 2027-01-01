@@ -1511,7 +1511,7 @@ Object _structureKey(PlayerController c) => Object.hashAll([
 ]);
 
 /// "Bella is ready on this phone": the book finished downloading in another
-/// voice while the old one is open in the player.
+/// voice while the old one is open in the player. Or it got longer.
 class _NewVoiceBanner extends StatelessWidget {
   const _NewVoiceBanner(this.c);
   final PlayerController c;
@@ -1520,10 +1520,26 @@ class _NewVoiceBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final deps = Deps.of(context), host = deps.player;
     return ListenableBuilder(
-      listenable: deps.downloads,
+      listenable: Listenable.merge([deps.downloads, c.moreText]),
       builder: (context, _) {
         final b = deps.downloads.books[c.download.docId];
         final choices = host?.voiceChoices;
+        if (c.moreText.value && !(b?.newVoiceReady ?? false)) {
+          return NoticeBanner(
+            key: const Key('more-text'),
+            message: 'There is more of this book now.',
+            icon: Icons.auto_stories_rounded,
+            actionLabel: 'Load',
+            onAction: () => unawaited(
+              reopenPlayer(
+                Navigator.of(context),
+                ModalRoute.of(context)!,
+                host!,
+                c,
+              ),
+            ),
+          );
+        }
         if (b == null || !b.newVoiceReady || choices == null) {
           return const SizedBox.shrink();
         }

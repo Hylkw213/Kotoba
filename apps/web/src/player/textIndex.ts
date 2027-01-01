@@ -95,11 +95,28 @@ export function orderedSentenceIds(chunks: Chunk[]): string[] {
 }
 
 /** The per-document skip toggles plus the GLOBAL `skip_credits` app setting
- * (`Settings.skip_credits`; absent = on, the default). */
+ * (`Settings.skip_credits`; absent = on, the default). `unread`: the book is
+ * read by a person, who left these parts out. Then the toggles don't count:
+ * a footnote that is read aloud is heard. */
 export type SkipPrefs = Pick<
   Document,
   "skip_captions" | "skip_footnotes" | "skip_tables" | "skip_front_matter" | "skip_references"
-> & { skip_credits?: boolean };
+> & { skip_credits?: boolean; unread?: UnreadParts };
+
+export interface UnreadParts {
+  chunks: ReadonlySet<string>;
+  /** The blocks of which nothing is read. */
+  blocks: ReadonlySet<string>;
+}
+
+export function unreadParts(chunks: Chunk[]): UnreadParts {
+  const unread = chunks.filter((c) => c.skipped);
+  const read = new Set(chunks.filter((c) => !c.skipped).map((c) => c.block_id));
+  return {
+    chunks: new Set(unread.map((c) => c.id)),
+    blocks: new Set(unread.map((c) => c.block_id).filter((id) => !read.has(id))),
+  };
+}
 
 /** A block is skipped when it's marked `skippable` AND the matching
  * skip_* toggle is on (captions/footnotes/tables/front-matter/references — see
@@ -110,6 +127,7 @@ export function isBlockSkipped(
   block: Block | undefined,
   doc: SkipPrefs,
 ): boolean {
+  if (doc.unread) return !!block && doc.unread.blocks.has(block.id);
   if (!block || !block.skippable) return false;
   const byKind: Partial<Record<BoxKind, boolean>> = {
     caption: doc.skip_captions,
@@ -121,6 +139,11 @@ export function isBlockSkipped(
     credit: doc.skip_credits ?? true,
   };
   return byKind[block.kind] ?? false;
+}
+
+/** Whether playback leaves `chunk`, which is in `block`, out. */
+export function isPartSkipped(chunk: Chunk, block: Block | undefined, doc: SkipPrefs): boolean {
+  return doc.unread ? doc.unread.chunks.has(chunk.id) : isBlockSkipped(block, doc);
 }
 
 /** Offset (seconds, from the start of `chunk`'s audio) of the first word
@@ -151,7 +174,7 @@ export function playableChunks(
   blockMap: Map<string, Block>,
   doc: SkipPrefs,
 ): Chunk[] {
-  return chunks.filter((c) => !isBlockSkipped(blockMap.get(c.block_id), doc));
+  return chunks.filter((c) => !isPartSkipped(c, blockMap.get(c.block_id), doc));
 }
 
 /** True if a playable chunk exists after `chunkId` in the full ordered chunk
@@ -170,7 +193,7 @@ export function hasPlayableAfter(
   const idx = fullChunks.findIndex((c) => c.id === chunkId);
   if (idx === -1) return false;
   for (let i = idx + 1; i < fullChunks.length; i++) {
-    if (!isBlockSkipped(blockMap.get(fullChunks[i].block_id), doc)) {
+    if (!isPartSkipped(fullChunks[i], blockMap.get(fullChunks[i].block_id), doc)) {
       return true;
     }
   }

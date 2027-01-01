@@ -63,6 +63,8 @@ import { aheadSeconds, chunkRunsToFractions, indicesToRuns } from "./bufferLayer
 import type { PlaybackState } from "../store/audio";
 import type { Chunk, DocumentSettingsUpdate, GenerationItem, SynthesisProgress } from "../api/types";
 import { isAvailable } from "../lib/voiceModels";
+import { RECORDING } from "../lib/recording";
+import { useRecording, voiceNames } from "../store/recordings";
 
 /** How long `buffering` has to persist before the bar names the reason
  * instead of the generic label — the doc's active engine reporting
@@ -145,6 +147,7 @@ function hasVolumeApi(player: PlayerApi): player is PlayerApiWithVolume {
  * the menu first. */
 function MoreMenu({
   doc,
+  readAloud,
   pendingSkip,
   onToggleSkip,
   skipError,
@@ -155,6 +158,8 @@ function MoreMenu({
   onExport,
 }: {
   doc: { [K in SkipField]: boolean };
+  /** Read by a person: what they read is heard, whatever it is. */
+  readAloud: boolean;
   pendingSkip: Partial<Record<SkipField, boolean>>;
   onToggleSkip: (field: SkipField, value: boolean) => void;
   skipError?: string | null;
@@ -196,9 +201,11 @@ function MoreMenu({
           >
             Voice
           </MenuItem>
-          <MenuItem icon={<SlidersGlyph />} onSelect={() => setView("settings")}>
-            Playback settings
-          </MenuItem>
+          {!readAloud && (
+            <MenuItem icon={<SlidersGlyph />} onSelect={() => setView("settings")}>
+              Playback settings
+            </MenuItem>
+          )}
           {showRecenter && (
             <MenuItem icon={<RecenterGlyph />} onSelect={() => pick(onRecenter)}>
               Scroll to current sentence
@@ -339,6 +346,7 @@ export function PlayerBar({
 } = {}) {
   const player = usePlayer();
   const learning = useLearningStore((s) => s.language !== null && s.docId !== null);
+  const recording = useRecording(useReaderStore((s) => s.currentDocId));
   const turtle = useLearningStore((s) => s.turtle?.how ?? null);
   const doc = useReaderStore((s) => s.currentDoc);
   const skipCredits = useReaderStore((s) => s.settings?.skip_credits ?? true);
@@ -594,7 +602,8 @@ export function PlayerBar({
 
   const isPlaying = playbackState === "playing";
   const currentEngine = engines.find((e) => e.id === doc.engine_id);
-  const currentVoice = currentEngine?.voices.find((v) => v.id === doc.voice_id);
+  const names = voiceNames(doc, engines);
+  const readAloud = doc.engine_id === RECORDING; // by a person
 
   // The chunk the engine is actually waiting on: if IT failed, "Buffering —
   // synthesizing…" is actively misleading (nothing is happening — see the
@@ -652,6 +661,9 @@ export function PlayerBar({
     // plainly instead of blaming synthesis.
     notice = BUFFERING_STALLED_LABEL;
     noticeTitle = "This audio is already synthesized, but playback hasn't resumed";
+  } else if (readAloud && recording && recording.status !== "ready" && playbackState === "buffering" && (stall || !currentChunkAudioReady)) {
+    notice = recording.error ? "The audiobook couldn\u2019t be read further" : "Kotoba hasn\u2019t listened to this part yet\u2026";
+    noticeTitle = recording.error ?? "Playback goes on by itself once this part has been heard";
   } else if (stall && !engineUnreachable) {
     // Generation is behind playback: honest wait, not a player fault.
     notice = BUFFERING_WAITING_LABEL;
@@ -674,7 +686,7 @@ export function PlayerBar({
   const isBusy = playbackState === "buffering" || playbackState === "loading" || playbackState === "seeking";
   const busyLabel =
     playbackState === "buffering" && currentChunkAudioReady ? BUFFERING_READY_LABEL : STATE_LABEL[playbackState];
-  const voiceLabel = `${currentEngine?.display_name ?? cardLater?.display_name ?? "Choose engine"}${currentVoice ? ` \u00b7 ${currentVoice.name}` : ""}`;
+  const voiceLabel = `${readAloud ? names.engine : (currentEngine?.display_name ?? cardLater?.display_name ?? "Choose engine")}${names.voice ? ` \u00b7 ${names.voice}` : ""}`;
   // Lowest priority: only shown when nothing more urgent is. With a voice
   // in the book's language: offer to switch. Without one (a Dutch book, no
   // Dutch voice): say plainly it isn't supported, so poor audio doesn't
@@ -859,7 +871,7 @@ export function PlayerBar({
               chunks={chunks}
               durations={chunkDurationsS}
               isBlockSkipped={player.isBlockSkipped}
-              skipSignature={SKIP_TOGGLES.map(({ field }) => (doc[field] ? 1 : 0)).join("") + (skipCredits ? 1 : 0)}
+              skipSignature={SKIP_TOGGLES.map(({ field }) => (doc[field] ? 1 : 0)).join("") + (skipCredits ? 1 : 0) + doc.engine_id}
               getBufferedChunkIds={player.getBufferedChunkIds}
               currentChunkIndex={currentChunkIndex}
               offsetS={positionOffsetS}
@@ -895,7 +907,7 @@ export function PlayerBar({
             onClick={() => (pickerOpen ? closePicker() : setPickerOpen(true))}
           >
             <VoiceGlyph />
-            <span className="player-bar-voice-name">{currentVoice?.name ?? "Voice"}</span>
+            <span className="player-bar-voice-name">{names.voice ?? "Voice"}</span>
           </Button>
           <SleepTimerControl />
         </div>
@@ -918,6 +930,7 @@ export function PlayerBar({
 
         <MoreMenu
           doc={doc}
+          readAloud={readAloud}
           pendingSkip={pendingSkip}
           onToggleSkip={(f, v) => void toggleSkip(f, v)}
           skipError={skipError}

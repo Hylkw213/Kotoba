@@ -46,7 +46,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 58
+SCHEMA_VERSION = 59
 
 # Zonos voices renamed in schema 46: languages without a Zonos preset of their
 # own were read with the English presets, which read them with an English
@@ -1152,6 +1152,20 @@ async def _migrate(conn: aiosqlite.Connection, *, allow_newer: bool = False) -> 
         await _add_column(conn, "settings", "library_files", "INTEGER NOT NULL DEFAULT 1")
         await conn.execute("CREATE TABLE IF NOT EXISTS library_files (id INTEGER PRIMARY KEY CHECK (id = 1), seen TEXT NOT NULL)")
         await conn.execute("PRAGMA user_version = 58")
+        await conn.commit()
+
+    if version < 59:
+        # Audiobooks read by a person (app/services/recordings, ADR 63).
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS recordings ("
+            "document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE, voice_id TEXT NOT NULL UNIQUE, "
+            "title TEXT NOT NULL DEFAULT '', author TEXT NOT NULL DEFAULT '', narrator TEXT NOT NULL DEFAULT '', "
+            "language TEXT, duration_s REAL NOT NULL DEFAULT 0, files_json TEXT NOT NULL, "
+            "own_text INTEGER NOT NULL DEFAULT 0, text_s REAL NOT NULL DEFAULT 0, heard INTEGER NOT NULL DEFAULT 0, "
+            "fitted INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0, error TEXT, match_json TEXT, "
+            "created_at TEXT NOT NULL)"
+        )
+        await conn.execute("PRAGMA user_version = 59")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

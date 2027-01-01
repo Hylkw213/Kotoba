@@ -18,12 +18,13 @@ import aiosqlite
 from fastapi import FastAPI, HTTPException
 
 from app.config import get_docs_dir
-from app.db import Database, Reads
+from app.db import Database, Reads, Transaction
 from app.models import Document, DocumentFormat
 from app.services import audio_locations, book_details, doc_language, early_text
 from app.services.background import track_background_task
 from app.services.export import read_skip_credits
 from app.services.extraction import QUICK_SENTENCES, run_extraction
+from app.services.recording_parts import ENGINE_ID as RECORDING, unread_parts
 from app.services.source_files import source_extension, source_path, title_from_filename
 
 _FORMATS = frozenset(get_args(DocumentFormat))
@@ -81,7 +82,8 @@ DOC_COLS = (
     "d.*, (SELECT COUNT(*) FROM bookmarks b WHERE b.document_id = d.id "
     "AND b.deleted_at IS NULL) AS bookmark_count, "
     "(SELECT group_concat(ci.collection_id) FROM collection_items ci WHERE ci.document_id = d.id) "
-    "AS collection_ids_csv"
+    "AS collection_ids_csv, "
+    "(SELECT r.voice_id FROM recordings r WHERE r.document_id = d.id AND r.used = 1) AS recording_voice_id"
 )
 
 
@@ -135,6 +137,7 @@ def row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document:
         prepare_from_sentence_id=row["prepare_from_sentence_id"],
         bookmark_count=row["bookmark_count"] if "bookmark_count" in row.keys() else 0,
         collection_ids=_split_ids(row["collection_ids_csv"] if "collection_ids_csv" in row.keys() else None),
+        recording_voice_id=row["recording_voice_id"] if "recording_voice_id" in row.keys() else None,
         extract_stage=row["extract_stage"],
         extract_pct=row["extract_pct"],
         **details,
@@ -168,7 +171,6 @@ async def create_document_from_source(
     app: FastAPI,
     *,
     doc_id: str,
-    doc_dir: Path,
     stored_source_path: Path,
     filename: str,
     library_book_id: str | None = None,
@@ -176,7 +178,7 @@ async def create_document_from_source(
     once: bool = False,
 ) -> Document:
     """Shared tail of "I already have a source file written to disk at
-    `stored_source_path` (`doc_dir / 'source.<ext>'`), now make it a
+    `stored_source_path` (`source.<ext>` in the book's folder), now make it a
     `documents` row and kick off extraction" -- used by `upload_document`
     above (after it finishes streaming+validating the uploaded file) and by
     `services/library_sync.py`'s sync (after it copies a file straight off
@@ -191,86 +193,95 @@ async def create_document_from_source(
     (`app.state.db`/`bus`/`background_tasks`) is reachable the same way
     either kind of caller reaches it (`request.app` for a request handler).
     """
-    title = title_from_filename(filename)
-    now = now_iso()
     db: Database = app.state.db
-
-    # New documents start with the app-level defaults (`settings`, id=1 —
-    # see `routers/settings.py`) instead of null engine_id/voice_id, so a
-    # freshly uploaded doc is playable immediately rather than showing
-    # "Choose engine" until the user picks one. Existing documents are
-    # never touched when these defaults change later.
+    title = title_from_filename(filename)
     async with db.transaction() as tx:
-        settings_cur = await tx.execute("SELECT * FROM settings WHERE id = 1")
-        settings_row = await settings_cur.fetchone()
-        if settings_row is None:
-            defaults = {
-                "engine_id": "kokoro",
-                "voice_id": "af_heart",
-                "speed": 1.0,
-                "skip_captions": 0,
-                "skip_footnotes": 0,
-                "skip_tables": 0,
-                "skip_front_matter": 1,
-                "skip_references": 1,
-            }
-        else:
-            defaults = {
-                "engine_id": settings_row["default_engine_id"],
-                "voice_id": settings_row["default_voice_id"],
-                "speed": settings_row["default_speed"],
-                "skip_captions": settings_row["default_skip_captions"],
-                "skip_footnotes": settings_row["default_skip_footnotes"],
-                "skip_tables": settings_row["default_skip_tables"],
-                "skip_front_matter": settings_row["default_skip_front_matter"],
-                "skip_references": settings_row["default_skip_references"],
-            }
-
-        await tx.execute(
-            """
-            INSERT INTO documents
-                (id, title, filename, status, created_at, engine_id, voice_id, speed,
-                 skip_captions, skip_footnotes, skip_tables, skip_front_matter, skip_references,
-                 library_book_id, ephemeral, to_library)
-            VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                doc_id,
-                title,
-                filename,
-                now,
-                defaults["engine_id"],
-                defaults["voice_id"],
-                defaults["speed"],
-                defaults["skip_captions"],
-                defaults["skip_footnotes"],
-                defaults["skip_tables"],
-                defaults["skip_front_matter"],
-                defaults["skip_references"],
-                library_book_id,
-                int(once),
-                to_library,
-            ),
+        await insert_document(
+            tx, doc_id, title=title, filename=filename, library_book_id=library_book_id, to_library=to_library, once=once
         )
         # Read here: once the task has started it may be further along.
         row = await fetch_doc_row(tx, doc_id)
+    start_first_extraction(app, doc_id, stored_source_path, title)
+    return row_to_document(row, await starts_at_body(db))
 
+
+def start_first_extraction(app: FastAPI, doc_id: str, source_file_path: Path, title: str) -> None:
     track_background_task(
         app,
         _extract(
             app,
-            db=db,
+            db=app.state.db,
             bus=app.state.bus,
             doc_id=doc_id,
-            doc_dir=doc_dir,
-            source_file_path=stored_source_path,
+            doc_dir=get_docs_dir() / doc_id,
+            source_file_path=source_file_path,
             opts_dict={"fallback_title": title},
             engines=getattr(app.state, "engines", None),
             scheduler=getattr(app.state, "scheduler", None),
         ),
     )
 
-    return row_to_document(row, await starts_at_body(db))
+
+async def insert_document(
+    tx: Transaction, doc_id: str, *, title: str, filename: str, library_book_id: str | None = None,
+    to_library: bool = False, once: bool = False,
+) -> None:
+    # New documents start with the app-level defaults (`settings`, id=1 —
+    # see `routers/settings.py`) instead of null engine_id/voice_id, so a
+    # freshly uploaded doc is playable immediately rather than showing
+    # "Choose engine" until the user picks one. Existing documents are
+    # never touched when these defaults change later.
+    settings_cur = await tx.execute("SELECT * FROM settings WHERE id = 1")
+    settings_row = await settings_cur.fetchone()
+    if settings_row is None:
+        defaults = {
+            "engine_id": "kokoro",
+            "voice_id": "af_heart",
+            "speed": 1.0,
+            "skip_captions": 0,
+            "skip_footnotes": 0,
+            "skip_tables": 0,
+            "skip_front_matter": 1,
+            "skip_references": 1,
+        }
+    else:
+        defaults = {
+            "engine_id": settings_row["default_engine_id"],
+            "voice_id": settings_row["default_voice_id"],
+            "speed": settings_row["default_speed"],
+            "skip_captions": settings_row["default_skip_captions"],
+            "skip_footnotes": settings_row["default_skip_footnotes"],
+            "skip_tables": settings_row["default_skip_tables"],
+            "skip_front_matter": settings_row["default_skip_front_matter"],
+            "skip_references": settings_row["default_skip_references"],
+        }
+
+    await tx.execute(
+        """
+        INSERT INTO documents
+            (id, title, filename, status, created_at, engine_id, voice_id, speed,
+             skip_captions, skip_footnotes, skip_tables, skip_front_matter, skip_references,
+             library_book_id, ephemeral, to_library)
+        VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            doc_id,
+            title,
+            filename,
+            now_iso(),
+            defaults["engine_id"],
+            defaults["voice_id"],
+            defaults["speed"],
+            defaults["skip_captions"],
+            defaults["skip_footnotes"],
+            defaults["skip_tables"],
+            defaults["skip_front_matter"],
+            defaults["skip_references"],
+            library_book_id,
+            int(once),
+            to_library,
+        ),
+    )
 
 
 async def _keep_quick_texts(db: Database) -> None:
@@ -315,6 +326,10 @@ async def requeue_interrupted_extractions(app: FastAPI, only: set[str] | None = 
     cur = await db.execute(
         "SELECT id, title FROM documents WHERE status IN ('uploaded', 'extracting') ORDER BY created_at, id"
     )
+    # Their text is still to be written, by `recordings.jobs`.
+    from_recordings = {
+        r["document_id"] for r in await db.execute_fetchall("SELECT document_id FROM recordings WHERE own_text = 1")
+    }
     sources: list[tuple[aiosqlite.Row, Path]] = []
     missing: list[str] = []
     for row in await cur.fetchall():
@@ -323,7 +338,8 @@ async def requeue_interrupted_extractions(app: FastAPI, only: set[str] | None = 
         try:
             sources.append((row, source_path(get_docs_dir() / row["id"])))
         except FileNotFoundError:
-            missing.append(row["id"])
+            if row["id"] not in from_recordings:
+                missing.append(row["id"])
     async with db.transaction() as tx:
         await tx.executemany(
             "UPDATE documents SET status = 'failed', error = ?, extract_stage = NULL, "
@@ -455,6 +471,8 @@ async def skip_kinds(db: Database, row) -> dict[str, bool]:
         "table": bool(row["skip_tables"]),
         "reference": bool(row["skip_references"]),
         "credit": await read_skip_credits(db),
+        # Read by a person: what they left out is skipped, and nothing else.
+        "unread": row["engine_id"] == RECORDING,
     }
 
 
@@ -466,6 +484,9 @@ async def with_skipped(db: Database, doc_id: str, row, chunks: list[dict]) -> li
 def with_skipped_sync(doc_id: str, by_kind: dict[str, bool], chunks: list[dict]) -> list[dict]:
     """`chunks` with a `skipped` flag each. Reads and parses the whole
     `text.json` (multi-MB for a big book): call off the event loop."""
+    if by_kind.get("unread"):
+        unread = unread_parts(get_docs_dir() / doc_id)
+        return [{**c, "skipped": c["id"] in unread and unread[c["id"]] == c.get("text_hash")} for c in chunks]
     text_path = get_docs_dir() / doc_id / "text.json"
     try:
         blocks = json.loads(text_path.read_text(encoding="utf-8")).get("blocks", [])

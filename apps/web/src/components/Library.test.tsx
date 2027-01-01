@@ -6,6 +6,7 @@ import type { Document, Engine, GenerationState, SynthesisProgress } from "../ap
 import { sectionsFor } from "../lib/libraryGrouping";
 import { Library } from "./Library";
 import { useModelsStore } from "../store/models";
+import { useRecordingsStore } from "../store/recordings";
 import { LONG_PRESS_MS } from "../lib/longPress";
 
 // The dialog has its own tests; here it only shows which books it got.
@@ -266,6 +267,16 @@ describe("Library item meta line", () => {
     expect(container.querySelector(".library-item-meta")?.textContent).toBe("EPUB");
     expect(container.querySelector(".library-item-info")?.textContent).not.toContain("uploaded");
     expect(container.querySelector(".library-item")?.getAttribute("title")).toContain("3 sections");
+  });
+
+  it("calls a book whose text was made from its audio an audiobook, not by the format of that text", () => {
+    documents = [testDoc({ format: "md" })];
+    useRecordingsStore.setState({ byDoc: { [documents[0].id]: { status: "ready", own_text: true } as never } });
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-meta")?.textContent).toBe("Audiobook");
+    act(() => useRecordingsStore.setState({ byDoc: {} }));
   });
 });
 

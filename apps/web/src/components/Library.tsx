@@ -16,8 +16,10 @@ import { useFirstBooks } from "../lib/firstBooks";
 import { prefetchCovers } from "../lib/coverCache";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "../store/reader";
+import { useRecordingsStore, voiceNames } from "../store/recordings";
+import { RECORDING, recordingProgress } from "../lib/recording";
 import * as api from "../api/client";
-import type { Document, Engine, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
+import type { Document, Engine, GenerationItem, GenerationState, Recording, SynthesisProgress } from "../api/types";
 import { formatRelativeDate } from "../lib/relativeDate";
 import { languageName, primaryLanguage } from "../lib/language";
 import { isReadable } from "../lib/readable";
@@ -94,6 +96,8 @@ function extractionStageLabel(stage: string | null | undefined, pct: number | nu
       return pct != null ? `Splitting sentences ${Math.round(pct)}%` : "Splitting sentences";
     case "chunk":
       return "Preparing chunks";
+    case "listening":
+      return "Listening to the start";
     case "starting":
     default:
       return "Starting";
@@ -148,11 +152,8 @@ function libraryItemMeta(doc: Document, engines: Engine[]): string {
   }
   if (doc.language) parts.push(languageName(doc.language));
   parts.push(`uploaded ${formatRelativeDate(doc.created_at)}`);
-  if (doc.engine_id) {
-    const engine = engines.find((e) => e.id === doc.engine_id);
-    const voice = engine?.voices.find((v) => v.id === doc.voice_id);
-    parts.push(voice ? `${engine?.display_name ?? doc.engine_id} · ${voice.name}` : engine?.display_name ?? doc.engine_id);
-  }
+  const { engine, voice } = voiceNames(doc, engines);
+  if (engine) parts.push(voice ? `${engine} · ${voice}` : engine);
   return parts.join(" · ");
 }
 
@@ -256,6 +257,18 @@ export function NowPlayingBadge({ docId }: { docId: string }) {
   );
 }
 
+/** What is happening to the audiobook of a book, or that it can't be used. */
+function RecordingStatus({ recording }: { recording: Recording }) {
+  if (recording.error) {
+    return (
+      <span className="library-item-meta library-item-meta-failed" title={recording.error}>
+        Audiobook can&apos;t be used
+      </span>
+    );
+  }
+  return <span className="library-item-meta library-item-download">{recordingProgress(recording)}</span>;
+}
+
 /** The single muted line under a card's title: what needs attention first
  * (a failure, the open book's extraction, an active preparation), then reading position, then
  * "Prepared", and the file format as the quiet fallback. */
@@ -263,7 +276,9 @@ function cardMeta(
   doc: Document,
   prepared: ReturnType<typeof prepareState>,
   isOpen: boolean,
+  recording: Recording | undefined,
 ) {
+  if (recording && recording.status !== "ready") return <RecordingStatus recording={recording} />;
   // Others look like any book: one line above the grid speaks for them all.
   if (isOpen && isPending(doc)) return <ExtractionStatus doc={doc} />;
   if (doc.status === "failed") {
@@ -285,7 +300,7 @@ function cardMeta(
       </span>
     );
   }
-  return <span className="library-item-meta">{doc.format.toUpperCase()}</span>;
+  return <span className="library-item-meta">{recording?.own_text ? "Audiobook" : doc.format.toUpperCase()}</span>;
 }
 
 /** Keeps a card menu inside the library pane: it opens right-aligned to the
@@ -382,6 +397,7 @@ export function Library({
   const allDocuments = useReaderStore((s) => s.documents);
   const documents = filter ? allDocuments.filter(filter) : allDocuments;
   const engines = useReaderStore((s) => s.engines);
+  const recordings = useRecordingsStore((s) => s.byDoc);
   const synthesisProgress = useReaderStore((s) => s.synthesisProgress);
   const refreshSynthesisProgress = useReaderStore((s) => s.refreshSynthesisProgress);
   const removeDocument = useReaderStore((s) => s.removeDocument);
@@ -992,7 +1008,7 @@ export function Library({
                     Remove from Prepared
                   </MenuItem>
                 )}
-                {doc.status === "ready" && (synthesisProgress[doc.id]?.fraction ?? 0) < 1 && (
+                {doc.status === "ready" && doc.engine_id !== RECORDING && (synthesisProgress[doc.id]?.fraction ?? 0) < 1 && (
                   queueItem == null ? (
                     <MenuItem
                       data-action="generate"
@@ -1216,7 +1232,7 @@ export function Library({
           <div className="library-item-info">
             <span className="library-item-title">{doc.title}</span>
             {seriesLabel(doc) && <span className="library-item-series">{seriesLabel(doc)}</span>}
-            {cardMeta(doc, prepared, doc.id === currentDocId)}
+            {cardMeta(doc, prepared, doc.id === currentDocId, recordings[doc.id])}
             {note?.(doc).lines.map((line, i) => (
               <span key={i} className="library-item-series" title={note(doc).title}>
                 {line}

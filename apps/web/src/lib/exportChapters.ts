@@ -4,6 +4,7 @@
  * real content, and skipped text only when asked for. */
 
 import { unknownChunkEstimateS } from "../player/clock";
+import { RECORDING } from "./recording";
 import type { Chunk, Document, DocumentText } from "../api/types";
 
 export interface ExportChapter {
@@ -22,7 +23,7 @@ export function exportChapters(
   text: DocumentText,
   chunks: Chunk[],
   durations: (number | null)[] | null,
-  doc: Pick<Document, "start_chapter_id" | "start_sentence_id" | "skip_references" | "total_words">,
+  doc: Pick<Document, "start_chapter_id" | "start_sentence_id" | "skip_references" | "total_words"> & Partial<Pick<Document, "engine_id">>,
   opts: { includeSkippable: boolean; skipCredits: boolean },
 ): ExportChapter[] {
   const blocks = new Map(text.blocks.map((b) => [b.id, b]));
@@ -34,6 +35,7 @@ export function exportChapters(
 
   const wanted = (chunk: Chunk): boolean => {
     if (startChunk && chunk.chapter_id === startChunk.chapter_id && chunk.index < startChunk.index) return false;
+    if (doc.engine_id === RECORDING) return !chunk.skipped; // what the narrator reads
     if (opts.includeSkippable) return true;
     const block = blocks.get(chunk.block_id);
     if (block?.kind === "credit") return !opts.skipCredits;

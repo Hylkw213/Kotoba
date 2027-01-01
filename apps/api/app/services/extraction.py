@@ -785,7 +785,7 @@ async def _run_extraction_admitted(
                 (error, finished_at, job_id),
             )
         early_text.closed(doc_id)
-        kept = {"doc_id": doc_id}
+        kept = {"doc_id": doc_id, "error": error}
         await bus.publish(f"doc:{doc_id}", "extract.done", kept)
         await bus.publish(GLOBAL_TOPIC, "extract.done", kept)
     else:

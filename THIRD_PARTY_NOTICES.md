@@ -112,8 +112,9 @@ Hugging Face, at a pinned revision, only when you turn it on.
 | [VoxCPM](https://github.com/OpenBMB/VoxCPM) (`voxcpm` 2.0.3, installed without its dependencies) | Apache-2.0 | Only with a GPU. |
 | [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) model weights | Apache-2.0 | The two narrator reference clips in `engines/voxcpm/voices/` are VoxCPM2's own output; the two British ones (`*_gb.flac`) are Kokoro's (Apache-2.0) voices Emma and George. |
 | Voice samples (`apps/web/public/voice-samples/`) | Output of the models above | A sentence written for Kotoba, read by every voice of Kokoro, Kitten TTS, Zonos 3 and VoxCPM2 (`scripts/make-voice-samples.py`), so any voice can be heard before its model is downloaded. |
-| [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 1.2.1, [CTranslate2](https://github.com/OpenNMT/CTranslate2) | MIT, MIT | The word aligner that times the highlighting for Kitten, Zonos and VoxCPM2. |
-| [faster-whisper-base](https://huggingface.co/Systran/faster-whisper-base) model (OpenAI Whisper base, converted) | MIT | Downloaded with the first voice model you turn on. |
+| [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 1.2.1, [CTranslate2](https://github.com/OpenNMT/CTranslate2) | MIT, MIT | The word aligner that times the highlighting for Kitten, Zonos and VoxCPM2, and listening to audiobooks read by a person. |
+| [faster-whisper-base](https://huggingface.co/Systran/faster-whisper-base) model (OpenAI Whisper base, converted) | MIT | Downloaded with the first voice model you turn on, or the first audiobook you add. |
+| [faster-whisper-small](https://huggingface.co/Systran/faster-whisper-small) model (OpenAI Whisper small, converted) | MIT | Downloaded with the first audiobook you add without its ebook. |
 | [PyAV](https://github.com/PyAV-Org/PyAV) (`av`) | BSD-3-Clause | Its wheel bundles FFmpeg's libraries (LGPL-2.1-or-later) as separate shared libraries. Pulled in by faster-whisper; Kotoba passes it audio in memory. |
 | [python-soxr](https://github.com/dofuuz/python-soxr) | LGPL-2.1-or-later | Bundles libsoxr. Unmodified upstream wheel, imported in-process as a separate package (librosa's resampler); replaceable like num2words. |
 | [librosa](https://github.com/librosa/librosa) | ISC | Used by VoxCPM. |

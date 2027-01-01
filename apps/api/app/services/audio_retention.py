@@ -10,6 +10,9 @@ otherwise by the hourly pass (`cleanup_loop`):
 - a downloaded book's audio in voices it no longer uses
   (`prune_other_voices`).
 
+A recording (an audiobook read by a person, `recordings/`) isn't synthesized:
+nothing here deletes its parts. They go with the recording itself.
+
 Neither touches a doc with a running export, nor export files (see the
 delivery rule in `routers/exports.py`).
 """
@@ -29,6 +32,7 @@ from fastapi import FastAPI
 from app.config import get_docs_dir
 from app.services import audio_locations, audio_store, chunk_store, mixed_voices
 from app.services.events import GLOBAL_TOPIC
+from app.services.recording_parts import ENGINE_ID as RECORDING
 
 _log = logging.getLogger(__name__)
 
@@ -37,8 +41,8 @@ CLEANUP_STARTUP_DELAY_S = 60
 
 
 def _has_audio_files(audio_dir: Path) -> bool:
-    for _root, _dirs, files in os.walk(audio_dir):
-        if files:
+    for root, _dirs, files in os.walk(audio_dir):
+        if files and RECORDING not in Path(root).relative_to(audio_dir).parts[:1]:
             return True
     return False
 
@@ -75,9 +79,19 @@ async def delete_doc_audio(app: FastAPI, doc_id: str) -> None:
     resets the scheduler's derived state. Callers do the safety checks."""
     audio_dir = get_docs_dir() / doc_id / "audio"
     async with app.state.db.transaction() as tx:
-        await tx.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
+        await tx.execute("DELETE FROM chunk_audio WHERE doc_id = ? AND engine_id != ?", (doc_id, RECORDING))
         await tx.execute("UPDATE documents SET prepared_at = NULL WHERE id = ?", (doc_id,))
-    await asyncio.to_thread(_remove_audio, audio_dir, audio_dir.parent)
+    if (audio_dir / RECORDING).is_dir():
+        def but_the_recording() -> None:
+            for path in audio_dir.iterdir():
+                if path.is_dir() and path.name != RECORDING:
+                    audio_store.remove_tree(path, True)
+                elif path.is_file():
+                    path.unlink(missing_ok=True)
+
+        await asyncio.to_thread(but_the_recording)
+    else:
+        await asyncio.to_thread(_remove_audio, audio_dir, audio_dir.parent)
     _forget_dirs(audio_dir)
     app.state.scheduler.invalidate_doc(doc_id)
     with audio_store._SIDECAR_FIELD_LOCK:
@@ -99,7 +113,8 @@ def _remove_audio(folder: Path, doc_dir: Path) -> None:
 
 
 def _other_voice_dirs(audio_dir: Path, engine_id: str, voice_id: str) -> list[tuple[str, str]]:
-    """`(engine, voice)` dirs under `audio_dir` other than the given one."""
+    """`(engine, voice)` dirs under `audio_dir` other than the given one, and
+    other than a recording's."""
     out: list[tuple[str, str]] = []
     try:
         engines = [e for e in os.scandir(audio_dir) if e.is_dir(follow_symlinks=False)]
@@ -110,7 +125,8 @@ def _other_voice_dirs(audio_dir: Path, engine_id: str, voice_id: str) -> list[tu
             voices = [v.name for v in os.scandir(eng.path) if v.is_dir(follow_symlinks=False)]
         except OSError:
             continue
-        out.extend((eng.name, v) for v in voices if (eng.name, v) != (engine_id, voice_id))
+        if eng.name != RECORDING:
+            out.extend((eng.name, v) for v in voices if (eng.name, v) != (engine_id, voice_id))
     return out
 
 
@@ -175,8 +191,8 @@ async def _delete_other_voices(
     # just being made can write its row in between.
     async with app.state.db.transaction() as tx:
         await tx.execute(
-            "DELETE FROM chunk_audio WHERE doc_id = ? AND NOT (engine_id = ? AND voice_id = ?)",
-            (doc_id, engine_id, voice_id),
+            "DELETE FROM chunk_audio WHERE doc_id = ? AND NOT (engine_id = ? AND voice_id = ?) AND engine_id != ?",
+            (doc_id, engine_id, voice_id, RECORDING),
         )
     await mixed_voices.settle_voices(app.state.db, doc_id, pairs)
     return pairs
@@ -389,11 +405,12 @@ def _usage(doc_id: str, scan: dict[tuple[str, str], dict[str, int]], current: tu
     """What a book's audio takes, how much of that it doesn't play, and how
     many of the parts it plays are in which voice."""
     total = sum(v["bytes"] for v in scan.values())
+    kept = sum(v["bytes"] for voice, v in scan.items() if voice[0] == RECORDING and voice != current)
     if current is None or current not in scan:
         # Nothing in its voice yet: the other voices are all it has.
-        return {"bytes": total, "unused": total if current else 0, "plays": {}}
+        return {"bytes": total, "unused": total - kept if current else 0, "plays": {}}
     if not mixed_voices.has_mix(doc_id):
-        return {"bytes": total, "unused": total - scan[current]["bytes"], "plays": {current: scan[current]["chunks_ready"]}}
+        return {"bytes": total, "unused": total - kept - scan[current]["bytes"], "plays": {current: scan[current]["chunks_ready"]}}
 
     # Kept parts are links: the same file in two folders takes its space once.
     audio_dir = get_docs_dir() / doc_id / "audio"
@@ -426,7 +443,7 @@ def _usage(doc_id: str, scan: dict[tuple[str, str], dict[str, int]], current: tu
                 voice = mixed_voices.made_by(side, current) if side else current
             plays[voice] = plays.get(voice, 0) + 1
         hit = _MIX_CACHE[str(audio_dir)] = (seen, sum(sizes.values()), sum(sizes[k] for k in used), plays)
-    return {"bytes": hit[1], "unused": hit[1] - hit[2], "plays": hit[3]}
+    return {"bytes": hit[1], "unused": max(0, hit[1] - hit[2] - kept), "plays": hit[3]}
 
 
 def _mtime_ns(path: Path) -> int:

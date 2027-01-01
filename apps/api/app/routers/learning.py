@@ -630,11 +630,15 @@ async def remove_model(model_id: str, request: Request) -> list[dict[str, Any]]:
     editions = _editions(request)
     # A book waiting for the download isn't using the model yet.
     stopped = await editions.cancel_download(model)
-    kind = "edition" if model is assets.MATCHER else "translation"
-    if not stopped and any(
-        (s["kind"] == kind and s["status"] == "running") or (model is assets.TRANSLATOR and s["stage"] == "translating")
-        for s in await editions.states()
-    ):
+    if model in (assets.LISTENER, assets.WRITER):
+        busy = any(s["status"] == "listening" and s["own_text"] == (model is assets.WRITER) for s in await request.app.state.recordings.states())
+    else:
+        kind = "edition" if model is assets.MATCHER else "translation"
+        busy = any(
+            (s["kind"] == kind and s["status"] == "running") or (model is assets.TRANSLATOR and s["stage"] == "translating")
+            for s in await editions.states()
+        )
+    if not stopped and busy:
         raise HTTPException(409, f"The {model.name.lower()} is working on a book right now.")
     await assets.remove(model)
     return editions.describe_models()

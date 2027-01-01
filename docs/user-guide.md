@@ -59,6 +59,38 @@ in reach; until then it is listed at the top of the phone's Library. Word, text
 and Markdown need a newer Kotoba than 0.2.0 on the computer; with an older one
 they wait until you update it.
 
+### Audiobooks read by a person
+
+**Add book… > Audiobook** takes an audiobook you already have: one file (an M4B)
+or many (an MP3 for each chapter), or drop the files on the library, together
+with the ebook if you like. MP3, M4B, M4A, Opus, Ogg, FLAC and WAV work. Books
+from Audible (`.aax`) are locked and don't. Free ones are on
+[LibriVox](https://librivox.org), with their text on
+[Standard Ebooks](https://standardebooks.org) or
+[Project Gutenberg](https://www.gutenberg.org).
+
+- **You have the ebook too:** choose it from your library or as a file. Kotoba
+  listens to the recording and finds each sentence of the book in it. The book
+  then changes to the narrator's voice by itself, and the text lights up along
+  as with any other voice. Parts the narrator doesn't read (the copyright page,
+  footnotes) are skipped, and what only the narrator says ("This is chapter
+  two") is heard.
+- **You only have the audio:** Kotoba writes down what it hears and makes a book
+  of it, with the chapters of the files. Names and rare words can be wrong. If
+  you find the ebook later, add it, and choose **I have the ebook…** in the
+  voice panel: the recording moves to it.
+
+You can start after about a minute, and go on while Kotoba listens to the rest:
+about 10 to 20 minutes for a book of 4 hours with its ebook, and two or three times
+that without. The first time it downloads what it needs for that (145 MB, or
+490 MB for a book without an ebook). Everything happens on your computer.
+
+The recording is in the **voice panel** of the book, above the other voices: go
+back to one of Kotoba's voices there whenever you like, or remove or replace the
+recording. Kotoba keeps a copy of your files, so an audiobook takes about twice its
+size on your disk. If the recording turns out to be of another book, Kotoba says so
+and can make it a book of its own.
+
 ### Library folder
 
 The Library tab (Settings, "Library folder path") scans a folder on your

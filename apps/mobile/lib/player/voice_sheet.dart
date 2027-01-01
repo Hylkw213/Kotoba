@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../deps.dart';
 import '../logic/prepare_estimate.dart';
 import '../phone_speaker.dart';
+import '../protocol/models.dart';
 import 'phone_voice_screen.dart';
 import '../state/chunk_downloader.dart';
 import '../state/local_books.dart';
@@ -94,6 +95,11 @@ class _VoiceSheetState extends State<VoiceSheet> {
   /// Null while the phone doesn't know it: then every voice is listed.
   late String? _language = bookLanguage(deps, c);
 
+  /// The audiobook added to this book on the computer, if any.
+  late String? _recording =
+      c.knownDoc?.recordingVoiceId ??
+      deps.downloads.texts.doc(c.download.docId)?.recordingVoiceId;
+
   ({String key, String amount})? _saved;
   bool _savedRead = false;
   bool _showAll = false;
@@ -108,19 +114,23 @@ class _VoiceSheetState extends State<VoiceSheet> {
     unawaited(_readSaved());
     unawaited(_voices?.load());
     unawaited(_choices.refresh());
-    if (_language == null) unawaited(_askLanguage());
+    unawaited(_askBook());
   }
 
   /// A book the player knows no details of (opened from a download, before
   /// its text is saved): the computer says which language it is in, so the
-  /// list holds only the voices that can read it.
-  Future<void> _askLanguage() async {
+  /// list holds only the voices that can read it. And whether it has an
+  /// audiobook, which can have been added or removed since.
+  Future<void> _askBook() async {
     final api = deps.app.api;
     if (_own || api == null || !deps.app.isConnected) return;
     try {
       final doc = await api.getDoc(_docId);
-      if (!mounted || doc.language == null || doc.language!.isEmpty) return;
-      setState(() => _language = doc.language);
+      if (!mounted) return;
+      setState(() {
+        _recording = doc.recordingVoiceId;
+        if (doc.language?.isNotEmpty ?? false) _language ??= doc.language;
+      });
     } catch (_) {} // listed unfiltered, as before
   }
 
@@ -485,23 +495,37 @@ class _VoiceSheetState extends State<VoiceSheet> {
     final playing = c.phoneVoice.inUse ? null : c.preparedVoice?.call();
     final b = _book;
     final coming = b != null && b.replacingVoice ? b.newVoice : null;
-    final listed = _choices
-        .voicesFor(_language)
+    final recording = _recording;
+    final listed =
+        [
+          if (recording != null)
+            (
+              model: const VoiceModel(
+                id: recordingEngine,
+                displayName: 'The audiobook added to this book',
+                state: 'ready',
+              ),
+              voice: EngineVoice(id: recording, name: 'Human narrator'),
+            ),
+          ..._choices.voicesFor(_language),
+        ]
         // Listed above, unless the computer has moved on from it.
         .where(
           (v) => v.key != coming && (v.key != _saved?.key || coming != null),
         );
     final all = _choices.favouritesFirst(
-      // The user's own mixes and voices next: at the end of a model's
+      // The book's audiobook before any, then the user's own mixes and voices next: at the end of a model's
       // voices they were out of sight.
       [
+        ...listed.where((v) => v.model.id == recordingEngine),
         ...listed.where((v) => v.voice.isOwn),
-        ...listed.where((v) => !v.voice.isOwn),
+        ...listed.where((v) => !v.voice.isOwn && v.model.id != recordingEngine),
       ],
       (v) => v.key,
     );
-    final models = {for (final v in all) v.model.id};
-    final languages = {for (final v in all) primaryLanguage(v.voice.language)};
+    final made = all.where((v) => v.model.id != recordingEngine);
+    final models = {for (final v in made) v.model.id};
+    final languages = {for (final v in made) primaryLanguage(v.voice.language)};
     return ExpansionTile(
       key: const Key('voice-computer'),
       tilePadding: const EdgeInsets.symmetric(horizontal: Space.s9),
@@ -555,6 +579,7 @@ String? _computerSubtitle(
   required bool model,
   required bool language,
 }) {
+  if (v.model.id == recordingEngine) return v.model.displayName;
   final parts = [
     if (model) v.model.displayName,
     if (language) v.voice.languageLabel ?? languageName(v.voice.language),

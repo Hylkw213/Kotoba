@@ -16,6 +16,7 @@ import type {
   ExtractFailedEvent,
   ExtractProgressEvent,
   ExtractReadableEvent,
+  RecordingChangedEvent,
   GenerationQueueEvent,
 } from "./api/types";
 import { BannerContext, BannerSlot } from "./components/bannerSlot";
@@ -61,6 +62,8 @@ import { useOpenedFiles } from "./lib/useOpenedFiles";
 import { storeShelves } from "./lib/collections";
 import { useReadNextSync } from "./lib/useReadNextSync";
 import { useReadNextStore } from "./store/readNext";
+import { isAudioFile } from "./lib/recording";
+import { useRecordingsStore } from "./store/recordings";
 import { useLearningBook } from "./lib/useLearningBook";
 import { useHasLearning } from "./lib/useHasLearning";
 import { navigateToDoc, parseDocIdFromHash } from "./lib/navigate";
@@ -305,6 +308,7 @@ export default function App() {
     void loadLibrary();
     void loadEngines();
     void useModelsStore.getState().load();
+    void useRecordingsStore.getState().load().catch(() => {});
     // Seeds the library cards' "Preparing" rings before the user ever
     // opens the Queue.
     void refreshGeneration();
@@ -317,7 +321,7 @@ export default function App() {
   useWindowDrop((files) => {
     setSettingsOpen(false);
     setPhoneOpen(false);
-    if (sidebarTab === "documents" && !hashDocId) return void addAndOpen(files, navigateToDoc);
+    if (sidebarTab === "documents" && !hashDocId && !files.some(isAudioFile)) return void addAndOpen(files, navigateToDoc);
     // On the words: a book to learn with, added where those are.
     if (sidebarTab === "words" && !hashDocId) selectSidebarTab("learning");
     else if ((sidebarTab !== "library" && sidebarTab !== "learning") || hashDocId) {
@@ -406,12 +410,16 @@ export default function App() {
       "library.placed": () => void loadLibrary(),
       "library.not_placed": (data: { title: string }) =>
         useReaderStore.getState().setNotice(`“${data.title}” couldn't be put in your library folder. It stays in Uploads; Kotoba tries again later.`),
+      "recording.changed": (data: RecordingChangedEvent) => void useRecordingsStore.getState().onChanged(data).catch(() => {}),
       "cover.ready": (data: CoverReadyEvent) => onCoverReady(data.doc_id),
       "doc.preview": (data: DocPreviewEvent) => void onDocPreview(data.doc_id),
       "doc.learning": (data: DocLearningEvent) => onDocLearning(data),
       // Another client moved a reading position: patch the library card.
       "doc.position": (data: DocPositionEvent) => onDocPosition(data),
-    }, undefined, eventsBack);
+    }, undefined, () => {
+      eventsBack();
+      void useRecordingsStore.getState().eventsBack().catch(() => {});
+    });
     return () => sub.close();
   }, [
     applyEngineStatus,

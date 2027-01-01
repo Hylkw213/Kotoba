@@ -278,6 +278,22 @@ void main() {
     expect((await store.manifest('doc1'))!.chunks[1].textHash, 'new1');
   });
 
+  test('a whole book that only got longer: just the rest is fetched', () async {
+    final d = desktop();
+    final b = downloader(d)..start();
+    await until(() => b.isComplete);
+    d.fetched.clear();
+    d.chunks.add(ch(4, hash: 'old4'));
+    d
+      ..ready.add(4)
+      ..textVersion = 2;
+    expect(await b.textOnComputer(await d.getDoc('doc1')), isTrue);
+    await until(() => b.isComplete);
+    expect(d.fetched, [cid(4)]);
+    expect(b.progress.saved, 5);
+    expect(savedText(), contains('old4'));
+  });
+
   test('parts left out since do not make a book look complete', () async {
     final d = desktop({0, 1});
     var b = downloader(d)..start();
@@ -547,6 +563,23 @@ void main() {
       final open = await src.open();
       expect(open.chunks[1].textHash, 'old1');
       expect((await src.chunkAudio(cid(1)))!.first, voiceByte('af', 1));
+    });
+
+    test('a whole one that only got longer: the rest is streamed', () async {
+      final d = desktop();
+      final b = downloader(d)..start();
+      await until(() => b.isComplete);
+      await b.stop();
+      d.chunks.add(ch(4, hash: 'old4'));
+      d.ready.add(4);
+      final src = LocalFirstChunkSource(
+        store: store,
+        docId: 'doc1',
+        remote: _Remote(d),
+      );
+      expect((await src.open()).chunks, hasLength(5));
+      expect((await src.chunkAudio(cid(0)))!.length, 1000); // the saved one
+      expect(await src.chunkAudio(cid(4)), [99]);
     });
 
     test('of a partly saved one only what is still right', () async {

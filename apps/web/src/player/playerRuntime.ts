@@ -11,6 +11,7 @@
  * were built from. */
 
 import type { Block, Chunk, Document, DocumentText, Sentence } from "../api/types";
+import { RECORDING } from "../lib/recording";
 import { useReaderStore } from "../store/reader";
 import { useAudioStore } from "../store/audio";
 import type { PlaybackState } from "../store/audio";
@@ -25,8 +26,9 @@ import {
   buildChunkInfoMap,
   buildSentenceMap,
   chunkForSentence,
-  isBlockSkipped,
+  isPartSkipped,
   playableChunks,
+  unreadParts,
   type SkipPrefs,
 } from "./textIndex";
 import type { HighlightChunkInfo } from "./Highlighter";
@@ -152,16 +154,23 @@ export const getChunks = (): Chunk[] => useReaderStore.getState().chunks;
 export const getSentenceMap = () => sentenceMapFor(getText());
 export const getBlockMap = () => blockMapFor(getText());
 
-let prefsCache: { doc: Document; credits: boolean; prefs: SkipPrefs } | null = null;
+let prefsCache: { doc: Document; credits: boolean; chunks: Chunk[] | null; prefs: SkipPrefs } | null = null;
 
 /** The current doc's skip toggles plus the global `skip_credits` setting
- * (identity-stable while neither changes). Null with no open document. */
+ * (identity-stable while neither changes), and for a recording the parts its
+ * narrator left out. Null with no open document. */
 export function getSkipPrefs(): SkipPrefs | null {
   const d = getDoc();
   if (!d) return null;
   const credits = useReaderStore.getState().settings?.skip_credits ?? true;
-  if (!prefsCache || prefsCache.doc !== d || prefsCache.credits !== credits) {
-    prefsCache = { doc: d, credits, prefs: { ...d, skip_credits: credits } };
+  const chunks = d.engine_id === RECORDING ? getChunks() : null;
+  if (!prefsCache || prefsCache.doc !== d || prefsCache.credits !== credits || prefsCache.chunks !== chunks) {
+    prefsCache = {
+      doc: d,
+      credits,
+      chunks,
+      prefs: { ...d, skip_credits: credits, ...(chunks && { unread: unreadParts(chunks) }) },
+    };
   }
   return prefsCache.prefs;
 }
@@ -202,7 +211,7 @@ export function getSkipState(): SkipState | null {
 export function isChunkSkipped(chunk: Chunk): boolean {
   const skip = getSkipState();
   if (!skip) return false;
-  if (isBlockSkipped(skip.blocks.get(chunk.block_id), skip.prefs)) return true;
+  if (isPartSkipped(chunk, skip.blocks.get(chunk.block_id), skip.prefs)) return true;
   // "Listen anyway" on a book the Queue page lists under "Couldn't finish":
   // its failed parts are left out instead of stalling playback on them.
   const queued = useReaderStore.getState().generation?.items.find((i) => i.doc_id === getDoc()?.id);

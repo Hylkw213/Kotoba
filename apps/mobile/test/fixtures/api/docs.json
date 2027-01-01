@@ -10,6 +10,7 @@
     "created_at": "2026-01-02T01:38:00+00:00",
     "engine_id": "engine_id-532",
     "voice_id": "voice_id-392",
+    "recording_voice_id": "recording_voice_id-275",
     "speed": 908.25,
     "skip_captions": true,
     "skip_footnotes": true,

@@ -590,6 +590,7 @@ class PlayerHost extends ChangeNotifier
       api: api,
       doc: doc,
       onTransportError: app.noteTransportError,
+      onMoreText: () => c.moreText.value = true,
       book: book,
     );
     final parts = saved == null

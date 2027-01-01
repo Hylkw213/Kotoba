@@ -7,3 +7,5 @@
 .add-books-chip { max-width: 100%; }
 .add-books-chip > span { overflow: hidden; text-overflow: ellipsis; }
 .add-books-new { width: 11rem; }
+.add-books-more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5); }
+.add-audiobook-text { display: flex; flex-direction: column; gap: var(--space-5); padding-top: var(--space-7); border-top: 1px solid var(--border); }

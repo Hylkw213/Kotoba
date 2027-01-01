@@ -11,6 +11,7 @@ import logging
 from fastapi import FastAPI, Request
 
 from app.services import shutdown
+from app.services.recording_parts import ENGINE_ID as RECORDING
 
 logger = logging.getLogger(__name__)
 
@@ -81,5 +82,7 @@ def track_acquire(request: Request, engine_id: str) -> None:
     unhandled-task-exception warning — callers (PATCH settings, POST
     engines/{id}/load) watch `engine.status` for the outcome, not this
     call's result."""
+    if engine_id == RECORDING:
+        return  # nothing makes its parts when they are asked for
     engines_mgr = request.app.state.engines
     track_background(request, _swallow(engines_mgr.acquire(engine_id), f"acquire({engine_id!r})"))

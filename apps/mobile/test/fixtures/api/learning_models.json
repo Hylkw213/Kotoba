@@ -18,5 +18,25 @@
     "downloaded": false,
     "progress": null,
     "error": null
+  },
+  {
+    "id": "listener",
+    "name": "Audiobook listener",
+    "description": "Writes down what is said in an audiobook, to find each sentence in it.",
+    "license": "MIT",
+    "size_mb": 145,
+    "downloaded": false,
+    "progress": null,
+    "error": null
+  },
+  {
+    "id": "writer",
+    "name": "Audiobook writer",
+    "description": "Writes the text of an audiobook that you don't have the ebook of.",
+    "license": "MIT",
+    "size_mb": 486,
+    "downloaded": false,
+    "progress": null,
+    "error": null
   }
 ]

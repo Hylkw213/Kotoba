@@ -259,8 +259,13 @@ class BookDownloader extends ChangeNotifier {
   bool _ownText = false;
   String get _textFolder => _ownText ? _folder : docId;
 
-  static bool _sameText(BookManifest a, BookManifest b) {
-    if (a.chunks.length != b.chunks.length) return false;
+  static bool _sameText(
+    BookManifest a,
+    BookManifest b, {
+    bool orLonger = false,
+  }) {
+    final more = b.chunks.length - a.chunks.length;
+    if (more < 0 || more > 0 && !orLonger) return false;
     for (var i = 0; i < a.chunks.length; i++) {
       if (!a.chunks[i].sameAudio(b.chunks[i])) return false;
     }
@@ -1245,13 +1250,14 @@ class BookDownloader extends ChangeNotifier {
       textVersion: doc.textVersion,
     );
     // The same voice, but the computer read the text again: a whole book
-    // keeps the audio it has until the new one is complete too.
+    // keeps the audio it has until the new one is complete too. Not when it
+    // only got longer: all it has stays right.
     bool wholeOther(BookManifest? m) {
       final have = _saved ?? const <String>{};
       return m != null &&
           m.playable.isNotEmpty &&
           m.playable.every((c) => have.contains(c.id)) &&
-          !_sameText(m, listFor());
+          !_sameText(m, listFor(), orLonger: true);
     }
 
     final wasStaged = _staged;

@@ -476,6 +476,28 @@ CREATE TABLE IF NOT EXISTS book_references (
     updated_at TEXT NOT NULL
 );
 
+-- Audiobooks read by a person: one more voice of a book (ADR 63,
+-- app/services/recordings). The audio files are in `docs/<id>/recording/`.
+-- SCHEMA_VERSION 59.
+CREATE TABLE IF NOT EXISTS recordings (
+    document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    voice_id TEXT NOT NULL UNIQUE,             -- the book's voice, of engine "recording"
+    title TEXT NOT NULL DEFAULT '',            -- what the audio files say
+    author TEXT NOT NULL DEFAULT '',
+    narrator TEXT NOT NULL DEFAULT '',
+    language TEXT,                             -- as heard; NULL = not yet
+    duration_s REAL NOT NULL DEFAULT 0,
+    files_json TEXT NOT NULL,                  -- [{stored, name, duration_s, chapters}], in order
+    own_text INTEGER NOT NULL DEFAULT 0,       -- 1: the book's text was made from this recording
+    text_s REAL NOT NULL DEFAULT 0,            -- ... from its first so many seconds
+    heard INTEGER NOT NULL DEFAULT 0,          -- 1: listened to the end
+    fitted INTEGER NOT NULL DEFAULT 0,         -- 1: cut into the parts the book has now
+    used INTEGER NOT NULL DEFAULT 0,           -- 1: became the book's voice by itself (only once)
+    error TEXT,
+    match_json TEXT,                           -- how well it fits the book
+    created_at TEXT NOT NULL
+);
+
 -- Words of the languages being learned, by base form ("hablar", not
 -- "hablaba"). A word without a row is new. `saved` ones are in the word list,
 -- with the sentence they were found in; its audio is a file in the book's

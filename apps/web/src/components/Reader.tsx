@@ -14,6 +14,9 @@ import { RecenterButton } from "./RecenterButton";
 import { useReadingPlace } from "./useReadingPlace";
 import { StartHint } from "./StartHint";
 import { DamagedTextNotice } from "./DamagedTextNotice";
+import { RecordingNotice } from "./RecordingNotice";
+import { RECORDING, recordingProgress } from "../lib/recording";
+import { useRecording } from "../store/recordings";
 import { BannerSlot } from "./bannerSlot";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { BookmarksHost } from "./BookmarksHost";
@@ -402,6 +405,8 @@ export function Reader({
   const opening = currentDoc ?? documents.find((d) => d.id === currentDocId) ?? null;
 
   const docId = currentDoc?.id ?? null;
+  const recording = useRecording(docId);
+  const listening = recording?.own_text && !recording.error ? recordingProgress(recording) : null;
   const place = useLearningStore((s) => (s.place?.docId === docId ? s.place.sentenceId : null));
 
   // Refresh synthesis coverage whenever a different document opens ("on
@@ -435,7 +440,7 @@ export function Reader({
   }, [docId, refreshSynthesisProgress]);
 
   const audioToggle = useAudioModeToggle(
-    currentDoc && currentDoc.status === "ready" && text ? currentDoc.id : null,
+    currentDoc && currentDoc.status === "ready" && text && currentDoc.engine_id !== RECORDING ? currentDoc.id : null,
     currentDoc?.audio_mode,
   );
 
@@ -537,7 +542,7 @@ export function Reader({
         docId={currentDoc.id}
         hasCover={currentDoc.has_cover}
         stage={
-          docLoading ? null : extraction ? extractionStageLabel(extraction) : currentDoc.status === "uploaded" ? "Next in line\u2026" : null
+          docLoading ? null : listening ? `${listening}\u2026` : extraction ? extractionStageLabel(extraction) : currentDoc.status === "uploaded" ? "Next in line\u2026" : null
         }
       />,
     );
@@ -566,6 +571,7 @@ export function Reader({
             {(currentDoc.text_damaged || documents.find((d) => d.id === currentDoc.id)?.text_damaged) && (
               <DamagedTextNotice key={currentDoc.id} docId={currentDoc.id} />
             )}
+            <RecordingNotice key={`recording-${currentDoc.id}`} doc={currentDoc} />
             {listenMode === "listen" && (
               <ListenView
                 docId={currentDoc.id}

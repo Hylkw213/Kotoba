@@ -140,6 +140,7 @@ class VoiceChoices extends ChangeNotifier {
 
   /// A voice's name; for one not seen yet, made from its id ("af_heart").
   String nameOf(String key) {
+    if (key.startsWith('$recordingEngine/')) return 'Human narrator';
     for (final v in _voices) {
       if (v.key != key) continue;
       return voiceName(v.voice, [
@@ -306,8 +307,10 @@ class VoiceChoices extends ChangeNotifier {
       File('${_samplesDir.path}/${Uri.encodeComponent(key)}.opus');
 
   /// Whether [key]'s sample plays now: it was played before, or the computer
-  /// is there to send it.
-  bool canSample(String key) => _samples.contains(key) || app.isConnected;
+  /// is there to send it. An audiobook has none.
+  bool canSample(String key) =>
+      !key.startsWith('$recordingEngine/') &&
+      (_samples.contains(key) || app.isConnected);
 
   /// Keeps a sample, so it plays without the computer from now on.
   Future<File> saveSample(String key, Uint8List bytes) async {

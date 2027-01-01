@@ -80,7 +80,16 @@ class _PrepareSheetState extends State<PrepareSheet> {
   AudioBackend? _player;
   StreamSubscription<BackendState>? _playerSub;
 
-  List<DocSummary> get _docs => widget.docs;
+  /// The books a voice is chosen for. One read by a person keeps that when it
+  /// is prepared among others; on its own it can get another voice.
+  late final List<DocSummary> _docs = () {
+    final others = [
+      for (final d in widget.docs)
+        if (d.engineId != recordingEngine) d,
+    ];
+    return others.isEmpty ? widget.docs : others;
+  }();
+  bool get _narrated => _first.engineId == recordingEngine;
   DocSummary get _first => _docs.first;
 
   @override
@@ -105,7 +114,7 @@ class _PrepareSheetState extends State<PrepareSheet> {
       // How much of each book is prepared in its current voice; a book the
       // computer can't say about counts as not started.
       final fractions = Future.wait([
-        for (final d in _docs)
+        for (final d in widget.docs)
           widget.api
               .synthesisProgress(d.id)
               .then((p) => p.fraction, onError: (_) => 0.0),
@@ -116,11 +125,20 @@ class _PrepareSheetState extends State<PrepareSheet> {
       if (!mounted) return;
       setState(() {
         _models = [
+          if (_narrated)
+            VoiceModel(
+              id: recordingEngine,
+              displayName: 'Human narrator',
+              state: 'ready',
+              languages: [?_language],
+            ),
           for (final x in m)
             if (!x.isUnavailable) x,
         ];
         _engines = {for (final x in e) x.id: x};
-        _fractions = {for (var i = 0; i < _docs.length; i++) _docs[i].id: f[i]};
+        _fractions = {
+          for (var i = 0; i < widget.docs.length; i++) widget.docs[i].id: f[i],
+        };
         _pickStart();
       });
     } catch (e) {
@@ -143,7 +161,8 @@ class _PrepareSheetState extends State<PrepareSheet> {
   bool _usable(VoiceModel m) =>
       m.isReady &&
       modelSpeaks(m, _engines[m.id], _language) &&
-      voicesFor(_engines[m.id], _language).isNotEmpty;
+      (m.id == recordingEngine ||
+          voicesFor(_engines[m.id], _language).isNotEmpty);
 
   /// Starts on the books' own model when it can be used, else the first
   /// one that can.
@@ -160,6 +179,7 @@ class _PrepareSheetState extends State<PrepareSheet> {
   /// The book's own voice when it is on this model, else the model's
   /// default, else its first voice in the language.
   String? _defaultVoice(String modelId) {
+    if (modelId == recordingEngine) return _first.voiceId;
     final voices = voicesFor(_engines[modelId], _language);
     if (modelId == _first.engineId &&
         voices.any((v) => v.id == _first.voiceId)) {
@@ -207,6 +227,7 @@ class _PrepareSheetState extends State<PrepareSheet> {
   bool get _sameModel => _docs.every((d) => d.engineId == _first.engineId);
 
   bool get _switching =>
+      _modelId != recordingEngine &&
       _docs.any((d) => d.engineId != _modelId || d.voiceId != _voiceId);
 
   Future<void> _toggleSample(String engineId, String voiceId) async {
@@ -277,21 +298,27 @@ class _PrepareSheetState extends State<PrepareSheet> {
       _error = null;
     });
     try {
-      for (final d in _docs) {
-        if (d.engineId != modelId || d.voiceId != voiceId) {
+      for (final d in widget.docs) {
+        if (_switching &&
+            _docs.contains(d) &&
+            (d.engineId != modelId || d.voiceId != voiceId)) {
           await widget.api.setVoice(d.id, modelId, voiceId);
         }
         if (!_jumpQueue) await widget.api.synthesizeAll(d.id);
       }
       // First: the whole selection to the front, in order, in one go.
       if (_jumpQueue) {
-        await widget.api.enqueue([for (final d in _docs) d.id], position: 0);
+        await widget.api.enqueue([
+          for (final d in widget.docs) d.id,
+        ], position: 0);
       }
       prepareDownloadDefault = _download;
       if (mounted) {
-        Navigator.of(
-          context,
-        ).pop((count: _docs.length, first: _jumpQueue, download: _download));
+        Navigator.of(context).pop((
+          count: widget.docs.length,
+          first: _jumpQueue,
+          download: _download,
+        ));
       }
     } catch (e) {
       if (!mounted) return;
@@ -326,7 +353,9 @@ class _PrepareSheetState extends State<PrepareSheet> {
           Text('Prepare on computer', style: theme.textTheme.titleLarge),
           const SizedBox(height: Space.s2),
           Text(
-            _docs.length == 1 ? _first.title : '${_docs.length} books',
+            widget.docs.length == 1
+                ? _first.title
+                : '${widget.docs.length} books',
             style: theme.textTheme.titleSmall,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -335,6 +364,14 @@ class _PrepareSheetState extends State<PrepareSheet> {
             Text(
               summary,
               key: const Key('prepare-summary'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          if (_docs.length < widget.docs.length)
+            Text(
+              'Books read by a person keep their narrator.',
+              key: const Key('prepare-narrated'),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
@@ -433,7 +470,11 @@ class _PrepareSheetState extends State<PrepareSheet> {
               const SizedBox(width: Space.s6),
               Expanded(
                 child: Text(
-                  _sameModel && _first.engineId != null
+                  _narrated
+                      ? 'This voice will read instead of the human narrator. '
+                            'The audiobook stays on your computer, and you '
+                            'can choose it again.'
+                      : _sameModel && _first.engineId != null
                       ? 'The ${wholePercent(done)}% already prepared '
                             'with ${_modelName(_first.engineId!)} will be '
                             'prepared again with the new voice.'
@@ -483,7 +524,9 @@ class _PrepareSheetState extends State<PrepareSheet> {
                   ? null
                   : _prepare,
               child: Text(
-                _docs.length == 1 ? 'Prepare' : 'Prepare ${_docs.length}',
+                widget.docs.length == 1
+                    ? 'Prepare'
+                    : 'Prepare ${widget.docs.length}',
               ),
             ),
           ],

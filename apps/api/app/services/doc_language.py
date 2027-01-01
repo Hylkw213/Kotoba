@@ -350,6 +350,7 @@ async def follow_change(app: Any, doc_id: str, changed: bool | None) -> None:
         app.state.scheduler.text_changed(doc_id)
         if await _is_downloaded(app.state.db, doc_id):
             await generation.after_revoice(app, doc_id, True)
+        app.state.recordings.text_changed(doc_id)
     await app.state.editions.language_changed(doc_id)
 
 
