@@ -7,6 +7,7 @@ import '../widgets/cover.dart';
 import 'player_controller.dart';
 import 'read_along_model.dart';
 import 'read_along_view.dart';
+import 'when_changed.dart';
 import '../ui/ui.dart';
 import '../theme/tokens.dart';
 
@@ -148,9 +149,12 @@ class SmallPlayer extends StatelessWidget {
               child: Column(
                 children: [
                   Expanded(child: _content(context, c)),
-                  ListenableBuilder(
+                  WhenChanged(
                     listenable: c,
-                    builder: (context, _) => ProgressLine(
+                    keyOf: () => c.durationMs > 0
+                        ? c.positionMs * 1000 ~/ c.durationMs
+                        : 0,
+                    builder: (context) => ProgressLine(
                       value: c.durationMs > 0
                           ? (c.positionMs / c.durationMs).clamp(0.0, 1.0)
                           : 0,

@@ -10,6 +10,7 @@ import 'logic/left_off.dart';
 import 'logic/timeline_map.dart';
 import 'player_host.dart';
 import 'player_store.dart' show SavedPosition;
+import 'when_changed.dart';
 
 /// How many books' timeline maps are kept. The Library builds only the
 /// cards on screen; a map per saved book, kept for good, added up to
@@ -94,9 +95,10 @@ class LeftOffText extends StatelessWidget {
 
             return live == null
                 ? text()
-                : ListenableBuilder(
+                : WhenChanged(
                     listenable: live,
-                    builder: (_, _) => text(),
+                    keyOf: () => live.positionMs ~/ 1000,
+                    builder: (_) => text(),
                   );
           },
         );
@@ -232,9 +234,10 @@ class ListeningState extends StatelessWidget {
 
         Widget wrap(TimelineMap? map) => live == null
             ? inner(map)
-            : ListenableBuilder(
+            : WhenChanged(
                 listenable: live,
-                builder: (_, _) => inner(map),
+                keyOf: () => live.positionMs ~/ 1000,
+                builder: (_) => inner(map),
               );
         if (isStream) {
           final e = _partsMapFor(download.docId, manifest, readManifest, voice);

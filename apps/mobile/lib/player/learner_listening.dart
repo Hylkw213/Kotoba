@@ -128,6 +128,9 @@ class LearnerListening {
         (_paced || _pauseMs(0) != 0 || s.repeat > 1 || s.bilingual);
   }
 
+  /// It waits for the ends of sentences now: every position counts.
+  bool get stepsIn => _on;
+
   /// The speed to read at now.
   double get _speed {
     final book = (_c.speed <= 0 ? 1.0 : _c.speed) * _pace.speed;

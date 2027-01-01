@@ -23,6 +23,7 @@ import 'player_controller.dart';
 import 'player_parts.dart';
 import 'read_along_model.dart';
 import 'word_sheet.dart';
+import 'when_changed.dart';
 import '../theme/tokens.dart';
 
 /// The book text under the player: the sentence being read is highlighted
@@ -78,7 +79,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
   PlayerController get c => widget.controller;
   ReadAlongModel get m => c.readAlong!;
 
-  late final _point = _Changed(() => c, _pointKey);
+  late final _point = ChangedOnly(() => c, _pointKey);
 
   /// What the text shows of the playback position.
   Object? _pointKey() {
@@ -1094,36 +1095,4 @@ class HighlightPainter extends CustomPainter {
       o.sentenceColor != sentenceColor ||
       o.wordColor != wordColor ||
       o.wordLine != wordLine;
-}
-
-/// Forwards a controller's notifications only when [key] changed.
-class _Changed extends ChangeNotifier {
-  _Changed(this._source, this._key) {
-    rebind();
-  }
-  final Listenable Function() _source;
-  final Object? Function() _key;
-  Listenable? _bound;
-  Object? _last;
-
-  void rebind() {
-    _bound?.removeListener(_check);
-    final l = _bound = _source();
-    l.addListener(_check);
-    _last = _key();
-    notifyListeners();
-  }
-
-  void _check() {
-    final k = _key();
-    if (k == _last) return;
-    _last = k;
-    notifyListeners();
-  }
-
-  @override
-  void dispose() {
-    _bound?.removeListener(_check);
-    super.dispose();
-  }
 }

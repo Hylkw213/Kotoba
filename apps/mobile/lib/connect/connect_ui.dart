@@ -9,6 +9,7 @@ import '../widgets/cover.dart';
 import '../player/logic/speed.dart';
 import '../player/logic/skip.dart';
 import '../player/skip_icon.dart';
+import '../player/when_changed.dart';
 import 'connect_service.dart';
 import '../ui/ui.dart';
 import '../theme/tokens.dart';
@@ -63,13 +64,21 @@ class DesktopBar extends StatelessWidget {
     if (connect == null) return const SizedBox.shrink();
     final host = deps.player;
     return ListenableBuilder(
-      listenable: Listenable.merge([connect, ?host, ?host?.current]),
+      listenable: Listenable.merge([connect, ?host]),
       builder: (context, _) {
-        final d = connect.desktop;
-        if (d == null || !connect.desktopActive) {
-          return const SizedBox.shrink();
-        }
-        return _Ticking(builder: (context) => _bar(context, connect));
+        Widget bar(BuildContext _) =>
+            connect.desktop == null || !connect.desktopActive
+            ? const SizedBox.shrink()
+            : _Ticking(builder: (context) => _bar(context, connect));
+        final c = host?.current;
+        // Of the player, only whether it plays matters.
+        return c == null
+            ? bar(context)
+            : WhenChanged(
+                listenable: c,
+                keyOf: () => connect.desktopActive,
+                builder: bar,
+              );
       },
     );
   }

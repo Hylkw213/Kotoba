@@ -255,6 +255,7 @@ class PlayerHost extends ChangeNotifier
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _foreground = true;
+      _tellOnScreen();
       if (app.isConnected) {
         unawaited(syncer.flush());
         unawaited(bookmarks?.sync());
@@ -264,6 +265,7 @@ class PlayerHost extends ChangeNotifier
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       _foreground = false;
+      _tellOnScreen();
       _onPlayState();
     }
     // From hidden on: that is when [AppState] lets the connection go.
@@ -273,6 +275,11 @@ class PlayerHost extends ChangeNotifier
       current?.onBackground();
       preview?.onBackground();
     }
+  }
+
+  void _tellOnScreen() {
+    current?.onScreen = _foreground;
+    preview?.onScreen = _foreground;
   }
 
   void _onAppChanged() {
@@ -418,6 +425,7 @@ class PlayerHost extends ChangeNotifier
 
   /// Puts [c] in place as the loaded book.
   void _install(PlayerController c, {required bool asPreview}) {
+    c.onScreen = _foreground;
     if (asPreview) {
       preview = c;
     } else {

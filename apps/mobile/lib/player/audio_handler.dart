@@ -143,7 +143,8 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
         (c.playing
             ? (_since.elapsedMilliseconds * (_lastSpeed ?? 1)).round()
             : 0);
-    final drifted = (c.positionMs - expected).abs() > 1500;
+    final at = c.positionNowMs;
+    final drifted = (at - expected).abs() > 1500;
     if (c.playing == _lastPlaying &&
         speed == _lastSpeed &&
         processing == _lastProcessing &&
@@ -153,7 +154,7 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
     _lastPlaying = c.playing;
     _lastSpeed = speed;
     _lastProcessing = processing;
-    _publishedMs = c.positionMs;
+    _publishedMs = at;
     _since
       ..reset()
       ..start();
@@ -172,7 +173,7 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
         androidCompactActionIndices: const [0, 1, 2],
         processingState: processing,
         playing: c.playing,
-        updatePosition: Duration(milliseconds: c.positionMs),
+        updatePosition: Duration(milliseconds: at),
         speed: speed,
       ),
     );

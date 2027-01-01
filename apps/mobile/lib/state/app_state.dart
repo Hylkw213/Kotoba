@@ -277,6 +277,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   void setForeground(bool v) {
     if (_foreground == v) return;
     _foreground = v;
+    _syncLivenessTimer();
+    if (_helloTimer != null) {
+      _helloTimer!.cancel();
+      _helloTimer = null;
+      _startHelloTimer(); // at its new pace
+    }
     // A platform network event may have been missed while backgrounded.
     if (v) unawaited(_refreshNetwork());
     unawaited(
@@ -339,8 +345,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final n = network;
     if (n == null || _netSub != null) return;
     _netSub = n.changes.listen(_onNetwork);
-    _livenessTimer ??= Timer.periodic(livenessInterval, (_) => _liveness());
+    _syncLivenessTimer();
     _onNetwork(await n.current());
+  }
+
+  /// Only on screen: in the background nothing is asked, and the timer itself
+  /// would keep waking the processor while a book plays.
+  void _syncLivenessTimer() {
+    if (_foreground && _netSub != null && !_disposed) {
+      _livenessTimer ??= Timer.periodic(livenessInterval, (_) => _liveness());
+    } else {
+      _livenessTimer?.cancel();
+      _livenessTimer = null;
+    }
   }
 
   /// Re-reads the platform's network state, so a missed event (e.g. Android
@@ -559,12 +576,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   DateTime _helloTriedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   void _startHelloTimer() {
-    _helloTimer ??= Timer.periodic(helloRetry, (_) {
-      if (!_foreground &&
-          DateTime.now().difference(_helloTriedAt) < backgroundHelloEvery) {
-        return;
-      }
+    if (_helloTimer != null) return;
+    var wait = helloRetry;
+    if (!_foreground) {
+      final left =
+          backgroundHelloEvery - DateTime.now().difference(_helloTriedAt);
+      if (left > wait) wait = left;
+      // The clock was set back.
+      if (wait > backgroundHelloEvery) wait = backgroundHelloEvery;
+    }
+    _helloTimer = Timer(wait, () {
+      _helloTimer = null;
+      // Connected: whatever ends that starts it again.
+      if (status == ConnStatus.connected && networkUp) return;
       _helloTriedAt = DateTime.now();
+      _startHelloTimer();
       if (!networkUp) unawaited(_refreshNetwork());
       if (status == ConnStatus.connected || !(pool?.isListening ?? false)) {
         return;

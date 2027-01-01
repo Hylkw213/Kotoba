@@ -60,7 +60,7 @@ typedef PeriodicFactory =
 class NowPlayingReporter {
   NowPlayingReporter({
     required this.api,
-    this.heartbeat = const Duration(seconds: 10),
+    this.heartbeat = const Duration(seconds: 25),
     this.requestTimeout = const Duration(seconds: 5),
     this.deviceName,
     PeriodicFactory? periodic,
@@ -72,6 +72,9 @@ class NowPlayingReporter {
   /// The phone's current name, sent with every report so the desktop shows it
   /// even when it paired under an older one.
   final String? Function()? deviceName;
+
+  /// How often while playing. The desktop forgets a phone it hasn't heard
+  /// for 60 s, and counts on by itself in between; each one wakes the radio.
   final Duration heartbeat;
   final Duration requestTimeout;
   final PeriodicFactory _periodic;
