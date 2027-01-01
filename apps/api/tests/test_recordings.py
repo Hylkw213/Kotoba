@@ -92,12 +92,17 @@ def listener(monkeypatch):
     async def run(fn, *args, on_event=None):
         loop = asyncio.get_running_loop()
         stopped = False
+        from_here: list[Exception] = []  # as in `worker.run`, these come out as they are
 
         def report(*e):
             if stopped:
                 raise RuntimeError("stopped")
             if on_event is not None:
-                asyncio.run_coroutine_threadsafe(on_event(*e), loop).result(20)
+                try:
+                    asyncio.run_coroutine_threadsafe(on_event(*e), loop).result(20)
+                except Exception as exc:
+                    from_here.append(exc)
+                    raise
 
         try:
             return await asyncio.to_thread(fn, *args, report)
@@ -105,6 +110,8 @@ def listener(monkeypatch):
             stopped = True
             raise
         except Exception as exc:
+            if from_here:
+                raise from_here[0] from None
             raise worker.JobFailed(str(exc)) from exc
 
     monkeypatch.setattr(worker, "run", run)
@@ -817,3 +824,22 @@ def test_chapter_marks_past_the_end_of_a_file_dont_count(tmp_path, monkeypatch):
 
     monkeypatch.setattr(audio_files.subprocess, "run", marked)
     assert audio_files.probe(tmp_path / "a.wav", "a.wav").chapters == [(0.0, "One")]
+
+
+async def test_the_opening_of_every_audiobook_comes_first(client, slowly, monkeypatch):
+    monkeypatch.setattr(jobs, "OPENING_S", 5)
+    first, second = await book(client), await book(client, name="other.md")
+    await add(client, spoken([*READ, *OTHER]), first)
+    await heard_some(client, first)
+    await add(client, spoken(READ), second)
+    # Being read: its rest goes before that of the older one.
+    async with client.app.state.db.transaction() as tx:
+        await tx.execute("UPDATE documents SET last_active_at = '2999' WHERE id = ?", (second,))
+    await read_by(client, second)
+    row = await client.app.state.recordings.row(first)
+    assert not row["heard"], "the older one was finished first"
+    await read_by(client, first)
+    # It went on where it was: nothing was listened to twice.
+    heard = hear.load_heard(get_docs_dir() / first / "recording")
+    assert [a["to"] for a in heard[:-1]] == [b["from"] for b in heard[1:]]
+    assert [Path(c).parent.name for c in slowly] == [first, second, first]

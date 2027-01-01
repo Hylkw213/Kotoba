@@ -23,7 +23,7 @@ export function inOrder(files: File[]): File[] {
 /** What is being done with it, in a few words, or null when that is over. */
 export function recordingProgress(r: Recording): string | null {
   const pct = r.pct == null ? "" : ` ${Math.round(r.pct)}%`;
-  if (r.status === "waiting") return "Next to listen to";
+  if (r.status === "waiting") return "Waiting for its turn";
   if (r.status === "listening") return r.stage === "downloading" ? `Downloading${pct}` : `Listening${pct}`;
   return r.status === "matching" ? `Almost ready${pct}` : null;
 }

@@ -45,7 +45,9 @@ export function RecordingNotice({ doc }: { doc: Document }) {
   return (
     <Notice status="busy" role="status" onDismiss={hide}>
       {recording.status === "waiting"
-        ? "The audiobook is next in line: Kotoba listens to another one first."
+        ? doc.engine_id === RECORDING && doc.status === "ready"
+          ? "Kotoba has listened to the start of this audiobook. It goes on soon, after another one."
+          : "The audiobook is next in line: Kotoba listens to the start of another one first."
         : recording.stage === "downloading"
           ? `Kotoba is downloading what it needs to listen to your audiobook${pct}. That is only once.`
           : doc.engine_id === RECORDING

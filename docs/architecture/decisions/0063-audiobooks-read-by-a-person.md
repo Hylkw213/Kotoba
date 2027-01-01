@@ -26,6 +26,9 @@ that each have their own audio and word times.
   the two together, so a passage missing on either side does no harm. What was
   misheard doesn't matter: the text shown is the ebook's. The cuts are in the
   quiet between two parts, and nothing the narrator says is cut away.
+- **One is listened to at a time, but each starts soon.** First comes the opening of
+  every audiobook (about six minutes), then the rest of the one that was read last.
+  This is looked at after every stretch of at most ten minutes.
 - **Used by itself, once.** Whoever adds an audiobook wants to hear it: the book
   switches as soon as the place the reader is at can be played. After that the
   voice is the user's choice like any other.

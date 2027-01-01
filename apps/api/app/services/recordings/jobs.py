@@ -56,6 +56,9 @@ SURELY_SAME = 0.5
 # hours), so after this much the next one waits until there is this much more.
 OFTEN_UNTIL_S = 1800
 MORE = 1.25
+# Every audiobook is listened to this far before any goes on, so that each can be
+# started soon. Less than the first three stretches of `hear.py`.
+OPENING_S = 350
 ORIGINALS = "original"
 UPLOADS = "recording-uploads"  # in the data folder: where files wait until all are there
 
@@ -397,12 +400,25 @@ class Recordings:
         await self._publish(doc_id)
 
     async def _next(self) -> aiosqlite.Row | None:
+        """What to listen to now: first the opening of each, then the rest of
+        the book that was read last. Asked again after every stretch."""
         rows = await self.db.execute_fetchall(
             "SELECT r.*, COALESCE(d.language_override, d.language) AS book_language FROM recordings r "
             "JOIN documents d ON d.id = r.document_id "
-            "WHERE r.heard = 0 AND r.error IS NULL AND d.deleted_at IS NULL ORDER BY r.created_at"
+            "WHERE r.heard = 0 AND r.error IS NULL AND d.deleted_at IS NULL "
+            "ORDER BY d.last_active_at DESC NULLS LAST, r.created_at"
         )
-        return next((r for r in rows if r["document_id"] not in self._held), None)
+        rows = [r for r in rows if r["document_id"] not in self._held]
+        openings = [r for r in rows if await self._heard_so_far(r["document_id"]) < OPENING_S]
+        return min(openings, key=lambda r: r["created_at"]) if openings else next(iter(rows), None)
+
+    async def _heard_so_far(self, doc_id: str) -> float:
+        from app.services.recordings import hear
+
+        if doc_id not in self._heard_s:
+            before = await asyncio.to_thread(hear.load_heard, get_docs_dir() / doc_id / FOLDER)
+            self._heard_s[doc_id] = before[-1]["to"] if before else 0.0
+        return self._heard_s[doc_id]
 
     async def _listen(self, row: aiosqlite.Row) -> None:
         from app.services.recordings import hear, work
@@ -413,10 +429,8 @@ class Recordings:
         folder = get_docs_dir() / doc_id / FOLDER
         files = json.loads(row["files_json"])
         total = row["duration_s"] or 1.0
-        before = await asyncio.to_thread(hear.load_heard, folder)
-        self._heard_s[doc_id] = before[-1]["to"] if before else 0.0
-        await self._report(doc_id, "listening", 100 * self._heard_s[doc_id] / total)
-        cut_s = self._heard_s[doc_id]  # what was heard at the last pass of the cutting
+        cut_s = await self._heard_so_far(doc_id)  # what was heard at the last pass of the cutting
+        await self._report(doc_id, "listening", 100 * cut_s / total)
 
         async def on_event(_stage: str, heard_s: float) -> None:
             nonlocal cut_s
@@ -431,6 +445,10 @@ class Recordings:
                 cut_s = heard_s
                 self._to_fit[doc_id] = None
                 self._wake_fit.set()
+            if heard_s < total - 1:
+                first = await self._next()
+                if first is not None and first["document_id"] != doc_id:
+                    raise _AnotherFirst
 
         try:
             done = await worker.run(
@@ -440,6 +458,8 @@ class Recordings:
             )
         except _Gone:
             return  # in the trash: it goes on when it is taken out again
+        except _AnotherFirst:
+            return  # it goes on from here when its turn comes
         if not any(line["words"] for line in await asyncio.to_thread(hear.load_heard, folder)):
             raise NotPossible("Nobody is heard speaking in this recording.")
         await self._set(row, heard=1, language=done["language"], duration_s=done["duration_s"])
@@ -670,6 +690,10 @@ class Recordings:
 
 
 class _Gone(Exception):
+    pass
+
+
+class _AnotherFirst(Exception):
     pass
 
 
