@@ -14,11 +14,9 @@ import 'player_test.dart' show FakeBackend, makeController;
 import 'widget_test.dart' show makeDeps;
 
 void main() {
-  testWidgets('remote sheet and desktop bar use the configured skip '
-      'intervals for icons and commands', (t) async {
+  testWidgets('remote sheet and desktop bar skip 15 s, and the sheet '
+      'has no chapter buttons', (t) async {
     final base = await makeDeps(ConnStatus.connected);
-    await base.app.desktopStore.saveSkipBackS(10);
-    await base.app.desktopStore.saveSkipForwardS(45);
     final host = PlayerHost(
       app: base.app,
       store: PlayerStore(await SharedPreferences.getInstance()),
@@ -70,20 +68,19 @@ void main() {
 
     // The bar's forward button.
     await t.tap(find.byKey(const Key('desktop-skip')));
-    expect(api.posted.last, {'action': 'skip', 'delta_ms': 45000});
+    expect(api.posted.last, {'action': 'skip', 'delta_ms': 15000});
 
     await t.tap(find.byKey(const Key('open-remote')));
     await t.pumpAndSettle();
-    expect(find.byTooltip('Back 10 seconds'), findsOneWidget);
-    expect(find.byTooltip('Forward 45 seconds'), findsWidgets);
-    expect(find.byIcon(Icons.replay_10_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.forward_30_rounded), findsNothing);
-    expect(find.byIcon(Icons.replay_30_rounded), findsNothing);
+    expect(find.byTooltip('Back 15 seconds'), findsOneWidget);
+    expect(find.byTooltip('Forward 15 seconds'), findsWidgets);
+    expect(find.byTooltip('Previous chapter'), findsNothing);
+    expect(find.byTooltip('Next chapter'), findsNothing);
 
     await t.tap(find.byKey(const Key('remote-back')));
-    expect(api.posted.last, {'action': 'skip', 'delta_ms': -10000});
+    expect(api.posted.last, {'action': 'skip', 'delta_ms': -15000});
     await t.tap(find.byKey(const Key('remote-forward')));
-    expect(api.posted.last, {'action': 'skip', 'delta_ms': 45000});
+    expect(api.posted.last, {'action': 'skip', 'delta_ms': 15000});
   });
 
   testWidgets('sleep sheet offers the desktop presets and fits a small '

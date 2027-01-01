@@ -405,6 +405,49 @@ void main() {
       expect(find.byKey(const Key('back-to-current')), findsNothing);
     });
 
+    testWidgets('Back to current can be put away, and is still there, small', (
+      tester,
+    ) async {
+      final (_, b, _) = await open(tester, heightPx: 2400);
+      Future<void> scroll() async {
+        await tester.drag(
+          find.byKey(const Key('read-along-list')),
+          const Offset(0, -40),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      const big = Key('back-to-current');
+      const small = Key('back-to-current-small');
+      await scroll();
+      expect(find.byKey(small), findsNothing);
+      final hide = tester.getCenter(
+        find.byKey(const Key('back-to-current-hide')),
+      );
+      await tester.tapAt(hide);
+      await tester.pumpAndSettle();
+      expect(find.byKey(big), findsNothing);
+      expect(find.byKey(small), findsOneWidget);
+      expect(tester.getRect(find.byKey(small)).contains(hide), isFalse);
+
+      // Reading on, also while the voice goes on, leaves it small.
+      await scroll();
+      b.emitPosition(13000);
+      await tester.pumpAndSettle();
+      expect(find.byKey(big), findsNothing);
+
+      // It was a slip: the small one goes back all the same.
+      await tester.tap(find.byKey(small));
+      await tester.pumpAndSettle();
+      expect(find.byKey(small), findsNothing);
+      expect(find.byKey(big), findsNothing);
+
+      // The next time it is the whole button again.
+      await scroll();
+      expect(find.byKey(big), findsOneWidget);
+      expect(find.byKey(small), findsNothing);
+    });
+
     testWidgets('offline with no saved text: polite message, player works', (
       tester,
     ) async {

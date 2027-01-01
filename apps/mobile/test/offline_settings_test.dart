@@ -53,27 +53,42 @@ void main() {
   });
 
   test('offline changes apply at once and are kept as pending', () async {
-    await app.setSkipBackS(45);
+    await app.setStartAtBody(false);
     await app.setAutoRewind(false);
-    expect(app.skipBackS, 45);
+    expect(app.startAtBody, isFalse);
     expect(app.autoRewind, isFalse);
-    expect(app.pendingSettings, {'skip_back_s', 'auto_rewind'});
+    expect(app.pendingSettings, {'start_at_body', 'auto_rewind'});
   });
 
   test('on reconnect: pending changes go first, the rest is read', () async {
-    await app.setSkipBackS(45);
-    api.desktop['skip_forward_s'] = 60; // changed on the desktop meanwhile
-    api.desktop['skip_back_s'] = 10; // older than the phone's change
+    await app.setAutoRewind(false);
+    api.desktop['start_at_body'] = false; // changed on the desktop meanwhile
     app
       ..api = api
       ..online = true;
     await app.syncSettings();
     expect(api.puts, [
-      {'skip_back_s': 45},
+      {'auto_rewind': false},
     ]);
-    expect(api.desktop['skip_back_s'], 45);
-    expect(app.skipBackS, 45);
-    expect(app.skipForwardS, 60);
+    expect(app.autoRewind, isFalse);
+    expect(app.startAtBody, isFalse);
+    expect(app.pendingSettings, isEmpty);
+  });
+
+  test('a skip time an older version left pending is not sent, and does not '
+      'hold up the rest', () async {
+    SharedPreferences.setMockInitialValues({
+      'settings_pending': ['auto_rewind', 'skip_back_s'],
+      'auto_rewind': false,
+      'skip_back_s': 45,
+    });
+    app = _App(await SharedPreferences.getInstance())
+      ..api = api
+      ..online = true;
+    await app.syncSettings();
+    expect(api.puts, [
+      {'auto_rewind': false},
+    ]);
     expect(app.pendingSettings, isEmpty);
   });
 
@@ -107,7 +122,7 @@ void main() {
   );
 
   test('forgetting the desktop drops its pending changes', () async {
-    await app.setSkipForwardS(10);
+    await app.setAutoRewind(false);
     await app.forget();
     expect(app.pendingSettings, isEmpty);
   });

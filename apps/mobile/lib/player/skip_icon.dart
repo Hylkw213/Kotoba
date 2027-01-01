@@ -1,25 +1,15 @@
 import 'package:flutter/material.dart';
 
-/// The skip button icon for [seconds] (10, 15, 30, 45 or 60): the matching
-/// Material icon where one exists (10, 30), else the plain circular arrow
-/// with the number drawn small in its centre.
+import 'logic/skip.dart';
+
+/// The skip button icon: the circular arrow with the seconds ([skipSeconds])
+/// drawn small in its centre.
 class SkipIcon extends StatelessWidget {
-  const SkipIcon({super.key, required this.seconds, required this.forward});
-  final int seconds;
+  const SkipIcon({super.key, required this.forward});
   final bool forward;
 
   @override
   Widget build(BuildContext context) {
-    switch (seconds) {
-      case 10:
-        return Icon(
-          forward ? Icons.forward_10_rounded : Icons.replay_10_rounded,
-        );
-      case 30:
-        return Icon(
-          forward ? Icons.forward_30_rounded : Icons.replay_30_rounded,
-        );
-    }
     final size = IconTheme.of(context).size ?? 24;
     return Stack(
       alignment: Alignment.center,
@@ -34,7 +24,7 @@ class SkipIcon extends StatelessWidget {
         Padding(
           padding: EdgeInsets.only(top: size * 0.08),
           child: Text(
-            '$seconds',
+            '$skipSeconds',
             key: const Key('skip-icon-number'),
             // Sized to the icon, not the reader's font size: it must fit
             // inside the arrow's circle.

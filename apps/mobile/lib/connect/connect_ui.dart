@@ -7,6 +7,7 @@ import '../deps.dart';
 import '../player/logic/timeline_map.dart' show formatHms;
 import '../widgets/cover.dart';
 import '../player/logic/speed.dart';
+import '../player/logic/skip.dart';
 import '../player/skip_icon.dart';
 import 'connect_service.dart';
 import '../ui/ui.dart';
@@ -75,7 +76,6 @@ class DesktopBar extends StatelessWidget {
 
   Widget _bar(BuildContext context, ConnectService connect) {
     final d = connect.desktop!;
-    final fwd = Deps.of(context).app.skipForwardS;
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final pos = connect.desktopPositionMs();
@@ -163,11 +163,11 @@ class DesktopBar extends StatelessWidget {
                     ),
                     IconButton(
                       key: const Key('desktop-skip'),
-                      tooltip: 'Forward $fwd seconds',
-                      icon: SkipIcon(seconds: fwd, forward: true),
+                      tooltip: 'Forward $skipSeconds seconds',
+                      icon: const SkipIcon(forward: true),
                       onPressed: () => connect.sendToDesktop({
                         'action': 'skip',
-                        'delta_ms': fwd * 1000,
+                        'delta_ms': skipSeconds * 1000,
                       }),
                     ),
                   ],
@@ -223,9 +223,6 @@ class _RemoteSheetState extends State<_RemoteSheet> {
           });
           return const SizedBox.shrink();
         }
-        final app = Deps.of(context).app;
-        final back = app.skipBackS;
-        final fwd = app.skipForwardS;
         final cs = Theme.of(context).colorScheme;
         final tt = Theme.of(context).textTheme;
         return _Ticking(
@@ -308,21 +305,12 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         IconButton(
-                          key: const Key('remote-prev-chapter'),
-                          tooltip: 'Previous chapter',
-                          icon: const Icon(Icons.skip_previous_rounded),
-                          onPressed: () => _c.sendToDesktop({
-                            'action': 'chapter',
-                            'delta': -1,
-                          }),
-                        ),
-                        IconButton(
                           key: const Key('remote-back'),
-                          tooltip: 'Back $back seconds',
-                          icon: SkipIcon(seconds: back, forward: false),
+                          tooltip: 'Back $skipSeconds seconds',
+                          icon: const SkipIcon(forward: false),
                           onPressed: () => _c.sendToDesktop({
                             'action': 'skip',
-                            'delta_ms': -back * 1000,
+                            'delta_ms': -skipSeconds * 1000,
                           }),
                         ),
                         PlayButton(
@@ -335,20 +323,11 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                         ),
                         IconButton(
                           key: const Key('remote-forward'),
-                          tooltip: 'Forward $fwd seconds',
-                          icon: SkipIcon(seconds: fwd, forward: true),
+                          tooltip: 'Forward $skipSeconds seconds',
+                          icon: const SkipIcon(forward: true),
                           onPressed: () => _c.sendToDesktop({
                             'action': 'skip',
-                            'delta_ms': fwd * 1000,
-                          }),
-                        ),
-                        IconButton(
-                          key: const Key('remote-next-chapter'),
-                          tooltip: 'Next chapter',
-                          icon: const Icon(Icons.skip_next_rounded),
-                          onPressed: () => _c.sendToDesktop({
-                            'action': 'chapter',
-                            'delta': 1,
+                            'delta_ms': skipSeconds * 1000,
                           }),
                         ),
                       ],

@@ -468,8 +468,6 @@ class PlayerHost extends ChangeNotifier
       nowPlaying: nowPlaying,
       onStartedPlaying: () => onStartedPlaying?.call(),
       autoRewindEnabled: () => app.autoRewind,
-      skipBackSeconds: () => app.skipBackS,
-      skipForwardSeconds: () => app.skipForwardS,
       shakeToExtendEnabled: () => app.shakeToExtend,
       accelerometer: _accelerometer,
       textSource: ApiTextSource(
@@ -662,8 +660,6 @@ class PlayerHost extends ChangeNotifier
       nowPlaying: own == null ? nowPlaying : null,
       onStartedPlaying: () => onStartedPlaying?.call(),
       autoRewindEnabled: () => app.autoRewind,
-      skipBackSeconds: () => app.skipBackS,
-      skipForwardSeconds: () => app.skipForwardS,
       shakeToExtendEnabled: () => app.shakeToExtend,
       accelerometer: _accelerometer,
       textSource: text,

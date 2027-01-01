@@ -240,8 +240,7 @@ void main() {
     await tab('Settings');
     expect(find.text('Looking for your computer…'), findsOneWidget);
     await tap(key('listening-settings'));
-    await tap(key('skip-back-pick'));
-    await tap(find.text('10 seconds').last);
+    await tap(key('auto-rewind'));
     expect(find.text('Sent to your computer when in reach'), findsOneWidget);
     await tap(find.byTooltip('Back'));
 
@@ -249,32 +248,23 @@ void main() {
     await tab('Downloads');
     await tap(key('book-$full'), 2500);
     expect(key('play-pause'), findsOneWidget);
-    expect(
-      t.widget<IconButton>(key('skip-back')).tooltip,
-      'Back 10 seconds', // the setting changed offline applies
-    );
     await setPlaying(true);
     final a = elapsed();
     await wait(4000);
     expect(elapsed(), greaterThan(a), reason: 'playback advances');
     expect(key('stream-status'), findsNothing);
 
-    // Skip forward 30 s, back 10 s.
+    // Skip forward 15 s, and back.
     var before = elapsed();
     await tap(key('skip-fwd'), 1500);
-    expect(elapsed(), greaterThanOrEqualTo(before + 25));
+    expect(elapsed(), greaterThanOrEqualTo(before + 12));
     before = elapsed();
     await tap(key('skip-back'), 1500);
     expect(elapsed(), lessThan(before));
 
-    // Chapters: pick from the list; next; previous right after it (within
-    // 3 s of the chapter start) goes back a chapter.
+    // Chapters: picked from the list.
     await tap(key('chapters'), 1000);
     await tap(key('chapter-0'), 1500);
-    expect(chapter(), 'Opening');
-    await tap(key('next-chapter'), 1000);
-    expect(chapter(), 'Middle');
-    await tap(key('prev-chapter'), 1000);
     expect(chapter(), 'Opening');
     await tap(key('chapters'), 1000);
     await tap(key('chapter-2'), 1500);

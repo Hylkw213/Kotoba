@@ -83,11 +83,14 @@ class DesktopStore {
   Future<void> saveDesktopVersion(String v) => _prefs.setString(_versionKey, v);
 
   /// Desktop settings changed on the phone while the desktop was out of
-  /// reach ('auto_rewind', 'skip_back_s', ...): sent to it on reconnect,
-  /// before its own values are read back.
+  /// reach ([_shared]): sent to it on reconnect, before its own values are
+  /// read back. Others, left by an older version of the app, are ignored.
+  static const _shared = {'auto_rewind', 'start_at_body'};
   static const _pendingKey = 'settings_pending';
   Set<String> get pendingSettings =>
-      (_prefs.getStringList(_pendingKey) ?? const []).toSet();
+      (_prefs.getStringList(_pendingKey) ?? const []).toSet().intersection(
+        _shared,
+      );
   Future<void> savePendingSettings(Set<String> keys) => keys.isEmpty
       ? _prefs.remove(_pendingKey)
       : _prefs.setStringList(_pendingKey, keys.toList()..sort());
@@ -115,13 +118,6 @@ class DesktopStore {
   /// offline (default on until the desktop says otherwise).
   bool get autoRewind => _prefs.getBool('auto_rewind') ?? true;
   Future<void> saveAutoRewind(bool v) => _prefs.setBool('auto_rewind', v);
-
-  /// The desktop's global skip back / forward seconds (10/15/30/45/60),
-  /// cached so the buttons, notification and lock screen work offline.
-  int get skipBackS => _prefs.getInt('skip_back_s') ?? 15;
-  int get skipForwardS => _prefs.getInt('skip_forward_s') ?? 30;
-  Future<void> saveSkipBackS(int v) => _prefs.setInt('skip_back_s', v);
-  Future<void> saveSkipForwardS(int v) => _prefs.setInt('skip_forward_s', v);
 
   /// Phone-only (never synced): a shake extends the running sleep timer.
   bool get shakeToExtend => _prefs.getBool('shake_to_extend') ?? true;

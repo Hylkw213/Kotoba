@@ -124,15 +124,11 @@ Future<PlayerController> makeController(
   Future<DocSummary?> Function()? fetchDoc,
   Timeline? tl = timeline,
   Map<String, Object> prefsInit = const {},
-  int Function()? skipBackSeconds,
-  int Function()? skipForwardSeconds,
   DateTime Function()? now,
 }) async {
   SharedPreferences.setMockInitialValues(prefsInit);
   final store = PlayerStore(await SharedPreferences.getInstance());
   final c = PlayerController(
-    skipBackSeconds: skipBackSeconds,
-    skipForwardSeconds: skipForwardSeconds,
     now: now,
     download: download,
     backend: b,
@@ -183,29 +179,21 @@ void main() {
     expect(b.playing, isFalse);
   });
 
-  testWidgets('skip +-30 s and chapter buttons', (tester) async {
+  testWidgets('15 s back and forward, and no chapter buttons', (tester) async {
     final b = FakeBackend();
-    final c = await makeController(
-      b,
-      skipBackSeconds: () => 30,
-      skipForwardSeconds: () => 30,
-    );
+    final c = await makeController(b);
     await openScreen(tester, c);
+    expect(find.byTooltip('Back 15 seconds'), findsOneWidget);
+    expect(find.byTooltip('Forward 15 seconds'), findsOneWidget);
+    expect(c.hasChapters, isTrue);
+    expect(find.byTooltip('Previous chapter'), findsNothing);
+    expect(find.byTooltip('Next chapter'), findsNothing);
     await tester.tap(find.byKey(const Key('skip-fwd')));
     await tester.pump();
-    expect(b.position, const Duration(seconds: 30)); // clamped to duration
+    expect(b.position, const Duration(seconds: 15));
     await tester.tap(find.byKey(const Key('skip-back')));
     await tester.pump();
     expect(b.position, Duration.zero);
-    await tester.tap(find.byKey(const Key('next-chapter')));
-    await tester.pump();
-    expect(b.position, const Duration(seconds: 10));
-    await tester.tap(find.byKey(const Key('prev-chapter')));
-    await tester.pump();
-    expect(
-      b.position,
-      Duration.zero,
-    ); // at a chapter start: goes to the previous one
   });
 
   testWidgets('speed and sleep stay on screen and show what is set', (

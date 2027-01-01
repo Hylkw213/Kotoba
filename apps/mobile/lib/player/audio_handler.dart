@@ -17,7 +17,6 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
   bool? _lastPlaying;
   double? _lastSpeed;
   AudioProcessingState? _lastProcessing;
-  bool? _lastChapters;
   int _publishedMs = 0;
   final Stopwatch _since = Stopwatch();
 
@@ -84,8 +83,7 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
     _c?.removeListener(_sync);
     _c = controller;
     _art = _artDoc = null;
-    _lastTitle = _lastPlaying = _lastSpeed = _lastProcessing = _lastChapters =
-        null;
+    _lastTitle = _lastPlaying = _lastSpeed = _lastProcessing = null;
     if (controller == null) {
       playbackState.add(
         PlaybackState(processingState: AudioProcessingState.idle),
@@ -149,38 +147,29 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
     if (c.playing == _lastPlaying &&
         speed == _lastSpeed &&
         processing == _lastProcessing &&
-        c.hasChapters == _lastChapters &&
         !drifted) {
       return;
     }
     _lastPlaying = c.playing;
     _lastSpeed = speed;
     _lastProcessing = processing;
-    _lastChapters = c.hasChapters;
     _publishedMs = c.positionMs;
     _since
       ..reset()
       ..start();
-    final chapters = c.hasChapters;
     playbackState.add(
       PlaybackState(
         controls: [
-          if (chapters) MediaControl.skipToPrevious,
           MediaControl.rewind,
           if (c.playing) MediaControl.pause else MediaControl.play,
           MediaControl.fastForward,
-          if (chapters) MediaControl.skipToNext,
         ],
         systemActions: const {
           MediaAction.seek,
           MediaAction.rewind,
           MediaAction.fastForward,
-          MediaAction.skipToNext,
-          MediaAction.skipToPrevious,
         },
-        androidCompactActionIndices: chapters
-            ? const [1, 2, 3]
-            : const [0, 1, 2],
+        androidCompactActionIndices: const [0, 1, 2],
         processingState: processing,
         playing: c.playing,
         updatePosition: Duration(milliseconds: c.positionMs),
@@ -251,17 +240,17 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
   @override
   Future<void> seek(Duration position) async =>
       _c?.seekTo(position.inMilliseconds);
-  // The notification, lock-screen and Bluetooth skip actions all land here;
-  // the controller reads the current skip settings at each call, so the
-  // config's fixed intervals (unused, these are overridden) don't matter.
+  // The notification, lock-screen and Bluetooth skip actions all land here.
   @override
   Future<void> fastForward() async => _c?.forward();
   @override
   Future<void> rewind() async => _c?.rewind();
+  // A headset's or car's next / previous keys: the same 15 seconds, never a
+  // chapter.
   @override
-  Future<void> skipToNext() async => _c?.nextChapter();
+  Future<void> skipToNext() => fastForward();
   @override
-  Future<void> skipToPrevious() async => _c?.previousChapter();
+  Future<void> skipToPrevious() => rewind();
   @override
   Future<void> setSpeed(double speed) async => _c?.setSpeed(speed);
 

@@ -362,14 +362,14 @@ offline too: the change reaches the desktop the next time the phone
 connects (and wins over a change made on the desktop meanwhile).
 
 **Skip buttons**: the player bar has a skip-back and a skip-forward button
-either side of play/pause (the arrow shows the number of seconds), and the
-phone player has the same pair; `J` / `L` do the same on the desktop. The
-notification, lock screen, Bluetooth buttons and the OS media keys use them too. Choose
-10, 15, 30, 45 or 60 seconds for each direction (defaults 15 back, 30
-forward) under **Skip back** / **Skip forward** in Settings (Playback
-on the desktop, Listening on the phone). They are global settings
-(`skip_back_s`, `skip_forward_s`), applied at once, and cached on the phone
-so they work, and can be changed, offline (like auto-rewind). Skipping moves by seconds of real listening time, so
+either side of play/pause (the arrow shows the number of seconds); `J` / `L`
+and the OS media keys do the same on the desktop. Choose 10, 15, 30, 45 or 60
+seconds for each direction (defaults 15 back, 30 forward) under **Skip back**
+/ **Skip forward** in Settings, Playback. They are global settings
+(`skip_back_s`, `skip_forward_s`), applied at once. The phone always skips 15
+seconds, back or forward: in the player, the notification, on the lock screen
+and with a headset's or car's next / previous buttons. None of them changes
+chapter; for that, open the player and pick one under **Chapters**. Skipping moves by seconds of real listening time, so
 at 2x a 30 s skip covers a minute of the book.
 
 ## Learning a language
@@ -880,6 +880,9 @@ phone's screen stays on, so it doesn't go dark while you read: for up to
 the 15 minutes over), so a phone left playing overnight still goes dark.
 Pause, hide the text (**Text**) or close the player and the screen turns off
 as usual.
+
+Scroll the text away from the voice and **Back to current** appears under it.
+Its **×** makes it a small button in the corner, which still takes you back.
 
 The app is `Kotoba-<version>.apk` in the same GitHub Release as the desktop
 packages, in every release after 1.1. After that it updates from inside:
