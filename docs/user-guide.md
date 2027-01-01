@@ -881,7 +881,8 @@ the 15 minutes over), so a phone left playing overnight still goes dark.
 Pause, hide the text (**Text**) or close the player and the screen turns off
 as usual.
 
-Scroll the text away from the voice and **Back to current** appears under it.
+Scroll the text away from the voice and **Back to current** appears under it,
+once you have played the book since opening it: if you only read, it stays away.
 Its **×** makes it a small button in the corner, which still takes you back.
 
 The app is `Kotoba-<version>.apk` in the same GitHub Release as the desktop

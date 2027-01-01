@@ -6,4 +6,4 @@
   gone with them.
 - **Phone: put "Back to current" away** with its **×** while you read somewhere
   else in the book. A small button stays in the corner, so you can still go
-  back.
+  back. If you only read and never press play, it doesn't show at all.

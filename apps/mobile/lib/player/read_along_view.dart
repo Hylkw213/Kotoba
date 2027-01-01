@@ -91,6 +91,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
       p?.entry,
       p?.sentence,
       p?.word,
+      c.hasPlayed,
     );
   }
 
@@ -272,6 +273,10 @@ class _ReadAlongViewState extends State<ReadAlongView> {
       })
       ..scheduleFrame();
   }
+
+  /// Scrolled away from the voice. Someone who only reads has no voice to go
+  /// back to: nothing until the book has been played since it was opened.
+  bool get _away => !_follow && c.hasPlayed;
 
   void _backToCurrent() {
     setState(() => _follow = true);
@@ -665,7 +670,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                   ),
                 ),
               ),
-              if (!_follow && _backSmall)
+              if (_away && _backSmall)
                 PositionedDirectional(
                   end: Space.s3,
                   bottom: Space.s3,
@@ -714,7 +719,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
               : const Duration(milliseconds: 200),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
-          child: _follow || _backSmall
+          child: !_away || _backSmall
               ? const SizedBox(width: double.infinity)
               : Padding(
                   padding: const EdgeInsets.symmetric(vertical: Space.s3),
