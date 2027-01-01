@@ -16,6 +16,7 @@ import 'logic/left_off.dart';
 import 'logic/phone_clock.dart';
 import 'logic/position_guard.dart';
 import 'logic/shake_detector.dart';
+import 'logic/skip.dart';
 import 'logic/sleep_timer.dart';
 import 'logic/sync_decision.dart';
 import 'logic/timeline_map.dart';
@@ -43,8 +44,6 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     this.onClosed,
     this.preparedVoice,
     this.autoRewindEnabled,
-    this.skipBackSeconds,
-    this.skipForwardSeconds,
     this.shakeToExtendEnabled,
     this.accelerometer,
     TextSource? textSource,
@@ -95,12 +94,6 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
   /// `auto_rewind` setting, cached on the phone). Null: off.
   final bool Function()? autoRewindEnabled;
 
-  /// The skip back / forward intervals in seconds (the global settings,
-  /// cached on the phone), read at each skip so a change applies at once.
-  /// Null: the defaults, 15 back / 30 forward.
-  final int Function()? skipBackSeconds;
-  final int Function()? skipForwardSeconds;
-
   /// Whether a shake extends the sleep timer (the phone-only "Shake to
   /// extend" setting), read live. Null: off.
   final bool Function()? shakeToExtendEnabled;
@@ -115,10 +108,6 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
   int shakeExtensions = 0;
   StreamSubscription<AccelSample>? _shakeSub;
   final _shakeDetector = ShakeDetector();
-
-  Duration get skipBack => Duration(seconds: skipBackSeconds?.call() ?? 15);
-  Duration get skipForward =>
-      Duration(seconds: skipForwardSeconds?.call() ?? 30);
 
   /// Pause/seek bookkeeping for auto-rewind; see [_applyAutoRewind].
   final _resume = ResumeTracker();
@@ -759,9 +748,11 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
   }
 
   Future<void> skipBy(Duration d) => seekTo(positionMs + d.inMilliseconds);
-  Future<void> forward() => skipBy(skipForward);
-  Future<void> rewind() => skipBy(-skipBack);
+  Future<void> forward() => skipBy(const Duration(seconds: skipSeconds));
+  Future<void> rewind() => skipBy(const Duration(seconds: -skipSeconds));
 
+  /// Only for the computer's remote control: the phone itself has no button
+  /// or key that changes chapter.
   Future<void> nextChapter() async {
     final t = map?.nextChapterStartMs(positionMs);
     if (t != null) await seekTo(t);

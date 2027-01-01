@@ -25,8 +25,6 @@ class ListeningSettingsScreen extends StatelessWidget {
         children: [
           GroupCard(
             children: [
-              SkipIntervalTile(app: app, forward: false),
-              SkipIntervalTile(app: app, forward: true),
               AutoRewindTile(app: app),
               StartAtBodyTile(app: app),
               ShakeToExtendTile(app: app),
@@ -131,48 +129,6 @@ class AutoRewindTile extends StatelessWidget {
         onChanged: (v) =>
             saveSetting(context, () => (save ?? app.setAutoRewind)(v)),
       ),
-    );
-  }
-}
-
-/// "Skip back" / "Skip forward": the desktop's `skip_back_s` /
-/// `skip_forward_s` (10, 15, 30, 45 or 60 s; [AppState.skipBackS] /
-/// [AppState.skipForwardS]); changeable offline.
-class SkipIntervalTile extends StatelessWidget {
-  const SkipIntervalTile({
-    super.key,
-    required this.app,
-    required this.forward,
-    this.save,
-  });
-  final AppState app;
-  final bool forward;
-
-  /// Test seam; defaults to [AppState.setSkipBackS] / [AppState.setSkipForwardS].
-  final Future<void> Function(int)? save;
-
-  static const options = [10, 15, 30, 45, 60];
-
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: app,
-      builder: (context, _) {
-        final value = forward ? app.skipForwardS : app.skipBackS;
-        final key = forward ? 'skip_forward_s' : 'skip_back_s';
-        return ChoiceTile<int>(
-          key: Key(forward ? 'skip-forward-pick' : 'skip-back-pick'),
-          title: forward ? 'Skip forward' : 'Skip back',
-          subtitle: _sharedSubtitle(app, key),
-          value: value,
-          options: {for (final s in options) s: '$s seconds'},
-          onChanged: (v) => saveSetting(
-            context,
-            () =>
-                (save ?? (forward ? app.setSkipForwardS : app.setSkipBackS))(v),
-          ),
-        );
-      },
     );
   }
 }

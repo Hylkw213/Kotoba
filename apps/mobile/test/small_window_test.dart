@@ -198,7 +198,7 @@ void main() {
   testWidgets('reading along: the extra controls are folded until asked for', (
     tester,
   ) async {
-    const extra = ['seek', 'sleep', 'prev-chapter', 'next-chapter'];
+    const extra = ['seek', 'sleep'];
     final (c, b) = await open(tester);
     b.emitPosition(20000);
     await tester.pump();

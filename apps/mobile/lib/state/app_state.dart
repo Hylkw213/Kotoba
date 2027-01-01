@@ -146,11 +146,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  /// Skip back / forward seconds. The player buttons, notification, lock
-  /// screen and Bluetooth all read these live.
-  int get skipBackS => desktopStore.skipBackS;
-  int get skipForwardS => desktopStore.skipForwardS;
-
   /// "Start books at the first chapter" (where a book never opened begins;
   /// the desktop applies it).
   bool get startAtBody => desktopStore.startAtBody;
@@ -170,16 +165,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await _changed('auto_rewind');
   }
 
-  Future<void> setSkipBackS(int v) async {
-    await desktopStore.saveSkipBackS(v);
-    await _changed('skip_back_s');
-  }
-
-  Future<void> setSkipForwardS(int v) async {
-    await desktopStore.saveSkipForwardS(v);
-    await _changed('skip_forward_s');
-  }
-
   Future<void> setStartAtBody(bool v) async {
     await desktopStore.saveStartAtBody(v);
     await _changed('start_at_body');
@@ -195,8 +180,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Object _localSetting(String key) => switch (key) {
     'auto_rewind' => autoRewind,
-    'skip_back_s' => skipBackS,
-    'skip_forward_s' => skipForwardS,
     'start_at_body' => startAtBody,
     _ => throw ArgumentError(key),
   };
@@ -252,18 +235,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       j['auto_rewind'] as bool?,
       autoRewind,
       desktopStore.saveAutoRewind,
-    );
-    await take<int>(
-      'skip_back_s',
-      (j['skip_back_s'] as num?)?.toInt(),
-      skipBackS,
-      desktopStore.saveSkipBackS,
-    );
-    await take<int>(
-      'skip_forward_s',
-      (j['skip_forward_s'] as num?)?.toInt(),
-      skipForwardS,
-      desktopStore.saveSkipForwardS,
     );
     await take<bool>(
       'start_at_body',

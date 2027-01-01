@@ -21,6 +21,7 @@ import 'voice_sheet.dart';
 import 'player_route.dart';
 import 'player_host.dart';
 import 'reading_sheet.dart';
+import 'logic/skip.dart';
 import 'logic/speed.dart';
 import 'skip_icon.dart';
 import 'turtle_button.dart';
@@ -989,19 +990,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _skipBackButton() => TouchIconButton(
     key: const Key('skip-back'),
-    tooltip: 'Back ${c.skipBack.inSeconds} seconds',
+    tooltip: 'Back $skipSeconds seconds',
     iconSize: 28,
     size: 44,
-    icon: SkipIcon(seconds: c.skipBack.inSeconds, forward: false),
+    icon: const SkipIcon(forward: false),
     onPressed: c.rewind,
   );
 
   Widget _skipForwardButton() => TouchIconButton(
     key: const Key('skip-fwd'),
-    tooltip: 'Forward ${c.skipForward.inSeconds} seconds',
+    tooltip: 'Forward $skipSeconds seconds',
     iconSize: 28,
     size: 44,
-    icon: SkipIcon(seconds: c.skipForward.inSeconds, forward: true),
+    icon: const SkipIcon(forward: true),
     onPressed: c.forward,
   );
 
@@ -1079,27 +1080,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             ?turtle,
-            TouchIconButton(
-              key: const Key('prev-chapter'),
-              tooltip: 'Previous chapter',
-              iconSize: 24,
-              size: 44,
-              icon: const Icon(Icons.skip_previous_rounded),
-              onPressed: c.hasChapters ? c.previousChapter : null,
-            ),
             _skipBackButton(),
             gap,
             _playButton(cs),
             gap,
             _skipForwardButton(),
-            TouchIconButton(
-              key: const Key('next-chapter'),
-              tooltip: 'Next chapter',
-              iconSize: 24,
-              size: 44,
-              icon: const Icon(Icons.skip_next_rounded),
-              onPressed: c.hasChapters ? c.nextChapter : null,
-            ),
             if (turtle != null) const SizedBox(width: 48), // Play in the middle
           ],
         ),

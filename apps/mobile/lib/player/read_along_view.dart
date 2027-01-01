@@ -16,7 +16,7 @@ import '../protocol/models.dart' show ApiException;
 import '../protocol/text_models.dart';
 import '../state/reading_settings.dart';
 import '../theme/kotoba_theme.dart' show sentenceHighlight, wordHighlight;
-import '../ui/ui.dart' show showMessage;
+import '../ui/ui.dart';
 import 'book_image.dart';
 import 'logic/read_along.dart';
 import 'player_controller.dart';
@@ -66,6 +66,11 @@ class _ReadAlongViewState extends State<ReadAlongView> {
   int _base = -1;
   final _currentKey = GlobalKey();
   bool _follow = true;
+
+  /// "Back to current" was put away: a small button in the corner is left,
+  /// so a slip of the finger costs nothing. Until the next time the text is
+  /// scrolled away from the voice.
+  bool _backSmall = false;
   int _lastEntry = -1;
   int _lastSentence = -1;
   bool _scrollQueued = false;
@@ -513,140 +518,165 @@ class _ReadAlongViewState extends State<ReadAlongView> {
     return Column(
       children: [
         Expanded(
-          child: NotificationListener<ScrollUpdateNotification>(
-            onNotification: (n) {
-              // A finger moving the list (not our own scrolling, nor a tap
-              // while that is going on) stops following.
-              if (n.dragDetails != null && _follow) {
-                setState(() => _follow = false);
-              }
-              return false;
-            },
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (n) {
-                if (n.depth == 0) {
-                  widget.onScrolled?.call(n.metrics.pixels > 32);
-                }
-                return false;
-              },
-              // Text fades out under the header and above the controls
-              // instead of being clipped hard.
-              child: ShaderMask(
-                blendMode: BlendMode.dstIn,
-                shaderCallback: (r) => LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: const [
-                    Colors.transparent,
-                    Colors.black,
-                    Colors.black,
-                    Colors.transparent,
-                  ],
-                  stops: [
-                    0,
-                    (28 / r.height).clamp(0.0, 0.3),
-                    (1 - 20 / r.height).clamp(0.7, 1.0),
-                    1,
-                  ],
-                ).createShader(r),
-                child: LayoutBuilder(
-                  builder: (context, box) => ListView.builder(
-                    // A new list (scrolled to its top) each time the small
-                    // window's list starts over.
-                    key: widget.small
-                        ? ValueKey('read-along-small-$first')
-                        : const Key('read-along-list'),
-                    controller: _scroll,
-                    // Lines no wider than 680 (centred) on a tablet or in
-                    // landscape; the whole width still scrolls.
-                    padding: EdgeInsets.fromLTRB(
-                      math.max(side, (box.maxWidth - 680) / Space.s1),
-                      Space.s8,
-                      math.max(side, (box.maxWidth - 680) / Space.s1),
-                      Space.s11,
-                    ),
-                    itemCount:
-                        idx.entries.length -
-                        first +
-                        (idx.trailingImages.isEmpty || widget.small ? 0 : 1),
-                    itemBuilder: (context, item) {
-                      final i = first + item; // the entry
-                      // Pictures after the last chunk of text.
-                      if (i == idx.entries.length) {
-                        return _images(context, idx.trailingImages);
-                      }
-                      final e = idx.entries[i];
-                      final isCur = cur != null && cur.entry == i;
-                      // The current-text key sits on the text alone, so
-                      // following playback scrolls to the words, not to the
-                      // pictures above them.
-                      return Column(
-                        key: ValueKey(e.id),
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _images(context, e.imagesBefore),
-                          KeyedSubtree(
-                            key: isCur ? _currentKey : null,
-                            child: Padding(
-                              padding: EdgeInsets.only(
-                                bottom: e.chunk.isHeading ? Space.s5 : Space.s6,
-                              ),
-                              child: _ChunkText(
-                                text: e.chunk.text,
-                                sentences: e.sentences,
-                                styles: e.styles,
-                                currentSentence: isCur ? cur.sentence : null,
-                                currentWord: isCur ? cur.word : null,
-                                style: e.chunk.isHeading
-                                    ? base.copyWith(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize:
-                                            (base.fontSize ?? 16) +
-                                            (widget.small
-                                                ? 2
-                                                : 2 * look.size / 100),
-                                      )
-                                    : base,
-                                sentenceColor: look.highlightSentence
-                                    ? sentenceHighlight(cs, look.strength)
-                                    : null,
-                                wordColor: look.highlightWord
-                                    ? wordColor
-                                    : null,
-                                wordLine: wordLine,
-                                onTapSentence: (s, at) => _tap(i, s, at),
-                                onLine: isCur
-                                    ? (r) => _onLine(
-                                        item,
-                                        idx.entries.length - first,
-                                        r,
-                                      )
-                                    : null,
-                              ),
-                            ),
-                          ),
-                          if (look.translation && !widget.small)
-                            if (c.learning?.translationsFor(idx, e.id)
-                                case final parts? when parts.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                  bottom: Space.s6,
-                                ),
-                                child: Text(
-                                  parts.join(' '),
-                                  style: base.copyWith(
-                                    color: cs.onSurfaceVariant,
-                                    fontSize: (base.fontSize ?? 16) * 0.9,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              NotificationListener<ScrollUpdateNotification>(
+                onNotification: (n) {
+                  // A finger moving the list (not our own scrolling, nor a tap
+                  // while that is going on) stops following.
+                  if (n.dragDetails != null && _follow) {
+                    setState(() {
+                      _follow = false;
+                      _backSmall = false;
+                    });
+                  }
+                  return false;
+                },
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: (n) {
+                    if (n.depth == 0) {
+                      widget.onScrolled?.call(n.metrics.pixels > 32);
+                    }
+                    return false;
+                  },
+                  // Text fades out under the header and above the controls
+                  // instead of being clipped hard.
+                  child: ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (r) => LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: const [
+                        Colors.transparent,
+                        Colors.black,
+                        Colors.black,
+                        Colors.transparent,
+                      ],
+                      stops: [
+                        0,
+                        (28 / r.height).clamp(0.0, 0.3),
+                        (1 - 20 / r.height).clamp(0.7, 1.0),
+                        1,
+                      ],
+                    ).createShader(r),
+                    child: LayoutBuilder(
+                      builder: (context, box) => ListView.builder(
+                        // A new list (scrolled to its top) each time the small
+                        // window's list starts over.
+                        key: widget.small
+                            ? ValueKey('read-along-small-$first')
+                            : const Key('read-along-list'),
+                        controller: _scroll,
+                        // Lines no wider than 680 (centred) on a tablet or in
+                        // landscape; the whole width still scrolls.
+                        padding: EdgeInsets.fromLTRB(
+                          math.max(side, (box.maxWidth - 680) / Space.s1),
+                          Space.s8,
+                          math.max(side, (box.maxWidth - 680) / Space.s1),
+                          Space.s11,
+                        ),
+                        itemCount:
+                            idx.entries.length -
+                            first +
+                            (idx.trailingImages.isEmpty || widget.small
+                                ? 0
+                                : 1),
+                        itemBuilder: (context, item) {
+                          final i = first + item; // the entry
+                          // Pictures after the last chunk of text.
+                          if (i == idx.entries.length) {
+                            return _images(context, idx.trailingImages);
+                          }
+                          final e = idx.entries[i];
+                          final isCur = cur != null && cur.entry == i;
+                          // The current-text key sits on the text alone, so
+                          // following playback scrolls to the words, not to the
+                          // pictures above them.
+                          return Column(
+                            key: ValueKey(e.id),
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _images(context, e.imagesBefore),
+                              KeyedSubtree(
+                                key: isCur ? _currentKey : null,
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    bottom: e.chunk.isHeading
+                                        ? Space.s5
+                                        : Space.s6,
+                                  ),
+                                  child: _ChunkText(
+                                    text: e.chunk.text,
+                                    sentences: e.sentences,
+                                    styles: e.styles,
+                                    currentSentence: isCur
+                                        ? cur.sentence
+                                        : null,
+                                    currentWord: isCur ? cur.word : null,
+                                    style: e.chunk.isHeading
+                                        ? base.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize:
+                                                (base.fontSize ?? 16) +
+                                                (widget.small
+                                                    ? 2
+                                                    : 2 * look.size / 100),
+                                          )
+                                        : base,
+                                    sentenceColor: look.highlightSentence
+                                        ? sentenceHighlight(cs, look.strength)
+                                        : null,
+                                    wordColor: look.highlightWord
+                                        ? wordColor
+                                        : null,
+                                    wordLine: wordLine,
+                                    onTapSentence: (s, at) => _tap(i, s, at),
+                                    onLine: isCur
+                                        ? (r) => _onLine(
+                                            item,
+                                            idx.entries.length - first,
+                                            r,
+                                          )
+                                        : null,
                                   ),
                                 ),
                               ),
-                        ],
-                      );
-                    },
+                              if (look.translation && !widget.small)
+                                if (c.learning?.translationsFor(idx, e.id)
+                                    case final parts? when parts.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(
+                                      bottom: Space.s6,
+                                    ),
+                                    child: Text(
+                                      parts.join(' '),
+                                      style: base.copyWith(
+                                        color: cs.onSurfaceVariant,
+                                        fontSize: (base.fontSize ?? 16) * 0.9,
+                                      ),
+                                    ),
+                                  ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
+              if (!_follow && _backSmall)
+                PositionedDirectional(
+                  end: Space.s3,
+                  bottom: Space.s3,
+                  child: IconButton.filledTonal(
+                    key: const Key('back-to-current-small'),
+                    tooltip: 'Back to current',
+                    onPressed: _backToCurrent,
+                    icon: const Icon(Icons.my_location_rounded),
+                  ),
+                ),
+            ],
           ),
         ),
         if (_looksUp(look) && !c.learning!.began)
@@ -684,15 +714,33 @@ class _ReadAlongViewState extends State<ReadAlongView> {
               : const Duration(milliseconds: 200),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
-          child: _follow
+          child: _follow || _backSmall
               ? const SizedBox(width: double.infinity)
               : Padding(
                   padding: const EdgeInsets.symmetric(vertical: Space.s3),
-                  child: FilledButton.tonalIcon(
-                    key: const Key('back-to-current'),
-                    onPressed: _backToCurrent,
-                    icon: const Icon(Icons.my_location_rounded),
-                    label: const Text('Back to current'),
+                  // Hide is at the other side from where the small button
+                  // comes, so a double tap doesn't press that too.
+                  child: Row(
+                    children: [
+                      const SizedBox(width: Space.s3),
+                      TouchIconButton(
+                        key: const Key('back-to-current-hide'),
+                        tooltip: 'Make this button small',
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => setState(() => _backSmall = true),
+                      ),
+                      Expanded(
+                        child: Center(
+                          child: FilledButton.tonalIcon(
+                            key: const Key('back-to-current'),
+                            onPressed: _backToCurrent,
+                            icon: const Icon(Icons.my_location_rounded),
+                            label: const Text('Back to current'),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 48 + Space.s3), // centred
+                    ],
                   ),
                 ),
         ),
