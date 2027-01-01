@@ -29,6 +29,7 @@ import 'read_along_model.dart' show TextStatus;
 import 'read_along_view.dart';
 import 'small_window.dart';
 import 'bookmark_button.dart';
+import 'when_changed.dart';
 import '../ui/ui.dart';
 
 String speedLabel(double s) => speedMultiplierText(s);
@@ -94,7 +95,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Fires when anything but the position changed (the screen's frame,
   /// buttons, chapter, banners); the seek bar listens to [c] itself.
-  late final _structure = _StructureOf(() => c);
+  late final _structure = ChangedOnly(() => c, () => _structureKey(c));
 
   int _shakeSeen = 0;
 
@@ -722,6 +723,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  /// What the seek bar, the progress line and the times show: they follow
+  /// the place, but are only drawn again when they look different.
+  Object _placeKey() {
+    final dur = c.durationMs, pos = math.min(c.positionMs, dur);
+    return (
+      dur,
+      dur > 0 ? pos * 1000 ~/ dur : 0,
+      pos ~/ 1000,
+      (dur - pos) ~/ 1000,
+      c.loading,
+      c.error,
+      c.leftOffMs,
+      c.phoneVoice.inUse,
+      c.sleep.active,
+      c.sleepRemaining?.inSeconds,
+    );
+  }
+
   /// The seek bar and the times under it: the only part of the player that
   /// follows the ~10 Hz position ticks (the rest rebuilds on real changes).
   Widget _seekAndTimes(BuildContext context, ColorScheme cs) {
@@ -867,7 +886,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final text = c.readAlong;
     return [
       ListenableBuilder(
-        listenable: text ?? c,
+        // (Inside a builder on [_structure] itself.)
+        listenable: text ?? _structure,
         builder: (context, _) {
           final reading =
               _hasText &&
@@ -893,9 +913,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   List<Widget> _readingControls(BuildContext context, ColorScheme cs) {
     return [
-      ListenableBuilder(
+      WhenChanged(
         listenable: c,
-        builder: (context, _) => _progressLine(context, cs),
+        keyOf: _placeKey,
+        builder: (context) => _progressLine(context, cs),
       ),
       const SizedBox(height: Space.s2),
       Padding(
@@ -1068,9 +1089,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     const gap = SizedBox(width: Space.s2);
     final turtle = _turtle();
     return [
-      ListenableBuilder(
+      WhenChanged(
         listenable: c,
-        builder: (context, _) => _seekAndTimes(context, cs),
+        keyOf: _placeKey,
+        builder: (context) => _seekAndTimes(context, cs),
       ),
       const SizedBox(height: Space.s1),
       // The turtle makes it wider than a small phone.
@@ -1465,58 +1487,28 @@ class _ScrollToCurrentState extends State<_ScrollToCurrent> {
   Widget build(BuildContext context) => widget.child;
 }
 
-/// Forwards a [PlayerController]'s notifications except those that only
-/// moved the position (they come ~10 times a second while playing).
-class _StructureOf extends ChangeNotifier {
-  _StructureOf(this._controller) {
-    rebind();
-  }
-  final PlayerController Function() _controller;
-  PlayerController? _bound;
-  int _sig = 0;
-
-  void rebind() {
-    _bound?.removeListener(_changed);
-    final c = _bound = _controller();
-    c.addListener(_changed);
-    _sig = _signature(c);
-    notifyListeners();
-  }
-
-  static int _signature(PlayerController c) => Object.hashAll([
-    c.playing,
-    c.state,
-    c.error,
-    c.errorDetails,
-    c.durationMs,
-    c.chapterIndex,
-    c.streamStatus,
-    c.phoneVoice,
-    c.speed,
-    c.sleep.active,
-    c.sleepRemaining?.inSeconds,
-    identityHashCode(c.choice),
-    c.leftOffMs,
-    c.hasPlayed,
-    identityHashCode(c.map),
-    identityHashCode(c.knownDoc),
-    identityHashCode(c.readAlong),
-    c.shakeExtensions,
-  ]);
-
-  void _changed() {
-    final s = _signature(_bound!);
-    if (s == _sig) return;
-    _sig = s;
-    notifyListeners();
-  }
-
-  @override
-  void dispose() {
-    _bound?.removeListener(_changed);
-    super.dispose();
-  }
-}
+/// What the player shows besides the place, which alone changes ~10 times a
+/// second while playing.
+Object _structureKey(PlayerController c) => Object.hashAll([
+  c.playing,
+  c.state,
+  c.error,
+  c.errorDetails,
+  c.durationMs,
+  c.chapterIndex,
+  c.streamStatus,
+  c.phoneVoice,
+  c.speed,
+  c.sleep.active,
+  c.sleepRemaining?.inSeconds,
+  identityHashCode(c.choice),
+  c.leftOffMs,
+  c.hasPlayed,
+  identityHashCode(c.map),
+  identityHashCode(c.knownDoc),
+  identityHashCode(c.readAlong),
+  c.shakeExtensions,
+]);
 
 /// "Bella is ready on this phone": the book finished downloading in another
 /// voice while the old one is open in the player.

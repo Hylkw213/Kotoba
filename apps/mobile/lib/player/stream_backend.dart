@@ -111,7 +111,7 @@ class _Bytes extends StreamAudioSource {
 /// chunk is there. Chunks the desktop skips (front matter etc.) are
 /// left out of the timeline and never played.
 class JustAudioStreamBackend
-    implements StreamingAudioBackend, PhoneVoiceBackend {
+    implements StreamingAudioBackend, PhoneVoiceBackend, PacedBackend {
   JustAudioStreamBackend({
     required this.source,
     required this.docId,
@@ -178,8 +178,17 @@ class JustAudioStreamBackend
   @override
   Stream<StreamStatus> get statusStream => _statusC.stream;
 
+  /// 10 times a second: the word being read is marked in the text.
+  late final _ticker = PositionTicker(
+    _p,
+    _emitPos,
+    near: const Duration(milliseconds: 100),
+  );
+
   @override
   Stream<Duration> get positionStream => _pos.stream;
+  @override
+  set followed(bool v) => _ticker.followed = v;
   @override
   Stream<bool> get playingStream => _playing.stream;
   @override
@@ -199,9 +208,14 @@ class JustAudioStreamBackend
     _markKnown();
     _opened = true;
     _subs
-      ..add(_p.positionStream.listen(_emitPos))
-      ..add(_p.currentIndexStream.listen((_) => _emitPos()))
+      ..add(
+        _p.currentIndexStream.listen((_) {
+          _emitPos();
+          _kick(); // room for the next part
+        }),
+      )
       ..add(_p.playerStateStream.listen(_onPlayerState));
+    _ticker.start();
     _emitState();
     unawaited(_loadChapters());
     return Duration(milliseconds: _tl.totalMs);
@@ -227,8 +241,15 @@ class JustAudioStreamBackend
     }
   }
 
+  /// With the whole book prepared there is hardly anything to hear: then
+  /// this seldom.
+  static const _knownRefresh = Duration(minutes: 10);
+  final _sinceRefresh = Stopwatch()..start();
+
   Future<void> _refreshDurations() async {
     if (_disposed || !_opened) return;
+    if (_sinceRefresh.elapsed < _knownRefresh && _tl.allKnown) return;
+    _sinceRefresh.reset();
     try {
       final d = await source.durations();
       if (_disposed) return;
@@ -264,6 +285,7 @@ class JustAudioStreamBackend
     _letGone = false;
     _playing.add(true);
     _ensurePump();
+    _kick();
     if (_first >= 0 && !_blocked) unawaited(_p.play());
     _emitState();
   }
@@ -338,6 +360,7 @@ class JustAudioStreamBackend
     _againTimer?.cancel();
     _pv?.dispose();
     _kick();
+    await _ticker.stop();
     for (final s in _subs) {
       await s.cancel();
     }
@@ -481,9 +504,10 @@ class JustAudioStreamBackend
     }
   }
 
-  void _emitPos([Object? _]) {
-    if (_disposed || !_opened || _first < 0 || _pos.isClosed) return;
-    if (_mutating > 0) return;
+  /// The chunk playing and the place in the book; null while the player's
+  /// own account of it can't be trusted.
+  (int, int)? _place() {
+    if (_disposed || !_opened || _first < 0 || _mutating > 0) return null;
     final ss = _p.sequenceState;
     final c = consistentChunk(
       first: _first,
@@ -491,8 +515,24 @@ class JustAudioStreamBackend
       currentIndex: ss.currentIndex,
       tag: ss.currentSource?.tag,
     );
-    if (c == null || c >= _chunks.length) return;
-    final ms = _tl.startMs(c) + _p.position.inMilliseconds;
+    if (c == null || c >= _chunks.length) return null;
+    return (c, _tl.startMs(c) + _p.position.inMilliseconds);
+  }
+
+  @override
+  Duration? get positionNow {
+    final ms = _place()?.$2;
+    if (ms == null) return null;
+    return _jump.accept(ms, DateTime.now().millisecondsSinceEpoch)
+        ? Duration(milliseconds: ms)
+        : null;
+  }
+
+  void _emitPos() {
+    if (_pos.isClosed) return;
+    final at = _place();
+    if (at == null) return;
+    final (c, ms) = at;
     if (ms == _lastPosMs) return;
     // Safety net: nothing but a seek moves the position back a second or more
     // within moments (seek() resets the filter).
@@ -596,12 +636,27 @@ class JustAudioStreamBackend
     unawaited(_run());
   }
 
+  /// Something changed while the pump was busy: no sleep after this round.
+  bool _kicked = false;
+
   void _kick() {
+    _kicked = true;
     final w = _wake;
     if (w != null && !w.isCompleted) w.complete();
   }
 
+  /// Nothing to do until something happens, and then [_kick] is called: the
+  /// next part begins, a seek, Play. In between only the desktop is told
+  /// again what comes up, which is for nothing while the book is paused.
+  static const _idle = Duration(seconds: 15);
+  static const _idlePaused = Duration(minutes: 1);
+
+  /// Paused, a part that isn't there yet is asked for quickly only at first.
+  Duration _pollDelay(int attempt) =>
+      !_want && attempt > 6 ? const Duration(seconds: 30) : pollDelay(attempt);
+
   Future<void> _sleep(Duration d) async {
+    if (_kicked) return;
     final w = _wake = Completer<void>();
     final t = Timer(d, () {
       if (!w.isCompleted) w.complete();
@@ -614,6 +669,7 @@ class JustAudioStreamBackend
     var attempt = 0;
     while (!_disposed) {
       Duration? wait;
+      _kicked = false;
       try {
         final progressed = await _step();
         if (progressed) {
@@ -621,15 +677,15 @@ class JustAudioStreamBackend
           continue;
         }
         wait = _pumpStatus == StreamStatus.ok
-            ? const Duration(milliseconds: 700)
-            : pollDelay(attempt++);
+            ? (_want ? _idle : _idlePaused)
+            : _pollDelay(attempt++);
       } on SpeechCancelled {
         continue; // playback moved: go on there
       } on PhoneVoiceFailed catch (e) {
         _problem = e.problem;
         _pumpStatus = StreamStatus.phoneVoice;
         _emitState();
-        wait = pollDelay(attempt++);
+        wait = _pollDelay(attempt++);
       } on WaitsForCard {
         _pumpStatus = StreamStatus.needsCard;
         _emitState();
@@ -647,7 +703,7 @@ class JustAudioStreamBackend
             ? StreamStatus.phoneVoice
             : StreamStatus.notSaved;
         _emitState();
-        wait = pollDelay(attempt++);
+        wait = _pollDelay(attempt++);
       } on StreamOffline {
         if (await _phoneTakesOver()) {
           attempt = 0;
@@ -657,11 +713,11 @@ class JustAudioStreamBackend
             ? StreamStatus.phoneVoice
             : StreamStatus.offline;
         _emitState();
-        wait = pollDelay(attempt++);
+        wait = _pollDelay(attempt++);
       } catch (_) {
         _pumpStatus = StreamStatus.offline;
         _emitState();
-        wait = pollDelay(attempt++);
+        wait = _pollDelay(attempt++);
       }
       await _sleep(wait);
     }

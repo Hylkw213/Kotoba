@@ -9,6 +9,7 @@ import 'logic/timeline_map.dart';
 import 'player_controller.dart';
 import 'player_screen.dart';
 import 'player_host.dart';
+import 'when_changed.dart';
 import '../ui/ui.dart';
 import '../theme/tokens.dart';
 
@@ -49,26 +50,37 @@ class _Bar extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    String sub() {
+      final chapter = c.chapterTitle;
+      return (chapter != null && chapter.isNotEmpty && !c.loading)
+          ? chapter
+          : miniSubtitle(
+              positionMs: c.positionMs,
+              playing: c.playing,
+              loading: c.loading,
+              isStream: c.isStream,
+              map: c.map,
+              doc: c.knownDoc,
+            );
+    }
+
     // One listener on the controller (it ticks ~10 times a second).
-    return ListenableBuilder(
+    return WhenChanged(
       listenable: c,
-      builder: (context, _) {
+      keyOf: () => (
+        c.hasPlayed,
+        c.durationMs > 0 ? c.positionMs * 1000 ~/ c.durationMs : 0,
+        c.playing,
+        c.loading,
+        c.error,
+        sub(),
+      ),
+      builder: (context) {
         // A book that was only opened (never played) doesn't dock a bar.
         if (!c.hasPlayed) return const SizedBox.shrink();
         final frac = c.durationMs > 0
             ? (c.positionMs / c.durationMs).clamp(0.0, 1.0)
             : 0.0;
-        final chapter = c.chapterTitle;
-        final sub = (chapter != null && chapter.isNotEmpty && !c.loading)
-            ? chapter
-            : miniSubtitle(
-                positionMs: c.positionMs,
-                playing: c.playing,
-                loading: c.loading,
-                isStream: c.isStream,
-                map: c.map,
-                doc: c.knownDoc,
-              );
         final busy = c.loading && c.error == null;
         // Docked flush and full width above the navigation bar.
         return SafeArea(
@@ -122,7 +134,7 @@ class _Bar extends StatelessWidget {
                                   style: tt.titleSmall,
                                 ),
                                 Text(
-                                  sub,
+                                  sub(),
                                   key: const Key('mini-subtitle'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,

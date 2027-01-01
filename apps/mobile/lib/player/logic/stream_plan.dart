@@ -71,6 +71,9 @@ class StreamTimeline {
   /// Whether chunk [i]'s duration is real (synthesized) rather than estimated.
   bool isKnown(int i) => i >= 0 && i < _known.length && _known[i];
 
+  /// Whether every chunk's duration is real.
+  late final bool allKnown = !_known.contains(false);
+
   /// Chunk and offset for a time on the virtual timeline (clamped).
   ChunkPosition locate(int ms) {
     if (chunks.isEmpty) return const ChunkPosition(0, 0);

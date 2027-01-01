@@ -28,6 +28,9 @@ class FakeAudioPlayer implements AudioPlayer {
   @override
   Stream<Duration> get positionStream => _pos.stream;
   @override
+  Stream<PlayerEvent> get playerEventStream =>
+      _st.stream.map((s) => PlayerEvent(playing: s.playing));
+  @override
   Stream<int?> get currentIndexStream => _idx.stream;
   @override
   Stream<PlayerState> get playerStateStream => _st.stream;

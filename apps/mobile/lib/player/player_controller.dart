@@ -555,14 +555,49 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     }
     _afterPositionChange();
     listening?.onPosition();
-    // The player reports every frame; the UI only needs ~10 updates a second
-    // (seeks and jumps always get through).
+    _pace();
+    // The backend tells it as often as is of use ([PacedBackend]); only tiny
+    // steps (a player event between two of them) are not passed on.
     final delta = positionMs - prev;
-    if (delta < 0 || delta >= 100) _lastNotifiedMs = positionMs;
-    if (delta < 0 || delta >= 100 || positionMs - _lastNotifiedMs >= 100) {
+    if (delta < 0 || (positionMs - _lastNotifiedMs).abs() >= 40) {
       _lastNotifiedMs = positionMs;
       notifyListeners();
     }
+  }
+
+  /// The app is on screen. If not, the place comes once a second, except
+  /// while a moment in the audio is waited for.
+  bool get onScreen => _onScreen;
+  bool _onScreen = true;
+  set onScreen(bool v) {
+    if (_closed || v == _onScreen) return;
+    _onScreen = v;
+    _pace();
+    if (v) _catchUp();
+    if (sleep.active) _sleepTick(); // at its new pace
+  }
+
+  void _pace() {
+    final b = backend;
+    if (b is! PacedBackend) return;
+    (b as PacedBackend).followed =
+        _onScreen ||
+        (listening?.stepsIn ?? false) ||
+        (sleep.mode == SleepMode.endOfChapter && _sleepIsNear);
+  }
+
+  /// Where playback is this moment: [positionMs] can be a second old.
+  int get positionNowMs {
+    final b = backend;
+    if (!playing || b is! PacedBackend) return positionMs;
+    return (b as PacedBackend).positionNow?.inMilliseconds ?? positionMs;
+  }
+
+  void _catchUp() {
+    final b = backend;
+    if (_closed || b is! PacedBackend) return;
+    final at = (b as PacedBackend).positionNow;
+    if (at != null) _onPosition(at);
   }
 
   /// "Chapter · h:mm:ss" of the restored position, null when not showing.
@@ -606,6 +641,7 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     } else {
       _movedAt = _now(); // however late it is sent, that was when
       _resume.paused(_now());
+      _catchUp();
       _saveTimer?.cancel();
       _saveTimer = null;
       _pushTimer?.cancel();
@@ -753,19 +789,19 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     notifyListeners();
   }
 
-  Future<void> skipBy(Duration d) => seekTo(positionMs + d.inMilliseconds);
+  Future<void> skipBy(Duration d) => seekTo(positionNowMs + d.inMilliseconds);
   Future<void> forward() => skipBy(const Duration(seconds: skipSeconds));
   Future<void> rewind() => skipBy(const Duration(seconds: -skipSeconds));
 
   /// Only for the computer's remote control: the phone itself has no button
   /// or key that changes chapter.
   Future<void> nextChapter() async {
-    final t = map?.nextChapterStartMs(positionMs);
+    final t = map?.nextChapterStartMs(positionNowMs);
     if (t != null) await seekTo(t);
   }
 
   Future<void> previousChapter() async {
-    final t = map?.previousChapterStartMs(positionMs);
+    final t = map?.previousChapterStartMs(positionNowMs);
     if (t != null) await seekTo(t);
   }
 
@@ -1057,11 +1093,6 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
 
   void _startSleep(SleepTimerState s) {
     sleep = s;
-    _sleepTimer?.cancel();
-    _sleepTimer = Timer.periodic(
-      const Duration(milliseconds: 250),
-      (_) => _sleepTick(),
-    );
     _sleepTick();
   }
 
@@ -1075,8 +1106,14 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     notifyListeners();
   }
 
+  /// The fade begins soon (or nobody has counted yet).
+  bool get _sleepIsNear =>
+      (sleepRemaining ?? Duration.zero) <
+      SleepTimerState.fade + const Duration(seconds: 3);
+
   void _sleepTick() {
-    if (_closed) return;
+    _sleepTimer?.cancel();
+    if (_closed || !sleep.active) return;
     _syncShake();
     final t = sleep.tick(
       now: _now(),
@@ -1096,6 +1133,14 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     _setVolume(t.volume);
     final before = sleepRemaining?.inSeconds;
     sleepRemaining = t.remaining;
+    _pace();
+    // Often enough to count down evenly on screen and to fade smoothly.
+    _sleepTimer = Timer(
+      _onScreen || _sleepIsNear
+          ? const Duration(milliseconds: 250)
+          : const Duration(seconds: 1),
+      _sleepTick,
+    );
     if (before != t.remaining?.inSeconds) notifyListeners();
   }
 
