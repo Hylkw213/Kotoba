@@ -4,7 +4,7 @@ Date: 2026-12-26
 
 ## Status
 
-Accepted. Replaces how ADR 47 publishes and finds test builds (#318, #321).
+Accepted. ADR 60 adds the phone app. Replaces how ADR 47 publishes and finds test builds (#318, #321).
 
 ## Context
 

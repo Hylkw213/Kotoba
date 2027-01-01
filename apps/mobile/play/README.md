@@ -32,7 +32,7 @@ SDK 36, native libraries aligned to 16 KB, no Google services. Look again after
 adding a package with native code.
 
 Every upload needs a higher version code. It comes from the version
-(`x*10000 + y*100 + z`), so two uploads of one version are refused.
+(`scripts/release-manifest.py --version-code`), so two uploads of one version are refused.
 
 ## App content
 

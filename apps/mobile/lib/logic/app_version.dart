@@ -11,12 +11,30 @@ List<int>? parseVersion(String? text) {
   return m == null ? null : [for (var i = 1; i <= 3; i++) int.parse(m[i]!)];
 }
 
-/// Below zero when [a] is older than [b]; null when either isn't a plain
-/// version.
+final _testVersion = RegExp(r'^(\d{1,9}\.\d{1,9}\.\d{1,9})-dev\.(\d{1,9})$');
+
+/// "1.2.0-dev.13": a test build, on the way to 1.2.0.
+bool isTestVersion(String? text) => _testVersion.hasMatch(text ?? '');
+
+/// The tag a version is published under: test builds have their own (ADR 51).
+String releaseTag(String version) =>
+    isTestVersion(version) ? 'test-$version' : 'v$version';
+
+/// As [parseVersion], with a test build's number behind it. A release comes
+/// after all of its test builds.
+List<int>? _parseAny(String? text) {
+  final test = _testVersion.firstMatch(text ?? '');
+  final plain = parseVersion(test == null ? text : test[1]);
+  if (plain == null) return null;
+  return [...plain, test == null ? 1000000000 : int.parse(test[2]!)];
+}
+
+/// Below zero when [a] is older than [b]; null when either is neither a
+/// release's version nor a test build's.
 int? compareVersions(String? a, String? b) {
-  final x = parseVersion(a), y = parseVersion(b);
+  final x = _parseAny(a), y = _parseAny(b);
   if (x == null || y == null) return null;
-  for (var i = 0; i < 3; i++) {
+  for (var i = 0; i < 4; i++) {
     if (x[i] != y[i]) return x[i].compareTo(y[i]);
   }
   return 0;
