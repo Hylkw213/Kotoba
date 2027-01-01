@@ -380,7 +380,6 @@ listening address, and a collapsible "Phone can't connect?" hint with
 | D2 | Flutter player: `apps/mobile/lib/player/**` + wiring — audio_service/just_audio, chapters, sleep timer, position sync | D1 |
 | R | Read-only review of the whole change + an end-to-end check: real api on a unix socket + `phone-dev-server.js` + the Dart protocol client | all |
 
-Build hygiene (user rule: nothing outside `~/aldea`): every Flutter/Gradle
-command runs with `PUB_CACHE=~/aldea/.scratch/pub-cache` and
-`GRADLE_USER_HOME=~/aldea/.scratch/gradle`; the justfile recipes
-(`just mobile-test`, `just mobile-apk`) set them.
+Build hygiene: the justfile recipes and scripts keep the Flutter and Gradle
+caches in the main checkout's `.scratch/`, shared by its worktrees
+(`scripts/mobile-env.sh`).

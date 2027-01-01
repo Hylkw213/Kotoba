@@ -8,11 +8,8 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
-if ! command -v flutter >/dev/null; then
-  for d in "${FLUTTER_ROOT:-}" "$HOME/aldea/.scratch/phone-e2e/flutter"; do
-    [ -n "$d" ] && [ -x "$d/bin/flutter" ] && export PATH="$d/bin:$PATH" && break
-  done
-fi
+cd "$ROOT"
+. scripts/mobile-env.sh
 command -v flutter >/dev/null || { echo "flutter not found (set FLUTTER_ROOT)" >&2; exit 1; }
 command -v ffmpeg >/dev/null || { echo "ffmpeg not found" >&2; exit 1; }
 
