@@ -1,5 +1,7 @@
 // The Library's per-book menu (the desktop card's ⋯ menu) and the sheets it
 // opens: Edit details, Add to collection, Manage collections.
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 
 import '../logic/history.dart' show progressText;
@@ -992,6 +994,7 @@ class _CollectionsSheet extends StatefulWidget {
 
 class _CollectionsSheetState extends State<_CollectionsSheet> {
   final _name = TextEditingController();
+  final _saidKey = GlobalKey();
   bool _importing = false;
   ({String text, bool failed})? _said;
 
@@ -1001,8 +1004,22 @@ class _CollectionsSheetState extends State<_CollectionsSheet> {
     super.dispose();
   }
 
+  /// Below the collections, and scrolled to: with many of them (or the
+  /// keyboard up) that is out of sight.
   void _say(String text, {bool failed = false}) {
-    if (mounted) setState(() => _said = (text: text, failed: failed));
+    if (!mounted) return;
+    setState(() => _said = (text: text, failed: failed));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final said = _saidKey.currentContext;
+      if (said == null) return;
+      unawaited(
+        Scrollable.ensureVisible(
+          said,
+          duration: const Duration(milliseconds: 200),
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        ),
+      );
+    });
   }
 
   bool _change(VoidCallback change, {String name = ''}) {
@@ -1127,6 +1144,7 @@ class _CollectionsSheetState extends State<_CollectionsSheet> {
             ),
           if (said != null)
             Padding(
+              key: _saidKey,
               padding: const EdgeInsets.fromLTRB(
                 Space.s9,
                 Space.s6,

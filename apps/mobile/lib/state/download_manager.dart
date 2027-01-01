@@ -176,6 +176,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    collections.save();
     if (state == AppLifecycleState.resumed) {
       unawaited(refreshBackgroundAllowed());
     }

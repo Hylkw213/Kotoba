@@ -32,7 +32,8 @@ bring the computer's over; syncing two sets of edits is not worth its trouble.
 - **Taken over once.** With no `phone_collections.json` yet, what the phone had
   cached of the computer's collections becomes its own. The file is then
   written, also when empty, so this never happens again, not even when the file
-  is damaged (kept as `.bad`).
+  is damaged (kept as `.bad`). When it can't be written then (a full phone), the
+  old listing stays, not replaced by a newer one, until it can.
 
 ## Consequences
 

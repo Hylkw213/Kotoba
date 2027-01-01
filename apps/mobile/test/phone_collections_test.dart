@@ -286,6 +286,42 @@ void main() {
       expect(dm.collections.all, isEmpty);
     });
 
+    test('a phone that is full then: the source stays until they are '
+        'saved', () async {
+      final stored = {'library_cache.v1': oldCache()};
+      // A folder in the way of the file it writes.
+      final full = Directory('${file.path}.tmp')..createSync();
+      var (dm, prefs) = await app(stored);
+      expect(dm.collections.all, hasLength(3));
+      dm.app
+        ..desktop = const DesktopRecord(id: 'd', name: 'PC', fp: 'ab')
+        ..credentials = const Credentials('a', 'b')
+        ..status = ConnStatus.connected
+        ..api = _Api();
+      final computer = ComputerLibrary(app: dm.app, downloads: dm);
+      addTearDown(computer.dispose);
+      await computer.load();
+      await pumpEventQueue();
+      expect(computer.docs, isNotEmpty);
+      // Closed now, they are taken over at the next start.
+      expect(prefs.getString('library_cache.v1'), oldCache());
+      expect(file.existsSync(), isFalse);
+
+      full.deleteSync();
+      await computer.load();
+      await pumpEventQueue();
+      expect(prefs.getString('library_cache.v1'), isNot(oldCache()));
+      expect(shown(start()), shown(dm.collections));
+    });
+
+    test('saved after all when the app leaves the screen', () async {
+      final full = Directory('${file.path}.tmp')..createSync();
+      final (dm, _) = await app({'library_cache.v1': oldCache()});
+      full.deleteSync();
+      dm.didChangeAppLifecycleState(AppLifecycleState.paused);
+      expect(shown(start()).keys, ['Sci-fi', 'Holiday', 'Empty']);
+    });
+
     test('also beside a library file that cannot be read', () async {
       File('${dir.path}/phone_library.json').writeAsBytesSync([0xff, 0xfe]);
       final (dm, _) = await app({'library_cache.v1': oldCache()});
@@ -417,6 +453,37 @@ void main() {
       // It is looking for the computer now.
       await t.pumpWidget(const SizedBox());
       d.app.dispose();
+    });
+
+    testWidgets('with many collections, what the sheet says is in sight', (
+      t,
+    ) async {
+      final api = _Api()
+        ..collections = [for (var i = 0; i < 30; i++) theirs('Theirs $i')];
+      final d = await open(t, ConnStatus.connected, api: api);
+      final own = d.downloads.collections;
+      own.create('Mine');
+      await t.pumpAndSettle();
+      await tap(t, 'manage-collections-chip');
+      t.view.physicalSize = const Size(411, 890); // a phone, upright
+      await t.pumpAndSettle();
+      final said = find.byKey(const Key('collections-said')).hitTestable();
+      await tap(t, 'import-collections');
+      expect(own.all, hasLength(31));
+      expect(said, findsOneWidget);
+
+      await t.ensureVisible(find.byTooltip('Rename Mine'));
+      await t.tap(find.byTooltip('Rename Mine'));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('rename-collection')), 'theirs 1');
+      await t.pump();
+      await t.tap(find.text('Rename'));
+      await t.pumpAndSettle();
+      expect(said, findsOneWidget);
+      expect(
+        find.text('You already have a collection called “theirs 1”.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('with no connection the computer is not asked', (t) async {
