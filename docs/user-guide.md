@@ -762,6 +762,10 @@ file changes too. When both changed, both changes are kept.
 - Choose the folder on another computer and its collections are
   added to the ones you have there. Titles you corrected and settings don't come
   along: for those, use a backup.
+- Two computers that share the folder have the same collections. Titles, authors,
+  series and settings stay each computer's own: `books.json` and `settings.json`
+  show those of the one that wrote them last, and an edit there counts on the
+  computer that sees it first.
 - After you restore a backup, the backup counts: the files are written again.
 - Anything that can write in your library folder can change these things, also
   another computer that shares it. Don't want that? Turn off **Settings > Storage >

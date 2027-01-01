@@ -662,11 +662,11 @@ export function undoLibraryTidy(): Promise<LibraryTidyResult> {
   return request<LibraryTidyResult>("/api/library/tidy/undo", { method: "POST" });
 }
 
-/** The same three for a folder per collection (ADR 52). */
 export function getLibraryFiles(): Promise<LibraryFilesStatus> {
   return request<LibraryFilesStatus>("/api/library/files");
 }
 
+/** The same three for a folder per collection (ADR 52). */
 export function getCollectionFolders(): Promise<LibraryTidy> {
   return request<LibraryTidy>("/api/library/collection-folders");
 }

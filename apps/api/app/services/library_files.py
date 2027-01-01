@@ -14,6 +14,10 @@ changed: only what was changed in a file is applied, on top of what was changed
 in the app. Then the files are written again. So stopping halfway costs nothing:
 the next turn finds the same differences, already made or not.
 
+Two computers can share the folder, and follow each other's collections. Titles
+and settings are each computer's own, so `books.json` and `settings.json` say
+which Kotoba wrote them (`written_by`): what another one wrote is no edit.
+
 A file with a mistake in it is left as it is and nothing from it is applied;
 the other files still are. A file that is gone is only written again.
 
@@ -24,16 +28,21 @@ through a link that leads out of it.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import stat
+import sys
 import tempfile
+import time
 import unicodedata
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +60,10 @@ _log = logging.getLogger(__name__)
 # Looked at this often: a change shows within moments, and it also works on a
 # network share, where the system doesn't tell about changes.
 INTERVAL_S = 3.0
-MAX_BYTES = 8 << 20
+# While books are being read in, what the app has changes all the time. The
+# files then follow it this often: for a big library that is a lot to write.
+WHILE_READING_IN_S = 30.0
+MAX_BYTES = 32 << 20  # some 90,000 books
 DIR = ".kotoba"
 SKILL_NAME = "kotoba-library"
 COLLECTIONS, BOOKS, SETTINGS = "collections.json", "books.json", "settings.json"
@@ -162,27 +174,64 @@ def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def parse(raw: bytes, top: str) -> dict[str, Any]:
+def parse(raw: bytes, top: str) -> tuple[dict[str, Any], str | None]:
+    """What it says, and its `written_by`."""
     try:
         data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique)
     except (ValueError, RecursionError) as exc:
         raise BadFile(f"This isn't valid JSON: {exc}") from None
     if not isinstance(data, dict) or not isinstance(data.get(top), dict):
         raise BadFile(f"It has to be an object with “{top}” in it, which is an object too.")
-    return data[top]
+    by = data.get("written_by")
+    return data[top], by if isinstance(by, str) else None
 
 
-def _find(path: str, seen: dict[str, str], now: dict[str, str], live: set[str], lenient: bool) -> str | None:
-    """The book a file name in a file means. By the name it had when the file
-    was written first: Kotoba or the user may have moved it since. None for a
-    book that was deleted in the app meanwhile."""
-    if path in seen and seen[path] in live:
-        return seen[path]
-    if path in now:
-        return now[path]
-    if path in seen or lenient:
-        return None
-    raise UnknownBook(f"There is no book “{path}” in Kotoba. Use the file names in books.json.")
+def stamp(computer: str, top: str, data: dict[str, Any]) -> str:
+    """`written_by`: which Kotoba, and exactly what. After an edit it doesn't
+    fit what the file says any more."""
+    return f"{computer}:{hashlib.sha256(_json({top: data})).hexdigest()[:16]}"
+
+
+def _unsigned(raw: bytes, top: str) -> bytes:
+    """To put in `previous`: copied back from there, it is an edit."""
+    try:
+        return _json({top: parse(raw, top)[0]})
+    except (BadFile, UnicodeEncodeError):
+        return raw
+
+
+@dataclass
+class Names:
+    """Which book a file name in a file means (`find`)."""
+
+    seen: dict[str, str]  # when the file was written; "" for one not known here
+    now: dict[str, str]
+    # What books were called before that. Only once the folder was read in: a
+    # new book can have the name by now.
+    old: dict[str, str] | None = None
+    lenient: bool = False
+
+    @cached_property
+    def _live(self) -> set[str]:
+        return set(self.now.values())
+
+    @cached_property
+    def _composed(self) -> dict[str, str]:
+        return {unicodedata.normalize("NFC", path): doc_id for path, doc_id in self.now.items()}
+
+    def find(self, path: str) -> str | None:
+        """By the name it had when the file was written first: Kotoba or the
+        user may have moved it since. None for a book that was deleted in the
+        app meanwhile."""
+        for names in (self.seen, self.now, self.old or {}):
+            if names.get(path) in self._live:
+                return names[path]
+        # An é can be stored in two ways that look the same.
+        if self.old is not None and (doc_id := self._composed.get(unicodedata.normalize("NFC", path))) is not None:
+            return doc_id
+        if path in self.seen or self.lenient:
+            return None
+        raise UnknownBook(f"There is no book “{path}” in Kotoba. Use the file names in books.json.")
 
 
 def _storable(text: str) -> bool:
@@ -193,10 +242,9 @@ def _storable(text: str) -> bool:
         return False
 
 
-def read_collections(data: dict[str, Any], seen: dict[str, str], now: dict[str, str], lenient: bool) -> list[Shelf]:
+def read_collections(data: dict[str, Any], book_names: Names) -> list[Shelf]:
     out: list[Shelf] = []
     names: set[str] = set()
-    live = set(now.values())
     for given, books in data.items():
         name = " ".join(given.split())
         # A little over the app's 100: room for the number of `read_shelves`.
@@ -207,12 +255,30 @@ def read_collections(data: dict[str, Any], seen: dict[str, str], now: dict[str, 
         names.add(name_key(name))
         if not isinstance(books, list) or not all(isinstance(b, str) for b in books):
             raise BadFile(f"“{name}” has to be a list of file names.")
-        found = (_find(b, seen, now, live, lenient) for b in books)
+        found = (book_names.find(b) for b in books)
         out.append(Shelf(None, name, list(dict.fromkeys(b for b in found if b is not None))))
     return out
 
 
 # ---- putting both sides together ---------------------------------------------
+
+
+def merge_order(app: list[str], seen: list[str], file: list[str]) -> list[str]:
+    """`app` in the order of `file` if that was changed there, or else with only
+    what is new in `file` put where it is there."""
+    in_app, in_seen, in_file = set(app), set(seen), set(file)
+    if [x for x in file if x in in_seen] != [x for x in seen if x in in_file]:
+        return [x for x in file if x in in_app] + [x for x in app if x not in in_file]
+    kept = [x for x in app if x in in_seen or x not in in_file]
+    places = set(kept)
+    new_after: dict[str | None, list[str]] = {}
+    last = None
+    for x in file:
+        if x in places:
+            last = x
+        elif x in in_app:
+            new_after.setdefault(last, []).append(x)
+    return new_after.get(None, []) + [y for x in kept for y in (x, *new_after.get(x, []))]
 
 
 def merge_shelves(app: list[Shelf], seen: list[Shelf], file: list[Shelf]) -> list[Shelf]:
@@ -228,6 +294,11 @@ def merge_shelves(app: list[Shelf], seen: list[Shelf], file: list[Shelf]) -> lis
             if match is not None:
                 was[i] = match
                 left.remove(match)
+    # Empty ones look alike, but can have books the files don't show.
+    empty = [i for i, f in enumerate(file) if was[i] is None and not f.books]
+    if len(empty) == 1 and len(match_empty := [s for s in left if not s.books]) == 1:
+        was[empty[0]] = match_empty[0]
+        left.remove(match_empty[0])
 
     result = [Shelf(s.id, s.name, list(s.books)) for s in app]
     by_id = {s.id: s for s in result}
@@ -238,7 +309,8 @@ def merge_shelves(app: list[Shelf], seen: list[Shelf], file: list[Shelf]) -> lis
     in_file_order: list[Shelf] = []
     for f, old in zip(file, was, strict=True):
         before = old.books if old else []
-        added = [b for b in f.books if b not in before]
+        had, has = set(before), set(f.books)
+        added = [b for b in f.books if b not in had]
         shelf = by_id.get(old.id) if old else None
         if shelf is None:
             if old and not added:
@@ -249,12 +321,9 @@ def merge_shelves(app: list[Shelf], seen: list[Shelf], file: list[Shelf]) -> lis
                 result.append(shelf)
         elif old and f.name != old.name and named(f.name) in (None, shelf):
             shelf.name = f.name
-        removed = set(before) - set(f.books)
-        books = [b for b in shelf.books if b not in removed]
-        books += [b for b in added if b not in books]
-        if f.books != before:
-            books = [b for b in f.books if b in books] + [b for b in books if b not in f.books]
-        shelf.books = books
+        books = [b for b in shelf.books if b in has or b not in had]
+        there = set(books)
+        shelf.books = merge_order(books + [b for b in added if b not in there], before, f.books)
         if not any(shelf is s for s in in_file_order):
             in_file_order.append(shelf)
 
@@ -262,12 +331,17 @@ def merge_shelves(app: list[Shelf], seen: list[Shelf], file: list[Shelf]) -> lis
         shelf = by_id.get(old.id)
         if shelf is None:
             continue
-        shelf.books = [b for b in shelf.books if b not in old.books]
+        deleted = set(old.books)
+        shelf.books = [b for b in shelf.books if b not in deleted]
         if not shelf.books:  # else the app put another book in it since
             result.remove(shelf)
-    if [f.name for f in file] != [s.name for s in seen]:
-        result = in_file_order + [s for s in result if not any(s is o for o in in_file_order)]
-    return result
+    keys = {str(id(s)): s for s in result}
+    order = merge_order(
+        list(keys),
+        [str(id(by_id[s.id])) for s in seen if s.id in by_id],
+        [str(id(s)) for s in in_file_order],
+    )
+    return [keys[k] for k in order]
 
 
 async def save_shelves(tx: Transaction, app: list[Shelf], wanted: list[Shelf], known: set[str]) -> bool:
@@ -303,15 +377,17 @@ async def save_shelves(tx: Transaction, app: list[Shelf], wanted: list[Shelf], k
         had = old.books if old else []
         if had == shelf.books:
             continue
+        wants = set(shelf.books)
         await tx.executemany(
             "DELETE FROM collection_items WHERE collection_id = ? AND document_id = ?",
-            [(cid, b) for b in had if b not in shelf.books],
+            [(cid, b) for b in had if b not in wants],
         )
         cur = await tx.execute(
             "SELECT document_id FROM collection_items WHERE collection_id = ? ORDER BY sort_order, added_at, document_id", (cid,)
         )
         there = [r["document_id"] for r in await cur.fetchall()]
-        order = reordered(there + [b for b in shelf.books if b not in there], shelf.books)
+        known_there = set(there)
+        order = reordered(there + [b for b in shelf.books if b not in known_there], shelf.books)
         await tx.executemany(
             "INSERT INTO collection_items (collection_id, document_id, sort_order, added_at) VALUES (?, ?, ?, ?) "
             "ON CONFLICT (collection_id, document_id) DO UPDATE SET sort_order = excluded.sort_order",
@@ -323,88 +399,151 @@ async def save_shelves(tx: Transaction, app: list[Shelf], wanted: list[Shelf], k
 # ---- the files themselves (blocking: through `library_io.run`) ----------------
 
 
-def _folder(root: Path, *parts: str, make: bool = False) -> Path:
-    """A folder inside the library folder, that no link leads out of."""
-    path = root.joinpath(*parts)
-    if make:
-        # One at a time: `mkdir(parents=True)` would go through a link.
+@contextmanager
+def _folder(root: Path, *parts: str, make: bool = False) -> Iterator[Path]:
+    """A folder inside the library folder, that no link leads out of. A program
+    in the folder can put a link there at any moment, so on Linux what is
+    looked at is the open folder, and that one is used."""
+    if sys.platform != "linux":
+        top = os.path.realpath(root) + os.sep
         for n in range(1, len(parts) + 1):
             step = root.joinpath(*parts[:n])
-            if not os.path.realpath(step).startswith(os.path.realpath(root) + os.sep):
+            if not os.path.realpath(step).startswith(top):
                 raise BadFile(f"{'/'.join(parts[:n])} leads out of the library folder.")
-            step.mkdir(exist_ok=True)
-    if not os.path.realpath(path).startswith(os.path.realpath(root) + os.sep):
-        raise BadFile(f"{'/'.join(parts)} leads out of the library folder.")
-    return path
+            if make:
+                step.mkdir(exist_ok=True)
+        yield root.joinpath(*parts)
+        return
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        top = os.readlink(f"/proc/self/fd/{fd}").rstrip("/") + "/"
+        for n, part in enumerate(parts, 1):
+            if make:
+                with suppress(FileExistsError):
+                    os.mkdir(part, dir_fd=fd)
+            inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = inner
+            if not os.readlink(f"/proc/self/fd/{fd}").startswith(top):
+                raise BadFile(f"{'/'.join(parts[:n])} leads out of the library folder.")
+        yield Path(f"/proc/self/fd/{fd}")
+    finally:
+        os.close(fd)
 
 
-def _signature(root: Path) -> tuple[Any, ...]:
-    out: list[Any] = []
+Signature = tuple[Any, ...]
+
+
+def _stat_signature(st: os.stat_result) -> Signature:
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
+def _signature(root: Path) -> dict[str, Signature | None]:
+    """Differs when a file was saved, or another folder was mounted there."""
+    st = os.stat(root)
+    out: dict[str, Signature | None] = {"": (st.st_dev, st.st_ino)}
     for name in FILES:
         try:
-            st = os.lstat(root / DIR / name)
-            out.append((st.st_mtime_ns, st.st_size, st.st_ino))
+            out[name] = _stat_signature(os.lstat(root / DIR / name))
         except (FileNotFoundError, NotADirectoryError):
-            out.append(None)
-    return tuple(out)
+            out[name] = None
+    return out
+
+
+def _is_empty(root: Path) -> bool:
+    with os.scandir(root) as entries:
+        return all(e.name.startswith(".") for e in entries)
+
+
+def _read_in(where: Path, name: str) -> bytes | None:
+    path = where / name
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise BadFile("It has to be a plain file, not a link.")
+        # Looked at again when it is open: it can be another one by now.
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(path, flags), "rb") as f:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                raise BadFile("It has to be a plain file, not a link.")
+            if st.st_size > MAX_BYTES:
+                raise BadFile("It is too big.")
+            return f.read(MAX_BYTES + 1)
+    except FileNotFoundError:
+        return None
 
 
 def _read(root: Path, name: str) -> bytes | None:
-    path = _folder(root, DIR) / name
     try:
-        st = os.lstat(path)
+        with _folder(root, DIR) as where:
+            return _read_in(where, name)
     except (FileNotFoundError, NotADirectoryError):
         return None
-    if not stat.S_ISREG(st.st_mode):
-        raise BadFile("It has to be a plain file, not a link.")
-    if st.st_size > MAX_BYTES:
-        raise BadFile("It is too big.")
-    return path.read_bytes()
 
 
-def _write(root: Path, name: str, data: bytes, *folder: str) -> None:
-    where = _folder(root, *(folder or (DIR,)), make=True)
+def _put(where: Path, name: str, data: bytes, only_if: Callable[[], bool] = lambda: True) -> Signature | None:
+    """None, and nothing written, when `only_if` says so at the last moment."""
     fd, tmp = tempfile.mkstemp(prefix=f".{name}.", dir=where)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, where / name)
+        with suppress(OSError):  # a USB drive or share without such rights
+            os.chmod(tmp, 0o644)
+        signature = _stat_signature(os.stat(tmp))
+        if only_if():
+            os.replace(tmp, where / name)
+            return signature
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+    Path(tmp).unlink(missing_ok=True)
+    return None
 
 
-def _write_if_unchanged(root: Path, name: str, was: bytes | None, data: bytes) -> bool:
-    """False when somebody saved the file since it was read."""
-    if _read(root, name) != was:
-        return False
-    _write(root, name, data)
-    return True
+def _write(root: Path, name: str, data: bytes, *folder: str) -> None:
+    with _folder(root, *(folder or (DIR,)), make=True) as where:
+        _put(where, name, data)
 
 
-def _put_skill(root: Path, first: bool) -> None:
+def _write_if_unchanged(root: Path, name: str, was: bytes | None, data: bytes) -> Signature | None:
+    """None when somebody saved the file since it was read."""
+    with _folder(root, DIR, make=True) as where:
+        return _put(where, name, data, lambda: _read_in(where, name) == was)
+
+
+def _put_skill(root: Path, put_before: str | None) -> str:
     """Kept up to date; the link an agent finds it by is only made the first
-    time, so one the user deletes stays away."""
+    time, so one the user deletes stays away. Returns what it put there
+    (`put_before` the next time), to know a copy the user changed from ours."""
     text = (Path(__file__).parents[1] / "library_skill.md").read_bytes()
-    skill = root / DIR / "skill" / "SKILL.md"
-    if first or skill.is_file():
-        if not skill.is_file() or skill.read_bytes() != text:
-            _write(root, "SKILL.md", text, DIR, "skill")
-    link = root / ".claude" / "skills" / SKILL_NAME
-    if first and not os.path.lexists(link):
-        _folder(root, ".claude", "skills", make=True)
-        try:
-            os.symlink(os.path.join("..", "..", DIR, "skill"), link, target_is_directory=True)
-        except OSError:  # Windows, or a share without links: a copy
-            _write(root, "SKILL.md", text, ".claude", "skills", SKILL_NAME)
-    elif link.is_dir() and not link.is_symlink() and (link / "SKILL.md").is_file():
-        if (link / "SKILL.md").read_bytes() != text:
-            _write(root, "SKILL.md", text, ".claude", "skills", SKILL_NAME)
+    digest = hashlib.sha256(text).hexdigest()
+    with _folder(root, DIR, "skill", make=True) as where:
+        if _read_in(where, "SKILL.md") != text:
+            _put(where, "SKILL.md", text)
+    if put_before is None:
+        with _folder(root, ".claude", "skills", make=True) as where:
+            if os.path.lexists(where / SKILL_NAME):
+                return digest
+            with suppress(OSError):
+                os.symlink(os.path.join("..", "..", DIR, "skill"), where / SKILL_NAME, target_is_directory=True)
+                return digest
+        # Windows, or a share without links: a copy.
+        _write(root, "SKILL.md", text, ".claude", "skills", SKILL_NAME)
+    elif put_before != digest and not (root / ".claude" / "skills" / SKILL_NAME).is_symlink():
+        with suppress(FileNotFoundError, NotADirectoryError), _folder(root, ".claude", "skills", SKILL_NAME) as where:
+            if hashlib.sha256(_read_in(where, "SKILL.md") or b"").hexdigest() == put_before:
+                _put(where, "SKILL.md", text)
+    return digest
 
 
 def _json(data: Any) -> bytes:
     return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode()
+
+
+def _problem(file: str, exc: Exception) -> FileProblem:
+    """Without half characters, which can't be written down either."""
+    text = f"Kotoba can't use it: {exc.strerror or exc}" if isinstance(exc, OSError) else str(exc)
+    return FileProblem(file=file, problem=text.encode(errors="backslashreplace").decode()[:500])
 
 
 # ---- keeping them in step ----------------------------------------------------
@@ -425,9 +564,18 @@ class LibraryFiles:
         self._read_settings = read_settings
         self._save_settings = save_settings
         self._wake = asyncio.Event()
-        self._last: tuple[Any, ...] | None = None
+        # What the last turn that finished saw: the folder and its files, and the app.
+        self._last: tuple[Path, dict[str, Signature | None]] | None = None
+        self._last_state: AppState | None = None
+        self._last_version: int | None = None
+        self._last_at = 0.0
         self._on_in: Path | None = None
-        self._synced_for: tuple[Any, ...] | None = None
+        # The edits the folder was read in for, and whether all of it could be.
+        self._synced_for: dict[tuple[Path, str], tuple[Signature | None, bool]] = {}
+        # Digests of what was last written to each file, and of what the app
+        # had then: see `_bring_in_step`.
+        self._wrote: dict[str, str] = {}
+        self._had: dict[str, str] = {}
         self.problems: list[FileProblem] = []
 
     def wake(self) -> None:
@@ -437,7 +585,7 @@ class LibraryFiles:
     async def library_was_restored(self) -> None:
         """A restored backup replaces everything, so what the files say is
         from before it: the app's side is written over them, once."""
-        await self._save_seen({"app_wins": True})
+        await self._save_seen({"app_wins": list(FILES)})
 
     async def run(self) -> None:
         while True:
@@ -449,10 +597,11 @@ class LibraryFiles:
                 wait = library_sync.RETRY_INTERVAL_S
             except library_scan.LibraryScanError:
                 pass  # no folder
-            except BadFile as exc:
-                await self._report([FileProblem(file=DIR, problem=str(exc))])
-            except OSError as exc:
-                await self._report([FileProblem(file=DIR, problem=f"Kotoba can't use this folder: {exc.strerror or exc}")])
+            except (BadFile, OSError) as exc:
+                self._last = None  # looked at in full again, or this would stay when it is over
+                if isinstance(exc, OSError):
+                    exc = BadFile(f"Kotoba can't use this folder: {exc.strerror or exc}")
+                await self._report([_problem(DIR, exc)])
             except Exception:
                 _log.warning("keeping the files in the library folder in step failed", exc_info=True)
                 wait = library_sync.RETRY_INTERVAL_S
@@ -469,18 +618,39 @@ class LibraryFiles:
             return
         root = await library_io.resolve_configured_library(self._db)
         signature = await library_io.run(root, _signature, root)
-        state = await self._state()
-        if self._last == (root, signature, state):
+        same_files = self._last == (root, signature)
+        # Counts what the app writes: without any, there is nothing to compare.
+        version = (await (await self._db.execute("PRAGMA data_version")).one())[0]
+        if same_files and version == self._last_version:
             return
-        if await self._bring_in_step(root, signature):
-            self._last = (root, signature, state)
+        if same_files and time.monotonic() - self._last_at < WHILE_READING_IN_S and await self._reading_in():
+            return
+        state = await self._state()
+        if not (same_files and state == self._last_state):
+            if state.paths and await library_io.run(root, _is_empty, root):
+                # A share that isn't mounted leaves an empty folder. Files
+                # written there, or left there before, are not the library's.
+                return
+            done = await self._bring_in_step(root, signature)
+            if done is None:
+                return
+            signature, state = done
+        self._last, self._last_state, self._last_version = (root, signature), state, version
+        self._last_at = time.monotonic()
+
+    async def _reading_in(self) -> bool:
+        cur = await self._db.execute(
+            "SELECT 1 FROM documents WHERE status IN ('uploaded', 'extracting') AND deleted_at IS NULL LIMIT 1"
+        )
+        return await cur.fetchone() is not None
 
     async def _turned_off(self) -> None:
         root, self._on_in, self._last = self._on_in, None, None
         if root is not None:
             self.problems = []
             off = {"on": False, "note": "Turned off in Kotoba's settings: changes to these files do nothing."}
-            await library_io.run(root, _write, root, "status.json", _json(off))
+            if await library_io.run(root, (root / DIR).is_dir):  # else the user threw it out
+                await library_io.run(root, _write, root, "status.json", _json(off))
 
     async def _state(self, db: Reads | None = None) -> AppState:
         paths, details = await read_books(db or self._db)
@@ -488,59 +658,111 @@ class LibraryFiles:
         settings = await self._read_settings()
         return AppState(paths, shelves, details, {k: settings[k] for k in SETTING_NAMES})
 
-    async def _bring_in_step(self, root: Path, signature: tuple[Any, ...]) -> bool:
-        """False when a file was saved while this was at it: look again."""
+    async def _bring_in_step(
+        self, root: Path, signature: dict[str, Signature | None]
+    ) -> tuple[dict[str, Signature | None], AppState] | None:
+        """The files and the app as they are now; None when there is more to
+        do: a file was saved while this was at it, or couldn't be written."""
         seen = await self._load_seen()
-        app_wins = bool(seen.get("app_wins"))
-        first = seen.get("folder") != str(root)
-        if first:
+        before_seen = json.dumps(seen)
+        app_wins = set(seen.get("app_wins", ()))
+        computer = seen.get("computer") or uuid.uuid4().hex[:12]
+        if seen.get("folder") != str(root):
             # Another folder, or one from another computer: its collections
             # are added to those here. Its details and settings aren't taken.
             seen = {}
+            self._wrote, self._had = {}, {}
         problems: list[FileProblem] = []
-        edited = False
+        edited: set[str] = set()
+        others: set[str] = set()  # another computer's, as it wrote them
+        failed = False
         raw: dict[str, bytes | None] = {}
+        old_names: dict[str, str] = seen.get("old_names", {})
+        # Per file, by digest: what was being written when the folder stopped
+        # answering. It can have got there after all, and is no edit then.
+        maybe: dict[str, dict[str, Any]] = seen.get("maybe", {})
         for name in FILES:
             try:
-                raw[name] = await library_io.run(root, _read, root, name)
-                if raw[name] is None or app_wins or (first and name != COLLECTIONS):
+                raw[name] = data = await library_io.run(root, _read, root, name)
+                if data is not None and (ours := maybe.get(name, {}).get(hashlib.sha256(data).hexdigest())):
+                    seen[name] = ours
+                if data is None or name in app_wins or (name not in seen and name != COLLECTIONS):
                     continue
-                edited |= await self._take(root, name, raw[name] or b"", seen, first, signature)
-            except BadFile as exc:
-                problems.append(FileProblem(file=f"{DIR}/{name}", problem=str(exc)))
+                given, by = await asyncio.to_thread(parse, data, name.removesuffix(".json"))
+                if name != COLLECTIONS and by and not by.startswith(f"{computer}:"):
+                    await self._others_file(name, given, by, seen)
+                    others.add(name)
+                elif name in self._wrote and hashlib.sha256(data).hexdigest() != self._wrote[name]:
+                    edited.add("")  # somebody waits for an answer, also when it changes nothing
+                if await self._take(root, name, given, seen, old_names, signature):
+                    edited.add(name)
+            except (BadFile, OSError) as exc:
+                problems.append(_problem(f"{DIR}/{name}", exc))
+                failed |= isinstance(exc, OSError)
 
         state = await self._state()
         bad = {p.file.rpartition("/")[2] for p in problems}
-        by_id = {doc_id: path for path, doc_id in state.paths.items()}
-        says = {
-            COLLECTIONS: {"collections": {s.name: [by_id[b] for b in s.books] for s in state.shelves}},
-            BOOKS: {"books": {path: state.details[doc_id] for path, doc_id in state.paths.items()}},
-            SETTINGS: {"settings": state.settings},
-        }
+        says = self._says(state)
         knows = {
             COLLECTIONS: {"paths": state.paths, "shelves": [[s.id, s.name, s.books] for s in state.shelves]},
             BOOKS: {"paths": state.paths, "details": state.details},
             SETTINGS: {"settings": state.settings},
         }
-        after: dict[str, Any] = {"folder": str(root)}
-        in_time = True
+        after: dict[str, Any] = {"folder": str(root), "computer": computer}
+        signature = dict(signature)
+        unreachable: library_scan.LibraryUnreachable | None = None
         for name in FILES:
-            if name in bad:
+            top = name.removesuffix(".json")
+            had = hashlib.sha256(_json(says[name])).hexdigest()
+            # Left as it is until something changes here, or two computers
+            # would write it in turn for ever.
+            leave = name in others and name not in edited and self._had.get(name) == had
+            if name in bad or leave:
                 if name in seen:
                     after[name] = seen[name]
                 continue
-            data = _json(says[name])
+            data = _json({top: says[name]} | ({} if name == COLLECTIONS else {"written_by": stamp(computer, top, says[name])}))
             if data != raw[name]:
-                if raw[name] is not None and (first or app_wins):
-                    await library_io.run(root, _write, root, name, raw[name], DIR, "previous")
-                if not await library_io.run(root, _write_if_unchanged, root, name, raw[name], data):
-                    in_time = False
+                try:
+                    if (was := raw[name]) is not None and name not in seen:
+                        await library_io.run(root, _write, root, name, _unsigned(was, top), DIR, "previous")
+                    signature[name] = await library_io.run(root, _write_if_unchanged, root, name, raw[name], data)
+                except (BadFile, OSError) as exc:
+                    problems.append(_problem(f"{DIR}/{name}", exc))
+                    signature[name] = None
+                except library_scan.LibraryUnreachable as exc:  # what was written before is remembered
+                    unreachable = exc
+                    signature[name] = None
+                    maybe.setdefault(name, {})[hashlib.sha256(data).hexdigest()] = knows[name]
+                if signature[name] is None:
+                    failed = True
                     if name in seen:
                         after[name] = seen[name]
                     continue
             after[name] = knows[name]
-        await library_io.run(root, _put_skill, root, first)
-        await self._save_seen(after)
+            maybe.pop(name, None)
+            self._wrote[name], self._had[name] = hashlib.sha256(data).hexdigest(), had
+        if left := [name for name in FILES if name in app_wins and name not in after]:
+            after["app_wins"] = left
+        if maybe:
+            after["maybe"] = maybe
+        live = set(state.details)
+        for name in (COLLECTIONS, BOOKS):
+            old_names |= {p: d for p, d in seen.get(name, {}).get("paths", {}).items() if state.paths.get(p) != d}
+        after["old_names"] = {p: d for p, d in old_names.items() if d in live and p not in state.paths}
+        if "skill" in seen:
+            after["skill"] = seen["skill"]
+        try:
+            if unreachable:
+                raise unreachable
+            after["skill"] = await library_io.run(root, _put_skill, root, seen.get("skill"))
+        except (BadFile, OSError, library_scan.LibraryUnreachable) as exc:
+            # A `.claude` that is a file, or the user's own link to elsewhere.
+            _log.info("no skill for coding agents in the library folder: %s", exc)
+        if json.dumps(after) != before_seen:
+            await self._save_seen(after)
+        if unreachable:
+            raise unreachable
         if edited or problems or self.problems or self._on_in != root:
             status = {
                 "on": True,
@@ -550,46 +772,93 @@ class LibraryFiles:
             await library_io.run(root, _write, root, "status.json", _json(status))
         self._on_in = root
         await self._report(problems)
-        return in_time
+        return None if failed else (signature, state)
+
+    @staticmethod
+    def _says(state: AppState) -> dict[str, dict[str, Any]]:
+        by_id = {doc_id: path for path, doc_id in state.paths.items()}
+        return {
+            COLLECTIONS: {s.name: [by_id[b] for b in s.books] for s in state.shelves},
+            BOOKS: {path: state.details[doc_id] for path, doc_id in state.paths.items()},
+            SETTINGS: state.settings,
+        }
+
+    async def _others_file(
+        self, name: str, given: dict[str, Any], by: str, seen: dict[str, Any]
+    ) -> None:
+        """Another computer wrote it. Only what is changed in it after that is
+        an edit, so what it says now is what the next turns compare with."""
+        if seen[name].get("written_by") == by:
+            return
+        top = name.removesuffix(".json")
+        if stamp(by.partition(":")[0], top, given) != by:
+            raise BadFile(
+                "Kotoba on another computer wrote this file, and it was changed before Kotoba here saw it. "
+                "Delete it, and make the change again in the one Kotoba writes then."
+            )
+        if name == SETTINGS:
+            seen[name] = {"settings": given, "written_by": by}
+            return
+        now, _details = await read_books(self._db)
+        names = Names({}, now, lenient=True)
+        paths = {path: names.find(path) or "" for path in given}
+        seen[name] = {"paths": paths, "details": {paths[p] or p: d for p, d in given.items()}, "written_by": by}
 
     async def _take(
-        self, root: Path, name: str, raw: bytes, seen: dict[str, Any], first: bool, signature: tuple[Any, ...]
+        self, root: Path, name: str, data: dict[str, Any], seen: dict[str, Any], old_names: dict[str, str],
+        signature: dict[str, Signature | None],
     ) -> bool:
         """Applies what was changed in one file. True when anything was."""
         apply = {COLLECTIONS: self._take_collections, BOOKS: self._take_books, SETTINGS: self._take_settings}[name]
-        data = parse(raw, name.removesuffix(".json"))
-        before = await self._state()
+        saw = seen.get(name)
+        edit = (root, name)
+
+        def read_in() -> tuple[bool, bool]:
+            """Whether the folder was read in for this edit, and all of it."""
+            saved, everything = self._synced_for.get(edit, (None, False))
+            done = saved is not None and saved == signature[name]
+            return done, done and everything
 
         async def keep_previous() -> None:
-            by_id = {doc_id: path for path, doc_id in before.paths.items()}
-            was: dict[str, Any] = {
-                COLLECTIONS: {s.name: [by_id[b] for b in s.books] for s in before.shelves},
-                BOOKS: {path: before.details[doc_id] for path, doc_id in before.paths.items()},
-                SETTINGS: before.settings,
-            }[name]
+            was = self._says(await self._state())[name]
             await library_io.run(root, _write, root, name, _json({name.removesuffix(".json"): was}), DIR, "previous")
 
+        async def take() -> bool:
+            now, _details = await read_books(self._db)
+            # A folder that is new here can have collections of books that are
+            # gone. Only when all of it was read in is that what they are.
+            done, everything = read_in()
+            names = Names((saw or {}).get("paths", {}), now, old_names if done else None, lenient=saw is None and everything)
+            return await apply(data, saw, names, keep_previous)
+
         try:
-            return await apply(data, seen.get(name), first and self._synced_for == signature, keep_previous)
+            return await take()
         except UnknownBook:
-            if self._synced_for == signature:
+            if read_in()[0]:
                 raise
         # A book put in the folder together with the edit: read it in first.
-        self._synced_for = signature
-        await library_sync.sync_library(self._app)
-        return await apply(data, seen.get(name), first, keep_previous)
+        try:
+            everything = (await library_sync.sync_library(self._app)).errors == 0
+        except library_scan.LibraryScanError:
+            raise
+        except Exception:
+            _log.warning("reading in the library folder for an edit failed", exc_info=True)
+            everything = False
+        self._synced_for[edit] = (signature[name], everything)
+        return await take()
 
     async def _take_collections(
-        self, data: dict[str, Any], seen: dict[str, Any] | None, lenient: bool, keep_previous: Callable[[], Awaitable[None]]
+        self, data: dict[str, Any], seen: dict[str, Any] | None, names: Names, keep_previous: Callable[[], Awaitable[None]]
     ) -> bool:
         old = [Shelf(*s) for s in seen["shelves"]] if seen else []
-        old_paths = seen["paths"] if seen else {}
-        paths, details = await read_books(self._db)
-        file = read_collections(data, old_paths, paths, lenient)
+        file = read_collections(data, names)
         if seen and [(s.name, s.books) for s in file] == [(s.name, s.books) for s in old]:
             return False
+        known = set(names.now.values())
+        # Or written by Kotoba, which was stopped before it could remember that.
+        if [(s.name, s.books) for s in file] == [(s.name, s.books) for s in await read_shelves(self._db, known)]:
+            return False
         await keep_previous()
-        known = set(details)
         async with self._db.transaction() as tx:
             app = await read_shelves(tx, known)
             changed = await save_shelves(tx, app, merge_shelves(app, old, file), known)
@@ -599,21 +868,19 @@ class LibraryFiles:
         return True
 
     async def _take_books(
-        self, data: dict[str, Any], seen: dict[str, Any] | None, lenient: bool, keep_previous: Callable[[], Awaitable[None]]
+        self, data: dict[str, Any], seen: dict[str, Any] | None, names: Names, keep_previous: Callable[[], Awaitable[None]]
     ) -> bool:
         if seen is None:
             return False
-        paths, _details = await read_books(self._db)
-        live = set(paths.values())
         todo: dict[str, dict[str, Any]] = {}
         for path, given in data.items():
             if not isinstance(given, dict):
                 raise BadFile(f"“{path}” has to be an object.")
-            doc_id = _find(path, seen["paths"], paths, live, lenient)
+            doc_id = names.find(path)
             if doc_id is None:
                 continue
             # A book that is new here has nothing to compare with.
-            old = seen["details"].get(doc_id, {})
+            old = seen["details"].get(doc_id) or seen["details"].get(path, {})
             changed = {k: v for k, v in given.items() if k not in old or old[k] != v}
             if other := [k for k in changed if k not in DETAILS and (old or k != "language")]:
                 raise BadFile(f"“{other[0]}” of “{path}” can't be changed here, only {', '.join(DETAILS)}.")
@@ -638,18 +905,20 @@ class LibraryFiles:
         return True
 
     async def _take_settings(
-        self, data: dict[str, Any], seen: dict[str, Any] | None, _lenient: bool, keep_previous: Callable[[], Awaitable[None]]
+        self, data: dict[str, Any], seen: dict[str, Any] | None, _names: Names, keep_previous: Callable[[], Awaitable[None]]
     ) -> bool:
         if seen is None:
             return False
-        if other := [k for k in data if k not in SETTING_NAMES]:
-            raise BadFile(f"“{other[0]}” can't be changed here, only what was in the file.")
         old = seen["settings"]
-        changed = {k: v for k, v in data.items() if old.get(k) != v}
+        changed = {k: v for k, v in data.items() if k not in old or old[k] != v}
+        if other := [k for k in changed if k not in SETTING_NAMES]:
+            raise BadFile(f"“{other[0]}” can't be changed here, only what was in the file.")
         if not changed:
             return False
         if empty := [k for k, v in changed.items() if v is None]:
             raise BadFile(f"“{empty[0]}” needs a value.")
+        if "default_engine_id" in changed and "default_voice_id" not in changed:
+            raise BadFile("Another “default_engine_id” needs a “default_voice_id” of that voice model with it.")
         await keep_previous()
         try:
             await self._save_settings(changed)

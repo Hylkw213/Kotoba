@@ -44,6 +44,14 @@ ADR 55 turned files down because the app changes the same things.
   or a program in a sandbox could have it write elsewhere.
 - **A folder seen for the first time adds its collections** to those in the app.
   After a restored backup the app's side wins, or the restore would be undone.
+- **Titles and settings don't go from one computer to another**, or opening a
+  shared folder on a second one would undo the corrections made on the first.
+  `written_by` in `books.json` and `settings.json` says which Kotoba wrote it and
+  exactly what. What another one wrote is left there and is no edit; what is
+  changed in it after that is.
+- **An empty folder is left alone** while Kotoba has books in it: that is what a
+  share that isn't mounted looks like. Files written there would be out of date
+  the next time, and undo what was done since.
 - **The phone isn't part of this.** Its collections are its own.
 
 ## Other ways
@@ -58,8 +66,10 @@ ADR 55 turned files down because the app changes the same things.
 
 - Every library folder gets a `.kotoba` and a `.claude` folder. In one that can't
   be written to, Settings says so and nothing else changes.
-- Two computers that share a folder follow each other's
-  collections.
+- Two computers that share a folder follow each other's collections. A book one
+  of them has in its Trash leaves its collections on both, and putting it back in
+  one on the other computer is a mistake in the file on the first.
+- While books are being read in, changes in the app are written every half minute.
 - Going back to a folder used before brings back collections deleted since.
 - Uploads have no file in the folder, so they aren't in these files.
 
