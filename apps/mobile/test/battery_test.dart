@@ -1,7 +1,5 @@
 // What keeps the phone awake: with the screen off a playing book may not ask
 // for its place many times a second, nor a paused one for its audio.
-import 'dart:typed_data';
-
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';

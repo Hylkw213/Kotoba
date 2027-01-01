@@ -119,8 +119,9 @@ class DesktopStore {
   bool get autoRewind => _prefs.getBool('auto_rewind') ?? true;
   Future<void> saveAutoRewind(bool v) => _prefs.setBool('auto_rewind', v);
 
-  /// Phone-only (never synced): a shake extends the running sleep timer.
-  bool get shakeToExtend => _prefs.getBool('shake_to_extend') ?? true;
+  /// Phone-only (never synced): a shake in the sleep timer's last minutes
+  /// extends it. Off until asked for: it keeps the motion sensor on.
+  bool get shakeToExtend => _prefs.getBool('shake_to_extend') ?? false;
   Future<void> saveShakeToExtend(bool v) =>
       _prefs.setBool('shake_to_extend', v);
 }

@@ -47,7 +47,8 @@ Future<Timeline?> loadTimeline(String? path) async {
 Timeline _timelineFromJson(Object? j) =>
     Timeline.fromJson(j as Map<String, dynamic>);
 
-/// The real accelerometer, ~50 Hz. Only subscribed while a sleep timer runs.
+/// The real accelerometer, ~50 Hz. Only subscribed at the end of a sleep
+/// timer, with "Shake to extend" on.
 /// None on the Linux dev build (the sensors plugin has no Linux side).
 Stream<AccelSample> _accelerometer() => Platform.isLinux
     ? const Stream.empty()

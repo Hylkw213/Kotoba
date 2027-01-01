@@ -99,8 +99,8 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
   final bool Function()? shakeToExtendEnabled;
 
   /// Accelerometer samples (m/s^2, gravity included). Injectable so tests can
-  /// feed a fake stream; subscribed only while a sleep timer is active and
-  /// the setting is on. Null: no shake detection.
+  /// feed a fake stream; subscribed only in the last minutes of a sleep
+  /// timer ([shakeWindow]) with the setting on. Null: no shake detection.
   final Stream<AccelSample> Function()? accelerometer;
 
   /// How many times a shake has extended the sleep timer; the player screen
@@ -1067,11 +1067,20 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     notifyListeners();
   }
 
-  /// Listens to the accelerometer only while a timer runs and the setting is
-  /// on (battery); re-checked on every sleep tick so toggling applies live.
+  /// How long before the sleep timer ends a shake extends it.
+  static const shakeWindow = Duration(minutes: 2);
+
+  /// Listens to the accelerometer only in the last [shakeWindow] of a timer
+  /// and with the setting on (battery: it is read 50 times a second);
+  /// re-checked on every sleep tick so toggling applies live. Paused, a
+  /// chapter's end doesn't come any nearer.
   void _syncShake() {
+    final left = sleepRemaining;
     final want =
         sleep.active &&
+        left != null &&
+        left <= shakeWindow &&
+        (playing || sleep.mode == SleepMode.duration) &&
         accelerometer != null &&
         (shakeToExtendEnabled?.call() ?? false);
     if (want && _shakeSub == null) {
@@ -1114,7 +1123,6 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
   void _sleepTick() {
     _sleepTimer?.cancel();
     if (_closed || !sleep.active) return;
-    _syncShake();
     final t = sleep.tick(
       now: _now(),
       positionMs: positionMs,
@@ -1133,6 +1141,7 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     _setVolume(t.volume);
     final before = sleepRemaining?.inSeconds;
     sleepRemaining = t.remaining;
+    _syncShake();
     _pace();
     // Often enough to count down evenly on screen and to fade smoothly.
     _sleepTimer = Timer(

@@ -288,12 +288,13 @@ it. The timer is not kept when you close the window.
 shorter presets, and touching the screen while a minute or less is left
 starts a timed timer over, so you don't fall asleep to silence by accident.
 
-**Shake to extend (phone)**: while the phone's sleep timer runs, shaking the
-phone (two firm shakes) starts it over: a timed timer goes back to its full
-length, "end of chapter" moves to the end of the next chapter. You get a
-vibration and a short "Sleep timer extended" message. Turn it off in
-Settings > Listening > Shake to extend (on by default; this is a phone-only
-setting). The phone only listens for shakes while a sleep timer is running.
+**Shake to extend (phone)**: in the last two minutes of the phone's sleep
+timer, shaking the phone (two firm shakes) starts it over: a timed timer goes
+back to its full length, "end of chapter" moves to the end of the next
+chapter. You get a vibration and a short "Sleep timer extended" message. Turn
+it on in Settings > Listening > Shake to extend (off by default; this is a
+phone-only setting). Earlier shakes do nothing: listening for them all the
+time costs battery.
 It has not yet been checked whether shaking works with the screen off.
 
 **OS media controls**: play/pause/chapter-skip/seek back and forward (by your skip intervals) also work from

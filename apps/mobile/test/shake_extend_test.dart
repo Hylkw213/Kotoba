@@ -61,21 +61,44 @@ void main() {
     await t.pump();
   }
 
-  testWidgets('accelerometer is only listened to while a timer runs', (
-    t,
-  ) async {
+  testWidgets('accelerometer is only listened to in the last two minutes of '
+      'a timer', (t) async {
     await make();
     expect(accel.hasListener, isFalse);
     c.setSleepAfter(const Duration(minutes: 15));
+    expect(accel.hasListener, isFalse);
+    clock = clock.add(const Duration(minutes: 12, seconds: 59));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(accel.hasListener, isFalse);
+    clock = clock.add(const Duration(seconds: 1));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(accel.hasListener, isTrue);
+    await shake(t); // the full time again: nothing to listen for
+    expect(c.shakeExtensions, 1);
+    expect(accel.hasListener, isFalse);
+    clock = clock.add(const Duration(minutes: 14));
+    await t.pump(const Duration(milliseconds: 300));
     expect(accel.hasListener, isTrue);
     c.cancelSleep();
     expect(accel.hasListener, isFalse);
   });
 
+  testWidgets('end of chapter: not listened to while paused', (t) async {
+    await make();
+    await c.play();
+    c.setSleepEndOfChapter(); // 10 s left
+    await t.pump(const Duration(milliseconds: 300));
+    expect(accel.hasListener, isTrue);
+    await c.pause();
+    await t.pump(const Duration(milliseconds: 300));
+    expect(accel.hasListener, isFalse);
+    c.cancelSleep();
+  });
+
   testWidgets('setting off: no listening; turning it on starts it', (t) async {
     await make();
     enabled = false;
-    c.setSleepAfter(const Duration(minutes: 15));
+    c.setSleepAfter(const Duration(minutes: 1));
     expect(accel.hasListener, isFalse);
     enabled = true;
     await t.pump(const Duration(milliseconds: 300));
@@ -103,7 +126,7 @@ void main() {
     t,
   ) async {
     await make();
-    c.setSleepAfter(const Duration(minutes: 15));
+    c.setSleepAfter(const Duration(minutes: 1));
     for (var i = 0; i < 3; i++) {
       accel.add(_jolt);
       await t.pump(const Duration(milliseconds: 10));
@@ -118,6 +141,7 @@ void main() {
   ) async {
     await make();
     await c.play();
+    await t.pump();
     c.setSleepEndOfChapter(); // chapter 1 ends at 10 s
     expect(c.sleep.chapterEndMs, 10000);
     await shake(t);
@@ -134,7 +158,7 @@ void main() {
   });
 
   group('ShakeToExtendTile', () {
-    testWidgets('defaults on, toggles and persists locally', (t) async {
+    testWidgets('defaults off, toggles and persists locally', (t) async {
       SharedPreferences.setMockInitialValues({});
       final app = _App(await SharedPreferences.getInstance());
       await t.pumpWidget(
@@ -144,11 +168,11 @@ void main() {
       );
       SwitchListTile tile() =>
           t.widget(find.byKey(const Key('shake-to-extend')));
-      expect(tile().value, isTrue);
+      expect(tile().value, isFalse);
       await t.tap(find.byKey(const Key('shake-to-extend')));
       await t.pump();
-      expect(app.shakeToExtend, isFalse);
-      expect(tile().value, isFalse);
+      expect(app.shakeToExtend, isTrue);
+      expect(tile().value, isTrue);
     });
   });
 }
