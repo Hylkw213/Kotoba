@@ -383,7 +383,10 @@ void main() {
     testWidgets('scrolling away stops following; Back to current resumes', (
       tester,
     ) async {
-      final (_, b, _) = await open(tester, heightPx: 2400);
+      final (c, b, _) = await open(tester, heightPx: 2400);
+      await c.play();
+      await c.pause();
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('back-to-current')), findsNothing);
       await tester.drag(
         find.byKey(const Key('read-along-list')),
@@ -405,10 +408,32 @@ void main() {
       expect(find.byKey(const Key('back-to-current')), findsNothing);
     });
 
+    testWidgets('only reading: no Back to current until the book plays', (
+      tester,
+    ) async {
+      final (c, _, _) = await open(tester, heightPx: 2400);
+      await tester.drag(
+        find.byKey(const Key('read-along-list')),
+        const Offset(0, -40),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('back-to-current')), findsNothing);
+      expect(find.byKey(const Key('back-to-current-small')), findsNothing);
+
+      // Played after all, somewhere else than where the text is.
+      await c.play();
+      await c.pause();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('back-to-current')), findsOneWidget);
+    });
+
     testWidgets('Back to current can be put away, and is still there, small', (
       tester,
     ) async {
-      final (_, b, _) = await open(tester, heightPx: 2400);
+      final (c, b, _) = await open(tester, heightPx: 2400);
+      await c.play();
+      await c.pause();
+      await tester.pumpAndSettle();
       Future<void> scroll() async {
         await tester.drag(
           find.byKey(const Key('read-along-list')),

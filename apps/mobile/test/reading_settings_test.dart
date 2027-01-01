@@ -385,7 +385,9 @@ void main() {
     testWidgets('scrolled away, a change does not pull the text back', (
       t,
     ) async {
-      final (_, b) = await open(t);
+      final (c, b) = await open(t);
+      await c.play();
+      await c.pause();
       await at(t, b, 60000);
       await t.drag(
         find.byKey(const Key('read-along-list')),
