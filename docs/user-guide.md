@@ -729,6 +729,44 @@ kotoba, only `~/.local/share/kotoba/agent/kotoba`), and the instructions for age
 them: Kotoba doesn't put them back. They also stay behind when you uninstall
 Kotoba.
 
+### From the library folder itself, or a sandbox
+
+A coding agent in a sandbox sees only the folder you start it in, so it can't
+use that command. So Kotoba also keeps what you can organise in a hidden folder in
+your library folder:
+
+```
+.kotoba/collections.json   your collections and their books, in order
+.kotoba/books.json         each book's title, author and series
+.kotoba/settings.json      how new books are read: voice, speed, what to skip
+.kotoba/status.json        whether Kotoba could use the last edit
+.kotoba/previous/          each file as it was before the last edit
+.kotoba/skill/             tells Claude Code how this works
+```
+
+Start Claude Code in your library folder, sandbox or not, and say "make
+collections for my books". It edits `collections.json`, and Kotoba follows
+within seconds, or when you open it next. Change a collection in Kotoba, and the
+file changes too. When both changed, both changes are kept.
+
+- Claude Code finds the instructions through `.claude/skills/kotoba-library`,
+  which Kotoba puts there the first time. Delete it if you don't want it:
+  it isn't put back.
+- A file with a mistake in it changes nothing. Kotoba says what is wrong in
+  `status.json` and under the switch in Settings.
+- Nothing in these files can delete a book. With **A folder for each collection**
+  or **Keep the folder tidy** on, a change does move or rename book files, as it
+  does in the app.
+- Books that aren't in your library folder (see **Uploads**) aren't in the files
+  either. They stay in their collections.
+- Choose the folder on another computer and its collections are
+  added to the ones you have there. Titles you corrected and settings don't come
+  along: for those, use a backup.
+- After you restore a backup, the backup counts: the files are written again.
+- Anything that can write in your library folder can change these things, also
+  another computer that shares it. Don't want that? Turn off **Settings > Storage >
+  Collections as files**: the files stay, but do nothing any more.
+
 ## Backing up and moving to a new computer
 
 In the desktop app, **Settings > Backup** saves your library in one file and

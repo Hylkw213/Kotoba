@@ -314,6 +314,9 @@ class Settings(BaseModel):
     # library folder (services/library_folders.py). Off, and agreed to, the same
     # way (`POST /api/library/collection-folders`).
     collection_folders: bool = False
+    # GLOBAL: collections, book details and reading settings are also files in
+    # the library folder, which count when edited (services/library_files.py).
+    library_files: bool = True
 
 
 class SettingsUpdate(BaseModel):
@@ -354,6 +357,7 @@ class SettingsUpdate(BaseModel):
     languages_read: list[str] | None = Field(default=None, max_length=30)
     organize_library: bool | None = None
     collection_folders: bool | None = None
+    library_files: bool | None = None
     opus_bitrate_kbps: OpusBitrate | None = None
     # Replaces the whole map (absent/None = unchanged, {} = all automatic).
     preferred_voices: dict[str, dict[str, str]] | None = None

@@ -2173,6 +2173,24 @@
         "title": "FailedPart",
         "type": "object"
       },
+      "FileProblem": {
+        "properties": {
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "problem": {
+            "title": "Problem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "problem"
+        ],
+        "title": "FileProblem",
+        "type": "object"
+      },
       "GenerationItem": {
         "description": "One document's row in the generation-queue panel (`GET\n/api/generation`, see `app/services/generation.py::queue_state`).\n`total`/`ready`/`failed`/`fraction` are exactly `SynthesisProgress\nResponse`'s definitions (`routers/audio.py::get_synthesis_progress`),\nsourced from the very same `audio_store.synthesis_summary` call, so\nthe panel's numbers and a library card's progress bar can never\ndisagree.",
         "properties": {
@@ -2568,6 +2586,23 @@
           "prepared_chunks"
         ],
         "title": "LanguageImpact",
+        "type": "object"
+      },
+      "LibraryFilesStatus": {
+        "description": "`GET /api/library/files`: what is wrong with the files, if anything.",
+        "properties": {
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/FileProblem"
+            },
+            "title": "Problems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "problems"
+        ],
+        "title": "LibraryFilesStatus",
         "type": "object"
       },
       "LibraryStatus": {
@@ -3555,6 +3590,11 @@
             "title": "Languages Read",
             "type": "array"
           },
+          "library_files": {
+            "default": true,
+            "title": "Library Files",
+            "type": "boolean"
+          },
           "library_folder_path": {
             "anyOf": [
               {
@@ -3826,6 +3866,17 @@
               }
             ],
             "title": "Languages Read"
+          },
+          "library_files": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Files"
           },
           "library_folder_path": {
             "anyOf": [
@@ -23152,6 +23203,137 @@
           }
         },
         "summary": "Undo Collection Folders",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/files": {
+      "get": {
+        "operationId": "library_files_status_api_library_files_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryFilesStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Missing or wrong api token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Cross-site request refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Conflict with the current state"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Gone for good"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Upload too large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unsupported file type"
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Wrong Host header"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "An engine couldn't be reached"
+          }
+        },
+        "summary": "Library Files Status",
         "tags": [
           "library"
         ]

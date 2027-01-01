@@ -441,3 +441,20 @@ async def test_a_database_without_the_tidying_gets_it(tmp_path, version):
         assert (await cur.fetchone())[0] == 0
     finally:
         await migrated.close()
+
+
+async def test_v57_gets_library_files_on(tmp_path):
+    path = tmp_path / "v57.sqlite"
+    conn = await open_db(path)
+    try:
+        await write(conn, "ALTER TABLE settings DROP COLUMN library_files")
+        await write(conn, "DROP TABLE library_files")
+        await write(conn, "PRAGMA user_version = 57")
+    finally:
+        await conn.close()
+    migrated = await open_db(path)
+    try:
+        assert (await (await migrated.execute("SELECT library_files FROM settings")).one())[0] == 1
+        assert await migrated.execute_fetchall("SELECT * FROM library_files") == []
+    finally:
+        await migrated.close()

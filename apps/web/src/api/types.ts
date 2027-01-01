@@ -264,6 +264,7 @@ export type NowPlaying = components["schemas"]["NowPlaying"];
  * button and its post-save sync, both in `SettingsDialog.tsx`). */
 export type LibrarySyncResult = components["schemas"]["LibrarySyncResult"];
 export type LibraryStatus = components["schemas"]["LibraryStatus"];
+export type LibraryFilesStatus = components["schemas"]["LibraryFilesStatus"];
 export type LibraryTidy = components["schemas"]["LibraryTidy"];
 export type LibraryTidyResult = components["schemas"]["LibraryTidyResult"];
 

@@ -31,6 +31,7 @@ import type {
   Job,
   LanguageImpact,
   LibraryStatus,
+  LibraryFilesStatus,
   LibraryTidy,
   LibraryTidyResult,
   LibrarySyncResult,
@@ -662,6 +663,10 @@ export function undoLibraryTidy(): Promise<LibraryTidyResult> {
 }
 
 /** The same three for a folder per collection (ADR 52). */
+export function getLibraryFiles(): Promise<LibraryFilesStatus> {
+  return request<LibraryFilesStatus>("/api/library/files");
+}
+
 export function getCollectionFolders(): Promise<LibraryTidy> {
   return request<LibraryTidy>("/api/library/collection-folders");
 }

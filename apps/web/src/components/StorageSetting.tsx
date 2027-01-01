@@ -1,4 +1,5 @@
 import type { SettingsSaver } from "../lib/useSettingsSaver";
+import { LibraryFilesSetting } from "./LibraryFilesSetting";
 import { SettingItem, SettingsGroup } from "./settingsUi";
 import { StorageAudioList } from "./StorageAudioList";
 import { CollectionFoldersSetting, TidySetting } from "./TidyLibrary";
@@ -42,6 +43,7 @@ export function StorageSetting({ saver: { settings, save, errorFor } }: { saver:
       <SettingsGroup title="Library folder">
         <TidySetting />
         <CollectionFoldersSetting />
+        <LibraryFilesSetting />
       </SettingsGroup>
 
       <SettingsGroup title="Audio on this computer">
