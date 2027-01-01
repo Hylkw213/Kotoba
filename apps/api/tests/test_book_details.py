@@ -147,4 +147,6 @@ async def test_only_the_command_makes_the_window_fetch_books_again(client, monke
         assert ("settings.changed", {"reason": "books"}) not in seen
         r = await client.patch(f"/api/docs/d1/{path}", json=body, headers={"x-kotoba-client": "cli"})
         assert r.status_code == 200
-        assert seen.pop() == ("settings.changed", {"reason": "books"})
+        # Not always the last one: engines tell how they are in between.
+        assert ("settings.changed", {"reason": "books"}) in seen
+        seen.clear()
