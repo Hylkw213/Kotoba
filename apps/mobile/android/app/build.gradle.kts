@@ -11,13 +11,14 @@ plugins {
 // installs must come from this one key (see apps/mobile/README.md,
 // "Signing"). It comes from, in order:
 //   1. env vars KOTOBA_KEYSTORE (path), KOTOBA_KEYSTORE_PASSWORD,
-//      KOTOBA_KEY_ALIAS, KOTOBA_KEY_PASSWORD (CI: package.yml), or
+//      KOTOBA_KEY_ALIAS, KOTOBA_KEY_PASSWORD, or
 //   2. android/key.properties (gitignored): storeFile, storePassword,
 //      keyAlias, keyPassword.
 // With neither, a release build is signed with the debug key so
 // `flutter run --release` still works, and the build says so loudly; such
 // an APK must never be handed to anyone. KOTOBA_REQUIRE_RELEASE_KEY=1
-// turns that fallback into an error (CI sets it).
+// turns that fallback into an error. CI builds with that debug signature on
+// purpose and replaces it in a job of its own (package.yml, ADR 60).
 val keyProps = Properties().apply {
     val f = rootProject.file("key.properties")
     if (f.exists()) f.inputStream().use { load(it) }

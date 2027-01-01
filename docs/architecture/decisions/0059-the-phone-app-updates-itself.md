@@ -4,7 +4,7 @@ Date: 2026-12-31
 
 ## Status
 
-Accepted. Extends ADR 39 and does for the phone what ADR 47 did for the desktop.
+Accepted. ADR 60 replaces "Releases only". Extends ADR 39 and does for the phone what ADR 47 did for the desktop.
 
 ## Context
 

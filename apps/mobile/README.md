@@ -33,7 +33,9 @@ there when you ask it to. It is not in the Play Store.
 x.y.z**. Kotoba downloads the APK from GitHub and opens Android's installer; the
 first time, Android asks whether Kotoba may install apps. Your downloads,
 bookmarks and pairing are kept. Turn on **Check once a week** there to get a dot
-on Settings when there is a new version. Installing a newer APK by hand over
+on Settings when there is a new version. **Show test builds** there also offers
+the nightly test builds; going back to an older release from one takes an
+uninstall, which deletes the app's downloads. Installing a newer APK by hand over
 the old one does the same.
 
 Every release APK is signed with the same Kotoba key, which is what lets an
@@ -91,17 +93,21 @@ Release builds are signed with the key read by
 `android/app/build.gradle.kts`, from either
 
 - env vars `KOTOBA_KEYSTORE` (path), `KOTOBA_KEYSTORE_PASSWORD`,
-  `KOTOBA_KEY_ALIAS`, `KOTOBA_KEY_PASSWORD` (what CI uses), or
+  `KOTOBA_KEY_ALIAS`, `KOTOBA_KEY_PASSWORD`, or
 - `android/key.properties` (gitignored): `storeFile`, `storePassword`,
   `keyAlias`, `keyPassword`.
 
 Without either, a release build falls back to the debug key and Gradle warns.
 Such an APK is fine for your own phone but must never be handed out: users
 who install it can't update to a properly signed one without uninstalling.
-`KOTOBA_REQUIRE_RELEASE_KEY=1` turns the fallback into an error. In CI
-(`.github/workflows/package.yml`), a repo without the three secrets below
-builds no APK at all (a warning on the run), and releases go out without
-one.
+`KOTOBA_REQUIRE_RELEASE_KEY=1` turns the fallback into an error.
+
+CI (`.github/workflows/package.yml`) uses neither: its `android` job builds the
+APK without any secret, and `android-sign` puts the release key's signature on
+it without running any code of ours
+([ADR 60](../../docs/architecture/decisions/0060-test-builds-have-the-phone-app.md)).
+In a repo without the three secrets below that job only warns, and releases and
+test builds go out without an APK.
 
 **Creating the key (once, by the maintainer):** `scripts/mobile-keystore.sh`
 generates `~/.local/share/kotoba-signing/kotoba-release.jks`, writes
@@ -118,14 +124,18 @@ machine: if it's lost, no existing install can ever be updated again.
 The phone app has the same version as the desktop app: `version:` in
 `pubspec.yaml` and `appVersion` in `lib/app_info.dart` (a test keeps those
 two equal) match `apps/desktop/package.json`. The build number after the `+`
-is `x*10000 + y*100 + z` (0.1.0 is 100), so it grows with every release.
+is Android's version code, which has to grow with every build that is installed
+over another: `(x*10000 + y*100 + z) * 10000 + n`, where `n` is 9999 for a
+release and the run number for a test build (1.1.0 is 101009999, 1.2.0-dev.13
+is 102000013). `scripts/release-manifest.py --version-code <version>` prints it.
 
 For a `v*` tag, `.github/workflows/package.yml` builds the signed APK and
 attaches it as `Kotoba-<version>.apk` to the GitHub Release alongside the
 desktop packages. The app's own update looks for exactly that name
 ([ADR 59](../../docs/architecture/decisions/0059-the-phone-app-updates-itself.md)).
-A manual run on `main` builds one too, as an artifact of that run, to try the
-key and the app out before a release. The nightly test builds have no APK.
+The test builds of `dev` have one too: every night, and when `just test-build`
+starts one. A test build started on `dev` itself has none, because only runs on
+`main` and `v*` tags can use the key.
 The tag must match both versions, or the run fails before publishing
 anything. The run's "Show signer" step prints the signing certificate's
 SHA-256, which should always be the same.

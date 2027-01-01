@@ -14,7 +14,8 @@
 #
 # A release:
 #   1. sets the version in apps/desktop/package.json (+ package-lock.json),
-#      apps/mobile/pubspec.yaml (build number x*10000+y*100+z),
+#      apps/mobile/pubspec.yaml (its build number is Android's version
+#      code: release-manifest.py --version-code),
 #      apps/mobile/lib/app_info.dart and the bug report template;
 #   2. renames CHANGELOG.md's "## Unreleased" to "## <version> (<date>)",
 #      starts a new empty Unreleased section above it, puts the entries in
@@ -84,8 +85,7 @@ check_versions() {
     pub=$(sed -n 's/^version: *//p' apps/mobile/pubspec.yaml)
     app=$(sed -n "s/^const appVersion = '\(.*\)';/\1/p" apps/mobile/lib/app_info.dart)
     tmpl=$(sed -n 's/.*placeholder: "\([0-9.]*\)".*/\1/p' .github/ISSUE_TEMPLATE/bug_report.yml)
-    IFS=. read -r x y z <<<"$v"
-    want="$v+$((x * 10000 + y * 100 + z))"
+    want="$v+$(scripts/release-manifest.py --version-code "$v")"
     local bad=0
     [ "$lock1" = "$v" ] && [ "$lock2" = "$v" ] || { echo "package-lock.json says $lock1/$lock2, package.json $v" >&2; bad=1; }
     [ "$pub" = "$want" ] || { echo "pubspec.yaml says $pub, expected $want" >&2; bad=1; }
@@ -97,8 +97,7 @@ check_versions() {
 
 set_version() {
     local v=$1 build
-    IFS=. read -r x y z <<<"$v"
-    build=$((x * 10000 + y * 100 + z))
+    build=$(scripts/release-manifest.py --version-code "$v")
     (cd apps/desktop && npm version "$v" --no-git-tag-version --allow-same-version >/dev/null)
     sed -i "s/^version: .*/version: $v+$build/" apps/mobile/pubspec.yaml
     sed -i "s/^const appVersion = '.*';/const appVersion = '$v';/" apps/mobile/lib/app_info.dart

@@ -91,6 +91,19 @@ test("a test build: a pre-release version the app reads", () => {
   assert.deepEqual(parsed.files.map((f) => f.kind).sort(), ["appimage", "deb", "nsis"]);
 });
 
+test("the phone app's version code grows from release to test build to release", () => {
+  const code = (v) => {
+    const r = run(["--version-code", v]);
+    return r.code === 0 ? Number(r.out) : null;
+  };
+  const order = ["1.1.0", "1.1.1", "1.2.0-dev.13", "1.2.0-dev.14", "1.2.0-dev.9998", "1.2.0", "1.3.0-dev.15", "2.0.0", "20.99.99"];
+  const codes = order.map(code);
+  assert.deepEqual(codes.slice(0, 3), [101009999, 101019999, 102000013]);
+  for (let i = 1; i < codes.length; i++) assert.ok(codes[i] > codes[i - 1], `${order[i]} isn't above ${order[i - 1]}`);
+  assert.ok(codes.at(-1) <= 2100000000, "over Android's limit");
+  for (const bad of ["1.2.0-dev.0", "1.2.0-dev.9999", "1.100.0", "21.0.0", "v1.2.0", "1.2"]) assert.equal(code(bad), null, bad);
+});
+
 test("a missing required kind, two of one kind, or a bad version is an error", () => {
   const noWin = folder({ "Kotoba-1.2.0-x86_64.AppImage": "a" });
   let r = run([noWin, "--version", "1.2.0", "--require", "appimage,nsis"]);

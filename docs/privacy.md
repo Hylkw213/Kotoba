@@ -31,8 +31,10 @@ computer, ends this.
 Nothing, with one exception:
 
 - **GitHub (update checks).** Only in a copy that was not installed from the
-  Play Store, and only when you tap "Check for updates" or turn on the weekly
-  check: the app asks GitHub for the newest version number. When you tap
+  Play Store, and only when you tap "Check for updates", turn on "Show test
+  builds" or turn on the weekly check (daily with test builds on): the app asks
+  GitHub for the newest version number, with that switch on for the test builds
+  too. When you tap
   "Install", it downloads that version from GitHub. GitHub then sees your IP
   address.
 

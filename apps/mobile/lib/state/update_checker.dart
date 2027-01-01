@@ -11,8 +11,8 @@ import '../app_info.dart';
 import '../logic/app_version.dart';
 import '../platform.dart';
 
-/// GitHub's answer: the HTTP status and the body.
-typedef UpdateFetch = Future<(int, String)> Function();
+/// GitHub's answer at [url]: the HTTP status and the body.
+typedef UpdateFetch = Future<(int, String)> Function(Uri url);
 
 /// The bytes at [url]; throws when they can't be had.
 typedef UpdateDownload = Stream<List<int>> Function(Uri url);
@@ -26,7 +26,8 @@ typedef UpdateApk = ({String version, int size, String? sha256});
 /// once.
 ///
 /// One anonymous GET to GitHub for this repository's latest release: the
-/// User-Agent says "Kotoba" and nothing else. Nothing is downloaded until the
+/// User-Agent says "Kotoba" and nothing else. With [testBuilds] on, a second
+/// one for the list of releases, which has the test builds (ADR 0060). Nothing is downloaded until the
 /// user asks for it with [install] (ADR 0059): that gets the release's APK and
 /// hands it to Android, which asks before it installs, and only takes one
 /// signed with the same key as this app.
@@ -34,7 +35,7 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
   UpdateChecker({
     required this._prefs,
     this.currentVersion = appVersion,
-    this._fetch = fetchLatestRelease,
+    this._fetch = fetchFromGitHub,
     this._now = DateTime.now,
     this._download = downloadUpdate,
     this._cache = getTemporaryDirectory,
@@ -49,9 +50,15 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
     'https://api.github.com/repos/$_repo/releases/latest',
   );
 
+  /// The newest releases of any kind, for the test builds.
+  static final listUrl = Uri.parse(
+    'https://api.github.com/repos/$_repo/releases?per_page=30',
+  );
+
+  static const day = Duration(days: 1);
   static const week = Duration(days: 7);
 
-  /// How often the open app looks whether a week has passed (no network), and
+  /// How often the open app looks whether a week (or day) has passed (no network), and
   /// so also how soon a check that found no connection is tried again.
   static const tickEvery = Duration(hours: 6);
 
@@ -84,6 +91,7 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
   final KeepAlive _keepAlive;
 
   static const _weeklyKey = 'updates.weekly';
+  static const _testBuildsKey = 'updates.test_builds';
   static const _checkedKey = 'updates.checked_at';
   static const _latestKey = 'updates.latest';
   static const _seenKey = 'updates.seen';
@@ -99,6 +107,10 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
   ({int received, int total})? _progress;
 
   bool get weekly => _prefs.getBool(_weeklyKey) ?? false;
+
+  /// Test builds are offered too, and the weekly check is a daily one: they
+  /// come out every night. Off by default.
+  bool get testBuilds => _prefs.getBool(_testBuildsKey) ?? false;
   bool get checking => _inFlight != null;
 
   /// From the tap on the update until Android's installer opens.
@@ -130,13 +142,13 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The release's page. Built here, not taken from GitHub's answer.
   static String releaseUrl(String version) =>
-      'https://github.com/$_repo/releases/tag/v$version';
+      'https://github.com/$_repo/releases/tag/${releaseTag(version)}';
 
   /// As .github/workflows/package.yml names the file.
   static String apkName(String version) => 'Kotoba-$version.apk';
 
   static Uri apkUrl(String version) => Uri.parse(
-    'https://github.com/$_repo/releases/download/v$version/${apkName(version)}',
+    'https://github.com/$_repo/releases/download/${releaseTag(version)}/${apkName(version)}',
   );
 
   /// Checks now. Two calls share one request. Throws [UpdateCheckFailed].
@@ -147,19 +159,7 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _request() async {
     scheduleMicrotask(_notify); // "Checking…"
-    final int status;
-    final String body;
-    try {
-      (status, body) = await _fetch().timeout(timeout);
-    } catch (_) {
-      throw const UpdateCheckFailed(offline);
-    }
-    Object? json;
-    try {
-      if (status == 200) json = jsonDecode(body);
-    } on FormatException {
-      // Not GitHub (a hotel's sign-in page, say).
-    }
+    final json = await _ask(latestUrl);
     if (json is! Map || json['tag_name'] is! String) {
       throw const UpdateCheckFailed(busy);
     }
@@ -170,7 +170,18 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
         RegExp(r'^v\d').hasMatch(tag) &&
         parseVersion(tag) != null;
     // A release without an APK is no update for the phone.
-    final apk = usable ? _apkIn(json['assets'], tag.substring(1)) : null;
+    var apk = usable ? _apkIn(json['assets'], tag.substring(1)) : null;
+    if (testBuilds) {
+      final list = await _ask(listUrl);
+      if (list is! List) throw const UpdateCheckFailed(busy);
+      final test = _newestTest(list);
+      // Turned off meanwhile: no test build after all.
+      if (test != null &&
+          testBuilds &&
+          (apk == null || isNewerVersion(test.version, apk.version))) {
+        apk = test;
+      }
+    }
     _apk = apk;
     await _prefs.setInt(_checkedKey, _now().millisecondsSinceEpoch);
     if (apk != null) {
@@ -178,6 +189,40 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
     } else {
       await _prefs.remove(_latestKey);
     }
+  }
+
+  /// GitHub's JSON at [url]; null when it isn't any.
+  Future<Object?> _ask(Uri url) async {
+    final int status;
+    final String body;
+    try {
+      (status, body) = await _fetch(url).timeout(timeout);
+    } catch (_) {
+      throw const UpdateCheckFailed(offline);
+    }
+    try {
+      return status == 200 ? jsonDecode(body) : null;
+    } on FormatException {
+      return null; // Not GitHub (a hotel's sign-in page, say).
+    }
+  }
+
+  /// The newest test build with an APK: some have none (ADR 0060).
+  static UpdateApk? _newestTest(List<Object?> releases) {
+    UpdateApk? newest;
+    for (final r in releases) {
+      if (r is! Map || r['draft'] == true || r['prerelease'] != true) continue;
+      final tag = r['tag_name'];
+      if (tag is! String || !tag.startsWith('test-')) continue;
+      final version = tag.substring(5);
+      if (!isTestVersion(version)) continue;
+      final apk = _apkIn(r['assets'], version);
+      if (apk == null) continue;
+      if (newest == null || isNewerVersion(version, newest.version)) {
+        newest = apk;
+      }
+    }
+    return newest;
   }
 
   static UpdateApk? _apkIn(Object? assets, String version) {
@@ -311,6 +356,16 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
     _notify();
   }
 
+  /// Off only stops offering test builds: an installed one stays.
+  Future<void> setTestBuilds(bool on) async {
+    await _prefs.setBool(_testBuildsKey, on);
+    if (!on && isTestVersion(_prefs.getString(_latestKey))) {
+      _apk = null;
+      await _prefs.remove(_latestKey);
+    }
+    _notify();
+  }
+
   /// Starts the weekly check, if it is on. It only runs while the app is on
   /// screen.
   void start() {
@@ -351,7 +406,9 @@ class UpdateChecker extends ChangeNotifier with WidgetsBindingObserver {
     }
     final at = checkedAt;
     // A time in the future means the clock was wrong then.
-    return at == null || at.isAfter(now) || now.difference(at) >= week;
+    return at == null ||
+        at.isAfter(now) ||
+        now.difference(at) >= (testBuilds ? day : week);
   }
 
   Future<void> _tick() async {
@@ -404,12 +461,12 @@ class UpdateCheckFailed implements Exception {
   String toString() => message;
 }
 
-Future<(int, String)> fetchLatestRelease() async {
+Future<(int, String)> fetchFromGitHub(Uri url) async {
   final client = HttpClient()
     ..userAgent = 'Kotoba'
     ..connectionTimeout = UpdateChecker.timeout;
   try {
-    final req = await client.getUrl(UpdateChecker.latestUrl);
+    final req = await client.getUrl(url);
     req.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
     final res = await req.close();
     return (

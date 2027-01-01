@@ -184,8 +184,10 @@ check-api-types:
     ./scripts/check-api-types.sh
 
 # Publish a test build of dev now, instead of waiting for tonight's (ADR 51).
+# The run starts on main, which builds dev's code: only there can it sign the
+# phone app (ADR 60).
 test-build:
-    gh workflow run package.yml --ref dev
+    gh workflow run package.yml --ref main
 
 # Optional: run any recipe on arch-server against a snapshot of this working
 # tree (uncommitted edits included) in the separate ~/aldea/Kotoba-dev

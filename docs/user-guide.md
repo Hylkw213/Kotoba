@@ -826,7 +826,11 @@ as usual.
 The app is `Kotoba-<version>.apk` in the same GitHub Release as the desktop
 packages, in every release after 1.1. After that it updates from inside:
 **Settings > About > Check for updates**, then **Install**. **Check once a week**
-puts a dot on Settings when there is a new version.
+puts a dot on Settings when there is a new version. **Show test builds** also
+offers what's coming next, before it is released, and makes that check a daily
+one. Use the same test build on your computer. Android doesn't install an older
+version over a newer one: to go back to a release before the next one is out,
+uninstall Kotoba, which deletes the books on the phone.
 [apps/mobile/README.md](../apps/mobile/README.md) walks through installing,
 pairing and building it yourself. The design is in
 [phone-companion-plan.md](phone-companion-plan.md) and

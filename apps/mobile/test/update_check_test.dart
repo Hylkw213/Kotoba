@@ -33,7 +33,7 @@ String release(
     {'name': 'release.json', 'size': 5},
     if (apk)
       {
-        'name': 'Kotoba-${tag.substring(1)}.apk',
+        'name': 'Kotoba-${tag.replaceFirst(RegExp('^(v|test-)'), '')}.apk',
         'size': apkBytes.length,
         'digest': digest ?? 'sha256:${sha256.convert(apkBytes)}',
       },
@@ -46,6 +46,10 @@ class FakeGitHub implements KeepAlive {
   bool offline = false;
   int status = 200;
   String body = release('v9.0.0');
+
+  /// The list of releases, asked for only with test builds on.
+  int askedList = 0;
+  String list = '[]';
   DateTime now = DateTime(2027, 1, 1, 12);
 
   /// The APK as it comes in, what was downloaded and given to the installer.
@@ -75,9 +79,11 @@ class FakeGitHub implements KeepAlive {
     return installer;
   }
 
-  Future<(int, String)> fetch() async {
-    asked++;
+  Future<(int, String)> fetch(Uri url) async {
+    final all = url == UpdateChecker.listUrl;
+    all ? askedList++ : asked++;
     if (offline) throw const SocketException('no network');
+    if (all) return (200, list);
     return (status, body);
   }
 }
@@ -128,6 +134,28 @@ void main() {
       expect(isNewerVersion('0.9.1', '0.10.0'), isFalse);
       expect(isNewerVersion('0.3.0', '0.3.0'), isFalse);
       expect(isNewerVersion('latest-build', '0.3.0'), isFalse);
+    });
+
+    test('a test build comes before its release', () {
+      const order = [
+        '1.1.0',
+        '1.1.1',
+        '1.2.0-dev.9',
+        '1.2.0-dev.13',
+        '1.2.0',
+        '1.3.0-dev.14',
+      ];
+      for (var i = 1; i < order.length; i++) {
+        expect(isNewerVersion(order[i], order[i - 1]), isTrue);
+        expect(isNewerVersion(order[i - 1], order[i]), isFalse);
+      }
+      expect(isNewerVersion('1.2.0-dev.9', '1.2.0-dev.9'), isFalse);
+      expect(isNewerVersion('1.2.0-rc.1', '1.1.0'), isFalse);
+      expect(versionNote(phone: '1.2.0-dev.9', desktop: '1.2.0-dev.9'), isNull);
+      expect(
+        versionNote(phone: '1.2.0-dev.9', desktop: '1.1.0')!.title,
+        'Kotoba on your computer is older',
+      );
     });
 
     test('the note says which of the two is older', () {
@@ -255,6 +283,66 @@ void main() {
         ),
       );
       expect(u.available, '9.0.0');
+    });
+  });
+
+  group('test builds', () {
+    String builds(List<String> tags) => '[${tags.join(',')}]';
+
+    test('off: the list is never asked for', () async {
+      final (u, gh) = await checker();
+      gh.list = builds([release('test-9.1.0-dev.5', pre: true)]);
+      await u.check();
+      expect(u.available, '9.0.0');
+      expect(gh.askedList, 0);
+    });
+
+    test('on: the newest one with an APK, unless a release is newer', () async {
+      final (u, gh) = await checker(saved: {'updates.test_builds': true});
+      gh.list = builds([
+        release('test-9.1.0-dev.12', pre: true, apk: false),
+        release('test-9.1.0-dev.9', pre: true),
+        release('test-9.1.0-dev.10', pre: true),
+        release('test-9.2.0-dev.1'), // not a pre-release
+        release('v9.3.0', pre: true),
+        release('latest-build', pre: true),
+      ]);
+      await u.check();
+      expect(u.available, '9.1.0-dev.10');
+      await u.install();
+      expect(gh.downloaded, [
+        Uri.parse(
+          'https://github.com/Hylkw213/Kotoba/releases/download/test-9.1.0-dev.10/Kotoba-9.1.0-dev.10.apk',
+        ),
+      ]);
+      gh.body = release('v9.1.0');
+      await u.check();
+      expect(u.available, '9.1.0');
+      // Off again: a found test build is no longer offered.
+      gh.body = release('v9.0.0');
+      await u.check();
+      expect(u.available, '9.1.0-dev.10');
+      await u.setTestBuilds(false);
+      expect(u.available, isNull);
+    });
+
+    test('an unusable list is an error, not "no newer version"', () async {
+      final (u, gh) = await checker(saved: {'updates.test_builds': true});
+      gh.list = '{"message": "rate limited"}';
+      await expectLater(u.check(), throwsA(isA<UpdateCheckFailed>()));
+      expect(u.checkedAt, isNull);
+    });
+
+    testWidgets('on: the weekly check is a daily one', (t) async {
+      final (u, gh) = await checker(
+        saved: {'updates.weekly': true, 'updates.test_builds': true},
+      );
+      u.start();
+      await t.pump(UpdateChecker.firstTick);
+      expect(gh.asked, 1);
+      gh.now = gh.now.add(UpdateChecker.day);
+      await t.pump(UpdateChecker.tickEvery);
+      expect(gh.asked, 2);
     });
   });
 
@@ -435,6 +523,33 @@ void main() {
       await t.pageBack();
       await t.pumpAndSettle();
       expect(find.text('Kotoba 9.0.0 is available'), findsOneWidget);
+    });
+
+    testWidgets('test builds: asks first, then checks at once', (t) async {
+      final (d, gh) = await pumpApp(t);
+      gh.list = '[${release('test-9.1.0-dev.5', pre: true)}]';
+      homeTab.value = kSettingsTab;
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('about')));
+      await t.pumpAndSettle();
+      final toggle = find.byKey(const Key('update-test-builds'));
+      await t.tap(toggle);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Cancel'));
+      await t.pumpAndSettle();
+      expect(d.updates!.testBuilds, isFalse);
+      expect(gh.asked, 0);
+      await t.tap(toggle);
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Show test builds'));
+      await t.pumpAndSettle();
+      expect(find.text('Install Kotoba 9.1.0-dev.5'), findsOneWidget);
+      expect(find.text('Check once a day'), findsOneWidget);
+      // Off asks nothing, and takes the offer back.
+      await t.tap(toggle);
+      await t.pumpAndSettle();
+      expect(find.textContaining('9.1.0-dev.5'), findsNothing);
+      expect(gh.asked, 1);
     });
 
     testWidgets('a missed weekly check shows nothing', (t) async {

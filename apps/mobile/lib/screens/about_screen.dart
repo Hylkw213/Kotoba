@@ -51,7 +51,7 @@ class AboutScreen extends StatelessWidget {
   }
 }
 
-/// "Check for updates" and "Check once a week", worded as on the desktop
+/// "Check for updates", "Check once a week" and "Show test builds", worded as on the desktop
 /// (UpdatesSetting.tsx), and the new version once there is one. Only these use
 /// the internet.
 class UpdatesTiles extends StatefulWidget {
@@ -76,6 +76,24 @@ class _UpdatesTilesState extends State<UpdatesTiles> {
     } on UpdateCheckFailed catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
+  }
+
+  Future<void> _setTestBuilds(bool on) async {
+    if (on) {
+      final ok = await showConfirmDialog(
+        context,
+        title: 'Show test builds?',
+        message:
+            'Test builds are less tested than releases. Use the same one on '
+            'your computer. To go back to a release before the next one comes '
+            'out, you have to uninstall Kotoba, which deletes the books on '
+            'this phone. Kotoba asks GitHub for the newest one right away.',
+        confirmLabel: 'Show test builds',
+      );
+      if (!ok || !mounted) return;
+    }
+    await saveSetting(context, () => widget.updates.setTestBuilds(on));
+    if (on && mounted) await _check();
   }
 
   Future<void> _install() async {
@@ -160,12 +178,21 @@ class _UpdatesTilesState extends State<UpdatesTiles> {
             ),
             SwitchListTile(
               key: const Key('update-weekly'),
-              title: const Text('Check once a week'),
+              title: Text(
+                u.testBuilds ? 'Check once a day' : 'Check once a week',
+              ),
               subtitle: const Text(
                 'Asks GitHub; a new version puts a dot on Settings',
               ),
               value: u.weekly,
               onChanged: (v) => saveSetting(context, () => u.setWeekly(v)),
+            ),
+            SwitchListTile(
+              key: const Key('update-test-builds'),
+              title: const Text('Show test builds'),
+              subtitle: const Text("What's coming next, before it is released"),
+              value: u.testBuilds,
+              onChanged: _setTestBuilds,
             ),
           ],
         );

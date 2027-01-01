@@ -243,10 +243,10 @@ installer and are only used by Kotoba.
 ### Newer builds and building from source
 
 The [releases page](https://github.com/Hylkw213/Kotoba/releases) also has
-**test builds**, marked *Pre-release*: Linux and Windows packages of what's
+**test builds**, marked *Pre-release*: Linux, Windows and Android packages of what's
 coming next, made every night something changed (less tested than a version
 release). The app offers them too, once you turn on Settings > General >
-Updates > Advanced > **Show test builds**. To build Kotoba yourself, see
+Updates > Advanced > **Show test builds** (on the phone: Settings > About). To build Kotoba yourself, see
 [docs/development.md](docs/development.md#build-and-install-the-app-from-a-clone-arch).
 GPU setup is in [docs/configuration.md](docs/configuration.md).
 
