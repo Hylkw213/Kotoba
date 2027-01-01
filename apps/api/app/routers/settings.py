@@ -65,6 +65,7 @@ def _row_to_settings(row: aiosqlite.Row, learning: list[str]) -> Settings:
         languages_learning=learning,
         organize_library=bool(row["organize_library"]),
         collection_folders=bool(row["collection_folders"]),
+        library_files=bool(row["library_files"]),
     )
 
 
@@ -202,6 +203,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "keep_earlier_voices",
         "organize_library",
         "collection_folders",
+        "library_files",
     ):
         value = getattr(update, name)
         if value is not None:
@@ -304,6 +306,8 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
 
     if update.organize_library or update.collection_folders:
         library_sync.tidy_soon(request.app)
+    if update.library_files is not None or update.library_folder_path is not None:
+        request.app.state.library_files.wake()
 
     # Every write is announced, so another window (or tab) shows it without
     # a reload (#205). `start_at_body` also moves every document's start,

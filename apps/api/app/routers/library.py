@@ -27,7 +27,7 @@ from collections.abc import Awaitable
 
 from fastapi import APIRouter, HTTPException, Request
 
-from app.services import library_scan, library_sync, library_tidy
+from app.services import library_files, library_scan, library_sync, library_tidy
 from app.json_body import StrictJSONRoute
 
 router = APIRouter(route_class=StrictJSONRoute, prefix="/api/library", tags=["library"])
@@ -41,6 +41,11 @@ async def sync_library(request: Request) -> library_sync.LibrarySyncResult:
 @router.get("/status", response_model=library_sync.LibraryStatus)
 async def library_status(request: Request) -> library_sync.LibraryStatus:
     return library_sync.library_status(request.app)
+
+
+@router.get("/files", response_model=library_files.LibraryFilesStatus)
+async def library_files_status(request: Request) -> library_files.LibraryFilesStatus:
+    return library_files.LibraryFilesStatus(problems=request.app.state.library_files.problems)
 
 
 @router.get("/tidy", response_model=library_tidy.LibraryTidy)

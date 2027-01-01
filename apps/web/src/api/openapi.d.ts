@@ -2091,6 +2091,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Library Files Status */
+        get: operations["library_files_status_api_library_files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library/status": {
         parameters: {
             query?: never;
@@ -3429,6 +3446,13 @@ export interface components {
             /** Updated At */
             updated_at?: string | null;
         };
+        /** FileProblem */
+        FileProblem: {
+            /** File */
+            file: string;
+            /** Problem */
+            problem: string;
+        };
         /**
          * GenerationItem
          * @description One document's row in the generation-queue panel (`GET
@@ -3584,6 +3608,14 @@ export interface components {
             changed_chunks: number;
             /** Prepared Chunks */
             prepared_chunks: number;
+        };
+        /**
+         * LibraryFilesStatus
+         * @description `GET /api/library/files`: what is wrong with the files, if anything.
+         */
+        LibraryFilesStatus: {
+            /** Problems */
+            problems: components["schemas"]["FileProblem"][];
         };
         /**
          * LibraryStatus
@@ -4013,6 +4045,11 @@ export interface components {
             languages_learning?: string[];
             /** Languages Read */
             languages_read?: string[];
+            /**
+             * Library Files
+             * @default true
+             */
+            library_files: boolean;
             /** Library Folder Path */
             library_folder_path?: string | null;
             /**
@@ -4094,6 +4131,8 @@ export interface components {
             keep_earlier_voices?: boolean | null;
             /** Languages Read */
             languages_read?: string[] | null;
+            /** Library Files */
+            library_files?: boolean | null;
             /** Library Folder Path */
             library_folder_path?: string | null;
             /** Opus Bitrate Kbps */
@@ -19133,6 +19172,125 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LibraryTidyResult"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Missing or wrong api token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Cross-site request refused */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Conflict with the current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Gone for good */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Upload too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unsupported file type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Wrong Host header */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description An engine couldn't be reached */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    library_files_status_api_library_files_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryFilesStatus"];
                 };
             };
             /** @description Bad request */

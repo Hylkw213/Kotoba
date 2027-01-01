@@ -55,6 +55,7 @@ function baseSettings(): Settings {
     keep_earlier_voices: true,
     organize_library: false,
     collection_folders: false,
+    library_files: false,
   };
 }
 

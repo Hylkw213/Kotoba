@@ -14,15 +14,17 @@ from collections.abc import AsyncIterator, Coroutine
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 from app.config import allow_newer_schema, get_api_token, get_data_dir, get_db_path, get_docs_dir, load_engine_configs
 from app.db import open_db
+from app.models import SettingsUpdate
+from app.routers import settings as settings_page
 from app.routers.backup import BackupJobs
 from app.security import warn_if_no_token
 from app.services import (
     audio_retention, audio_store, backup, body_start, book_details, disk_space, doc_language, export,
-    extraction_pool, generation, later_packages, library_scan, library_sync, quick_sentences, startup_repairs,
+    extraction_pool, generation, later_packages, library_files, library_scan, library_sync, quick_sentences, startup_repairs,
     text_damage, trash, voice_making,
 )
 from app.services import shutdown as shutdown_state
@@ -178,10 +180,26 @@ async def _open_library(app: FastAPI, stop: AsyncExitStack) -> None:
     app.state.now_playing = None
     app.state.background_tasks = set()
     app.state.on_book_read = library_sync.book_read
+    await _prepare_library_files(app, bool(restored))
     # Before anything can make audio.
     row = await (await app.state.db.execute("SELECT opus_bitrate_kbps FROM settings WHERE id = 1")).fetchone()
     if row:
         audio_store.set_opus_bitrate_kbps(row["opus_bitrate_kbps"])
+
+
+async def _prepare_library_files(app: FastAPI, restored: bool) -> None:
+    """Handed the settings page's own functions: services don't use routers."""
+    request = Request({"type": "http", "app": app, "headers": []})
+
+    async def read() -> dict[str, Any]:
+        return (await settings_page.get_settings(request)).model_dump()
+
+    async def save(changed: dict[str, Any]) -> None:
+        await settings_page.update_settings(SettingsUpdate.model_validate(changed), request)
+
+    app.state.library_files = library_files.LibraryFiles(app, read, save)
+    if restored:
+        await app.state.library_files.library_was_restored()
 
 
 async def _repair_books(app: FastAPI) -> None:
@@ -352,6 +370,7 @@ async def _start_upkeep(app: FastAPI, stop: AsyncExitStack) -> None:
     row = await (await app.state.db.execute("SELECT library_folder_path FROM settings WHERE id = 1")).fetchone()
     if row and row["library_folder_path"]:
         app.state.library_sync_task = _run(stop, _run_startup_library_sync(app))
+    _run(stop, app.state.library_files.run())
     _run(stop, _trash_purge_loop(app))
 
     # Audio nobody keeps (stream books, replaced voices): now, then again ~1 min

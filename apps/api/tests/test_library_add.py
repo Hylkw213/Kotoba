@@ -30,7 +30,8 @@ async def placed(client, *, count=1) -> list[dict]:
 
 
 def names(folder) -> list[str]:
-    return sorted(p.name for p in folder.iterdir())
+    # Without what services/library_files.py keeps there.
+    return sorted(p.name for p in folder.iterdir() if p.name not in (".kotoba", ".claude"))
 
 
 @pytest.fixture

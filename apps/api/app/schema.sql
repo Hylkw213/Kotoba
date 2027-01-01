@@ -356,7 +356,18 @@ CREATE TABLE IF NOT EXISTS settings (
     -- (app/services/library_folders.py, ADR 52), and the library folder that
     -- was agreed to for. SCHEMA_VERSION 52.
     collection_folders INTEGER NOT NULL DEFAULT 0,
-    collection_folders_in TEXT
+    collection_folders_in TEXT,
+    -- GLOBAL: 1 = collections, book details and reading settings are also files
+    -- in the library folder (app/services/library_files.py, ADR 61). On by default.
+    -- SCHEMA_VERSION 58.
+    library_files INTEGER NOT NULL DEFAULT 1
+);
+
+-- What those files said when they and the library were last the same (JSON), to
+-- tell which side changed something. SCHEMA_VERSION 58.
+CREATE TABLE IF NOT EXISTS library_files (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    seen TEXT NOT NULL
 );
 
 -- Every file Kotoba renamed in a library folder (paths relative to `folder`),

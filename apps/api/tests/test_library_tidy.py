@@ -155,7 +155,9 @@ def test_a_book_moved_to_another_folder_still_follows_its_title(tmp_path):
 
 
 def files_in(root: Path) -> dict[str, bytes]:
-    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    """Without what services/library_files.py keeps there."""
+    files = {p.relative_to(root): p for p in root.rglob("*") if p.is_file()}
+    return {rel.as_posix(): p.read_bytes() for rel, p in files.items() if rel.parts[0] not in (".kotoba", ".claude")}
 
 
 def test_all_of_a_books_files_move_or_none(tmp_path):

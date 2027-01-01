@@ -63,6 +63,7 @@ async def test_get_settings_defaults(client):
         "languages_learning": [],
         "organize_library": False,
         "collection_folders": False,
+        "library_files": True,
     }
 
 
