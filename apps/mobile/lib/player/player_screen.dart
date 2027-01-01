@@ -260,7 +260,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
     }
     final cs = Theme.of(context).colorScheme;
-    // Also rebuild when the app state changes: the skip intervals live there.
+    // Also rebuild when the app state changes (the connection, the settings).
     final app = Deps.maybeOf(context)?.app;
     final reading = Deps.maybeOf(context)?.reading;
     // The player's own messenger: its snackbars (some float at the top, see

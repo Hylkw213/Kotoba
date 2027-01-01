@@ -101,6 +101,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
     if (old.controller != widget.controller) {
       _point.rebind();
       old.controller.removeListener(_onPlayer);
+      _picks = c.picks;
       c.addListener(_onPlayer);
     }
   }
@@ -108,6 +109,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
   @override
   void initState() {
     super.initState();
+    _picks = c.picks;
     c.addListener(_onPlayer);
     // Not while it is being built.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -115,8 +117,16 @@ class _ReadAlongViewState extends State<ReadAlongView> {
     });
   }
 
+  int _picks = 0;
+
   void _onPlayer() {
     if (c.playing) c.learning?.begin();
+    // Only reading, there is no "Back to current": the text goes to a place
+    // that was picked by itself.
+    if (c.picks != _picks) {
+      _picks = c.picks;
+      if (!_follow && !c.hasPlayed) _backToCurrent();
+    }
   }
 
   /// A tap looks words up in this book, once it has been read aloud.

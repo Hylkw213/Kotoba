@@ -128,8 +128,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   // ---- the desktop's global settings, cached on the phone -------------
   //
-  // Auto-rewind, the skip intervals and "start at the first chapter" are the
-  // desktop's settings. The phone keeps a copy so they apply offline, and
+  // Auto-rewind and "start at the first chapter" are the desktop's settings. The phone keeps a copy so they apply offline, and
   // they can be changed offline too: the change is saved here at once and
   // marked pending, then sent to the desktop when it is next in reach
   // ([syncSettings]), before the desktop's values are read back. A change
