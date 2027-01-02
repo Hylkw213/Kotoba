@@ -6,7 +6,7 @@ import type { Document, Recording } from "../api/types";
 import { useReaderStore } from "../store/reader";
 import { useRecordingsStore } from "../store/recordings";
 import { AddAudiobookDialog, bookNamedLike } from "./AddAudiobookDialog";
-import { RecordingNotice } from "./RecordingNotice";
+import { RecordingFailed, RecordingNotice } from "./RecordingNotice";
 import { RecordingVoice } from "./RecordingVoice";
 
 const api = vi.hoisted(() => ({
@@ -53,14 +53,14 @@ describe("adding an audiobook", () => {
     await show(<AddAudiobookDialog chosen={files} onClose={onClose} />);
     expect(box.ownerDocument.body.textContent).toContain("One audiobook of 2 files");
     await click("Add audiobook");
-    expect(api.addRecording).toHaveBeenCalledWith([files[1], files[0]], "oz");
+    expect(api.addRecording).toHaveBeenCalledWith([files[1], files[0]], "oz", expect.any(AbortSignal));
     expect(onClose).toHaveBeenCalled();
   });
 
   it("makes a book of it when there is no ebook", async () => {
     await show(<AddAudiobookDialog chosen={[audio("unknown.m4b")]} onClose={() => {}} />);
     await click("Add audiobook");
-    expect(api.addRecording).toHaveBeenCalledWith([expect.any(File)], null);
+    expect(api.addRecording).toHaveBeenCalledWith([expect.any(File)], null, expect.any(AbortSignal));
   });
 
   it("asks before it replaces the audiobook of a book that was here already", async () => {
@@ -68,14 +68,42 @@ describe("adding an audiobook", () => {
     const upload = vi.fn(async () => doc("oz", "The Wonderful Wizard of Oz"));
     const before = useReaderStore.getState().uploadAndTrack;
     useReaderStore.setState({ uploadAndTrack: upload });
-    await show(<AddAudiobookDialog chosen={[audio("a.mp3")]} book={new File(["x"], "oz.epub")} onClose={() => {}} />);
+    await show(<AddAudiobookDialog chosen={[audio("a.mp3"), new File(["x"], "cover.jpg"), new File(["x"], "oz.epub")]} onClose={() => {}} />);
     await click("Add audiobook");
     expect(api.addRecording).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("It replaces the audiobook this book has now.");
     await click("Replace audiobook");
     expect(upload).toHaveBeenCalledTimes(1);
-    expect(api.addRecording).toHaveBeenCalledWith([expect.any(File)], "oz");
+    expect(api.addRecording).toHaveBeenCalledWith([expect.any(File)], "oz", expect.any(AbortSignal));
     useReaderStore.setState({ uploadAndTrack: before });
+  });
+
+  it("stops adding when it is cancelled", async () => {
+    let signal: AbortSignal | undefined;
+    api.addRecording.mockImplementation((...args: unknown[]) => {
+      signal = args[2] as AbortSignal;
+      return new Promise(() => {});
+    });
+    const onClose = vi.fn();
+    await show(<AddAudiobookDialog chosen={[audio("unknown.mp3")]} onClose={onClose} />);
+    await click("Add audiobook");
+    expect(signal!.aborted).toBe(false);
+    await click("Cancel");
+    expect(signal!.aborted).toBe(true);
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("says what it doesn't use, and takes files dropped on it", async () => {
+    const aax = new File(["x"], "bought.aax", { type: "audio/vnd.audible.aax" });
+    await show(<AddAudiobookDialog chosen={[audio("a.mp3"), aax]} onClose={() => {}} />);
+    expect(document.body.textContent).toContain("bought.aax is locked by Audible");
+    const drop = Object.assign(new Event("drop", { cancelable: true }), {
+      dataTransfer: { types: ["Files"], files: [audio("b.mp3"), new File(["x"], "one.epub"), new File(["x"], "two.epub")] },
+    });
+    await act(async () => void window.dispatchEvent(drop));
+    expect(document.body.textContent).toContain("One audiobook of 2 files");
+    expect(document.body.textContent).toContain("one.epub");
+    expect(document.body.textContent).toContain("Left out: two.epub.");
   });
 
   it("says why it couldn't be added, and stays open", async () => {
@@ -128,6 +156,24 @@ describe("the audiobook of a book", () => {
     await act(async () => (books[0].matches("button") ? books[0] : books[0].querySelector("button"))!.click());
     expect(api.moveRecording).toHaveBeenCalledWith("heard", "emma");
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain("That book has an audiobook already.");
+  });
+
+  it("doesn't promise the narrator to who chose another voice", async () => {
+    const book = doc("oz", "Oz");
+    useRecordingsStore.setState({ byDoc: { oz: recording({ status: "listening", pct: 40, used: false }) } });
+    await show(<RecordingNotice doc={book} />);
+    expect(box.textContent).toContain("goes on in the narrator's voice by itself");
+    await act(async () => useRecordingsStore.setState({ byDoc: { oz: recording({ status: "listening", pct: 40, used: true }) } }));
+    expect(box.textContent).not.toContain("by itself");
+  });
+
+  it("can be tried again when no text could be made of it", async () => {
+    useRecordingsStore.setState({ byDoc: { oz: recording({ status: "failed", own_text: true, error: "No internet connection" }) } });
+    api.retryRecording.mockResolvedValue(recording({ status: "waiting" }));
+    await show(<RecordingFailed doc={doc("oz", "Oz", { status: "failed" })} />);
+    expect(box.textContent).toContain("No internet connection");
+    await click("Try again");
+    expect(api.retryRecording).toHaveBeenCalledWith("oz");
   });
 
   it("says nothing once it is ready", async () => {

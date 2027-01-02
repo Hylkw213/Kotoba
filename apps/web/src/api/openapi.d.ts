@@ -4144,8 +4144,12 @@ export interface components {
             pct?: number | null;
             /** Stage */
             stage?: string | null;
+            /** Stated S */
+            stated_s?: number | null;
             /** Status */
             status: string;
+            /** Used */
+            used: boolean;
             /** Voice Id */
             voice_id: string;
         };

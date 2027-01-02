@@ -4,6 +4,7 @@
 import { create } from "zustand";
 import * as api from "../api/client";
 import type { Document, Engine, Recording, RecordingChangedEvent } from "../api/types";
+import { formatDuration } from "../lib/format";
 import { RECORDING } from "../lib/recording";
 import { useReaderStore } from "./reader";
 
@@ -14,7 +15,7 @@ interface RecordingsState {
   /** The event connection was lost for a while: what it would have told. */
   eventsBack: () => Promise<void>;
   /** As the voice of `docId`, or (null) as a book of its own. */
-  add: (files: File[], docId: string | null) => Promise<Document>;
+  add: (files: File[], docId: string | null, signal?: AbortSignal) => Promise<Document>;
   remove: (docId: string) => Promise<void>;
   retry: (docId: string) => Promise<void>;
   /** To another book, or (null) to one of its own. Answers that book. */
@@ -38,7 +39,9 @@ export const useRecordingsStore = create<RecordingsState>((set, get) => {
       set({ byDoc: Object.fromEntries(all.map((r) => [r.document_id, r])) });
     },
     onChanged: async (evt) => {
+      const before = get().byDoc[evt.doc_id];
       put(evt.doc_id, evt.recording);
+      if (evt.recording?.stated_s != null && before?.stated_s == null) useReaderStore.getState().setNotice(breaksOff(evt.recording));
       if (evt.voice_changed) await useReaderStore.getState().refreshVoice(evt.doc_id);
       if (evt.parts_changed) await useReaderStore.getState().refreshParts(evt.doc_id);
     },
@@ -52,8 +55,8 @@ export const useRecordingsStore = create<RecordingsState>((set, get) => {
       if (get().byDoc[open]?.own_text) await reader.completeText(open);
       else await reader.refreshParts(open);
     },
-    add: async (files, docId) => {
-      const doc = await api.addRecording(files, docId);
+    add: async (files, docId, signal) => {
+      const doc = await api.addRecording(files, docId, signal);
       putBook(doc);
       await get().load();
       return doc;
@@ -74,6 +77,11 @@ export const useRecordingsStore = create<RecordingsState>((set, get) => {
 
 export function useRecording(docId: string | null | undefined): Recording | null {
   return useRecordingsStore((s) => (docId ? (s.byDoc[docId] ?? null) : null));
+}
+
+/** A file of it holds much less sound than it says. */
+export function breaksOff(recording: Recording): string {
+  return `Only ${formatDuration(recording.duration_s)} of about ${formatDuration(recording.stated_s ?? 0)} of this audiobook could be read. One of its files may be cut off or damaged.`;
 }
 
 /** What the voice of a recording is called. */

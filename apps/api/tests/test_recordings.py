@@ -843,3 +843,104 @@ async def test_the_opening_of_every_audiobook_comes_first(client, slowly, monkey
     heard = hear.load_heard(get_docs_dir() / first / "recording")
     assert [a["to"] for a in heard[:-1]] == [b["from"] for b in heard[1:]]
     assert [Path(c).parent.name for c in slowly] == [first, second, first]
+
+
+async def test_a_book_from_audio_that_failed_is_read_in_again_by_trying_again(client, listener, monkeypatch):
+    def no_internet(*_):
+        raise hear.CantRead("No internet connection")
+        yield
+
+    with monkeypatch.context() as m:
+        m.setattr(hear, "stretches", no_internet)
+        doc_id = (await add(client, spoken(READ))).json()["id"]
+        assert (await until(client, doc_id))["status"] == "failed"
+    assert (await client.post(f"/api/docs/{doc_id}/reextract")).status_code == 202
+    doc, state, parts = await read_by(client, doc_id)
+    assert doc["status"] == "ready" and parts and state["used"]
+
+
+async def test_moved_while_others_are_listened_to_what_was_heard_is_used_at_once(client, slowly, monkeypatch):
+    monkeypatch.setattr(jobs, "OPENING_S", 16)
+    monkeypatch.setattr(jobs, "TEXT_AT_S", (8,))
+    moving = (await add(client, spoken([*READ, *OTHER, *OTHER]))).json()["id"]
+    recordings = client.app.state.recordings
+
+    async def opening_heard():
+        return recordings._heard_s.get(moving, 0) >= 16
+
+    await reaches(opening_heard)
+    ebook = await book(client)
+    # Its turn never comes.
+    async def another_first():
+        return None
+
+    monkeypatch.setattr(recordings, "_next", another_first)
+    assert (await client.post(f"/api/docs/{moving}/recording/move", json={"document_id": ebook})).status_code == 202
+
+    async def has_parts():
+        state = (await client.get(f"/api/docs/{ebook}/recording")).json()
+        return state["status"] == "waiting" and state["match"]
+
+    await reaches(has_parts, 10)
+
+
+async def test_stopped_right_after_the_parts_were_cut_their_lengths_are_known_later(client, listener, monkeypatch):
+    doc_id = await book(client)
+    await add(client, spoken(READ), doc_id)
+    await read_by(client, doc_id)
+    recordings = client.app.state.recordings
+    async with client.app.state.db.transaction() as tx:
+        await tx.execute("DELETE FROM chunk_audio WHERE doc_id = ? AND engine_id = 'recording'", (doc_id,))
+    row = await recordings.row(doc_id)
+    assert await recordings._parts_missing(row)
+    await recordings.stop()
+    await recordings.start()
+
+    async def known():
+        return not await recordings._parts_missing(row)
+
+    await reaches(known, 10)
+
+
+async def test_killed_while_it_moved_the_files_go_where_the_book_says(client, listener):
+    first, second = await book(client), await book(client, name="other.md")
+    await add(client, spoken(READ), first)
+    await read_by(client, first)
+    row = await client.app.state.recordings.row(first)
+    docs = get_docs_dir()
+    note = json.dumps({"from": [first, row["voice_id"]], "to": [second, "rec-00000000"]})
+    (docs / first / "recording" / jobs.MOVING).write_text(note)
+    (docs / first / "recording").rename(docs / second / "recording")
+    jobs._settle_folders({first: row["voice_id"]})
+    assert (docs / first / "recording" / "original").is_dir() and not (docs / second / "recording").exists()
+    assert not (docs / first / "recording" / jobs.MOVING).exists()
+
+
+async def test_a_book_that_loses_its_audio_before_it_has_a_text_says_so(client, slowly):
+    doc_id = (await add(client, spoken(READ))).json()["id"]
+    assert (await add(client, spoken(READ), doc_id)).status_code == 409
+    assert (await client.delete(f"/api/docs/{doc_id}/recording")).status_code == 204
+    doc = (await client.get(f"/api/docs/{doc_id}")).json()
+    assert doc["status"] == "failed" and "audiobook" in doc["error"]
+
+
+async def test_a_file_that_breaks_off_is_told(client, listener, monkeypatch):
+    probe = audio_files.probe
+
+    def longer(path, name):
+        found = probe(path, name)
+        found.duration_s *= 3
+        return found
+
+    monkeypatch.setattr(audio_files, "probe", longer)
+    doc_id = await book(client)
+    await add(client, spoken(READ), doc_id)
+    _, state, _ = await read_by(client, doc_id)
+    assert state["stated_s"] == pytest.approx(3 * state["duration_s"], rel=0.01)
+
+
+def test_a_line_break_in_a_chapters_title_stays_in_the_heading():
+    text, _ = transcript_book.markdown(
+        [[" Hello.", 0, 500]], [(0.0, "Chapter\n- Two")], title="T", author="", language="en", heard_s=1, complete=True
+    )
+    assert "## Chapter - Two\n" in text

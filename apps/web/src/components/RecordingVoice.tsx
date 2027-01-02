@@ -4,7 +4,7 @@ import { navigateToDoc } from "../lib/navigate";
 import { RECORDING, recordingProgress } from "../lib/recording";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { useReaderStore } from "../store/reader";
-import { narratorName, useRecording, useRecordingsStore } from "../store/recordings";
+import { breaksOff, narratorName, useRecording, useRecordingsStore } from "../store/recordings";
 import { Button, ButtonRow, ErrorText, FilePicker, Hint, InlineConfirm, Modal } from "../ui";
 import { AddAudiobookDialog, AUDIO_ACCEPT } from "./AddAudiobookDialog";
 import { BookPicker } from "./BookPicker";
@@ -60,6 +60,7 @@ export function RecordingVoice({ docId, selected, onChoose }: {
             onChoose={() => onChoose(RECORDING, recording.voice_id)}
           />
           {recording.error && <ErrorText>{recording.error}</ErrorText>}
+          {recording.stated_s != null && <ErrorText>{breaksOff(recording)}</ErrorText>}
           {asking === "remove" ? (
             <InlineConfirm
               layout="block"

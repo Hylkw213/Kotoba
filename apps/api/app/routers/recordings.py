@@ -61,9 +61,13 @@ class Recording(BaseModel):
     pct: float | None = None
     error: str | None = None
     duration_s: float
+    # How long the files say they are, when much less than that could be read.
+    stated_s: float | None = None
     files: int
     # The book's text was made from the recording.
     own_text: bool
+    # It was made the book's voice by itself once: from then on that is the user's choice.
+    used: bool
     match: RecordingMatch | None = None
 
 
@@ -117,6 +121,8 @@ async def add_recording(
         saved = [saved[i] for i in audio_files.in_order(infos)]
         infos = [f for _, f in saved]
         found_title, author = audio_files.title_of(infos)
+        if await request.is_disconnected():
+            raise HTTPException(400, "cancelled")  # nobody gets this answer
         doc_id = await _jobs(request).add(saved, document_id, (title or "").strip() or found_title, author)
         doc_dir = get_docs_dir() / doc_id
         if any(f.has_cover for f in infos) and not any(doc_dir.glob("cover.*")):
@@ -125,6 +131,8 @@ async def add_recording(
             await asyncio.to_thread(audio_files.save_cover, original, doc_dir)
     except audio_files.Unusable as exc:
         raise HTTPException(415, str(exc)) from None
+    except NotPossible as exc:
+        raise HTTPException(409, str(exc)) from None
     finally:
         await asyncio.to_thread(shutil.rmtree, folder, True)
         for file in files:

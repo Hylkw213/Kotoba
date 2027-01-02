@@ -209,7 +209,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       const initial = await api.getJob(job_id);
       setJob(initial);
     } catch (err) {
-      setError(String(err));
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setStarting(false);
     }

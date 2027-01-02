@@ -14,7 +14,7 @@ import { RecenterButton } from "./RecenterButton";
 import { useReadingPlace } from "./useReadingPlace";
 import { StartHint } from "./StartHint";
 import { DamagedTextNotice } from "./DamagedTextNotice";
-import { RecordingNotice } from "./RecordingNotice";
+import { RecordingFailed, RecordingNotice } from "./RecordingNotice";
 import { RECORDING, recordingProgress } from "../lib/recording";
 import { useRecording } from "../store/recordings";
 import { BannerSlot } from "./bannerSlot";
@@ -530,6 +530,7 @@ export function Reader({
     );
   }
 
+  if (currentDoc.status === "failed" && recording?.own_text) return frame(null, <RecordingFailed doc={currentDoc} />);
   if (currentDoc.status === "failed") {
     return frame(null, <EmptyState center role="alert">Extraction failed: {currentDoc.error ?? "unknown error"}</EmptyState>);
   }

@@ -120,11 +120,11 @@ export async function uploadDocument(file: File, once = false): Promise<Document
 
 /** An audiobook, in one file or many, as the voice of `docId`; without one
  * it becomes a book of its own. Answers that book. */
-export function addRecording(files: File[], docId: string | null): Promise<Document> {
+export function addRecording(files: File[], docId: string | null, signal?: AbortSignal): Promise<Document> {
   const form = new FormData();
   for (const file of files) form.append("files", file);
   if (docId) form.append("document_id", docId);
-  return request<Document>("/api/recordings", { method: "POST", body: form });
+  return request<Document>("/api/recordings", { method: "POST", body: form, signal });
 }
 
 export function listRecordings(): Promise<Recording[]> {

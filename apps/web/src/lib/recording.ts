@@ -9,7 +9,17 @@ export const AUDIO_EXTENSIONS = [".mp3", ".m4b", ".m4a", ".mp4", ".aac", ".ogg",
 
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
+/** Audible's own formats: they only play with the account they were bought with. */
+export function isLockedAudio(file: File): boolean {
+  return /\.(aax|aaxc|aa)$/i.test(file.name);
+}
+
+export function lockedProblem(file: File): string {
+  return `${file.name} is locked by Audible, so Kotoba can't read it. An audiobook without that lock (MP3, M4B, ...) works.`;
+}
+
 export function isAudioFile(file: File): boolean {
+  if (isLockedAudio(file)) return false;
   const name = file.name.toLowerCase();
   return AUDIO_EXTENSIONS.some((e) => name.endsWith(e)) || file.type.startsWith("audio/");
 }

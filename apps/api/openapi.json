@@ -3476,9 +3476,24 @@
             ],
             "title": "Stage"
           },
+          "stated_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated S"
+          },
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "used": {
+            "title": "Used",
+            "type": "boolean"
           },
           "voice_id": {
             "title": "Voice Id",
@@ -3491,7 +3506,8 @@
           "status",
           "duration_s",
           "files",
-          "own_text"
+          "own_text",
+          "used"
         ],
         "title": "Recording",
         "type": "object"
