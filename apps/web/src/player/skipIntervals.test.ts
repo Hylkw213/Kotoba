@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decodedChunks, useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
 import type { Chunk, Document, Settings } from "../api/types";
-import { createPlayerRuntime, type PlayerRuntime } from "./playerRuntime";
+import { createPlayerRuntime, NOTHING_READ, type PlayerRuntime } from "./playerRuntime";
 import { seekByOffset, skipByInterval } from "./playerActions";
 import { skipBackS, skipForwardS } from "./skipIntervals";
 import { MediaSessionController, type MediaSessionDeps } from "./mediaSession";
@@ -109,6 +109,24 @@ describe("skip intervals", () => {
     seekByOffset(rt, -30);
     expect(engine.seekToChunk).toHaveBeenCalledWith("c1", 0);
     useAudioStore.setState({ chunkDurationsS: null } as never);
+  });
+
+  it("counts from what is read when the place is in a part that isn't", () => {
+    const unread = (ids: string[]) => useReaderStore.setState({
+      currentDoc: { ...doc, engine_id: "recording" }, textPartial: false, notice: null,
+      chunks: chunks.map((c) => ({ ...c, skipped: ids.includes(c.id) })),
+    } as never);
+    unread(["c2"]);
+    const end = fakeRuntime({ chunkId: "c2", offsetS: 0 });
+    seekByOffset(end.rt, -15);
+    expect(end.engine.seekToChunk).toHaveBeenCalledWith("c0", 5);
+    seekByOffset(end.rt, 15);
+    expect(end.engine.seekToChunk).toHaveBeenCalledTimes(1);
+    expect(useReaderStore.getState().notice).toBe(NOTHING_READ);
+    unread(["c1"]);
+    const middle = fakeRuntime({ chunkId: "c1", offsetS: 0 });
+    seekByOffset(middle.rt, 15);
+    expect(middle.engine.seekToChunk).toHaveBeenCalledWith("c2", 0);
   });
 
   it("the media session default offset follows the live per-direction getters", () => {

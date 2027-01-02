@@ -28,7 +28,7 @@ import {
   nothingReadFrom,
   recordingStopsAt,
 } from "./playerRuntime";
-import { walkSeekOffset } from "./playbackMath";
+import { walkSeekOffset, type SeekWalkResult } from "./playbackMath";
 import { wordsInUnits } from "../lib/codePoints";
 import { audioUrl } from "../api/client";
 import type { Chunk, DocumentText, Sentence, WordTiming } from "../api/types";
@@ -264,28 +264,38 @@ export function seekByOffset(rt: PlayerRuntime, deltaS: number): void {
   const rate = speed && speed > 0 ? speed : 1;
   const deltaMediaS = deltaS * rate;
   const chunks = getChunks();
-  const orderedIds = [...chunks]
-    .sort((a, b) => a.index - b.index)
-    .filter((c) => !isChunkSkipped(c))
-    .map((c) => c.id);
+  const ordered = [...chunks].sort((a, b) => a.index - b.index);
+  const orderedIds = ordered.filter((c) => !isChunkSkipped(c)).map((c) => c.id);
   // Decoded durations first, then the server-known per-chunk durations
   // (`chunkDurationsS`: base speed = media seconds, indexed by position in
   // the chunk list, null when not synthesized) so a skip isn't stopped by a
   // chunk that merely isn't decoded in this window.
   const serverDurations = useAudioStore.getState().chunkDurationsS;
   const indexById = new Map(chunks.map((c, i) => [c.id, i]));
-  const result = walkSeekOffset(
-    orderedIds,
-    (id) => {
-      const decoded = decodedChunks.get(id)?.durationS;
-      if (decoded !== undefined) return decoded;
-      const i = indexById.get(id);
-      return (i !== undefined ? serverDurations?.[i] : undefined) ?? undefined;
-    },
-    pos.chunkId,
-    pos.offsetS,
-    deltaMediaS,
-  );
+  const durationOf = (id: string) => {
+    const decoded = decodedChunks.get(id)?.durationS;
+    if (decoded !== undefined) return decoded;
+    const i = indexById.get(id);
+    return (i !== undefined ? serverDurations?.[i] : undefined) ?? undefined;
+  };
+  let result: SeekWalkResult | null;
+  if (orderedIds.includes(pos.chunkId)) {
+    result = walkSeekOffset(orderedIds, durationOf, pos.chunkId, pos.offsetS, deltaMediaS);
+  } else {
+    // The place is in a part that isn't read: back counts from the end of
+    // what is read before it, forward goes to what is read next.
+    const at = ordered.findIndex((c) => c.id === pos.chunkId);
+    if (at === -1) return;
+    const read = (c: Chunk) => !isChunkSkipped(c);
+    if (deltaS < 0) {
+      const before = ordered.slice(0, at).filter(read).at(-1);
+      result = before ? walkSeekOffset(orderedIds, durationOf, before.id, durationOf(before.id) ?? 0, deltaMediaS) : null;
+    } else {
+      const next = ordered.slice(at + 1).find(read);
+      result = next ? { chunkId: next.id, offsetS: 0 } : null;
+      if (!next && nothingReadFrom(pos.chunkId)) useReaderStore.getState().setNotice(NOTHING_READ);
+    }
+  }
   if (!result) return;
   const targetChunk = chunks.find((c) => c.id === result.chunkId);
   if (!targetChunk) return;

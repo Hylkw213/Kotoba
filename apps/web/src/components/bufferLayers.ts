@@ -4,7 +4,8 @@
  * lines up with the thumb position and the clock for that chunk. */
 
 /** Per-chunk weight: its known duration, else the average known duration,
- * else 1 (equal weights with nothing known). Shared with
+ * else 1 (equal weights with nothing known). A length of 0 is known: a part
+ * that isn't read (`withoutUnread`) takes no room. Shared with
  * `chunkIndexAtFraction` so the two can never drift apart. */
 export function chunkWeights(chunkCount: number, durations?: (number | null)[]): number[] {
   const known = (durations ?? []).filter((d): d is number => d !== null && d > 0);
@@ -12,7 +13,7 @@ export function chunkWeights(chunkCount: number, durations?: (number | null)[]):
   const weights: number[] = [];
   for (let i = 0; i < chunkCount; i++) {
     const d = durations?.[i];
-    weights.push(d != null && d > 0 ? d : fallback);
+    weights.push(d != null && d >= 0 ? d : fallback);
   }
   return weights;
 }

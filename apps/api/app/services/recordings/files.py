@@ -27,6 +27,7 @@ class Unusable(ValueError):
 class AudioFile:
     name: str
     duration_s: float
+    folder: str = ""  # the folders it was chosen in, "Emma/CD 1"
     title: str = ""
     album: str = ""
     author: str = ""
@@ -159,6 +160,22 @@ def _without_common(titles: list[str]) -> list[str]:
     return [" ".join(w[n:]).lstrip("-:, ").strip() or t for w, t in zip(words, titles, strict=True)]
 
 
+# "CD 1", "Track 04", "01": names that only count.
+_COUNTS = re.compile(r"(?i)^[\s\d._-]*(?:(?:audio[\s_-]*)?track|cd|dis[ck]|part|chapter|file)?[\s\d._-]*$")
+
+
+def _folders(f: AudioFile) -> list[str]:
+    return [p for p in f.folder.replace("\\", "/").split("/") if p.strip() not in ("", ".", "..")]
+
+
+def _per_folder(files: Sequence[AudioFile], titles: list[str]) -> list[str]:
+    """"01" of every disc -> "CD 1, 01", "CD 2, 01"."""
+    folders = [_folders(f) for f in files]
+    if len({*titles}) == len(titles) or not any(titles) or len({tuple(p) for p in folders}) < 2:
+        return titles
+    return [", ".join(x for x in (p[-1] if p else "", t) if x) for p, t in zip(folders, titles, strict=True)]
+
+
 def chapters_of(files: Sequence[AudioFile]) -> list[tuple[int, float, str]]:
     """`(file, start in it, title)` of every chapter. The chapters in the
     files when there are any, else every file is one."""
@@ -177,7 +194,7 @@ def chapters_of(files: Sequence[AudioFile]) -> list[tuple[int, float, str]]:
     titles = [f.title for f in files]
     if len({*titles}) < len(titles) or not all(titles):
         titles = [_from_name(f.name) for f in files]
-    return [(i, 0.0, t) for i, t in enumerate(_without_common(titles))]
+    return [(i, 0.0, t) for i, t in enumerate(_per_folder(files, _without_common(titles)))]
 
 
 def title_of(files: Sequence[AudioFile]) -> tuple[str, str]:
@@ -192,6 +209,10 @@ def title_of(files: Sequence[AudioFile]) -> tuple[str, str]:
                 common = common[:-1]
         # "Emma - Part 0" is left of "Emma - Part 01", "Emma - Part 02".
         title = re.sub(r"(?i)(?:[\s\-.,(]+(?:part|chapter|track|disc|cd|file))?[\s\-.,(]*\d*$", "", common.replace("_", " ")).strip() or names[0]
+        if _COUNTS.match(title):
+            # Copied from CDs ("Emma/CD 1/Track 01.mp3"): the folder says it.
+            shared = [p[0] for p in zip(*map(_folders, files), strict=False) if len({*p}) == 1]
+            title = next((p for p in reversed(shared) if not _COUNTS.match(p)), title)
     return title, first.author
 
 

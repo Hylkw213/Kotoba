@@ -96,7 +96,9 @@ async def _save(files: list[UploadFile], folder: Path) -> list[tuple[Path, audio
                 if size > MAX_FILE_BYTES:
                     raise HTTPException(413, f"{name} is too large.")
                 await asyncio.to_thread(f.write, chunk)
-        out.append((path, await asyncio.to_thread(audio_files.probe, path, name)))
+        info = await asyncio.to_thread(audio_files.probe, path, name)
+        info.folder = (file.filename or "").replace("\\", "/").rpartition("/")[0]
+        out.append((path, info))
     return out
 
 

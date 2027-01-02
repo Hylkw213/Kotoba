@@ -147,7 +147,7 @@ async def add(client, audio: bytes | list[tuple[str, bytes]], doc_id: str | None
 async def read_by(client, doc_id: str) -> tuple[dict, dict, list[dict]]:
     """The book, its recording and its parts, once it is listened to."""
     state = await until(client, doc_id)
-    assert state["status"] == "ready", state
+    assert state["status"] == "ready", (state["error"], state["match"])
     doc = (await client.get(f"/api/docs/{doc_id}")).json()
     return doc, state, (await client.get(f"/api/docs/{doc_id}/chunks")).json()["chunks"]
 
@@ -728,6 +728,16 @@ def test_misheard_words_still_find_their_place():
         assert [w["w"] for w in p.words] == text.split()
 
 
+def test_a_chapter_begins_with_its_file_though_the_one_before_says_its_name():
+    first, second = (" ".join(c) for c in CHAPTERS.values())
+    words = _words(f"{first} End of Stave One.")
+    at = words[-1][2] + 4000
+    words += _words(f"2. {second}", at + 1000)
+    parts = [{"id": str(i), "text": t} for i, t in enumerate([first, "Stave Two", second])]
+    found = match.place_parts(parts, words, _levels(words, words[-1][2] + 500), breaks=[at // 20])
+    assert [(p.id, p.start) for p in found.parts][1] == ("1", at // 20)
+
+
 def test_until_all_is_heard_the_end_waits():
     texts = [t for c in CHAPTERS.values() for t in c]
     parts = [{"id": str(i), "text": t} for i, t in enumerate(texts)]
@@ -774,6 +784,16 @@ def test_files_and_chapters_come_in_their_order():
     ]) == [(0, 0.0, "Chapter 1"), (1, 0.0, "Chapter 2")]
     inside = [(0.0, "Start"), (5.0, "End")]
     assert audio_files.chapters_of([AudioFile("x.m4b", 9, chapters=inside)]) == [(0, 0.0, "Start"), (0, 5.0, "End")]
+
+
+def test_files_copied_from_cds_are_named_by_their_folders():
+    discs = [AudioFile(f"Track 0{n}.mp3", 1, folder=f"Emma/CD {d}") for d in (1, 2) for n in (1, 2)]
+    assert audio_files.title_of(discs)[0] == "Emma"
+    assert [t for _, _, t in audio_files.chapters_of(discs)] == ["CD 1, 01", "CD 1, 02", "CD 2, 01", "CD 2, 02"]
+    assert audio_files.title_of([AudioFile("01.mp3", 1, folder="Austen/Emma"), AudioFile("02.mp3", 1, folder="Austen/Emma")])[0] == "Emma"
+    named = [AudioFile(f"Persuasion {n}.mp3", 1, folder="Downloads") for n in (1, 2)]
+    assert audio_files.title_of(named)[0] == "Persuasion"
+    assert audio_files.title_of([AudioFile("Track 01.mp3", 1, folder="CD 1")])[0] == "Track"
 
 
 def test_parts_cut_from_the_opus_fit_together(tmp_path):
@@ -948,7 +968,9 @@ def test_a_line_break_in_a_chapters_title_stays_in_the_heading():
 
 async def test_an_audiobook_in_a_folder_per_disc_is_in_order(client, listener):
     pieces = [("Oz/Disc 2/01.wav", READ[4:]), ("Oz/Disc 1/02.wav", READ[2:4]), ("Oz/Disc 1/01.wav", READ[:2])]
-    doc_id = (await add(client, [(name, spoken(t)) for name, t in pieces])).json()["id"]
+    book = (await add(client, [(name, spoken(t)) for name, t in pieces])).json()
+    doc_id = book["id"]
+    assert book["title"] == "Oz"
     _, _, chunks = await read_by(client, doc_id)
     text = " ".join(c["text"] for c in chunks)
     assert [text.index(t) for t in READ] == sorted(text.index(t) for t in READ)
@@ -1003,6 +1025,51 @@ async def test_it_is_listened_to_again_for_a_text_of_its_own_and_in_another_lang
     own = (await client.post(f"/api/docs/{other}/recording/move", json={"document_id": None})).json()["id"]
     _, _, chunks = await read_by(client, own)
     assert languages[-1] in (None, "en") and "nonsense" not in " ".join(c["text"] for c in chunks)
+
+
+async def test_words_here_and_there_dont_make_it_the_book(client, listener, monkeypatch):
+    """Heard in the wrong language, some parts match; those in between are
+    then taken to be read too."""
+    texts = [t for c in CHAPTERS.values() for t in c]
+    known = {w for t in texts for w in t.split()}
+
+    def words(*args):
+        language, out = _recognize(*args)
+        return language, [[w if w.strip() in known else " zzz", s, e + 90] for w, s, e in out]
+
+    monkeypatch.setattr(hear, "_words", words)
+    read = [texts[0], *(OTHER * 4), texts[3]]
+    doc_id = await book(client, "# Two\n\n" + "\n\n".join(read))
+    await add(client, spoken(read), doc_id)
+    state = await until(client, doc_id)
+    assert state["match"]["share_of_book"] > work.MUCH_OF_THE_BOOK  # so that is no proof
+    assert state["status"] == "failed" and "another book" in state["error"]
+    assert (await client.get(f"/api/docs/{doc_id}")).json()["engine_id"] != "recording"
+
+
+async def test_in_another_language_after_it_failed_halfway(client, slowly, monkeypatch):
+    right = hear._words
+    monkeypatch.setattr(hear, "_words", lambda p, audio, language: right(p, audio, language) if language != "ja" else ("ja", [[" nonsense", 100, 500]]))
+    monkeypatch.setattr(work, "SURE_AFTER_S", 36)
+    doc_id = await book(client)
+    await client.patch(f"/api/docs/{doc_id}/details", json={"language": "ja"})
+    await add(client, spoken(READ * 2), doc_id)
+    state = await until(client, doc_id)
+    assert state["status"] == "failed" and "another book" in state["error"]
+    assert not (await client.app.state.recordings.row(doc_id))["heard"]
+    await client.patch(f"/api/docs/{doc_id}/details", json={"language": "en"})
+    await client.post(f"/api/docs/{doc_id}/recording/retry")
+    doc, _, _ = await read_by(client, doc_id)
+    assert doc["engine_id"] == "recording"
+
+
+async def test_a_story_with_the_recording_of_a_whole_collection(client, slowly, monkeypatch):
+    monkeypatch.setattr(work, "SURE_AFTER_S", 36)
+    monkeypatch.setattr(work, "NOTHING_OF_IT", 0.5)
+    doc_id = await book(client)
+    await add(client, spoken([*READ, *(OTHER * 9)]), doc_id)
+    doc, state, _ = await read_by(client, doc_id)
+    assert state["match"]["share_of_speech"] < work.NOTHING_OF_IT and doc["engine_id"] == "recording"
 
 
 async def test_a_recording_with_more_than_the_book_is_used(client, listener):
