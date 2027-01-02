@@ -141,6 +141,21 @@ describe("StorageLocations", () => {
     expect(api.cancelAudioMove.mock.calls).toEqual([["b"], ["a"]]); // all of it
   });
 
+  it("says once why many books weren't moved", async () => {
+    const move = (id: string, error: string): StorageMove => ({ doc_id: id, title: `Book ${id}`, to: "hdd", state: "failed", done_bytes: 0, total_bytes: 0, error });
+    const all = list([place("internal"), place("hdd")], [move("a", "Needs 1.0 GB, 2 MB is free."), move("b", "Needs 2.5 GB, 2 MB is free."), move("c", "Broken.")]);
+    api.getStorageLocations.mockResolvedValue(all);
+    api.moveAudio.mockResolvedValue(all);
+    await show(<Page docs={[]} />);
+    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(2);
+    expect(container.textContent).toContain("2 books weren’t moved to hdd. The first, Book a: Needs 1.0 GB");
+    await click("Try again");
+    expect(api.moveAudio.mock.calls[0].slice(0, 2)).toEqual([["a", "b"], "hdd"]);
+    api.cancelAudioMove.mockClear();
+    await click("Dismiss");
+    expect(api.cancelAudioMove.mock.calls).toEqual([["a"], ["b"]]);
+  });
+
   it("empties a drive, with what the page doesn't list", async () => {
     const both = list([place("internal"), place("hdd", { books: 2 })]);
     api.getStorageLocations.mockResolvedValue(both);

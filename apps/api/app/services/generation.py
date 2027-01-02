@@ -525,7 +525,7 @@ async def queue_state(app: FastAPI) -> GenerationState:
         paused=await scheduler.held(),
         vram_pressure=engines.vram_pressure,
         downloads_paused=downloads_paused,
-        disk_full=_away(playing_doc_id, [item.doc_id for item in items]) or disk_space.current(),
+        disk_full=_cannot_save(playing_doc_id, [item.doc_id for item in items]),
         active_doc_id=active_doc_id,
         playing_doc_id=playing_doc_id,
         listened_doc_id=listened["id"] if listened is not None else None,
@@ -538,15 +538,29 @@ async def queue_state(app: FastAPI) -> GenerationState:
     )
 
 
-def _away(playing: str | None, queued: list[str]) -> DiskFull | None:
-    """The book that plays, or every book in the queue, waits for a drive."""
-    waiting = [playing] if playing is not None and audio_locations.away(playing) else []
-    if queued and all(map(audio_locations.away, queued)):
-        waiting += queued
-    if not waiting:
+def _cannot_save(playing: str | None, queued: list[str]) -> DiskFull | None:
+    """Why books wait: their drive isn't connected, or it is full. With other
+    drives that is said of those books only."""
+    books = [*([playing] if playing is not None else []), *(d for d in queued if d != playing)]
+    reasons = {
+        d: audio_locations.describe_away(get_docs_dir() / d) for d in books if audio_locations.away(d)
+    }
+    problems = disk_space.problems()
+    everything = problems.pop(None, None)
+    if everything is not None and playing not in reasons and not (queued and all(d in reasons for d in queued)):
+        return everything  # else the drive first
+    on_full: dict[str, DiskFull] = {}
+    if problems:
+        for d in books:
+            full = problems.get(audio_locations.next_location(get_docs_dir() / d))
+            if d not in reasons and full is not None:
+                on_full[d], reasons[d] = full, full.message
+    first = next((d for d in books if d in reasons), None)
+    if first is None:
         return None
-    away = {doc_id: audio_locations.describe_away(get_docs_dir() / doc_id) for doc_id in waiting}
-    return DiskFull(kind="not_writable", message=away[waiting[0]], away=away)
+    if first in on_full:
+        return on_full[first].model_copy(update={"away": reasons})
+    return DiskFull(kind="not_writable", message=reasons[first], away=reasons)
 
 
 async def refresh_and_publish(app: FastAPI) -> GenerationState:

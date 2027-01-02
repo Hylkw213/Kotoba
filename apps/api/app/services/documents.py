@@ -320,14 +320,15 @@ async def requeue_interrupted_extractions(app: FastAPI, only: set[str] | None = 
     One that `quick_sentences` was reading in again has a complete text: it is
     `ready` with that, and gets its turn there.
 
-    A book on a drive that isn't there waits for it (`waiting_for_drive`);
+    A new book on a drive that isn't there waits for it (`waiting_for_drive`);
+    one that was complete goes back to its text (`run_extraction`).
     `only`: those, when it is back."""
     db: Database = app.state.db
     if only is None:
         waiting_for_drive.clear()
         await _keep_quick_texts(db)
     cur = await db.execute(
-        "SELECT id, title FROM documents WHERE status IN ('uploaded', 'extracting') ORDER BY created_at, id"
+        "SELECT id, title, total_words FROM documents WHERE status IN ('uploaded', 'extracting') ORDER BY created_at, id"
     )
     # Their text is still to be written, by `recordings.jobs`.
     from_recordings = {
@@ -363,7 +364,9 @@ async def requeue_interrupted_extractions(app: FastAPI, only: set[str] | None = 
         )
     started = 0
     for row, stored_source_path in sources:
-        if await asyncio.to_thread(audio_locations.is_away, get_docs_dir() / row["id"]):
+        if row["total_words"] is None and await asyncio.to_thread(
+            audio_locations.is_away, get_docs_dir() / row["id"]
+        ):
             waiting_for_drive.add(row["id"])
             continue
         started += 1

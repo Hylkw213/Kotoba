@@ -643,7 +643,7 @@ export function PlayerBar({
     // "Waiting for audio to be made" forever (#243). Goes on by itself.
     notice = missingDrive ?? diskFull.message;
     noticeTitle = missingDrive
-      ? `${missingDrive} Playback goes on by itself once it is connected.`
+      ? `${missingDrive} Playback goes on by itself ${diskFull.kind === "full" ? "once there is room" : "after that"}.`
       : diskFull.kind === "not_writable"
         ? diskFull.message
         : "Playback goes on by itself once there is room";

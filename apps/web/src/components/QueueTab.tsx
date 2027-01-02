@@ -360,9 +360,11 @@ export function QueueTab({
   const gpuPaused = generation?.paused ?? false;
   // The disk is full (#243), or the data folder can't be written (#244):
   // nothing new can be saved until that changes.
-  // Or a drive isn't connected: that can be about the book that plays only.
+  // Or a drive isn't connected, or one of several is full: that is about the
+  // books on it, and the page says it here of the one on top.
   const full = generation?.disk_full ?? null;
-  const diskFull = full && (!full.away || items.every((i) => i.doc_id in full.away!)) ? full : null;
+  const first = items.find((i) => i.state === "generating") ?? items[0];
+  const diskFull = full && (!full.away || !first || first.doc_id in full.away) ? full : null;
 
   useEffect(() => {
     mounted.current = true;
@@ -575,7 +577,8 @@ export function QueueTab({
     // Another book goes first: this one only keeps its buffer (the api's
     // LOOKAHEAD_BUFFER_S), so playing goes on.
     const listening = preparing !== null && item.doc_id === generation?.playing_doc_id;
-    const meta = [info?.author, second, listening ? "Listening, kept up to 15 min ahead" : null].filter(Boolean).join(" · ");
+    const waits = full?.away?.[item.doc_id] ? "Waits for its drive" : null;
+    const meta = [info?.author, second, waits, listening ? "Listening, kept up to 15 min ahead" : null].filter(Boolean).join(" · ");
     return (
       <Row
         key={item.doc_id}
@@ -658,8 +661,10 @@ export function QueueTab({
   /** "Preparing" or why the queue is held, plus the reason line under the bar. */
   function heldState(): { label: string; reason: string | null } {
     if (pausedAll) return { label: "Paused", reason: null };
-    if (diskFull?.away) return { label: "Waiting", reason: (hero && diskFull.away[hero.doc_id]) ?? diskFull.message };
-    if (diskFull) return { label: diskFull.kind === "not_writable" ? "Can't save" : "Disk full", reason: diskFull.message };
+    if (diskFull) {
+      const label = diskFull.kind === "full" ? "Disk full" : diskFull.away ? "Waiting" : "Can't save";
+      return { label, reason: (hero && diskFull.away?.[hero.doc_id]) ?? diskFull.message };
+    }
     if (gpuPaused && !preparing) return { label: "Paused", reason: "Waiting for another app to free up the graphics card." };
     // Only the queue's one voice is prepared with at a time.
     if (hero && voices.find((e) => e.id === hero.engine_id)?.availability === "unreachable") {

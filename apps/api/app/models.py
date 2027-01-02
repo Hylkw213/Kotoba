@@ -464,8 +464,8 @@ class DiskFull(BaseModel):
     # Kotoba to go on preparing audio (12 MB free)."
     message: str
     free_bytes: int | None = None
-    # A drive isn't connected: what to say about each book that waits for it.
-    # None: it is about all books.
+    # A drive isn't connected, or one of several is full: what to say about
+    # each book that waits for it. None: it is about all books.
     away: dict[str, str] | None = None
 
 

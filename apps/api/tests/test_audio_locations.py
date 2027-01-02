@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -21,6 +22,9 @@ from tests.test_audio_retention import _doc, _make_audio
 def _quick(monkeypatch):
     monkeypatch.setattr(audio_moves, "WATCH_S", 0.05)
     monkeypatch.setattr(audio_moves, "HEADROOM_BYTES", 0)
+    disk_space.reset()
+    yield
+    disk_space.reset()
 
 
 async def _add(client, path) -> str:
@@ -592,10 +596,56 @@ async def test_what_waits_for_a_drive(client, tmp_path, monkeypatch):
     await _on_drive(client, tmp_path)
     await _doc(client, "here")
     _unplug(tmp_path / "hdd")
-    assert list(generation._away("b", ["here"]).away) == ["b"]
-    assert list(generation._away("here", ["b"]).away) == ["b"]
-    assert generation._away(None, ["b", "here"]) is None
-    assert generation._away("b", []).message.startswith("hdd isn't connected")
+    waits = generation._cannot_save
+    assert list(waits("b", ["here"]).away) == ["b"]
+    assert list(waits("here", ["b"]).away) == ["b"]
+    assert waits("here", []) is None and waits(None, ["here"]) is None
+    assert waits("b", []).message.startswith("hdd isn't connected")
+
+
+async def test_a_full_drive_is_named_and_only_its_books_wait(client, tmp_path):
+    from app.services import generation
+
+    await _on_drive(client, tmp_path)
+    await _doc(client, "here")
+    _make_audio("here")
+    waits = generation._cannot_save
+    full = OSError(28, "No space left on device")
+    await disk_space.report_storage_error(
+        audio_store.AudioWriteError(full, audio_store.chunk_audio_dir("b", "kokoro", "af_heart", 1.0))
+    )
+    said = waits("here", ["b"])
+    assert said.kind == "full" and list(said.away) == ["b"] and said.message.startswith("hdd is full: free some space")
+    assert waits("here", []) is None
+    plug_in = _unplug(tmp_path / "hdd")
+    assert waits("b", []).message.startswith("hdd isn't connected")
+    plug_in()
+    await _move(client, "internal", "b")  # the drive is full still, but it isn't there
+    assert waits("b", []) is None
+    await disk_space.report_storage_error(audio_store.AudioWriteError(OSError(30, "Read-only"), tmp_path / "hdd"))
+    assert disk_space.describe(kind="not_writable").startswith("Kotoba can't write to hdd (")
+    await disk_space.report_storage_error(full)  # the database: everything waits
+    assert waits("here", ["b"]).away is None and waits("here", ["b"]).message.startswith("The disk is full")
+    disk_space.reset()
+
+
+async def test_an_export_on_a_full_drive_says_so(client, tmp_path, monkeypatch):
+    from app.services import export
+
+    await _on_drive(client, tmp_path)
+    app, db = client.app, client.app.state.db
+
+    def full(*_a, **_k):
+        raise RuntimeError("ffmpeg failed (exit 228): [aost#0:0/pcm_s16le @ 0x55] Error: No space left on device")
+
+    monkeypatch.setattr(export, "compute_export_plan", full)
+    await write(db, "INSERT INTO jobs (id, doc_id, kind, status, created_at) VALUES ('j','b','export','running','now')")
+    await export._run_export(
+        db=db, bus=app.state.bus, engines=app.state.engines, doc_id="b", job_id="j", fmt="m4b",
+        engine_id="kokoro", voice_id="af_heart", speed=1.0, include_skippable=False,
+    )
+    ((message,),) = [tuple(r) for r in await db.execute_fetchall("SELECT message FROM jobs")]
+    assert message.startswith("hdd is full: free some space and try again (")
 
 
 async def test_an_export_on_a_drive_that_is_not_connected(client, tmp_path):
@@ -879,7 +929,7 @@ async def test_an_export_cut_off_waits_for_the_drive(client, tmp_path, monkeypat
     await asyncio.sleep(0.2)
     assert started == [] and export.waiting_for_drive == {"j": "b"}
     (item,) = (await client.get("/api/docs/b/exports")).json()
-    assert item["status"] == "pending"
+    assert item["status"] == "pending" and item["message"].startswith("hdd isn't connected")
     if after == "cancelled":
         assert (await client.post("/api/exports/j/cancel")).status_code == 202
     plug_in()
@@ -908,6 +958,10 @@ async def test_an_import_cut_off_waits_for_the_drive(client, tmp_path, monkeypat
     assert started == []
     plug_in()
     await _until(lambda: started == ["b"])
+    # One that was complete doesn't wait: `run_extraction` gives its text back.
+    _unplug(tmp_path / "hdd")
+    await write(client.app.state.db, "UPDATE documents SET status = 'extracting', total_words = 5 WHERE id = 'b'")
+    assert await documents.requeue_interrupted_extractions(client.app) == 1
 
 
 async def test_a_full_drive_stops_only_its_own_books(client, tmp_path):
@@ -1063,3 +1117,157 @@ async def test_books_on_a_drive_are_checked_after_a_start(client, tmp_path):
             break
         await asyncio.sleep(0.05)
     assert await _rows(client) == [("ready", 2.0)] * 2
+
+
+async def test_a_new_book_is_not_bound_to_a_full_drive(client, tmp_path, monkeypatch):
+    """Its first part didn't fit: it follows the default, also when that changes."""
+    hdd = await _add(client, tmp_path / "hdd")
+    await client.put(f"/api/storage/locations/{hdd}/default")
+    await _doc(client, "b")
+    doc, write_bytes = get_docs_dir() / "b", Path.write_bytes
+
+    def full(self, data):
+        if self.name.endswith(".opus.tmp"):
+            raise OSError(28, "No space left on device")
+        return write_bytes(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", full)
+    chunk = json.loads((doc / "chunks.json").read_text())[0]
+    with pytest.raises(audio_store.AudioWriteError) as failed:
+        await audio_store.write(
+            doc_id="b", chunk_id=chunk["id"], engine_id="kokoro", voice_id="v", speed=1.0,
+            synth=audio_store.silent_synth(), words=[], timing_source="native", text_hash=chunk["text_hash"],
+        )
+    assert failed.value.folder.is_relative_to(tmp_path / "hdd")
+    assert not places.links_in(doc)
+    await client.put("/api/storage/locations/internal/default")
+    assert places.next_location(doc) == "internal"
+    assert (await client.delete(f"/api/storage/locations/{hdd}")).status_code == 200
+
+
+async def test_a_part_nobody_makes_any_more(client, tmp_path):
+    await _with_rows(client, tmp_path)
+    db, making = client.app.state.db, client.app.state.scheduler._job_tasks
+    await write(db, "UPDATE chunk_audio SET status = 'synthesizing'")
+    making["b", "c1", "kokoro", "af_heart", 1.0] = None
+    try:
+        await client.app.state.audio_moves._settle({"b"})
+    finally:
+        making.clear()
+    assert [s for s, _ in await _rows(client)] == ["ready", "synthesizing"]
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs folders that can't be read")
+@pytest.mark.parametrize("part", ["audio", "audio/kokoro/af_heart"])
+async def test_a_folder_that_cannot_be_read_is_not_empty(client, tmp_path, part):
+    """A failing drive: its marker is there, its folders give errors."""
+    await _on_drive(client, tmp_path)
+    doc = get_docs_dir() / "b"
+    before, folder = _files(doc / "audio"), (doc / part).resolve()
+    folder.chmod(0)
+    try:
+        with audio_store.AUDIO_DELETE_LOCK:
+            assert not places.leave_if_empty(doc)
+        places.sweep()
+    finally:
+        folder.chmod(0o755)
+    places.sweep()
+    assert before and _files(doc / "audio") == before and places.state().trash == []
+
+
+async def test_a_drive_that_goes_while_it_is_looked_at(client, tmp_path, monkeypatch):
+    await _on_drive(client, tmp_path)
+    doc, has_files, plug_in = get_docs_dir() / "b", places._has_files, []
+    before = _files(doc / "audio")
+
+    def gone(top):
+        plug_in or plug_in.append(_unplug(tmp_path / "hdd"))
+        return has_files(top)
+
+    monkeypatch.setattr(places, "_has_files", gone)
+    with audio_store.AUDIO_DELETE_LOCK:
+        assert not places.leave_if_empty(doc)
+    plug_in[0]()
+    assert _files(doc / "audio") == before
+
+
+async def test_a_new_book_on_a_drive_too_full_for_its_folder(client, tmp_path, monkeypatch):
+    """Nothing leads to the drive yet, and it is the one that is full."""
+    from app.services import generation, mixed_voices
+
+    hdd = await _add(client, tmp_path / "hdd")
+    await client.put(f"/api/storage/locations/{hdd}/default")
+    await _doc(client, "b")
+    await _doc(client, "here")
+    _make_audio("here")
+    mkdir = Path.mkdir
+
+    def full(self, *a, **k):
+        if (tmp_path / "hdd") in self.parents:
+            raise OSError(28, "No space left on device")
+        return mkdir(self, *a, **k)
+
+    monkeypatch.setattr(Path, "mkdir", full)
+    chunk = json.loads((get_docs_dir() / "b" / "chunks.json").read_text())[0]
+    with pytest.raises(audio_store.AudioWriteError) as failed:
+        await audio_store.write(
+            doc_id="b", chunk_id=chunk["id"], engine_id="kokoro", voice_id="v", speed=1.0,
+            synth=audio_store.silent_synth(), words=[], timing_source="native", text_hash=chunk["text_hash"],
+        )
+    await disk_space.report_storage_error(failed.value)
+    assert list(generation._cannot_save("here", ["b"]).away) == ["b"]
+    assert disk_space.describe().startswith("hdd is full")
+    with pytest.raises(audio_store.AudioWriteError) as failed:  # parts in another voice
+        mixed_voices._save_state("b", {"parts": {}, "pending": {}, "loose": []})
+    assert failed.value.folder == tmp_path / "hdd"
+    _unplug(tmp_path / "hdd")
+    assert places.next_location(get_docs_dir() / "b") == "internal"
+    disk_space.reset()
+
+
+async def test_an_export_that_lost_its_place_names_the_drive(client, tmp_path, monkeypatch):
+    from app.services import export
+
+    await _add(client, tmp_path / "hdd")
+    await _doc(client, "b")
+    app, db = client.app, client.app.state.db
+
+    def full(*_a, **_k):
+        raise audio_store.AudioWriteError(OSError(28, "No space left on device"), tmp_path / "hdd")
+
+    monkeypatch.setattr(export, "compute_export_plan", full)
+    await write(db, "INSERT INTO jobs (id, doc_id, kind, status, created_at) VALUES ('j','b','export','running','now')")
+    await export._run_export(
+        db=db, bus=app.state.bus, engines=app.state.engines, doc_id="b", job_id="j", fmt="m4b",
+        engine_id="kokoro", voice_id="af_heart", speed=1.0, include_skippable=False,
+    )
+    ((message,),) = [tuple(r) for r in await db.execute_fetchall("SELECT message FROM jobs")]
+    assert message.startswith("hdd is full: ")
+
+
+async def test_two_full_drives(client, tmp_path, monkeypatch):
+    from app.services import generation
+
+    await _on_drive(client, tmp_path, "one", "a")
+    await _on_drive(client, tmp_path, "two", "b")
+    for doc in "ab":
+        folder = audio_store.chunk_audio_dir(doc, "kokoro", "af_heart", 1.0)
+        await disk_space.report_storage_error(audio_store.AudioWriteError(OSError(28, "No space left on device"), folder))
+    said = generation._cannot_save(None, ["a", "b"])
+    assert said.away["a"].startswith("one is full") and said.away["b"].startswith("two is full")
+    monkeypatch.setattr(disk_space, "_same_disk", lambda a, b: a.is_relative_to(b.parents[3]))
+    await disk_space.report_ok((get_docs_dir() / "a" / "audio").resolve())
+    assert list(generation._cannot_save(None, ["a", "b"]).away) == ["b"]
+
+
+async def test_some_room_is_kept(client, monkeypatch):
+    """For the database, and to move books off a full disk."""
+    await _doc(client, "b")
+    chunk = json.loads((get_docs_dir() / "b" / "chunks.json").read_text())[0]
+    monkeypatch.setattr(disk_space, "free_bytes", lambda *_: audio_store.KEPT_FREE_BYTES - 1)
+    with pytest.raises(audio_store.AudioWriteError) as failed:
+        await audio_store.write(
+            doc_id="b", chunk_id=chunk["id"], engine_id="kokoro", voice_id="v", speed=1.0,
+            synth=audio_store.silent_synth(), words=[], timing_source="native", text_hash=chunk["text_hash"],
+        )
+    assert disk_space.is_disk_full(failed.value)

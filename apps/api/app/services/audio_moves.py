@@ -299,11 +299,15 @@ class AudioMoves:
         without the drive, and what an export left there."""
         db = self._app.state.db
         rows = await db.execute_fetchall(
-            "SELECT doc_id, chunk_id, engine_id, voice_id FROM chunk_audio WHERE status = 'pending' AND speed = ?",
+            "SELECT doc_id, chunk_id, engine_id, voice_id, speed FROM chunk_audio "
+            "WHERE status IN ('pending','synthesizing') AND speed = ?",
             (audio_store.BASE_SPEED,),
         )
+        making = self._app.state.scheduler._job_tasks
         pending: dict[str, dict[tuple[str, str], list[str]]] = {}
         for r in rows:
+            if tuple(r) in making:
+                continue
             pending.setdefault(r["doc_id"], {}).setdefault((r["engine_id"], r["voice_id"]), []).append(r["chunk_id"])
         for doc_id in doc_ids:
             doc_dir = get_docs_dir() / doc_id
@@ -311,7 +315,10 @@ class AudioMoves:
                 await unsettled.settle(db, doc_id, doc_dir)
             parts = pending.get(doc_id, {})
             for voice, chunk_ids in parts.items():
-                await mixed_voices.settle_rows(db, doc_id, chunk_ids, voice)
+                # Also a part marked as being made that nobody is making any more.
+                await mixed_voices.settle_rows(
+                    db, doc_id, chunk_ids, voice, unmark=not await export.is_running(db, doc_id)
+                )
             self._app.state.scheduler.forget_audio(doc_id)
             await export.tidy_book(db, doc_id)
             if parts:

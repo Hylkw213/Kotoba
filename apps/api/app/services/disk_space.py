@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import errno
 import logging
+import os
 import shutil
 import sqlite3
 import time
@@ -37,6 +38,7 @@ from typing import TYPE_CHECKING, Literal
 
 from app.config import get_data_dir, get_docs_dir
 from app.models import DiskFull
+from app.services import audio_locations
 
 if TYPE_CHECKING:
     from app.db import Database
@@ -58,7 +60,8 @@ NOT_WRITABLE_ERRNOS = frozenset({errno.EROFS, errno.EACCES, errno.EPERM})
 _SQLITE_FULL = ("database or disk is full",)
 _SQLITE_READONLY = ("attempt to write a readonly database",)
 
-MESSAGE = "The disk is full: free some space for Kotoba to go on preparing audio"
+GOAL = "for Kotoba to go on preparing audio"
+MESSAGE = f"The disk is full: free some space {GOAL}"
 
 # A full disk not seen again for this long reads as cleared (see the module
 # docstring). The scheduler sees it again every `STORAGE_RETRY_S` while
@@ -112,10 +115,11 @@ def disk_full_error(stderr: str) -> OSError | None:
     return None
 
 
-def free_bytes() -> int | None:
-    """Free space on the disk that was written to last without success (the
-    data folder's, or another storage location's), or None if unknown."""
-    path: Path = _state.folder or get_docs_dir()
+def free_bytes(folder: Path | None = None) -> int | None:
+    """Free space on `folder`'s disk, else on the one that was written to last
+    without success (the data folder's, or another storage location's), or None
+    if unknown."""
+    path: Path = folder or _state.folder or get_docs_dir()
     while not path.exists() and path.parent != path:
         path = path.parent
     try:
@@ -130,16 +134,39 @@ def _size(n: int) -> str:
     return f"{max(n // 1024**2, 0)} MB"
 
 
-def describe(free: int | None = None, kind: Kind = "full") -> str:
-    """The text the user sees, with the free space when it is known."""
+def describe(
+    free: int | None = None, kind: Kind = "full", folder: Path | None = None, then: str = GOAL
+) -> str:
+    """The text the user sees, with the free space when it is known. `folder`:
+    where, if it isn't about the last failure."""
+    place = folder or _state.folder
+    drive = audio_locations.location_at(Path(os.path.realpath(place))) if place else None
     if kind == "not_writable":
+        where = f"{drive.name} ({drive.path})" if drive else f"its data folder ({get_data_dir()})"
         return (
-            f"Kotoba can't write to its data folder ({_state.folder or get_data_dir()}): the disk may be read-only, "
+            f"Kotoba can't write to {where}: the disk may be read-only, "
             "or the folder may belong to another user. Check the disk or the folder's owner."
         )
     if free is None:
-        free = free_bytes()
-    return MESSAGE if free is None else f"{MESSAGE} ({_size(free)} free)."
+        free = free_bytes(folder)
+    message = f"{drive.name if drive else 'The disk'} is full: free some space {then}"
+    return message if free is None else f"{message} ({_size(free)} free)."
+
+
+def describe_at(exc: BaseException, folder: Path, then: str) -> str:
+    """`describe` for a storage error of something that writes to `folder`."""
+    return describe(kind="full" if is_disk_full(exc) else "not_writable", folder=folder, then=then)
+
+
+def _location(folder: Path | None) -> str | None:
+    """The id of the storage location a problem there is about: other books go
+    on. None: it is about everything."""
+    if not audio_locations.state().locations or folder is None:
+        return None
+    if drive := audio_locations.location_at(folder):
+        return drive.id
+    own = folder.is_relative_to(os.path.realpath(get_data_dir()))
+    return audio_locations.INTERNAL if own else ""  # "": of a drive that was removed
 
 
 class _State:
@@ -149,15 +176,16 @@ class _State:
     folder: Path | None = None
 
 
-_state = _State()
+_states: dict[str | None, _State] = {}  # by `_location`
+_state = _State()  # the last one seen
 _listeners: list[Callable[[], Awaitable[object]]] = []
 
 
 def reset() -> None:
     """Forgets the state and the listeners (each app lifespan starts fresh)."""
-    _state.since = None
-    _state.last_seen = 0.0
-    _state.folder = None
+    global _state
+    _state = _State()
+    _states.clear()
     _listeners.clear()
 
 
@@ -175,22 +203,26 @@ async def _notify() -> None:
             _log.exception("disk-space listener failed")
 
 
+def _current(state: _State) -> bool:
+    return state.since is not None and time.monotonic() - state.last_seen <= STALE_S
+
+
 def is_full() -> bool:
     """Whether a storage problem (either kind) is current."""
-    return _state.since is not None and time.monotonic() - _state.last_seen <= STALE_S
+    return any(map(_current, _states.values()))
 
 
-async def _report(kind: Kind) -> None:
-    was = is_full()
-    changed = not was or _state.kind != kind
+async def _report(kind: Kind, folder: Path | None) -> None:
+    global _state
+    _state = state = _states.setdefault(_location(folder), _State())
+    changed = not _current(state) or state.kind != kind
     now = time.monotonic()
-    if _state.since is None or changed:
-        _state.since = now
-    _state.last_seen = now
-    _state.kind = kind
+    if state.since is None or changed:
+        state.since = now
+    state.last_seen, state.kind, state.folder = now, kind, folder
     if changed:
         if kind == "full":
-            _log.warning("%s (%s free)", MESSAGE, _size(free_bytes() or 0))
+            _log.warning("%s", describe())
         else:
             _log.error("%s", describe(kind=kind))
         await _notify()
@@ -198,26 +230,25 @@ async def _report(kind: Kind) -> None:
 
 async def report_full() -> None:
     """A write just failed for want of room."""
-    await _report("full")
+    await _report("full", None)
 
 
 async def report_not_writable() -> None:
     """A write just failed: the data folder (or the database) can't be
     written to."""
-    await _report("not_writable")
+    await _report("not_writable", None)
 
 
 async def report_storage_error(exc: BaseException) -> bool:
     """Reports `exc` if it is a storage error; says whether it was."""
-    if is_storage_error(exc):
-        _state.folder = getattr(exc, "folder", None)
-    if is_disk_full(exc):
-        await report_full()
-        return True
-    if is_not_writable(exc):
-        await report_not_writable()
-        return True
-    return False
+    if not is_storage_error(exc):
+        return False
+    folder = getattr(exc, "folder", None)
+    # Of the drive itself: the book can be moved meanwhile.
+    await _report(
+        "full" if is_disk_full(exc) else "not_writable", Path(os.path.realpath(folder)) if folder else None
+    )
+    return True
 
 
 def _same_disk(a: Path, b: Path) -> bool:
@@ -231,14 +262,13 @@ async def report_ok(folder: Path | None = None) -> None:
     """Audio was saved (in `folder`): there is room again, and the folder can
     be written. Cheap when nothing was wrong. Another drive than the full one
     says nothing about that."""
-    if _state.since is None:
-        return
-    if folder is not None and _state.folder is not None and not _same_disk(folder, _state.folder):
-        return
     was = is_full()
-    _state.since = None
-    if was:
+    for state in _states.values():
+        if folder is None or state.folder is None or _same_disk(folder, state.folder):
+            state.since = None
+    if was and not is_full():
         _log.info("Kotoba can save audio again; preparing goes on")
+    if was:
         await _notify()
 
 
@@ -270,11 +300,17 @@ async def check_writable(db: Database, data_dir: Path | None = None) -> str | No
         return f"{describe(kind='full' if is_disk_full(exc) else 'not_writable')} ({exc})"
 
 
+def _told(state: _State) -> DiskFull:
+    folder = state.folder or get_docs_dir()
+    free = free_bytes(folder) if state.kind == "full" else None
+    return DiskFull(kind=state.kind, message=describe(free, state.kind, folder), free_bytes=free)
+
+
+def problems() -> dict[str | None, DiskFull]:
+    """By storage location; None: about everything."""
+    return {at: _told(state) for at, state in _states.items() if _current(state)}
+
+
 def current() -> DiskFull | None:
-    """`GenerationState.disk_full`: what to tell the user, or None."""
-    if not is_full():
-        return None
-    if _state.kind == "not_writable":
-        return DiskFull(kind="not_writable", message=describe(kind="not_writable"), free_bytes=None)
-    free = free_bytes()
-    return DiskFull(message=describe(free), free_bytes=free)
+    """What to tell the user, or None."""
+    return next(iter(problems().values()), None)
