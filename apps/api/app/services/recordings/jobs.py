@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import shutil
 import uuid
 from collections import Counter
@@ -37,10 +38,10 @@ from fastapi import FastAPI
 from app.atomic_write import write_atomic
 from app.config import get_data_dir, get_docs_dir
 from app.db import Transaction
-from app.services import audio_store, chunk_store, documents, generation, later_packages, mixed_voices, voice_levels
+from app.services import audio_store, chunk_store, disk_space, documents, generation, later_packages, mixed_voices, voice_levels
 from app.services.events import GLOBAL_TOPIC, REMOTE_TOPIC
 from app.services.learning import assets, worker
-from app.services.recording_parts import ENGINE_ID, FOLDER, PLACED
+from app.services.recording_parts import BEFORE, ENGINE_ID, FOLDER, PLACED, remember_voice, voice_before
 from app.services.recordings.files import AudioFile, chapters_of
 
 _log = logging.getLogger(__name__)
@@ -100,6 +101,8 @@ class Recordings:
         self._text_tries: dict[str, int] = {}
 
     async def start(self) -> None:
+        from app.services.recordings import work
+
         rows = await self.db.execute_fetchall("SELECT * FROM recordings WHERE error IS NULL")
         # Of an upload the app was closed in.
         await asyncio.to_thread(shutil.rmtree, get_data_dir() / UPLOADS, True)
@@ -109,6 +112,8 @@ class Recordings:
             # Restored from a backup without its audio, or stopped halfway.
             if not row["fitted"] or await self._parts_missing(row):
                 self._to_fit[row["document_id"]] = None
+            else:  # stopped before its last clearing up
+                await asyncio.to_thread(work.remove_tracks, get_docs_dir() / row["document_id"] / FOLDER)
         self._tasks = [asyncio.create_task(x) for x in (self._listen_loop(), self._fit_loop(), self._follow_extractions())]
         self._wake.set()
         self._wake_fit.set()
@@ -143,7 +148,7 @@ class Recordings:
         else:
             status = "ready" if row["fitted"] else "matching"
         files = json.loads(row["files_json"])
-        stated_s = sum(f["duration_s"] for f in files)
+        stated_s = 0.0 if any(f.get("estimated") for f in files) else sum(f["duration_s"] for f in files)
         # Much less sound than the files say: one of them breaks off.
         short = bool(row["heard"]) and row["duration_s"] < 0.9 * stated_s and stated_s - row["duration_s"] > 20
         return {
@@ -321,6 +326,11 @@ class Recordings:
                         )
                         await tx.execute("DELETE FROM chunk_audio WHERE doc_id = ? AND engine_id = ?", (doc_id, ENGINE_ID))
                         await _without_text_tx(tx, doc_id)
+                        if own:
+                            # What is good enough to find sentences with isn't
+                            # to read, and it was heard in the language of the
+                            # other book: once more, with the larger model.
+                            await tx.execute("UPDATE recordings SET heard = 0 WHERE document_id = ?", (new,))
                         await mixed_voices.to_the_end(_move_folder, old_folder, new_folder)
                         moved = True
                 except BaseException:
@@ -328,6 +338,8 @@ class Recordings:
                         await mixed_voices.to_the_end(_move_folder, new_folder, old_folder)
                     await asyncio.to_thread((old_folder / MOVING).unlink, missing_ok=True)
                     raise
+                if own:
+                    await asyncio.to_thread(_forget_heard, new_folder)
                 await asyncio.to_thread((new_folder / MOVING).unlink, missing_ok=True)
                 await self._forget_audio(doc_id, row["voice_id"])
         await self._publish(doc_id, parts_changed=True, voice_changed=True)
@@ -335,7 +347,20 @@ class Recordings:
         return new
 
     async def again(self, doc_id: str) -> None:
-        """After it failed: goes on where it was."""
+        """After it failed: goes on where it was. In another language than the
+        book has now, it is listened to again."""
+        row = await self.row(doc_id)
+        if row is not None and row["error"] and row["heard"] and not row["own_text"]:
+            cur = await self.db.execute(
+                "SELECT COALESCE(language_override, language) AS language FROM documents WHERE id = ?", (doc_id,)
+            )
+            doc = await cur.fetchone()
+            language = _whisper_language(doc["language"]) if doc is not None else None
+            if language not in (None, row["language"]):
+                async with self._changing, self._hold(doc_id):
+                    await self._set(row, heard=0, match_json=None)
+                    await asyncio.to_thread(_forget_heard, get_docs_dir() / doc_id / FOLDER)
+                    self._heard_s.pop(doc_id, None)
         async with self.db.transaction() as tx:
             # An own text is written once more: it can be that what failed.
             await tx.execute(
@@ -410,7 +435,7 @@ class Recordings:
         if task.cancelled() or (exc := task.exception()) is None:
             return
         _log.warning("%s the recording of %s failed", doing, row["document_id"], exc_info=exc)
-        await self._fail(row, str(exc) or type(exc).__name__)
+        await self._fail(row, disk_space.describe(kind="full") if disk_space.is_disk_full(exc) else str(exc) or type(exc).__name__)
 
     async def _fail(self, row: aiosqlite.Row, error: str) -> None:
         doc_id = row["document_id"]
@@ -586,7 +611,12 @@ class Recordings:
             work.fit, str(doc_dir), str(folder), [str(folder / ORIGINALS / f["stored"]) for f in files],
             row["voice_id"], [tuple(c) for c in _chapters(files)], complete, on_event=on_event,
         )
-        too_little = complete and not row["own_text"] and done["match"]["share_of_speech"] < SAME_BOOK
+        # Little of it is the book, and little of the book is in it: a story out
+        # of a collection is a good match too.
+        match = done["match"]
+        too_little = (
+            complete and not row["own_text"] and match["share_of_speech"] < SAME_BOOK and match["share_of_book"] < SURELY_SAME
+        )
         if done["other_book"] or too_little:
             await self._other_book(row, done["match"])
             return
@@ -658,15 +688,29 @@ class Recordings:
         await self._set(row, used=1)
         return True
 
+    async def _is_voice(self, voice: tuple[str, str]) -> bool:
+        """Whether there (still) is such a voice."""
+        try:
+            voices = await self.app.state.engines.voices(voice[0])
+        except KeyError:
+            return False
+        # An engine that isn't running may not know its voices. What is in the
+        # file can come from a backup: never more than a name.
+        return any(v["id"] == voice[1] for v in voices) or (not voices and re.fullmatch(r"\w[\w.+-]*", voice[1]) is not None)
+
     async def _to_own_voice(self, doc_id: str) -> bool:
-        """Back to one of Kotoba's voices. Whether the recording was its voice."""
+        """Back to the voice the book had, or the usual one. Whether the recording was its voice."""
         cur = await self.db.execute(
             "SELECT d.engine_id, s.default_engine_id, s.default_voice_id FROM documents d LEFT JOIN settings s ON s.id = 1 "
             "WHERE d.id = ?", (doc_id,)
         )
         row = await cur.fetchone()
         if row is not None and row["engine_id"] == ENGINE_ID:
-            await self._give_voice(doc_id, (row["default_engine_id"] or "kokoro", row["default_voice_id"] or "af_heart"))
+            own = (row["default_engine_id"] or "kokoro", row["default_voice_id"] or "af_heart")
+            before = await asyncio.to_thread(voice_before, get_docs_dir() / doc_id)
+            if before is not None and await self._is_voice(before):
+                own = before
+            await self._give_voice(doc_id, own)
             return True
         return False
 
@@ -681,6 +725,8 @@ class Recordings:
                 await mixed_voices.change_voice(
                     self.app, doc_id, old, voice, chunk_id=None, sentence_id=doc["position_sentence_id"]
                 )
+                if voice[0] == ENGINE_ID:
+                    await asyncio.to_thread(remember_voice, get_docs_dir() / doc_id, old)
             async with self.db.transaction() as tx:
                 await tx.execute("UPDATE documents SET engine_id = ?, voice_id = ? WHERE id = ?", (*voice, doc_id))
                 if doc["audio_mode"] == "full":
@@ -838,6 +884,17 @@ def _move_folder(old: Path, new: Path) -> None:
     old.rename(new)
     # Of the other book.
     (new / PLACED).unlink(missing_ok=True)
+    (new / BEFORE).unlink(missing_ok=True)
+
+
+def _forget_heard(folder: Path) -> None:
+    """So that all of it is listened to again."""
+    from app.services.recordings import hear, work
+
+    for name in hear.NAMES:
+        (folder / name).unlink(missing_ok=True)
+        (folder / f"{name}{hear.UNFINISHED}").unlink(missing_ok=True)
+    work.remove_tracks(folder)
 
 
 def _whisper_language(tag: str | None) -> str | None:
@@ -860,6 +917,8 @@ def _parts_missing(doc_id: str, voice_id: str, known: set[str]) -> bool:
     except (OSError, ValueError):
         return False  # no text yet
     try:
+        if not (get_docs_dir() / doc_id / FOLDER / PLACED).exists():
+            return True
         return not ids <= known & {p.stem for p in _audio_dir(doc_id, voice_id).glob("*.opus")}
     except OSError:
         return True

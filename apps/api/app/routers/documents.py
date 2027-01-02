@@ -54,6 +54,7 @@ from app.services.events import GLOBAL_TOPIC
 from app.services.doc_files import delete_doc_dir
 from app.services.extraction_pool import read_next
 from app.services.recording_parts import ENGINE_ID as RECORDING
+from app.services.recording_parts import remember_voice
 from app.services.source_files import (
     SNIFF_BYTES,
     filename_name,
@@ -716,6 +717,8 @@ async def update_document_settings(
         if moves:
             audio_locations.check_not_away(doc_id)  # the parts to keep can't be seen
             await mixed_voices.change_voice(request.app, doc_id, old_voice, new_voice, **at)
+            if new_voice[0] == RECORDING:
+                await asyncio.to_thread(remember_voice, get_docs_dir() / doc_id, old_voice)
         try:
             async with db.transaction() as tx:
                 row = await fetch_doc_row(tx, doc_id)

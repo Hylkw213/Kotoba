@@ -965,3 +965,59 @@ async def test_at_the_end_of_a_recording_the_book_is_read_unless_much_is_left(cl
 
     assert await progress_at_the_end(BOOK + "## Afterword\n\nNobody reads this.\n") == 1
     assert await progress_at_the_end(BOOK + "## Part two\n\n" + "Nobody reads all of this either. " * 40) < 0.9
+
+
+async def test_the_voice_the_book_had_comes_back(client, listener):
+    doc_id = await book(client)
+    await client.patch(f"/api/docs/{doc_id}/settings", json={"engine_id": "kokoro", "voice_id": "bm_george"})
+    await add(client, spoken(READ), doc_id)
+    _, state, _ = await read_by(client, doc_id)
+    # Chosen by hand in between: that one it is then.
+    await client.patch(f"/api/docs/{doc_id}/settings", json={"engine_id": "kokoro", "voice_id": "am_adam"})
+    await client.patch(f"/api/docs/{doc_id}/settings", json={"engine_id": "recording", "voice_id": state["voice_id"]})
+    await client.delete(f"/api/docs/{doc_id}/recording")
+    assert (await client.get(f"/api/docs/{doc_id}")).json()["voice_id"] == "am_adam"
+
+
+async def test_it_is_listened_to_again_for_a_text_of_its_own_and_in_another_language(client, listener, monkeypatch):
+    languages = []
+
+    def words(pipeline, audio, language):
+        languages.append(language)
+        return _recognize(pipeline, audio, language) if language != "ja" else ("ja", [[" nonsense", 100, 500]])
+
+    monkeypatch.setattr(hear, "_words", words)
+    doc_id = await book(client)
+    await client.patch(f"/api/docs/{doc_id}/details", json={"language": "ja"})
+    await add(client, spoken(READ), doc_id)
+    assert (await until(client, doc_id))["status"] == "failed"
+    await client.patch(f"/api/docs/{doc_id}/details", json={"language": "en"})
+    await client.post(f"/api/docs/{doc_id}/recording/retry")
+    doc, _, _ = await read_by(client, doc_id)
+    assert doc["engine_id"] == "recording" and languages[0] == "ja" and languages[-1] == "en"
+
+    other = await book(client, name="other.md")
+    await client.patch(f"/api/docs/{other}/details", json={"language": "ja"})
+    await add(client, spoken(READ), other)
+    await until(client, other)
+    own = (await client.post(f"/api/docs/{other}/recording/move", json={"document_id": None})).json()["id"]
+    _, _, chunks = await read_by(client, own)
+    assert languages[-1] in (None, "en") and "nonsense" not in " ".join(c["text"] for c in chunks)
+
+
+async def test_a_recording_with_more_than_the_book_is_used(client, listener):
+    doc_id = await book(client)
+    await add(client, spoken([*READ, *(OTHER * 9)]), doc_id)
+    doc, state, _ = await read_by(client, doc_id)
+    assert state["match"]["share_of_speech"] < jobs.SAME_BOOK and doc["engine_id"] == "recording"
+
+
+def test_an_mp3_that_doesnt_say_its_length_is_no_reason_for_a_warning(tmp_path):
+    (tmp_path / "a.wav").write_bytes(spoken(READ[:3]))
+    for xing in ("0", "1"):
+        out = tmp_path / f"{xing}.mp3"
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", str(tmp_path / "a.wav"), "-c:a", "libmp3lame", "-q:a", "5", "-write_xing", xing, str(out)],
+            check=True,
+        )
+        assert audio_files.probe(out, out.name).estimated is (xing == "0")

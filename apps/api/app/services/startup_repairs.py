@@ -455,9 +455,13 @@ async def _check_books(
 
 async def run_normalization_fixes(app: Any) -> None:
     """Background task of the api (`app.startup`): never raises."""
+    def changed(doc_id: str) -> None:
+        app.state.scheduler.text_changed(doc_id)
+        app.state.recordings.text_changed(doc_id)
+
     try:
         n = await backfill_normalization_fixes(
-            app.state.db, get_docs_dir(), on_changed=app.state.scheduler.text_changed
+            app.state.db, get_docs_dir(), on_changed=changed
         )
         if n:
             _log.info("spoken text brought up to date: %d part(s)", n)
