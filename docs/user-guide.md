@@ -363,6 +363,7 @@ the audio you have moves there too. You can have several, and put books on diffe
 ones: select them in the list and choose **Move…**. Click a drive to see only its books. Moving goes on in the background
 while you listen, and after a restart. Exported audiobooks move along with their book;
 the books themselves, your reading positions and the voice models stay where they are.
+So do the files of an audiobook you added; only the parts Kotoba cut from them move.
 Is a drive not connected? Its books keep their place and play again once it is back; Kotoba
 doesn't make their audio again meanwhile. New books then use Kotoba's own folder. Removing
 a drive from the list is possible once its books are moved off it. A backup
