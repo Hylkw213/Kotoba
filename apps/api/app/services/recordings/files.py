@@ -35,6 +35,7 @@ class AudioFile:
     track: int | None = None
     disc: int | None = None
     has_cover: bool = False
+    estimated: bool = False  # its length is a guess: the file doesn't say it
     chapters: list[tuple[float, str]] = field(default_factory=list)  # (start in the file, title)
 
     def as_json(self) -> dict[str, Any]:
@@ -77,14 +78,14 @@ def probe(path: Path, name: str) -> AudioFile:
     try:
         out = subprocess.run(
             [
-                "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-show_format", "-show_streams",
+                "ffprobe", "-v", "warning", "-protocol_whitelist", "file,pipe", "-show_format", "-show_streams",
                 "-show_chapters", "-of", "json", str(path),
             ],
             capture_output=True, timeout=120, start_new_session=True,
         )
-        data = json.loads(out.stdout or b"{}")
+        data, errors = json.loads(out.stdout or b"{}"), out.stderr or b""
     except (OSError, subprocess.SubprocessError, ValueError):
-        data = {}
+        data, errors = {}, b""
     streams = data.get("streams") or []
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     if audio is None:
@@ -114,6 +115,7 @@ def probe(path: Path, name: str) -> AudioFile:
         narrator=tags.get("narrator") or tags.get("narratedby") or tags.get("composer", ""),
         language="" if language == "und" else language,
         track=_number(tags.get("track", "")), disc=_number(tags.get("disc", "")),
+        estimated=b"Estimating duration" in errors,
         has_cover=any(s.get("codec_type") == "video" for s in streams),
         chapters=chapters,
     )

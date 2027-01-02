@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from app.atomic_write import write_atomic
+
 # The voice engine a recording's parts are saved under. There is no such
 # engine: nothing in `engines.yaml`, and nothing to start.
 ENGINE_ID = "recording"
@@ -17,6 +19,22 @@ ENGINE_ID = "recording"
 FOLDER = "recording"
 PLACED = "placed.json"
 COVER = "recording/cover.jpg"
+BEFORE = "before.json"  # the voice the book had before the recording's
+
+
+def remember_voice(doc_dir: Path, voice: tuple[str | None, str | None]) -> None:
+    """`voice` is about to make way for the recording: it comes back when
+    the recording goes."""
+    if all(voice) and voice[0] != ENGINE_ID and (doc_dir / FOLDER).is_dir():
+        write_atomic(doc_dir / FOLDER / BEFORE, json.dumps(voice))
+
+
+def voice_before(doc_dir: Path) -> tuple[str, str] | None:
+    try:
+        engine, voice = json.loads((doc_dir / FOLDER / BEFORE).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    return (engine, voice) if isinstance(engine, str) and isinstance(voice, str) else None
 
 
 def unread_parts(doc_dir: Path) -> dict[str, Any]:

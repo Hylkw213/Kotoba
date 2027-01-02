@@ -164,6 +164,8 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> Ex
         recording = await request.app.state.recordings.state(doc_id)
         if recording is None or recording["voice_id"] != voice_id:
             raise HTTPException(400, "this book has no such recording")
+        if recording["error"]:
+            raise HTTPException(409, "This recording couldn't be used for all of the book, so no file can be made of it.")
         if recording["status"] != "ready":
             raise HTTPException(409, "Kotoba is still listening to this recording. Make the file when that is done.")
     elif engine_id not in engines_mgr.configs:
