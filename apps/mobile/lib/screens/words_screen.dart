@@ -204,9 +204,10 @@ class _WordsScreenState extends State<WordsScreen> {
                         children: [
                           if (w.definition case final d?) Text(d),
                           if (w.sentence case final s?)
-                            Text(s, style: t.textTheme.bodyLarge),
-                          if (w.reference case final r?) Text(r),
-                          if (w.note case final n? when n.isNotEmpty) Text(n),
+                            Text(ownDirection(s), style: t.textTheme.bodyLarge),
+                          if (w.reference case final r?) Text(ownDirection(r)),
+                          if (w.note case final n? when n.isNotEmpty)
+                            Text(ownDirection(n)),
                         ],
                       ),
                       isThreeLine: w.sentence != null,

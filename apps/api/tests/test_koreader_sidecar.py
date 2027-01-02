@@ -298,6 +298,18 @@ def test_resolve_xpointer_unknown_path_falls_back_to_document_start(extracted):
     assert _sentence_text(text, sid) == "Chapter Three"
 
 
+def test_needle_leaves_out_comments_but_counts_text_around_them():
+    from textpipe.epub_reader import parse_html_document
+
+    body = parse_html_document(b"<html><body><p>One<!-- no --> two.<script>no</script></p></body></html>").find("body")
+
+    def needle(steps):
+        return ks._needle_from_xpointer(body, ks._XPointer(fragment=1, steps=steps, offset=0))
+
+    assert needle([("p", 1)]).after == "One two."  # as in the book's text
+    assert needle([("p", 1), ("text()", 2)]).after == " two."  # a comment splits the text, in KOReader too
+
+
 def test_resolve_falls_back_to_percent_when_xpointer_unusable(extracted):
     doc_dir, text, _ = extracted[False]
     total = max(b["char_end"] for b in text["blocks"])

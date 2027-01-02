@@ -16,10 +16,14 @@ export function sentenceBookmark(items: readonly Bookmark[], sentenceId: string 
   return items.find((b) => b.sentence_id === sentenceId && !b.end_sentence_id) ?? null;
 }
 
+export function sayBookmarkFailed(what: "save" | "remove"): void {
+  useReaderStore.getState().setNotice(`Couldn't ${what} the bookmark. Try again.`);
+}
+
 /** Toggles the bookmark on the sentence being played (or the saved spot
  * while paused): removes it when that sentence has one, else adds one.
  * Resolves to what happened, or null when there is nothing to bookmark yet
- * or the request failed. */
+ * or the request failed (which it says). */
 export async function toggleBookmarkAtCurrentSpot(rt: PlayerRuntime): Promise<"added" | "removed" | null> {
   const doc = getDoc();
   if (!doc) return null;
@@ -35,6 +39,7 @@ export async function toggleBookmarkAtCurrentSpot(rt: PlayerRuntime): Promise<"a
     await store.add(doc.id, { sentence_id: spot.sentenceId, offset_s: spot.offsetS });
     return "added";
   } catch {
+    sayBookmarkFailed(existing ? "remove" : "save");
     return null;
   }
 }

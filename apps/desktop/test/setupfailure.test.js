@@ -139,3 +139,12 @@ test("setup failure screen: headline, advice and details for fail(), both apart 
   // no runtime need known (only the models were missing): no number
   assert.equal(setupFailScreen(uvFailure("disk-full.txt"), { dir: "/rt" }).advice, "There's no free space left in /rt. Free up space, then Retry: what's already downloaded is kept.");
 });
+
+test("setup failure: a model's warning in the output isn't taken for the cause", () => {
+  const err = new Error(
+    "Downloading the text-processing models failed (exit 1):\n" +
+      '\x1b[0;93m2027-01-01 11:14:37 [W:onnxruntime:Default, device_discovery.cc:484] GPU device discovery failed: Permission denied, filesystem path: "/sys/bus/pci/devices"\x1b[m\n' +
+      "ValueError: Error loading punkt_tab: <urlopen error [Errno -3] Temporary failure in name resolution>",
+  );
+  assert.equal(classifySetupError(err), "network");
+});

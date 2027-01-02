@@ -283,20 +283,20 @@ export function WordsTab({ header, onOpenBook }: { header: (tools: ReactNode) =>
               <div className="words-row-text">
                 {w.definition && <p className="words-definition">{w.definition}</p>}
                 {w.sentence && (
-                  <p className="words-sentence" lang={w.language}>
+                  <p className="words-sentence" dir="auto" lang={w.language}>
                     <MarkedSentence word={w} />
                   </p>
                 )}
-                {w.reference && <p className="words-reference">{w.reference}</p>}
-                {w.note && <p className="words-note">{w.note}</p>}
+                {w.reference && <p className="words-reference" dir="auto">{w.reference}</p>}
+                {w.note && <p className="words-note" dir="auto">{w.note}</p>}
                 {w.document_title && (
                   <Hint>
                     {w.document_id && books.has(w.document_id) ? (
                       <TextButton muted onClick={() => onOpenBook(w.document_id!, w.sentence_id)}>
-                        {w.document_title}
+                        <bdi>{w.document_title}</bdi>
                       </TextButton>
                     ) : (
-                      w.document_title
+                      <bdi>{w.document_title}</bdi>
                     )}
                   </Hint>
                 )}

@@ -187,7 +187,7 @@ class ContinueRail extends StatelessWidget {
                   ),
                   const SizedBox(height: Space.s4),
                   Text(
-                    d.title,
+                    ownDirection(d.title),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall,

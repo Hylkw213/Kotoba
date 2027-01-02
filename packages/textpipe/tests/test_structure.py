@@ -224,6 +224,15 @@ def test_heading_title_drops_superscript_markers():
     assert [s.title for s in from_heading_boxes(raw)] == ["XIII."]
 
 
+def test_wrapped_titles_are_on_one_line():
+    box = _box("section-header", "Specialization for Dynamic\nLanguages", max_fontsize=16, header_level=1)
+    page = Page(page_number=0, width=600, height=800, boxes=[box])
+    toc = [(1, "The boy\n        who  lived", 1), (1, "\u7b2c\u4e00\u7ae0 \u660e\n  \u767d", 1)]
+    raw = RawDocument(page_count=1, pages=[page], toc=toc, metadata={})
+    assert [s.title for s in from_toc(raw)] == ["The boy who lived", "\u7b2c\u4e00\u7ae0 \u660e\u767d"]
+    assert [s.title for s in from_heading_boxes(raw)] == ["Specialization for Dynamic Languages"]
+
+
 def _headings(*boxes: tuple[int, str] | str) -> list[str]:
     """The chapters of a page of headings (level, text) and body text."""
     page = Page(

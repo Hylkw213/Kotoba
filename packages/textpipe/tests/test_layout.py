@@ -83,6 +83,18 @@ def test_header_with_page_number_still_detected_after_digit_normalization():
         assert header_box.role == "drop"
 
 
+def test_a_scanned_running_head_with_a_number_is_not_a_chapter():
+    """The type size on a page read with OCR is a guess, and can be a heading's."""
+    for scanned in (True, False):
+        raw = RawDocument(page_count=6, pages=[_page(i, f"Chapter {i + 1}", "", "Words.") for i in range(6)], toc=[], metadata={})
+        for page in raw.pages:
+            page.full_ocred = scanned
+            head, body, _ = page.boxes
+            head.boxclass, head.max_fontsize, head.role, body.role = "section-header", 18, "speak", "speak"
+        strip_running_headers_footers(raw)
+        assert {page.boxes[0].role for page in raw.pages} == {"drop" if scanned else "speak"}
+
+
 def test_non_repeated_text_is_not_dropped():
     headings = [
         "On the Nature of Things",
@@ -103,6 +115,18 @@ def test_non_repeated_text_is_not_dropped():
     for page in raw.pages:
         header_box = page.boxes[0]
         assert header_box.role == "speak"
+
+
+def test_first_and_last_lines_of_a_three_page_document_are_kept():
+    # One page in three is a third of the pages, but repeats nothing.
+    lines = [("My Summer Essay", "She was not alone."), ("Second Part", "Then it rained."), ("Conclusion", "Goodbye.")]
+    pages = [_page(i, top, bottom, f"Body text {i}.") for i, (top, bottom) in enumerate(lines)]
+    raw = RawDocument(page_count=3, pages=pages, toc=[], metadata={})
+    for page in raw.pages:
+        for box in page.boxes:
+            box.role = "speak"
+    strip_running_headers_footers(raw)
+    assert {box.role for page in raw.pages for box in page.boxes} == {"speak"}
 
 
 def test_classify_drops_page_number_only_boxes():

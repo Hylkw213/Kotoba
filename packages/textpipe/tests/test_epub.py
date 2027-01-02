@@ -726,6 +726,50 @@ def test_hidden_text_is_left_out(tmp_path):
     assert [text for _, text in _kinds_and_texts(raw)] == ["Seen this.", "Two", "Yes."]
 
 
+def test_text_hidden_by_a_class_is_left_out(tmp_path):
+    css = (
+        ".hid, span.off { color: red; display: none !important } .veil { visibility: hidden }"
+        ".gone { display: none } .gone:target, div.x > .gone { display: block } .hid::before { display: block }"
+        "@media print { p { display: none } } .later { display: none } p.later { display: block }"
+    )
+    body = (
+        f'<style>{css}</style><p class="a hid">No.</p><p>vis<span class="off">no</span>ible</p><p class="off">Yes.</p>'
+        '<div class="veil"><p>No.</p></div><p class="gone">Shown when asked.</p><p class="later">Later.</p>'
+        '<p class="hid" style="display: block">Own style.</p><h2 class="hid">Two</h2>'
+        '<table><tr><td>Cell<span class="off">no</span></td></tr></table>'
+    )
+    raw = extract_epub(_write_epub(tmp_path, [_html_doc("d", "d.xhtml", body)]))
+    shown = ["visible", "Yes.", "Shown when asked.", "Later.", "Own style.", "Two", "Cell"]
+    assert [text for _, text in _kinds_and_texts(raw)] == shown
+
+
+@pytest.mark.parametrize("m", ["", "m:"])
+def test_the_source_of_a_formula_and_templates_are_no_text(tmp_path, m):
+    body = (
+        f"<p>The area <{m}math><{m}semantics><{m}mi>A</{m}mi>"
+        f'<{m}annotation encoding="application/x-tex">\\pi r^2</{m}annotation></{m}semantics></{m}math> of it.</p>'
+        "<template><p>No.</p></template>"
+    )
+    assert _texts(tmp_path, body) == ["The area A of it."]
+
+
+def test_comments_scripts_and_styles_are_no_text(tmp_path):
+    body = (
+        "<h2>One<!-- H2 anchor --></h2><p><a id='x'><!--  H2 anchor --></a></p>"
+        "<p>Real <!-- secret -->text<?page 12?> here.<script>var x = 1;</script> More.</p>"
+        "<ul><li>Item<!-- no --></li></ul><table><tr><td>Cell<!-- no --><style>p { color: red }</style></td></tr></table>"
+        "<pre>Code<!-- no --></pre>"
+    )
+    raw = extract_epub(_write_epub(tmp_path, [_html_doc("d", "d.xhtml", body)]))
+    assert [text for _, text in _kinds_and_texts(raw)] == ["One", "Real text here. More.", "Item", "Cell", "Code"]
+
+
+def test_a_style_in_the_body_still_styles_the_text(tmp_path):
+    body = "<style>.i { font-style: italic }</style><p>So <span class='i'>very</span> good.</p>"
+    raw = extract_epub(_write_epub(tmp_path, [_html_doc("d", "d.xhtml", body)]))
+    assert [(b.raw_text, b.emphasis) for b in raw.pages[0].boxes] == [("So very good.", [(3, 7, "italic")])]
+
+
 def test_a_book_in_one_long_paragraph_is_flattened_quickly():
     import time
 

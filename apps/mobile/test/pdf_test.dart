@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/epub/zip_file.dart' show EpubProblem;
 import 'package:kotoba_companion/pdf/pdf_book.dart';
 import 'package:kotoba_companion/pdf/pdf_objects.dart';
+import 'package:kotoba_companion/pdf/visual_order.dart';
 
 PdfBook _sample(String name) => readPdf(
   PdfDocument.open(File('../../samples/$name.pdf').readAsBytesSync()),
@@ -21,6 +22,8 @@ Uint8List _pdf(
   String extraTrailer = '',
   String? toUnicode,
   bool oneByte = false,
+  int rotate = 0,
+  String encoding = 'Identity-H',
 }) {
   final objects = <String>[
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -30,11 +33,12 @@ Uint8List _pdf(
         ? '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>'
         : oneByte
         ? '<< /Type /Font /Subtype /TrueType /BaseFont /Some /ToUnicode ${5 + 2 * pages.length} 0 R >>'
-        : '<< /Type /Font /Subtype /Type0 /BaseFont /Some-CJK /Encoding /Identity-H /ToUnicode ${5 + 2 * pages.length} 0 R >>',
+        : '<< /Type /Font /Subtype /Type0 /BaseFont /Some-CJK /Encoding /$encoding /ToUnicode ${5 + 2 * pages.length} 0 R >>',
   ];
   for (var i = 0; i < pages.length; i++) {
     objects.add(
       '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] '
+      '${rotate == 0 ? '' : '/Rotate $rotate '}'
       '/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> '
       '/Contents ${6 + 2 * i} 0 R >>',
     );
@@ -202,6 +206,97 @@ void main() {
       expect(b.title, 'One');
     });
 
+    test('short chapters keep "Chapter 1", "Chapter 2" or "I", "II"', () {
+      List<String> chapters(List<String> heads, int size) => [
+        for (final c in readPdf(
+          PdfDocument.open(
+            _pdf([
+              for (final h in heads)
+                'BT /F2 $size Tf 72 740 Td ($h) Tj ET\n'
+                    'BT /F1 11 Tf 72 670 Td (Some words to read here.) Tj ET',
+            ]),
+          ),
+        ).text.book.chapters)
+          c.title,
+      ];
+      const named = ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Chapter 4'];
+      const roman = ['I', 'II', 'III', 'IV'];
+      expect(chapters(named, 20), named);
+      expect(chapters(roman, 20), roman);
+      // Running heads and page numbers still go.
+      expect(chapters(named, 11), hasLength(1));
+      expect(chapters(const ['1', '2', '3', '4'], 20), hasLength(1));
+      expect(chapters(const ['Part 1', 'Part 1', 'Part 2', 'Part 2'], 20), [
+        isNot(startsWith('Part')),
+      ]);
+    });
+
+    test('chapter headings stay, though pages repeat or count them', () {
+      // Each page: what is at the top, its size, and the page's number.
+      List<String> chapters(
+        List<(String, int)> tops, {
+        bool numbers = true,
+      }) => [
+        for (final c in readPdf(
+          PdfDocument.open(
+            _pdf([
+              for (final (i, (top, size)) in tops.indexed)
+                'BT /F2 $size Tf 72 740 Td ($top) Tj ET\n'
+                    'BT /F1 11 Tf 72 670 Td (Some words to read.) Tj ET\n'
+                    '${numbers ? 'BT /F1 9 Tf 300 30 Td (${i + 1}) Tj ET' : ''}',
+            ]),
+          ),
+        ).text.book.chapters)
+          c.title,
+      ];
+      // The chapter's name small over its other pages, as many books have.
+      for (final heads in [
+        ['Chapter 1', 'Chapter 2', 'Chapter 3'],
+        ['I', 'II', 'III'],
+        ['1', '2', '3'],
+      ]) {
+        expect(
+          chapters([
+            for (final h in heads) ...[(h, 20), (h, 9), (h, 9)],
+          ]),
+          heads,
+        );
+      }
+      for (final heads in [
+        ['Section 1', 'Section 2', 'Section 3', 'Section 4'],
+        ['Monday 7 March', 'Monday 14 March', 'Monday 21 March'],
+      ]) {
+        final tops = [for (final h in heads) (h, 15)];
+        expect(chapters(tops), heads);
+        expect(chapters(tops, numbers: false), heads);
+      }
+      // Its number over its title is one chapter.
+      final b = readPdf(
+        PdfDocument.open(
+          _pdf([
+            for (final (i, title) in ['The Door', 'The Wall'].indexed)
+              'BT /F2 40 Tf 72 740 Td (${i + 1}) Tj ET\n'
+                  'BT /F2 20 Tf 72 680 Td ($title) Tj ET\n'
+                  'BT /F1 11 Tf 72 640 Td (Some words to read.) Tj ET\n'
+                  'BT /F1 9 Tf 300 30 Td (${i + 1}) Tj ET',
+          ]),
+        ),
+      );
+      expect(
+        [for (final c in b.text.book.chapters) c.title],
+        ['1. The Door', '2. The Wall'],
+      );
+      // Running heads that are big themselves still go.
+      for (final head in ['The Long Road #', 'Chapter 1   #']) {
+        expect(
+          chapters([
+            for (var i = 1; i <= 6; i++) (head.replaceFirst('#', '$i'), 14),
+          ], numbers: false),
+          hasLength(1),
+        );
+      }
+    });
+
     test('words placed apart get their space; kerning does not', () {
       final b = readPdf(
         PdfDocument.open(
@@ -209,6 +304,52 @@ void main() {
         ),
       );
       expect(b.blocks.single.text, 'Hello world.');
+    });
+
+    test('letters set apart are words all the same', () {
+      // Each letter drawn on its own, as Chrome does for "letter-spacing".
+      String line(String text, double apart, int y) {
+        final b = StringBuffer();
+        var x = 72.0;
+        for (final c in text.split('')) {
+          b.write('1 0 0 1 $x $y Tm ($c) Tj ');
+          x += {' ': 3.06, 'i': 2.44, 'l': 2.44, 't': 3.06}[c] ?? 6.12;
+          x += apart;
+        }
+        return '$b';
+      }
+
+      List<String> read(String content) => [
+        for (final x in readPdf(
+          PdfDocument.open(_pdf(['BT /F1 11 Tf $content ET'])),
+        ).blocks)
+          x.text,
+      ];
+      const text = 'the bud held a long band';
+      expect(read(line(text, 1.5, 700)), [text]);
+      expect(read('${line(text, 1.5, 700)} ${line('he bet', 1.5, 686)}'), [
+        '$text he bet',
+      ]);
+      expect(read(line(text, 0, 700)), [text]);
+      // A row of single letters stays one.
+      expect(read(line('a b d e g h', 0, 700)), ['a b d e g h']);
+    });
+
+    test('letters that kerning draws on their own keep their spaces', () {
+      // "A Tower" and the like: the first letter alone, then the rest of the word.
+      final b = StringBuffer();
+      var x = 72.0;
+      for (var i = 0; i < 5; i++) {
+        for (final (t, w) in [('a', 6.12), ('b', 6.12), ('ud held', 42.0)]) {
+          b.write('1 0 0 1 $x 700 Tm ($t) Tj ');
+          x += w + (t == 'b' ? 0 : 1.9);
+        }
+      }
+      final text = readPdf(
+        PdfDocument.open(_pdf(['BT /F1 11 Tf $b ET'])),
+      ).blocks.single.text;
+      expect(text, startsWith('a bud held a bud held'));
+      expect(text, isNot(contains('ab')));
     });
 
     test('three indented paragraphs on a page are paragraphs', () {
@@ -263,6 +404,170 @@ void main() {
         ),
       );
       expect(doc.blocks.single.text, '長い日にその戸を見ました。次の長い日にそ');
+    });
+
+    test('Hebrew and Arabic are read from right to left', () {
+      // A page of [lines], the text in {} with its characters as they stand
+      // from left to right.
+      List<String> texts(String letters, List<String> lines) {
+        final codes = letters.runes.toList();
+        final map = StringBuffer('1 begincodespacerange <0000> <FFFF> ')
+          ..write('endcodespacerange ${codes.length} beginbfchar\n');
+        String hex(int v) => v.toRadixString(16).padLeft(4, '0');
+        for (final (i, c) in codes.indexed) {
+          map.write('<${hex(i + 1)}> <${hex(c)}>\n');
+        }
+        map.write('endbfchar');
+        final page = lines.join('\n').replaceAllMapped(RegExp('{([^}]*)}'), (
+          m,
+        ) {
+          return '<${[for (final c in m[1]!.runes) hex(codes.indexOf(c) + 1)].join()}>';
+        });
+        final b = readPdf(PdfDocument.open(_pdf([page], toUnicode: '$map')));
+        expect(b.language, letters.contains('א') ? 'he' : 'ar');
+        return [for (final x in b.blocks) x.text];
+      }
+
+      const hebrew = 'אבגדהוזחטילמםנשת Wi31984.,()!50%';
+      expect(
+        texts(hebrew, [
+          // One string a line; numbers and English stand as they are read.
+          'BT /F2 10 Tf 12 TL 72 700 Td {!(הבהא) Wi 3.1 ,םולש} Tj T*',
+          '{.1984 תנשב 50% דלי} Tj ET',
+        ]),
+        ['שלום, Wi 3.1 (אהבה)! ילד 50% בשנת 1984.'],
+      );
+      expect(
+        // Word by word, from the right.
+        texts(hebrew, [
+          'BT /F2 10 Tf 1 0 0 1 300 700 Tm {םולש} Tj',
+          '1 0 0 1 255 700 Tm {דלי} Tj 1 0 0 1 230 700 Tm {.19} Tj ET',
+        ]),
+        ['שלום ילד 19.'],
+      );
+      expect(
+        // Vowel signs before their letter, as Chrome has them, or after it.
+        texts('אבגדםל\u05b0\u05b8', [
+          'BT /F2 10 Tf 72 700 Td {םלָדְא} Tj ET',
+          'BT /F2 10 Tf 72 600 Td {םלדָאְ} Tj ET',
+        ]),
+        ['אְדָלם', 'אְדָלם'],
+      );
+      expect(
+        // Joined forms, a glyph of two letters, and a letter in two parts
+        // that only the text beside it names.
+        texts('\u0000ﻼﺳﻣنم', [
+          'BT /F2 10 Tf 72 700 Td {ﻣﻼﺳ} Tj ET',
+          'BT /F2 10 Tf 72 600 Td {م} Tj',
+          '/Span <</ActualText <FEFF0628> >> BDC',
+          '5 0 Td {\u0000} Tj 0 -3 Td {ن} Tj EMC ET',
+        ]),
+        ['سلام', 'بم'],
+      );
+    });
+
+    test('a few words of Hebrew in an English line', () {
+      const line = 'The word םולש means peace, םולש םלוע is a song';
+      expect(
+        readingOrder(line, rightToLeft: false),
+        'The word שלום means peace, עולם שלום is a song',
+      );
+      expect(
+        readingOrder('An English line.', rightToLeft: true),
+        'An English line.',
+      );
+      expect(readingOrder('.1984', rightToLeft: true), '1984.');
+    });
+
+    test('a page stored on its side and turned to be shown', () {
+      // The text's direction in the file, and where its two lines start.
+      const ways = {
+        90: ['0 1 -1 0 100 72', '0 1 -1 0 114 72'],
+        180: ['-1 0 0 -1 528 100', '-1 0 0 -1 528 114'],
+        270: ['0 -1 1 0 500 728', '0 -1 1 0 486 728'],
+      };
+      for (final MapEntry(key: rotate, value: [a, b]) in ways.entries) {
+        final doc = readPdf(
+          PdfDocument.open(
+            _pdf([
+              'BT /F1 11 Tf $a Tm (The first line of it) Tj '
+                  '$b Tm (and the second.) Tj ET',
+            ], rotate: rotate),
+          ),
+        );
+        expect(
+          doc.blocks.single.text,
+          'The first line of it and the second.',
+          reason: '$rotate',
+        );
+      }
+      // Shown on its side, it is read all the same.
+      final side = _pdf([
+        'BT /F1 11 Tf 72 700 Td (Sideways.) Tj ET',
+      ], rotate: 90);
+      expect(readPdf(PdfDocument.open(side)).blocks.single.text, 'Sideways.');
+    });
+
+    test('Japanese in columns, from the right', () {
+      const text = '長い日︒そこで︑「』︶山川を見た12';
+      final map = StringBuffer('1 begincodespacerange <0000> <FFFF> ')
+        ..write('endcodespacerange ${text.length} beginbfchar\n');
+      String hex(int v) => v.toRadixString(16).padLeft(4, '0');
+      for (final (i, c) in text.codeUnits.indexed) {
+        map.write('<${hex(i + 1)}> <${hex(c)}>\n');
+      }
+      map.write('endbfchar');
+      String code(String s) =>
+          [for (final c in s.split('')) hex(text.indexOf(c) + 1)].join();
+      // A page with its columns, each character on its own below the other,
+      // and its number in the middle below them.
+      String upright(List<String> columns, String number) => [
+        'BT /F2 20 Tf',
+        for (final (i, column) in columns.indexed)
+          for (final (j, c) in column.split('').indexed)
+            '1 0 0 1 ${500 - i * 30} ${700 - j * 20} Tm <${code(c)}> Tj',
+        '1 0 0 1 300 40 Tm <${code(number)}> Tj ET',
+      ].join('\n');
+      final doc = readPdf(
+        PdfDocument.open(
+          _pdf([
+            // Every page begins with the same character.
+            upright(['長い日︒そこで︑', '山川を見た︒'], '1'),
+            upright(['長い山︒そこで︑', '日を見た︒'], '2'),
+            upright(['長い川︒そこで︑', '山を見た︒'], '11'),
+          ], toUnicode: '$map'),
+        ),
+      );
+      expect(
+        doc.blocks.map((x) => x.text).join(),
+        '長い日。そこで、山川を見た。長い山。そこで、日を見た。'
+        '長い川。そこで、山を見た。',
+      );
+      expect(doc.text.book.sentences, hasLength(6));
+      // A column as one string that is turned.
+      final turned = readPdf(
+        PdfDocument.open(
+          _pdf([
+            'BT /F2 20 Tf 0 -1 1 0 500 700 Tm <${code('長い日︒そこで︑')}> Tj '
+                '0 -1 1 0 470 700 Tm <${code('山川を見た︒')}> Tj ET',
+          ], toUnicode: '$map'),
+        ),
+      );
+      expect(turned.blocks.single.text, '長い日。そこで、山川を見た。');
+      // And in a font whose characters go down by themselves.
+      final down = readPdf(
+        PdfDocument.open(
+          _pdf(
+            [
+              'BT /F2 20 Tf 500 700 Td <${code('長い日︒そこで︑')}> Tj '
+                  '-30 0 Td <${code('山川を見た︒')}> Tj ET',
+            ],
+            toUnicode: '$map',
+            encoding: 'Identity-V',
+          ),
+        ),
+      );
+      expect(down.blocks.single.text, '長い日。そこで、山川を見た。');
     });
 
     test('the standard fonts have their own widths when none are given', () {
@@ -386,11 +691,11 @@ void main() {
       expect(b.blocks.single.text, 'Packed away.');
     });
 
-    test('copy-protected, not a PDF, nothing in it', () {
+    test('protected, not a PDF, nothing in it', () {
       expect(
         () =>
             PdfDocument.open(_pdf(['BT ET'], extraTrailer: '/Encrypt 99 0 R')),
-        throwsA(EpubProblem.protected),
+        throwsA(EpubProblem.locked),
       );
       expect(
         () => PdfDocument.open(Uint8List.fromList(utf8.encode('hello'))),

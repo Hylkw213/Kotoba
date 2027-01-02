@@ -62,6 +62,31 @@ void main() {
       expect(d.resumeSentenceId, isNull);
     });
 
+    test('nothing else about the book changes, such as learning', () {
+      final doc = DocSummary.fromJson({
+        'id': 'a',
+        'title': 'Alpha',
+        'filename': 'alpha.epub',
+        'status': 'ready',
+        'has_cover': true,
+        'author': 'Ann',
+        'series': 'Greek',
+        'series_index': 2,
+        'total_words': 900,
+        'speed': 1.25,
+        'language': 'fr',
+        'learning': true,
+        'audio_mode': 'full',
+        'prepared_at': '2026-11-14T08:00:00Z',
+        'text_version': 3,
+        'skips': 'skip_tables',
+        'reading_progress': .1,
+      });
+      final d = doc.withPhoneListening(progress: .5);
+      expect(d.toJson(), {...doc.toJson(), 'reading_progress': .5});
+      expect(inShelf(d, shelfLearning), isTrue);
+    });
+
     testWidgets('offline Library: caption, shelf and Continue', (t) async {
       final (d, _) = await deps(
         t,
@@ -135,6 +160,96 @@ void main() {
     expect(find.text('25% read'), findsNWidgets(2));
     await t.runAsync(() => d.player!.close());
   });
+
+  // The phone voice saves the start of the sentence, which in a short book
+  // is far from the end.
+  for (final (name, online, shows) in [
+    (
+      'offline, a book heard to its last sentence is Finished',
+      false,
+      'Finished',
+    ),
+    (
+      'online, the computer says how far its own place is (marked as not '
+          'finished there)',
+      true,
+      '98% read',
+    ),
+  ]) {
+    testWidgets(name, (t) async {
+      final now = DateTime.now();
+      final doc = !online
+          ? _book
+          : DocSummary.fromJson({
+              ..._book.toJson(),
+              'position_sentence_id': 'b2:s1',
+              'reading_progress': .98,
+              'last_active_at': now
+                  .subtract(const Duration(seconds: 3))
+                  .toUtc()
+                  .toIso8601String(),
+            });
+      final (d, _) = await deps(
+        t,
+        docs: [doc],
+        status: online ? ConnStatus.connected : ConnStatus.searching,
+        withPlayer: true,
+      );
+      await d.app.desktopStore.saveCachedLibrary(encodeLibraryCache([doc]));
+      final dir = await t.runAsync(() => Directory.systemTemp.createTemp('tl'));
+      addTearDown(() => dir!.delete(recursive: true));
+      final tl = File('${dir!.path}/timeline.json');
+      await t.runAsync(
+        () => tl.writeAsString(
+          jsonEncode({
+            'duration_ms': 100000,
+            'chapters': [],
+            'segments': [
+              for (final (i, ids) in [
+                ['b1:s0', 'b1:s1'],
+                ['b2:s0', 'b2:s1'],
+              ].indexed)
+                {
+                  'chunk_id': 'c$i',
+                  'sentence_id': ids.first,
+                  'sentence_ids': ids,
+                  'start_ms': i * 50000,
+                  'end_ms': (i + 1) * 50000,
+                },
+            ],
+          }),
+        ),
+      );
+      final id = 'phone-end-$online';
+      d.downloads.downloads.add(
+        Download(
+          exportId: id,
+          docId: 'a',
+          docTitle: 'Alpha',
+          format: 'm4b',
+          filename: 'a.m4b',
+          path: '${dir.path}/a.m4b',
+          sizeBytes: 1,
+          downloadedAt: DateTime(2026),
+          timelinePath: tl.path,
+        ),
+      );
+      await t.runAsync(() => d.downloads.library.add(doc));
+      await d.player!.store.savePosition(id, 92000, now, sentenceId: 'b2:s1');
+      await openLibrary(t, d);
+      for (var i = 0; i < 20; i++) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await t.pump();
+      }
+      expect(
+        t.widget<Text>(find.byKey(const Key('continue-read-a'))).data,
+        shows,
+      );
+      await t.runAsync(() => d.player!.close());
+    });
+  }
 
   group('offline controls', () {
     testWidgets('no Select offline; it is back online', (t) async {

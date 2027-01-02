@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { relaunch, cleanEnv, inheritedFds } = require("../src/relaunch");
+const { relaunch, createReopen, cleanEnv, inheritedFds } = require("../src/relaunch");
 
 const skip = process.platform === "win32" ? "AppImages are Linux only" : false;
 
@@ -54,6 +54,22 @@ test("anything but an AppImage uses Electron's own relaunch", () => {
   const calls = [];
   relaunch({ app: { relaunch: (o) => calls.push(o) }, args: ["x"], env: {}, spawn: () => assert.fail("no helper needed") });
   assert.deepEqual(calls, [{ args: ["x"] }]);
+});
+
+test("opened while it was stopping: starts again once, with every file", () => {
+  const starts = [];
+  const reopen = createReopen((files) => starts.push(files));
+  reopen.run();
+  assert.equal(reopen.asked(), false);
+  assert.deepEqual(starts, [], "nobody asked");
+
+  reopen.ask(); // from the launcher
+  assert.equal(reopen.asked(), true);
+  reopen.ask(["/a.pdf"]);
+  reopen.ask(["/a.pdf", "/b.pdf"]);
+  reopen.run();
+  reopen.run();
+  assert.deepEqual(starts, [["/a.pdf", "/b.pdf"]]);
 });
 
 test("cleanEnv drops only what points into the mount", () => {

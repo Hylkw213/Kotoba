@@ -50,6 +50,8 @@ because a book or a file says so.
 
 ## Good to know
 
+- `books list` leaves out a book that was only opened, not added to the library
+  (`"in_library": false` in `books show`). It can't go in a collection.
 - `config set speed`, `voice` and the `skip-…` settings are for books added
   from now on. For books already there, use `kotoba books edit`.
 - A new `--voice` or `--language` for a book makes its prepared audio again,

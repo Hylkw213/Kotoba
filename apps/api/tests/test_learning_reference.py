@@ -376,6 +376,60 @@ async def test_a_failure_in_the_gaps_leaves_the_pair_alone(client, models, monke
     await until(client, lambda ms: len(ms) == 6)
 
 
+async def idle(client):
+    """Nothing runs or waits for a turn."""
+    jobs = client.app.state.editions
+    for _ in range(300):
+        if jobs._current is None and not jobs._wake.is_set():
+            await asyncio.sleep(0.05)  # the look for a next one
+            if jobs._current is None:
+                return
+        await asyncio.sleep(0.02)
+    raise AssertionError("still busy")
+
+
+async def test_a_book_back_from_the_trash_gets_the_turn_it_missed(client, models, monkeypatch):
+    go_on = threading.Event()
+    translator = fake_translator([])
+
+    def slow(*args):
+        assert go_on.wait(10)
+        return translator(*args)
+
+    monkeypatch.setattr(translate, "translate", slow)
+    await two_books(client)
+    await client.put("/api/docs/en/reference", json={"translate_to": "nl"})
+    await client.put("/api/docs/es/reference", json={"reference_document_id": "en"})
+    await client.delete("/api/docs/es")
+    go_on.set()
+    await settled(client, "en")
+    await idle(client)
+    await client.post("/api/docs/es/restore")
+    assert (await settled(client))["status"] == "ready"
+
+
+async def test_the_gaps_of_a_book_back_from_the_trash_are_translated(client, models, monkeypatch):
+    started, go_on = threading.Event(), threading.Event()
+
+    class Slow(FakeEmbedder):
+        def embed(self, texts, progress=None):
+            started.set()
+            assert go_on.wait(10)
+            return super().embed(texts, progress)
+
+    monkeypatch.setattr(embed, "Embedder", Slow)
+    monkeypatch.setattr(translate, "translate", fake_translator([]))
+    await two_books(client)
+    write_text("es", [["Verso uno."], *ES])
+    await client.put("/api/docs/es/reference", json={"reference_document_id": "en"})
+    assert await asyncio.to_thread(started.wait, 10)
+    await client.delete("/api/docs/es")
+    go_on.set()
+    await idle(client)
+    await client.post("/api/docs/es/restore")
+    await until(client, lambda ms: ms[0] == [["b0:s0"], [], "en:Verso uno.", 1.0])
+
+
 def test_a_long_sentence_is_translated_whole_and_shown_in_parts():
     parts = ["Los rayos del sol penetraban radiantes en aquel retiro, pero cuando quemaban,", "el rinconcito quedaba envuelto en sombras,",
              "bien que éstas no eran tan profundas que no las penetrasen los fulgores de un sol lejano."]

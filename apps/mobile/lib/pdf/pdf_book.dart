@@ -11,6 +11,7 @@ import '../epub/epub_text.dart';
 import '../epub/zip_file.dart' show EpubProblem;
 import 'pdf_content.dart';
 import 'pdf_objects.dart';
+import 'visual_order.dart';
 
 /// Reads the PDF [pdf] into the folder [into] like `importEpub` does an
 /// EPUB (`chunks.json`, `text.json`), off the main thread.
@@ -90,6 +91,7 @@ ImportedBook importPdfHere(
       language: r.language,
       words: r.text.words,
       sentences: r.text.book.sentences.length,
+      lastRead: r.text.lastRead,
       hasCover: false,
     );
   } on EpubProblem {
@@ -143,7 +145,7 @@ PdfBook readPdf(PdfDocument doc, {void Function(double)? onProgress}) {
   final pages = doc.pages;
   if (pages.isEmpty) throw EpubProblem.noText;
   final contents = <PdfPageContent>[];
-  final lines = <_Line>[];
+  final drawn = <_Line>[];
   for (var i = 0; i < pages.length; i++) {
     // A damaged page is left out, not the whole book.
     PdfPageContent c;
@@ -155,9 +157,13 @@ PdfBook readPdf(PdfDocument doc, {void Function(double)? onProgress}) {
       c = PdfPageContent.empty();
     }
     contents.add(c);
-    lines.addAll(_lines(i, c.runs));
+    drawn.addAll(_lines(i, c.runs));
     onProgress?.call((i + 1) / pages.length * .9);
   }
+  final rightToLeft = mostlyRightToLeft([for (final l in drawn) l.text]);
+  final lines = [
+    for (final l in drawn) _inReadingOrder(l, contents[l.page], rightToLeft),
+  ];
 
   // A scan: pages of pictures with (next to) no text on them.
   final words = <int>[for (var i = 0; i < pages.length; i++) 0];
@@ -177,7 +183,12 @@ PdfBook readPdf(PdfDocument doc, {void Function(double)? onProgress}) {
   final body = _bodySize(lines);
   final kept = _withoutMargins(lines, contents, body)
     // A mark on a line of its own ("¹" before an affiliation).
-    ..removeWhere((l) => l.size < body * .85 && _mark.hasMatch(l.text));
+    // So are the kana beside a Japanese word that say how it is read.
+    ..removeWhere(
+      (l) =>
+          l.size < body * .85 && _mark.hasMatch(l.text) ||
+          l.size < body * .65 && _onlyKana.hasMatch(l.text),
+    );
   _edges(kept);
   final paras = _paragraphs(kept, body, [for (final c in contents) c.height]);
   _headingLevels(paras, body);
@@ -205,8 +216,10 @@ PdfBook readPdf(PdfDocument doc, {void Function(double)? onProgress}) {
   final lang = doc.get(doc.root?['Lang']);
   final language = lang is PdfString && lang.text.trim().isNotEmpty
       ? lang.text.trim()
+      : rightToLeft
+      ? languageByScript([for (final b in blocks) b.text])
       : null;
-  final chapters = _chapters(doc, blocks, starts, title);
+  final chapters = _chapters(doc, blocks, starts, title, contents);
   final text = buildBookText(blocks, chapters, language: language);
   onProgress?.call(1);
   return PdfBook(
@@ -327,6 +340,11 @@ const _radicals = {
   0x2EF3: '龟',
 };
 
+/// Punctuation drawn for a column of text, U+FE10 to U+FE19 and U+FE30 to
+/// U+FE48, as it is written elsewhere.
+final _upright = '，、。：；！？〖〗…'.runes.toList();
+final _uprightBrackets = '‥—–＿＿（）｛｝〔〕【】《》〈〉「」『』﹅﹆［］'.runes.toList();
+
 /// Ligatures, look-alikes and spaces as a voice reads them.
 String _clean(String s) {
   final out = StringBuffer();
@@ -348,6 +366,10 @@ String _clean(String s) {
         out.write(' ');
       case 0xFFFD || 0xFEFF || 0x200B:
         break;
+      case >= 0xFE10 && <= 0xFE19:
+        out.writeCharCode(_upright[r - 0xFE10]);
+      case >= 0xFE30 && <= 0xFE48:
+        out.writeCharCode(_uprightBrackets[r - 0xFE30]);
       case >= 0x2F00 && <= 0x2FD5:
         out.writeCharCode(_kangxi[r - 0x2F00]);
       case >= 0x2E80 && <= 0x2EF3:
@@ -363,19 +385,38 @@ String _clean(String s) {
   return out.toString();
 }
 
+/// [l] as it is read. In a book that runs from right to left it is measured
+/// from the right edge of its [page]: where it starts.
+_Line _inReadingOrder(_Line l, PdfPageContent page, bool rightToLeft) {
+  final text = readingOrder(l.text, rightToLeft: rightToLeft);
+  if (!rightToLeft) return l..text = text;
+  final w = page.width;
+  return _Line(l.page, text, w - l.x1, w - l.x0, l.y, l.size, l.bold);
+}
+
 /// The runs of a page as lines: runs drawn one after the other on the same
-/// baseline, left to right. A small raised run (a footnote mark) stays on
-/// its line.
+/// baseline, left to right, or in any order where the text runs from right to
+/// left. A small raised run (a footnote mark) stays on its line.
 List<_Line> _lines(int page, List<PdfRun> runs) {
   final out = <_Line>[];
   List<PdfRun>? cur;
-  var y = 0.0, size = 0.0, x1 = 0.0;
+  var y = 0.0, size = 0.0, x0 = 0.0, x1 = 0.0;
+  var rtl = false, apart = 0.0;
   void flush() {
-    final rs = cur;
+    var rs = cur;
     if (rs == null || rs.isEmpty) return;
+    if (rtl) {
+      final order = rs.indexed.toList()
+        ..sort((a, b) {
+          final x = a.$2.x0.compareTo(b.$2.x0);
+          return x != 0 ? x : a.$1.compareTo(b.$1);
+        });
+      rs = [for (final (_, r) in order) r];
+    }
     final buf = StringBuffer();
     var bold = 0, all = 0;
     PdfRun? prev;
+    apart = _letterSpacing(rs, apart);
     var main = rs.first;
     for (final r in rs) {
       final t = _clean(r.text);
@@ -383,7 +424,7 @@ List<_Line> _lines(int page, List<PdfRun> runs) {
         final gap = r.x0 - prev.x1;
         final s = math.max(r.size, prev.size);
         final text = buf.toString();
-        if (gap > s * .12 &&
+        if (gap > s * .12 + apart &&
             !text.endsWith(' ') &&
             !t.startsWith(' ') &&
             !_unspaced(text, t)) {
@@ -424,8 +465,14 @@ List<_Line> _lines(int page, List<PdfRun> runs) {
       final s = math.max(size, r.size);
       final dy = (r.y - y).abs();
       final raised = r.size < size * .85 && dy < size * .6;
-      final sameLine = dy < s * .3 || raised;
-      final onward = r.x0 > x1 - s * .5 && r.x0 - x1 < s * 6;
+      // The words of some Arabic typefaces slope down to the left.
+      final slope = isArabic(r.text) && isArabic(c.last.text);
+      final sameLine =
+          dy < s * .3 || raised || (slope && (r.y - c.last.y).abs() < s * .8);
+      final back = (rtl || hasRightToLeft(r.text)) && r.x1 < x0 + s * .5;
+      final onward = back
+          ? x0 - r.x1 < s * 1.5
+          : r.x0 > x1 - s * .5 && r.x0 - x1 < s * 6;
       // A note or affiliation mark ("Smith¹,²"): not read out.
       if (sameLine && onward && raised && r.y > y && _mark.hasMatch(r.text)) {
         x1 = math.max(x1, r.x1);
@@ -433,6 +480,8 @@ List<_Line> _lines(int page, List<PdfRun> runs) {
       }
       if (sameLine && onward) {
         c.add(r);
+        rtl = rtl || hasRightToLeft(r.text);
+        x0 = math.min(x0, r.x0);
         x1 = math.max(x1, r.x1);
         if (!raised && r.size > size) {
           size = r.size;
@@ -445,26 +494,49 @@ List<_Line> _lines(int page, List<PdfRun> runs) {
     cur = [r];
     y = r.y;
     size = r.size;
+    x0 = r.x0;
     x1 = r.x1;
+    rtl = hasRightToLeft(r.text);
   }
   flush();
   return out;
 }
 
+final _oneLetter = RegExp(r'^\p{L}$', unicode: true);
+final _letter = RegExp(r'\p{L}', unicode: true);
+
+/// The space between the letters of a line that is set with them apart, most
+/// drawn on their own; 0 for any other line. Words are apart by more: by .2 of
+/// the size it can't be told from a row of single letters. A few letters go
+/// by the line [before].
+double _letterSpacing(List<PdfRun> line, double before) {
+  final gaps = [
+    for (var i = 1; i < line.length; i++)
+      if (_oneLetter.hasMatch(line[i - 1].text) &&
+          _oneLetter.hasMatch(line[i].text))
+        line[i].x0 - line[i - 1].x1,
+  ]..sort();
+  // Kerning also draws a letter on its own here and there, as in "A Tower".
+  final letters = line.fold(0, (n, r) => n + _letter.allMatches(r.text).length);
+  if (gaps.length * 2 < letters - 1) return 0;
+  final size = line.first.size;
+  if (gaps.length < 4) {
+    return gaps.every((g) => (g - before).abs() < size * .03) ? before : 0;
+  }
+  final usual = gaps[gaps.length ~/ 2];
+  return usual > size * .08 && usual < size * .2 ? usual : 0;
+}
+
 final _kana = RegExp(r'[\u3041-\u30ff]');
-final _cjk = RegExp(
-  r'[\u3000-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff'
-  r'\uff00-\uffef]|[\u{20000}-\u{3ffff}]',
-  unicode: true,
-);
+final _onlyKana = RegExp(r'^[\u3041-\u30ff\s]+$');
 
 /// Whether [a] and [b] follow each other in Chinese or Japanese, which have
 /// no spaces: the end of a line is not the end of a word there.
 bool _unspaced(String a, String b) =>
     a.isNotEmpty &&
     b.isNotEmpty &&
-    _cjk.hasMatch(String.fromCharCode(a.runes.last)) &&
-    _cjk.hasMatch(String.fromCharCode(b.runes.first));
+    cjk.hasMatch(String.fromCharCode(a.runes.last)) &&
+    cjk.hasMatch(String.fromCharCode(b.runes.first));
 
 final _mark = RegExp(r'^[\d,*†‡§¶\s]+$');
 
@@ -485,28 +557,97 @@ final _pageNumber = RegExp(
   caseSensitive: false,
 );
 
+final _capitalNumber = RegExp(r'^[IVXLCDM]+$');
+final _bareNumber = RegExp(r'^\d{1,4}$');
+final _digits = RegExp(r'\d+');
+
+/// "Chapter 3", "CHAPTER IV. The Door", "Section 2", "Day 1", "第3章".
+final _chapterName = RegExp(
+  r'^(?:(?:chapter|part|book|volume|act|letter|canto|scene|section|lesson|'
+  r'day|week|unit|teil|buch|band|kapitel|deel|boek|hoofdstuk|partie|livre|'
+  r'chapitre|parte|libro|livro|cap[ií]tulo|capitolo|rozdzia[lł]|kapitola)'
+  r'\s+(?:\d{1,3}|[ivxlc]+)(?![\p{L}\d])|第[\d〇一二三四五六七八九十百]+[章話话回部巻卷編编篇])',
+  caseSensitive: false,
+  unicode: true,
+);
+
+/// "Chapter 3   41", "41  Chapter 3".
+final _numberAndPage = RegExp(r'\d.*\s\d+$|^\d+\s.*\d');
+
 /// Without what repeats at the top and bottom of the pages (running heads,
-/// footers) and the page numbers there.
+/// footers) and the page numbers there. "Chapter 1" and "Chapter 2" in big
+/// type stay: they differ only in their number too, but each is there once in
+/// that size. So does a big "1", unless it goes up with the pages.
 List<_Line> _withoutMargins(
   List<_Line> lines,
   List<PdfPageContent> pages,
   double body,
 ) {
   bool margin(_Line l) {
-    final h = pages[l.page].height;
-    return l.y > h * .88 || l.y < h * .12;
+    final h = pages[l.page].height, w = pages[l.page].width;
+    return l.y > h * .88 ||
+        l.y < h * .12 ||
+        // The top and bottom of a page that is turned on its side.
+        (pages[l.page].columns && (l.x1 < w * .12 || l.x0 > w * .88));
   }
 
   String key(_Line l) =>
-      '${_round(l.size)}|${l.text.toLowerCase().replaceAll(RegExp(r'\d+'), '#').replaceAll(_space, ' ')}';
+      '${_round(l.size)}|${l.text.toLowerCase().replaceAll(_digits, '#').replaceAll(_space, ' ')}';
   final onPages = <String, Set<int>>{};
+  String inSize(_Line l) => '${_round(l.size)}|${l.text}';
+  final times = <String, int>{};
+  // The size of each page's number.
+  final numbers = <int, double>{};
   for (final l in lines) {
-    if (margin(l)) (onPages[key(l)] ??= {}).add(l.page);
+    if (!margin(l)) continue;
+    (onPages[key(l)] ??= {}).add(l.page);
+    times[inSize(l)] = (times[inSize(l)] ?? 0) + 1;
+    if (_pageNumber.hasMatch(l.text)) {
+      numbers[l.page] = math.min(numbers[l.page] ?? l.size, l.size);
+    }
   }
+  // The pages where a line's number is the same distance from the page's: that
+  // is the page's number. Not where the page has one in smaller type: short
+  // chapters go up with the pages as well.
+  final steps = <String, Set<int>>{};
+  Iterable<String> stepsOf(_Line l) => [
+    for (final m in _digits.allMatches(l.text))
+      if (m[0]!.length <= 4) '${key(l)}|${int.parse(m[0]!) - l.page}',
+  ];
+  bool numberElsewhere(_Line l) =>
+      (numbers[l.page] ?? double.infinity) < l.size - .5;
+  for (final l in lines) {
+    if (!margin(l) || numberElsewhere(l)) continue;
+    for (final s in stepsOf(l)) {
+      (steps[s] ??= {}).add(l.page);
+    }
+  }
+  final enough = math.min(3, math.max(2, pages.length));
+  bool countsPages(_Line l) =>
+      !numberElsewhere(l) &&
+      stepsOf(l).any((s) => (steps[s]?.length ?? 0) >= enough);
+  bool chapter(_Line l) {
+    if (l.y <= pages[l.page].height * .88 || times[inSize(l)] != 1) {
+      return false;
+    }
+    final t = l.text;
+    final counts = countsPages(l);
+    if (counts && _numberAndPage.hasMatch(t)) return false;
+    final big = l.size >= body * 1.5;
+    if (_pageNumber.hasMatch(t)) {
+      return big &&
+          (_capitalNumber.hasMatch(t) || (_bareNumber.hasMatch(t) && !counts));
+    }
+    return big ||
+        (l.size >= body * 1.15 &&
+            (_chapterName.hasMatch(t) || (_digits.hasMatch(t) && !counts)));
+  }
+
   final need = math.max(3, (pages.length * .4).ceil());
   return [
     for (final l in lines)
       if (!margin(l) ||
+          chapter(l) ||
           !(_pageNumber.hasMatch(l.text) ||
               (pages.length >= 3 && onPages[key(l)]!.length >= need)))
         l,
@@ -772,14 +913,18 @@ List<(String, int, int)> _chapters(
   List<TextBlock> blocks,
   List<_Line> starts,
   String title,
+  List<PdfPageContent> pages,
 ) {
   var out = <(String, int, int)>[];
   final pageOf = <PdfRef, int>{
     for (var i = 0; i < doc.pages.length; i++)
       if (doc.pages[i].ref case final PdfRef r) r: i,
   };
-  for (final (name, level, page, top) in _outline(doc, pageOf)) {
+  for (final (name, level, page, to) in _outline(doc, pageOf)) {
     int? at;
+    final top = to == null || page < 0 || page >= pages.length
+        ? null
+        : pages[page].heightOf(to.$1, to.$2);
     for (var i = 0; i < blocks.length; i++) {
       final s = starts[i];
       if (s.page < page) continue;
@@ -794,11 +939,28 @@ List<(String, int, int)> _chapters(
     out.add((name, level, at));
   }
   if (out.isEmpty) {
+    bool number(int i) =>
+        _bareNumber.hasMatch(blocks[i].text) ||
+        _capitalNumber.hasMatch(blocks[i].text);
+    // A big "1" over "The Door" is one chapter, "1. The Door".
+    bool titled(int i) =>
+        number(i) &&
+        i + 1 < blocks.length &&
+        blocks[i + 1].heading > 0 &&
+        !number(i + 1) &&
+        !_chapterName.hasMatch(blocks[i + 1].text);
     for (final level in [1, 2, 3]) {
+      bool listed(int i) => blocks[i].heading > 0 && blocks[i].heading <= level;
       out = [
         for (var i = 0; i < blocks.length; i++)
-          if (blocks[i].heading case final h when h > 0 && h <= level)
-            (blocks[i].text, h, i),
+          if (listed(i) && !(i > 0 && listed(i - 1) && titled(i - 1)))
+            (
+              titled(i)
+                  ? '${blocks[i].text}. ${blocks[i + 1].text}'
+                  : blocks[i].text,
+              blocks[i].heading,
+              i,
+            ),
       ];
       if (out.length > 1) break;
     }
@@ -809,12 +971,12 @@ List<(String, int, int)> _chapters(
   return out;
 }
 
-/// The outline's entries in order: title, level, page and how far down.
-List<(String, int, int, double?)> _outline(
+/// The outline's entries in order: title, level, page and the point there.
+List<(String, int, int, (double?, double)?)> _outline(
   PdfDocument doc,
   Map<PdfRef, int> pageOf,
 ) {
-  final out = <(String, int, int, double?)>[];
+  final out = <(String, int, int, (double?, double)?)>[];
   final seen = <Object>{};
   final outlines = doc.get(doc.root?['Outlines']);
   if (outlines is! PdfDict) return out;
@@ -849,7 +1011,7 @@ List<(String, int, int, double?)> _outline(
       if (t is PdfString && dest is List && dest.isNotEmpty) {
         final pg = dest.first;
         final page = pg is PdfRef ? pageOf[pg] : (pg is int ? pg : null);
-        double? top;
+        (double?, double)? to;
         if (dest.length >= 4 && dest[1] is PdfName) {
           final kind = (dest[1] as PdfName).name;
           final v = kind == 'XYZ'
@@ -857,11 +1019,12 @@ List<(String, int, int, double?)> _outline(
               : kind == 'FitH' || kind == 'FitBH'
               ? doc.get(dest[2])
               : null;
-          if (v is num) top = v.toDouble();
+          final x = kind == 'XYZ' ? doc.get(dest[2]) : null;
+          if (v is num) to = (x is num ? x.toDouble() : null, v.toDouble());
         }
         final name = t.text.replaceAll(_space, ' ').trim();
         if (page != null && name.isNotEmpty) {
-          out.add((name, math.min(level, 6), page, top));
+          out.add((name, math.min(level, 6), page, to));
         }
       }
       if (level < 6) walk(d['First'], level + 1);

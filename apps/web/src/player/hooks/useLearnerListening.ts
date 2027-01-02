@@ -9,7 +9,7 @@ import { useReaderStore } from "../../store/reader";
 import { computeHighlight } from "../Highlighter";
 import { LAST_STEP_IN_S, pauseSeconds, sentenceEndS, stepsAfter, STEP_IN_S, type ListeningPrefs } from "../learnerListening";
 import { PACES, turtleSpeed } from "../pacing";
-import { pause, seekToChunkOffset } from "../playerActions";
+import { changeSpeed, pause, seekToChunkOffset } from "../playerActions";
 import { getChunks, getSentenceMap, nextPlayableChunkId, type PlayerRuntime } from "../playerRuntime";
 import { chunkForSentence, offsetForSentenceInChunk, orderedSentenceIds, sentenceRangesForChunk } from "../textIndex";
 
@@ -59,7 +59,7 @@ export function useLearnerListening(rt: PlayerRuntime): void {
     const speed = useReaderStore.getState().currentDoc?.speed || 1;
     useLearningStore.getState().paceSet(learningId, pace, speed);
     if (speed !== PACES[pace].speed) {
-      void useReaderStore.getState().updateSettings({ speed: PACES[pace].speed });
+      void changeSpeed(PACES[pace].speed);
     }
   }, [chosen, learningId, openId, pace, setFor]);
 
@@ -71,7 +71,7 @@ export function useLearnerListening(rt: PlayerRuntime): void {
     if (!plainId || plainId !== openId || !before) return;
     useLearningStore.getState().paceGone(plainId);
     if (useReaderStore.getState().currentDoc?.speed === before.set && before.was !== before.set) {
-      void useReaderStore.getState().updateSettings({ speed: before.was });
+      void changeSpeed(before.was);
     }
   }, [plainId, openId]);
 

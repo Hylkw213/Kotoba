@@ -120,6 +120,7 @@ void main() {
       'delivered_at': e.deliveredAt,
       'chapter_ids': e.chapterIds,
       'chapters_label': e.chapters,
+      'outdated': e.outdated,
     });
     // Its default on the phone is true: only a field that is there says no.
     expect(j, contains('file_present'));

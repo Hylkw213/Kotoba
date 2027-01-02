@@ -12,6 +12,7 @@ import pytest
 pdfium = pytest.importorskip("pypdfium2")
 pytest.importorskip("reportlab")
 
+from PIL import Image  # noqa: E402
 from reportlab.lib.utils import ImageReader  # noqa: E402
 from reportlab.pdfgen import canvas  # noqa: E402
 
@@ -175,3 +176,48 @@ def test_a_language_the_user_set_picks_its_model_when_installed(monkeypatch):
     assert ocr_language.installed_model("nl-BE") == "nld"
     assert ocr_language.installed_model("fr") is None  # no data: detect instead
     assert ocr_language.installed_model(None) is None
+
+
+def test_slides_are_read_from_their_own_text(tmp_path, monkeypatch):
+    """A page with little text isn't a scan when that text is all there is:
+    OCR made "e Hire Zoé" of a bullet and "Hire Zoë"."""
+    _break_ocr(monkeypatch)
+    path = tmp_path / "slides.pdf"
+    c = canvas.Canvas(str(path), pagesize=(420, 595))
+    for title, *points in (("Our plan", "Grow 5%", "Hire Zoë"), ("Risks", "€ 3m loss", "Slow sales")):
+        c.rect(0, 0, 420, 595, fill=0)  # a frame, a rule and a logo
+        c.line(40, 490, 380, 490)
+        c.drawImage(ImageReader(Image.new("RGB", (30, 30), "red")), 380, 560, 30, 30)
+        c.setFont("Helvetica-Bold", 24)
+        c.drawString(40, 500, title)
+        c.setFont("Helvetica", 12)
+        for i, point in enumerate(points):
+            c.circle(44, 464 - 40 * i, 2, fill=1)
+            c.drawString(52, 460 - 40 * i, point)
+        c.showPage()
+    c.save()
+    doc, _ = pipeline.run(path, PipelineOptions())
+    assert [b.text for b in doc.blocks if b.kind != "image"] == [
+        "Our plan", "Grow 5%", "Hire Zoë", "Risks", "€ 3m loss", "Slow sales"
+    ]
+    assert [ch.title for ch in doc.chapters] == ["Our plan", "Risks"]
+
+
+@pytest.mark.parametrize("what", ["picture", "outlines", "nothing"])
+def test_a_page_that_has_more_than_its_few_characters_is_still_ocred(tmp_path, what):
+    path = tmp_path / "page.pdf"
+    c = canvas.Canvas(str(path), pagesize=(420, 595))
+    if what == "picture":
+        c.drawImage(ImageReader(Image.new("RGB", (30, 30), "red")), 60, 200, 300, 200)
+    elif what == "outlines":
+        for n in range(40):  # the letters of a line, each a path of its own
+            p = c.beginPath()
+            p.moveTo(40 + 8 * n, 300)
+            for k in range(10):
+                p.lineTo(40 + 8 * n + k % 2 * 5, 300 + k)
+            c.drawPath(p, fill=1)
+    if what != "nothing":
+        c.drawString(200, 20, "page 12")
+    c.showPage()
+    c.save()
+    assert ocr.detect_scanned_pages_pdf(path) == [0]

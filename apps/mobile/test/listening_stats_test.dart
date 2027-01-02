@@ -7,6 +7,7 @@ import 'package:kotoba_companion/player/player_host.dart';
 import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/protocol/kotoba_api.dart';
 import 'package:kotoba_companion/protocol/listening_session.dart';
+import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/screens/listening_settings_screen.dart';
 import 'package:kotoba_companion/state/app_state.dart' show ConnStatus;
 import 'package:kotoba_companion/state/listening_repository.dart';
@@ -20,12 +21,14 @@ class DesktopApi extends KotobaApi {
   DesktopApi() : super();
   final Map<String, PhoneSession> rows = {};
   bool down = false;
+  ApiException? refused;
   int posts = 0;
 
   @override
   Future<void> postListeningSession(PhoneSession s) async {
     if (down) throw const FormatException('offline');
     posts++;
+    if (refused != null) throw refused!;
     rows[s.id] = s; // the desktop upserts by id
   }
 }
@@ -317,6 +320,45 @@ void main() {
       await repo.sync();
       expect(repo.hasPending, isFalse);
       expect(api.rows, hasLength(1));
+    });
+
+    test('listening to a book in the computer\'s Trash waits while the phone '
+        'has the book, at most 30 days', () async {
+      var onPhone = true;
+      final repo = ListeningRepository(
+        store: ListeningStore(prefs),
+        api: () => connected ? api : null,
+        onPhone: (id) => onPhone,
+        now: () => clock,
+      );
+      addTearDown(() => clock = DateTime.utc(2026, 11, 29, 12));
+      repo
+        ..record(session('s1'))
+        ..record(session('s2'));
+      await repo.sync(); // offline
+      connected = true;
+      api.refused = ApiException(404, 'no such doc');
+      await repo.sync();
+      expect(repo.hasPending, isTrue);
+      expect(api.posts, 1); // one answer says it for the whole book
+      api.refused = null; // restored
+      await repo.sync();
+      expect(api.rows.keys, ['s1', 's2']);
+      expect(repo.hasPending, isFalse);
+
+      api.refused = ApiException(404, 'no such doc');
+      repo.record(session('s3'));
+      await repo.sync();
+      expect(repo.hasPending, isTrue);
+      clock = clock.add(const Duration(days: 31));
+      await repo.sync();
+      expect(repo.hasPending, isFalse);
+
+      clock = DateTime.utc(2026, 11, 29, 12);
+      onPhone = false;
+      repo.record(session('s4'));
+      await repo.sync();
+      expect(repo.hasPending, isFalse);
     });
 
     test('clear forgets everything', () async {

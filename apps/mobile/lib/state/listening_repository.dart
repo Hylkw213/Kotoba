@@ -20,6 +20,7 @@ class ListeningRepository extends ChangeNotifier {
     required this.store,
     required this.api,
     this.onTransportError,
+    this.onPhone,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now {
     _all = pruneSessions(store.load(), _now());
@@ -30,6 +31,9 @@ class ListeningRepository extends ChangeNotifier {
   /// The connected api, or null when offline.
   final KotobaApi? Function() api;
   final void Function(Object error)? onTransportError;
+
+  /// Whether a book is in this phone's own Library.
+  final bool Function(String docId)? onPhone;
   final DateTime Function() _now;
 
   late List<PhoneSession> _all;
@@ -63,14 +67,18 @@ class ListeningRepository extends ChangeNotifier {
 
   /// False when it should stop (offline or the desktop refused us).
   Future<bool> _push() async {
+    final gone = <String>{};
     for (final s in _all.where((s) => s.dirty).toList()) {
+      if (gone.contains(s.docId)) continue;
       final a = api();
       if (a == null) return false;
       try {
         await a.postListeningSession(s);
         _settle(s);
       } on ApiException catch (e) {
-        if (e.notFound ||
+        if (e.notFound && _mayComeBack(s)) {
+          gone.add(s.docId);
+        } else if (e.notFound ||
             e.status == 400 ||
             e.status == 409 ||
             e.status == 422) {
@@ -86,6 +94,12 @@ class ListeningRepository extends ChangeNotifier {
     }
     return true;
   }
+
+  /// The desktop can take the book out of its Trash again, like its
+  /// bookmarks: [s] waits for that, but not for good.
+  bool _mayComeBack(PhoneSession s) =>
+      (onPhone?.call(s.docId) ?? false) &&
+      s.started.isAfter(_now().subtract(const Duration(days: 30)));
 
   /// [pushed] reached the desktop. A session that grew while the request was
   /// in flight stays dirty.

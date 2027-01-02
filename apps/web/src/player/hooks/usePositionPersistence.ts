@@ -231,8 +231,9 @@ export function applyPositionToRuntime(
     return; // already there
   }
   rt.settled = null; // nothing to save halfway
-  useAudioStore.getState().setPosition(chunk.id, pos.position_sentence_id, null, offset);
+  rt.jumpedTo = chunk.id;
   useAudioStore.getState().setPositionOffset(offset);
+  useAudioStore.getState().setPosition(chunk.id, pos.position_sentence_id, null, offset);
   rt.playFrom = null;
   if (rt.resume?.kind !== "playing") rt.resume = { kind: "moved" }; // the spot changed: no rewind
   rt.prefetcher?.resetDeliveryAnchor(chunk.id);

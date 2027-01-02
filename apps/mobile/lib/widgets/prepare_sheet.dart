@@ -354,7 +354,7 @@ class _PrepareSheetState extends State<PrepareSheet> {
           const SizedBox(height: Space.s2),
           Text(
             widget.docs.length == 1
-                ? _first.title
+                ? ownDirection(_first.title)
                 : '${widget.docs.length} books',
             style: theme.textTheme.titleSmall,
             maxLines: 2,

@@ -114,7 +114,7 @@ _REFERENCES = {
     "ch": "chapter", "eq": "equation", "c": "circa", "ca": "circa",
 }
 _MONTH_ALT = "Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec"
-_ROMAN_AHEAD = r"(?=\s?(?:\d|[IVX]+\b))"
+_ROMAN_AHEAD = r"(?=\s?(?:\d|[IVXLC]+\b))"
 
 # Unit -> (one, more). "m" and "in" are told apart from words in `_UNIT_ALT`.
 _UNITS = {
@@ -136,8 +136,11 @@ _UNIT_ALT = (
 # paren), so "see www.x.org." keeps its period (and the sentence boundary).
 _URL_TAIL = r"[^\s)]*[^\s).,;:!?\"']"
 
-# Roman numerals 1-30 as a whole token (see `_regnal_replacement`).
-_REGNAL_PATTERN = r"(?<![\w.'’\-])(?=[IVX])X{0,2}(?:IX|IV|V?I{0,3})(?![\w\-])"
+# Roman numerals 1-399 as a whole token (see `_regnal_replacement`).
+_REGNAL_PATTERN = r"(?<![\w.'’\-])(?=[IVXLC])C{0,3}(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})(?![\w\-])"
+
+_AM_PM = r"(?:[AaPp]\.[Mm]\b\.?|[AaPp][Mm]\b)"
+_DOT_TIME = r"(?:[01]?\d|2[0-3])\.[0-5]\d"
 
 _COMBINED_RE = re.compile(
     r"(?P<url>https?://" + _URL_TAIL + r"|\bwww\." + _URL_TAIL
@@ -178,7 +181,10 @@ _COMBINED_RE = re.compile(
     # 1000-1499 are only years given context (see _year_context); else counts.
     r"|(?P<oldyear>(?<![\d.,$])1[0-4]\d{2}(?![\d]|[.,]\d))"
     r"|(?P<fraction>(?<![\d/])\d{1,2}/\d{1,2}(?![\d/]))"
-    r"|(?P<time>\b\d{1,2}:\d{2}(?:\s?(?:[AaPp]\.[Mm]\b\.?|[AaPp][Mm]\b))?)"
+    # With a dot ("10.30 p.m.") only where a.m. or p.m. says it is a time, or
+    # does at the other end of a range.
+    r"|(?P<time>\b\d{1,2}:\d{2}(?:\s?" + _AM_PM + r")?|(?<![\w.,$£€¥])" + _DOT_TIME + r"(?:\s?" + _AM_PM
+    + r"|(?=(?:\s?[-–]\s?|\s(?:to|and|or|until|till)\s)(?:\d|1\d)(?:[.:][0-5]\d)?\s?" + _AM_PM + r")))"
     r"|(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"|(?P<abbr>" + _ABBREV_ALT + r")"
     r"|(?P<regnal>" + _REGNAL_PATTERN + r")"
@@ -215,7 +221,8 @@ def _number_to_words(numstr: str) -> str:
     digit_count = sum(1 for c in numstr if c.isdigit())
     if digit_count > _MAX_INFLECT_DIGITS:
         return _digits_one_by_one(numstr)
-    value: int | float = float(numstr) if "." in numstr else int(numstr)
+    # A decimal as it is written: as a float, "Section 2.10" was read as 2.1.
+    value: int | str = numstr if "." in numstr else int(numstr)
     try:
         # A string without `group`, `wantlist`: the types don't say so.
         return cast(str, _inflect().number_to_words(cast(Any, value), andword="and"))
@@ -275,16 +282,56 @@ def _year_to_words(text: str) -> str:
 
 
 _YEAR_PREFIX_RE = re.compile(
-    r"(?:\b(?:in|year|since|until|till|from|around|circa|ca\.|AD|A\.D\.)|\bc\.)\s*$",
+    r"(?:\b(?:in|year|since|until|till|from|around|circa|ca\.|AD|A\.D\.)|\bc\.|[(,;]\s?(?:r|b|d|fl)\."
+    r"|[(,;]\s?(?:born|died|reigned|ruled))\s*"
+    # The second of two: "from 1066 to 1087".
+    r"(?:1\d{3}(?:\s(?:to|until|till|through|and|or)\s|\s?[-\u2012\u2013]\s?))?$",
     re.IGNORECASE,
 )
 _YEAR_SUFFIX_RE = re.compile(r"\s*(?:AD|A\.D\.|BC|B\.C\.|CE|BCE)(?!\w)")
+# "30 May 1431", "May 30, 1431", "in May 1431".
+_MONTH_BEFORE_RE = re.compile(
+    r"\b(?:" + "|".join(_MONTHS) + "|(?:" + _MONTH_ALT + r")\.?)\s(?:\d{1,2}(?:st|nd|rd|th)?,?\s)?$"
+)
+# The years of a life or reign: "(1343–1400)", "(1452–1519, painter)".
+_YEARS_IN_BRACKETS_RE = re.compile(
+    r"[(\[]\s?(?:(?:c|ca|r|fl)\.\s?|(?:circa|reigned|ruled)\s)?(1\d{3})\s?[-\u2012\u2013\u2014]\s?(1\d{3})(?=\s?[)\],;])"
+)
+# After "between", "by", "before" and "after" it is a year where the sentence
+# goes on without naming what there would be that many of.
+_BETWEEN_RE = re.compile(r"\b[Bb]etween\s(1\d{3})\sand\s(1\d{3})(?![\d%°]|[.,]\d)")
+_BY_RE = re.compile(r"(?:\b([Bb]y|[Bb]efore|[Aa]fter))\s$")
+_NO_AMOUNT_RE = re.compile(
+    r"\s(?:the|a|an|he|she|it|they|we|there|this|his|her|its|their|when|while|but|and|as|no|only|was|were|had)\b"
+)
+
+
+def _in_years_in_brackets(s: str, at: int) -> bool:
+    return any(at in (m.start(1), m.start(2)) for m in _YEARS_IN_BRACKETS_RE.finditer(s, max(0, at - 20), at + 20))
+
+
+def _year_by_its_sentence(m: re.Match) -> bool:
+    s = m.string
+    for pair in _BETWEEN_RE.finditer(s, max(0, m.start() - 20), m.end() + 12):
+        if m.start() in (pair.start(1), pair.start(2)):
+            if _NO_AMOUNT_RE.match(s, pair.end()):
+                return True
+            # "between 1000 and 1200." can be about anything.
+            exact = any(int(y) % 50 for y in pair.groups())
+            return exact and re.compile(r"\s?(?:[,;:.!?)]|$)").match(s, pair.end()) is not None
+    word = _BY_RE.search(s, max(0, m.start() - 8), m.start())
+    if not word:
+        return False
+    return bool(_NO_AMOUNT_RE.match(s, m.end())) or (word[1][0].isupper() and s[m.end() : m.end() + 1] == ",")
 
 
 def _has_year_context(m: re.Match) -> bool:
     return bool(
         _YEAR_PREFIX_RE.search(m.string[: m.start()])
         or _YEAR_SUFFIX_RE.match(m.string, m.end())
+        or _MONTH_BEFORE_RE.search(m.string, max(0, m.start() - 20), m.start())
+        or _in_years_in_brackets(m.string, m.start())
+        or _year_by_its_sentence(m)
     )
 
 
@@ -351,7 +398,8 @@ def _mixed_to_words(text: str) -> str:
     spoken = _fraction_to_words(fraction)
     if spoken == fraction:  # "5 9/11" is no fraction
         return f"{_number_to_words(m[1])} {fraction}"
-    return f"{_number_to_words(m[1])} and {re.sub('^one ', 'a ', spoken)}"
+    spoken = re.sub("^one ", "an " if spoken.startswith("one e") else "a ", spoken)  # "an eighth"
+    return f"{_number_to_words(m[1])} and {spoken}"
 
 
 _POWER_UNIT_RE = re.compile(r"(?<![^\W_])" + _POWER_UNIT + r"$")
@@ -433,7 +481,7 @@ def _digit_groups_to_words(text: str) -> str:
     return ", ".join(" ".join("X" if c == "X" else _DIGIT_WORDS[int(c)] for c in g) for g in groups)
 
 
-_TIME_RE = re.compile(r"(\d{1,2}):(\d{2})(\s?([AaPp])\.?([Mm])\.?)?")
+_TIME_RE = re.compile(r"(\d{1,2})[:.](\d{2})(\s?([AaPp])\.?([Mm])\.?)?")
 
 
 def _time_to_words(text: str) -> str:
@@ -456,6 +504,28 @@ def _time_to_words(text: str) -> str:
     return result
 
 
+# "at 8:15 a.m. Monday", "10.30 p.m. Eastern time": a capital, but no new sentence.
+_AFTER_TIME_RE = re.compile(
+    r"\s+(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|April|May|June|July|August"
+    r"|September|October|November|December|Eastern|Central|Mountain|Pacific|Atlantic|Greenwich"
+    r"|GMT|UTC|BST|CES?T|[ECMP][SD]?T)\b"
+)
+# "At 9:15 a.m. Poirot rang": the sentence has only begun.
+_TIME_OPENS_RE = re.compile(
+    r"(?:^|[.!?\u2026][\"\u201d\u2019')\]]*\s+|\n\s*)[\"\u201c\u2018'(\[]*"
+    r"(?:At|By|Around|About|After|Before|Until|Since|From)\s(?:about\s|around\s|exactly\s)?$"
+)
+
+
+def _time_ends_sentence(m: re.Match) -> bool:
+    """Whether the full stop of "p.m." also ended the sentence."""
+    if not m[0].endswith(".") or not _SENTENCE_END_RE.match(m.string, m.end()):
+        return False
+    if not m.string[m.end() :].strip():
+        return True
+    return not _AFTER_TIME_RE.match(m.string, m.end()) and not _TIME_OPENS_RE.search(m.string[: m.start()])
+
+
 def _shorten_url(url: str) -> str:
     u = re.sub(r"^https?://", "", url)
     u = re.sub(r"^www\.", "", u)
@@ -465,6 +535,8 @@ def _shorten_url(url: str) -> str:
 
 _RANGE_SPLIT_RE = re.compile(r"[-\u2012\u2013]")
 _YEAR_LEFT_RE = re.compile(r"(?:1[5-9]|20)\d\d")
+_CLOCK_RE = re.compile(r"\d{1,2}:[0-5]\d")
+_AM_PM_NEXT_RE = re.compile(r"\s?" + _AM_PM)
 
 
 def _is_number_range(s: str, i: int) -> bool:
@@ -487,8 +559,18 @@ def _is_number_range(s: str, i: int) -> bool:
     if not left or not right or not left[-1].isdigit() or not right[0].isdigit():
         return False
     if s[i] == "-":
-        # Hyphen only for year ranges: 1914-18, 1914-1918 (right > left).
-        if not _YEAR_LEFT_RE.fullmatch(left) or not right.isdigit():
+        # Times ("2:30-3 p.m.") and scores ("20-5"): with the hyphen, the words
+        # would be those of another number ("two thirty-three", "twenty-five").
+        if _CLOCK_RE.fullmatch(left) and (right.isdigit() and len(right) <= 2 or _CLOCK_RE.fullmatch(right)):
+            return True
+        if re.fullmatch(_DOT_TIME, left) and _AM_PM_NEXT_RE.match(s, b):
+            return True
+        if re.fullmatch(r"\d*[2-9]0", left) and re.fullmatch(r"[1-9]", right):
+            return True
+        # Else only for year ranges: 1914-18, 1914-1918 (right > left).
+        if not right.isdigit():
+            return False
+        if not _YEAR_LEFT_RE.fullmatch(left) and not _in_years_in_brackets(s, a):
             return False
         if len(right) == 2:
             return int(right) > int(left[2:])
@@ -553,7 +635,7 @@ def _transform(m: re.Match) -> str:
     if gd.get("fraction"):
         return _fraction_to_words(gd["fraction"])
     if gd.get("time"):
-        return _time_to_words(gd["time"])
+        return _time_to_words(gd["time"]) + ("." if _time_ends_sentence(m) else "")
     if gd.get("number"):
         if _letter_before(m):
             return _number_after_letter_to_words(gd["number"])
@@ -597,19 +679,37 @@ def fix_apostrophes(text: str) -> str:
 
 # --- Roman numerals after a name ("Henry VIII", "Abbas II Hilmi") ----------
 # Kokoro reads "II" as the letter "I" twice. A capitalised word followed by a
-# numeral token II-XXX becomes "<Name> the Second ..."; after section words
-# ("Chapter II", "World War II") it becomes a plain cardinal ("Two"). Single
+# numeral token II-XXIX becomes "<Name> the Second ..."; after section words
+# ("Chapter II", "World War II") it becomes a plain cardinal ("Two"), also
+# above that ("Chapter XLI"). Single
 # "V"/"X" are never regnal ("Malcolm X", "Planet X"), and "I" only when it is
 # unmistakably a regnal "I" (followed by , . ) ] or another capitalised name,
 # after a capitalised word that is not a common sentence opener).
 
-_ROMAN_VALUES = {"I": 1, "V": 5, "X": 10}
+_ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
 _SECTION_WORDS = frozenset(
     "war chapter part book volume vol act scene section article appendix table "
     "figure plate canto stanza phase stage bowl class type level grade tier "
     "round series season episode title group division schedule annex exhibit "
     "category".split()
 )
+# Read as a number only with a capital, and a lone "I", "V" or "X" only in a
+# list or as a heading: "Letter II", but "the letter X", "the lesson I learned".
+_CAPITAL_SECTION_WORDS = frozenset(
+    "letter lesson psalm sonnet adventure amendment stave ode elegy eclogue epistle homily sermon lecture "
+    "discourse dialogue meditation hymn fable fragment verse paragraph exercise problem theorem proposition lemma "
+    "corollary rule diagram chart map step unit zone day night week mark apollo vatican".split()
+)
+_PLURAL_SECTION_WORDS = {
+    **{w + "s": w for w in (*_SECTION_WORDS, *_CAPITAL_SECTION_WORDS) if w not in ("series", "class")},
+    "classes": "class", "categories": "category", "appendices": "appendix",
+}
+# These also go with letters: "Category XXX", "Class CC", "Exhibit CC".
+_LETTERED_WORDS = frozenset(
+    "type class level grade tier category group series division exhibit appendix annex schedule unit zone mark".split()
+)
+# There are fifty of these in a book sooner than one named "L".
+_FIFTY_WORDS = frozenset("chapter canto bowl".split())
 # Capitalised words that open sentences/clauses: "Then I, too, ..." is not
 # "Then the First".
 _NOT_NAMES = frozenset(
@@ -623,7 +723,7 @@ _NOT_NAMES = frozenset(
     "mr mrs ms dr sir lady lord miss mister missus doctor".split()
 )
 _PREV_WORD_RE = re.compile(r"([A-Za-z][A-Za-z'’\-]*) $")
-_SECTION_ABBR_RE = re.compile(r"\b(?:[Vv]ol|[Cc]h|[Ff]ig)\. $")
+_SECTION_ABBR_RE = re.compile(r"\b(?:[Vv]ols?|[Cc]h|[Ff]igs?)\. $")
 _NAME_RE = re.compile(r"[A-Z][a-z]+")
 _REGNAL_I_AFTER_RE = re.compile(r"\s*[,.)\]]|\s+[A-Z][a-z]+")
 
@@ -636,27 +736,125 @@ def _roman_value(tok: str) -> int:
     return total
 
 
+# "Chapters II, III and IV": what stands between two numerals of a list.
+_NUMERAL_JOIN = r"(?:\.?,? (?:and|or|to|through|&) |, |[\u2012\u2013])"
+_NUMERAL_LIST_RE = re.compile(
+    r"(?<![A-Za-z'’\-])([A-Za-z][A-Za-z'’\-]*)(\.?) ([IVXLC]+)" + _NUMERAL_JOIN + r"(?:[IVXLC]+" + _NUMERAL_JOIN + r")*$"
+)
+_NUMERAL_FOLLOWS_RE = re.compile(_NUMERAL_JOIN + r"[IVXLC]+\b")
+_HEADING_END_RE = re.compile(r"\s*(?:$|[.:\u2014])")
+# "the book I read" is no "book One"; "chapter I of", "type I errors",
+# "chapter I ends" and "in part I we" are.
+_NUMERAL_I_AFTER_RE = re.compile(
+    r"\s*(?:$|[^\w\s'’])|\s+(?:[A-Z]|(?:of|error|trial|study|disease)\b"
+    r"|(?:the|an?|we|you|he|she|it|they|this|these|those|there|his|its|our)\b"
+    r"|(?:and|or|to|through)\s(?:the\s)?(?i:" + "|".join([*_SECTION_WORDS, *_CAPITAL_SECTION_WORDS]) + r")\b"
+    r"|(?!(?:was|always|sometimes|perhaps|thus|across)\b)[a-z]+(?<!s)s\b)"
+)
+# These go before any noun: "stage I lung cancer", "type I collagen". The
+# speaker's "I" has a verb behind it: "at this stage I think", "the class I took".
+_GRADED_WORDS = frozenset("type class stage phase level grade tier category schedule".split())
+_SPEAKER_I_AFTER_RE = re.compile(
+    r"\s+(?:\w+(?:ed|ly)|am|was|were|have|had|do|did|will|would|shall|should|can|cannot|could|may|might|must|ought"
+    r"|not|never|always|often|sometimes|still|also|even|just|once|soon|then|now|only|ever|again|already|almost|first"
+    r"|perhaps|quite|rather|too|and|or|in|on|at|by|as|for|with|to|from|who|myself"
+    r"|be|become|became|begin|began|believe|bring|brought|buy|bought|call|came|come|choose|chose|cut|expect|fear|feel"
+    r"|felt|fell|find|found|gave|get|give|go|got|guess|heard|hear|held|hold|hope|imagine|intend|keep|kept|knew|know"
+    r"|lay|learnt|leave|left|let|like|look|lost|love|made|make|mean|meant|meet|met|miss|need|paid|pass|prefer|put|ran|read|realize"
+    r"|refuse|remember|said|sat|saw|say|see|seem|sent|set|shot|slept|speak|spent|spoke|stand|stood|suggest|suppose|confess|discuss"
+    r"|take|taught|teach|tell|think|thought|threw|told|took|tried|try|understand|understood|use|want|went|wish|woke"
+    r"|won|wore|work|write|wrote)\b"
+)
+
+
+_SHORTENED_RE = re.compile(r"['’](?:m|d|ve|ll)\b")
+_ONE_OF_THEM_RE = re.compile(r"\b(?:the|this|that|an?|my|your|his|her|our|their) $", re.IGNORECASE)
+
+
+def _is_numeral_i(m: re.Match, word: re.Match) -> bool:
+    """Whether the "I" after `word` ("part") is a numeral, not the speaker."""
+    s = m.string
+    if _SHORTENED_RE.match(s, m.end()):
+        return False
+    if word[1][0].isupper():
+        return True
+    # "For my part I, like you, ...", but "in part I, ...".
+    if s[m.end() : m.end() + 1] == "," and _ONE_OF_THEM_RE.search(s, max(0, word.start() - 8), word.start()):
+        return _NUMERAL_FOLLOWS_RE.match(s, m.end()) is not None
+    if _NUMERAL_FOLLOWS_RE.match(s, m.end()):
+        return True
+    if word[1].lower() in _GRADED_WORDS and not _SPEAKER_I_AFTER_RE.match(s, m.end()):
+        return True
+    return _NUMERAL_I_AFTER_RE.match(s, m.end()) is not None
+
+
+def _section_word(word: str) -> tuple[str, bool] | None:
+    """The word for a part of a book in `word`, and whether it is more than one."""
+    one = _PLURAL_SECTION_WORDS.get(word.lower())
+    w = one or word.lower()
+    if w in _SECTION_WORDS or (w in _CAPITAL_SECTION_WORDS and word[0].isupper()):
+        return w, one is not None
+    return None
+
+
 def _regnal_replacement(m: re.Match) -> str:
     tok = m.group(0)
     n = _roman_value(tok)
-    if not 1 <= n <= 30:
-        return tok
+    earlier = _NUMERAL_LIST_RE.search(m.string, max(0, m.start() - 80), m.start())
+    if earlier:
+        return _listed_numeral(tok, n, earlier)
     pm = _PREV_WORD_RE.search(m.string[: m.start()])
-    if _SECTION_ABBR_RE.search(m.string, max(0, m.start() - 6), m.start()):
+    if tok not in ("L", "C") and _SECTION_ABBR_RE.search(m.string, max(0, m.start() - 6), m.start()):
         return num2words(n).capitalize()
     if not pm:
         return tok
     prev = pm.group(1)
-    if prev.lower() in _SECTION_WORDS:
-        return num2words(n).capitalize()
-    if not _NAME_RE.fullmatch(prev) or prev.lower() in _NOT_NAMES:
+    section = _section_word(prev)
+    if tok in ("L", "C") and not (tok == "L" and section and section[0] in _FIFTY_WORDS):
+        return tok  # "Section C"
+    if section:
+        word, plural = section
+        if n >= 30 and word in _LETTERED_WORDS:
+            return tok
+        if len(tok) > 1:
+            number = True
+        elif plural:
+            number = _NUMERAL_FOLLOWS_RE.match(m.string, m.end()) is not None
+        elif word in _CAPITAL_SECTION_WORDS:
+            number = pm.start() == 0 and _HEADING_END_RE.match(m.string, m.end()) is not None
+        else:
+            number = n != 1 or _is_numeral_i(m, pm)
+        return num2words(n).capitalize() if number else tok
+    if n >= 30 or not _NAME_RE.fullmatch(prev) or prev.lower() in _NOT_NAMES:
         return tok
     if n == 1:
         if not _REGNAL_I_AFTER_RE.match(m.string, m.end()):
             return tok
     elif len(tok) == 1:
         return tok  # "Malcolm X", "Planet X", "Vitamin V"
+    return _regnal_words(n)
+
+
+def _regnal_words(n: int) -> str:
     return "the " + num2words(n, to="ordinal").capitalize()
+
+
+def _listed_numeral(tok: str, n: int, earlier: re.Match) -> str:
+    """The "III" of "Chapters II and III" and "Edward II and III"."""
+    head, dot, first = earlier.groups()
+    section = _section_word(head)
+    if dot:
+        section = ("volume", True) if _SECTION_ABBR_RE.search(f"{head}. ") else None
+    if section:
+        word, plural = section
+        if tok in ("I", "L", "C") or (len(tok) == 1 and not plural) or (n >= 30 and word in _LETTERED_WORDS):
+            return tok
+        return num2words(n).capitalize()
+    if dot or len(first) == 1 or len(tok) == 1 or n >= 30 or not _REGNAL_RE.fullmatch(first) or _roman_value(first) >= 30:
+        return tok
+    if not _NAME_RE.fullmatch(head) or head.lower() in _NOT_NAMES:
+        return tok
+    return _regnal_words(n)
 
 
 _REGNAL_RE = re.compile(_REGNAL_PATTERN)
@@ -808,9 +1006,11 @@ def normalize(text: str, language: str | None = None) -> NormalizedText:
 REREAD_RE = re.compile(
     r"[£€¥\u2044\u2212" + _VULGAR_CLASS[1:-1] + _SUPER_DIGITS + r"]"
     r"|\$\s?[\d.,]+[A-Za-z]|(?<![\w.])[-.]\.?\d|\d\.\d+\.\d|\d{3}(?:st|nd|rd|th)\b|\d[ -]\d{1,2}/\d"
-    r"|\bSt\.|\betc\.|\d:\d\d\s?[AaPp]|#\d|\d-\d{3,}|\bWW[I12]"
-    r"|\b(?:" + "|".join([*_TITLES, _MONTH_ALT]) + r")\.\s|\b(?:[Ff]igs?|[Vv]ols?|[Cc]h|pp?|[Ee]q|ca?)\.\s?[\dIVX]"
+    r"|\bSt\.|\betc\.|\d[:.]\d\d\s?(?:[AaPp]|[-–]|to\b|or\b|until\b|till\b)|#\d|\d-\d{3,}|\b1[0-4]\d\d\b|\bWW[I12]"
+    r"|\b(?:" + "|".join([*_TITLES, _MONTH_ALT]) + r")\.\s|\b(?:[Ff]igs?|[Vv]ols?|[Cc]h|pp?|[Ee]q|ca?)\.\s?[\dIVXLC]"
     r"|\d['’′]\s?\d|\d" + _UNIT_ALT + r"|ISBN"
+    r"|\b(?i:" + "|".join([*_SECTION_WORDS, *_CAPITAL_SECTION_WORDS, *_PLURAL_SECTION_WORDS])
+    + r")\s[IVXLC]+\b|[IVXLC]{2}" + _NUMERAL_JOIN + r"[IVXLC]{2}"
 )
 
 

@@ -79,6 +79,35 @@ test("while running: one selection opens one book, a later file opens its own", 
   assert.deepEqual(s.single, ["/a.pdf", "/c.pdf"]);
 });
 
+test("the same file opened twice is still one file: it only opens", async () => {
+  const { s, open } = setup();
+  await open.add(["/a.pdf"]); // while Kotoba starts
+  await open.add(["/a.pdf"]);
+  await open.ready();
+  assert.deepEqual([s.uploaded, s.single, s.opened], [["/a.pdf"], ["/a.pdf"], ["doc:/a.pdf"]]);
+  s.time = 10_000; // and while it is open
+  const first = open.add(["/b.pdf"]);
+  s.time = 10_800;
+  await open.add(["/b.pdf"]);
+  await first;
+  assert.deepEqual([s.uploaded, s.single], [["/a.pdf", "/b.pdf"], ["/a.pdf", "/b.pdf"]]);
+  s.time = 20_000; // later it opens again
+  await open.add(["/a.pdf"]);
+  assert.deepEqual(s.opened, ["doc:/a.pdf", "doc:/b.pdf", "doc:/a.pdf"]);
+});
+
+test("a book opened before a crash opens again during the restart", async () => {
+  const { s, open } = setup();
+  await open.ready();
+  await open.add(["/a.pdf"]);
+  s.time = 60_000;
+  open.notReady();
+  await open.add(["/a.pdf"]);
+  await open.ready();
+  assert.deepEqual(s.opened, ["doc:/a.pdf", "doc:/a.pdf"]);
+  assert.deepEqual(s.single, ["/a.pdf", "/a.pdf"]);
+});
+
 test("after a crash files wait for the next start", async () => {
   const { s, open } = setup();
   await open.ready();
@@ -140,6 +169,8 @@ test("uploadFile rejects with the api's message, or the file's error", async (t)
   const { endpoint } = await fakeApi(t, dir, { status: 400, json: { detail: "not a valid EPUB" } });
   await assert.rejects(uploadFile({ endpoint, token: null, file }), /^Error: not a valid EPUB$/);
   await assert.rejects(uploadFile({ endpoint, token: null, file: path.join(dir, "no.pdf") }), /isn't there any more/);
+  // A name that isn't UTF-8 arrives like this.
+  await assert.rejects(uploadFile({ endpoint, token: null, file: path.join(dir, "caf\ufffd.txt") }), /can't read the name .* Rename it/);
   if (process.getuid && process.getuid() !== 0) {
     fs.chmodSync(file, 0);
     await assert.rejects(uploadFile({ endpoint, token: null, file }), /isn't allowed to read/);

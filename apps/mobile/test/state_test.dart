@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/platform.dart';
+import 'package:kotoba_companion/player/logic/phone_clock.dart';
 import 'package:kotoba_companion/player/logic/sync_decision.dart';
 import 'package:kotoba_companion/player/logic/timeline_map.dart';
 import 'package:kotoba_companion/player/player_store.dart';
@@ -372,6 +373,41 @@ void main() {
       await store.clearAllPending();
       expect(store.pending(), isEmpty);
     });
+  });
+
+  test('the place of a book the phone still has waits while the computer has '
+      'it in its Trash', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = PlayerStore(await SharedPreferences.getInstance());
+    var gone = true, onPhone = true;
+    final sent = <String>[];
+    final api = _PutApi(() {
+      if (gone) throw ApiException(404, 'no such doc');
+      sent.add('put');
+    });
+    final s = PositionSyncer(
+      store: store,
+      api: () => api,
+      onPhone: (id) => id == 'a' && onPhone,
+    );
+    final at = phoneNow().millisecondsSinceEpoch;
+    PendingPosition place(String id) =>
+        PendingPosition(docId: id, sentenceId: 's', offsetS: 1, atMs: at);
+    await store.savePending(place('a'));
+    await store.savePending(place('b')); // not on the phone
+    await s.flush();
+    expect(store.pending().single.docId, 'a');
+    gone = false; // restored
+    await s.flush();
+    expect(sent, hasLength(1));
+    expect(store.pending(), isEmpty);
+
+    // Removed from the phone as well: nothing is left to keep it for.
+    gone = true;
+    onPhone = false;
+    await s.push(place('a'));
+    expect(store.pending(), isEmpty);
+    s.dispose();
   });
 
   group('PositionSyncer newer wins', () {

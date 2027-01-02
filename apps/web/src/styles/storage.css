@@ -2,7 +2,7 @@
    A system storage page: total, a bar split by kind, then one dense table
    sorted by size. The bar's tones are greys (the covers stay the only
    colour): ready is the full ink, partly prepared mid, from listening faint. */
-.disk-tab { --disk-ready: var(--text); --disk-partial: color-mix(in srgb, var(--text) 50%, var(--bg)); --disk-listening: color-mix(in srgb, var(--text) 26%, var(--bg)); }
+.disk-tab { container-type: inline-size; --disk-ready: var(--text); --disk-partial: color-mix(in srgb, var(--text) 50%, var(--bg)); --disk-listening: color-mix(in srgb, var(--text) 26%, var(--bg)); }
 .disk-usage { margin: var(--space-2) 0 var(--space-9); }
 .disk-usage-total { margin: 0 0 var(--space-6); font-size: var(--font-size-lg); color: var(--text-muted); }
 .disk-usage-bytes { font-size: var(--font-size-4xl); font-weight: var(--weight-bold); letter-spacing: -0.02em; color: var(--text); margin-right: var(--space-2); font-variant-numeric: tabular-nums; }
@@ -61,9 +61,10 @@
 .disk-voice.mixed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 .disk-unused { align-self: flex-start; }
 
-@media (max-width: 760px) {
+/* The page's own width: the sidebar takes its part of the window. */
+@container (max-width: 700px) {
   .disk-table { grid-template-columns: 20px 40px minmax(0, 1fr) auto 4.5rem 32px; }
-  .disk-voice, .disk-head > span:nth-child(3) { display: none; }
+  .disk-row .disk-voice, .disk-head > span:nth-child(3) { display: none; }
   .disk-head-size { grid-column: 5; }
 }
 

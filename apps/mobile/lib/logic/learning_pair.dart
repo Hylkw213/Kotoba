@@ -5,6 +5,7 @@ library;
 
 import '../protocol/learning.dart' show ReferenceState, ReferenceStatus;
 import '../protocol/models.dart';
+import 'name_order.dart';
 import 'prepare_estimate.dart';
 
 /// The languages the user reads, best first: the computer's setting, else
@@ -59,17 +60,19 @@ List<DocSummary> booksToLearn(
   List<DocSummary> docs,
   List<String> reads,
   Set<String>? speakable,
-) =>
-    [
-      for (final d in docs)
-        if (d.isReady && !d.learning)
-          if (primaryLanguage(d.language) case final l
-              when l == null || speakable == null || speakable.contains(l))
-            d,
-    ]..sort((a, b) {
-      final read = (isRead(a, reads) ? 1 : 0) - (isRead(b, reads) ? 1 : 0);
-      return read != 0 ? read : _byTitle(a, b);
-    });
+) {
+  final names = nameOrder();
+  return [
+    for (final d in docs)
+      if (d.isReady && !d.learning)
+        if (primaryLanguage(d.language) case final l
+            when l == null || speakable == null || speakable.contains(l))
+          d,
+  ]..sort((a, b) {
+    final read = (isRead(a, reads) ? 1 : 0) - (isRead(b, reads) ? 1 : 0);
+    return read != 0 ? read : names(a.title, b.title);
+  });
+}
 
 bool _sameAuthor(DocSummary a, DocSummary b) =>
     (a.author ?? '').isNotEmpty && a.author == b.author;
@@ -80,21 +83,23 @@ List<DocSummary> editionCandidates(
   DocSummary book,
   List<DocSummary> docs,
   List<String> reads,
-) =>
-    [
-      for (final d in docs)
-        if (d.id != book.id &&
-            d.isReady &&
-            primaryLanguage(d.language) != null &&
-            !sameLanguage(d.language, book.language))
-          d,
-    ]..sort((a, b) {
-      final rank = _rank(a, reads) - _rank(b, reads);
-      if (rank != 0) return rank;
-      final author =
-          (_sameAuthor(a, book) ? 0 : 1) - (_sameAuthor(b, book) ? 0 : 1);
-      return author != 0 ? author : _byTitle(a, b);
-    });
+) {
+  final names = nameOrder();
+  return [
+    for (final d in docs)
+      if (d.id != book.id &&
+          d.isReady &&
+          primaryLanguage(d.language) != null &&
+          !sameLanguage(d.language, book.language))
+        d,
+  ]..sort((a, b) {
+    final rank = _rank(a, reads) - _rank(b, reads);
+    if (rank != 0) return rank;
+    final author =
+        (_sameAuthor(a, book) ? 0 : 1) - (_sameAuthor(b, book) ? 0 : 1);
+    return author != 0 ? author : names(a.title, b.title);
+  });
+}
 
 /// By the same author, in a language the user reads: maybe this very book.
 List<DocSummary> editionGuesses(
@@ -105,9 +110,6 @@ List<DocSummary> editionGuesses(
   for (final d in editionCandidates(book, docs, reads))
     if (_sameAuthor(d, book) && isRead(d, reads)) d,
 ].take(2).toList();
-
-int _byTitle(DocSummary a, DocSummary b) =>
-    a.title.toLowerCase().compareTo(b.title.toLowerCase());
 
 /// "485 MB", "3.0 GB": the same as the computer says it.
 String sizeText(double mb) => mb >= 1000

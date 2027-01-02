@@ -456,17 +456,25 @@ abstract class BookListState<T extends StatefulWidget> extends State<T> {
       for (final d in docs)
         switch (phone[d.id]) {
           null => d,
-          final l when _phoneIsNewer(d, l.position.updatedAt, offline) =>
+          final l when _phoneIsNewer(d, l.position, offline) =>
             d.withPhoneListening(progress: _phoneProgress[d.id]),
           _ => d,
         },
     ];
   }
 
-  static bool _phoneIsNewer(DocSummary d, DateTime phone, bool offline) {
+  static bool _phoneIsNewer(DocSummary d, SavedPosition phone, bool offline) {
     if (!hasDesktopHistory(d)) return true;
+    // The same place, maybe saved here once more after it was sent: the
+    // desktop knows how far that is, and whether the book counts as finished.
+    if (d.readingProgress != null &&
+        phone.sentenceId != null &&
+        phone.sentenceId == d.positionSentenceId &&
+        (phone.offsetS - d.positionOffsetS).abs() < 0.001) {
+      return false;
+    }
     final desk = parseDesktopTime(d.lastActiveAt);
-    return desk == null ? offline : phone.isAfter(desk);
+    return desk == null ? offline : phone.updatedAt.isAfter(desk);
   }
 
   /// [all] with the phone's own listening folded in, when each was last
@@ -685,8 +693,8 @@ abstract class BookListState<T extends StatefulWidget> extends State<T> {
     return ListenableBuilder(
       // Not the download manager itself: it ticks with every saved part,
       // and this (hidden, in an IndexedStack) tab would rebuild each time.
-      // The tab coming into view and the player opening or closing pick
-      // up where the phone has listened since (positions are saved every
+      // The tab coming into view, and the player opening, pausing or
+      // closing, pick up where the phone has listened since (positions are saved every
       // few seconds, too often to rebuild on).
       listenable: Listenable.merge([
         deps.app,

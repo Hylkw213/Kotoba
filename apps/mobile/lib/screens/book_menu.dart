@@ -520,7 +520,7 @@ Future<bool> confirmDeleteBook(BuildContext context, DocSummary doc) async {
   final ok = await showConfirmDialog(
     context,
     key: const Key('confirm-delete-book'),
-    title: 'Delete “${doc.title}”?',
+    title: 'Delete “${ownDirection(doc.title)}”?',
     message:
         'It moves to the Trash in Kotoba on your computer, where you can '
         'restore it for 7 days. If it is on this phone, it stays in the '
@@ -581,49 +581,56 @@ Future<SelectionMoreAction?> showSelectionMore(
       onTap: () => Navigator.pop(ctx, a),
     );
     return SafeArea(
-      child: Column(
-        key: const Key('selection-more-sheet'),
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Space.s9, 0, Space.s9, Space.s4),
-            child: Text(
-              count == 1 ? '1 book selected' : '$count books selected',
-              style: theme.textTheme.titleMedium,
+      child: SingleChildScrollView(
+        child: Column(
+          key: const Key('selection-more-sheet'),
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Space.s9,
+                0,
+                Space.s9,
+                Space.s4,
+              ),
+              child: Text(
+                count == 1 ? '1 book selected' : '$count books selected',
+                style: theme.textTheme.titleMedium,
+              ),
             ),
-          ),
-          entry(
-            SelectionMoreAction.finish,
-            Icons.check_circle_outline_rounded,
-            'Mark as finished',
-          ),
-          entry(
-            SelectionMoreAction.unfinish,
-            Icons.undo_rounded,
-            'Mark as unfinished',
-          ),
-          if (anyQueued)
             entry(
-              SelectionMoreAction.dequeue,
-              Icons.remove_circle_outline_rounded,
-              'Remove from queue',
-              hint: 'The audio made so far is kept',
+              SelectionMoreAction.finish,
+              Icons.check_circle_outline_rounded,
+              'Mark as finished',
             ),
-          const Divider(height: 17, indent: 24, endIndent: 24),
-          entry(
-            SelectionMoreAction.reextract,
-            Icons.refresh_rounded,
-            'Re-extract text',
-          ),
-          entry(
-            SelectionMoreAction.delete,
-            Icons.delete_outline_rounded,
-            'Delete',
-            color: error,
-          ),
-          const SizedBox(height: Space.s4),
-        ],
+            entry(
+              SelectionMoreAction.unfinish,
+              Icons.undo_rounded,
+              'Mark as unfinished',
+            ),
+            if (anyQueued)
+              entry(
+                SelectionMoreAction.dequeue,
+                Icons.remove_circle_outline_rounded,
+                'Remove from queue',
+                hint: 'The audio made so far is kept',
+              ),
+            const Divider(height: 17, indent: 24, endIndent: 24),
+            entry(
+              SelectionMoreAction.reextract,
+              Icons.refresh_rounded,
+              'Re-extract text',
+            ),
+            entry(
+              SelectionMoreAction.delete,
+              Icons.delete_outline_rounded,
+              'Delete',
+              color: error,
+            ),
+            const SizedBox(height: Space.s4),
+          ],
+        ),
       ),
     );
   },
@@ -644,16 +651,6 @@ Future<bool> confirmReextract(BuildContext context) async {
   return ok == true;
 }
 
-/// A sheet with a form that sits above the keyboard.
-Future<T?> _formSheet<T>(BuildContext context, Widget child) => showSheet<T>(
-  context,
-  safeArea: false,
-  builder: (ctx) => Padding(
-    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-    child: SafeArea(child: SingleChildScrollView(child: child)),
-  ),
-);
-
 /// "Edit details": title, author, series and the book's number in it, saved
 /// on the computer as overrides (re-extracting never undoes them). Returns
 /// the book as the computer now has it, or null when nothing was saved.
@@ -661,7 +658,7 @@ Future<DocSummary?> showEditDetailsSheet(
   BuildContext context,
   KotobaApi api,
   DocSummary doc,
-) => _formSheet(context, _EditDetails(api: api, doc: doc));
+) => showFormSheet(context, _EditDetails(api: api, doc: doc));
 
 class _EditDetails extends StatefulWidget {
   const _EditDetails({required this.api, required this.doc});
@@ -865,7 +862,7 @@ Future<String?> showAddToCollectionSheet(
 }) {
   final ids = [for (final d in docs) d.id];
   final single = ids.length == 1;
-  return _formSheet<String>(
+  return showFormSheet<String>(
     context,
     _CollectionsSheet(
       key: const Key('add-to-collection'),
@@ -908,7 +905,7 @@ Future<void> showManageCollectionsSheet(
   BuildContext context,
   PhoneCollections collections, {
   Future<List<PhoneCollection>> Function()? readComputer,
-}) => _formSheet<void>(
+}) => showFormSheet<void>(
   context,
   _CollectionsSheet(
     key: const Key('manage-collections'),

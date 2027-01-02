@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_message.dart';
 import '../deps.dart';
 import '../logic/export_chapters.dart';
 import '../logic/labels.dart';
@@ -133,40 +134,42 @@ Future<void> showSaveSheet(
   final pick = await showSheet<BookAction>(
     context,
     isScrollControlled: false,
-    builder: (ctx) => Column(
-      key: const Key('save-sheet'),
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(Space.s9, 0, Space.s9, Space.s4),
-          child: Text(
-            'Save as audio file',
-            style: Theme.of(ctx).textTheme.titleLarge,
+    builder: (ctx) => SingleChildScrollView(
+      child: Column(
+        key: const Key('save-sheet'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Space.s9, 0, Space.s9, Space.s4),
+            child: Text(
+              'Save as audio file',
+              style: Theme.of(ctx).textTheme.titleLarge,
+            ),
           ),
-        ),
-        for (final a in saves)
-          ListTile(
-            key: Key('save-${a.name}'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
-            leading: Icon(switch (a) {
-              BookAction.saveChapters => Icons.playlist_play_rounded,
-              _ => Icons.audio_file_outlined,
-            }),
-            title: Text(switch (a) {
-              BookAction.saveM4b => 'Audiobook file (M4B)',
-              BookAction.saveMp3 => 'MP3',
-              _ => 'Some chapters',
-            }),
-            subtitle: switch (bookActionBlocked(context, a)) {
-              final why? => Text(why),
-              null => null,
-            },
-            enabled: bookActionBlocked(context, a) == null,
-            onTap: () => Navigator.pop(ctx, a),
-          ),
-        const SizedBox(height: Space.s4),
-      ],
+          for (final a in saves)
+            ListTile(
+              key: Key('save-${a.name}'),
+              contentPadding: const EdgeInsets.symmetric(horizontal: Space.s9),
+              leading: Icon(switch (a) {
+                BookAction.saveChapters => Icons.playlist_play_rounded,
+                _ => Icons.audio_file_outlined,
+              }),
+              title: Text(switch (a) {
+                BookAction.saveM4b => 'Audiobook file (M4B)',
+                BookAction.saveMp3 => 'MP3',
+                _ => 'Some chapters',
+              }),
+              subtitle: switch (bookActionBlocked(context, a)) {
+                final why? => Text(why),
+                null => null,
+              },
+              enabled: bookActionBlocked(context, a) == null,
+              onTap: () => Navigator.pop(ctx, a),
+            ),
+          const SizedBox(height: Space.s4),
+        ],
+      ),
     ),
   );
   if (pick != null && context.mounted) {
@@ -215,13 +218,17 @@ void _goToDownloads(NavigatorState nav) {
   homeTab.value = kDownloadsTab;
 }
 
-void _say(BuildContext context, String text, {bool withView = false}) {
-  final messenger = ScaffoldMessenger.of(context);
+void _say(BuildContext context, String text) => _sayer(context)(text);
+
+/// Says things with "View" on the player screen ([context]), or on the screen
+/// that is open when the player is closed by then.
+void Function(String text) _sayer(BuildContext context) {
   // The player screen's own messenger (the snackbar goes with the screen).
+  final messenger = ScaffoldMessenger.of(context);
   // The navigator is looked up now: "View" closes the screen.
   final nav = Navigator.of(context);
-  messenger
-    ..hideCurrentSnackBar()
+  return (text) => messengerAfter(messenger)
+    ?..hideCurrentSnackBar()
     ..showSnackBar(
       messageSnackBar(
         text,
@@ -252,16 +259,16 @@ Future<void> _setFinished(
       return true;
     } catch (e) {
       deps.app.noteTransportError(e);
-      messenger
-        ..hideCurrentSnackBar()
+      messengerAfter(messenger)
+        ?..hideCurrentSnackBar()
         ..showSnackBar(messageSnackBar("Couldn't reach your computer"));
       return false;
     }
   }
 
   if (!await set(finished)) return;
-  messenger
-    ..hideCurrentSnackBar()
+  messengerAfter(messenger)
+    ?..hideCurrentSnackBar()
     ..showSnackBar(
       messageSnackBar(
         finished ? 'Marked as finished' : 'Marked as unfinished',
@@ -274,13 +281,13 @@ Future<void> _setFinished(
 /// "Download to this phone": saves the book part by part as the computer
 /// makes it (the same as the Library's multi-select Download).
 Future<void> _download(BuildContext context, PlayerController c) async {
+  final say = _sayer(context);
   await Deps.of(context).downloads.startBook(_docOf(c));
-  if (!context.mounted) return;
-  _say(context, 'Downloading to this phone', withView: true);
+  say('Downloading to this phone');
 }
 
 /// "Save as audiobook file / MP3": takes a finished file of that format from
-/// the computer when there is one, otherwise asks it to prepare one. With
+/// the computer when there is one that still matches the book, otherwise asks it to prepare one. With
 /// [chapters] the same for a file of only those.
 Future<void> _saveAsFile(
   BuildContext context,
@@ -294,6 +301,7 @@ Future<void> _saveAsFile(
     _say(context, 'Connect to your computer first');
     return;
   }
+  final say = _sayer(context);
   final doc = _docOf(c);
   final ids = chapters?.map((x) => x.id).toList();
   try {
@@ -302,27 +310,18 @@ Future<void> _saveAsFile(
     for (final e in exports) {
       if ((e.format ?? '') != fmt) continue;
       if (!_sameChapters(e.chapterIds, ids)) continue;
+      if (e.outdated) continue;
       if (deps.downloads.forExport(e.jobId) != null) {
-        if (context.mounted) {
-          _say(context, 'Already on this phone', withView: true);
-        }
+        say('Already on this phone');
         return;
       }
       if (e.isDone && !e.removedFromComputer) {
         unawaited(deps.downloads.start(doc, e));
-        if (context.mounted) {
-          _say(
-            context,
-            'Downloading the ${formatShort(fmt)} file',
-            withView: true,
-          );
-        }
+        say('Downloading the ${formatShort(fmt)} file');
         return;
       }
       if (e.isActive) {
-        if (context.mounted) {
-          _say(context, 'Already being prepared', withView: true);
-        }
+        say('Already being prepared');
         return;
       }
     }
@@ -340,20 +339,14 @@ Future<void> _saveAsFile(
             : chaptersLabel([for (final x in chapters) x.position]),
       ),
     );
-    if (context.mounted) {
-      _say(
-        context,
-        ids == null
-            ? 'Preparing your audiobook — follow it in Downloads'
-            : 'Preparing your chapters — follow it in Downloads',
-        withView: true,
-      );
-    }
+    say(
+      ids == null
+          ? 'Preparing your audiobook — follow it in Downloads'
+          : 'Preparing your chapters — follow it in Downloads',
+    );
   } catch (e) {
     deps.app.noteTransportError(e);
-    if (context.mounted) {
-      _say(context, 'Could not start preparing the audiobook');
-    }
+    say('Could not start preparing the audiobook');
   }
 }
 

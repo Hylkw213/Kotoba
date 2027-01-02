@@ -229,12 +229,12 @@ export function BookSearch() {
                     onClick={() => jumpTo(hit)}
                   >
                     <span className="book-search-hit-meta">
-                      <span className="book-search-hit-chapter">{hit.chapterTitle || "Untitled"}</span>
+                      <span className="book-search-hit-chapter" dir="auto">{hit.chapterTitle || "Untitled"}</span>
                       <span className="book-search-hit-page">
                         {format === "pdf" ? `p. ${hit.page + 1}` : `Section ${hit.page + 1}`}
                       </span>
                     </span>
-                    <span className="book-search-hit-quote">
+                    <span className="book-search-hit-quote" dir="auto">
                       {quote.truncatedBefore && "…"}
                       {quote.before}
                       <mark>{quote.match}</mark>

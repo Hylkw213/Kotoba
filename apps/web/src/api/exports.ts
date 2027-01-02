@@ -56,6 +56,9 @@ export interface ExportListItem {
   chapters_label?: string | null;
   /** Which part was in which voice (`MixedVoices.mix_id`); null = one voice. */
   mix_id?: string | null;
+  /** The book reads something else by now (its text, title, language,
+   * voice, or what is skipped): not the file a new export would make. */
+  outdated?: boolean;
   size_bytes: number | null;
   filename: string | null;
   created_at: string;

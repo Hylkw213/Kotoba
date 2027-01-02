@@ -36,3 +36,14 @@ Future<T?> showSheet<T>(
     },
   );
 }
+
+/// A sheet with a form ([showSheet]): it sits above the keyboard, and scrolls
+/// when that leaves too little room for it.
+Future<T?> showFormSheet<T>(BuildContext context, Widget child) => showSheet<T>(
+  context,
+  safeArea: false,
+  builder: (ctx) => Padding(
+    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+    child: SafeArea(child: SingleChildScrollView(child: child)),
+  ),
+);

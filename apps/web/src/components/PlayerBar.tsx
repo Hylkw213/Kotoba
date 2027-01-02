@@ -519,7 +519,7 @@ export function PlayerBar({
               <Cover square size="lg" />
             )}
             <div className="player-bar-meta">
-              <span className="player-bar-title" title={shown?.title}>
+              <span className="player-bar-title" dir="auto" title={shown?.title}>
                 {shown?.title ?? "Nothing playing"}
               </span>
               {subText ? (
@@ -713,11 +713,11 @@ export function PlayerBar({
           <>
             <CoverThumb square size="lg" src={docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} />
             <div className="player-bar-meta">
-              <span className="player-bar-title" title={doc.title}>
+              <span className="player-bar-title" dir="auto" title={doc.title}>
                 {doc.title}
               </span>
               {chapterLine && (
-                <span className="player-bar-sub" title={chapterLine}>
+                <span className="player-bar-sub" title={chapterLine} dir="auto">
                   {chapterLine}
                 </span>
               )}

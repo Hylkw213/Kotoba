@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/ui/ui.dart';
 
@@ -58,6 +59,34 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(answer, isFalse);
+  });
+
+  testWidgets('a Hebrew title keeps its "!" at its end, on the left', (
+    tester,
+  ) async {
+    expect(ownDirection('The Mill (part 1)!'), 'The Mill (part 1)!');
+    await tester.pumpWidget(
+      _host(
+        (context) => const ItemRow(cover: SizedBox(), title: 'שלום!', meta: ''),
+      ),
+    );
+    final title = tester.renderObject<RenderParagraph>(
+      find.textContaining('שלום', findRichText: true),
+    );
+    final text = title.text.toPlainText();
+    double left(String s) => title
+        .getBoxesForSelection(
+          TextSelection(
+            baseOffset: text.indexOf(s),
+            extentOffset: text.indexOf(s) + 1,
+          ),
+        )
+        .single
+        .left;
+    expect(left('!'), lessThan(left('ם')));
+    expect(left('ם'), lessThan(left('ש')));
+    // It still starts at the side where the others do.
+    expect(title.textDirection, TextDirection.ltr);
   });
 
   testWidgets('showTextInputDialog returns the trimmed text', (tester) async {
@@ -121,6 +150,30 @@ void main() {
     await tester.tap(find.text('sheet'));
     await tester.pumpAndSettle();
     expect(find.text('in the sheet'), findsOneWidget);
+  });
+
+  testWidgets('showFormSheet: above the keyboard, and what does not fit '
+      'scrolls', (tester) async {
+    tester.view.physicalSize = const Size(780, 360);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      _host(
+        (context) => TextButton(
+          onPressed: () => showFormSheet<void>(
+            context,
+            const Column(children: [SizedBox(height: 200), Text('the end')]),
+          ),
+          child: const Text('open'),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('the end'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.text('the end')).bottom, lessThan(161));
   });
 
   testWidgets('PlayButton: play, pause, and a spinner while busy', (

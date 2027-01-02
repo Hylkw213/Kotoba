@@ -3,6 +3,7 @@ import * as api from "../api/client";
 import { useReaderStore } from "../store/reader";
 import { getDesktopBridge } from "../lib/desktop";
 import { saveLibraryFolder } from "../lib/libraryFolder";
+import { errorMessage } from "../lib/useAsyncAction";
 import { type SettingsSaver, useSettingsSaver } from "../lib/useSettingsSaver";
 import { EngineVoicePicker } from "./EngineVoicePicker";
 import {
@@ -130,7 +131,7 @@ function LibrarySetting({ saver }: { saver: SettingsSaver }) {
     try {
       await saveLibraryFolder(value, { saveSettings, loadLibrary });
     } catch (err) {
-      setLibraryError(String(err));
+      setLibraryError(errorMessage(err));
     } finally {
       setLibrarySaving(false);
     }

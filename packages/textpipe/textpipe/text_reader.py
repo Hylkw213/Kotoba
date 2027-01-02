@@ -18,6 +18,7 @@ from pathlib import Path
 from . import aozora
 from .generated_book import BookFileError, GeneratedBook, read_limited, remove_control_chars
 from .language import cjk_chapter, join_lines
+from .legacy_encoding import decode_legacy
 
 _NOT_TEXT = "This isn't a text file (it contains binary data)"
 
@@ -89,6 +90,8 @@ def _decode(data: bytes) -> str:
             return text
     if (chinese := _decode_chinese(data)) is not None:
         return chinese
+    if (legacy := decode_legacy(data)) is not None:
+        return legacy
     try:
         return data.decode("cp1252")
     except UnicodeDecodeError:
@@ -97,7 +100,7 @@ def _decode(data: bytes) -> str:
 
 def decode_text(data: bytes) -> str:
     """The text of ``data``: UTF-8, UTF-16/32 with a byte order mark,
-    Shift-JIS/EUC-JP, GBK/Big5, or else Windows-1252. Raises ``BookFileError`` when it
+    Shift-JIS/EUC-JP, GBK/Big5, one of ``legacy_encoding``, or else Windows-1252. Raises ``BookFileError`` when it
     isn't text at all."""
     text = _decode(data)
     if _is_binary(text):
@@ -199,7 +202,29 @@ def _groups(text: str) -> list[_Group]:
 
 def _is_title_line(text: str) -> bool:
     """A short line that could be the title below "CHAPTER I"."""
-    return len(text) <= 70 and text[-1] not in ".,;:!?\"'”’" and (text[0].isupper() or text[0].isdigit())
+    return len(text) <= 70 and text[-1] not in ".,;:!?\"'”’。、，；：！？」』" and (text[0].isupper() or text[0].isdigit())
+
+
+_SMALL_WORDS = frozenset(
+    "a an and as at but by for from in into nor of off on or over the to up upon with "
+    "de der des die das du e el en et het la las le les los of op und van von y".split()
+)
+_IN_WHICH_RE = re.compile(r"(?:in which|wherein|containing|concerning|showing)\b", re.IGNORECASE)
+
+
+def _is_sentence(text: str) -> bool:
+    """Is this line below "Chapter 1" the start of the text? It ends as a
+    sentence does, and isn't written as a title is: "The Boy Who Lived.",
+    "In which a house is built."."""
+    end = text.rstrip("\"'”’»)」』 ")[-1:]
+    if end in "。！？":
+        return True
+    words = re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)*", text)
+    return (
+        end in ".,;!?…"
+        and not _IN_WHICH_RE.match(text)
+        and any(w[0].islower() and w not in _SMALL_WORDS for w in words)
+    )
 
 
 def _is_capitals(text: str) -> bool:
@@ -240,6 +265,50 @@ def _wrap_width(groups: list[_Group]) -> int | None:
             total += 1
             full += len(line) + 1 + len(following.split()[0]) > width * 0.85
     return width if total and full >= total * 0.5 else None
+
+
+# Less text than this below each heading is a list of chapters with a line
+# about each.
+_MIN_CHAPTER_CHARS = 150
+
+
+def _split_at_headings(groups: list[_Group]) -> list[_Group]:
+    """With a chapter's text directly below its heading, and maybe the next
+    chapter directly below that: a group for each, as if there were blank
+    lines. A bare "Chapter 1" keeps its text: that can start with a title."""
+    width = _wrap_width(groups)
+
+    def cut_off(line: str, following: str) -> bool:
+        return width is not None and len(line) + 1 + len(following.split()[0]) > width * 0.85
+
+    out: list[_Group] = []
+    for g in groups:
+        lines = g.lines
+        numbered = [_numbered_heading(line) for line in lines]
+        starts: list[int] = []
+        for k in range(len(lines) - 2, -1, -1):
+            heading, below = numbered[k], lines[k + 1].strip()
+            if heading is None or (k and cut_off(lines[k - 1], lines[k]) and lines[k - 1][-1] not in ".!?…\"”’»"):
+                continue
+            if numbered[k + 1]:
+                if heading[0] and starts[:1] == [k + 1]:
+                    starts.insert(0, k)  # "Part 2" above "Chapter 5"
+            elif not below[0].islower() and not cut_off(lines[k], below):
+                starts.insert(0, k)
+        ends = [*starts[1:], len(lines)]
+        texts = [lines[k + 1 : end] for k, end in zip(starts, ends)]
+        if len(starts) > 1 and sum(len(line) for text in texts for line in text) < _MIN_CHAPTER_CHARS * len(starts):
+            starts = []
+        pieces = [lines[: starts[0]]] if starts else [lines]
+        for k, text in zip(starts, texts):
+            heading = numbered[k]
+            if heading and not heading[1] and any(map(_is_sentence, text)) and (len(text) > 1 or len(text[0]) > 50):
+                pieces += [lines[k : k + 1], text]
+            else:
+                pieces.append([lines[k], *text])
+        pieces = [piece for piece in pieces if piece]
+        out += [_Group(piece, 1 if n else g.blank_before) for n, piece in enumerate(pieces)]
+    return out
 
 
 def _join(lines: list[str]) -> str:
@@ -310,6 +379,7 @@ class TextBook(GeneratedBook):
         # Paragraphs marked by an indented first line only, in a file that
         # (nearly) has no blank lines.
         indented = wrapped and len(groups) * 50 < n_lines
+        groups = _split_at_headings(groups)
         headings = self._find_headings(groups)
         has_parts = any(h[0] == 2 for h in headings.values()) and any(h[0] == 3 for h in headings.values())
 
@@ -403,10 +473,16 @@ class TextBook(GeneratedBook):
                     )
                     found[i] = (level, 1, 2 if merge else 1)
                 elif bare:
-                    short = len(g.lines) <= 3 and all(len(x.strip()) <= 70 for x in g.lines)
+                    short = (
+                        len(g.lines) <= 3
+                        and all(len(x.strip()) <= 70 for x in g.lines)
+                        and not _is_sentence(" ".join(x.strip() for x in g.lines[1:]))
+                    )
                     found[i] = (level, len(g.lines) if short else 1, 1)
                 elif len(g.lines) == 2 and len(g.text) <= 120 and len(g.lines[1].strip()) <= 50:
-                    found[i] = (level, 2, 1)  # a title that didn't fit on one line
+                    # a title that didn't fit on one line, or the first line of the text
+                    second = g.lines[1].strip()
+                    found[i] = (level, 1 if _is_sentence(second) and not second[0].islower() else 2, 1)
                 continue
             if len(g.lines) > 1:
                 continue

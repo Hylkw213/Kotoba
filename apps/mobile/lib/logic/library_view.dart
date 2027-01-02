@@ -3,6 +3,7 @@ import '../player/logic/sync_decision.dart' show parseDesktopTime;
 import '../protocol/models.dart';
 import 'download_text.dart' show wholePercent;
 import 'history.dart';
+import 'name_order.dart';
 import 'search_fold.dart';
 
 enum LibrarySort {
@@ -145,7 +146,7 @@ bool _matchesAll(String folded, List<String> words) =>
 /// are still being prepared always come last.
 ///
 /// - recent: last activity (desktop or phone) first, then the rest as given
-/// - title: A-Z, ignoring case
+/// - title: A-Z ([nameOrder])
 /// - progress: books in progress (most read first), then not started, then
 ///   finished ones
 List<DocSummary> sortDocs(
@@ -180,8 +181,8 @@ List<DocSummary> sortDocs(
       ];
       return [...timed, ...untimed, ...rest];
     case LibrarySort.title:
-      int byTitle(DocSummary a, DocSummary b) =>
-          a.title.toLowerCase().compareTo(b.title.toLowerCase());
+      final names = nameOrder();
+      int byTitle(DocSummary a, DocSummary b) => names(a.title, b.title);
       return [...ready..sort(byTitle), ...rest..sort(byTitle)];
     case LibrarySort.progress:
       int rank(DocSummary d) =>
@@ -226,25 +227,23 @@ class DocGroup {
   final List<DocSummary> docs;
 }
 
-int _cmp(String a, String b) => a.toLowerCase().compareTo(b.toLowerCase());
-
-int _bySeriesOrder(DocSummary a, DocSummary b) {
+int _bySeriesOrder(DocSummary a, DocSummary b, Comparator<String> names) {
   final ai = a.seriesIndex ?? double.infinity;
   final bi = b.seriesIndex ?? double.infinity;
   if (ai != bi) return ai < bi ? -1 : 1;
-  return _cmp(a.title, b.title);
+  return names(a.title, b.title);
 }
 
-int _byAuthorOrder(DocSummary a, DocSummary b) {
+int _byAuthorOrder(DocSummary a, DocSummary b, Comparator<String> names) {
   final sa = a.series != null && a.series!.isNotEmpty;
   final sb = b.series != null && b.series!.isNotEmpty;
   if (sa != sb) return sa ? -1 : 1;
   if (sa) {
-    final c = _cmp(a.series!, b.series!);
+    final c = names(a.series!, b.series!);
     if (c != 0) return c;
-    return _bySeriesOrder(a, b);
+    return _bySeriesOrder(a, b, names);
   }
-  return _cmp(a.title, b.title);
+  return names(a.title, b.title);
 }
 
 /// Sections for the author / series sorts: by author (then series, then
@@ -271,8 +270,12 @@ List<DocGroup> groupDocs(List<DocSummary> docs, LibrarySort sort) {
   }
   Comparator<DocSummary> readyFirst(Comparator<DocSummary> order) =>
       (a, b) => a.isReady != b.isReady ? (a.isReady ? -1 : 1) : order(a, b);
-  final order = readyFirst(byAuthor ? _byAuthorOrder : _bySeriesOrder);
-  final keys = groups.keys.toList()..sort(_cmp);
+  final names = nameOrder();
+  final order = readyFirst(
+    (a, b) =>
+        byAuthor ? _byAuthorOrder(a, b, names) : _bySeriesOrder(a, b, names),
+  );
+  final keys = groups.keys.toList()..sort(names);
   return [
     for (final k in keys) DocGroup(k, groups[k]!..sort(order)),
     if (unknown.isNotEmpty)
@@ -280,7 +283,9 @@ List<DocGroup> groupDocs(List<DocSummary> docs, LibrarySort sort) {
         byAuthor ? unknownAuthor : noSeries,
         unknown..sort(
           readyFirst(
-            byAuthor ? _byAuthorOrder : (a, b) => _cmp(a.title, b.title),
+            (a, b) => byAuthor
+                ? _byAuthorOrder(a, b, names)
+                : names(a.title, b.title),
           ),
         ),
       ),

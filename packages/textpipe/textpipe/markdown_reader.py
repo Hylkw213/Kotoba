@@ -20,13 +20,38 @@ from .generated_book import CODE_CLASS, GeneratedBook, read_limited
 from .text_reader import decode_text
 
 _FRONT_MATTER_RE = re.compile(r"\A---[ \t]*\n(.*?)\n(?:---|\.\.\.)[ \t]*(?:\n|\Z)", re.DOTALL)
-_FRONT_MATTER_FIELD_RE = re.compile(r"^(title|author|lang|language):[ \t]*(\S.*)$", re.IGNORECASE | re.MULTILINE)
+# With the lines that belong to it: indented, or items of a list.
+_FRONT_MATTER_FIELD_RE = re.compile(
+    r"^(title|author|lang|language):(.*(?:\n(?:[ \t]+\S.*|-[ \t].*|[ \t]*$))*)", re.IGNORECASE | re.MULTILINE
+)
+_YAML_BLOCK_RE = re.compile(r"[>|][-+\d]*")  # the text is on the lines below
+_YAML_NAME_RE = re.compile(r"(?:-[ \t]+)?name:[ \t]+(.+)", re.IGNORECASE)
+_YAML_ITEM_RE = re.compile(r"-[ \t]+(?!\w+:(?:\s|$))(.+)")
 _FOOTNOTE_REF_RE = re.compile(r"\[\^[^\]\s]+\](?!:)")
 _FOOTNOTE_RE = re.compile(r"\[\^[^\]\s]+\]:\s*")
 _SHORT_FOOTNOTE_RE = re.compile(r"^( {0,3}\[\^[^\]\s]+\]):(?=\s)", re.MULTILINE)
 _TASK_RE = re.compile(r"\s*\[[ xX]\]\s+")
 
 _BLOCKS = ("p", "ul", "ol", "pre", "table", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6")
+
+
+def _front_matter_text(value: str) -> str:
+    first, *rest = (line.strip() for line in value.split("\n"))
+    lines = rest if _YAML_BLOCK_RE.fullmatch(first) else [first, *rest]
+    return " ".join(" ".join(lines).split()).strip("\"'")
+
+
+def _front_matter_names(value: str) -> list[str]:
+    """One name, or a list: ``[Anna, Ben]``, ``- Anna``, ``- name: Anna``."""
+    first, *rest = (line.strip() for line in value.split("\n"))
+    if first.startswith("[") and first.endswith("]"):
+        names = first[1:-1].split(",")
+    elif first:
+        names = [value]
+    else:
+        found = [m for line in rest if (m := _YAML_NAME_RE.match(line))]
+        names = [m[1] for m in found or map(_YAML_ITEM_RE.match, rest) if m] or [value]
+    return [name for n in names if (name := _front_matter_text(n))]
 
 
 def _code_block(self, tokens, idx, options, env) -> str:
@@ -49,8 +74,10 @@ class MarkdownBook(GeneratedBook):
         if front:
             text = text[front.end() :]
             for name, value in _FRONT_MATTER_FIELD_RE.findall(front[1]):
-                key = {"title": "title", "author": "creator"}.get(name.lower(), "language")
-                self.dc[key] = [value.strip().strip("\"'")]
+                if name.lower() == "author":
+                    self.dc["creator"] = _front_matter_names(value)
+                elif value := _front_matter_text(value):
+                    self.dc["title" if name.lower() == "title" else "language"] = [value]
 
         # "[^1]: Smith." would be taken for the address of a link.
         text = _SHORT_FOOTNOTE_RE.sub(r"\1&#58;", text)

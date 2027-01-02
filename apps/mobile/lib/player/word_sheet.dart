@@ -481,6 +481,8 @@ class _InSentenceState extends State<_InSentence> {
       h?.after ?? translation,
       _whole ? null : _long,
     );
+    // Its parts go together in the direction of the translation.
+    final own = ownDirection(translation) != translation;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -497,7 +499,7 @@ class _InSentenceState extends State<_InSentence> {
           ),
         Text.rich(
           TextSpan(
-            text: before,
+            text: own ? '\u2068$before' : before,
             children: [
               if (h != null) ...[
                 TextSpan(
@@ -508,7 +510,7 @@ class _InSentenceState extends State<_InSentence> {
                   ),
                 ),
               ],
-              TextSpan(text: after),
+              TextSpan(text: own ? '$after\u2069' : after),
               if (machine) const TextSpan(text: ' (machine translation)'),
             ],
           ),
@@ -665,11 +667,11 @@ class _Example extends StatelessWidget {
     padding: const EdgeInsets.only(bottom: Space.s3),
     child: Text.rich(
       TextSpan(
-        text: text,
+        text: ownDirection(text),
         style: Theme.of(context).textTheme.bodyLarge,
         children: [
           if (means case final m? when m.isNotEmpty)
-            TextSpan(text: '\n$m', style: _quiet(context)),
+            TextSpan(text: '\n${ownDirection(m)}', style: _quiet(context)),
         ],
       ),
     ),

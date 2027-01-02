@@ -1,16 +1,24 @@
 // The Library's book menu, bulk actions and shelves, on par with the
 // desktop's library page.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/app.dart';
 import 'package:kotoba_companion/logic/library_view.dart';
+import 'package:kotoba_companion/player/book_actions.dart';
+import 'package:kotoba_companion/player/player_controller.dart';
+import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/screens/book_menu.dart';
 import 'package:kotoba_companion/screens/downloads_screen.dart';
 import 'package:kotoba_companion/state/home_tab.dart'
     show homeTab, kDownloadsTab, kLibraryTab;
 import 'package:kotoba_companion/state/app_state.dart';
+import 'package:kotoba_companion/storage/download.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'player_test.dart' show FakeBackend;
 import 'widget_test.dart' show FakeApi, makeDeps, showComputer;
 
 DocSummary book(
@@ -60,6 +68,17 @@ class _Api extends FakeApi {
     return docs;
   }
 
+  /// A computer that takes long to answer, or doesn't.
+  Completer<void>? answer;
+  @override
+  Future<List<ExportItem>> listExports(
+    String docId, {
+    bool partial = false,
+  }) async {
+    await answer?.future;
+    return const [];
+  }
+
   int lists = 0;
   bool failLists = false;
 
@@ -75,6 +94,7 @@ class _Api extends FakeApi {
   Future<DesktopQueue> desktopQueue() async => queue;
   @override
   Future<DocSummary> setFinished(String docId, bool finished) async {
+    await answer?.future;
     calls.add('finished $docId $finished');
     docs = [
       for (final d in docs)
@@ -276,6 +296,60 @@ void main() {
       await t.pumpAndSettle();
       expect(api.calls, ['finished a true', 'finished a false']);
     });
+
+    for (final (action, said) in [
+      (BookAction.finish, "Couldn't reach your computer"),
+      (BookAction.saveMp3, 'Could not start preparing the audiobook'),
+    ]) {
+      testWidgets('${action.name} that fails after the player was left still '
+          'says so', (t) async {
+        final (_, api) = await open(t, _Api([book('a')]));
+        api.answer = Completer();
+        final c = PlayerController(
+          download: Download(
+            exportId: 'e1',
+            docId: 'a',
+            docTitle: 'Book a',
+            format: 'm4b',
+            filename: 'm.m4b',
+            path: '/nonexistent/m.m4b',
+            sizeBytes: 1,
+            downloadedAt: DateTime(2026),
+          ),
+          backend: FakeBackend(),
+          store: PlayerStore(await SharedPreferences.getInstance()),
+        );
+        addTearDown(c.close);
+        // A page with a messenger of its own, as the player has.
+        final nav = t.state<NavigatorState>(find.byType(Navigator).first);
+        late BuildContext page;
+        unawaited(
+          nav.push(
+            MaterialPageRoute<void>(
+              builder: (_) => ScaffoldMessenger(
+                child: Scaffold(
+                  body: Builder(
+                    builder: (context) {
+                      page = context;
+                      return const Text('The player');
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        unawaited(runBookAction(page, c, action, show: (_, _) async {}));
+        nav.pop();
+        await t.pumpAndSettle();
+        expect(find.text('The player'), findsNothing);
+        api.answer!.completeError(ApiException(502, 'gone'));
+        await t.pumpAndSettle();
+        expect(find.text(said), findsOneWidget);
+        await t.pumpAndSettle(const Duration(seconds: 5));
+      });
+    }
 
     testWidgets('what is deleted on the computer goes from its open page', (
       t,

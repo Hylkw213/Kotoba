@@ -15,6 +15,7 @@ import '../state/upload_manager.dart';
 import '../storage/stores.dart';
 import '../logic/history.dart';
 import '../logic/library_view.dart';
+import '../logic/search_fold.dart';
 import '../player/player_entry.dart';
 import '../player/player_host.dart' show PlayerHost;
 import '../theme/tokens.dart';
@@ -466,12 +467,12 @@ class _LibraryScreenState extends BookListState<LibraryScreen> {
     );
     // Files on their way to the computer lead "All" (not a shelf: the
     // computer hasn't read them yet), and a search finds them by name.
-    final q = searched.toLowerCase();
+    final q = foldForSearch(searched);
     final sending = shelf != null || audio != AudioFilter.all
         ? const <UploadItem>[]
         : [
             for (final i in deps.uploads.waiting)
-              if (q.isEmpty || i.name.toLowerCase().contains(q)) i,
+              if (q.isEmpty || foldForSearch(i.name).contains(q)) i,
           ];
     // Continue goes with the audio filter, not with a shelf.
     final cont = searching || shelf != null

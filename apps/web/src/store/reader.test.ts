@@ -306,6 +306,21 @@ describe("onLibraryExtractProgress / onLibraryExtractDone / onLibraryExtractFail
     expect(useReaderStore.getState().extraction).toBeNull();
   });
 
+  it("a folder being read in changes the store a few times, not at every event", async () => {
+    const ids = Array.from({ length: 50 }, (_, i) => `doc-${i}`);
+    useReaderStore.setState({ documents: ids.map((id) => ({ ...baseDoc, id })) });
+    let changes = 0;
+    const stop = useReaderStore.subscribe(() => changes++);
+    for (const pct of [0, 50, 100]) for (const id of ids) useReaderStore.getState().onLibraryExtractProgress(id, "blocks", pct);
+    // This one is done before its last stage was shown: that one is old now.
+    useReaderStore.getState().onLibraryExtractFailed("doc-7", "boom");
+    await vi.waitFor(() => expect(useReaderStore.getState().documents[49].extract_pct).toBe(100));
+    stop();
+    expect(changes).toBeLessThan(6);
+    expect(useReaderStore.getState().documents.filter((d) => d.extract_pct === 100)).toHaveLength(49);
+    expect(useReaderStore.getState().documents[7].extract_stage).toBeNull();
+  });
+
   it("onLibraryExtractDone refetches the document and clears extraction fields via the refetched row", async () => {
     const stem = {
       ...baseDoc,
@@ -726,6 +741,23 @@ describe("refreshSynthesisProgress", () => {
     await vi.waitFor(() => expect(Object.keys(useReaderStore.getState().synthesisProgress)).toHaveLength(100));
     stop();
     expect(changes).toBeLessThan(5);
+  });
+
+  it("keeps the answers that come after the store was updated", async () => {
+    const answer: Record<string, () => void> = {};
+    globalThis.fetch = vi.fn(
+      (url: string) =>
+        new Promise<Response>((resolve) => {
+          answer[url.split("/")[3]] = () => resolve(new Response(JSON.stringify(progress), { status: 200 }));
+        }),
+    ) as unknown as typeof fetch;
+    const ids = ["doc-1", "doc-2", "doc-3"];
+    const asked = ids.map((id) => useReaderStore.getState().refreshSynthesisProgress(id));
+    for (const [i, id] of ids.entries()) {
+      answer[id]();
+      await asked[i];
+    }
+    await vi.waitFor(() => expect(Object.keys(useReaderStore.getState().synthesisProgress).sort()).toEqual(ids));
   });
 
   it("merges into synthesisProgress without clobbering other documents' entries", async () => {
@@ -1370,6 +1402,89 @@ describe("a place heard of while the api's answer was on its way", () => {
     answer({ ...old, position_sentence_id: "s12", last_active_at: "2026-12-30T12:00:00+00:00" });
     await opening;
     expect(useReaderStore.getState().currentDoc?.position_sentence_id).toBe("s12");
+  });
+});
+
+describe("an open book that was only opened, and is in the library since", () => {
+  beforeEach(resetStore);
+  afterEach(() => vi.restoreAllMocks());
+  const once = { ...baseDoc, id: "doc-a", status: "ready" as const, ephemeral: true, position_sentence_id: "s5" };
+  const added = { ...once, ephemeral: false, position_sentence_id: "s1" };
+
+  it("is no longer said not to be, after a refresh or adding its file", async () => {
+    const client = await import("../api/client");
+    vi.spyOn(client, "listDocuments").mockResolvedValue([added]);
+    vi.spyOn(client, "uploadDocument").mockResolvedValue(added);
+    for (const act of [() => useReaderStore.getState().loadLibrary(), () => useReaderStore.getState().uploadAndTrack(new File(["x"], "a.pdf"))]) {
+      useReaderStore.setState({ currentDocId: "doc-a", currentDoc: once });
+      await act();
+      // Only that: the place on screen stays.
+      expect(useReaderStore.getState().currentDoc).toMatchObject({ ephemeral: false, position_sentence_id: "s5" });
+    }
+  });
+
+  it("stays as it is while it isn't, also when an older list comes in late", async () => {
+    const client = await import("../api/client");
+    vi.spyOn(client, "listDocuments").mockResolvedValue([once]);
+    useReaderStore.setState({ currentDocId: "doc-a", currentDoc: once });
+    await useReaderStore.getState().loadLibrary();
+    expect(useReaderStore.getState().currentDoc).toBe(once);
+    const kept = { ...once, ephemeral: false };
+    useReaderStore.setState({ currentDoc: kept });
+    await useReaderStore.getState().loadLibrary();
+    expect(useReaderStore.getState().currentDoc).toBe(kept);
+  });
+});
+
+describe("an open book that is changed on the phone or with the command", () => {
+  beforeEach(resetStore);
+  beforeEach(resetOwnPositionWrite);
+  afterEach(() => vi.restoreAllMocks());
+  const open = { ...baseDoc, id: "doc-a", status: "ready" as const, engine_id: "kokoro", voice_id: "af_heart", position_sentence_id: "s5" };
+  const load = () => useReaderStore.getState().loadLibrary();
+
+  it("takes over its voice, title and finished, and keeps its place", async () => {
+    const client = await import("../api/client");
+    vi.spyOn(client, "listDocuments").mockResolvedValue([{ ...open, voice_id: "bm_lewis", title: "New", finished: true, position_sentence_id: "s1" }]);
+    useReaderStore.setState({ currentDocId: "doc-a", currentDoc: open });
+    await load();
+    expect(useReaderStore.getState().currentDoc).toEqual({ ...open, voice_id: "bm_lewis", title: "New", finished: true });
+  });
+
+  it("keeps a voice chosen here while the list was on its way", async () => {
+    const client = await import("../api/client");
+    let answer!: (docs: Document[]) => void;
+    vi.spyOn(client, "listDocuments").mockReturnValue(new Promise((r) => (answer = r)));
+    vi.spyOn(client, "updateDocumentSettings").mockResolvedValue({ ...open, voice_id: "bm_lewis" });
+    useReaderStore.setState({ currentDocId: "doc-a", currentDoc: open });
+    const loading = load();
+    await useReaderStore.getState().updateSettings({ voice_id: "bm_lewis" });
+    answer([open]);
+    await loading;
+    expect(useReaderStore.getState().currentDoc?.voice_id).toBe("bm_lewis");
+  });
+
+  it("knows what the narrator leaves out when a recording is chosen", async () => {
+    const client = await import("../api/client");
+    const part = { id: "c1", skipped: false } as never;
+    vi.spyOn(client, "listDocuments").mockResolvedValue([{ ...open, engine_id: "recording", voice_id: "rec-1" }]);
+    vi.spyOn(client, "getDocumentChunks").mockResolvedValue({ chunks: [{ id: "c1", skipped: true }], readiness: {} } as never);
+    useReaderStore.setState({ currentDocId: "doc-a", currentDoc: open, text: { chapters: [] } as unknown as DocumentText, chunks: [part] });
+    await load();
+    expect(useReaderStore.getState().chunks[0].skipped).toBe(true);
+  });
+
+  it("is read in again in its new language", async () => {
+    const client = await import("../api/client");
+    const dutch = { ...open, language: "nl", language_override: "nl" };
+    vi.spyOn(client, "listDocuments").mockResolvedValue([dutch]);
+    vi.spyOn(client, "getDocument").mockResolvedValue(dutch);
+    vi.spyOn(client, "getDocumentText").mockResolvedValue({ chapters: [] } as unknown as DocumentText);
+    const chunks = vi.spyOn(client, "getDocumentChunks").mockResolvedValue({ chunks: [], readiness: {} } as never);
+    useReaderStore.setState({ currentDocId: "doc-a", currentDoc: open });
+    await load();
+    expect(chunks).toHaveBeenCalledTimes(1);
+    expect(useReaderStore.getState().currentDoc?.language).toBe("nl");
   });
 });
 

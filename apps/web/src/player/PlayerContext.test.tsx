@@ -127,12 +127,24 @@ describe("PlayerProvider context value", () => {
     (globalThis as { EventSource?: unknown }).EventSource = originalES;
     useAudioStore.getState().reset();
     useAudioStore.setState({ volume: 1 });
-    useReaderStore.setState({ currentDocId: null, currentDoc: null, text: null, chunks: [], engines: [] });
+    useReaderStore.setState({ currentDocId: null, currentDoc: null, text: null, chunks: [], engines: [], generation: null });
   });
 
   it("is ready for an open, ready document", () => {
     expect(api!.isReady).toBe(true);
     expect(container.textContent).toBe("ready");
+  });
+
+  it("Retry has the api make the failed parts again, then fetches them", async () => {
+    const calls: string[] = [];
+    vi.mocked(globalThis.fetch).mockImplementation(async (url) => {
+      calls.push(String(url));
+      return new Response('{"items":[]}', { status: 200 });
+    });
+    const fetchAgain = vi.spyOn(Prefetcher.prototype, "retryFailed").mockImplementation(() => void calls.push("fetch"));
+    await act(() => api!.retryFailed());
+    expect(calls).toEqual(["/api/generation/retry/d1", "fetch"]);
+    fetchAgain.mockRestore();
   });
 
   it("starts over at the saved place when the open book comes back with another text", async () => {

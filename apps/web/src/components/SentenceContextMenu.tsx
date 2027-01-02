@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouse
 import { sentenceText } from "../lib/bookmarks";
 import { useBookmarksStore } from "../store/bookmarks";
 import { letterAt, offsetIn } from "../lib/textPoint";
+import { sayBookmarkFailed } from "../player/bookmarkActions";
 import { usePlayer } from "../player/PlayerContext";
 import { getSentenceMap } from "../player/playerRuntime";
 import { useLearningStore } from "../store/learning";
@@ -138,7 +139,7 @@ export function useSentenceContextMenu(
             <MenuItem onSelect={run(() => useBookmarksStore.getState().openEditor({ mode: "edit", id: state.existingId! }))}>
               Edit bookmark note…
             </MenuItem>
-            <MenuItem onSelect={run(() => useBookmarksStore.getState().remove(state.existingId!))}>
+            <MenuItem onSelect={run(() => useBookmarksStore.getState().remove(state.existingId!).catch(() => sayBookmarkFailed("remove")))}>
               Remove bookmark
             </MenuItem>
           </>
@@ -147,7 +148,10 @@ export function useSentenceContextMenu(
             <MenuItem
               onSelect={run(() =>
                 docId
-                  ? useBookmarksStore.getState().add(docId, { sentence_id: state.sentenceId, end_sentence_id: state.endSentenceId })
+                  ? useBookmarksStore
+                      .getState()
+                      .add(docId, { sentence_id: state.sentenceId, end_sentence_id: state.endSentenceId })
+                      .catch(() => sayBookmarkFailed("save"))
                   : undefined,
               )}
             >

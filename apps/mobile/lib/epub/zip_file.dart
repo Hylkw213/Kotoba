@@ -15,11 +15,20 @@ class EpubProblem implements Exception {
   );
   static const tooBig = EpubProblem('This book is too big for the phone.');
   static const noText = EpubProblem('There is no text in this book.');
+  static const oldEncoding = EpubProblem(
+    'This book is in an older text encoding that only the computer can read.',
+  );
   static const notPdf = EpubProblem('This file is no PDF.');
 
   /// A PDF of pictures of pages: only the computer reads those (OCR).
   static const scanned = EpubProblem(
     'This PDF is a scan: pictures of its pages, without their text.',
+  );
+
+  /// A PDF that is encrypted. Mostly it opens without a password and only
+  /// limits printing or copying, which the computer reads.
+  static const locked = EpubProblem(
+    'This PDF is protected in a way that the phone can’t read.',
   );
 
   @override

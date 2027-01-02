@@ -11,7 +11,8 @@ typedef BookFile = ({String path, String? name, String? mime});
 /// were none. The phone reads an EPUB or PDF itself ([local]): it goes in
 /// the Library, paired or not (#344). Other files go to the computer, or
 /// wait for it; so does everything with [toComputer] (the computer's page's
-/// "Send a book"), and a scanned PDF, which only the computer can read.
+/// "Send a book"), and a PDF that is scanned or protected, which only the
+/// computer can read.
 ///
 /// [opened]: see [UploadManager.enqueue]. [problems]: files that already
 /// failed, to be told along.
@@ -24,7 +25,7 @@ Future<String?> addBooks(
   List<String> problems = const [],
 }) async {
   final sent = <String>[], here = <String>[], bad = [...problems];
-  final scans = <String>[];
+  final scans = <String>[], locked = <String>[];
   for (final (:path, :name, :mime) in files) {
     final filename = name ?? path.split('/').last;
     if (local != null &&
@@ -34,11 +35,15 @@ Future<String?> addBooks(
         here.add((await local.add(path, filename: filename)).title);
         continue;
       } on EpubProblem catch (e) {
-        if (e != EpubProblem.scanned) {
-          bad.add(e.message);
-          continue;
+        switch (e) {
+          case EpubProblem.scanned:
+            scans.add(filename);
+          case EpubProblem.locked:
+            locked.add(filename);
+          default:
+            bad.add(e.message);
+            continue;
         }
-        scans.add(filename);
       }
     }
     final problem = await uploads.enqueue(
@@ -53,6 +58,10 @@ Future<String?> addBooks(
     if (scans.isNotEmpty)
       '${scans.length == 1 ? EpubProblem.scanned.message : '${scans.length} PDFs are scans, without their text.'} '
           'Your computer can read ${scans.length == 1 ? 'it' : 'them'}.',
+    if (locked.isNotEmpty)
+      '${locked.length == 1 ? EpubProblem.locked.message : '${locked.length} PDFs are protected in a way that the phone can’t read.'} '
+          'Your computer can read ${locked.length == 1 ? 'it' : 'them'}, '
+          'unless a password is needed to open ${locked.length == 1 ? 'it' : 'them'}.',
     if (here.length == 1) 'Added ${quoted(here.single)}.',
     if (here.length > 1) 'Added ${here.length} books.',
     if (sent.isNotEmpty) uploads.addedMessage(sent),

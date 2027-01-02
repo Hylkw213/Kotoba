@@ -140,7 +140,7 @@ class _LearningAddedState extends State<LearningAdded> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          widget.book.title,
+                          ownDirection(widget.book.title),
                           style: theme.textTheme.titleMedium,
                         ),
                         if ((widget.book.author ?? '').isNotEmpty)
@@ -300,7 +300,7 @@ class _LearningAddedState extends State<LearningAdded> {
       return [
         Text(
           'Only $matched% of the sentences are in '
-          '“${r.bookTitle ?? 'the other book'}”. These don\'t look like the '
+          '“${ownDirection(r.bookTitle ?? 'the other book')}”. These don\'t look like the '
           'same book.',
           key: const Key('added-wrong'),
           style: error,
@@ -318,7 +318,7 @@ class _LearningAddedState extends State<LearningAdded> {
               r.machine
                   ? 'Ready, with a machine translation into $into.'
                   : r.covered == null
-                  ? 'Ready, with “${r.bookTitle ?? 'the other book'}” in '
+                  ? 'Ready, with “${ownDirection(r.bookTitle ?? 'the other book')}” in '
                         '$into.'
                   : 'Ready. $matched% of the sentences have their $into '
                         'under them.',

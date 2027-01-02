@@ -75,7 +75,7 @@ export function Trash() {
         <div key={doc.id} className="library-item trash-item" data-doc-id={doc.id}>
           <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} title={doc.title} />
           <div className="library-item-info">
-            <span className="library-item-title" title={doc.title}>
+            <span className="library-item-title" dir="auto" title={doc.title}>
               {doc.title}
             </span>
             <span className="library-item-meta">

@@ -18,6 +18,7 @@ import 'package:kotoba_companion/player/bookmarks_section.dart';
 import 'package:kotoba_companion/state/app_state.dart' show ConnStatus;
 import 'package:kotoba_companion/state/bookmark_repository.dart';
 import 'package:kotoba_companion/storage/bookmark_store.dart';
+import 'package:kotoba_companion/widgets/bookmark_note_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'history_test.dart' show doc;
@@ -483,6 +484,35 @@ void main() {
       expect(repo.hasPending, isFalse);
     });
 
+    test('a 404 on push keeps the bookmark of a book the phone still has; it '
+        'goes over once the computer has the book back', () async {
+      var onPhone = true;
+      final repo = BookmarkRepository(
+        store: BookmarkStore(prefs),
+        api: () => connected ? api : null,
+        onPhone: (id) => id == 'd1' && onPhone,
+      );
+      final b = repo.add('d1', here);
+      repo.setNote(b.id, 'mine');
+      repo.add('d2', here); // not on the phone
+      connected = true;
+      api.putError = ApiException(404, 'no such doc');
+      await repo.sync();
+      expect(repo.forDoc('d1').single.note, 'mine');
+      expect(repo.forDoc('d2'), isEmpty);
+      api.putError = null;
+      await repo.sync();
+      expect(api.rows[b.id]!.note, 'mine');
+      expect(repo.hasPending, isFalse);
+
+      // Removed from the phone as well: nothing is left to keep it for.
+      onPhone = false;
+      api.putError = ApiException(404, 'no such doc');
+      repo.setNote(b.id, 'again');
+      await repo.sync();
+      expect(repo.forDoc('d1'), isEmpty);
+    });
+
     test('clear forgets everything', () async {
       final repo = make()..add('d1', here);
       await repo.clear();
@@ -542,6 +572,43 @@ void main() {
       );
       expect(find.text('Call me Ishmael.'), findsOneWidget);
       expect(find.text('famous'), findsOneWidget);
+    });
+
+    testWidgets('a note can be typed and saved with the phone on its side', (
+      t,
+    ) async {
+      t.view.physicalSize = const Size(780, 360);
+      t.view.devicePixelRatio = 1;
+      t.view.viewInsets = const FakeViewPadding(bottom: 200); // the keyboard
+      addTearDown(t.view.reset);
+      SharedPreferences.setMockInitialValues({});
+      final repo = BookmarkRepository(
+        store: BookmarkStore(await SharedPreferences.getInstance()),
+        api: () => null,
+      );
+      final b = repo.add(
+        'd1',
+        BookmarkAnchor(
+          sentenceId: 'b0:s0',
+          offsetS: 0,
+          quote: 'Because of an hereditary recklessness. ' * 12,
+        ),
+      );
+      await t.pumpWidget(const MaterialApp(home: Scaffold(body: Text('page'))));
+      unawaited(showBookmarkNoteSheet(t.element(find.text('page')), repo, b));
+      await t.pumpAndSettle();
+      // The line being typed is above the keyboard; Save comes by scrolling.
+      final field = find.byKey(const Key('note-field'));
+      expect(t.getRect(field).top + 48, lessThanOrEqualTo(160));
+      await t.enterText(field, 'mine');
+      await t.pumpAndSettle();
+      final save = find.byKey(const Key('note-save'));
+      await t.ensureVisible(save);
+      await t.pumpAndSettle();
+      expect(t.getRect(save).bottom, lessThanOrEqualTo(160));
+      await t.tap(save);
+      await t.pumpAndSettle();
+      expect(repo.forDoc('d1').single.note, 'mine');
     });
 
     testWidgets('the Bookmark chip saves at the playing sentence', (t) async {

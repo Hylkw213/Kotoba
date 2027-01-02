@@ -303,6 +303,12 @@ def join_lines(text: str) -> str:
     return _LINE_END_RE.sub("", text)
 
 
+def one_line(text: str) -> str:
+    """A title or a name on one line, however it is wrapped and indented in
+    the file."""
+    return " ".join(join_lines(text).split())
+
+
 _CJK_CHAPTER_RE = re.compile(
     r"\u7b2c\s*[0-9\uff10-\uff19\u3007\u96f6\u4e00\u4e8c\u4e24\u5169\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341\u767e\u5343\u5eff\u5345]+\s*"
     r"(?P<word>[\u7ae0\u8a71\u8bdd\u56de\u90e8\u5dfb\u5377\u7bc0\u8282\u7de8\u7f16\u7bc7\u96c6])(?:(?P<rest>[\s\u3000:\uff1a\u3001\u300c\u300e\u3010].*))?"

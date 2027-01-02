@@ -112,9 +112,66 @@ async def test_whole_book_is_as_before(data_dir, client):
     assert _spoken(engine) == _texts(chunks, "ch-0", "ch-1", "ch-2", "ch-3")
     assert len(_ffprobe_chapters(job["result_path"])) == 4
     row = await _job(client.app.state.db, job_id)
-    assert set(json.loads(row["params_json"])) == {"format", "engine_id", "voice_id", "speed", "include_skippable"}
+    assert set(json.loads(row["params_json"])) == {"format", "engine_id", "voice_id", "speed", "include_skippable", "reads"}
     r = await client.get(f"/api/exports/{job_id}/download")
     assert 'filename="Alice.m4b"' in r.headers["content-disposition"]
+
+
+async def test_an_export_of_other_contents_is_outdated(data_dir, client):
+    """What is skipped, how the text is read and the title count, not only the voice."""
+    _engine, _chunks = await _book(client)
+    db = client.app.state.db
+    path = get_docs_dir() / DOC / "text.json"
+    text = json.loads(path.read_text())
+    text["blocks"][3].update(kind="reference", skippable=True)
+    path.write_text(json.dumps(text))
+    whole = await _submit_export(client, DOC)
+    await _wait_for_status(client, whole, "done")
+    part = await _submit_export(client, DOC, chapter_ids=["ch-1"])
+    await _wait_for_status(client, part, "done")
+
+    async def outdated() -> dict[str, bool]:
+        r = await client.get(f"/api/docs/{DOC}/exports?partial=true")
+        return {i["job_id"]: i["outdated"] for i in r.json()}
+
+    assert await outdated() == {whole: False, part: False}
+    await write(db, "UPDATE documents SET skip_references = 0 WHERE id = ?", (DOC,))
+    assert await outdated() == {whole: True, part: False}  # no references in that chapter
+    await write(db, "UPDATE documents SET skip_references = 1 WHERE id = ?", (DOC,))
+    assert await outdated() == {whole: False, part: False}
+    await client.patch(f"/api/docs/{DOC}/details", json={"title": "Alice in Wonderland"})  # in the file's tags
+    assert await outdated() == {whole: True, part: True}
+    await client.patch(f"/api/docs/{DOC}/details", json={"title": "Alice"})
+    assert await outdated() == {whole: False, part: False}
+
+    chunks_path = get_docs_dir() / DOC / "chunks.json"
+    chunks = json.loads(chunks_path.read_text())
+    chunks[2]["text_hash"] = "in-another-language"
+    chunks_path.write_text(json.dumps(chunks))
+    assert await outdated() == {whole: True, part: True}
+
+    again = await _submit_export(client, DOC)
+    await _wait_for_status(client, again, "done")
+    assert (await outdated())[again] is False
+    await write(db, "UPDATE documents SET voice_id = 'v2' WHERE id = ?", (DOC,))
+    assert (await outdated())[again] is True
+
+
+async def test_a_running_export_of_other_contents_is_not_given_instead(data_dir, client):
+    engine, _chunks = await _book(client)
+    engine.slow_synthesize = True
+    text_path = get_docs_dir() / DOC / "text.json"
+    text = json.loads(text_path.read_text())
+    text["blocks"][3].update(kind="reference", skippable=True)
+    text_path.write_text(json.dumps(text))
+    first = await _submit_export(client, DOC)
+    assert await _submit_export(client, DOC) == first
+    await write(client.app.state.db, "UPDATE documents SET skip_references = 0 WHERE id = ?", (DOC,))
+    second = await _submit_export(client, DOC)
+    assert second != first
+    assert (await _job(client.app.state.db, first))["status"] == "running"
+    for job_id in (first, second):
+        await _wait_for_status(client, job_id, "done")
 
 
 async def test_numbers_count_only_chapters_that_are_read(data_dir, client):
@@ -233,6 +290,8 @@ def test_chapters_label(positions, label):
 def test_a_long_title_never_pushes_the_chapters_out_of_the_name():
     name = _safe_filename("x" * 200, "Chapters 3-4")
     assert name.endswith("x - Chapters 3-4") and len(name) == 150
+    name = _safe_filename("猫" * 200, "Chapters 3-4")
+    assert name.endswith("猫 - Chapters 3-4") and len(name.encode()) <= 200
 
 
 def _refuse(monkeypatch, engine: FakeEngine, *words: str) -> None:

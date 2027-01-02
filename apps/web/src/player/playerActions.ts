@@ -175,8 +175,10 @@ function performSeek(
   // still be the sentence the user just LEFT, and any save in that window
   // (leaving the reader, closing the tab, the 5s tick) would write that
   // stale sentence as the reading position instead of the one they clicked.
-  useAudioStore.getState().setPosition(chunk.id, sentenceId, wordIndex, offset);
+  // The offset first: the stop timer looks as soon as the chunk changes.
+  rt.jumpedTo = chunk.id;
   useAudioStore.getState().setPositionOffset(offset);
+  useAudioStore.getState().setPosition(chunk.id, sentenceId, wordIndex, offset);
   rt.prefetcher?.resetDeliveryAnchor(chunk.id);
   rt.lastPlayheadChunk = chunk.id;
   // Not loaded yet: where the word or the sentence starts comes with its audio.
@@ -304,6 +306,7 @@ export function seekByOffset(rt: PlayerRuntime, deltaS: number): void {
   syncChapterForChunk(rt, targetChunk.id, true);
   const wasActive = isActivePlaybackState(engine.getState());
   rt.prefetcher?.resetDeliveryAnchor(targetChunk.id);
+  rt.jumpedTo = targetChunk.id;
   rt.lastPlayheadChunk = targetChunk.id;
   engine.seekToChunk(targetChunk.id, result.offsetS);
   rt.prefetcher?.setPlayhead(targetChunk.id);
@@ -369,6 +372,16 @@ export function readTo(rt: PlayerRuntime, sentenceId: string, end = false): void
   rt.readWithoutVoice = true;
   if (end) rt.playFrom = before;
   persistPositionNow(rt);
+}
+
+/** Saves the book's speed, which also changes the playback; says so when that fails. */
+export async function changeSpeed(speed: number): Promise<void> {
+  const store = useReaderStore.getState();
+  try {
+    await store.updateSettings({ speed });
+  } catch {
+    store.setNotice("Couldn't change the speed. Try again.");
+  }
 }
 
 export async function play(rt: PlayerRuntime): Promise<void> {
@@ -504,8 +517,9 @@ function moveSpot(rt: PlayerRuntime, chunk: Chunk, offsetS: number, sentenceId?:
   if (!rt.engine) return;
   const target = sentenceId ? getSentenceMap().get(sentenceId) : undefined;
   const sentence = sentenceId ?? chunk.sentence_ids[0] ?? useAudioStore.getState().currentSentenceId;
-  useAudioStore.getState().setPosition(chunk.id, sentence, null, offsetS);
+  rt.jumpedTo = chunk.id;
   useAudioStore.getState().setPositionOffset(offsetS);
+  useAudioStore.getState().setPosition(chunk.id, sentence, null, offsetS);
   rt.prefetcher?.resetDeliveryAnchor(chunk.id);
   rt.lastPlayheadChunk = chunk.id;
   if (target && offsetS === 0 && target.char_start > chunk.char_start && !decodedChunks.has(chunk.id)) {

@@ -204,6 +204,11 @@ class LearningEditions:
         for pair in changed:
             await self.again(pair)
 
+    async def restored(self, doc_id: str) -> None:
+        """A book is back from the Trash, where its turn was passed over."""
+        await self._queue_gaps(doc_id)
+        self._wake.set()
+
     async def set_chapters(self, doc_id: str, changes: dict[str, list[str] | None]) -> None:
         """Which reference chapters a chapter goes with, by hand (None: back
         to automatic), then matches again."""

@@ -3,7 +3,7 @@ import { decodedChunks, useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
 import type { Chunk, Document, DocumentText } from "../api/types";
 import { createPlayerRuntime } from "./playerRuntime";
-import { chapterNav, play, seekRelativeSentence } from "./playerActions";
+import { chapterNav, play, seekByOffset, seekRelativeSentence, seekToChunkOffset } from "./playerActions";
 
 const sent = (id: string, block: string) => ({ id, block_id: block, char_start: 0, char_end: 4 });
 const text = {
@@ -36,6 +36,8 @@ function setup(state: string) {
   return { rt, engine };
 }
 
+type Rt = ReturnType<typeof setup>["rt"];
+
 describe("chapterNav while paused", () => {
   beforeEach(() => decodedChunks.clear());
 
@@ -51,6 +53,33 @@ describe("chapterNav while paused", () => {
     chapterNav(rt, 1);
     expect(engine.seekToChunk).toHaveBeenCalledWith("c1", 0);
     expect(engine.play).not.toHaveBeenCalled();
+  });
+});
+
+describe("what the stop timer goes by", () => {
+  it.each([
+    ["a chapter step", (rt: Rt) => chapterNav(rt, 1)],
+    ["a seek to a place", (rt: Rt) => seekToChunkOffset(rt, "c1", 0)],
+    ["a skip", (rt: Rt) => seekByOffset(rt, 10)],
+  ])("%s says which chunk it went to", (_, move) => {
+    const { rt } = setup("playing");
+    useAudioStore.setState({ chunkDurationsS: [5, 60] });
+    expect(rt.jumpedTo).toBeNull();
+    move(rt);
+    expect(rt.jumpedTo).toBe("c1");
+  });
+
+  it("the new chunk never shows with the offset in the old one", () => {
+    const { rt } = setup("playing");
+    useAudioStore.setState({ positionOffsetS: 42 });
+    const seen: number[] = [];
+    const stop = useAudioStore.subscribe((s, was) => {
+      if (s.currentChunkId !== was.currentChunkId) seen.push(s.positionOffsetS);
+    });
+    chapterNav(rt, 1);
+    seekToChunkOffset(rt, "c0", 1);
+    stop();
+    expect(seen).toEqual([0, 1]);
   });
 });
 

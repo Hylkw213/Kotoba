@@ -219,7 +219,7 @@ class ListeningState extends StatelessWidget {
             : null;
         final isStream = download.format == 'stream';
         Widget inner(TimelineMap? map) {
-          final saved = host.store.position(download.exportId);
+          final saved = host.store.placeIn(download, map);
           final ms =
               live?.positionMs ??
               restingPositionMs(
@@ -256,7 +256,8 @@ class ListeningState extends StatelessWidget {
   }
 }
 
-/// How far (0-1) [position] is into a book, from the timeline on this phone:
+/// How far (0-1) [position] is into a book, 1 at its last sentence (the phone
+/// voice keeps only where that began), from the timeline on this phone:
 /// [download]'s file timeline, or (a book saved in parts, [parts] non-null)
 /// its chunk list. Null when the length isn't known, and for a file with only
 /// some chapters (how far that one is says little about the book).
@@ -276,5 +277,7 @@ Future<double?> phoneProgress(
       : await timelineMapFor(download);
   final total = map?.timeline.durationMs ?? 0;
   if (map == null || total <= 0) return null;
+  final sid = position.sentenceId;
+  if (sid != null && map.endsWith(sid)) return 1;
   return (position.msOn(map) / total).clamp(0.0, 1.0);
 }

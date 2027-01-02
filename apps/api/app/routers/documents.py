@@ -12,6 +12,7 @@ import asyncio
 import datetime
 import filecmp
 import logging
+import re
 import uuid
 import zipfile
 from pathlib import Path
@@ -34,7 +35,7 @@ from app.models import (
     PositionUpdate,
     SentencePositions,
 )
-from app.services import audio_locations, audio_store, book_details, chunk_store, doc_language, export, generation, library_sync, mixed_voices, next_books, reading_progress, trash, voice_making
+from app.services import audio_locations, audio_store, book_details, bookmarks, chunk_store, doc_language, export, generation, library_sync, mixed_voices, next_books, reading_progress, trash, voice_making
 from app.services.background import track_acquire, track_background_task
 from app.services.documents import (
     DOC_COLS,
@@ -183,7 +184,9 @@ async def upload_document(
     `once=true`: only open the book, don't add it (`Document.ephemeral`).
     `opened=true` ("Open with > Kotoba"): the same, unless
     `settings.add_opened_files` is on."""
-    filename = file.filename or "upload.pdf"
+    # Browsers (and openfiles.js) send a double quote in the name as %22, and
+    # leave a % as it is. A line break comes as %0D and %0A: a space here.
+    filename = re.sub("(%0D|%0A)+", " ", (file.filename or "upload.pdf").replace("%22", '"'))
     content_type = (file.content_type or "").lower()
     ext = source_extension(filename)
     if ext == "doc":
@@ -280,9 +283,12 @@ async def upload_document(
                         await tx.execute("UPDATE documents SET to_library = 1 WHERE id = ? AND library_book_id IS NULL", (existing,))
                     track_background_task(request.app, library_sync.put_added(request.app))
                 response.status_code = 200
-                return row_to_document(await fetch_doc_row(db, existing), await starts_at_body(db))
+                row = await fetch_doc_row(db, existing)
+                if row["ephemeral"]:
+                    track_background_task(request.app, library_sync.book_opened(request.app))
+                return row_to_document(row, await starts_at_body(db))
 
-        return await create_document_from_source(
+        doc = await create_document_from_source(
             request.app,
             doc_id=doc_id,
             stored_source_path=stored_source_path,
@@ -290,6 +296,9 @@ async def upload_document(
             to_library=to_library,
             once=once,
         )
+        if once:
+            track_background_task(request.app, library_sync.book_opened(request.app))
+        return doc
 
 
 @router.post("/{doc_id}/read-next", status_code=204)
@@ -480,6 +489,9 @@ async def restore_document(doc_id: str, request: Request) -> Document:
         if row["deleted_at"] is None:
             raise HTTPException(400, f"document {doc_id!r} is not deleted")
         await tx.execute("UPDATE documents SET deleted_at = NULL WHERE id = ?", (doc_id,))
+        # A phone that synced meanwhile got none of its bookmarks: they count
+        # as written now, so the next sync brings them.
+        await tx.execute("UPDATE bookmarks SET synced_at = ? WHERE document_id = ?", (bookmarks.now_iso(), doc_id))
         if row["library_book_id"]:
             await tx.execute(
                 "DELETE FROM library_ignored WHERE library_book_id = ?", (row["library_book_id"],)
@@ -490,8 +502,12 @@ async def restore_document(doc_id: str, request: Request) -> Document:
     # Its last part can have landed as it went to the trash.
     await request.app.state.scheduler.complete_if_finished(doc_id)
     voice_making.start_making(request.app, doc_id)
+    await request.app.state.editions.restored(doc_id)
+    if row["to_library"]:  # read in while it was in the trash
+        track_background_task(request.app, library_sync.put_added(request.app))
     doc = row_to_document(await fetch_doc_row(db, doc_id), await starts_at_body(db))
     await _publish_doc_removed(request, "doc.restored", doc_id)
+    await request.app.state.bus.publish(REMOTE_TOPIC, "bookmarks.changed", {"doc_id": doc_id})
     return doc
 
 
@@ -826,10 +842,10 @@ async def update_document_details(doc_id: str, update: DocumentDetailsUpdate, re
 
 
 async def _tell_window(request: Request) -> None:
-    """After a book was changed with the `kotoba` command (ADR 55): an open
-    window fetches its books again. The window's own changes don't need it,
-    and it would undo one it is showing already but hasn't sent yet."""
-    if request.headers.get("x-kotoba-client") == "cli":
+    """After a book was changed with the `kotoba` command (ADR 55) or on the
+    phone: an open window fetches its books again. The window's own changes
+    don't need it, and it would undo one it is showing already but hasn't sent yet."""
+    if request.headers.get("x-kotoba-client") == "cli" or request.headers.get("x-kotoba-device-id"):
         await request.app.state.bus.publish(GLOBAL_TOPIC, "settings.changed", {"reason": "books"})
 
 

@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import hashlib
 import json
 import logging
 import os
@@ -504,6 +505,52 @@ def compute_export_plan(
     by the `/exports` router (to report `resumed_from` immediately in its
     response) and `_run_export` (the actual synthesis loop), so the two
     never disagree about which chunks are cached."""
+    included, blocks_by_id, chapter_titles = _included_parts(
+        doc_id, engine_id, include_skippable, skip_credits, start_chapter_id, start_sentence_id, skip_references, chapter_ids
+    )
+    missing = mixed_voices.current_mix(doc_id, (engine_id, voice_id), included)[1] if one_voice else set()
+    pending = [
+        c for c in included
+        if c["id"] in missing or audio_store.status(c, doc_id, engine_id, voice_id, speed) != "ready"
+    ]
+    return included, pending, blocks_by_id, chapter_titles
+
+
+def reads_id(title: str, included: list[dict[str, Any]]) -> str:
+    """Names what an export reads aloud, to tell later whether the book still
+    reads the same: its text and language, what is skipped, where it starts.
+    And its title, which is in the file's tags."""
+    parts = [title, *(c.get("text_hash") or "" for c in included)]
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
+
+
+async def reads_now(
+    db: Database, doc_id: str, title: str, engine_id: str, include_skippable: bool, chapter_ids: list[str] | None
+) -> str | None:
+    """The `reads_id` an export made now would get; None when it can't be made."""
+    skip_credits = await read_skip_credits(db)
+    start = await read_start(db, doc_id)
+    skip_references = await read_skip_references(db, doc_id)
+    try:
+        included, _blocks, _titles = await asyncio.to_thread(
+            _included_parts, doc_id, engine_id, include_skippable, skip_credits, *start, skip_references, chapter_ids
+        )
+    except (OSError, ValueError):
+        return None
+    return reads_id(title, included)
+
+
+def _included_parts(
+    doc_id: str,
+    engine_id: str,
+    include_skippable: bool,
+    skip_credits: bool,
+    start_chapter_id: str | None,
+    start_sentence_id: str | None,
+    skip_references: bool,
+    chapter_ids: list[str] | None,
+) -> tuple[list[dict[str, Any]], dict[str, dict], dict[str, str]]:
+    """`compute_export_plan` without what still has to be made. Blocking."""
     text_path = get_docs_dir() / doc_id / "text.json"
     try:
         chunks = sorted(chunk_store.load_chunks_sync(doc_id), key=lambda c: c["index"])
@@ -542,13 +589,7 @@ def compute_export_plan(
             raise ValueError("there is nothing to read in the selected chapters")
     if not included:
         raise ValueError("no chunks to export (document is empty, or all content is skippable)")
-
-    missing = mixed_voices.current_mix(doc_id, (engine_id, voice_id), included)[1] if one_voice else set()
-    pending = [
-        c for c in included
-        if c["id"] in missing or audio_store.status(c, doc_id, engine_id, voice_id, speed) != "ready"
-    ]
-    return included, pending, blocks_by_id, chapter_titles
+    return included, blocks_by_id, chapter_titles
 
 
 # -- public entry point -----------------------------------------------------
@@ -570,6 +611,7 @@ async def create_export(
     chapters_label: str | None = None,
     one_voice: bool = False,
     mix_id: str | None = None,
+    reads: str | None = None,
     on_part_made: PartMade | None = None,
 ) -> str:
     """Inserts the `jobs` row and schedules the export as a background
@@ -592,6 +634,8 @@ async def create_export(
         params["one_voice"] = True
     if mix_id is not None:
         params["mix_id"] = mix_id
+    if reads is not None:
+        params["reads"] = reads
     params_json = json.dumps(params)
     async with db.transaction() as tx:
         await tx.execute(
@@ -784,6 +828,12 @@ async def _run_export(
             chapter_ids=chapter_ids,
             one_voice=one_voice,
         )
+        # Again here: the check above, or the time until a restart, can have changed it.
+        async with db.transaction() as tx:
+            await tx.execute(
+                "UPDATE jobs SET params_json = json_set(params_json, '$.reads', ?) WHERE id = ?",
+                (reads_id(doc_row["title"], included), job_id),
+            )
         # The export reads its own links to the parts, taken now: the book's
         # audio can change under it (another voice for a stretch, #161).
         await asyncio.to_thread(audio_store.remove_tree, parts_dir, True)
@@ -1175,10 +1225,8 @@ def _part_sidecar(parts_dir: Path, chunk_id: str) -> dict[str, Any]:
 
 
 async def _run_ffmpeg(args: list[str]) -> None:
-    proc = await asyncio.create_subprocess_exec(
+    proc = await audio_store.start_program(
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,  # survive the api group SIGTERM; see shutdown.py
     )
     try:
         _, stderr = await proc.communicate()
@@ -1279,10 +1327,8 @@ async def _run_ffmpeg_encode(
     from `on_progress` such as a failed DB write) kills and reaps the ffmpeg
     child before propagating.
     """
-    proc = await asyncio.create_subprocess_exec(
+    proc = await audio_store.start_program(
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args, "-progress", "pipe:1", "-nostats",
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,  # survive the api group SIGTERM; see shutdown.py
     )
     stdout, stderr = proc.stdout, proc.stderr
     assert stdout is not None and stderr is not None
@@ -1309,10 +1355,8 @@ async def _run_ffmpeg_encode(
 
 
 async def _ffprobe_duration(path: Path) -> float | None:
-    proc = await asyncio.create_subprocess_exec(
+    proc = await audio_store.start_program(
         "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path),
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,  # survive the api group SIGTERM; see shutdown.py
     )
     try:
         out, _ = await proc.communicate()
@@ -1348,7 +1392,11 @@ _METADATA_ESCAPE_RE = re.compile(r"([=;#\\\n])")
 
 
 def _esc_meta(value: str) -> str:
-    return _METADATA_ESCAPE_RE.sub(r"\\\1", value)
+    escaped = _METADATA_ESCAPE_RE.sub(r"\\\1", value)
+    # ffmpeg takes a line end after a backslash for part of the value, also
+    # when that backslash is escaped itself ("Backup of D:\\"). A NUL ends the
+    # value too, and isn't kept.
+    return f"{escaped}\0" if escaped.endswith("\\") else escaped
 
 
 def _build_ffmetadata(title: str, chapter_bounds: dict[str, dict[str, Any]]) -> str:

@@ -17,6 +17,9 @@ class PdfFont {
 
   bool _twoBytes = false;
 
+  /// Whether its characters go down the page, each as high as the font size.
+  bool vertical = false;
+
   /// How many bytes a code has is said by the kind of font: one, or two for
   /// Identity. A ToUnicode map can say otherwise, by mistake.
   bool _lengthKnown = false;
@@ -89,10 +92,12 @@ class PdfFont {
     final enc = doc.get(d['Encoding']);
     if (enc is PdfStream) {
       _codespace(doc.decode(enc));
+      vertical = doc.get(enc.dict['WMode']) == 1;
     } else if (enc is PdfName && enc.name.startsWith('Identity')) {
       _identityLatin = false;
       _lengthKnown = true;
     }
+    if (enc is PdfName && enc.name.endsWith('-V')) vertical = true;
     final kids = doc.get(d['DescendantFonts']);
     final cid = kids is List && kids.isNotEmpty ? doc.get(kids.first) : null;
     if (cid is PdfDict) {

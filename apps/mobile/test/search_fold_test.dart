@@ -28,8 +28,24 @@ void main() {
     // Accents written apart (e + U+0301), as some files store them.
     expect(foldForSearch('Cafe\u0301'), 'cafe');
     expect(foldForSearch('don\u2019t'), "don't");
-    // Other scripts are left as they are.
     expect(foldForSearch('本 Книга'), '本 книга');
+  });
+
+  test('also in other scripts', () {
+    for (final (title, typed) in [
+      ('Οδύσσεια', 'οδυσσεια'),
+      ('Οδυσσέας', 'ΟΔΥΣΣΕΑΣ'),
+      ('Ёлка', 'елка'),
+      ('Чайка', 'чаика'),
+      // A letter stored in two halves, as macOS names files.
+      ('か\u3099っこう', 'がっこう'),
+      ('\u1100\u1161\u11a8', '각'),
+    ]) {
+      expect(filterDocs([book('a', title)], typed), hasLength(1));
+    }
+    // Letters of their own there, not accents.
+    expect(filterDocs([book('a', 'がっこう')], 'かっこう'), isEmpty);
+    expect(filterDocs([book('a', '각')], '가'), isEmpty);
   });
 
   test('"cafe" finds "Café" and the other way round', () {

@@ -44,9 +44,9 @@ import aiosqlite
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-from app.config import get_docs_dir
+from app.config import get_data_dir, get_docs_dir
 from app.db import Database, Reads, Transaction
-from app.services import doc_files, koreader_sidecar, library_add, library_folders, library_io, library_scan, library_tidy
+from app.services import backup, doc_files, koreader_sidecar, library_add, library_folders, library_io, library_scan, library_tidy
 from app.services.documents import create_document_from_source
 from app.services.events import GLOBAL_TOPIC
 from app.services.source_files import file_sha256, same_content, sniff_format, source_extension, source_path
@@ -193,19 +193,26 @@ def _match_moved(
 
 
 async def _move_renamed_books(
-    db: Database, library_path: Path, book_ids: list[str], existing_ids: set[str]
+    app: FastAPI, library_path: Path, book_ids: list[str], existing_ids: set[str]
 ) -> set[str]:
     """A book renamed or moved inside the library folder keeps its document
     (#222): its reading position, bookmarks, stats and audio. Its id is its
     path, so it used to be imported again as a new book, and the old one
     pointed at a file that was gone. Books in the trash are left alone: the
-    trash deletes a book's file in the folder when it is emptied. Returns the
-    new ids that were taken over."""
+    trash deletes a book's file in the folder when it is emptied.
+
+    So does a book that was only opened (`documents.ephemeral`) and whose file
+    is in the folder: it is a library book from then on, with its place in it.
+    Returns the new ids that were taken over."""
+    db: Database = app.state.db
     present = set(book_ids)
     cur = await db.execute(
-        "SELECT id, library_book_id FROM documents WHERE library_book_id IS NOT NULL AND deleted_at IS NULL"
+        "SELECT id, library_book_id, ephemeral FROM documents WHERE deleted_at IS NULL "
+        "AND (library_book_id IS NOT NULL OR (ephemeral = 1 AND status != 'failed')) ORDER BY ephemeral, created_at, id"
     )
-    gone = [row["id"] for row in await cur.fetchall() if row["library_book_id"] not in present]
+    rows = await cur.fetchall()
+    opened = {row["id"] for row in rows if row["ephemeral"]}
+    gone = [row["id"] for row in rows if row["library_book_id"] not in present]
     new = [rel_id for rel_id in book_ids if rel_id not in existing_ids]
     if not gone or not new:
         return set()
@@ -216,8 +223,11 @@ async def _move_renamed_books(
         for doc_id, rel_id, filename in moved:
             _log.info("library book %s was renamed or moved to %r", doc_id, rel_id)
             await tx.execute(
-                "UPDATE documents SET library_book_id = ?, filename = ? WHERE id = ?", (rel_id, filename, doc_id)
+                "UPDATE documents SET library_book_id = ?, filename = ?, ephemeral = 0 WHERE id = ? AND deleted_at IS NULL",
+                (rel_id, filename, doc_id),
             )
+    if added := [doc_id for doc_id, _rel_id, _filename in moved if doc_id in opened]:
+        await app.state.bus.publish(GLOBAL_TOPIC, "library.placed", {"doc_ids": added})
     return {rel_id for _doc_id, rel_id, _filename in moved}
 
 
@@ -423,13 +433,19 @@ async def _check_folder(library_path: Path) -> None:
     await library_io.run(library_path, os.stat, library_path)
 
 
+async def _scan(library_path: Path) -> list[str]:
+    book_ids = await library_io.run(library_path, library_scan.scan_library, library_path, progress=True)
+    waiting = await asyncio.to_thread(backup.waiting_books, get_data_dir(), library_path)
+    return [rel_id for rel_id in book_ids if rel_id not in waiting]
+
+
 async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
     db: Database = app.state.db
     library_path = await library_io.resolve_configured_library(db)
     deduplicated = await _remove_duplicate_imports(app, db)
     await _put_added_locked(app, library_path)
 
-    book_ids = await library_io.run(library_path, library_scan.scan_library, library_path, progress=True)
+    book_ids = await _scan(library_path)
 
     # Books the user deleted from the app stay ignored (counted as skipped)
     # -- see `DELETE /api/docs/{id}` in routers/documents.py -- as long as
@@ -441,7 +457,7 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
     )
     existing_ids = {row["library_book_id"] for row in await existing_cur.fetchall()} | ignored_ids
 
-    moved = await _move_renamed_books(db, library_path, book_ids, existing_ids)
+    moved = await _move_renamed_books(app, library_path, book_ids, existing_ids)
 
     imported = 0
     skipped = 0
@@ -516,6 +532,25 @@ async def put_added(app: FastAPI, asked: str | None = None) -> None:
     )).fetchone()
     if row is not None:
         await app.state.bus.publish(GLOBAL_TOPIC, "library.not_placed", {"doc_id": asked, "title": row["title"]})
+
+
+async def book_opened(app: FastAPI) -> None:
+    """A book was only opened, not added. When its file is one in the library
+    folder that no sync has seen yet, it is a library book all the same."""
+    db: Database = app.state.db
+    async with _sync_lock(app):
+        try:
+            library_path = await library_io.resolve_configured_library(db)
+            book_ids = await _scan(library_path)
+            cur = await db.execute(
+                "SELECT library_book_id FROM documents WHERE library_book_id IS NOT NULL "
+                "UNION SELECT library_book_id FROM library_ignored"
+            )
+            await _move_renamed_books(app, library_path, book_ids, {r["library_book_id"] for r in await cur.fetchall()})
+        except library_scan.LibraryScanError:
+            return  # no folder, or not in reach: the next sync does it
+        except Exception:
+            _log.warning("looking for an opened book in the library folder failed", exc_info=True)
 
 
 async def _put_added(app: FastAPI) -> None:

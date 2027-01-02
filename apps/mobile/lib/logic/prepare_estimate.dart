@@ -56,6 +56,13 @@ String? primaryLanguage(String? tag) {
   return _aliases[p] ?? p;
 }
 
+const _rightToLeft = {'ar', 'fa', 'he', 'ur', 'yi', 'ps', 'sd', 'ug', 'dv'};
+
+/// Whether [language] is written from right to left (the desktop's
+/// `textDirection` in lib/learning.ts).
+bool isRightToLeft(String? language) =>
+    _rightToLeft.contains(primaryLanguage(language));
+
 /// ISO 639-1: every two-letter code that names a language.
 const _iso639_1 = {
   'aa', 'ab', 'ae', 'af', 'ak', 'am', 'an', 'ar', 'as', 'av', 'ay', 'az', //

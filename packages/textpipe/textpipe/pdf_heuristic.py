@@ -52,7 +52,7 @@ import re
 import unicodedata
 from array import array
 from collections.abc import Iterable
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -61,6 +61,7 @@ import pypdfium2.raw as R
 
 from . import ocr_language as _ocr_language
 from .extract import SUPERSCRIPT_END, SUPERSCRIPT_START, Box, Line, LineExtent, Page, RawDocument, Span
+from .layout import is_chapter_heading
 from .pdf_info import pdf_author, pdf_title
 
 _log = logging.getLogger(__name__)
@@ -75,6 +76,8 @@ FLAG_BOLD = 16
 
 _SCAN_MIN_CHARS = 50
 _SCAN_IMAGE_COVERAGE = 0.8
+_LOGO_COVERAGE = 0.05  # a picture too small to have a page's text in it
+_OUTLINE_SEGMENTS = 300  # lines and boxes take a few, a word drawn as outlines a hundred
 _MIN_PICTURE_DIM = 60.0
 
 _BULLET_RE = re.compile(r"^(?:[•●○◦▪▫■□‣⁃∙·–—-]\s|\(?[a-zA-Z]\)\s|\(?\d{1,3}[.)]\s|\[\d{1,4}\]\s)")
@@ -429,7 +432,7 @@ def _read_chars(page):
             if u in (32, 9, 0xA0) or u == 0:
                 items.append((" ",))
                 continue
-            if 0xD800 <= u <= 0xDFFF:
+            if 0xD800 <= u <= 0xDFFF or u > 0x10FFFF:  # no character: a wrong font table
                 continue
             if (u < 32 and u != 2) or u == 0xFFFD:
                 # a glyph with no Unicode mapping (pdfium hands back its
@@ -687,6 +690,31 @@ def _page_lines(page, pd: "_PageData") -> tuple[list[_Line], int, Counter]:
     return lines, native, obj_chars  # fragments; merged after figure absorption
 
 
+# Two letters of a script that can be set with its letters apart.
+_SPACED_RE = re.compile(r"[^\W\d_\u0590-\u08ff\u3000-\U0010ffff]{2}$")
+
+
+def _join_spaced_letters(line: _Line) -> None:
+    """Text set with its letters apart (CSS "letter-spacing"): pdfium puts a
+    space in some or all of the gaps within a word too ("The qui c k br own").
+    Takes those out again: a space between words is wider than what is between
+    most letters. Further apart than this, it may be a row of single letters."""
+    chars = line.chars
+    pairs = [(b.x0 - a.x1, b) for a, b in zip(chars, chars[1:]) if _SPACED_RE.match(a.c + b.c)]
+    size = chars[0].font.size
+    gaps = sorted(gap for gap, _ in pairs)
+    if len(gaps) < 4 or chars[0].font.mono:
+        return
+    usual = gaps[len(gaps) // 2]
+    # Even the closest letters are apart then; in an ordinary sans-serif only most are.
+    if gaps[len(gaps) // 10] < 0.14 * size or usual >= 0.28 * size:
+        return
+    for gap, b in pairs:
+        if b.space_before and gap < usual + 0.15 * size:
+            b.space_before = False
+    line.finish()
+
+
 def _merge_visual_lines(frags: list[_Line]) -> list[_Line]:
     """Re-join fragments that pdfium (or the gap/baseline split above)
     broke off a single visual line: inline math (stacked fractions, radicals,
@@ -714,6 +742,8 @@ def _merge_visual_lines(frags: list[_Line]) -> list[_Line]:
                 p.finish()
                 continue
         out.append(f)
+    for line in out:
+        _join_spaced_letters(line)
     return out
 
 
@@ -1211,11 +1241,38 @@ def _place_key(b: _Block, pd: _PageData) -> tuple:
     return (_norm_rep(b.text), round(y0 / (0.015 * pd.height)))
 
 
+def _page_numbers(pages: list[_PageData]) -> set[int]:
+    """The ids of the lines at the top and bottom whose number goes up with
+    the pages: "12", "The Long Road 12". Not where a page has its number
+    somewhere else: a book's short chapters go up with the pages as well."""
+    rows: dict[tuple[str, int], dict[int, list[int]]] = defaultdict(lambda: defaultdict(list))
+    for i, pd in enumerate(pages):
+        edges = [
+            b for b in pd.blocks
+            if len(b.lines) <= 2 and len(b.text) <= 120
+            and (b.bbox[1] <= pd.height * 0.2 or b.bbox[3] >= pd.height * 0.8)
+        ]
+        numbers = [
+            b for b in edges
+            if _PAGE_NUM_RE.match(b.text.strip()) and (b.bbox[3] <= pd.height * 0.09 or b.bbox[1] >= pd.height * 0.91)
+        ]
+        for b in edges:
+            if any(n is not b and n.size < b.size for n in numbers):
+                continue
+            for n in re.findall(r"\d{1,4}", b.text):
+                rows[_norm_rep(b.text), int(n) - i][i].append(id(b))
+    enough = min(3, max(2, len(pages)))
+    return {b for row in rows.values() if len(row) >= enough for ids in row.values() for b in ids}
+
+
 def _classify(pages: list[_PageData], body: float) -> None:
     n_pages = len(pages)
     # running header/footer candidates: short blocks in the page-edge bands
     top_c: Counter[str] = Counter()
     bot_c: Counter[str] = Counter()
+    top_texts: Counter[tuple] = Counter()
+    top_heads: Counter[str] = Counter()
+    page_numbers = _page_numbers(pages)
     # designed running heads can sit below the edge band (a banner at
     # 11% of the page): the same short text in the same place on at
     # least half the pages
@@ -1225,6 +1282,9 @@ def _classify(pages: list[_PageData], body: float) -> None:
             x0, y0, x1, y1 = b.bbox
             if len(b.lines) > 2 or len(b.text) > 120:
                 continue
+            if y0 <= pd.height * 0.2:
+                top_texts[b.text.strip(), round(b.size)] += 1
+                top_heads[_norm_rep(b.text)] += 1
             if y1 <= pd.height * 0.09:
                 top_c[_norm_rep(b.text)] += 1
             elif y0 >= pd.height * 0.91:
@@ -1247,10 +1307,21 @@ def _classify(pages: list[_PageData], body: float) -> None:
             # page header / footer
             in_top = y1 <= pd.height * 0.09
             in_bot = y0 >= pd.height * 0.91
-            if short and n_pages >= 3 and (y0 <= pd.height * 0.2 or y1 >= pd.height * 0.8) and place_c[_place_key(b, pd)] >= max(3, 0.5 * n_pages):
+            # (type size on an OCR'd page is a guess)
+            heading = (
+                short and not pd.ocred and y0 <= pd.height * 0.2
+                and is_chapter_heading(text, size, body, top_texts[text, round(size)], id(b) in page_numbers)
+            )
+            if (
+                id(b) in page_numbers and not heading and not pd.ocred
+                and (_PAGE_NUM_RE.match(text) or (size >= 1.15 * body and top_heads[_norm_rep(text)] > max(2, 0.3 * n_pages)))
+            ):
                 b.kind = "page-header" if y0 <= pd.height * 0.2 else "page-footer"
                 continue
-            if short and (in_top or in_bot):
+            if short and not heading and n_pages >= 3 and (y0 <= pd.height * 0.2 or y1 >= pd.height * 0.8) and place_c[_place_key(b, pd)] >= max(3, 0.5 * n_pages):
+                b.kind = "page-header" if y0 <= pd.height * 0.2 else "page-footer"
+                continue
+            if short and not heading and (in_top or in_bot):
                 rep = (top_c if in_top else bot_c)[_norm_rep(text)]
                 # a running head that changes per section (the chapter or
                 # section title in small caps) repeats on fewer pages than
@@ -2140,6 +2211,39 @@ def page_image_coverage(page) -> float:
     return _coverage(pd.images, w, h)
 
 
+def short_page_has_its_text(page, image_coverage: float) -> bool:
+    """For a page with a few characters in its text layer: are they all there
+    is to read (a slide, a short poem), or is the text in a picture, drawn as
+    outlines, or in a font without a table to Unicode?"""
+    if image_coverage > _LOGO_COVERAGE:
+        return False
+    tp = page.get_textpage()
+    try:
+        codes = [R.FPDFText_GetUnicode(tp.raw, i) for i in range(tp.count_chars())]
+        # Not in the font's table: the "character" is its number in the font.
+        unmapped = sum(
+            1 for i, u in enumerate(codes)
+            if u <= 0x10FFFF and chr(u).isalnum() and R.FPDFText_HasUnicodeMapError(tp.raw, i) == 1
+        )
+        seen = {ctypes.cast(R.FPDFText_GetTextObject(tp.raw, i), ctypes.c_void_p).value for i in range(len(codes))}
+    finally:
+        tp.close()
+    chars = [u for u in codes if u not in (9, 10, 13, 32, 0xA0)]
+    readable = sum(1 for u in chars if u <= 0x10FFFF and unicodedata.category(chr(u))[0] in "LMNPS" and u != 0xFFFD)
+    # (a bullet from a symbol font often has no character)
+    if not any(u <= 0x10FFFF and chr(u).isalnum() for u in chars) or readable - unmapped < 0.8 * len(chars):
+        return False
+    if _unlisted_text_ems(page, seen):
+        return False
+    segments = 0
+    for obj in page.get_objects(max_depth=6):
+        if obj.type == R.FPDF_PAGEOBJ_IMAGE and obj.level > 0:
+            return False
+        if obj.type == R.FPDF_PAGEOBJ_PATH:
+            segments += max(0, R.FPDFPath_CountSegments(obj.raw))
+    return segments <= _OUTLINE_SEGMENTS
+
+
 def get_toc(pdf_path: str | Path) -> list[tuple[int, str, int]]:
     pdf = pdfium.PdfDocument(str(pdf_path))
     try:
@@ -2172,7 +2276,9 @@ def extract_document(
             coverage = _coverage(pd.images, pd.width, pd.height)
             # any direction: a page of turned text (tategaki) has a text
             # layer too, and OCR'ing it with the Latin model makes noise
-            scanned = pd.any_chars < _SCAN_MIN_CHARS or coverage > _SCAN_IMAGE_COVERAGE
+            scanned = coverage > _SCAN_IMAGE_COVERAGE or (
+                pd.any_chars < _SCAN_MIN_CHARS and not short_page_has_its_text(page, coverage)
+            )
             if (use_ocr and scanned) or force_ocr:
                 if ocr_language is None:
                     ocr_language = _ocr_language.detect(pdf)

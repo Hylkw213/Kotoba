@@ -13,7 +13,7 @@
  * Estimates: `lib/prepareEstimate.ts` (the book's remaining audio length
  * divided by the model's speed here, measured once it has made some
  * audio). */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { enginePreviewUrl } from "../api/client";
 import { loadSampleIndex, modelVoices, sampleUrlFor, type SampleIndex } from "../lib/voiceSamples";
 import type { Document, Engine, VoiceModel } from "../api/types";
@@ -457,15 +457,24 @@ export function PrepareDialog({
   const sameModel = all.every((d) => d.engine_id === doc.engine_id);
   const currentName = sameModel ? (models.find((m) => m.id === doc.engine_id)?.display_name ?? doc.engine_id) : null;
 
+  // Many books take a while: closing the dialog stops before the next one.
+  const closed = useRef(false);
+  const close = () => {
+    closed.current = true;
+    onClose();
+  };
+
   async function prepare() {
     if (!voiceId) return;
     setBusy(true);
     setError(null);
     try {
       for (const d of all) {
+        if (closed.current) return;
         if (modelId !== d.engine_id || voiceId !== d.voice_id) await updateDoc(d.id, { engine_id: modelId, voice_id: voiceId });
         await enqueue(d.id, undefined, restOnly(d));
       }
+      if (closed.current) return;
       onPrepared?.();
       onClose();
     } catch (err) {
@@ -492,7 +501,7 @@ export function PrepareDialog({
   };
 
   return (
-    <Modal title="Prepare" label={all.length === 1 ? `Prepare ${doc.title}` : `Prepare ${all.length} books`} className="prepare-dialog" onClose={onClose}>
+    <Modal title="Prepare" label={all.length === 1 ? `Prepare ${doc.title}` : `Prepare ${all.length} books`} className="prepare-dialog" onClose={close}>
       <div className="prepare-body">
       <div className="prepare-book">
       <p className="prepare-book-title" title={all.length > 1 ? all.map((d) => d.title).join("\n") : undefined}>
@@ -559,7 +568,7 @@ export function PrepareDialog({
 
       </div>
       <ModalFooter>
-        <Button onClick={onClose}>
+        <Button onClick={close}>
           Cancel
         </Button>
         {needsDownload ? (

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import zipfile
 
+import pytest
+
 from app import config
 from app.services import book_details
 from tests.dbwrite import write
@@ -133,8 +135,9 @@ async def test_startup_cleans_leftover_pdf_titles_and_authors(client):
     assert await shown("epub") == ("Document", "Administrator")
 
 
-async def test_only_the_command_makes_the_window_fetch_books_again(client, monkeypatch):
-    """`kotoba books edit` (ADR 55); the window's own edits don't need it."""
+@pytest.mark.parametrize("sender", [{"x-kotoba-client": "cli"}, {"x-kotoba-device-id": "phone-1"}])
+async def test_only_others_make_the_window_fetch_books_again(client, monkeypatch, sender):
+    """`kotoba books edit` (ADR 55) and the phone; the window's own edits don't need it."""
     await add_doc(client)
     seen = []
 
@@ -145,7 +148,7 @@ async def test_only_the_command_makes_the_window_fetch_books_again(client, monke
     for path, body in (("details", {"author": "A"}), ("settings", {"finished": True})):
         assert (await client.patch(f"/api/docs/d1/{path}", json=body)).status_code == 200
         assert ("settings.changed", {"reason": "books"}) not in seen
-        r = await client.patch(f"/api/docs/d1/{path}", json=body, headers={"x-kotoba-client": "cli"})
+        r = await client.patch(f"/api/docs/d1/{path}", json=body, headers=sender)
         assert r.status_code == 200
         # Not always the last one: engines tell how they are in between.
         assert ("settings.changed", {"reason": "books"}) in seen

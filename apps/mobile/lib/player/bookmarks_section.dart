@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_message.dart';
 import '../deps.dart';
 import 'player_controller.dart';
 import '../protocol/bookmark.dart';
@@ -100,14 +101,15 @@ class _BookmarkTile extends StatelessWidget {
     final theme = Theme.of(context);
     final sub = [
       if (b.lost) "Can't find this passage",
-      if (!b.lost && (b.chapterTitle ?? '').isNotEmpty) b.chapterTitle!,
+      if (!b.lost && (b.chapterTitle ?? '').isNotEmpty)
+        ownDirection(b.chapterTitle!),
     ].join(' · ');
     return ListTile(
       key: Key('bookmark-${b.id}'),
       contentPadding: EdgeInsets.zero,
       leading: const Icon(Icons.bookmark_rounded),
       title: Text(
-        b.quote.isEmpty ? 'Bookmark' : b.quote,
+        b.quote.isEmpty ? 'Bookmark' : ownDirection(b.quote),
         maxLines: 3,
         overflow: TextOverflow.ellipsis,
       ),
@@ -117,7 +119,7 @@ class _BookmarkTile extends StatelessWidget {
               children: [
                 if (b.hasNote)
                   Text(
-                    b.note!,
+                    ownDirection(b.note!),
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium,
@@ -156,14 +158,18 @@ Future<void> jumpToBookmark(
   final messenger = ScaffoldMessenger.of(context);
   var c = host.current;
   if (c == null || c.download.docId != b.docId || !c.reaches(b.sentenceId)) {
-    c = await host.openDoc(b.docId);
+    c = await host.openDoc(b.docId, showing: true);
   }
   if (c != null && !c.reaches(b.sentenceId)) {
-    messenger.showSnackBar(messageSnackBar(bookmarkNotInFileText));
+    messengerAfter(
+      messenger,
+    )?.showSnackBar(messageSnackBar(bookmarkNotInFileText));
     return;
   }
   if (c == null || c.error != null) {
-    messenger.showSnackBar(messageSnackBar('Could not open this book'));
+    messengerAfter(
+      messenger,
+    )?.showSnackBar(messageSnackBar('Could not open this book'));
     return;
   }
   final ms = c.map?.msForSentenceOrNext(b.sentenceId, b.offsetS);

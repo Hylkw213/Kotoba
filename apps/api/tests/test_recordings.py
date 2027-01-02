@@ -711,6 +711,9 @@ async def test_it_can_be_made_into_one_file(client, listener, tmp_path):
     # The narrator's own pauses, and nothing of the parts that aren't read.
     assert made.duration_s == pytest.approx(state["duration_s"], abs=0.3)
     assert [title for _, title in made.chapters][-2:] == ["One", "Two"]
+    # What the reader left out isn't missing from it.
+    (listed,) = (await client.get(f"/api/docs/{doc_id}/exports")).json()
+    assert not listed["outdated"]
 
 
 async def backed_up(client, tmp_path, *, audio: bool) -> Path:

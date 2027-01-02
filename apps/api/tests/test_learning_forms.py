@@ -131,6 +131,30 @@ def test_turkish_endings(client, make):
     assert [t.lemma for t in tokens.tokenize("İyilik varmadan etti", "tr")] == ["iyilik", "varmak", "etmek"]
 
 
+@pytest.mark.parametrize(
+    ("language", "text"),
+    [
+        ("ar", "كِتَابٌ جَدِيدٌ"), ("he", "בְּרֵאשִׁית בָּרָא"), ("ta", "வணக்கம் நண்பர்"), ("bn", "আমার সোনার বাংলা"), ("hi", "किताब में हिन्दी"),
+        ("th", "สวัสดี ครับ"),
+    ],
+)
+def test_vowel_signs_are_part_of_the_word(language, text):
+    assert [text[t.start : t.end] for t in tokens.tokenize(f"{text}.", language)] == text.split()
+
+
+async def test_turkish_capitals(client, make):
+    """The capital of "ı" is "I", and of "i" it is "İ"."""
+    text = "Su ılık. Ilık su. IŞIK söndü, ışık yok. İyi, iyi."
+    bases = ["su", "ılık", "ılık", "su", "ışık", "ışık", "iyi", "iyi"]
+    assert [t.lemma for t in tokens.tokenize(text, "tr") if t.lemma not in ("sön", "yok")] == bases  # no dictionary yet
+    make("tr", word("ışık", "noun", "light"), word("ılık", "adj", "warm"), word("iyi", "adj", "good"), word("sik", "noun", "penis"),
+         word("sık", "adj", "frequent"), word("Irak", "name", "Iraq"))
+    for written, base in {"Işık": "ışık", "IŞIK": "ışık", "Ilık": "ılık", "İyi": "iyi", "I\u0307yi": "iyi", "SIK": "sık", "Irak": "Irak"}.items():
+        r = (await client.get("/api/words/lookup", params={"language": "tr", "word": written})).json()
+        assert [e["word"] for e in r["entries"]] == [base], written
+    assert [t.lemma for t in tokens.tokenize("Ilık su. Işık!", "tr")] == ["ılık", "su", "ışık"]
+
+
 async def test_look_up_uses_the_word_as_written(client, make):
     make("tr", word("et", "noun", "meat"), word("etmek", "verb", "to do", forms=["etti"]))
     r = (await client.get("/api/words/lookup", params={"language": "tr", "word": "etti", "lemma": "et"})).json()

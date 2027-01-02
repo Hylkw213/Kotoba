@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -23,11 +24,19 @@ class _App extends AppState {
       );
   final tried = <String>[];
   Exception answer = ApiException(401, 'expired');
+
+  /// When set, pairing waits for it: the computer isn't there.
+  Completer<void>? waiting;
+  bool cancelled = false;
   @override
   Future<void> pair(PairUri uri) async {
     tried.add(uri.code);
+    await waiting?.future;
     throw answer;
   }
+
+  @override
+  void cancelPairing() => cancelled = true;
 }
 
 String link(String code) =>
@@ -76,6 +85,17 @@ void main() {
     await t.pump();
     expect(app.tried, ['one', 'one']);
     await t.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('leaving the page stops the attempt, as Cancel does', (t) async {
+    final app = await _open(t);
+    app.waiting = Completer();
+    scanner(t).onCode(link('one'));
+    await t.pump();
+    expect(find.text('Cancel'), findsOneWidget);
+    expect(app.cancelled, isFalse);
+    await t.pumpWidget(const SizedBox());
+    expect(app.cancelled, isTrue);
   });
 
   testWidgets('a refused code still in view is not tried again', (t) async {

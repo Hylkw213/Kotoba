@@ -220,6 +220,20 @@ test("collections: make, fill, and delete only an empty one or with --yes", { sk
   assert.deepEqual(s.cols.map((c) => c.name), ["Japanese"]);
 });
 
+test("a book that was only opened is not one of the library", { skip }, async (t) => {
+  const s = await setup(t);
+  await s.access.start(s.where);
+  s.allow();
+  s.books.push(book("aaaaaa04", "Short", { ephemeral: true }));
+  assert.deepEqual(JSON.parse((await s.kotoba("books", "list", "--json")).out).map((b) => b.title), ["Kokoro", "Botchan", "Botchan in English"]);
+  assert.equal(JSON.parse((await s.kotoba("books", "show", "Short", "--json")).out)[0].in_library, false);
+  const create = await s.kotoba("collections", "create", "Mine", "Short", "Kokoro");
+  assert.equal(create.code, 1);
+  assert.match(create.err, /not in the library, only opened: “Short”/);
+  assert.equal((await s.kotoba("collections", "add", "Japanese", "Short")).code, 1);
+  assert.deepEqual(s.cols.map((c) => c.document_ids), [["aaaaaa02"]]); // nothing half made
+});
+
 test("settings: set one, and hear why a value is refused", { skip }, async (t) => {
   const s = await setup(t);
   await s.access.start(s.where);

@@ -92,8 +92,9 @@ def title_from_filename(filename: str) -> str:
     ` -- ` separated catalogue entry ("Title_ Subtitle -- Author -- 2017 --
     Publisher -- ...") keep the title only, and an underscore that stands for
     a character file names can't have is put back: "Rome_ Climate" is "Rome:
-    Climate". A name without spaces is left alone."""
-    stem = filename_name(filename).stem
+    Climate". A name without spaces is left alone. A line break or tab in the
+    name is a space."""
+    stem = re.sub(r"\s*[\n\r\t\v\f]\s*", " ", filename_name(filename).stem)
     title = stem
     if " " in title:
         parts = re.split(r"\s+--\s+", title)

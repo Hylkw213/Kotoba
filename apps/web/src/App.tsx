@@ -228,7 +228,7 @@ export default function App() {
   useFirstStart();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const availableUpdate = useAvailableUpdate();
-  const [settingsTarget, setSettingsTarget] = useState<{ category: "performance" | "general"; scrollTo?: string } | null>(null);
+  const [settingsTarget, setSettingsTarget] = useState<{ category: "performance" | "general" | "library"; scrollTo?: string } | null>(null);
   const [phoneOpen, setPhoneOpen] = useState(false);
   // "Documents" (upload + the cover-grid of ad-hoc uploads) is the
   // default -- "Library" (the auto-imported contents of the folder
@@ -516,7 +516,10 @@ export default function App() {
           <LibraryTab
             currentDocId={hashDocId}
             onSelect={(docId) => navigateToDoc(docId)}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => {
+              setSettingsTarget({ category: "library" });
+              setSettingsOpen(true);
+            }}
             fullPage
             dropped={dropped}
             onDropped={() => setDropped(null)}
@@ -656,7 +659,7 @@ export default function App() {
             <IconButton
               className="nav-hide-button"
               label="Hide sidebar"
-              title="Hide sidebar (b)"
+              title="Hide sidebar (Shift+B)"
               aria-expanded={true}
               onClick={() => setSidebarCollapsed(true)}
             >
@@ -705,7 +708,7 @@ export default function App() {
                   <IconButton
                     className="reader-icon-button sidebar-hamburger"
                     label="Show sidebar"
-                    title="Show sidebar (b)"
+                    title="Show sidebar (Shift+B)"
                     aria-expanded={false}
                     onClick={() => setSidebarCollapsed(false)}
                   >

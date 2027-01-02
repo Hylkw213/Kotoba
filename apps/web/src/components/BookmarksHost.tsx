@@ -7,6 +7,7 @@ import type { BookmarksChangedEvent } from "../api/types";
 import { useBookmarksStore } from "../store/bookmarks";
 import { useReaderStore } from "../store/reader";
 import { sentenceText } from "../lib/bookmarks";
+import { errorMessage } from "../lib/useAsyncAction";
 import { Button, ButtonRow, ErrorText, Modal, TextArea } from "../ui";
 
 export function BookmarksHost() {
@@ -69,7 +70,7 @@ function NoteDialog() {
   return (
     <Modal title={editor.mode === "new" ? "Bookmark with note" : "Bookmark note"} label="Bookmark note" className="bookmark-dialog" onClose={close}>
       <div className="bookmark-dialog-body">
-        {quote && <blockquote className="bookmark-quote">{quote}</blockquote>}
+        {quote && <blockquote className="bookmark-quote" dir="auto">{quote}</blockquote>}
         <TextArea
           className="bookmark-note-input"
           aria-label="Note"
@@ -91,7 +92,7 @@ function NoteDialog() {
               variant="danger"
               className="bookmark-delete"
               disabled={busy}
-              onClick={() => void useBookmarksStore.getState().remove(existing.id).then(close).catch((e) => setError(String(e)))}
+              onClick={() => void useBookmarksStore.getState().remove(existing.id).then(close).catch((e) => setError(errorMessage(e)))}
             >
               Delete
             </Button>

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../state/local_books.dart';
+import '../app_message.dart';
 import '../deps.dart';
 import '../player/logic/timeline_map.dart' show formatHms;
 import '../widgets/cover.dart';
@@ -154,7 +155,7 @@ class DesktopBar extends StatelessWidget {
                             ],
                           ),
                           Text(
-                            d.title ?? 'Book',
+                            ownDirection(d.title ?? 'Book'),
                             key: const Key('desktop-title'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -219,6 +220,13 @@ class _RemoteSheetState extends State<_RemoteSheet> {
 
   ConnectService get _c => widget.connect;
 
+  /// Closes the sheet, unless it is closed already (Back, or a second tap on
+  /// Play here): that would close the page under it.
+  void _close() {
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
+    Navigator.pop(context);
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -227,9 +235,7 @@ class _RemoteSheetState extends State<_RemoteSheet> {
         final d = _c.desktop;
         if (d == null || !_c.streamUp) {
           // The session ended (or the link dropped): nothing to control.
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (context.mounted) Navigator.of(context).maybePop();
-          });
+          WidgetsBinding.instance.addPostFrameCallback((_) => _close());
           return const SizedBox.shrink();
         }
         final cs = Theme.of(context).colorScheme;
@@ -244,7 +250,8 @@ class _RemoteSheetState extends State<_RemoteSheet> {
             );
             final ch = d.chapterTitle;
             return SafeArea(
-              child: Padding(
+              // Scrolls with the phone on its side: it is taller than that.
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(
                   Space.s8,
                   0,
@@ -264,7 +271,7 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                     ),
                     const SizedBox(height: Space.s6),
                     Text(
-                      d.title ?? 'Book',
+                      ownDirection(d.title ?? 'Book'),
                       key: const Key('remote-title'),
                       style: tt.titleMedium,
                       textAlign: TextAlign.center,
@@ -274,7 +281,7 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                     Text(
                       [
                         '${d.playing ? 'Playing' : 'Paused'} on ${_c.desktopLabel}',
-                        if (ch != null && ch.isNotEmpty) ch,
+                        if (ch != null && ch.isNotEmpty) ownDirection(ch),
                       ].join(' · '),
                       style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                       textAlign: TextAlign.center,
@@ -414,9 +421,7 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                           icon: const Icon(Icons.phone_android_rounded),
                           label: const Text('Play here'),
                           onPressed: () async {
-                            final nav = Navigator.of(context);
-                            final ok = await _c.playHere();
-                            if (ok && nav.mounted) nav.pop();
+                            if (await _c.playHere()) _close();
                           },
                         ),
                       ],
@@ -488,63 +493,65 @@ Future<void> showDevicesSheet(BuildContext context) {
         final onlyHere = phone != null && LocalBooks.owns(phone.download.docId);
         final desktopActive = connect.desktopActive;
         final cs = Theme.of(context).colorScheme;
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              key: const Key('device-phone'),
-              leading: const Icon(Icons.phone_android_rounded),
-              title: const Text('This phone'),
-              titleTextStyle: _title(context, !desktopActive),
-              subtitle: Text(
-                desktopActive
-                    ? 'Tap to play here'
-                    : phone == null
-                    ? 'Active'
-                    : phone.playing
-                    ? 'Playing'
-                    : 'Paused',
-              ),
-              trailing: desktopActive ? null : _check,
-              selected: !desktopActive,
-              selectedColor: cs.onSurface,
-              onTap: () async {
-                Navigator.of(sheet).pop();
-                if (desktopActive) {
-                  final ok = await connect.playHere();
-                  if (!ok) _toast(messenger, connect, 'Could not play here');
-                }
-              },
-            ),
-            ListTile(
-              key: const Key('device-desktop'),
-              leading: const Icon(Icons.computer_rounded),
-              title: Text(connect.desktopLabel),
-              titleTextStyle: _title(context, desktopActive),
-              subtitle: Text(
-                !connect.streamUp
-                    ? 'Not connected'
-                    : onlyHere
-                    ? 'This book is only on this phone'
-                    : desktopActive
-                    ? (d!.playing ? 'Playing' : 'Paused')
-                    : 'Connected · tap to switch',
-              ),
-              trailing: desktopActive ? _check : null,
-              selected: desktopActive,
-              selectedColor: cs.onSurface,
-              enabled: connect.streamUp && !onlyHere,
-              onTap: () async {
-                Navigator.of(sheet).pop();
-                if (!desktopActive && phone != null) {
-                  final ok = await connect.transferToDesktop();
-                  if (!ok) {
-                    _toast(messenger, connect, 'Computer not connected');
+        return SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                key: const Key('device-phone'),
+                leading: const Icon(Icons.phone_android_rounded),
+                title: const Text('This phone'),
+                titleTextStyle: _title(context, !desktopActive),
+                subtitle: Text(
+                  desktopActive
+                      ? 'Tap to play here'
+                      : phone == null
+                      ? 'Active'
+                      : phone.playing
+                      ? 'Playing'
+                      : 'Paused',
+                ),
+                trailing: desktopActive ? null : _check,
+                selected: !desktopActive,
+                selectedColor: cs.onSurface,
+                onTap: () async {
+                  Navigator.of(sheet).pop();
+                  if (desktopActive) {
+                    final ok = await connect.playHere();
+                    if (!ok) _toast(messenger, connect, 'Could not play here');
                   }
-                }
-              },
-            ),
-          ],
+                },
+              ),
+              ListTile(
+                key: const Key('device-desktop'),
+                leading: const Icon(Icons.computer_rounded),
+                title: Text(connect.desktopLabel),
+                titleTextStyle: _title(context, desktopActive),
+                subtitle: Text(
+                  !connect.streamUp
+                      ? 'Not connected'
+                      : onlyHere
+                      ? 'This book is only on this phone'
+                      : desktopActive
+                      ? (d!.playing ? 'Playing' : 'Paused')
+                      : 'Connected · tap to switch',
+                ),
+                trailing: desktopActive ? _check : null,
+                selected: desktopActive,
+                selectedColor: cs.onSurface,
+                enabled: connect.streamUp && !onlyHere,
+                onTap: () async {
+                  Navigator.of(sheet).pop();
+                  if (!desktopActive && phone != null) {
+                    final ok = await connect.transferToDesktop();
+                    if (!ok) {
+                      _toast(messenger, connect, 'Computer not connected');
+                    }
+                  }
+                },
+              ),
+            ],
+          ),
         );
       },
     ),
@@ -563,5 +570,5 @@ TextStyle? _title(BuildContext context, bool active) {
 }
 
 void _toast(ScaffoldMessengerState? m, ConnectService c, String fallback) {
-  m?.showSnackBar(messageSnackBar(c.message ?? fallback));
+  messengerAfter(m)?.showSnackBar(messageSnackBar(c.message ?? fallback));
 }

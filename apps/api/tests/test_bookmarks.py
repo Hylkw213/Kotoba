@@ -268,6 +268,33 @@ async def test_bookmark_changes_reach_the_phone_remote_topic(client):
         await bus.unsubscribe(REMOTE_TOPIC, sub)
 
 
+async def test_a_restored_books_bookmarks_come_with_the_next_sync(client):
+    """The phone synced while the book was in the Trash: its cursor is past
+    the bookmarks then, and they have to come all the same."""
+    from app.routers.phone import REMOTE_TOPIC
+
+    await add_doc(client, "d1")
+    await add_doc(client, "d2")
+    mine = (await client.post("/api/docs/d1/bookmarks", json={"sentence_id": "b0:s0", "note": "mine"})).json()
+    await client.delete("/api/docs/d1")
+    await client.post("/api/docs/d2/bookmarks", json={"sentence_id": "b0:s0"})
+    seen = (await client.get("/api/bookmarks")).json()
+    assert [b["document_id"] for b in seen] == ["d2"]
+    cursor = seen[0]["synced_at"]
+
+    sub = await client.app.state.bus.subscribe(REMOTE_TOPIC)
+    try:
+        assert (await client.post("/api/docs/d1/restore")).status_code == 200
+        event, data = await asyncio.wait_for(sub.queue.get(), timeout=2)
+        assert (event, data) == ("bookmarks.changed", {"doc_id": "d1"})
+    finally:
+        await client.app.state.bus.unsubscribe(REMOTE_TOPIC, sub)
+    since = (await client.get("/api/bookmarks", params={"updated_since": cursor})).json()
+    back = next(b for b in since if b["id"] == mine["id"])
+    # The same bookmark: an edit made on the phone meanwhile is still newer.
+    assert (back["note"], back["updated_at"]) == ("mine", mine["updated_at"])
+
+
 # -- the reading position across a re-extract (`bookmarks.relocate`) --------
 
 

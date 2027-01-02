@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, RenderParagraph, RenderSliverMultiBoxAdaptor;
 
 import '../deps.dart';
+import '../logic/prepare_estimate.dart' show isRightToLeft;
 import '../protocol/book_text.dart' show BookImage;
 import '../protocol/code_points.dart';
 import '../protocol/friendly_error.dart';
@@ -531,6 +532,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
           )
         : body;
     final side = widget.small ? 12.0 : 24.0;
+    final direction = _directionOf(bookLanguage(Deps.maybeOf(context), c));
     return Column(
       children: [
         Expanded(
@@ -640,6 +642,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                                                     : 2 * look.size / 100),
                                           )
                                         : base,
+                                    direction: direction,
                                     sentenceColor: look.highlightSentence
                                         ? sentenceHighlight(cs, look.strength)
                                         : null,
@@ -667,6 +670,9 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                                     ),
                                     child: Text(
                                       parts.join(' '),
+                                      textDirection: _directionOf(
+                                        c.learning?.reference?.language,
+                                      ),
                                       style: base.copyWith(
                                         color: cs.onSurfaceVariant,
                                         fontSize: (base.fontSize ?? 16) * 0.9,
@@ -812,6 +818,9 @@ class _Unavailable extends StatelessWidget {
   }
 }
 
+TextDirection _directionOf(String? language) =>
+    isRightToLeft(language) ? TextDirection.rtl : TextDirection.ltr;
+
 /// One chunk's text with the current sentence / word highlighted and a tap
 /// target per sentence.
 class _ChunkText extends StatefulWidget {
@@ -822,6 +831,7 @@ class _ChunkText extends StatefulWidget {
     required this.currentSentence,
     required this.currentWord,
     required this.style,
+    required this.direction,
     required this.sentenceColor,
     required this.wordColor,
     required this.wordLine,
@@ -834,6 +844,7 @@ class _ChunkText extends StatefulWidget {
   final int? currentSentence;
   final ({int start, int end})? currentWord;
   final TextStyle style;
+  final TextDirection direction;
   final Color? sentenceColor, wordColor;
   final double wordLine;
 
@@ -964,7 +975,7 @@ class _ChunkTextState extends State<_ChunkText> {
     final span = _spanFor(w);
     final cur = w.currentSentence;
     if (cur == null || cur >= w.sentences.length) {
-      return Text.rich(span, key: _textKey);
+      return Text.rich(span, key: _textKey, textDirection: w.direction);
     }
     // The highlight is painted behind the text as one rounded rectangle per
     // line (a background on the text itself is a ragged block). Plain
@@ -980,14 +991,15 @@ class _ChunkTextState extends State<_ChunkText> {
           cw,
           box.maxWidth,
           scaler,
-          Directionality.of(context),
+          w.direction,
         );
         if (key != _rectsKey) {
           final tp = TextPainter(
             text: span,
-            textDirection: Directionality.of(context),
+            textDirection: w.direction,
             textScaler: scaler,
-          )..layout(maxWidth: box.maxWidth);
+            // As wide as the text below: its lines can start at the right.
+          )..layout(minWidth: box.minWidth, maxWidth: box.maxWidth);
           List<Rect> rects(int start, int end) => lineRects([
             for (final b in tp.getBoxesForSelection(
               TextSelection(baseOffset: start, extentOffset: end),
@@ -1018,7 +1030,7 @@ class _ChunkTextState extends State<_ChunkText> {
             wordColor: w.wordColor,
             wordLine: w.wordLine,
           ),
-          child: Text.rich(span, key: _textKey),
+          child: Text.rich(span, key: _textKey, textDirection: w.direction),
         );
       },
     );

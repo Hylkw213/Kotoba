@@ -148,7 +148,12 @@ export function SleepTimerControl() {
           });
           // Natural advance: we were on the target's last chunk and playback
           // moved on. Anything else is the user jumping: re-aim.
-          if (lastTarget >= 0 && idx > lastTarget && lastIdxRef.current === lastTarget)
+          if (
+            lastTarget >= 0 &&
+            idx > lastTarget &&
+            lastIdxRef.current === lastTarget &&
+            !playerRef.current.jumpedTo(r.chunks[idx].id)
+          )
             crossed = true;
           else {
             targetChapterRef.current = r.chunks[idx].chapter_id;

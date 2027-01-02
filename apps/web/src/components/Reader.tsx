@@ -149,7 +149,7 @@ function ReaderTopBar({
     <header className="reader-topbar">
       <div className="reader-topbar-start">
         {leading}
-        <h1 className="reader-topbar-title" title={title}>
+        <h1 className="reader-topbar-title" dir="auto" title={title}>
           {title}
         </h1>
         {audioMode && <AudioModeButton toggle={audioMode} />}
@@ -192,8 +192,8 @@ function ListenView({ docId, title, hasCover, chapterTitle }: {
   return (
     <div className="listen-view">
       <CoverThumb size="hero" className="listen-view-cover" docId={docId} src={docCoverUrl(docId)} hasCover={hasCover} />
-      <div className="listen-view-title">{title}</div>
-      {chapterTitle && <div className="listen-view-chapter">{chapterTitle}</div>}
+      <div className="listen-view-title" dir="auto">{title}</div>
+      {chapterTitle && <div className="listen-view-chapter" dir="auto">{chapterTitle}</div>}
     </div>
   );
 }
@@ -299,7 +299,7 @@ function ChaptersMenu({
                   )
                 }
               >
-                <span className="chapters-menu-item-title">{ch.title}</span>
+                <span className="chapters-menu-item-title" dir="auto">{ch.title}</span>
               </MenuItem>
             );
           })}
@@ -335,7 +335,7 @@ function ReaderSkeleton({
           {docId && (
             <CoverThumb size="hero" className="reader-loading-cover" docId={docId} src={docCoverUrl(docId)} hasCover={hasCover} />
           )}
-          {title && <div className="reader-loading-title">{title}</div>}
+          {title && <div className="reader-loading-title" dir="auto">{title}</div>}
           <div className="reader-loading-bar" />
           <div className="reader-loading-stage">{stage ?? "Opening\u2026"}</div>
         </div>

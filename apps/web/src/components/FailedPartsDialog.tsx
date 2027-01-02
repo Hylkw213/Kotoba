@@ -90,7 +90,7 @@ export function FailedPartsDialog({ item, onClose }: { item: GenerationItem; onC
     <Modal title={`Couldn’t prepare ${item.failed === 1 ? "1 part" : `${item.failed} parts`}`} label={`Parts that couldn't be prepared: ${item.title}`} className="failed-parts-dialog" onClose={onClose}>
       <div className="failed-parts-body">
         <p className="failed-parts-lead">
-          {item.title}: {item.ready.toLocaleString()} of {item.total.toLocaleString()} parts are prepared. The
+          <bdi>{item.title}</bdi>: {item.ready.toLocaleString()} of {item.total.toLocaleString()} parts are prepared. The
           rest failed every attempt.
         </p>
         {loadError && (
@@ -106,13 +106,13 @@ export function FailedPartsDialog({ item, onClose }: { item: GenerationItem; onC
               <li key={p.chunk_id} className="failed-part">
                 <div className="failed-part-head">
                   <span className="failed-part-where">
-                    {p.chapter_title ? `${p.chapter_title}, ` : ""}part {p.index + 1}
+                    {p.chapter_title && <><bdi>{p.chapter_title}</bdi>, </>}part {p.index + 1}
                   </span>
                   <span className="failed-part-attempts">
                     {p.attempts} {p.attempts === 1 ? "attempt" : "attempts"}
                   </span>
                 </div>
-                <p className="failed-part-text">{p.text}</p>
+                <p className="failed-part-text" dir="auto">{p.text}</p>
                 <p className="failed-part-error">{p.error ?? "No error was recorded."}</p>
               </li>
             ))}

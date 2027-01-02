@@ -28,7 +28,7 @@ from app.services.learning import dictionary, levels
 
 # Part of the key of everything cached from this module: bump it when the
 # words or base forms it gives change.
-VERSION = 6
+VERSION = 7
 
 UNSPACED = {"zh", "ja"}
 # Languages with a reading above the text.
@@ -36,8 +36,10 @@ WITH_READING = {"zh", "ja"}
 
 _HAS_WORD = re.compile(r"[^\W\d_]")
 # Letters and marks, with an apostrophe or hyphen only inside: "l'eau",
-# "aujourd'hui", "rock-'n-roll".
-_WORD = re.compile(r"[^\W\d_](?:[\w\u0300-\u036f\u0900-\u0963\u0966-\u097f\u200c\u200d]|['’\-](?=[^\W\d_]))*")
+# "aujourd'hui", "rock-'n-roll". `\w` has no marks: the vowels of Hindi, Tamil
+# and Thai, and the vowel signs of Arabic and Hebrew.
+_MARKS = "".join(c for c in map(chr, range(0x300, 0x10000)) if unicodedata.category(c) in ("Mn", "Mc"))
+_WORD = re.compile(rf"[^\W\d_](?:[\w{_MARKS}\u200c\u200d]|['’\-](?=[^\W\d_]))*")
 # Little words glued to the next one by an apostrophe ("l'eau", "dell'uomo").
 _ELIDED = {
     "fr": re.compile(r"^(?:[cdjlmnst]|qu|jusqu|lorsqu|puisqu|quoiqu)['’](?=\w)", re.I),
@@ -173,7 +175,7 @@ def lemma(word: str, language: str) -> str:
 @lru_cache(maxsize=200_000)
 def _lemma(word: str, language: str) -> str:
     word = unicodedata.normalize("NFC", word).replace("’", "'")
-    word = _modern(word, language)
+    word = dictionary.small(word, language) if language == "tr" else _modern(word, language)
     if word.lower() in _OWN_BASE.get(language, ()):
         return word.lower()
     if form := _VERB_FORMS.get(language, {}).get(word.lower()):
@@ -414,7 +416,8 @@ def _is_name(word: str, language: str) -> bool:
     import simplemma
 
     code = _SIMPLEMMA_NAMES.get(language, language)
-    return simplemma.lemmatize(word, lang=code) == word and simplemma.lemmatize(word.lower(), lang=code).lower() != word.lower()
+    small = dictionary.small(word, language)
+    return simplemma.lemmatize(word, lang=code) == word and simplemma.lemmatize(small, lang=code).lower() != small
 
 
 _LATIN = re.compile(r"[A-Za-zÀ-ɏ]+")
@@ -561,7 +564,8 @@ def candidates(surface: str, base: str, language: str) -> list[str]:
     """What to look up in a dictionary for a word, best first."""
     out = [base, surface]
     plain = surface.replace("’", "'")
-    out += [plain, plain.lower(), lemma(plain, language), lemma(plain.lower(), language)]
+    small_word = dictionary.small(plain, language)
+    out += [plain, small_word, lemma(plain, language), lemma(small_word, language)]
     if language == "es":
         out += _SPANISH_FORMS.get(plain.lower(), [])
     if language == "nl" and (small := re.fullmatch(r"(.{3,}?)(?:[tpk]?je)s?", plain.lower())):

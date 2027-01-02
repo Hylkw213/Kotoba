@@ -112,6 +112,20 @@ class AudioDecodeError(RuntimeError):
     `_is_engine_side_exc` in `services/scheduler/job_runner.py`."""
 
 
+class MissingProgramError(Exception):
+    """A program Kotoba uses isn't installed. Not the part's fault: it fails
+    at once, and is made again when the program is there
+    (`JobRunner._rearm_missing_program`)."""
+
+    # Program -> what the error of a part that failed without it looks like.
+    # espeak-ng is missed by the engine, which says so in its answer
+    # (engines/kokoro/espeak_cli.py).
+    LIKE = {"ffmpeg": "ffmpeg isn't installed%", "espeak-ng": "%espeak-ng not found on PATH%"}
+
+    def __init__(self, program: str) -> None:
+        super().__init__(f"{program} isn't installed")
+
+
 class AudioWriteError(OSError):
     """Saving a part's audio failed: the disk is full, or the data folder
     isn't writable. Not the part's fault, nor the engine's, and every other
@@ -239,18 +253,27 @@ def _unlink_derived(
 # -- ffmpeg helpers -------------------------------------------------------
 
 
+async def start_program(program: str, *args: str, stdin: int | None = None) -> asyncio.subprocess.Process:
+    """Starts `program` with its output piped. Raises `MissingProgramError`
+    when it isn't installed."""
+    try:
+        return await asyncio.create_subprocess_exec(
+            program,
+            *args,
+            stdin=stdin,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,  # don't take the api's group SIGTERM (see shutdown.py)
+        )
+    except FileNotFoundError as exc:
+        if shutil.which(program) is None:
+            raise MissingProgramError(program) from exc
+        raise
+
+
 async def _run_ffmpeg(args: list[str], input_bytes: bytes) -> bytes:
-    proc = await asyncio.create_subprocess_exec(
-        "ffmpeg",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        *args,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,  # don't take the api's group SIGTERM (see shutdown.py)
+    proc = await start_program(
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args, stdin=asyncio.subprocess.PIPE
     )
     try:
         stdout, stderr = await proc.communicate(input=input_bytes)

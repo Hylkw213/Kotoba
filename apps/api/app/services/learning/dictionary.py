@@ -370,6 +370,20 @@ def _frequencies(conn: sqlite3.Connection) -> list[tuple[str, int]]:
     return list(freq.items())
 
 
+def small(word: str, language: str) -> str:
+    """In lower case. Turkish has two letters here: "Işık" is "ışık" and "İyi"
+    is "iyi"."""
+    if language == "tr":
+        word = unicodedata.normalize("NFC", word).replace("I", "ı").replace("İ", "i")
+    return word.lower()
+
+
+def _with_small(words: list[str], language: str) -> list[str]:
+    """For Turkish, what `fold` can't tell: first "ırmak" for "Irmak", then
+    the word itself, as names are listed under ("Irak")."""
+    return [v for w in words for v in (small(w, language), w)] if language == "tr" else words
+
+
 def fold(word: str) -> str:
     """How words are compared: composed and in lower case. Accents count:
     "si" and "sí" are two words. What only a dictionary writes doesn't: the
@@ -761,9 +775,10 @@ def look_up(learning: str, reading: str, words: list[str], limit: int = 6, writt
     conn = _open(learning, reading)
     if conn is None:
         return []
-    if written and (found := _by_form(conn, learning, fold(written), fold(words[0]) if words else None)):
-        return found[:limit]
-    for word in dict.fromkeys(words):
+    for form in _with_small([written], learning) if written else []:
+        if found := _by_form(conn, learning, fold(form), fold(words[0]) if words else None):
+            return found[:limit]
+    for word in dict.fromkeys(_with_small(words, learning)):
         if rows := _entries(conn, fold(word), limit):
             name = _about(learning, reading).get("name", "")
             found = [_entry(word, *row[1:]) for row in rows]
@@ -987,8 +1002,12 @@ def lists_forms(learning: str, reading: str) -> bool:
 @lru_cache(maxsize=200_000)
 def _base_form(learning: str, written: str, _stamp: int) -> str | None:
     conn = _open(learning, "en")
-    found = _by_form(conn, learning, fold(written)) if conn is not None else []
-    return fold(found[0]["word"]) if found else None
+    if conn is None:
+        return None
+    for form in _with_small([written], learning):
+        if found := _by_form(conn, learning, fold(form)):
+            return fold(found[0]["word"])
+    return None
 
 
 def base_form(learning: str, written: str) -> str | None:

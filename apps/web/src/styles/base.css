@@ -29,6 +29,13 @@ input {
   caret-color: var(--text);
 }
 
+/* A title or quote in the direction of its own letters, for Hebrew and Arabic.
+   It stays on the side where the others are. */
+:where([dir="auto"]) {
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
+}
+
 time,
 .tabular {
   font-variant-numeric: tabular-nums;

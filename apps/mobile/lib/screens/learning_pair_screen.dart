@@ -450,7 +450,7 @@ class _LearningPairScreenState extends State<LearningPairScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                doc?.title ?? file?.name ?? 'Your book',
+                ownDirection(doc?.title ?? file?.name ?? 'Your book'),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: tt.titleSmall,

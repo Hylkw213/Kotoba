@@ -82,7 +82,7 @@ function PlacedBook({ place, doc, onClear }: { place: Place; doc: Document | und
   if (failed) {
     return (
       <div className="pair-place pair-placed">
-        <span className="edition-book-title">{name}</span>
+        <span className="edition-book-title" dir="auto">{name}</span>
         <ErrorText>{doc ? `It couldn't be read: ${failed}` : failed}</ErrorText>
         <Button size="sm" onClick={onClear}>
           Choose another
@@ -93,7 +93,7 @@ function PlacedBook({ place, doc, onClear }: { place: Place; doc: Document | und
   if (!doc || doc.status !== "ready") {
     return (
       <div className="pair-place pair-placed">
-        <span className="edition-book-title">{name}</span>
+        <span className="edition-book-title" dir="auto">{name}</span>
         <div className="pair-reading">
           <TaskProgress fraction={(doc?.extract_pct ?? 0) / 100} indeterminate={doc?.extract_pct == null} label="Reading the book…" />
         </div>
@@ -106,7 +106,7 @@ function PlacedBook({ place, doc, onClear }: { place: Place; doc: Document | und
   return (
     <div className="pair-place pair-placed">
       <BookCover doc={doc} />
-      <span className="edition-book-title">{doc.title}</span>
+      <span className="edition-book-title" dir="auto">{doc.title}</span>
       {doc.author && <span className="edition-book-meta">{doc.author}</span>}
       <LanguageSelect
         label={`Language of ${doc.title}`}

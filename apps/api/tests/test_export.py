@@ -168,6 +168,24 @@ def _expected_duration_s(chunks: list[dict], engine: FakeEngine) -> float:
     return total
 
 
+def test_titles_reach_the_file_as_they_are(tmp_path):
+    titles = ["The folder C:\\", "a=b; #1 \\ two\nlines", "Two \\\\", "Last"]
+    bounds = {str(i): {"title": t, "start": i * 100, "end": i * 100 + 100} for i, t in enumerate(titles)}
+    meta = tmp_path / "chapters.txt"
+    meta.write_text(export._build_ffmetadata("Backup of D:\\", bounds), encoding="utf-8")
+    out = tmp_path / "out.m4a"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-i", str(meta),
+         "-map_metadata", "1", "-map_chapters", "1", "-t", "0.4", str(out)],
+        check=True,
+    )
+    assert [c["tags"]["title"] for c in _ffprobe_chapters(out)] == titles
+    tags = json.loads(subprocess.run(
+        ["ffprobe", "-v", "error", "-show_format", "-of", "json", str(out)], capture_output=True, text=True, check=True,
+    ).stdout)["format"]["tags"]
+    assert (tags["title"], tags["artist"], tags["album"]) == ("Backup of D:\\", "Kotoba", "Backup of D:\\")
+
+
 async def test_export_m4b_has_3_chapters_and_correct_total_duration(data_dir, tmp_path):
     _write_doc_files(DOC_ID)
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, timing_source="native")
@@ -324,6 +342,31 @@ async def test_export_mp3(data_dir, tmp_path):
         expected_s = _expected_duration_s(included, kokoro)
         actual_s = _ffprobe_duration(out_path)
         assert abs(actual_s - expected_s) < 0.5, (actual_s, expected_s)
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_an_export_without_ffmpeg_says_so(data_dir, tmp_path, monkeypatch):
+    """Also when all its parts are there and only the file is left to make."""
+    _write_doc_files(DOC_ID)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, timing_source="native")
+    db, bus, mgr = await _make_ctx(tmp_path, [kokoro])
+
+    async def run() -> dict:
+        job_id = await export.create_export(
+            db=db, bus=bus, engines=mgr, background_tasks=set(),
+            doc_id=DOC_ID, fmt="mp3", engine_id="kokoro", voice_id="v1", speed=1.0,
+            include_skippable=False,
+        )
+        return await _wait_for_job(db, job_id)
+
+    try:
+        await _insert_doc(db, DOC_ID)
+        assert (await run())["status"] == "done"
+        monkeypatch.setenv("PATH", str(tmp_path))
+        job = await run()
+        assert (job["status"], job["message"]) == ("failed", "ffmpeg isn't installed")
     finally:
         await mgr.stop()
         await db.close()
@@ -1497,6 +1540,7 @@ async def test_post_export_is_idempotent_while_running(data_dir, tmp_path, clien
         ("  ..  ", "audiobook"),
         ("trailing dots...", "trailing dots"),
         ("x" * 400, "x" * 150),
+        ("吾輩は猫である" * 20, ("吾輩は猫である" * 20)[:66]),  # 255 bytes at most, three each
     ],
 )
 def test_safe_filename_keeps_unicode_and_is_windows_safe(title, expected):

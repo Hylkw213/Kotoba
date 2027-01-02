@@ -3581,6 +3581,11 @@ export interface components {
             /** Mix Id */
             mix_id?: string | null;
             /**
+             * Outdated
+             * @default false
+             */
+            outdated: boolean;
+            /**
              * Progress
              * @default 0
              */

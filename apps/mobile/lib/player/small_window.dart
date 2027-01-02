@@ -192,7 +192,7 @@ class _Title extends StatelessWidget {
         const SizedBox(width: Space.s6),
         Expanded(
           child: Text(
-            c.download.docTitle,
+            ownDirection(c.download.docTitle),
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.titleSmall,

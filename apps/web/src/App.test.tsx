@@ -223,7 +223,9 @@ vi.mock("./components/Trash", () => ({
   Trash: () => <div data-testid="trash" />,
 }));
 vi.mock("./components/SettingsDialog", () => ({
-  SettingsDialog: () => <div data-testid="settings-dialog" />,
+  SettingsDialog: ({ initialCategory }: { initialCategory?: string }) => (
+    <div data-testid="settings-dialog" data-category={initialCategory} />
+  ),
 }));
 
 function testDoc(overrides: Partial<Document> = {}): Document {
@@ -741,7 +743,7 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
     await act(async () => {
       openSettingsButton?.click();
     });
-    expect(container.querySelector('[data-testid="settings-dialog"]')).toBeTruthy();
+    expect(container.querySelector<HTMLElement>('[data-testid="settings-dialog"]')?.dataset.category).toBe("library");
   });
 
   it("puts the Library title and search field in the page header, and an 'All books' heading on the grid", async () => {
@@ -928,6 +930,7 @@ describe("App sidebar collapse (independent of focus mode)", () => {
     });
     const hide = container.querySelector('button[aria-label="Hide sidebar"]');
     expect(hide?.getAttribute("aria-expanded")).toBe("true");
+    expect(hide?.getAttribute("title")).toBe("Hide sidebar (Shift+B)"); // plain B bookmarks
     click(hide);
 
     const nav = container.querySelector("nav.nav")!;
@@ -965,7 +968,7 @@ describe("App sidebar collapse (independent of focus mode)", () => {
     });
     const burger = container.querySelector(".sidebar-hamburger");
     expect(burger?.getAttribute("aria-label")).toBe("Show sidebar");
-    expect(burger?.getAttribute("title")).toBe("Show sidebar (b)");
+    expect(burger?.getAttribute("title")).toBe("Show sidebar (Shift+B)");
     expect(burger?.querySelector("svg")).toBeTruthy();
     click(burger);
     expect(mockSetSidebarCollapsed).toHaveBeenLastCalledWith(false);

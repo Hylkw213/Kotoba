@@ -92,7 +92,7 @@ export function CollectionsFrame({
       onEscape={adding ? stopAdding : editing ? () => onStopEditing?.(true) : onClose}
       initialFocus=".collections-top input, .collections-top button"
     >
-      {lead && <p className="collections-lead">{lead}</p>}
+      {lead && <p className="collections-lead" dir="auto">{lead}</p>}
       <div className="collections-top">
         {collections.length > 0 && (
           <SearchField
